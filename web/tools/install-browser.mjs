@@ -45,12 +45,26 @@ for (const host of ["127.0.0.1", "localhost"]) {
         const style = getComputedStyle(probe);
         const panel = style.backgroundColor;
         const rgb = color => { probe.style.color = color; return style.color; };
+        const root = getComputedStyle(document.documentElement);
+        const surface = document.querySelector('#surface');
+        const connection = document.querySelector('#connection');
+        const startup = root.backgroundColor;
+        // Simulate opening the live surface without exchanging a pairing code.
+        connection.hidden = true;
+        surface.hidden = false;
+        const canvas = root.backgroundColor;
+        const body = getComputedStyle(document.body).backgroundColor;
+        surface.hidden = true;
+        connection.hidden = false;
         const colors = { panel, title: rgb(active[0].content), fallback: rgb(${JSON.stringify(app.theme_color)}),
-          splash: rgb(${JSON.stringify(app.background_color)}), page: getComputedStyle(document.documentElement).backgroundColor };
+          splash: rgb(${JSON.stringify(app.background_color)}), page: rgb('var(--theme-page)'), startup, canvas, body };
         probe.remove();
         return colors;
       })()`);
       assert.equal(colors.title, colors.panel, `${scheme} title color must match the panel at ${address}`);
+      assert.equal(colors.startup, colors.page, `${scheme} pairing canvas stays page-colored`);
+      assert.equal(colors.canvas, colors.panel, `${scheme} connected canvas matches the panel`);
+      assert.equal(colors.body, colors.page, `${scheme} the page still paints over the canvas`);
       if (scheme === "light") {
         assert.equal(colors.fallback, colors.panel);
         assert.equal(colors.splash, colors.page);

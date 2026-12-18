@@ -20,9 +20,11 @@
   letter-spacing: var(--theme-tracking);
 }
 
+/* WebKit can sample the window canvas for its toolbar. Keep the page paint on the body. */
+:root:has(> body > #surface:not([hidden])) { background-color: var(--theme-docked-panel); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; }
+body { margin: 0; background-color: var(--page); }
 #surface { --collab-brand: var(--theme-brand); height: 100dvh; }
 #connection {
   --connection-width: 384px;
