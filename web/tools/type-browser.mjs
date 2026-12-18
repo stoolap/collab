@@ -95,7 +95,7 @@ export async function verifyTypography({ evaluate, send }) {
             variants: [...ask.querySelectorAll('.sf-tool-ask-btn')].map(el => [css(el).backgroundColor, css(el).borderTopWidth]),
           };`);
         const label = `reply panel at ${width}px (${dark ? "dark" : "light"})`;
-        assert.deepEqual(panel.actions, [["← Backesc", 22, "13px", "500"], ["Show in stream", 22, "13px", "500"],
+        assert.deepEqual(panel.actions, [["← Back", 22, "13px", "500"], ["Show in stream", 22, "13px", "500"],
           ["Expand", 22, "13px", "500"], ["Close", 22, "13px", "500"]], label);
         assert.deepEqual(panel.title, ["@claude", ["14px", "600"], true], `${label}: ${panel.room}`);
         assert.ok(panel.fits, label);

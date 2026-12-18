@@ -201,6 +201,8 @@ test("buttons draw their documented parts and states, and a group's size wins", 
       { id: "why", k: "button", p: { text: "Publish", disabled: "Sign in to publish", title: "Ignored" } },
       { id: "more", k: "button", p: { icon: "more", title: "More", variant: "odd" } },
       { id: "esc", k: "button", p: { text: "esc", size: "sm", title: "Close", aria: "Close" } },
+      { id: "back", k: "button", p: { text: "Back", keys: ["esc"] } },
+      { id: "clear", k: "button", p: { text: "Clear", keys: ["ctrl", "escape"] } },
       { id: "group", k: "buttons", p: { variant: "toolbar", size: "sm", label: "View" }, c: [
         { id: "find", k: "button", p: { icon: "search", size: "md", on: true } },
       ] },
@@ -225,6 +227,9 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   const esc = view.node("esc");
   expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf sf-button sf-act only-ic", "quiet", "sm"]);
   expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".sf-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
+  // A labeled button draws no esc key cap either; its title still names the key.
+  expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").title]).toEqual(["Back", null, "Back  esc"]);
+  expect([...view.node("clear").querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌃"]);
   expect(view.node("group").getAttribute("role")).toBe("toolbar");
   expect(view.node("group").getAttribute("aria-label")).toBe("View");
   expect(view.node("find").dataset.size).toBe("sm");

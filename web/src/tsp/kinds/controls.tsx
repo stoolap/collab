@@ -21,6 +21,8 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const handlers = ownClick(press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
     ? undefined : action(current, "click") ?? "click", act => emit({ ev: "action", act })));
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
+  // The page draws no esc key cap on a button: the title still names the key.
+  const caps = keys.filter(key => !/^esc(ape)?$/i.test(key!));
   return <button type="button" {...attrs} {...handlers} aria-label={close ? "Close (Esc)" : attrs["aria-label"]}
     className={classes(attrs.className, !disabled && !busy && "sf-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
     data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={groupSize ?? pick(p.size, sizes) ?? "md"}
@@ -28,7 +30,7 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
     {busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : icon && <span className="sf-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="sf-btn-label">{label}</span>}
-    {keys.length > 0 && <Keys keys={keys} attrs={{ className: "sf-kbd" }} />}
+    {caps.length > 0 && <Keys keys={caps} attrs={{ className: "sf-kbd" }} />}
   </button>;
 }
 
