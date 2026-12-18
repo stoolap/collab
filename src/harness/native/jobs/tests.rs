@@ -18,6 +18,8 @@ use std::sync::mpsc::{self, Receiver};
 
 use serde_json::value::RawValue;
 
+use crate::platform::capture::TAIL;
+
 struct Fixture {
     jobs: Jobs,
     rx: Receiver<(usize, AgentEvent)>,

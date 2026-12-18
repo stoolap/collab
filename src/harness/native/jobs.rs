@@ -30,8 +30,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::shell::Held;
-#[cfg(test)]
-use crate::platform::capture::TAIL;
 use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
 use crate::platform::proc;
 use crate::runtime::agents::AgentEvent;
