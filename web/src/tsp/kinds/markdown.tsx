@@ -1,5 +1,5 @@
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, useContext, useRef, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useRef, type MouseEvent, type ReactNode } from "react";
 import { imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
@@ -7,6 +7,13 @@ import { useClipboard } from "./clipboard";
 import { OpenPathPreview } from "./image-preview";
 import { Icon } from "./symbols";
 import { ProseLink } from "./text";
+
+export const MarkdownImage = createContext<((href: string, alt: string) => ReactNode) | undefined>(undefined);
+
+function ImageAlt({ href, alt }: { href: string; alt: string }) {
+  const render = useContext(MarkdownImage);
+  return render?.(href, alt) ?? <span className="md-img-alt" title={href}>▧ {alt || href}</span>;
+}
 
 function PathLink({ path }: { path: string }) {
   const open = useContext(OpenPathPreview);
@@ -56,7 +63,7 @@ function phrase(part: Token, paths = false): ReactNode {
     }
     case "image": {
       const { href, text: alt } = part as Tokens.Image;
-      return <span className="md-img-alt" title={href}>▧ {alt || href}</span>;
+      return <ImageAlt href={href} alt={alt} />;
     }
     case "text": {
       const { text, tokens } = part as Tokens.Text;

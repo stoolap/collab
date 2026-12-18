@@ -142,7 +142,9 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
       // Beside only while the composer's whole column still fits; otherwise the panel opens over and nothing moves.
       const css = getComputedStyle(surface);
       const column = parseFloat(css.getPropertyValue("--sf-reader-column"));
-      if (layer.clientWidth - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
+      // The persistent file tree can share the window with a narrower conversation.
+      const reserved = panels.length === 1 && getComputedStyle(panels[0][0]).getPropertyValue("--sf-file-pane-beside") === "1";
+      if (!reserved && layer.clientWidth - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
     }
     if (left === start && right === end) return;
     const main = kind && store.sheetMotionReady && !reduceSheetMotion(surface) && surface.querySelector<HTMLElement>(".sf-main");

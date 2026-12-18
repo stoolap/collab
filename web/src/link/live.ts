@@ -4,7 +4,7 @@ export type AttachmentAccess = { token: string; max_bytes: number };
 
 type Events = {
   status(message: string, code?: boolean): void;
-  open(attachment?: AttachmentAccess, preview?: AttachmentAccess): void;
+  open(attachment?: AttachmentAccess, preview?: AttachmentAccess, projectFiles?: AttachmentAccess): void;
   bytes(bytes: Uint8Array): void;
   attachmentStopped?(): void;
   closed(): void;
@@ -38,8 +38,8 @@ export class LiveLink {
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
     let stage: Stage = "hello", page = "", c = "";
-    let offer = false, offerPreview = false, attachment: AttachmentAccess | undefined;
-    const files = () => ({ ...(offer ? { attachments: true } : {}), ...(offerPreview ? { image_preview: true } : {}) });
+    let offer = false, offerPreview = false, offerFiles = false, attachment: AttachmentAccess | undefined;
+    const files = () => ({ ...(offer ? { attachments: true } : {}), ...(offerPreview ? { image_preview: true } : {}), ...(offerFiles ? { files: true } : {}) });
     const write = (value: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const stop = (code: number) => {
       if (this.#socket !== socket) return;
@@ -87,6 +87,7 @@ export class LiveLink {
         page = message.page;
         offer = message.attachments === true && this.events.attachmentStopped !== undefined;
         offerPreview = message.image_preview === true;
+        offerFiles = message.files === true;
         if (!key) pair("Enter the six-digit code shown in Tern or in the terminal that runs collab web serve.");
         else { c = nonce(); stage = "proof"; write({ t: "resume", c, ...files() }); }
       } else if (stage === "proof" && key && message.t === "proof" && proofHex(message.s) && proofHex(message.mac)) {
@@ -112,7 +113,8 @@ export class LiveLink {
         };
         attachment = offer ? grant(message.attachment) : undefined;
         const preview = offerPreview ? grant(message.image_preview) : undefined;
-        if (offer && !attachment || offerPreview && !preview) return stop(4003);
+        const projectFiles = offerFiles ? grant(message.files) : undefined;
+        if (offer && !attachment || offerPreview && !preview || offerFiles && !projectFiles) return stop(4003);
         this.#page = page;
         this.#opened = true;
         stage = "open";
@@ -120,7 +122,7 @@ export class LiveLink {
         socket.addEventListener("message", event => {
           if (this.#socket === socket && event.data instanceof ArrayBuffer) this.#retry = 250;
         }, { once: true });
-        this.events.open(attachment, preview);
+        this.events.open(attachment, preview, projectFiles);
       } else stop(4003);
     };
     socket.addEventListener("open", () => { if (socket.protocol !== protocol) stop(4003); });

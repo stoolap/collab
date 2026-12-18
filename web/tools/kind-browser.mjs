@@ -44,12 +44,12 @@ export async function installKindPage({ evaluate, send }) {
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath } = {}) => {
+    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles } = {}) => {
       window.kind?.dispose();
       window.kindEvents = [];
       if (height !== undefined) host.style.height = height + 'px';
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
-      window.kind = mountTsp(host, { dark, reader, imagePath, send: msg => {
+      window.kind = mountTsp(host, { dark, reader, imagePath, roles, send: msg => {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
       } });

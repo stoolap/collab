@@ -1,0 +1,44 @@
+/* This panel uses the same side sheet geometry as Messages. */
+.sf-overlay.sf-file-sheet { overflow: visible; }
+.sf-overlay.at-side > .sf-file-card { box-shadow: var(--theme-raised-surface-shadow); }
+.sf-file-away { display: none; }
+.sf-file-card button, .sf-changes .sf-file-image {
+  appearance: none; border: 0; border-radius: var(--theme-radius-small);
+  background: none; color: inherit; font: inherit; cursor: pointer;
+}
+.sf-file-card button:hover { background: var(--theme-hover-fill); }
+.sf-file-card button:active { background: var(--theme-press-fill); }
+.sf-file-card button:focus-visible { outline: 2px solid var(--sf-c-accent); outline-offset: -2px; }
+.sf-file-card .sf-ov-end button {
+  display: grid; place-items: center; width: var(--theme-changes-control); height: var(--theme-changes-control);
+  padding: 0;
+}
+.sf-file-card :is(.sf-ov-end, .sf-file-row) .ico {
+  flex: none; width: var(--theme-changes-icon); height: var(--theme-changes-icon); color: var(--theme-muted);
+}
+.sf-file-card .sf-file-rows { display: block; padding: var(--theme-space-6); overscroll-behavior: contain; }
+.sf-file-row, .sf-file-note {
+  padding: var(--theme-space-4) var(--theme-space-6);
+  padding-inline-start: min(25%, calc(var(--theme-space-6) + var(--sf-file-depth) * var(--theme-space-12)));
+}
+.sf-file-card .sf-file-row {
+  display: flex; align-items: center; gap: var(--theme-space-6); width: 100%; text-align: start;
+}
+.sf-file-chevron { flex: 0 0 var(--theme-changes-icon); display: flex; }
+.sf-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-file-note { color: var(--theme-muted); }
+.sf-file-viewer { pointer-events: auto; }
+.sf-file-content { min-width: 0; overflow: auto; overscroll-behavior: contain; padding: var(--theme-space-12); }
+.sf-file-content .sf-code { width: 100%; }
+.sf-file-content .sf-code-head { display: none; }
+.sf-file-pages { display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); }
+.sf-changes .sf-file-image { display: inline-flex; align-items: center; gap: var(--theme-space-4); color: var(--sf-c-accent); }
+@media (min-width: 768px) {
+  .sf-file-sheet { --sf-file-pane-beside: 1; }
+}
+@media (max-width: 767px) {
+  .sf-file-away {
+    display: block; position: absolute; inset: 0; pointer-events: auto;
+    border: 0; background: var(--sf-dim); cursor: default;
+  }
+}

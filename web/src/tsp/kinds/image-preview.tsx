@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useId, useLayoutEffect, useRef,
   type CSSProperties, type ReactNode } from "react";
 import type { Node } from "../../engine";
 import { text } from "../common";
-import { BlobContext, decodeRaster, ImagePathLoader, useBlob, type Asset } from "../content/blobs";
+import { BlobContext, decodeRaster, ImagePathLoader, useBlob, type Asset, type LoadImagePath } from "../content/blobs";
 import { mountSvg } from "../content/svg";
 import type { ViewStore } from "../store";
 import { Modal } from "./modal";
@@ -39,6 +39,7 @@ export function Picture({ blob, alt }: { blob: Asset; alt: string }) {
 
 export const OpenPreview = createContext<(id: string, trigger: HTMLElement) => void>(() => {});
 export const OpenPathPreview = createContext<((path: string, trigger: HTMLElement) => void) | undefined>(undefined);
+export const OpenLoadedImage = createContext<(path: string, trigger: HTMLElement, load: LoadImagePath) => void>(() => {});
 
 function usePreviewNode(store: ViewStore, id?: string) {
   const subscribe = useCallback((notify: () => void) => id ? store.subscribe(id, notify) : () => {}, [store, id]);
@@ -111,8 +112,8 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
     setScale(undefined);
     setActive(id);
   }, [cancel]);
-  const openPath = useCallback((path: string, trigger: HTMLElement) => {
-    if (!load) return;
+  const openPath = useCallback((path: string, trigger: HTMLElement, read = load) => {
+    if (!read) return;
     cancel();
     const request: NonNullable<typeof loading.current> = { stop: new AbortController() };
     loading.current = request;
@@ -123,7 +124,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
     setLocal({ title });
     void (async () => {
       try {
-        const bytes = await load(path, request.stop.signal);
+        const bytes = await read(path, request.stop.signal);
         if (request.stop.signal.aborted) return;
         const image = await decodeRaster(bytes);
         if (request.stop.signal.aborted) {
@@ -161,7 +162,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
     if (blob && width) setScale(Math.min(8, Math.max(0.05, width / blob.width * (direction > 0 ? 1.5 : 2 / 3))));
   };
   const toggleSize = () => setScale(scale === undefined ? 1 : undefined);
-  return <OpenPreview.Provider value={open}><OpenPathPreview.Provider value={load ? openPath : undefined}>{children}
+  return <OpenPreview.Provider value={open}><OpenLoadedImage.Provider value={openPath}><OpenPathPreview.Provider value={load ? openPath : undefined}>{children}
     {(id || local) && <Modal store={store} className="sf-img-preview" labelledBy={titleId} close={close} returnTo={previous.current}
       outside={target => target === stage.current}
       onKey={e => {
@@ -197,5 +198,5 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
           <button type="button" className="sf-img-next" aria-label="Next image" onClick={() => step(1)}><Icon name="chevron-right" /></button>
         </>}
     </Modal>}
-  </OpenPathPreview.Provider></OpenPreview.Provider>;
+  </OpenPathPreview.Provider></OpenLoadedImage.Provider></OpenPreview.Provider>;
 }

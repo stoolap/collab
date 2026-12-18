@@ -608,6 +608,33 @@ fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
 }
 
 #[test]
+fn project_images_use_the_same_root_as_text_files() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::write(root.join("picture.png"), IMAGE_BYTES).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let outside_image = outside.path().join("picture.png");
+    fs::write(&outside_image, IMAGE_BYTES).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside_image, root.join("outside.png")).unwrap();
+    let (server, inbox) = project_server(root);
+    let port = server.port().unwrap();
+    let mut tab = Client::connect(port);
+    let (token, preview) = files_access(&mut tab, &server);
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let (head, body) = files_response(ask_files(port, "/image-preview", &token, "picture.png"));
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n") && head.contains("\r\nContent-Type: image/png\r\n"), "{head}");
+    assert_eq!(body, IMAGE_BYTES);
+    for bad in [outside_image.to_str().unwrap(), "../picture.png", ".git/picture.png"] {
+        assert_eq!(uploaded(ask_files(port, "/image-preview", &token, bad), "400")["error"], "path");
+    }
+    #[cfg(unix)]
+    assert_eq!(uploaded(ask_files(port, "/image-preview", &token, "outside.png"), "403")["error"], "outside");
+    assert_eq!(uploaded(ask_files(port, "/image-preview", &preview, "picture.png"), "403")["error"], "forbidden");
+}
+
+#[test]
 fn a_tab_that_does_not_ask_for_files_gets_no_access_and_a_server_without_a_root_offers_none() {
     let project = tempfile::tempdir().unwrap();
     let (server, _inbox) = project_server(project.path());

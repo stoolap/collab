@@ -90,7 +90,17 @@ test("local image previews require a negotiated grant independent of uploads", (
   expect(socket.sent).toEqual([{ t: "code", code: "123456", image_preview: true }]);
   const preview = { token: "a".repeat(64), max_bytes: 2 << 20 };
   socket.receive({ t: "open", key: vector.key, image_preview: preview });
-  expect(events.open).toHaveBeenCalledExactlyOnceWith(undefined, preview);
+  expect(events.open).toHaveBeenCalledExactlyOnceWith(undefined, preview, undefined);
+});
+
+test("project file access is requested only from a server that offers it", () => {
+  const { client, sockets: [socket], events } = fixture(null);
+  socket.receive({ t: "hello", page: vector.page, files: true });
+  client.pair("123456");
+  expect(socket.sent).toEqual([{ t: "code", code: "123456", files: true }]);
+  const files = { token: "b".repeat(64), max_bytes: 1 << 20 };
+  socket.receive({ t: "open", key: vector.key, files });
+  expect(events.open).toHaveBeenCalledExactlyOnceWith(undefined, undefined, files);
 });
 
 test("a dropped code is not replayed, and takeover stops both retries and sends", () => {

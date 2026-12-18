@@ -4,6 +4,9 @@ import { asPosition, mountTsp, type Position } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
 import { Attachments } from "./attachments";
 import { readImagePreview } from "../link/image-preview";
+import { projectFiles, projectFolderRole } from "../link/files";
+import type { Renderers } from "../tsp";
+import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { notifySwitch } from "./notify-switch";
 
@@ -188,7 +191,7 @@ const link = new LiveLink(endpoint, saved, {
     clearCode();
     if (ask) code.focus();
   },
-  open(access, preview) {
+  open(access, preview, projectAccess) {
     panel.hidden = true;
     form.hidden = true;
     clearCode();
@@ -198,7 +201,9 @@ const link = new LiveLink(endpoint, saved, {
     let greeted = false;
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
-    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, hideOffer) },
+    const roles: Record<string, Renderers[string]> = { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, hideOffer) };
+    if (projectAccess) roles[projectFolderRole] = projectFolder(projectFiles(projectAccess), "collab-web.1 project files");
+    const term = mountTsp(surface, { position, reader: true, roles,
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       files: {
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),

@@ -1,0 +1,228 @@
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { classes, localButton, plain, type NodeView, type Renderer } from "../common";
+import type { LoadImagePath } from "../content/blobs";
+import { useStore } from "../view";
+import { Segment } from "./chrome";
+import { useClipboard } from "./clipboard";
+import { FileViewer } from "./file-viewer";
+import { OpenLoadedImage } from "./image-preview";
+import { Icon } from "./symbols";
+
+type Preference = { shown: boolean; expanded: string[] };
+type FileEntry = { name: string; dir?: boolean; size?: number };
+type FileListing = { entries: FileEntry[]; more: number };
+type Listing = FileListing | { error: string };
+type Row = { path: string; depth: number; parent: string; entry?: FileEntry; note?: string; error?: boolean };
+
+export interface ProjectFiles {
+  list(path: string, signal: AbortSignal): Promise<FileListing>;
+  read(path: string, signal: AbortSignal): Promise<string>;
+  image: LoadImagePath;
+}
+
+const join = (parent: string, child: string) => parent ? `${parent}/${child}` : child;
+const image = /\.(?:gif|jpe?g|png|webp)$/i;
+const rootPath = "";
+
+function preferences(key: string): Preference {
+  try {
+    const stored = JSON.parse(localStorage.getItem(key) ?? "null");
+    if (typeof stored?.shown === "boolean" && Array.isArray(stored.expanded)) {
+      return { shown: stored.shown, expanded: stored.expanded.filter((id: unknown): id is string => typeof id === "string" && !!id) };
+    }
+  } catch { /* Storage does not control access to the files. */ }
+  return { shown: false, expanded: [] };
+}
+
+function visibleRows(listings: ReadonlyMap<string, Listing>, expanded: ReadonlySet<string>) {
+  const result: Row[] = [];
+  const append = (parent: string, depth: number) => {
+    const page = listings.get(parent);
+    const note = (text: string, error = false) => result.push({ path: parent, depth, parent, note: text, error });
+    if (!page) { note("Loading folder…"); return; }
+    if ("error" in page) { note(page.error, true); return; }
+    for (const entry of page.entries) {
+      const path = join(parent, entry.name);
+      result.push({ path, entry, depth, parent });
+      if (entry.dir && expanded.has(path)) append(path, depth + 1);
+    }
+    if (page.more) note(`${page.more} more`);
+    else if (!page.entries.length) note("Empty folder.");
+  };
+  append(rootPath, 1);
+  return result;
+}
+
+function FileTree({ id, root, provider, initial, onExpanded, close }: {
+  id: string; root: string; provider: ProjectFiles; initial: string[]; onExpanded(paths: string[]): void; close(): void;
+}) {
+  const store = useStore();
+  const openImage = useContext(OpenLoadedImage);
+  const rootName = root.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || root;
+  const [expanded, setExpanded] = useState(() => new Set(initial));
+  const [listings, setListings] = useState(new Map<string, Listing>());
+  const cache = useRef(new Map<string, Listing>());
+  const loading = useRef<AbortController | null>(null);
+  const [revision, refresh] = useState(0);
+  const [focused, focus] = useState<string>();
+  const [path, showFile] = useState<string>();
+  const { label: copyStatus, write } = useClipboard();
+  const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const rows = useMemo(() => visibleRows(listings, expanded), [listings, expanded]);
+  const items = useMemo(() => rows.filter(row => row.entry), [rows]);
+  const active = items.find(row => row.path === focused)?.path ?? items[0]?.path;
+
+  useEffect(() => {
+    const stop = new AbortController();
+    loading.current = stop;
+    const read = async (path: string) => {
+      if (stop.signal.aborted) return;
+      let listing = cache.current.get(path);
+      if (!listing) {
+        try { listing = await provider.list(path, stop.signal); }
+        catch (error) { listing = { error: error instanceof Error ? error.message : "Could not list this folder." }; }
+        if (stop.signal.aborted) return;
+        cache.current.set(path, listing);
+        setListings(new Map(cache.current));
+      }
+      if ("entries" in listing) for (const entry of listing.entries) {
+        if (entry.dir) {
+          const child = join(path, entry.name);
+          if (expanded.has(child)) await read(child);
+        }
+      }
+    };
+    void read(rootPath);
+    return () => { stop.abort(); loading.current = null; };
+  }, [provider, expanded, revision]);
+
+  function reload() {
+    loading.current?.abort();
+    cache.current.clear();
+    refresh(value => value + 1);
+  }
+  useEffect(() => {
+    const doc = buttons.current.values().next().value?.ownerDocument ?? document;
+    const back = () => { if (!doc.hidden) reload(); };
+    doc.addEventListener("visibilitychange", back);
+    return () => doc.removeEventListener("visibilitychange", back);
+  }, []);
+
+  function toggle(path: string, open: boolean) {
+    const next = new Set(expanded);
+    if (open) {
+      if ("error" in (cache.current.get(path) ?? {})) cache.current.delete(path);
+      next.add(path);
+    } else {
+      loading.current?.abort();
+      next.delete(path);
+      for (const cached of cache.current.keys()) if (cached === path || cached.startsWith(`${path}/`)) cache.current.delete(cached);
+      setListings(new Map(cache.current));
+    }
+    setExpanded(next);
+    onExpanded([...next]);
+  }
+  function choose(row: Row, target: HTMLButtonElement) {
+    if (row.entry?.dir) toggle(row.path, !expanded.has(row.path));
+    else if (image.test(row.path)) openImage(row.path, target, provider.image);
+    else showFile(row.path);
+  }
+  function move(target?: string) {
+    if (target !== undefined) buttons.current.get(target)?.focus();
+  }
+  function keys(event: KeyboardEvent<HTMLButtonElement>, row: Row, index: number) {
+    event.stopPropagation();
+    const next = items[index + 1];
+    switch (event.key) {
+      case "ArrowDown": move(next?.path); break;
+      case "ArrowUp": move(items[index - 1]?.path); break;
+      case "Home": move(items[0]?.path); break;
+      case "End": move(items.at(-1)?.path); break;
+      case "ArrowRight":
+        if (row.entry?.dir && !expanded.has(row.path)) toggle(row.path, true);
+        else if (next?.parent === row.path) move(next.path);
+        break;
+      case "ArrowLeft":
+        if (row.entry?.dir && expanded.has(row.path)) toggle(row.path, false);
+        else move(row.parent);
+        break;
+      default: return; // The button handles Space and Enter.
+    }
+    event.preventDefault();
+  }
+
+  let index = 0;
+  return <div className="sf-overlay at-side side-left inset sf-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
+    if (e.key !== "Escape" || e.defaultPrevented) return;
+    e.preventDefault(); e.stopPropagation(); close();
+  }}>
+    <button type="button" tabIndex={-1} aria-label="Close project files" className="sf-file-away" {...localButton(close)} />
+    <aside id={id} className="sf-ov-card sf-file-card" aria-label="Project files">
+      <header className="sf-ov-head">
+        <span className="sf-ov-ic"><Icon name="folder" /></span><span className="sf-ov-title" title={root}>{rootName}</span>
+        <span className="sf-ov-end">
+          <button type="button" aria-label={copyStatus ?? "Copy project path"} title={copyStatus ?? "Copy project path"} {...localButton(() => write(root))}>
+            <Icon name={copyStatus === "Copied" ? "check" : "copy"} />
+          </button>
+          <button type="button" aria-label="Refresh folders" title="Refresh folders" {...localButton(reload)}><Icon name="repeat" /></button>
+          <button type="button" aria-label="Close project files" title="Close project files" {...localButton(close)}><Icon name="x" /></button>
+        </span>
+      </header>
+      <div className="sf-ov-body sf-file-rows" role="tree" aria-label={rootName}>
+        {rows.map(row => {
+          const style = { "--sf-file-depth": row.depth - 1 } as CSSProperties;
+          if (!row.entry) return <div key={`note:${row.path}`} className="sf-file-note" role={row.error ? "alert" : "status"} style={style}>{row.note}</div>;
+          const at = index++;
+          const isOpen = row.entry.dir ? expanded.has(row.path) : undefined;
+          return <button key={row.path} type="button" role="treeitem" aria-level={row.depth} aria-expanded={isOpen} tabIndex={row.path === active ? 0 : -1}
+            className="sf-file-row" style={style} title={row.entry.name}
+            ref={element => { if (element) buttons.current.set(row.path, element); else buttons.current.delete(row.path); }}
+            onFocus={() => focus(row.path)} onKeyDown={event => keys(event, row, at)} onPointerDown={e => e.stopPropagation()}
+            onClick={e => { e.stopPropagation(); choose(row, e.currentTarget); }}>
+            <span className="sf-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
+            <Icon name={row.entry.dir ? "folder" : "file"} /><span className="sf-file-name">{row.entry.name}</span>
+          </button>;
+        })}
+      </div>
+    </aside>
+    {path !== undefined && <FileViewer key={path} path={path} provider={provider} store={store} close={() => showFile(undefined)} />}
+  </div>;
+}
+
+export function projectFolder(provider: ProjectFiles, keyPrefix: string): Renderer {
+  return { props: [], ownClick: true, View: view => {
+    const root = plain(view.node.props.spans ?? view.node.props.text);
+    return <ProjectFolder key={root} view={view} root={root} provider={provider} storageKey={`${keyPrefix}:${root}`} />;
+  } };
+}
+
+function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; root: string; provider: ProjectFiles; storageKey: string }) {
+  const [pref, setPref] = useState(() => preferences(storageKey));
+  const [layer, setLayer] = useState<Element | null>(null);
+  const trigger = useRef<HTMLDivElement>(null);
+  const id = useId();
+  useLayoutEffect(() => {
+    setLayer(trigger.current?.closest(".sf-surface")?.querySelector(":scope > .sf-layer") ?? null);
+  }, []);
+  function save(next: Preference) {
+    setPref(next);
+    try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Optional persistence. */ }
+  }
+  function close() {
+    save({ ...pref, shown: false });
+    trigger.current?.focus({ preventScroll: true });
+  }
+  const attrs = { ...view.attrs, ...localButton(() => pref.shown ? close() : save({ ...pref, shown: true })),
+    className: classes(view.attrs.className, "sf-act"), title: pref.shown ? "Close project files" : "Open project files",
+    role: "button", tabIndex: 0, "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      e.preventDefault(); e.stopPropagation();
+      if (pref.shown) close(); else save({ ...pref, shown: true });
+    } };
+  return <><Segment {...view} attrs={attrs} element={trigger} />
+    {pref.shown && layer && createPortal(<FileTree id={id} root={root} provider={provider} initial={pref.expanded}
+      onExpanded={expanded => save({ ...pref, expanded })} close={close} />, layer)}
+  </>;
+}

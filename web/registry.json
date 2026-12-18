@@ -134,7 +134,7 @@
       "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body", "collab.choice.tag",
       "collab.close", "collab.close.hint", "collab.close.lines", "collab.close.log", "collab.close.pending", "collab.close.sizing",
       "collab.context", "collab.context-chart", "collab.effort-step", "collab.inbox", "collab.keys", "collab.logo",
-      "collab.members", "collab.news", "collab.notify", "collab.plans", "collab.question.heading", "collab.reviews", "collab.rewind",
+      "collab.members", "collab.news", "collab.notify", "collab.plans", "collab.project-folder", "collab.question.heading", "collab.reviews", "collab.rewind",
       "collab.setup", "collab.setup.actions", "collab.setup.brand", "collab.setup.note", "collab.setup.rows", "collab.setup.title", "collab.shot", "collab.spin", "collab.stale",
       "collab.tip", "collab.version", "collab.warning", "collab.welcome", "collab.word", "omp.app.screen", "omp.autocomplete", "omp.composer.agent",
       "omp.composer.bar", "omp.composer.exit", "omp.composer.extras", "omp.composer.focus", "omp.composer.send", "omp.composer.stop",

@@ -24,7 +24,7 @@ const CHECK_EVERY: usize = 1024;
 const HIDDEN: &str = ".git";
 
 #[derive(Debug, PartialEq, Eq)]
-enum Refusal {
+pub(super) enum Refusal {
     /// The request does not name a path under the root.
     Path,
     /// The path resolves outside the root, as through a link.
@@ -84,7 +84,7 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
     }
 }
 
-fn refuse(input: &mut BufReader<TcpStream>, request: &wire::Request, refusal: Refusal) -> io::Result<()> {
+pub(super) fn refuse(input: &mut BufReader<TcpStream>, request: &wire::Request, refusal: Refusal) -> io::Result<()> {
     match refusal {
         Refusal::Path => reject(input, request, "400 Bad Request", "path"),
         Refusal::Outside => reject(input, request, "403 Forbidden", "outside"),
@@ -94,7 +94,7 @@ fn refuse(input: &mut BufReader<TcpStream>, request: &wire::Request, refusal: Re
 
 /// Resolves a root-relative, `/`-separated path. The canonical result must
 /// stay under the canonical root and outside every `.git` folder.
-fn locate(root: &Path, value: &str) -> Result<PathBuf, Refusal> {
+pub(super) fn locate(root: &Path, value: &str) -> Result<PathBuf, Refusal> {
     let mut path = root.to_path_buf();
     if !value.is_empty() {
         for part in value.split('/') {

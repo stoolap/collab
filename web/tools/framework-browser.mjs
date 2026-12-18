@@ -10,6 +10,7 @@ import { verifyBranchSplit } from "./branch-browser.mjs";
 import { verifyRecordedChanges } from "./changes-browser.mjs";
 import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
+import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout } from "./layout-browser.mjs";
@@ -30,7 +31,7 @@ import { verifyToolCopy } from "./tool-copy-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
 const args = process.argv.slice(2);
-const families = ["styles", "layout", "input", "recordings"];
+const families = ["styles", "layout", "input", "recordings", "files"];
 const selectFamily = args[0] === "--family";
 const family = selectFamily ? args.splice(0, 2)[1] : undefined;
 const run = name => !family || family === name;
@@ -112,6 +113,7 @@ try {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
+    if (run("layout") || run("files")) await verifyProjectFiles(ctx, gestures);
     if (run("styles")) {
       await verifyRichSpans(ctx);
       await verifyCursors(ctx);

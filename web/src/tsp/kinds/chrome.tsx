@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 import { object } from "../../engine";
 import { classes, number, ownClick, pick, text, type NodeView } from "../common";
 import { spans } from "./text";
@@ -73,7 +73,7 @@ export function Status(view: NodeView) {
   </div>;
 }
 
-export function Segment({ attrs, node, children, useNodeValue, canAct, emit }: NodeView) {
+export function Segment({ attrs, node, children, useNodeValue, canAct, emit, element }: NodeView & { element?: Ref<HTMLDivElement> }) {
   const p = node.props;
   const inStatus = useNodeValue(node.parent, parent => parent?.kind === "status");
   const min = object(p.min) ? p.min.w : undefined;
@@ -81,7 +81,7 @@ export function Segment({ attrs, node, children, useNodeValue, canAct, emit }: N
   const priority = typeof p.priority === "number" && Number.isFinite(p.priority) ? p.priority : undefined;
   const double = object(p.actions) ? text(p.actions.dblclick) : undefined;
   const roleIcon = text(p.role)?.match(/^omp\.status\.([\w-]+)$/)?.[1];
-  return <div {...attrs} className={classes(attrs.className, !!double && !attrs.onClick && "sf-act")}
+  return <div {...attrs} ref={element} className={classes(attrs.className, !!double && !attrs.onClick && "sf-act")}
     style={inStatus ? { ...attrs.style, minWidth: undefined } : attrs.style}
     data-priority={priority} data-min-columns={cols} data-min-fraction={number(min)}
     onDoubleClick={double ? e => { e.stopPropagation(); if (canAct()) emit({ ev: "action", act: double }); } : undefined}>

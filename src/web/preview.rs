@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::attachment::{Slot, Tab, reject};
-use super::{Shared, wire};
+use super::{Shared, tree, wire};
 use crate::harness::native::image::{IMAGE_MAX, kind};
 
 const REQUEST_MAX: usize = 16 << 10;
@@ -86,11 +86,21 @@ pub(super) fn claim<'a>(
 }
 
 pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
-    let Some((preview, path)) = claim(input, shared, id, request, length, Slot::Read, Tab::permits_preview)? else {
+    let project = !request.header("x-collab-files").is_empty();
+    let permits = if project { Tab::permits_files } else { Tab::permits_preview };
+    let Some((preview, path)) = claim(input, shared, id, request, length, Slot::Read, permits)? else {
         return Ok(());
     };
-    let Some(path) = resolve(&path) else {
-        return reject(input, request, "400 Bad Request", "path");
+    let path = if project {
+        match shared.root.as_deref().ok_or(tree::Refusal::Unavailable).and_then(|root| tree::locate(root, &path)) {
+            Ok(path) => path,
+            Err(refusal) => return tree::refuse(input, request, refusal),
+        }
+    } else {
+        let Some(path) = resolve(&path) else {
+            return reject(input, request, "400 Bad Request", "path");
+        };
+        path
     };
     let result = read_file(&path, IMAGE_MAX, || preview.active());
     if !preview.active() {

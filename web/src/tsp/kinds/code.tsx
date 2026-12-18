@@ -50,7 +50,7 @@ export function More({ count, open, tail, kind, toggle }: { count: number; open:
     <Icon name={open || tail ? "chevron-up" : "chevron-down"} /></button>;
 }
 
-export function CodeView({ node: { props: p }, attrs }: NodeView) {
+export function CodeView({ node: { props: p }, attrs }: { node: Pick<NodeView["node"], "props">; attrs: Pick<NodeView["attrs"], "className" | "style"> }) {
   const lines = sourceLines(text(p.text) ?? "");
   const lang = language(text(p.lang), text(p.path));
   const path = text(p.path);

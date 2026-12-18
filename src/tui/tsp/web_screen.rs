@@ -436,6 +436,7 @@ impl Browser {
             notify,
             bar: [ui::seg(path.clone())
                 .key("folder")
+                .prop("role", "collab.project-folder")
                 .prop("icon", "folder")
                 .prop("priority", -1)
                 .prop("max", serde_json::json!({"w": "28ch"}))
