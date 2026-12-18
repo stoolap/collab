@@ -323,6 +323,20 @@ export async function verifyRichSpans({ evaluate, shots, capture }) {
       getComputedStyle(root.querySelector(selector)).fontFamily);
     const meterColors = await paint("meter", dark, '[data-id="main.bars.parts.m"] .sf-mt-part', (root, selector) =>
       [...root.querySelectorAll(selector)].map(part => getComputedStyle(part).backgroundColor));
+    const codePanel = await paint("code", dark, '.sf-code', (root, selector) =>
+      getComputedStyle(root.querySelector(selector)).backgroundColor);
+    const markdownFill = await paint("md", dark, '.sf-md .code', (root, selector) => {
+      const pixel = document.createElement('canvas').getContext('2d');
+      pixel.fillStyle = getComputedStyle(root.querySelector(selector)).backgroundColor;
+      pixel.fillRect(0, 0, 1, 1);
+      return [...pixel.getImageData(0, 0, 1, 1).data];
+    });
+    assert.equal(codePanel, dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)", "bordered code panel fill");
+    if (dark) assert.deepEqual(markdownFill, [21, 27, 35, 255], "dark Markdown code keeps the panel fill");
+    else {
+      const [r, g, b, alpha] = markdownFill;
+      assert.ok(r === g && g === b && r < 255 && alpha === 255, "light Markdown code keeps a visible neutral fill");
+    }
     assert.notEqual(diff[0].color, diff[1].color, "diff signs use distinct addition and removal colors");
     for (const sign of diff) {
       assert.notEqual(sign.color, sign.normal, "diff signs are not the default label color");

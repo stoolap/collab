@@ -197,7 +197,7 @@
 .sf-rule { display: flex; align-items: center; gap: var(--theme-space-8); }
 .sf-rule:not(.v-note, .v-pin)::before, .sf-rule:not(.v-note, .v-pin)::after { content: ""; flex: 1; height: 1px; background: var(--outline); }
 .sf-rule.v-note .sf-rule-time { margin-inline-start: auto; }
-.sf-rule.v-note.framed { background: var(--card); padding: var(--theme-space-4) var(--theme-space-8); border-radius: var(--theme-radius-small); }
+.sf-rule.v-note.framed { background: var(--theme-inset-fill); padding: var(--theme-space-4) var(--theme-space-8); border-radius: var(--theme-radius-small); }
 .sf-rule-pill { border-radius: var(--theme-radius-round); background: var(--outline); padding-inline: var(--theme-rule-pill-inline); }
 .sf-spacer { height: 8px; flex: none; }
 .sf-spacer.sz-none { height: 0; }

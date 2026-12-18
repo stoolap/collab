@@ -40,7 +40,7 @@ export async function verifyThemeMeasures(evaluate) {
     return { before, after, fills };
   })()`);
   assert.deepEqual(result, { before: ["12px", "6px", "6px", "6px"], after: ["18px", "10px", "9px", "10px"],
-    fills: ["rgb(246, 248, 250)", panelFill(false)] }, "theme measures change; the card and floating tip keep distinct fills");
+    fills: [panelFill(false), panelFill(false)] }, "theme measures change; the card and floating tip match the light page fill");
   console.log("Chromium: changing theme measures resizes the card and button");
 }
 
