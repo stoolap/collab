@@ -174,7 +174,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
           {blob && <><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(-1)}><Icon name="minus" /></button>
           <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(1)}><Icon name="plus" /></button>
           <button type="button" aria-label={scale === undefined ? "Actual size" : "Fit to window"} onClick={toggleSize}>{scale === undefined ? "1:1" : "Fit"}</button></>}
-          <button type="button" data-autofocus aria-label="Close image" title="Close image" onClick={close}><Icon name="x" /></button>
+          <button type="button" data-autofocus aria-label="Close image" title="Close image (Esc)"onClick={close}><Icon name="x" /></button>
         </header>
         {!blob && local && <p className="sf-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
         {blob && <div ref={stage} className="sf-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}

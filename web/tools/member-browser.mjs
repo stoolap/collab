@@ -122,7 +122,7 @@ export async function verifyMembersPicker({ evaluate, send }, { clickKind, harne
       secondary: css('.pk-scope:not(.on) .lbl').color !== name, edge: getComputedStyle(scope).boxShadow !== 'none',
       ring: css('.pk-dot[data-tone="muted"]').borderTopWidth === '1px' && css('.pk-dot[data-tone="muted"]').backgroundColor === 'rgba(0, 0, 0, 0)',
       dot: css('.pk-dot[data-tone="success"]').backgroundColor !== 'rgba(0, 0, 0, 0)',
-      esc: css('.pk-esc .kbd').boxShadow, preview: rect('.pk-pv').width, current: css('.pk-row.cur .pk-cur svg').color,
+      esc: [rect('.pk-esc').width, rect('.pk-esc').height, !!get('.pk-esc svg'), get('.pk-esc').title], preview: rect('.pk-pv').width, current: css('.pk-row.cur .pk-cur svg').color,
       contrast: (${visibleContrast})(root, '.pk-sheet *, .pk-scopemenu *'),
       effort: css('[data-id="high"]').color !== css('[data-id="xhigh"]').color,
       groups: [...root.querySelectorAll('.pk-pv .sf-buttons')].every(el => getComputedStyle(el).boxShadow === 'none'),
@@ -136,7 +136,7 @@ export async function verifyMembersPicker({ evaluate, send }, { clickKind, harne
     if (width === 360) await clickKind(".pk-scopebtn");
     const got = await evaluate(measure);
     const where = `Members ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
-    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", "none", "wrap"], where);
+    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", [28, 26, true, "Close (Esc)"], "wrap"], where);
     assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
     assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
     assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);

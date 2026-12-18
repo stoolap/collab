@@ -340,8 +340,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         {searchRow}
         <span className="pk-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
         {headActions.length > 0 && <span className="pk-hacts">{headActions.map(a => actionButton(a, "pk-hact"))}</span>}
-        {!actions.some(escapes) && <button type="button" className="pk-esc sf-act" data-pk="act" data-v={escape} title="Close  esc"
-          onClick={e => { e.stopPropagation(); action(escape); }}><span className="kbd">esc</span></button>}
+        {!actions.some(escapes) && <button type="button" className="pk-esc sf-act" data-pk="act" data-v={escape} title="Close (Esc)"
+          aria-label="Close (Esc)" onClick={e => { e.stopPropagation(); action(escape); }}><Icon name="x" /></button>}
       </div>}
       {narrow && menu && <div className="pk-scopemenu" role="menu">{scopeList()}</div>}
       <div className="pk-body">

@@ -11,18 +11,20 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
   // A `buttons` group's size wins over the button's own.
   const groupSize = useNodeValue(node.parent, parent => parent?.kind === "buttons" ? pick(parent.props.size, sizes) : undefined);
-  const label = text(p.text) ?? "";
-  const icon = text(p.icon);
+  // Tern draws a sheet's close button as the key cap "esc"; the page draws an X and keeps the key in its title.
+  const close = text(p.text) === "esc" && !text(p.icon);
+  const label = close ? "" : text(p.text) ?? "";
+  const icon = close ? "x" : text(p.icon);
   const reason = text(p.disabled);
   const disabled = p.disabled === true || !!reason;
   const busy = p.busy === true;
   const handlers = ownClick(press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
     ? undefined : action(current, "click") ?? "click", act => emit({ ev: "action", act })));
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
-  return <button type="button" {...attrs} {...handlers}
+  return <button type="button" {...attrs} {...handlers} aria-label={close ? "Close (Esc)" : attrs["aria-label"]}
     className={classes(attrs.className, !disabled && !busy && "sf-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
-    data-variant={pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={groupSize ?? pick(p.size, sizes) ?? "md"}
-    title={reason ?? attrs.title ?? (label && keys.length ? `${label}  ${keys.join(" ")}` : undefined)}
+    data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={groupSize ?? pick(p.size, sizes) ?? "md"}
+    title={reason ?? (close ? "Close (Esc)" : attrs.title) ?? (label && keys.length ? `${label}  ${keys.join(" ")}` : undefined)}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
     {busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : icon && <span className="sf-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="sf-btn-label">{label}</span>}

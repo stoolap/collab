@@ -301,7 +301,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
           : <button type="button" {...localButton(() => { setRaw(true); setEditing(true); })}>Edit</button>)}
         {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
           {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
-        <button type="button" aria-label="Close file" title="Close" data-autofocus {...localButton(close)}><Icon name="x" /></button>
+        <button type="button" aria-label="Close file" title="Close (Esc)"data-autofocus {...localButton(close)}><Icon name="x" /></button>
       </div>
     </header>
     <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">

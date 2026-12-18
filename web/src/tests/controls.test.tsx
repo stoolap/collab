@@ -200,6 +200,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
       { id: "go", k: "button", p: { text: "Deploy", variant: "primary", keys: ["cmd", "enter"], icon: "send" } },
       { id: "why", k: "button", p: { text: "Publish", disabled: "Sign in to publish", title: "Ignored" } },
       { id: "more", k: "button", p: { icon: "more", title: "More", variant: "odd" } },
+      { id: "esc", k: "button", p: { text: "esc", size: "sm", title: "Close", aria: "Close" } },
       { id: "group", k: "buttons", p: { variant: "toolbar", size: "sm", label: "View" }, c: [
         { id: "find", k: "button", p: { icon: "search", size: "md", on: true } },
       ] },
@@ -220,6 +221,10 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(view.node("why").getAttribute("aria-disabled")).toBe("true");
   expect(view.node("more").className).toContain("only-ic");
   expect(view.node("more").dataset.variant).toBe("default");
+  // Tern's "esc" close cap draws an X here; the title keeps the key.
+  const esc = view.node("esc");
+  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf sf-button sf-act only-ic", "quiet", "sm"]);
+  expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".sf-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
   expect(view.node("group").getAttribute("role")).toBe("toolbar");
   expect(view.node("group").getAttribute("aria-label")).toBe("View");
   expect(view.node("find").dataset.size).toBe("sm");

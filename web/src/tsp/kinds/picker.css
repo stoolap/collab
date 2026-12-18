@@ -28,8 +28,7 @@
 .pk-main > .pk-search > .pk-ic { margin-right: var(--theme-space-10); }
 .pk-count { flex: none; margin-left: auto; font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); }
 .pk-esc, .pk-hact, .pk-scopebtn, .pk-btn, .pk-tab, .pk-schip, .pk-scope, .pk-lv-step { border: 0; font: inherit; font-weight: var(--theme-medium); color: inherit; background: none; }
-.pk-esc { flex: none; display: inline-flex; align-items: center; height: 26px; padding: 0 var(--theme-space-3); border-radius: var(--theme-radius-small); }
-.pk-esc .kbd { display: inline-grid; place-items: center; min-height: calc(var(--theme-badge-line) + var(--theme-space-4)); min-width: 28px; border-radius: var(--theme-radius-small); color: var(--sf-t3); background: var(--sf-fill); box-shadow: none; }
+.pk-esc { flex: none; display: inline-grid; place-items: center; width: 28px; height: 26px; padding: 0; border-radius: var(--theme-radius-small); color: var(--sf-t3); }
 .pk-hacts { flex: none; display: inline-flex; align-items: center; gap: var(--theme-space-2); }
 .pk-hact { display: inline-flex; align-items: center; justify-content: center; width: 26px; min-height: calc(var(--theme-ui-line) + var(--theme-space-6)); padding: 0; border-radius: var(--theme-radius-small); }
 .pk-hact .ico { width: 15px; height: 15px; }

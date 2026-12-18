@@ -38,9 +38,9 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   const wide = await bounds();
   assert.ok(wide.list.right <= wide.detail.left && wide.list.width < wide.detail.width && wide.detail.width > 700,
     `list and diff share the available width: ${JSON.stringify(wide)}`);
-  // One esc, at the right end of the panel's head; one line under the head, one between the panes, no frame around them.
+  // One close X, at the right end of the panel's head; one line under the head, one between the panes, no frame around them.
   const edges = () => inspect(`
-    const head = box('.sf-ov-head'), esc = [...root.querySelectorAll('.sf-ov-card button')].filter(b => b.textContent.trim() === 'esc');
+    const head = box('.sf-ov-head'), esc = [...root.querySelectorAll('.sf-ov-card button[aria-label="Close (Esc)"]')];
     const edge = getComputedStyle(get('.sf-split-box'));
     return { escs: esc.length, inHead: !!esc[0]?.closest('.sf-ov-head'), gap: Math.round(head.right - esc[0].getBoundingClientRect().right),
       listHead: !!get('.pk-head'), frame: edge.borderTopWidth + ' ' + edge.borderLeftWidth, grips: root.querySelectorAll('.sf-split-grip').length };`);
@@ -53,7 +53,7 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   assert.deepEqual(queryRow, { text: "ab|cd", before: 0, after: 0, icon: 10, height: 44 }, `query row: ${JSON.stringify(queryRow)}`);
   const wideEdges = await edges();
   assert.ok(wideEdges.escs === 1 && wideEdges.inHead && wideEdges.gap < 40 && !wideEdges.listHead && wideEdges.frame === "0px 0px" && wideEdges.grips === 1,
-    `one esc at the head's end and no frame or list head: ${JSON.stringify(wideEdges)}`);
+    `one close X at the head's end and no frame or list head: ${JSON.stringify(wideEdges)}`);
   const { x, y } = await evaluate("window.centerOf('.sf-split-handle')");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x - 85, y, button: "left", buttons: 1 });

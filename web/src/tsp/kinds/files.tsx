@@ -186,7 +186,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
             <Icon name={copyStatus === "Copied" ? "check" : "copy"} />
           </button>
           <button type="button" aria-label="Refresh folders" title="Refresh folders" {...localButton(reload)}><Icon name="repeat" /></button>
-          <button type="button" aria-label="Close project files" title="Close project files" {...localButton(close)}><Icon name="x" /></button>
+          <button type="button" aria-label="Close project files" title="Close project files (Esc)" {...localButton(close)}><Icon name="x" /></button>
         </span>
       </header>
       <div className="sf-ov-body sf-file-rows" role="tree" aria-label={rootName}>

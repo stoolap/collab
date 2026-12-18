@@ -167,7 +167,7 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect(rows[5].querySelector(".pk-lead")!.className).toBe("pk-lead none");
   expect(view.$(".pk-pv-empty").textContent).toBe("Nothing to preview");
   // The head esc gives way to a bar action bound to Escape.
-  expect(view.$(".pk-esc")).not.toBeNull();
+  expect([view.$(".pk-esc").textContent, view.$(".pk-esc").title, !!view.$(".pk-esc svg.ico")]).toEqual(["", "Close (Esc)", true]);
   expect([...picker.querySelectorAll(".pk-bar > *")].map(el => el.className)).toEqual(["pk-bar-fill", "pk-btn sf-act primary"]);
   expect(view.$(".pk-btn.primary").title).toBe("Use  enter");
   expect(view.shadow().querySelector(".sf-region.sf-main")!.classList.contains("sf-covered")).toBe(true);
