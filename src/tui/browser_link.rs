@@ -15,6 +15,8 @@ pub(super) struct Link {
     server: Option<Server>,
     restart: Option<RestartState>,
     pub(super) allowed: Option<AllowedOrigin>,
+    /// The person's `--port`; a restart keeps the inherited listener instead.
+    pub(super) port: Option<u16>,
     worker: Option<Build>,
     refresh_pending: bool,
     served_tree: Option<String>,
@@ -90,6 +92,7 @@ impl Link {
             server: None,
             restart,
             allowed: None,
+            port: None,
             worker: None,
             refresh_pending: false,
             served_tree: None,
@@ -273,7 +276,7 @@ impl Link {
                     }
                     return Ok(true);
                 } else {
-                    self.server = Some(Server::start_with_origin(assets, Arc::new(self.inbox.clone()), data, root, self.allowed.clone())?);
+                    self.server = Some(Server::start_with_origin(assets, Arc::new(self.inbox.clone()), data, root, self.allowed.clone(), self.port)?);
                     if self.interrupt.is_none() && !self.recording {
                         open(self.server.as_ref().and_then(|server| server.port().ok()));
                     }
@@ -525,6 +528,21 @@ mod refresh_tests {
         assert!(!server.pairing_code_pending());
         assert!(link.warning.is_none() && link.window.is_none());
         assert_eq!(link.served_tree.as_deref(), Some("fixed"));
+    }
+
+    /// A restart reads `--port` again but serves the inherited listener on
+    /// that port: binding it again would fail as in use.
+    #[test]
+    fn a_restart_with_port_keeps_the_inherited_listener() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut link = Link::new(false, Some(RestartState::holding(listener)));
+        link.port = Some(port);
+        let (send, receive) = mpsc::sync_channel(1);
+        send.send(Built { tree: None, result: Ok(Some(assets("page"))) }).unwrap();
+        link.worker = Some(Build { stop: Arc::new(AtomicBool::new(false)), result: receive, thread: std::thread::spawn(|| {}), automatic: false });
+        assert!(link.finish_build(None, Path::new("/test")).unwrap());
+        assert_eq!(link.server.as_ref().unwrap().port().unwrap(), port);
     }
 }
 

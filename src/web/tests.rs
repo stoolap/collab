@@ -69,7 +69,7 @@ fn https_server(root: &Path) -> (Server, mpsc::Receiver<Attached>) {
     let assets = Assets::embedded(manifest.as_bytes(), &files).unwrap();
     let (send, inbox) = mpsc::channel();
     let allowed = AllowedOrigin::parse(HTTPS_ORIGIN).unwrap();
-    (Server::start_with_origin(assets, Arc::new(TestInbox(Mutex::new(0), send)), None, root, Some(allowed)).unwrap(), inbox)
+    (Server::start_with_origin(assets, Arc::new(TestInbox(Mutex::new(0), send)), None, root, Some(allowed), None).unwrap(), inbox)
 }
 
 /// The proxy keeps these browser headers and connects to the loopback listener.
@@ -1133,4 +1133,36 @@ fn a_new_start_takes_the_last_port_and_refuses_the_old_tab() {
     let moved = other.port().unwrap();
     assert_ne!(moved, port);
     assert_eq!(std::fs::read_to_string(data.path().join(PORT_FILE)).unwrap(), moved.to_string());
+}
+
+/// `--port N` binds N or fails: no other port. It is kept for later starts.
+#[test]
+fn a_chosen_port_is_bound_kept_and_never_replaced() {
+    let data = tempfile::tempdir().unwrap();
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let chosen = free.local_addr().unwrap().port();
+    drop(free);
+    std::fs::write(data.path().join(PORT_FILE), "1").unwrap();
+    let listener = bind_saved(Some(data.path()), Some(chosen)).unwrap();
+    assert_eq!(listener.local_addr().unwrap(), SocketAddrV4::new(Ipv4Addr::LOCALHOST, chosen).into());
+    assert_eq!(std::fs::read_to_string(data.path().join(PORT_FILE)).unwrap(), chosen.to_string());
+
+    // in use: the error names the port, and the saved port does not move
+    let err = bind_saved(Some(data.path()), Some(chosen)).unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::AddrInUse);
+    assert_eq!(err.to_string(), format!("Port {chosen} is in use. Choose another port with --port."));
+    assert_eq!(std::fs::read_to_string(data.path().join(PORT_FILE)).unwrap(), chosen.to_string());
+    drop(listener);
+
+    // a later start without the option takes it
+    assert_eq!(bind_saved(Some(data.path()), None).unwrap().local_addr().unwrap().port(), chosen);
+}
+
+#[test]
+fn only_a_port_in_use_is_called_in_use() {
+    let denied = port_error(80, io::Error::from(io::ErrorKind::PermissionDenied));
+    assert_eq!(denied.kind(), io::ErrorKind::PermissionDenied);
+    assert!(denied.to_string().starts_with("Cannot use port 80: "), "{denied}");
+    assert!(denied.to_string().ends_with(". Choose another port with --port."), "{denied}");
+    assert!(!denied.to_string().contains("in use"), "{denied}");
 }

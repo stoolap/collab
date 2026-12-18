@@ -22,6 +22,7 @@ pub struct BrowserOptions {
     pub headless: bool,
     pub expected_restart: bool,
     pub allowed: Option<crate::web::AllowedOrigin>,
+    pub port: Option<u16>,
 }
 
 /// Run the ordinary screen with /web, or start the same group without a Tern or terminal view.
@@ -33,15 +34,15 @@ pub fn run_browser_enabled(
     resume: Option<&ResumeToken>,
     browser: BrowserOptions,
 ) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
-    let BrowserOptions { headless, expected_restart, allowed } = browser;
+    let BrowserOptions { headless, expected_restart, allowed, port } = browser;
     let restart = crate::web::take_restart(&paths.data, expected_restart)?;
-    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart, allowed })
+    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart, allowed, port })
 }
 
 enum Screen {
     Local,
     Transport(WebScreenInbox, bool),
-    Browser { headless: bool, restart: Option<crate::web::RestartState>, allowed: Option<crate::web::AllowedOrigin> },
+    Browser { headless: bool, restart: Option<crate::web::RestartState>, allowed: Option<crate::web::AllowedOrigin>, port: Option<u16> },
 }
 
 fn run_inner(
@@ -103,10 +104,11 @@ fn run_inner(
     let (tx, rx) = mpsc::channel::<Ev>();
     let (link, web) = match screen {
         Screen::Transport(web, _) => (None, Some(web)),
-        Screen::Browser { restart, allowed, .. } if headless || tsp.is_some() => {
+        Screen::Browser { restart, allowed, port, .. } if headless || tsp.is_some() => {
             let start = headless || restart.is_some();
             let mut link = browser_link::Link::new(headless, restart);
             link.allowed = allowed;
+            link.port = port;
             if start {
                 link.request(&paths.data, Some(tx.clone()))?;
             }

@@ -80,7 +80,11 @@ fn web_only_accepts_the_serve_subcommand_and_one_directory() {
     assert_eq!((code, err.as_str()), (0, ""));
     assert!(help.starts_with("usage: collab web serve [DIR]"));
     assert_eq!(collab(&["web", "serve", "--help"]).1, help);
-    for args in [vec!["web"], vec!["web", "start"], vec!["web", "serve", "one", "two"], vec!["web", "serve", "--dir"]] {
+    for args in [vec!["web"], vec!["web", "start"], vec!["web", "serve", "one", "two"], vec!["web", "serve", "--dir"]]
+        .into_iter()
+        .chain(["0", "65536", "-1", "x", "80x"].map(|port| vec!["web", "serve", "--port", port]))
+        .chain([vec!["web", "serve", "--port"], vec!["web", "serve", "--port", "8090", "--port", "8091"]])
+    {
         let (code, out, error) = collab(&args);
         assert_eq!((code, out.as_str(), error.trim_end()), (2, "", help.trim_end()));
     }

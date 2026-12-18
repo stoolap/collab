@@ -47,6 +47,14 @@ pub struct RestartState {
     credential: Option<Credential>,
 }
 
+#[cfg(test)]
+impl RestartState {
+    /// A handoff of `listener` with no credential, as a restart recovers it.
+    pub(crate) fn holding(listener: TcpListener) -> Self {
+        Self { listener, credential: None }
+    }
+}
+
 impl Server {
     /// Close the old page with the restart reason. Call after members have stopped.
     pub fn prepare_restart(mut self, dir: &Path) -> io::Result<RestartGuard> {

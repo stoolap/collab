@@ -92,7 +92,7 @@ const COMMANDS: &[(&str, &str, &str, &str)] = &[
         "up",
         "run the group for a directory on this screen (the default)",
         "\
-usage: collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M] [--allow-origin HTTPS_ORIGIN]
+usage: collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M] [--allow-origin HTTPS_ORIGIN] [--port N]
 
 Runs the group for the project in DIR (default .) on this screen. The members
 are the ones it last ran with there, each going on with its session; alice,
@@ -120,6 +120,8 @@ bob and carol the first time.
                          Members start in auto. Antigravity starts in
                          default and uses default for auto and
                          bypassPermissions.
+  --port N               serve the web page on 127.0.0.1:N (1 to 65535);
+                         later starts keep N
 
 In the group, /help lists the screen's commands.
 
@@ -143,9 +145,10 @@ socket only, for members that join on their own (collab mcp --as NAME).",
         "web",
         "open the group in a local browser",
         "\
-usage: collab web serve [DIR] [--allow-origin HTTPS_ORIGIN]
+usage: collab web serve [DIR] [--allow-origin HTTPS_ORIGIN] [--port N]
 
 Run the group for DIR (default .) and print a loopback address and pairing code.
+With --port N, use 127.0.0.1:N (1 to 65535); later starts keep N.
 Press Enter for a new code. Press Ctrl+C to stop the group.
 In a running Tern session, use /web instead.",
     ),
@@ -656,12 +659,14 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     let mut dir = None;
     let mut members = None;
     let mut allowed = None;
+    let mut port = None;
     let mut opts = Options { model: None, permission_mode: None, human: String::new(), resume: Vec::new(), name: None, hub: None };
     let mut it = args.iter();
     let usage = || usage(if browser_only { "web" } else { "up" });
     while let Some(a) = it.next() {
         match a.as_str() {
             "--allow-origin" if allowed.is_none() => allowed = Some(collab::web::AllowedOrigin::parse(it.next().ok_or_else(usage)?)?),
+            "--port" if port.is_none() => port = Some(it.next().and_then(|n| n.parse::<u16>().ok()).filter(|&n| n != 0).ok_or_else(usage)?),
             "--members" if !browser_only => members = Some(it.next().ok_or_else(usage)?.clone()),
             "--model" if !browser_only => opts.model = Some(it.next().ok_or_else(usage)?.clone()),
             "--permission-mode" if !browser_only => opts.permission_mode = Some(permission_mode(it.next().ok_or_else(usage)?)?.into()),
@@ -699,7 +704,7 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     let expected = windows_restarts(resume)?;
     #[cfg(not(windows))]
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
-    let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed };
+    let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
     let (restart, web) = tui::run_browser_enabled(paths, names, opts, setup, resume, browser)?;
     if restart {
         // the same command again, from the file a new build may have replaced
