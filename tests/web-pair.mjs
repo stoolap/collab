@@ -72,7 +72,8 @@ async function verifyLayout(width) {
   const [w, h] = layout.slot;
   assert.ok(w >= 34 && w < h && h >= 48, `${width}px: expected readable slots taller than wide, got ${w}×${h}`);
   assert.deepEqual(layout.font, [width === 320 ? 24 : 32, 600]);
-  if (width > 320) assert.ok(Math.abs(w - 48) <= 2 && h === 64, `Desktop slot: ${w}×${h}`);
+  // 384px card, 1.5rem padding and .375rem gaps at the 14px root font: about 51px
+  if (width > 320) assert.ok(Math.abs(w - 51) <= 2 && h === 64, `Desktop slot: ${w}×${h}`);
 }
 async function shot(name) {
   const directory = process.env.COLLAB_WEB_PAIR_SHOTS;
