@@ -71,8 +71,9 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
                 .key(n.to_string())
                 .gap(ui::Gap::Md)
                 .prop("align", "start")
+                .role("collab.keys.row")
                 .child(ui::text(k).key("k").prop("min", serde_json::json!({ "w": KEY_W })).prop("max", serde_json::json!({ "w": KEY_W })))
-                .child(ui::text(what).key("a").prop("grow", 1))
+                .child(ui::text(what).key("a").role("collab.keys.what").prop("grow", 1))
         }))
     };
     let keys = KEYS.iter().map(|(head, keys)| {

@@ -32,7 +32,8 @@
 .sf-overlay.sz-lg .sf-ov-card { width: 720px; }
 .sf-overlay.sz-full { padding: var(--theme-space-8); }
 .sf-overlay.sz-full .sf-ov-card { flex: 1; align-self: stretch; width: auto; border-radius: var(--theme-radius-card); }
-.sf-overlay:is(.at-node, .at-caret) .sf-ov-card { position: absolute; left: 0; top: 0; }
+/* Placed with an 8px margin on each side (overlay.tsx), so a narrow window keeps the whole card in it. */
+.sf-overlay:is(.at-node, .at-caret) .sf-ov-card { position: absolute; left: 0; top: 0; max-width: calc(100% - 2 * var(--theme-space-8)); }
 /* In Tern a popup at a node or caret takes presses over a modal sheet's backdrop. */
 .sf-overlay:is(.at-node, .at-caret) { z-index: 1; }
 .sf-ov-card.lost { visibility: hidden; }

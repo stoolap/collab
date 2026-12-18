@@ -713,10 +713,10 @@ impl Window {
 }
 
 /// The labelled field around `input`. The first setup's column is as wide
-/// as its widest child, so the field asks for the width of its text.
+/// as its widest child, so the field asks for the width of its text; its
+/// role caps that at the panel's width in a narrow window (collab.css).
 fn field_of<M>(label: &str, input: tern_sdk::ui::Input<M>) -> tern_sdk::ui::Field<M> {
-    use tern_sdk::ui::{Bound, Extent};
-    tern_sdk::ui::field(label).key("field").min(Bound::w(Extent::Ch(44.0))).child(input)
+    tern_sdk::ui::field(label).key("field").role("collab.signin.field").child(input)
 }
 
 /// Opens `url` in a browser on collab's machine, off the UI thread; whether

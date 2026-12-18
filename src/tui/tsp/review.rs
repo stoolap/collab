@@ -1098,7 +1098,9 @@ impl App {
             }
             (None, _) => ui::empty("No change against the main checkout").key("none").into(),
         };
-        let split = ui::split().key("split").dir(ui::SplitDir::Row).sizes(vec![0.28, 0.72]).prop("grow", 1).child(list).child(shown);
+        // As in Branch: in a narrow window the files go over the diff, not beside it.
+        let dir = if self.surface.cols != 0 && self.surface.cols < 110 { ui::SplitDir::Col } else { ui::SplitDir::Row };
+        let split = ui::split().key("split").dir(dir).sizes(vec![0.28, 0.72]).prop("grow", 1).child(list).child(shown);
         let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(split);
         // the note on the line picked, Enter adds it
         if let (Some((row, _)), Some((path, patch, _))) = (&self.noting, files.get(*pick)) {

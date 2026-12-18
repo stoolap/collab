@@ -5,6 +5,9 @@
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
 /* Help's keys start a little under their group's head, not against it */
 [data-role='collab.keys'] { margin-top: 8px; }
+/* In a narrow sheet a key's description goes under it, not into a column a few words wide. */
+[data-role='collab.keys.row'] { flex-wrap: wrap; row-gap: 2px; }
+[data-role='collab.keys.what'] { flex-basis: 24ch; min-width: 0; }
 /* Let CSS fit the task title to the final row width, after reserving the button. */
 [data-role='collab.plans'] > .sf-row > .sf-text:first-child { flex: 1 1 auto; min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-role='collab.plans'] > .sf-row > .sf-text:not(:first-child) { max-width: 50%; }
@@ -56,6 +59,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.setup'] > [data-role='collab.brand.body'] > * { flex-shrink: 0; }
 [data-role='collab.setup.title'] { max-width: 100%; align-self: center; font-weight: 600; }
 [data-role='collab.setup.actions'] { margin-top: 10px; }
+/* A sign-in field asks for the width of its text, but no wider than its panel: the text scrolls inside it. */
+[data-role='collab.signin.field'] { min-width: min(44ch, 100%); }
 /* the trust list: where an entry is, apart from its command below it */
 [data-role='collab.trust.place'] { margin-top: 6px; font-weight: 600; }
 [data-role='collab.setup.note'] { margin-top: 6px; font-size: var(--theme-detail-size, 13px); line-height: var(--theme-detail-line, inherit); }

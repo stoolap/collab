@@ -6631,6 +6631,12 @@ fn the_diff_panel_shows_a_file_at_a_time_and_the_verdict_buttons() {
     app.diff.as_mut().unwrap().0 = None;
     let p = app.diff_panel().unwrap().to_json().to_string();
     assert!(p.contains(r#""path":"README.md""#) && !p.contains("omp.review.diff") && !p.contains("Approve"));
+    // as in Branch, a narrow window puts the files over the diff
+    let dir = |app: &App| keyed(keyed(&app.diff_panel().unwrap().to_json(), "body"), "split")["p"]["dir"].clone();
+    app.surface.cols = 150;
+    assert_eq!(dir(&app), "row");
+    app.surface.cols = 47;
+    assert_eq!(dir(&app), "col");
 }
 
 #[test]
