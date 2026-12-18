@@ -56,6 +56,10 @@
   padding: var(--theme-space-4) var(--theme-space-8) var(--theme-space-4) var(--theme-space-12); border-bottom: 1px solid var(--theme-border);
 }
 .sf-changes-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-changes-selected-path { display: flex; align-items: center; }
+.sf-changes-selected-path > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sf-changes-selected-path > :last-child { flex-shrink: 0; max-width: 100%; }
+.sf-changes button.sf-changes-open-file { display: block; font-weight: var(--theme-semibold); text-decoration: underline; }
 .sf-changes-dir-name, .sf-changes-count, .sf-changes-files-head, .sf-changes-files .sf-changes-dir, .sf-changes-note { color: var(--theme-muted); }
 .sf-changes-tools { display: flex; align-items: center; gap: var(--theme-space-4); margin-inline-start: auto; }
 .sf-changes-modes { display: flex; padding: var(--theme-space-2); border-radius: var(--theme-radius-small); background: var(--theme-hover-fill); }

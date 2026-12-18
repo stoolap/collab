@@ -179,7 +179,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await clickKind(".sf-file-image");
     await wait("projectCalls.includes('image:art/logo.png')");
     await harness("key", "Escape");
-    await clickKind(".sf-file-viewer .sf-changes-bar button:not([data-autofocus])");
+    await clickKind(".sf-file-mode");
     await wait(`${node(".sf-file-viewer .sf-ln")}?.textContent.includes('# Paper Kite')`);
     await harness("key", "Escape");
     assert.equal(await evaluate(`${root}.activeElement.title`), "README.md");
@@ -248,6 +248,97 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     if (shots) await capture(`project-files-and-messages-1470-${dark ? "dark" : "light"}`);
   }
   console.log("Chromium: project links and previews still work; Markdown measures match the stream");
+  await verifyFileNavigation({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, key, rootPath });
+}
+
+async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, key, rootPath }) {
+  const change = (id, path, status) => ["add", id, "main", null, { id, k: "tool", p: {
+    name: "edit", status, meta: ["+120"], collapsible: true, collapsed: true,
+  }, c: [{ id: `${id}.diff`, k: "diff", p: { path, hunks: [
+    { oldStart: 1, newStart: 1, lines: Array.from({ length: 60 }, (_, i) => `+first change ${i}`) },
+    { oldStart: 90, newStart: 150, lines: Array.from({ length: 60 }, (_, i) => `+second change ${i}`) },
+  ] } }] }];
+  const recorded = scrollFrame(2, [change("inside", `${rootPath}/docs/README.md`, "done"),
+    change("outside", "/elsewhere/notes.txt", "done"), change("ongoing", "notes.txt", "running")]);
+  const apply = record => evaluate(`kind.accept(${JSON.stringify(record)})`);
+  const button = name => `button[aria-label=${JSON.stringify(name)}]`;
+  const viewer = name => `.sf-file-viewer ${button(name)}`;
+  const diff = node(".sf-changes-diff");
+  const fullFile = button("Open full file: docs/README.md");
+  const click = selector => evaluate(`${node(selector)}.click()`);
+  const previous = viewer("Previous file"), next = viewer("Next file");
+  for (const [width, dark] of [[1100, false], [1100, true], [360, false]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
+    await draw(dark);
+    await apply(recorded);
+    await wait(node(".sf-changes-stat"));
+    await click(".sf-changes-stat");
+    await wait(node('.sf-changes-file[title="/elsewhere/notes.txt"]'));
+    await click('.sf-changes-file[title="/elsewhere/notes.txt"]');
+    assert.equal(await evaluate(`!!${node(".sf-changes-open-file")}`), false);
+    await click(`.sf-changes-file[title="${rootPath}/docs/README.md"]`);
+    await click(button("Two columns"));
+    await click(button("Next change"));
+    await evaluate(`${diff}.scrollTop += 20`);
+    const top = await evaluate(`${diff}.scrollTop`);
+    assert.ok(top > 0);
+    await evaluate(`${node(fullFile)}.focus()`);
+    await harness("key", "Enter");
+    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite'`);
+    assert.match(await evaluate(`${node(".sf-file-details")}.textContent`), /^\d+ lines · UTF-8$/);
+    assert.ok(await evaluate(`${node(previous)}.disabled && ${node(next)}.disabled`));
+    await harness("key", "Escape");
+    await wait(`${root}.activeElement === ${node(fullFile)}`);
+    assert.equal(await evaluate(`${diff}.scrollTop`), top);
+    assert.equal(await evaluate(`${node(".sf-changes-count")}.textContent`), "2/2");
+    assert.equal(await evaluate(`${node(button("Two columns"))}.getAttribute('aria-pressed')`), "true");
+    await harness("key", "Enter");
+    await wait(node(".sf-file-viewer h1"));
+    await click(viewer("Show folder: docs"));
+    await wait(`!${diff} && !${node(".sf-file-viewer")} && ${root}.activeElement === ${node(row("docs"))}`);
+    await harness("key", "Escape");
+    await clickKind('.sf-file-link[title="build.rs:12"]');
+    await wait(`${node(".sf-file-viewer .sf-ln.mk .sf-gut")}?.textContent === '12'`);
+    await click(previous);
+    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite' && !${node(next)}.disabled`);
+    assert.ok(await evaluate(`(() => {
+      const header = ${node(".sf-file-header")};
+      const box = header.getBoundingClientRect();
+      return [...header.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= box.right);
+    })()`), "all file header controls fit");
+    await click(next);
+    await wait(`${node(".sf-file-viewer .sf-ln.mk .sf-gut")}?.textContent === '12'`);
+    await click(previous);
+    await wait(node(".sf-file-viewer h1"));
+    if (shots) await capture(`project-viewer-history-${width}-${dark ? "dark" : "light"}`);
+    await click(viewer("Show folder: docs"));
+    await wait(`!${node(".sf-file-viewer")} && ${root}.activeElement === ${node(row("docs"))} && ${node(row("README.md"))}?.querySelector('.sf-file-changed')`);
+    assert.equal(await evaluate(`${node(row("notes.txt"))}.hasAttribute('aria-label')`), false);
+    await apply(scrollFrame(3, [["set", "ongoing", { status: "done" }]]));
+    await wait(`${node(row("notes.txt"))}?.getAttribute('aria-label') === 'notes.txt, recorded changes'`);
+    await apply(scrollFrame(4, [["del", "ongoing"]]));
+    await wait(`!${node(row("notes.txt"))}?.hasAttribute('aria-label')`);
+    if (shots) await capture(`project-files-marked-${width}-${dark ? "dark" : "light"}`);
+    await clickKind(row("manual.md"));
+    await wait(`${node(".sf-file-viewer h2")}?.textContent === 'manual.md' && ${node(next)}.disabled`);
+    await wait(node(".sf-file-viewer h1"));
+    await evaluate(`[...${node(".sf-file-actions")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
+    await wait(`${root}.activeElement === ${node(".sf-file-editor textarea")}`);
+    await send("Input.insertText", { text: "unsaved" });
+    await click(previous);
+    const question = node(".sf-file-question");
+    await wait(question);
+    const answer = label => evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+    await answer("Cancel");
+    await wait(`!${question} && ${node(".sf-file-viewer h2")}.textContent === 'manual.md' && ${node(next)}.disabled`);
+    await click(previous);
+    await wait(question);
+    await answer("Don't Save");
+    await wait(`${node(".sf-file-viewer h2")}?.textContent === 'README.md'`);
+    await harness("key", "Escape");
+  }
+  console.log("Chromium: full source returns to the same diff; file history, folder reveal and recorded marks work");
 }
 
 // Editing a project file: the text area, its keys, saving, the questions before unsaved changes are left, and a
@@ -401,7 +492,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
     await wait(`!${node(".sf-file-viewer")}`);
     await openFile("mixed.txt");
-    assert.deepEqual(await evaluate(`[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button, .sf-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
+    assert.deepEqual(await evaluate(`[...${node(".sf-file-viewer .sf-file-actions")}.querySelectorAll('button, .sf-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
       ["Mixed line endings: editing is off for this file."]);
     await harness("key", "Escape");
     await wait(`!${node(".sf-file-viewer")}`);

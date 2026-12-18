@@ -3,6 +3,7 @@ export type ProjectPath = { path: string; line?: number };
 export const fileLocation = /:(\d+)(?::\d+|(?:-\d*)?(?:,\d+(?:-\d*)?)*)$/;
 const image = /\.(?:png|jpe?g|gif|webp)$/i;
 export const isRasterFile = (path: string) => image.test(path);
+export const projectName = (root: string) => root.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || root;
 
 /** Normalize only lexical spelling. The file provider checks the real path on open. */
 export function projectPath(root: string, value: string): ProjectPath | undefined {

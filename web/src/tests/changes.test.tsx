@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import userEvent from "@testing-library/user-event";
 import { beforeAll, expect, test } from "vitest";
-import type { Node } from "../engine";
+import { Surface, type Node } from "../engine";
 import recording from "../../fixtures/recorded-changes.jsonl?raw";
 import { recordedChanges } from "../tsp/kinds/changes";
 import { foldLayout } from "../tsp/kinds/fold-model";
+import { watchRecordedPaths } from "../tsp/kinds/recorded-paths";
+import { ViewStore } from "../tsp/store";
 import { fixture } from "./tsp-fixture";
 
 // jsdom has no modal dialogs; Chromium checks the real one (tools/changes-browser.mjs).
@@ -39,6 +41,28 @@ test("a run's recorded changes are the diffs its finished tools made, by file", 
   expect([first.changes.added, first.changes.removed]).toEqual([11, 3]);
   expect(single.changes.files.map(file => [file.path, file.added, file.removed])).toEqual([["Cargo.toml", 1, 1]]);
   expect([working.run.working, working.run.added, working.changes.files]).toEqual([true, 3, []]);
+});
+
+test("project marks track only recorded, in-root diffs while watched", () => {
+  const surface = new Surface("s");
+  const store = new ViewStore(surface, {}, () => {}, { features: new Set(), keys: { kitty: false, paste: false }, mac: false, write() {} });
+  let sequence = 0;
+  const frame = (...ops: unknown[]) => store.update(surface.apply(++sequence, ops));
+  const add = (id: string, parent: string, k: string, p = {}) => ["add", id, parent, null, { id, k, p }];
+  const hunks = [{ oldStart: 1, newStart: 1, lines: ["+new line"] }];
+  frame(add("main", "s", "col"), add("group", "main", "col"), add("tool", "group", "tool", { status: "running" }),
+    add("diff", "tool", "diff", { path: "/project/docs/note.md", hunks }), add("text", "main", "text"));
+  const seen: string[][] = [];
+  const stop = watchRecordedPaths(store, "/project", paths => seen.push([...paths]));
+  frame(["set", "tool", { status: "done" }]);
+  frame(["text", "text", "append", "new reply"]);
+  frame(add("unrelated", "main", "tool"));
+  frame(["set", "diff", { path: "/elsewhere/note.md" }]);
+  frame(["set", "diff", { path: "docs/note.md:2" }]);
+  frame(["del", "group"]);
+  stop();
+  frame(["add", "tool", "main", null, { id: "tool", k: "tool", p: { status: "done" }, c: [{ id: "diff", k: "diff", p: { path: "note.md", hunks } }] }]);
+  expect(seen).toEqual([[], ["docs/note.md"], [], ["docs/note.md"], []]);
 });
 
 test("the count is its own button: it opens the recorded diffs and leaves the steps folded", async () => {

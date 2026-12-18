@@ -54,6 +54,7 @@ type Press = { id: string; element: HTMLElement; branch: string[]; action: strin
 
 export class ViewStore {
   readonly #listeners = new Map<string, Set<() => void>>();
+  #frameListeners?: Set<(delta?: Delta) => void>;
   /** The node versions a protocol error was sent for. */
   readonly #reported = new WeakSet<Node>();
   readonly #local = new Map<string, FieldLocal>();
@@ -146,6 +147,15 @@ export class ViewStore {
     };
   }
 
+  subscribeFrames(listener: (delta?: Delta) => void) {
+    const listeners = this.#frameListeners ??= new Set();
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+      if (!listeners.size) this.#frameListeners = undefined;
+    };
+  }
+
   update(delta?: Delta) {
     this.#roots = this.surface.roots;
     if (delta && !delta.error) this.sheets?.beforeDraw(this, delta);
@@ -154,6 +164,7 @@ export class ViewStore {
       delta.changes.some(change => change.type === "del" && press.branch.includes(change.id)))) press.cancelled = true;
     if (delta && !delta.error) this.controls.sync(delta);
     this.#effects(delta);
+    this.#frameListeners?.forEach(listener => listener(delta));
     if (!delta || delta.reset || delta.error) {
       this.#listeners.forEach(listeners => listeners.forEach(notify => notify()));
       return;

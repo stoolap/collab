@@ -1,10 +1,15 @@
-import { createContext, memo, useContext, useMemo, type ReactNode } from "react";
+import { createContext, memo, useContext, useMemo, type ReactNode, type RefObject } from "react";
 import { classes } from "../common";
+import type { ViewStore } from "../store";
 import { projectPath, type ProjectPath } from "./project-paths";
 
-export type FileRequest = ProjectPath & { returnFocus?: HTMLElement };
+export type FileRequest = ProjectPath & { returnFocus?: HTMLElement; leaveForFolder?(): void };
 /** Resolves to false if the viewer cannot accept this request or the user cancels it. */
 export const FileLinks = createContext<{ root: string; open(request: FileRequest): Promise<boolean> } | undefined>(undefined);
+export const FileTreeNavigation = createContext<{
+  store: ViewStore;
+  reveal: RefObject<((path: string) => void) | undefined>;
+} | undefined>(undefined);
 
 export const FileLink = memo(function FileLink({ value, href, children, className }: {
   value: string; href?: boolean; children: ReactNode; className?: string;

@@ -4,7 +4,9 @@ import { classes, localButton, plain, type NodeView, type Renderer } from "../co
 import type { LoadImagePath } from "../content/blobs";
 import { Segment } from "./chrome";
 import { useClipboard } from "./clipboard";
-import { FileLinks } from "./file-link";
+import { FileLinks, FileTreeNavigation } from "./file-link";
+import { projectName } from "./project-paths";
+import { watchRecordedPaths } from "./recorded-paths";
 import { Icon } from "./symbols";
 
 type Preference = { shown: boolean; expanded: string[] };
@@ -56,12 +58,15 @@ function visibleRows(listings: ReadonlyMap<string, Listing>, expanded: ReadonlyS
   return result;
 }
 
-function FileTree({ id, root, provider, initial, onExpanded, close }: {
-  id: string; root: string; provider: ProjectFiles; initial: string[]; onExpanded(paths: string[]): void; close(): void;
+function FileTree({ id, root, provider, folders, onExpanded, showing, onShown, close }: {
+  id: string; root: string; provider: ProjectFiles; folders: string[]; onExpanded(paths: string[]): void;
+  showing?: string; onShown(): void; close(): void;
 }) {
   const files = useContext(FileLinks);
-  const rootName = root.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || root;
-  const [expanded, setExpanded] = useState(() => new Set(initial));
+  const navigation = useContext(FileTreeNavigation);
+  const rootName = projectName(root);
+  const expanded = useMemo(() => new Set(folders), [folders]);
+  const [changed, setChanged] = useState<ReadonlySet<string>>();
   const [listings, setListings] = useState(new Map<string, Listing>());
   const cache = useRef(new Map<string, Listing>());
   const loading = useRef<AbortController | null>(null);
@@ -69,9 +74,21 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
   const [focused, focus] = useState<string>();
   const { label: copyStatus, write } = useClipboard();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
+  const card = useRef<HTMLElement>(null);
   const rows = useMemo(() => visibleRows(listings, expanded), [listings, expanded]);
   const items = useMemo(() => rows.filter(row => row.entry), [rows]);
   const active = items.find(row => row.path === focused)?.path ?? items[0]?.path;
+
+  useEffect(() => navigation && watchRecordedPaths(navigation.store, root, setChanged), [navigation, root]);
+
+  useLayoutEffect(() => {
+    if (showing === undefined) return;
+    const element = showing ? buttons.current.get(showing) : card.current;
+    if (!element) return;
+    element.scrollIntoView({ block: "nearest" });
+    element.focus({ preventScroll: true });
+    onShown();
+  }, [showing, rows, onShown]);
 
   useEffect(() => {
     const stop = new AbortController();
@@ -120,7 +137,6 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
       for (const cached of cache.current.keys()) if (cached === path || cached.startsWith(`${path}/`)) cache.current.delete(cached);
       setListings(new Map(cache.current));
     }
-    setExpanded(next);
     onExpanded([...next]);
   }
   function choose(row: Row, target: HTMLButtonElement) {
@@ -158,7 +174,7 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
     e.preventDefault(); e.stopPropagation(); close();
   }}>
     <button type="button" tabIndex={-1} aria-label="Close project files" className="sf-file-away" {...localButton(close)} />
-    <aside id={id} className="sf-ov-card sf-file-card" aria-label="Project files">
+    <aside ref={card} id={id} className="sf-ov-card sf-file-card" aria-label="Project files" tabIndex={-1}>
       <header className="sf-ov-head">
         <span className="sf-ov-ic"><Icon name="folder" /></span><span className="sf-ov-title" title={root}>{rootName}</span>
         <span className="sf-ov-end">
@@ -175,13 +191,16 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
           if (!row.entry) return <div key={`note:${row.path}`} className="sf-file-note" role={row.error ? "alert" : "status"} style={style}>{row.note}</div>;
           const at = index++;
           const isOpen = row.entry.dir ? expanded.has(row.path) : undefined;
+          const recorded = !row.entry.dir && changed?.has(row.path);
           return <button key={row.path} type="button" role="treeitem" aria-level={row.depth} aria-expanded={isOpen} tabIndex={row.path === active ? 0 : -1}
             className="sf-file-row" style={style} title={row.entry.name}
+            aria-label={recorded ? `${row.entry.name}, recorded changes` : undefined}
             ref={element => { if (element) buttons.current.set(row.path, element); else buttons.current.delete(row.path); }}
             onFocus={() => focus(row.path)} onKeyDown={event => keys(event, row, at)} onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); choose(row, e.currentTarget); }}>
             <span className="sf-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
             <Icon name={row.entry.dir ? "folder" : "file"} /><span className="sf-file-name">{row.entry.name}</span>
+            {recorded && <span className="sf-file-changed" title="Recorded changes"><Icon name="diff" /></span>}
           </button>;
         })}
       </div>
@@ -198,17 +217,31 @@ export function projectFolder(provider: ProjectFiles, keyPrefix: string): Render
 
 function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; root: string; provider: ProjectFiles; storageKey: string }) {
   const [pref, setPref] = useState(() => preferences(storageKey));
+  const [showing, showFolder] = useState<string>();
+  const navigation = useContext(FileTreeNavigation);
   const [layer, setLayer] = useState<Element | null>(null);
   const trigger = useRef<HTMLDivElement>(null);
   const id = useId();
   useLayoutEffect(() => {
     setLayer(trigger.current?.closest(".sf-surface")?.querySelector(":scope > .sf-layer") ?? null);
   }, []);
+  useLayoutEffect(() => {
+    if (!navigation) return;
+    navigation.reveal.current = path => {
+      const expanded = new Set(pref.expanded);
+      const parts = path ? path.split("/") : [];
+      for (let i = 1; i <= parts.length; i++) expanded.add(parts.slice(0, i).join("/"));
+      save({ shown: true, expanded: [...expanded] });
+      showFolder(path);
+    };
+    return () => { navigation.reveal.current = undefined; };
+  }, [navigation, pref, storageKey]);
   function save(next: Preference) {
     setPref(next);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Optional persistence. */ }
   }
   function close() {
+    showFolder(undefined);
     save({ ...pref, shown: false });
     trigger.current?.focus({ preventScroll: true });
   }
@@ -221,7 +254,7 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
       if (pref.shown) close(); else save({ ...pref, shown: true });
     } };
   return <><Segment {...view} attrs={attrs} element={trigger} node={{ ...view.node, props: { ...view.node.props, min: { w: "4ch" } } }} />
-    {pref.shown && layer && createPortal(<FileTree id={id} root={root} provider={provider} initial={pref.expanded}
-      onExpanded={expanded => save({ ...pref, expanded })} close={close} />, layer)}
+    {pref.shown && layer && createPortal(<FileTree id={id} root={root} provider={provider} folders={pref.expanded}
+      onExpanded={expanded => save({ ...pref, expanded })} showing={showing} onShown={() => showFolder(undefined)} close={close} />, layer)}
   </>;
 }

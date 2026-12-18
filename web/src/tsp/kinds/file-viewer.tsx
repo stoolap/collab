@@ -4,12 +4,12 @@ import { splitBlocks } from "../content/markdown-tokens";
 import type { ViewStore } from "../store";
 import { CodeView, sourceLines } from "./code";
 import { FileEditor, FileQuestion, diskText, editorText, indentUnit, lineEnds } from "./file-editor";
-import { FileLinks, type FileRequest } from "./file-link";
+import { FileLinks, FileTreeNavigation, type FileRequest } from "./file-link";
 import type { ProjectFiles } from "./files";
 import { OpenLoadedImage, OpenPathPreview } from "./image-preview";
 import { MarkdownImage, markdownBlocks } from "./markdown";
 import { Modal } from "./modal";
-import { isRasterFile } from "./project-paths";
+import { isRasterFile, projectName, type ProjectPath } from "./project-paths";
 import { Icon } from "./symbols";
 
 // Resolve a Markdown image relative to the document, without ever making it a browser URL.
@@ -41,8 +41,7 @@ function FileMarkdown({ source, path, provider }: { source: string; path: string
 
 const pageLines = 500;
 
-function Source({ source, path, line }: { source: string; path: string; line?: number }) {
-  const lines = useMemo(() => sourceLines(source), [source]);
+function Source({ lines, path, line }: { lines: string[]; path: string; line?: number }) {
   const selected = line === undefined ? undefined : Math.min(line, lines.length);
   const [page, setPage] = useState(() => Math.floor(((selected ?? 1) - 1) / pageLines));
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -71,10 +70,27 @@ const errorText = (error: unknown, fallback: string) => error instanceof Error ?
 const conflictVersion = (error: unknown) =>
   error instanceof Error && "version" in error && typeof error.version === "string" ? error.version : undefined;
 
-export function FileViewer({ path, line, returnFocus, provider, store, close, guard }: FileRequest & {
+function Breadcrumbs({ path, root, heading, headingRef, reveal }: {
+  path: string; root: string; heading: string; headingRef: RefObject<HTMLHeadingElement | null>; reveal(path: string): void;
+}) {
+  const parts = path.split("/");
+  return <nav className="sf-file-trail" aria-label="File path">
+    {[projectName(root), ...parts.slice(0, -1)].map((name, index) => {
+      const folder = parts.slice(0, index).join("/");
+      return <span key={folder} className="sf-file-crumb">
+        <button type="button" title={folder || root} aria-label={`Show folder: ${folder || name}`} onClick={() => reveal(folder)}>{name}</button>
+        <Icon name="chevron-right" />
+      </span>;
+    })}
+    <h2 id={heading} ref={headingRef} tabIndex={-1} aria-label={path} title={path}>{parts.at(-1)}</h2>
+  </nav>;
+}
+
+export function FileViewer({ path, line, returnFocus, provider, store, close, guard, root, back, forward, reveal }: FileRequest & {
   provider: ProjectFiles; store: ViewStore; close(): void;
   /** Set while the viewer is open: asks before its unsaved changes are left; false keeps the viewer. */
   guard: RefObject<(() => Promise<boolean>) | undefined>;
+  root: string; back?: () => void; forward?: () => void; reveal(path: string): void;
 }) {
   const heading = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -108,6 +124,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     return () => stop.abort();
   }, [path, provider, generation]);
   const loaded = result && "source" in result ? result : undefined;
+  const lines = useMemo(() => loaded?.source ? sourceLines(loaded.source) : [], [loaded?.source]);
   const ends = useMemo(() => loaded ? lineEnds(loaded.source) : "lf", [loaded]);
   const shown = useMemo(() => loaded ? editorText(loaded.source, ends) : "", [loaded, ends]);
   const indent = useMemo(() => indentUnit(shown), [shown]);
@@ -186,29 +203,39 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       e.preventDefault();
       saveNow();
     }}>
-    <header className="sf-changes-bar">
-      <Icon name="file" /><h2 id={heading} ref={headingRef} tabIndex={-1} className="sf-changes-path" title={path}>{path}</h2>
-      {dirty && <span className="sf-file-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes">●</span>}
-      {note && <span className="sf-file-save-note" role="alert">{note}</span>}
-      {markdown && loaded && !editing && <button type="button" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
-      {editable && !editing && (ends === "mixed" ? <span className="sf-file-save-note">Mixed line endings: editing is off for this file.</span>
-        : <button type="button" {...localButton(() => { setRaw(true); setEditing(true); })}>Edit</button>)}
-      {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
-        {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
-      <button type="button" aria-label="Close file" title="Close" data-autofocus {...localButton(close)}><Icon name="x" /></button>
+    <header className="sf-changes-bar sf-file-header">
+      <div className="sf-file-location">
+        <div className="sf-file-history" role="group" aria-label="File history">
+          <button type="button" aria-label="Previous file" title="Previous file" disabled={!back} onClick={back}><Icon name="chevron-left" /></button>
+          <button type="button" aria-label="Next file" title="Next file" disabled={!forward} onClick={forward}><Icon name="chevron-right" /></button>
+        </div>
+        <Breadcrumbs path={path} root={root} heading={heading} headingRef={headingRef} reveal={reveal} />
+      </div>
+      <div className="sf-file-actions">
+        {dirty && <span className="sf-file-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes">●</span>}
+        {loaded && <span className="sf-file-details">{lines.length} {lines.length === 1 ? "line" : "lines"} · UTF-8</span>}
+        {note && <span className="sf-file-save-note" role="alert">{note}</span>}
+        {markdown && loaded && !editing && <button type="button" className="sf-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
+        {editable && !editing && (ends === "mixed" ? <span className="sf-file-save-note">Mixed line endings: editing is off for this file.</span>
+          : <button type="button" {...localButton(() => { setRaw(true); setEditing(true); })}>Edit</button>)}
+        {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
+          {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
+        <button type="button" aria-label="Close file" title="Close" data-autofocus {...localButton(close)}><Icon name="x" /></button>
+      </div>
     </header>
     <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
         : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} label={`Edit ${name}`} indent={indent}
           onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>
           : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
-            : <Source source={result.source} path={path} line={line} />}
+            : <Source lines={lines} path={path} line={line} />}
     </div>
     {questions}
   </Modal>;
 }
 
 export type FileViewOptions = { folder: string; provider: ProjectFiles };
+type History = { root: string; entries: ProjectPath[]; index: number };
 
 export function FileViewHost({ options, store, children }: { options: FileViewOptions; store: ViewStore; children: ReactNode }) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(options.folder, notify), [store, options.folder]);
@@ -218,6 +245,9 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
   });
   const image = useContext(OpenLoadedImage);
   const [file, select] = useState<{ root: string; request: FileRequest }>();
+  const [history, setHistory] = useState<History>();
+  const reveal = useRef<(path: string) => void>(undefined);
+  const tree = useMemo(() => ({ store, reveal }), [store]);
   const guard = useRef<() => Promise<boolean>>(undefined);
   // Leaving the open file (closing it, or opening another) asks first when it has unsaved changes; false: it stays.
   // Without unsaved changes it leaves at once, so the focus goes back in the same task.
@@ -227,15 +257,38 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
     return asking.then(ok => (ok && then(), ok));
   }, []);
   const close = useCallback(() => leave(() => select(undefined)), [leave]);
-  const open = useCallback(async (request: FileRequest) => {
+  const open = useCallback(async (request: FileRequest, index?: number) => {
     if (!root) return false;
-    if (!isRasterFile(request.path)) return leave(() => select({ root, request }));
-    image(request.path, request.returnFocus, options.provider.image);
-    return true;
+    if (isRasterFile(request.path)) {
+      image(request.path, request.returnFocus, options.provider.image);
+      return true;
+    }
+    return leave(() => {
+      const { path, line } = request;
+      setHistory(previous => {
+        const entries = previous?.root === root ? previous.entries : [];
+        const at = previous?.root === root ? previous.index : -1;
+        if (index !== undefined) return { root, entries, index };
+        if (entries[at]?.path === path && entries[at].line === line) return previous;
+        return { root, entries: [...entries.slice(0, at + 1), { path, line }], index: at + 1 };
+      });
+      select({ root, request });
+    });
   }, [root, image, options.provider, leave]);
   const links = useMemo(() => root ? { root, open } : undefined, [root, open]);
-  return <FileLinks.Provider value={links}>{children}
+  const move = (offset: number) => {
+    const index = (history?.index ?? -1) + offset;
+    const next = history?.root === root ? history.entries[index] : undefined;
+    return next && (() => void open({ ...next, returnFocus: file?.request.returnFocus, leaveForFolder: file?.request.leaveForFolder }, index));
+  };
+  return <FileTreeNavigation.Provider value={tree}><FileLinks.Provider value={links}>{children}
     {root && file?.root === root && <FileViewer key={`${file.request.path}:${file.request.line ?? 0}`} {...file.request}
-      provider={options.provider} store={store} close={() => void close()} guard={guard} />}
-  </FileLinks.Provider>;
+      provider={options.provider} store={store} close={() => void close()} guard={guard} root={root} back={move(-1)} forward={move(1)}
+      reveal={async path => {
+        if (await close()) {
+          file.request.leaveForFolder?.();
+          reveal.current?.(path);
+        }
+      }} />}
+  </FileLinks.Provider></FileTreeNavigation.Provider>;
 }

@@ -1,10 +1,12 @@
-import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Node } from "../../engine";
 import { localButton, text } from "../common";
 import type { ViewStore } from "../store";
 import { Diff, parse } from "./diff";
+import { FileLinks } from "./file-link";
 import { isTool, type Step } from "./fold-model";
 import { Modal } from "./modal";
+import { projectPath } from "./project-paths";
 import { Icon } from "./symbols";
 import { ChangeCounts } from "./work-meta";
 
@@ -13,15 +15,28 @@ type Hunk = { oldStart: number; newStart: number; lines: string[] };
 export type FileChange = { path: string; dir: string; name: string; hunks: Hunk[]; added: number; removed: number };
 export type Recorded = { files: FileChange[]; added: number; removed: number };
 
+const patches = new WeakMap<Node["props"], ReturnType<typeof parse>>();
+
+export function recordedPatch(node: Node, lookup: Lookup) {
+  let patch = patches.get(node.props);
+  if (!patch) {
+    patch = parse(text(node.props.text) ?? "", node.props.hunks);
+    patches.set(node.props, patch);
+  }
+  if (!patch.hunks.length) return;
+  const path = text(node.props.path) ?? patch.path ?? text(lookup(node.parent)?.props.target) ?? "";
+  return { path, hunks: patch.hunks };
+}
+
 /** The diffs that a run's finished tools recorded, by file, each file's in the order they were made. */
 export function recordedChanges(steps: readonly Step[], lookup: Lookup): Recorded {
   const byPath = new Map<string, FileChange>();
   const recorded: Recorded = { files: [], added: 0, removed: 0 };
   const visit = (node: Node, done: boolean) => {
     if (node.kind === "diff") {
-      const patch = parse(text(node.props.text) ?? "", node.props.hunks);
-      const path = text(node.props.path) ?? patch.path ?? text(lookup(node.parent)?.props.target) ?? "";
-      if (!done || !patch.hunks.length) return;
+      const patch = done && recordedPatch(node, lookup);
+      if (!patch) return;
+      const { path } = patch;
       let file = byPath.get(path);
       if (!file) {
         const cut = path.lastIndexOf("/") + 1;
@@ -109,6 +124,8 @@ function ChangesDialog({ store, steps, added, removed, close }: {
   const pane = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const file = changes.files.find(item => item.path === picked) ?? changes.files[0];
+  const files = useContext(FileLinks);
+  const target = file && files && projectPath(files.root, file.path);
   const props = useMemo(() => file && { hunks: file.hunks, path: file.path, mode: split ? "split" : "unified" }, [file, split]);
   const count = file?.hunks.length ?? 0;
   const index = Math.min(at, Math.max(0, count - 1));
@@ -133,7 +150,11 @@ function ChangesDialog({ store, steps, added, removed, close }: {
       <section className="sf-changes-view" aria-label={file.path}>
         <div className="sf-changes-filebar">
           <Icon name="file" />
-          <span className="sf-changes-path" title={file.path}>{file.dir && <span className="sf-changes-dir-name">{file.dir}/</span>}<b>{file.name}</b></span>
+          <span className="sf-changes-path sf-changes-selected-path" title={file.path}>
+            {file.dir && <span className="sf-changes-dir-name">{file.dir}/</span>}
+            {target && files ? <button type="button" className="sf-changes-open-file" aria-label={`Open full file: ${target.path}`}
+              onClick={e => void files.open({ path: target.path, returnFocus: e.currentTarget, leaveForFolder: close })}>{file.name}</button> : <b>{file.name}</b>}
+          </span>
           <Counts added={file.added} removed={file.removed} />
           <span className="sf-changes-tools">
             <span className="sf-changes-modes" role="group" aria-label="Layout">
