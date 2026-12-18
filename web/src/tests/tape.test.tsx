@@ -60,6 +60,8 @@ test("the inspector shows the selected lane's step at the cursor, else the last 
   const view = mount();
   // At the live edge: @cedar's open step, with its live time.
   expect(view.$(".sf-tape")!.className).toContain("follow");
+  // Back to Glance is a plain button: no Esc key cap on it.
+  expect([view.text(".sf-tape-back"), view.$(".sf-tape-back .kbd")]).toEqual(["Back to Glance", null]);
   expect(view.text(".sf-tape-insp-title")).toBe("Bash cargo nextest run");
   expect(view.text(".sf-tape-insp-meta")).toBe("@cedar · 10:00 → now · 10m 00s");
   expect(view.text(".sf-tape-mode")).toBe("Following live edge");

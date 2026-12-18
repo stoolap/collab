@@ -141,7 +141,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
   return <Modal store={store} className="sf-changes" labelledBy={titleId} close={close}>
     <header className="sf-changes-bar">
       <Icon name="diff" /><h2 id={titleId}>Recorded changes</h2>
-      <button type="button" className="sf-changes-close" data-autofocus aria-label="Close recorded changes" title="Close (Esc)"onClick={close}><Icon name="x" /></button>
+      <button type="button" className="sf-changes-close" data-autofocus aria-label="Close recorded changes" title="Close (Esc)" onClick={close}><Icon name="x" /></button>
     </header>
     {file && props ? <div className="sf-changes-main">
       <section className="sf-changes-view" aria-label={file.path}>
