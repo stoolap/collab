@@ -702,7 +702,7 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     }
     let resume = resume.filter(|_| can_report_resume(args, |key| std::env::var_os(key).is_some()));
     #[cfg(windows)]
-    let expected = windows_restarts(resume)?;
+    let expected = windows_restarts(resume, browser_only)?;
     #[cfg(not(windows))]
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
     let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
@@ -744,10 +744,22 @@ const RESTART: i32 = 75;
 /// again, from the file a new build may have replaced, each time it ends
 /// asking for that; it ends as the child ends otherwise. The child goes on.
 #[cfg(windows)]
-fn windows_restarts(resume: Option<&tui::ResumeToken>) -> std::io::Result<bool> {
+fn windows_restarts(resume: Option<&tui::ResumeToken>, browser_only: bool) -> std::io::Result<bool> {
+    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
+
+    unsafe extern "system" fn wait_for_child_on_ctrl_c(event: u32) -> i32 {
+        i32::from(event == CTRL_C_EVENT)
+    }
+
     const CHILD: &str = "COLLAB_GROUP_CHILD";
     if let Some(mode) = std::env::var_os(CHILD) {
         return Ok(mode == "restart");
+    }
+    // Keep the supervisor alive while the child handles Ctrl+C. Windows
+    // delivers it to both processes, and the child does not inherit handlers.
+    // SAFETY: the static handler only compares the event code.
+    if browser_only && unsafe { SetConsoleCtrlHandler(Some(wait_for_child_on_ctrl_c), 1) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
     let mut mode = "start";
     loop {
