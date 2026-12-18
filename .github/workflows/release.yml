@@ -282,9 +282,8 @@ jobs:
         run: |
           prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
           if [ -n "$prev" ]; then
-            # Skip web-only changes and remove internal task and message references.
-            git log --full-history --reverse --format='- %s' "$prev..$GITHUB_REF_NAME" -- . \
-              ':(exclude,top,glob)web/**' ':(exclude,top,glob)src/tui/tsp/tests/web_*' |
+            # Remove internal task and message references from release notes.
+            git log --reverse --format='- %s' "$prev..$GITHUB_REF_NAME" |
               sed -E 's/^- [0-9]+: /- /; s/ \([^)]*(task [0-9]+|#[0-9]+)[^)]*\)//g' > notes.md
           else
             echo "The first release of collab: a working group of Claude Code agents and you on one repository." > notes.md

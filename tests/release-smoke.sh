@@ -98,6 +98,11 @@ if [ -n "$package" ]; then
   while read -r _hash asset; do
     case $asset in live.html) asset_url= ;; *) asset_url=$asset ;; esac
     curl -qfsS --noproxy '*' --max-time 5 "$address$asset_url" -o "$work/asset" || fail "cannot fetch $asset"
+    # the server names the install manifest's app after the project folder
+    if [ "$asset" = assets/manifest.webmanifest ]; then
+      grep -q '"name":"Collab' "$work/asset" && grep -q '"start_url":"/"' "$work/asset" || fail "wrong install manifest"
+      continue
+    fi
     cmp -s "$package/$asset" "$work/asset" || fail "wrong bytes for $asset"
   done <"$package/SHA256SUMS"
   stop_serve

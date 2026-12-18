@@ -355,7 +355,7 @@ address printed in the terminal and enter its code. Press Enter for a
 new code or Ctrl+C to stop the group. The group runs even without a tab.
 
 You can also install the group as a desktop web app. Use **Install** in
-Chrome or **File → Add to Dock** in Safari on macOS Sonoma or later. The
+Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
 app still needs a running group at the same address. A new app window may
 ask for a pairing code. If both a tab and the app connect, the last window
 to complete authentication stays connected.
@@ -374,7 +374,7 @@ protect against a program that takes over the forwarded port and relays
 live traffic.
 
 The paired browser has the full authority of the group, including the power
-to approve tools. The server listens only on loopback and checks the origin.
+to read and write project files and to approve tools. The server listens only on loopback and checks the origin.
 The code works once and expires in two minutes. It is not in the address,
 the group stream, or SDK recordings. Collab does not pass the code or
 browser key to member commands, their environment, or logs. The local
