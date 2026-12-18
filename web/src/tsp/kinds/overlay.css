@@ -84,6 +84,13 @@
 }
 .sf-overlay.at-side.side-bottom .sf-ov-head { min-height: 44px; }
 .sf-overlay.at-side.inset > .sf-ov-card { border-radius: var(--theme-radius-card); }
+/* A flush panel beside the Reader has a single seam, not a floating frame. */
+.sf-overlay[data-beside]:not(.modal, .inset):is(.sf-file-sheet, .side-right) {
+  & > .sf-ov-card { box-shadow: none; }
+  &.side-left > .sf-ov-card { border-right: var(--theme-panel-divider); }
+  &.side-right > .sf-ov-card { border-left: var(--theme-panel-divider); }
+  & > .sf-ov-card > .sf-ov-head { border-bottom: var(--theme-panel-divider); box-shadow: none; }
+}
 /* Side sheets use the panel's text measure, not the main stream's. */
 .sf-reader .sf-overlay.at-side {
   --sf-prose-size: var(--theme-panel-prose-size);

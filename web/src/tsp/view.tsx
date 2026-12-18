@@ -153,6 +153,8 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
       const reserved = panels.length === 1 && getComputedStyle(panels[0][0]).getPropertyValue("--sf-file-pane-beside") === "1";
       if (!reserved && layer.clientWidth - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
     }
+    // Let each panel keep its finish on the copy that animates out.
+    for (const [panel] of panels) panel.toggleAttribute("data-beside", start > 0 || end > 0);
     if (left === start && right === end) return;
     const main = kind && store.sheetMotionReady && !reduceSheetMotion(surface) && surface.querySelector<HTMLElement>(".sf-main");
     const before = main && main.getBoundingClientRect();

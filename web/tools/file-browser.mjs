@@ -216,10 +216,12 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     if (shots) await capture(`project-markdown-stream-${name}`);
   }
   await verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw });
-  await send("Emulation.setDeviceMetricsOverride", { width: 1470, height: 700, deviceScaleFactor: 1, mobile: false });
+  const size = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   const messages = scrollFrame(2, [["add", "messages", "layer", null, { id: "messages", k: "overlay",
     p: { side: "right", head: "My messages", size: "md" }, c: [{ id: "post", k: "text", p: { text: "The flight checks are ready." } }] }]]);
+  const messageCard = node('[data-id="messages"] .sf-ov-card');
   for (const dark of [false, true]) {
+    await size(1470);
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
     await draw(dark);
     await clickKind("folder");
@@ -228,25 +230,52 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await wait(node(row("README.md")));
     await evaluate(`kind.accept(${JSON.stringify(messages)})`);
     await wait(`${node(".sf-reader")}?.style.getPropertyValue('--sf-reader-right') === '400px'`);
-    await wait(`Math.abs(${node('[data-id="messages"] .sf-ov-card')}.getBoundingClientRect().right - 1470) <= 1`);
+    await wait(`Math.abs(${messageCard}.getBoundingClientRect().right - 1470) <= 1`);
     const panels = await evaluate(`(() => {
-      const shadows = css => css.boxShadow.split(/, (?![^()]*[)])/);
       const paint = card => {
         const css = getComputedStyle(card);
-        return [css.backgroundColor, css.borderRadius, shadows(css).at(-1), getComputedStyle(card.querySelector('.sf-ov-head')).boxShadow];
+        const head = card.querySelector('.sf-ov-head'), hc = getComputedStyle(head);
+        return { surface: [css.backgroundColor, css.borderRadius], shadow: css.boxShadow,
+          border: [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
+          edge: card.classList.contains('sf-file-card') ? css.borderRightColor : css.borderLeftColor,
+          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.borderBottomColor, hc.boxShadow] };
       };
-      const files = ${node(".sf-file-card")}, messages = ${node('[data-id="messages"] .sf-ov-card')};
-      const reader = getComputedStyle(${node(".sf-reader")});
-      return { files: paint(files), messages: paint(messages), outerShadow: shadows(getComputedStyle(files))[0],
+      const files = ${node(".sf-file-card")}, messages = ${messageCard};
+      const surface = ${node(".sf-reader")};
+      const reader = getComputedStyle(surface), line = getComputedStyle(surface, '::before');
+      return { files: paint(files), messages: paint(messages),
+        line: [line.position, line.top, line.left, line.right, line.borderTopWidth, line.borderTopColor, line.pointerEvents],
         left: files.offsetWidth, right: messages.offsetWidth, conversation: ${node(".sf-main-area")}.offsetWidth,
         column: ${node(".sf-main")}.offsetWidth,
         inset: parseFloat(reader.paddingLeft) + parseFloat(reader.paddingRight) };
     })()`);
-    assert.deepEqual(panels.files, panels.messages, "the tree and Messages share the surface, divider and radius");
-    assert.match(panels.outerShadow, /^rgba\(0, 0, 0, 0\) 0px 0px 0px 0px$/);
+    assert.deepEqual(panels.files.surface, panels.messages.surface, "the tree and Messages share the surface and radius");
+    assert.deepEqual(panels.files.heading, panels.messages.heading, "the panel heading lines align and match");
+    assert.deepEqual(panels.files.heading.slice(1), ["1px", panels.files.edge, "none"], "the heading has one divider in the edge color");
+    assert.equal(panels.files.edge, panels.messages.edge);
+    assert.deepEqual(panels.line, ["absolute", "0px", "300px", "400px", "1px", panels.files.edge, "none"],
+      "the rule sits at the Reader's very top and does not use any space or capture presses");
+    assert.deepEqual(panels.files.border, ["0px", "1px", "0px", "0px"]);
+    assert.deepEqual(panels.messages.border, ["0px", "0px", "0px", "1px"]);
+    assert.equal(panels.files.shadow, "none");
+    assert.equal(panels.messages.shadow, "none");
     assert.deepEqual([panels.left, panels.conversation, panels.right], [300, 770 - panels.inset, 400]);
     console.log(`Chromium: 1470 px (${dark ? "dark" : "light"}): ${panels.left} px tree, ${panels.conversation} px conversation (${panels.column} px text), ${panels.right} px Messages`);
     if (shots) await capture(`project-files-and-messages-1470-${dark ? "dark" : "light"}`);
+    await clickKind('.sf-file-card [aria-label="Close project files"]');
+    await wait(`!${node(".sf-file-card")}`);
+    for (const width of [1100, 360, 1470]) {
+      await size(width);
+      const beside = width === 1470;
+      await wait(`(${node(".sf-reader")}.dataset.sheet === 'beside') === ${beside}`);
+      const style = await evaluate(`(() => {
+        const css = getComputedStyle(${messageCard});
+        return { shadow:css.boxShadow, edge:css.borderLeftWidth };
+      })()`);
+      assert.equal(style.edge, beside ? "1px" : "0px", `edge at ${width}px`);
+      if (beside) assert.equal(style.shadow, "none");
+      else assert.match(style.shadow, /px, .+ inset$/, `a floating panel keeps its outer shadow at ${width}px`);
+    }
   }
   console.log("Chromium: project links and previews still work; Markdown measures match the stream");
   await verifyFileNavigation({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, key, rootPath });

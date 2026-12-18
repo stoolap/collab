@@ -79,6 +79,12 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
     const last = await sample(1);
     assert.ok(width === 1440 ? last.x < first.x && last.dock < first.dock : last.x === first.x && last.dock === first.dock);
     assert.ok(last.gap <= 2, "following stays pinned through the final layout");
+    const finishStyle = await inside(`
+      const style = getComputedStyle(card);
+      return { shadow: style.boxShadow, edge: style.borderLeftWidth };
+    `);
+    assert.match(finishStyle.shadow, /, .+ inset$/, "an inset sheet keeps its shadow and frame even beside the Reader");
+    assert.equal(finishStyle.edge, "0px", "an inset sheet has no divider against the Reader");
     if (shots) await capture(`sheet-right-${width}-open-end`);
     await clickKind("sheet.close");
     const events = await evaluate("kindEvents");

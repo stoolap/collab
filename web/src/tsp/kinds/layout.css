@@ -56,6 +56,10 @@
   font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
   font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px;
 }
+.sf-reader::before {
+  content: ""; position: absolute; top: 0; left: var(--sf-reader-left, 0px); right: var(--sf-reader-right, 0px);
+  border-top: var(--theme-panel-divider); pointer-events: none;
+}
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }

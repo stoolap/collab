@@ -186,6 +186,7 @@
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);
+  --theme-panel-divider: 1px solid var(--theme-border);
   --theme-split-tip-edge: light-dark(var(--theme-border), transparent);
   --theme-picker-scope-fill: color-mix(in srgb, var(--theme-text) 3%, transparent);
   --theme-picker-scope-selected: light-dark(var(--theme-white), var(--theme-press-fill));
