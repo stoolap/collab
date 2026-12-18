@@ -54,17 +54,32 @@
 .sf-file-conflict-acts { display: flex; flex-wrap: wrap; gap: var(--theme-space-4); margin-inline-start: auto; }
 /* The numbers' column is as wide as the last number, and holds only the numbers in view (file-editor.tsx). */
 .sf-file-editor {
-  flex: 1; display: grid; grid-template-columns: calc(var(--sf-file-digits) * 1ch + var(--theme-space-18)) minmax(0, 1fr); min-height: 0;
+  position: relative; flex: 1; display: grid; grid-template-columns: calc(var(--sf-file-digits) * 1ch + var(--theme-space-18)) minmax(0, 1fr); min-height: 0;
   font: var(--theme-code-size)/var(--theme-code-line) var(--sf-mono); font-variant-ligatures: none;
 }
 .sf-file-gutter {
   contain: strict; overflow: hidden; padding: var(--theme-space-12) var(--theme-space-6) var(--theme-space-12) var(--theme-space-12);
   color: var(--theme-muted); text-align: end; white-space: pre; user-select: none;
 }
+.sf-file-editor :is(textarea, .sf-file-colors) {
+  grid-area: 1 / 2; box-sizing: border-box; min-width: 0; font: inherit; font-variant-ligatures: none;
+  white-space: pre; tab-size: var(--sf-tab, 3);
+}
+.sf-file-editor textarea, .sf-file-colors > div {
+  padding: var(--theme-space-12) var(--theme-space-12) var(--theme-space-12) var(--theme-space-6);
+}
+.sf-file-colors { position: absolute; top: 0; left: 0; overflow: hidden; pointer-events: none; user-select: none; }
 .sf-file-editor textarea {
-  min-height: 0; margin: 0; padding: var(--theme-space-12) var(--theme-space-12) var(--theme-space-12) var(--theme-space-6);
+  position: relative; min-height: 0; margin: 0;
   border: 0; outline: 0; resize: none; overflow: auto; overscroll-behavior: contain;
-  background: none; color: inherit; font: inherit; white-space: pre; tab-size: var(--sf-tab, 3); caret-color: var(--sf-c-accent);
+  background: none; color: inherit; caret-color: var(--sf-c-accent);
+}
+@media (forced-colors: none) {
+  .sf-file-editor[data-colored] textarea { color: transparent; }
+  .sf-file-editor[data-colored] textarea::selection { color: var(--theme-on-accent); background: var(--sf-c-accent-fill); }
+}
+@media (forced-colors: active) {
+  .sf-file-colors { visibility: hidden; }
 }
 .sf-file-dirty { color: var(--theme-muted); font-size: var(--theme-detail-size); }
 .sf-file-save-note { color: var(--theme-muted); }

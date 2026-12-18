@@ -19,6 +19,8 @@ export function language(lang?: string, path?: string) {
   return Object.hasOwn(aliases, name) ? aliases[name] : name;
 }
 
+export const supportsHighlight = (lang: string) => grammar.has(lang);
+
 // Line-local color keeps a streamed append from recoloring its finished rows.
 export function highlight(line: string, lang: string, offset = 0) {
   const words = grammar.get(lang), lexer = lexers.get(lang);

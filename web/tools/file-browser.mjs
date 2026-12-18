@@ -77,7 +77,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       async image(path) { projectCalls.push('image:' + path); throw new Error('Fixture image'); }
     };
     window.projectCalls = [];
-    window.projectDisk = { 'notes.txt': 'one\r\ntwo\r\n', 'mixed.txt': 'a\r\nb\n', 'locked.txt': 'fixed\n' };
+    window.projectDisk = { 'notes.txt': 'one\r\ntwo\r\n', 'mixed.txt': 'a\r\nb\n', 'locked.txt': 'fixed\n', 'colors.rs': '' };
     window.projectVersions = {};
     window.projectSaves = [];
     window.projectLoads = [];
@@ -503,6 +503,60 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await openFile("mixed.txt");
     assert.deepEqual(await evaluate(`[...${node(".sf-file-viewer .sf-file-actions")}.querySelectorAll('button, .sf-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
       ["Mixed line endings: editing is off for this file."]);
+    await harness("key", "Escape");
+    await wait(`!${node(".sf-file-viewer")}`);
+  }
+  // The existing lexer is line-local, in both Source and Edit. Start a block comment above the viewport.
+  const paint = node(".sf-file-colors");
+  for (const dark of [false, true]) {
+    await draw(dark);
+    await evaluate(String.raw`(() => {
+      window.colorLine = '\t' + ' '.repeat(496) + 'let visible = 42;';
+      window.colorPrefix = '/* Start a block comment\n' + 'one line\n'.repeat(4998);
+      projectDisk['colors.rs'] = colorPrefix + colorLine + '\n*/\n' + 'tail\n'.repeat(40);
+    })()`);
+    await openFile("colors.rs");
+    // Page forward to Source line 5000, then read the actual theme color.
+    for (let i = 0; i < 9; i++) {
+      await evaluate(`${node(".sf-file-pages button:last-child")}.click()`);
+      await wait(`${node(".sf-file-pages span")}?.textContent.startsWith('${(i + 1) * 500 + 1}–')`);
+    }
+    const sourceKeyword = node(".sf-file-viewer .sf-code .tk-keyword");
+    const color = await evaluate(`getComputedStyle(${sourceKeyword}).color`);
+    await edit();
+    const keyword = node(".sf-file-colors .tk-keyword");
+    await evaluate(`(() => {
+      const a = ${area}; a.closest('.sf-file-editor').style.zoom = 1.1;
+      a.scrollTop = 4996 * parseFloat(getComputedStyle(a).lineHeight); a.scrollLeft = a.scrollWidth;
+    })()`);
+    await wait(`${keyword}?.textContent === 'let'`);
+    assert.equal(await evaluate(`getComputedStyle(${keyword}).color`), color);
+    assert.equal(await evaluate(`${paint}.getAttribute('aria-hidden')`), "true");
+    const point = await evaluate(`(() => {
+      const token = ${keyword}.getBoundingClientRect(), a = ${area}.getBoundingClientRect();
+      return { x: token.left + token.width / 3, y: token.top + token.height / 2,
+        inside: token.left >= a.left && token.right <= a.right && token.top >= a.top && token.bottom <= a.bottom };
+    })()`);
+    assert.ok(point.inside, `line 5000, column 500 at 110%: ${JSON.stringify(point)}`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, x: point.x, y: point.y });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: point.x, y: point.y });
+    assert.equal(await evaluate(`${area}.selectionStart - colorPrefix.length`), 498, "the native caret lands after the first letter of let");
+    if (shots) await capture(`project-file-colors-${dark ? "dark" : "light"}`);
+    await evaluate(`${area}.setSelectionRange(colorPrefix.length + colorLine.length, colorPrefix.length + colorLine.length)`);
+    await send("Input.insertText", { text: " const flag = true;" });
+    await wait(`${node(".sf-file-colors .tk-constant")}?.textContent === 'true'`);
+    await harness("key", "Meta+z");
+    await wait(`${area}.value === projectDisk['colors.rs'] && !${node(".sf-file-dirty")}`);
+    if (!dark) {
+      await harness("preedit", "日本");
+      await wait(`!${paint} && ${area}.value.includes('日本')`);
+      await harness("preedit", "");
+      await wait(`${paint} && ${area}.value === projectDisk['colors.rs']`);
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+      await wait(`getComputedStyle(${paint}).visibility === 'hidden' && getComputedStyle(${area}).color !== 'rgba(0, 0, 0, 0)'`);
+      await send("Emulation.setEmulatedMedia", { features: [] });
+    }
+    await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(`!${node(".sf-file-viewer")}`);
   }

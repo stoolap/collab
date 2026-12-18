@@ -225,7 +225,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     </header>
     <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
-        : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} label={`Edit ${name}`} indent={indent}
+        : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent}
           onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>
           : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
             : <Source lines={lines} path={path} line={line} />}
