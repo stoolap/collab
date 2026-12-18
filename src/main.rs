@@ -120,8 +120,9 @@ bob and carol the first time.
                          Members start in auto. Antigravity starts in
                          default and uses default for auto and
                          bypassPermissions.
-  --port N               serve the web page on 127.0.0.1:N (1 to 65535);
-                         later starts keep N
+  --port N               in Tern, serve the web page that /web opens on
+                         127.0.0.1:N (1 to 65535); later starts keep N.
+                         In a terminal, use collab web serve --port N
 
 In the group, /help lists the screen's commands.
 

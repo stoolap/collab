@@ -357,9 +357,10 @@ new code or Ctrl+C to stop the group. The group runs even without a tab.
 You can also install the group as a desktop web app. Use **Install** in
 Chrome or Edge, or **File → Add to Dock** in Safari on macOS Sonoma or later. The
 app still needs a running group at the same address. A group keeps its port
-across starts. To choose it, add `--port N` to `collab web serve` or
-`collab`: Collab listens on 127.0.0.1:N, or stops with an error if the port
-is in use. Later starts keep N. A new app window may
+across starts. To choose it, add `--port N` to `collab web serve`, or to
+`collab` in Tern, where `/web` opens the page: Collab listens on
+127.0.0.1:N, or stops with an error if the port is in use. Later starts
+keep N. In a terminal without Tern, use `collab web serve --port N`. A new app window may
 ask for a pairing code. If both a tab and the app connect, the last window
 to complete authentication stays connected.
 

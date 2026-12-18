@@ -45,6 +45,38 @@ enum Screen {
     Browser { headless: bool, restart: Option<crate::web::RestartState>, allowed: Option<crate::web::AllowedOrigin>, port: Option<u16> },
 }
 
+/// The terminal screen serves no web page, so its options are refused.
+fn tern_only(screen: &Screen, serves: bool) -> io::Result<()> {
+    let Screen::Browser { allowed, port, .. } = screen else { return Ok(()) };
+    let option = if serves {
+        None
+    } else if allowed.is_some() {
+        Some("--allow-origin")
+    } else if port.is_some() {
+        Some("--port")
+    } else {
+        None
+    };
+    option.map_or(Ok(()), |option| Err(io::Error::other(format!("Use {option} in Tern or with collab web serve."))))
+}
+
+#[test]
+fn the_terminal_screen_refuses_web_page_options() {
+    let browser = |allowed: Option<&str>, port| Screen::Browser {
+        headless: false,
+        restart: None,
+        allowed: allowed.map(|origin| crate::web::AllowedOrigin::parse(origin).unwrap()),
+        port,
+    };
+    let refused = |screen, serves| tern_only(&screen, serves).err().map(|e| e.to_string());
+    assert_eq!(refused(browser(None, Some(8080)), false).as_deref(), Some("Use --port in Tern or with collab web serve."));
+    assert_eq!(refused(browser(Some("https://collab.example.com"), None), false).as_deref(), Some("Use --allow-origin in Tern or with collab web serve."));
+    assert_eq!(refused(browser(None, Some(8080)), true), None);
+    assert_eq!(refused(browser(Some("https://collab.example.com"), Some(8080)), true), None);
+    assert_eq!(refused(browser(None, None), false), None);
+    assert_eq!(refused(Screen::Local, false), None);
+}
+
 fn run_inner(
     paths: Paths,
     names: Vec<String>,
@@ -55,10 +87,8 @@ fn run_inner(
 ) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
     let headless = matches!(screen, Screen::Transport(_, true) | Screen::Browser { headless: true, .. });
     let (mut tsp, wire) = if headless { (None, None) } else { tsp::connect_counted().unzip() };
+    tern_only(&screen, headless || tsp.is_some())?;
     if let Screen::Browser { allowed: Some(origin), .. } = &screen {
-        if !headless && tsp.is_none() {
-            return Err(io::Error::other("Use --allow-origin in Tern or with collab web serve."));
-        }
         eprintln!("HTTPS origin enabled: {}. A paired tab can read and write project files and approve tool calls.", origin.as_str());
     }
     let headless = tsp.is_none() && (headless || matches!(screen, Screen::Transport(..)));
