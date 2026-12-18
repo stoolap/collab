@@ -42,7 +42,8 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   const edges = () => inspect(`
     const head = box('.sf-ov-head'), esc = [...root.querySelectorAll('.sf-ov-card button[aria-label="Close (Esc)"]')];
     const edge = getComputedStyle(get('.sf-split-box'));
-    return { escs: esc.length, inHead: !!esc[0]?.closest('.sf-ov-head'), gap: Math.round(head.right - esc[0].getBoundingClientRect().right),
+    const x = esc[0].getBoundingClientRect();
+    return { escs: esc.length, inHead: !!esc[0]?.closest('.sf-ov-head'), gap: Math.round(head.right - x.right), size: [Math.round(x.width), Math.round(x.height)],
       listHead: !!get('.pk-head'), frame: edge.borderTopWidth + ' ' + edge.borderLeftWidth, grips: root.querySelectorAll('.sf-split-grip').length };`);
   // The query row: the caret sits between "ab" and "cd" with no gap; only the magnifier keeps its space.
   const queryRow = await inspect(`
@@ -52,7 +53,8 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
       icon: Math.round(a.left - ic.right), height: Math.round(box('.pk-main > .pk-search').height) };`);
   assert.deepEqual(queryRow, { text: "ab|cd", before: 0, after: 0, icon: 10, height: 44 }, `query row: ${JSON.stringify(queryRow)}`);
   const wideEdges = await edges();
-  assert.ok(wideEdges.escs === 1 && wideEdges.inHead && wideEdges.gap < 40 && !wideEdges.listHead && wideEdges.frame === "0px 0px" && wideEdges.grips === 1,
+  // The X takes the normal button size, 28 px square, not the 22 px of a small icon button.
+  assert.ok(wideEdges.escs === 1 && wideEdges.inHead && wideEdges.gap < 40 && wideEdges.size.join() === "28,28" && !wideEdges.listHead && wideEdges.frame === "0px 0px" && wideEdges.grips === 1,
     `one close X at the head's end and no frame or list head: ${JSON.stringify(wideEdges)}`);
   const { x, y } = await evaluate("window.centerOf('.sf-split-handle')");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });

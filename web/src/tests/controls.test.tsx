@@ -225,7 +225,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(view.node("more").dataset.variant).toBe("default");
   // Tern's "esc" close cap draws an X here; the title keeps the key.
   const esc = view.node("esc");
-  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf sf-button sf-act only-ic", "quiet", "sm"]);
+  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf sf-button sf-act only-ic", "quiet", "md"]);
   expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".sf-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
   // A labeled button draws no esc key cap either; its title still names the key.
   expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").title]).toEqual(["Back", null, "Back  esc"]);

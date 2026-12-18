@@ -11,7 +11,8 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
   // A `buttons` group's size wins over the button's own.
   const groupSize = useNodeValue(node.parent, parent => parent?.kind === "buttons" ? pick(parent.props.size, sizes) : undefined);
-  // Tern draws a sheet's close button as the key cap "esc"; the page draws an X and keeps the key in its title.
+  // Tern draws a sheet's close button as the key cap "esc"; the page draws an X at the normal button size (a small
+  // icon-only button is only 22 px) and keeps the key in its title.
   const close = text(p.text) === "esc" && !text(p.icon);
   const label = close ? "" : text(p.text) ?? "";
   const icon = close ? "x" : text(p.icon);
@@ -25,7 +26,7 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const caps = keys.filter(key => !/^esc(ape)?$/i.test(key!));
   return <button type="button" {...attrs} {...handlers} aria-label={close ? "Close (Esc)" : attrs["aria-label"]}
     className={classes(attrs.className, !disabled && !busy && "sf-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
-    data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={groupSize ?? pick(p.size, sizes) ?? "md"}
+    data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md"}
     title={reason ?? (close ? "Close (Esc)" : attrs.title) ?? (label && keys.length ? `${label}  ${keys.join(" ")}` : undefined)}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
     {busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : icon && <span className="sf-btn-ic"><Icon name={icon} /></span>}
