@@ -669,7 +669,8 @@ fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
     fs::write(root.join("README.md"), "<script>alert(1)</script>\n").unwrap();
     fs::write(root.join("empty"), "").unwrap();
     fs::write(root.join("latin1"), b"caf\xe9").unwrap();
-    fs::write(root.join("nul"), b"ok\0").unwrap();
+    // Windows reserves "nul" as a device name
+    fs::write(root.join("nulls"), b"ok\0").unwrap();
     fs::File::create(root.join("large")).unwrap().set_len(tree::FILE_MAX + 1).unwrap();
     let outside = tempfile::tempdir().unwrap();
     fs::write(outside.path().join("secret"), "x").unwrap();
@@ -688,8 +689,11 @@ fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
 
     let listing = uploaded(ask_files(port, "/files", &token, ""), "200");
     let names: Vec<_> = listing["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
-    let expected: &[&str] =
-        if cfg!(unix) { &["away", "src", "empty", "large", "latin1", "nul", "README.md"] } else { &["src", "empty", "large", "latin1", "nul", "README.md"] };
+    let expected: &[&str] = if cfg!(unix) {
+        &["away", "src", "empty", "large", "latin1", "nulls", "README.md"]
+    } else {
+        &["src", "empty", "large", "latin1", "nulls", "README.md"]
+    };
     assert_eq!(names, expected);
     assert_eq!(listing["more"], 0);
     assert_eq!(uploaded(ask_files(port, "/files", &token, "src"), "200")["entries"], json!([{ "name": "main.rs", "size": 13 }]));
@@ -706,7 +710,7 @@ fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
     for (endpoint, path, status, error) in [
         ("/file", "large", "413", "size"),
         ("/file", "latin1", "415", "binary"),
-        ("/file", "nul", "415", "binary"),
+        ("/file", "nulls", "415", "binary"),
         ("/file", "src", "404", "unavailable"),
         ("/files", "README.md", "404", "unavailable"),
         ("/file", "missing", "404", "unavailable"),
