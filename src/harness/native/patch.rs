@@ -18,8 +18,132 @@
 //! punctuation), and written only once every file of it applies: a patch
 //! that fails, or names a path outside the worktree, changes nothing.
 
+use std::fmt::Write as _;
 use std::fs;
+use std::io::Read;
 use std::path::{Component, Path, PathBuf};
+
+use crate::tui::secrets::{self, LineMask};
+
+/// Display data only. Never part of the model's tool result.
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct RecordedPatch {
+    pub files: Vec<RecordedFile>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct RecordedFile {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    pub hunks: Vec<RecordedHunk>,
+    #[serde(skip)]
+    wire: std::sync::OnceLock<(String, usize, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordedHunk {
+    pub old_start: u64,
+    pub new_start: u64,
+    pub lines: Vec<String>,
+}
+
+impl RecordedPatch {
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        self.files.iter().fold((0, 0), |(add, del), file| {
+            let (_, added, removed) = file.wire();
+            (add + added, del + removed)
+        })
+    }
+}
+
+impl RecordedFile {
+    pub(crate) fn new(path: String, hunks: Vec<RecordedHunk>) -> Self {
+        Self { path, from: None, hunks, wire: Default::default() }
+    }
+
+    /// Keep one TSP string for a file instead of serializing each line on every frame.
+    pub(crate) fn diff_text(&self) -> &str {
+        &self.wire().0
+    }
+
+    fn wire(&self) -> &(String, usize, usize) {
+        self.wire.get_or_init(|| {
+            let mut text = String::new();
+            if let Some(from) = &self.from {
+                let header_path = |path: &str| path.replace('\r', "\\r").replace('\n', "\\n");
+                let _ = writeln!(text, "rename from {}\nrename to {}", header_path(from), header_path(&self.path));
+            }
+            let (mut added, mut removed) = (0, 0);
+            for h in &self.hunks {
+                let old = h.lines.iter().filter(|l| !l.starts_with('+')).count();
+                let new = h.lines.iter().filter(|l| !l.starts_with('-')).count();
+                added += h.lines.len() - old;
+                removed += h.lines.len() - new;
+                let _ = writeln!(text, "@@ -{},{} +{},{} @@", h.old_start, old, h.new_start, new);
+                for line in &h.lines {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+            (text, added, removed)
+        })
+    }
+}
+
+fn marked(mark: char, mask: &mut LineMask, line: &str) -> String {
+    let mut out = String::from(mark);
+    out.push_str(&mask.line(line));
+    out
+}
+
+fn record_range(old: &[&str], new: &[&str], old_at: usize, new_at: usize, old_mask: &mut LineMask, new_mask: &mut LineMask) -> Option<RecordedHunk> {
+    let head = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let tail = old[head..].iter().rev().zip(new[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let mut lines = Vec::new();
+    for (text, from, mask) in [(old, '-', old_mask), (new, '+', new_mask)] {
+        for (i, line) in text.iter().enumerate() {
+            if (head..text.len() - tail).contains(&i) {
+                lines.push(marked(from, mask, line));
+            } else {
+                mask.pass(line);
+            }
+        }
+    }
+    (!lines.is_empty()).then_some(RecordedHunk { old_start: (old_at + head + 1) as u64, new_start: (new_at + head + 1) as u64, lines })
+}
+
+/// A deleted file or an Add replacing an existing file needs a separate read.
+/// Do not let display data change whether the patch can run.
+fn display_text(path: &Path) -> Option<String> {
+    const MAX: u64 = 1_048_576;
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    match open.open(path) {
+        Ok(file) => {
+            if !file.metadata().ok()?.is_file() {
+                return None;
+            }
+            let mut text = String::new();
+            file.take(MAX + 1).read_to_string(&mut text).ok()?;
+            (text.len() as u64 <= MAX && !text.contains('\0')).then_some(text)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(String::new()),
+        Err(_) => None,
+    }
+}
+
+pub(super) fn multiple(patch: &str) -> bool {
+    parse(patch).is_ok_and(|hunks| hunks.len() > 1)
+}
 
 /// One file's change.
 #[derive(Debug, PartialEq, Eq)]
@@ -36,6 +160,7 @@ struct Chunk<'a> {
     at: Option<&'a str>,
     old: Vec<&'a str>,
     new: Vec<&'a str>,
+    context: Vec<(usize, usize)>,
     /// `*** End of File`: matched at the file's end.
     eof: bool,
 }
@@ -83,17 +208,14 @@ fn parse(patch: &str) -> Result<Vec<Hunk<'_>>, String> {
                     }
                     let Some(c) = chunks.last_mut() else { continue };
                     match l.as_bytes().first() {
-                        Some(b' ') => {
-                            c.old.push(&l[1..]);
-                            c.new.push(&l[1..]);
+                        Some(b' ') | None => {
+                            let line = l.get(1..).unwrap_or_default();
+                            c.context.push((c.old.len(), c.new.len()));
+                            c.old.push(line);
+                            c.new.push(line);
                         }
                         Some(b'-') => c.old.push(&l[1..]),
                         Some(b'+') => c.new.push(&l[1..]),
-                        // an empty line: an empty line of context
-                        None => {
-                            c.old.push("");
-                            c.new.push("");
-                        }
                         Some(_) => return Err(format!("line {}: '{l}' starts with none of ' ', '-', '+'", m + 1)),
                     }
                 }
@@ -232,14 +354,14 @@ fn seek(lines: &[&str], pat: &[&str], from: usize, eof: bool) -> Option<usize> {
 }
 
 /// `text` with `chunks` applied; `path` names it in an error.
-fn update(text: &str, chunks: &[Chunk], path: &str) -> Result<String, String> {
+fn update(text: &str, chunks: &[Chunk], path: &str, mut record: Option<&mut Vec<RecordedHunk>>) -> Result<String, String> {
     let crlf = text.contains("\r\n");
     let mut lines: Vec<&str> = text.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
     // the empty piece after the last line end is no line
     if lines.last() == Some(&"") {
         lines.pop();
     }
-    let mut edits: Vec<(usize, usize, &[&str])> = Vec::with_capacity(chunks.len());
+    let mut edits = Vec::with_capacity(chunks.len());
     let mut from = 0;
     for c in chunks {
         if let Some(at) = c.at {
@@ -247,7 +369,7 @@ fn update(text: &str, chunks: &[Chunk], path: &str) -> Result<String, String> {
             from = i + 1;
         }
         if c.old.is_empty() {
-            edits.push((lines.len(), 0, &c.new));
+            edits.push((lines.len(), 0, c.new.as_slice(), c.context.as_slice()));
             continue;
         }
         let mut old: &[&str] = &c.old;
@@ -262,20 +384,44 @@ fn update(text: &str, chunks: &[Chunk], path: &str) -> Result<String, String> {
             found = seek(&lines, old, from, c.eof);
         }
         let i = found.ok_or_else(|| format!("{path}: the lines to change were not found:\n{}", c.old.join("\n")))?;
-        edits.push((i, old.len(), new));
+        edits.push((i, old.len(), new, c.context.as_slice()));
         from = i + old.len();
     }
     edits.sort_by_key(|e| e.0);
     let eol = if crlf { "\r\n" } else { "\n" };
     let mut out = String::with_capacity(text.len() + chunks.iter().map(|c| c.new.iter().map(|l| l.len() + 2).sum::<usize>()).sum::<usize>());
     let mut at = 0;
+    let mut next = 0;
+    let (mut old_mask, mut new_mask) = (LineMask::default(), LineMask::default());
     let mut push = |l: &str| {
         out.push_str(l);
         out.push_str(eol);
     };
-    for (i, n, new) in edits {
+    for (i, n, new, context) in edits {
         if i < at {
             return Err(format!("{path}: two changes overlap"));
+        }
+        if let Some(hunks) = record.as_deref_mut() {
+            for line in &lines[at..i] {
+                old_mask.pass(line);
+                new_mask.pass(line);
+            }
+            next += i - at;
+            let old = &lines[i..i + n];
+            let (mut a, mut b) = (0, 0);
+            // Split at exact context. Fuzzy context that the patch rewrites is a change.
+            for &(x, y) in context {
+                if let (Some(before), Some(after)) = (old.get(x), new.get(y))
+                    && before == after
+                {
+                    hunks.extend(record_range(&old[a..x], &new[b..y], i + a, next + b, &mut old_mask, &mut new_mask));
+                    old_mask.pass(before);
+                    new_mask.pass(after);
+                    (a, b) = (x + 1, y + 1);
+                }
+            }
+            hunks.extend(record_range(&old[a..], &new[b..], i + a, next + b, &mut old_mask, &mut new_mask));
+            next += new.len();
         }
         lines[at..i].iter().for_each(|l| push(l));
         new.iter().for_each(|l| push(l));
@@ -297,8 +443,15 @@ struct Change {
 /// Applies `patch` in `root`, the worktree: every file is worked out
 /// first, and only then written; if a write fails, those written are put
 /// back. The model reads what it says.
-pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
+#[cfg(test)]
+fn apply(patch: &str, root: &Path) -> Result<String, String> {
+    apply_with_record(patch, root, &mut None)
+}
+
+pub(crate) fn apply_with_record(patch: &str, root: &Path, record: &mut Option<RecordedPatch>) -> Result<String, String> {
     let hunks = parse(patch)?;
+    let track = hunks.len() > 1;
+    let mut records = Vec::new();
     let mut writes: Vec<Change> = Vec::with_capacity(hunks.len() + 1);
     let mut said = String::from("Success. Updated the following files:");
     let mut lines = |mark: char, path: &str| {
@@ -308,6 +461,10 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
         said.push_str(path);
     };
     for h in &hunks {
+        let first = writes.len();
+        let mut recorded = Vec::new();
+        let mut unknown = false;
+        let whole = |old: &str, new: &[&str]| record_range(&old.lines().collect::<Vec<_>>(), new, 0, 0, &mut LineMask::default(), &mut LineMask::default());
         match h {
             Hunk::Add { path, lines: add } => {
                 let mut text = String::with_capacity(add.iter().map(|l| l.len() + 1).sum());
@@ -315,7 +472,14 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
                     text.push_str(l);
                     text.push('\n');
                 }
-                writes.push(Change { path: inside(root, path)?, text: Some(text), like: None });
+                let path_on_disk = inside(root, path)?;
+                if track {
+                    match display_text(&path_on_disk) {
+                        Some(old) => recorded.extend(whole(&old, add)),
+                        None => unknown = true,
+                    }
+                }
+                writes.push(Change { path: path_on_disk, text: Some(text), like: None });
                 lines('A', path);
             }
             Hunk::Delete { path } => {
@@ -323,13 +487,19 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
                 if !p.is_file() {
                     return Err(format!("{path}: no such file to delete"));
                 }
+                if track {
+                    match display_text(&p) {
+                        Some(old) => recorded.extend(whole(&old, &[])),
+                        None => unknown = true,
+                    }
+                }
                 writes.push(Change { path: p, text: None, like: None });
                 lines('D', path);
             }
             Hunk::Update { path, to, chunks } => {
                 let p = inside(root, path)?;
                 let text = fs::read_to_string(&p).map_err(|e| format!("{path}: {e}"))?;
-                let text = update(&text, chunks, path)?;
+                let text = update(&text, chunks, path, track.then_some(&mut recorded))?;
                 // a move to where it is, `./a` for `a`, is no move
                 match to.map(|to| inside(root, to)).transpose()?.filter(|t| *t != p) {
                     Some(t) => {
@@ -344,6 +514,14 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
                 }
             }
         }
+        if track {
+            let path = &writes[first].path;
+            let mut file = RecordedFile::new(secrets::mask(&path.to_string_lossy()), recorded);
+            if writes.len() - first == 2 {
+                file.from = Some(secrets::mask(&writes[first + 1].path.to_string_lossy()));
+            }
+            records.push((first..writes.len(), file, unknown));
+        }
     }
     for (i, c) in writes.iter().enumerate() {
         if writes[..i].iter().any(|o| o.path == c.path) {
@@ -354,7 +532,25 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
             return Err(format!("{}: is a file and a directory in one patch", c.path.display()));
         }
     }
-    write(&writes)?;
+    let mut lost = Vec::new();
+    let outcome = write(&writes, &mut lost);
+    if track && (outcome.is_ok() || !lost.is_empty()) {
+        let mut patch = RecordedPatch { uncertain: !lost.is_empty(), ..RecordedPatch::default() };
+        for (range, file, unknown) in records {
+            if outcome.is_ok()
+                || range.clone().any(|i| lost.contains(&i))
+                    && writes[range].iter().all(|change| match &change.text {
+                        Some(text) => display_text(&change.path).as_ref() == Some(text),
+                        None => fs::symlink_metadata(&change.path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                    })
+            {
+                patch.uncertain |= unknown;
+                patch.files.push(file);
+            }
+        }
+        *record = Some(patch);
+    }
+    outcome?;
     Ok(said)
 }
 
@@ -402,7 +598,7 @@ fn stage(c: &Change, text: &str, made: &mut Vec<PathBuf>) -> std::io::Result<Pat
 /// file there moved aside and the staged one put in its place, by rename,
 /// so a file's bytes and mode are never half written. On a failure every
 /// file is put back as it was; what could not be is said.
-fn write(changes: &[Change]) -> Result<(), String> {
+fn write(changes: &[Change], lost_indices: &mut Vec<usize>) -> Result<(), String> {
     let mut made = Vec::new();
     let mut staged: Vec<Option<PathBuf>> = Vec::with_capacity(changes.len());
     let mut failed = None;
@@ -462,11 +658,13 @@ fn write(changes: &[Change]) -> Result<(), String> {
         let path = &changes[i].path;
         if placed && let Err(e) = fs::remove_file(path) {
             lost.push(format!("{}: {e}", path.display()));
+            lost_indices.push(i);
         }
         if let Some(b) = aside
             && let Err(e) = fs::rename(&b, path)
         {
             lost.push(format!("{} (kept as {}): {e}", path.display(), b.display()));
+            lost_indices.push(i);
         }
     }
     for s in staged.into_iter().flatten() {
@@ -518,13 +716,93 @@ mod tests {
 -y
 +z
 *** End Patch";
-        let said = apply(patch, d.path()).unwrap();
+        let mut record = None;
+        let said = apply_with_record(patch, d.path(), &mut record).unwrap();
         assert_eq!(said, "Success. Updated the following files:\nA new/n.txt\nM a.txt\nD b.txt\nM d.txt");
         assert_eq!(read(&d, "new/n.txt").unwrap(), "hello\nworld\n");
         assert_eq!(read(&d, "a.txt").unwrap(), "one\n2\nthree\n4\n");
         assert_eq!(read(&d, "b.txt"), None);
         assert_eq!(read(&d, "c.txt"), None);
         assert_eq!(read(&d, "d.txt").unwrap(), "x\nz\n");
+        let record = record.unwrap();
+        assert!(!record.uncertain);
+        assert_eq!(record.counts(), (5, 4));
+        let diff: Vec<_> = record
+            .files
+            .iter()
+            .map(|f| (Path::new(&f.path).file_name().unwrap().to_str().unwrap(), f.hunks[0].lines.iter().map(String::as_str).collect::<Vec<_>>()))
+            .collect();
+        assert_eq!(diff, vec![("n.txt", vec!["+hello", "+world"]), ("a.txt", vec!["-two", "+2"]), ("b.txt", vec!["-gone"]), ("d.txt", vec!["-y", "+z"])]);
+        assert_eq!(record.files[1].hunks[1].old_start, 4);
+        assert_eq!(record.files[3].from.as_deref(), d.path().join("c.txt").to_str());
+    }
+
+    #[test]
+    fn multi_file_patch_counts_edits_but_not_context_or_a_pure_move() {
+        let d = tree(&[("a", "head\na\nmiddle\nb\ntail\n"), ("b", "keep\n"), ("old", "same\n")]);
+        let patch = "*** Begin Patch\n*** Update File: a\n@@\n head\n-a\n+A\n middle\n-b\n+B\n tail\n*** Update File: b\n@@\n+more\n*** Update File: old\n*** Move to: new\n*** End Patch";
+        let mut record = None;
+        apply_with_record(patch, d.path(), &mut record).unwrap();
+        let record = record.unwrap();
+        assert_eq!(record.counts(), (3, 2));
+        assert_eq!(record.files[0].diff_text(), "@@ -2,1 +2,1 @@\n-a\n+A\n@@ -4,1 +4,1 @@\n-b\n+B\n");
+        assert_eq!(record.files[1].diff_text(), "@@ -2,0 +2,1 @@\n+more\n");
+        let moved = &record.files[2];
+        assert_eq!(moved.from.as_deref(), d.path().join("old").to_str());
+        assert_eq!(Some(moved.path.as_str()), d.path().join("new").to_str());
+        assert!(moved.hunks.is_empty());
+        assert_eq!(read(&d, "old"), None);
+        assert_eq!(read(&d, "new").as_deref(), Some("same\n"));
+    }
+
+    #[test]
+    fn multi_file_patch_records_the_fuzzy_context_it_rewrites() {
+        let d = tree(&[("a", "head   \na\nmiddle\nb\n")]);
+        let patch = "*** Begin Patch\n*** Update File: a\n head\n-a\n+A\n middle\n-b\n+B\n*** Add File: b\n+new\n*** End Patch";
+        let mut record = None;
+        apply_with_record(patch, d.path(), &mut record).unwrap();
+        let record = record.unwrap();
+        assert_eq!(read(&d, "a").as_deref(), Some("head\nA\nmiddle\nB\n"));
+        assert_eq!(record.files[0].hunks[0].lines, ["-head   ", "-a", "+head", "+A"]);
+        assert_eq!(record.counts(), (4, 3));
+    }
+
+    #[test]
+    fn multi_file_record_masks_the_old_and_new_key_bodies() {
+        let d = tree(&[("a", "base\n"), ("key", "-----BEGIN PRIVATE KEY-----\nprivate-old\n-----END PRIVATE KEY-----\n")]);
+        let patch = "*** Begin Patch\n*** Update File: a\n-base\n+next\n*** Update File: key\n-private-old\n+private-new\n*** End Patch";
+        let mut record = None;
+        apply_with_record(patch, d.path(), &mut record).unwrap();
+        let record = record.unwrap();
+        assert_eq!(record.counts(), (2, 2));
+        assert_eq!(record.files[1].hunks[0].lines, [format!("-{}", secrets::HIDDEN), format!("+{}", secrets::HIDDEN)]);
+        assert!(read(&d, "key").unwrap().contains("private-new"));
+    }
+
+    #[test]
+    fn a_single_file_patch_has_no_new_display_record() {
+        let d = tree(&[]);
+        let mut record = None;
+        apply_with_record("*** Begin Patch\n*** Add File: a\n+one\n*** End Patch", d.path(), &mut record).unwrap();
+        assert!(record.is_none());
+    }
+
+    #[test]
+    fn a_swap_failure_rolls_back_an_earlier_swap() {
+        let d = tree(&[("first", "old\n"), ("dir/note", "keep\n")]);
+        let changes = [
+            Change { path: d.path().join("first"), text: Some("new\n".into()), like: None },
+            Change { path: d.path().join("dir"), text: None, like: None },
+            Change { path: d.path().join("last"), text: Some("new\n".into()), like: None },
+        ];
+        let mut lost = Vec::new();
+        let error = write(&changes, &mut lost).unwrap_err();
+        assert!(error.contains("no file was changed"), "{error}");
+        assert!(lost.is_empty());
+        assert_eq!(read(&d, "first").as_deref(), Some("old\n"));
+        assert_eq!(read(&d, "dir/note").as_deref(), Some("keep\n"));
+        assert!(!d.path().join("last").exists());
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 2);
     }
 
     #[test]
@@ -549,9 +827,11 @@ mod tests {
         let d = tree(&[("a.txt", "one\n"), ("b.txt", "two\n")]);
         // the first file applies, the second does not: neither is written
         let patch = "*** Begin Patch\n*** Update File: a.txt\n-one\n+1\n*** Add File: c.txt\n+c\n*** Update File: b.txt\n-nope\n+2\n*** End Patch";
-        let e = apply(patch, d.path()).unwrap_err();
+        let mut record = None;
+        let e = apply_with_record(patch, d.path(), &mut record).unwrap_err();
         assert!(e.contains("b.txt: the lines to change were not found"), "{e}");
         assert_eq!((read(&d, "a.txt").unwrap(), read(&d, "c.txt")), ("one\n".into(), None));
+        assert!(record.is_none());
         assert!(apply("*** Begin Patch\n*** Delete File: none.txt\n*** End Patch", d.path()).unwrap_err().contains("no such file"));
         for bad in [
             "just text",

@@ -381,7 +381,42 @@ impl App {
                         t = t.child(ui::button(label).key("steps").size(ui::ButtonSize::Sm).on_click(Msg::Open(format!("{}/{}", e.who, e.call))));
                     }
                 }
-                if !e.diff.is_empty() {
+                if let Some(patch) = e.patch.as_ref().filter(|_| state != ToolState::Running) {
+                    let (added, removed) = patch.counts();
+                    let mut meta = Vec::new();
+                    if !named {
+                        meta.push(format!("@{}", e.who));
+                    }
+                    if added > 0 || removed > 0 {
+                        meta.push(match (added, removed) {
+                            (0, removed) => format!("−{removed}"),
+                            (added, 0) => format!("+{added}"),
+                            _ => format!("+{added} −{removed}"),
+                        });
+                    }
+                    t = t.prop("meta", meta).prop("collapsible", true).prop("collapsed", true);
+                    if patch.uncertain {
+                        t = t.prop("note", "Some file changes could not be verified.");
+                    }
+                    // Confirmed changes from a failed rollback are still recorded.
+                    // Give them a completed child, not a successful call status.
+                    let mut changes = ui::node(if state == ToolState::Failed { "tool" } else { "col" }).key("patch");
+                    if state == ToolState::Failed {
+                        changes = changes.prop("status", "done").prop("title", "Confirmed changes");
+                    }
+                    for (index, file) in patch.files.iter().enumerate() {
+                        let label = file.from.as_ref().map_or_else(|| file.path.clone(), |from| format!("{from} → {}", file.path));
+                        changes = changes.child(
+                            ui::col()
+                                .key(index.to_string())
+                                .child(ui::text(label).key("path"))
+                                .child(ui::diff().text(file.diff_text().to_owned()).path(file.path.clone()).key("diff")),
+                        );
+                    }
+                    if !patch.files.is_empty() {
+                        t = t.child(changes);
+                    }
+                } else if !e.diff.is_empty() {
                     // numbered lines in the file's colors
                     let path = tool_line(&e.text).target;
                     // the head names the line the change starts at: "lib.rs:5"
@@ -405,7 +440,7 @@ impl App {
                 {
                     t = t.child(cmd);
                 }
-                if e.diff.is_empty() && !out.is_empty() {
+                if (e.diff.is_empty() || e.patch.as_ref().is_some_and(|p| p.uncertain)) && !out.is_empty() {
                     t = t.child(output_node(e, out, "out".into()));
                     // a failed test, CI run or build shows what failed, any
                     // other failure its last lines

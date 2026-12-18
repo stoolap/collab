@@ -1,4 +1,4 @@
-import { Fragment, useMemo, type CSSProperties, type HTMLAttributes } from "react";
+import { Fragment, createContext, useContext, useMemo, type CSSProperties, type HTMLAttributes } from "react";
 import { object, type Props } from "../../engine";
 import { excerpt } from "./code";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
@@ -10,10 +10,11 @@ type Row = { kind: "ctx" | "add" | "del"; mark: string; old: number; next: numbe
 export function parse(raw: string, hunks: unknown) {
   if (Array.isArray(hunks)) return { hunks: hunks.flatMap(h => object(h) && Array.isArray(h.lines) ? [{
     old: number(h.oldStart) ?? 1, next: number(h.newStart) ?? 1, lines: h.lines.filter(line => typeof line === "string") as string[],
-  }] : []) as Hunk[], path: undefined };
+  }] : []) as Hunk[], path: undefined, from: undefined };
   const result: Hunk[] = [];
   let current: Hunk | undefined;
   let path: string | undefined;
+  let from: string | undefined;
   const lines = raw.replace(/\r\n/g, "\n").split("\n");
   if (lines.at(-1) === "") lines.pop();
   for (const line of lines) {
@@ -21,6 +22,10 @@ export function parse(raw: string, hunks: unknown) {
     if (start) {
       current = { old: +start[1], next: +start[2], label: start[3], lines: [] };
       result.push(current);
+    } else if (!current && line.startsWith("rename from ")) {
+      from = line.slice(12);
+    } else if (!current && line.startsWith("rename to ")) {
+      path = line.slice(10);
     } else if (!current && line.startsWith("+++ ")) {
       path = line.slice(4).split("\t", 1)[0];
     } else if (current || /^[+\- ]/.test(line) && !line.startsWith("--- ")) {
@@ -28,7 +33,7 @@ export function parse(raw: string, hunks: unknown) {
       current.lines.push(line);
     }
   }
-  return { hunks: result, path };
+  return { hunks: result, path, from };
 }
 
 function rows(hunk: Hunk): Row[] {
@@ -89,20 +94,22 @@ function draw(lines: Row[], split: boolean, lang: string) {
   return result;
 }
 
+export const HiddenDiff = createContext(false);
+
 export function DiffView({ node: { props }, attrs }: NodeView) {
-  return <Diff props={props} attrs={attrs} />;
+  return <Diff props={props} attrs={attrs} hidden={useContext(HiddenDiff)} />;
 }
 
 /** A diff from its props alone, for a view that draws a diff it made, not a node. */
-export function Diff({ props: p, attrs }: { props: Props; attrs: HTMLAttributes<HTMLElement> }) {
-  const patch = useMemo(() => parse(text(p.text) ?? "", p.hunks), [p.text, p.hunks]);
+export function Diff({ props: p, attrs, hidden }: { props: Props; attrs: HTMLAttributes<HTMLElement>; hidden?: boolean }) {
+  const patch = useMemo(() => hidden ? undefined : parse(text(p.text) ?? "", p.hunks), [hidden, p.text, p.hunks]);
   const split = p.mode === "split";
-  const lang = language(text(p.lang), text(p.path) ?? patch.path);
-  const width = patch.hunks.reduce((max, h) => Math.max(max, String(Math.max(h.old, h.next) + h.lines.length - 1).length), 1);
+  const lang = patch ? language(text(p.lang), text(p.path) ?? patch.path) : "";
+  const width = patch?.hunks.reduce((max, h) => Math.max(max, String(Math.max(h.old, h.next) + h.lines.length - 1).length), 1) ?? 1;
   let end = 0;
   return <div {...attrs} className={classes(attrs.className, "sf-output", split && "split", p.wrap === false && "nowrap")}
     style={{ ...attrs.style, "--sf-gw": `${width + 1}ch` } as CSSProperties}>
-    <div className="sf-diff-body"><div className="sf-diff-lines">{patch.hunks.length ? patch.hunks.map((h, i) => {
+    {patch && <div className="sf-diff-body"><div className="sf-diff-lines">{patch.hunks.length ? patch.hunks.map((h, i) => {
       const lines = rows(h);
       const gap = h.next - end;
       end = h.next + lines.filter(row => row.kind !== "del").length;
@@ -110,7 +117,7 @@ export function Diff({ props: p, attrs }: { props: Props; attrs: HTMLAttributes<
       return <Fragment key={i}>{i > 0 && <div className="sf-dsep">⋯{gap > 0 ? ` ${gap} unchanged ${gap === 1 ? "line" : "lines"}` : ""}
         {h.label && <span className="fn">{h.label}</span>}</div>}
         {items.length > 64 ? Array.from({ length: Math.ceil(items.length / 64) }, (_, j) => <div key={j} className="sf-dgrp">{items.slice(j * 64, (j + 1) * 64)}</div>) : items}</Fragment>;
-    }) : <div className="sf-diff-empty">No changes</div>}</div></div>
+    }) : <div className="sf-diff-empty">No changes</div>}</div></div>}
   </div>;
 }
 

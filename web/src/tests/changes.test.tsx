@@ -59,10 +59,11 @@ test("project marks track only recorded, in-root diffs while watched", () => {
   frame(add("unrelated", "main", "tool"));
   frame(["set", "diff", { path: "/elsewhere/note.md" }]);
   frame(["set", "diff", { path: "docs/note.md:2" }]);
+  frame(["set", "diff", { path: "docs/new.md", hunks: null, text: "rename from docs/note.md\nrename to docs/new.md\n" }]);
   frame(["del", "group"]);
   stop();
   frame(["add", "tool", "main", null, { id: "tool", k: "tool", p: { status: "done" }, c: [{ id: "diff", k: "diff", p: { path: "note.md", hunks } }] }]);
-  expect(seen).toEqual([[], ["docs/note.md"], [], ["docs/note.md"], []]);
+  expect(seen).toEqual([[], ["docs/note.md"], [], ["docs/note.md"], ["docs/new.md"], []]);
 });
 
 test("the count is its own button: it opens the recorded diffs and leaves the steps folded", async () => {
@@ -118,4 +119,42 @@ test("a run with no recorded diff says so, and a run that leaves the view closes
   frame(2, [["del", "main.14"], ["del", "main.15"]]);
   expect(shadow.querySelector("dialog")).toBeNull();
   expect(shadow.querySelectorAll(".sf-changes-stat")).toHaveLength(2);
+});
+
+test("a folded tool keeps all of its file diffs available to Recorded changes without rendering them", async () => {
+  const { shadow, frame } = fixture(recording);
+  const diff = (id: string, path: string, lines: string[]) => ({ id, k: "diff", p: { path, hunks: [{ oldStart: 1, newStart: 1, lines }] } });
+  frame(2, [["del", "main.11.diff"], ["set", "main.11", { meta: ["+3 −1"] }], ["add", "patch", "main.11", null, { id: "patch", k: "col", c: [
+    { id: "a", k: "col", c: [diff("a.diff", "Cargo.toml", ["-old", "+new"])] },
+    { id: "b", k: "col", c: [diff("b.diff", "src/lib.rs", ["+one", "+two"])] },
+  ] }]]);
+  const user = userEvent.setup();
+  const count = shadow.querySelector<HTMLButtonElement>('[aria-label="Recorded changes: 3 added, 1 removed"]')!;
+  expect(shadow.querySelector('[data-id="a.diff"] .sf-dl, [data-id="b.diff"] .sf-dl')).toBeNull();
+  await user.click(count);
+  const dialog = shadow.querySelector("dialog.sf-changes")!;
+  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 2+3 −1");
+  expect(dialog.querySelector(".sf-changes-note")).toBeNull();
+  await user.click([...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")][1]);
+  expect(dialog.querySelectorAll(".sf-diff .sf-dl.add")).toHaveLength(2);
+});
+
+test("a move keeps one file entry with both paths and counts only its changed lines", async () => {
+  const { shadow, frame } = fixture(recording);
+  const move = (id: string, path: string, from: string, hunk = "") => ({ id, k: "diff", p: { path, text: `rename from ${from}\nrename to ${path}\n${hunk}` } });
+  frame(2, [["del", "main.11.diff"], ["set", "main.11", { meta: ["+1 −1"] }], ["add", "patch", "main.11", null, { id: "patch", k: "col", c: [
+    move("a.diff", "after.txt", "before.txt"),
+    move("b.diff", "new/edit.txt", "old/edit.txt", "@@ -2,1 +2,1 @@\n-old\n+new\n"),
+  ] }]]);
+  const user = userEvent.setup();
+  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".sf-changes-stat")[1]);
+  const dialog = shadow.querySelector("dialog.sf-changes")!;
+  const files = [...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")];
+  expect(files.map(file => file.textContent)).toEqual(["before.txt → after.txt+0 −0", "old/edit.txt → edit.txt+1 −1"]);
+  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 2+1 −1");
+  expect(dialog.querySelector(".sf-changes-diff")?.textContent).toBe("Moved from before.txt. No line changes.");
+  expect(dialog.querySelector(".sf-changes-tools")).toBeNull();
+  await user.click(files[1]);
+  expect(dialog.querySelector(".sf-changes-path")?.textContent).toBe("new/edit.txt");
+  expect(dialog.querySelectorAll(".sf-dl.add, .sf-dl.del")).toHaveLength(2);
 });

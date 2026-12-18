@@ -1,7 +1,8 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
 import { useClipboard } from "./clipboard";
+import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
@@ -186,6 +187,7 @@ function Tool(view: NodeView) {
     return () => observer.disconnect();
   }, [clamped, tail, limit, node.children]);
   const hidden = fold.closed && !limit && (!!work || p.preview !== "children");
+  const hideDiff = useContext(HiddenDiff) || hidden;
   const more = fold.enabled && limit > 0 && extra > 0 && <button type="button" className={classes("sf-more", "sf-tool-more", tail !== undefined && "tail")}
     aria-expanded={!clamped} {...work ? fold.local : fold.events}>
     {clamped ? <><span className="n">{extra} {tail === undefined ? "more" : "earlier"} {extra === 1 ? "line" : "lines"}</span> · Show all <Keys keys="ctrl+o" /></> : "Show less"}
@@ -236,7 +238,7 @@ function Tool(view: NodeView) {
       })}</span>}
     </div>
     {status === "ask" && <ToolApproval view={view} look={confirm} />}
-    {tail !== undefined && more}<div className="sf-tool-body" ref={body} hidden={hidden}>{children}</div>{tail === undefined && more}
+    {tail !== undefined && more}<div className="sf-tool-body" ref={body} hidden={hidden}><HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
   </div>;
 }
 

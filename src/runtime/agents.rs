@@ -246,6 +246,11 @@ pub enum AgentEvent {
         name: String,
         input: Value,
     },
+    /// Display only: the files changed by one native patch.
+    PatchRecorded {
+        id: String,
+        patch: crate::harness::native::patch::RecordedPatch,
+    },
     ToolResult {
         id: String,
         is_error: bool,

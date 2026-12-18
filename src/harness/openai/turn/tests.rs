@@ -2073,6 +2073,58 @@ fn a_patch_is_applied_and_kept() {
 }
 
 #[test]
+fn multi_file_patch_records_display_data_without_changing_model_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let patch = "*** Begin Patch\n*** Add File: a.txt\n+one\n*** Add File: b.txt\n+two\n+three\n*** End Patch";
+    let args = serde_json::json!({"patch": patch});
+    let (url, got) = server(vec![Some(calls("p1", "apply_patch", args.clone())), Some(answer("ok"))]);
+    let run = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    let record = run
+        .events
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::PatchRecorded { id, patch } if id == "p1" && !patch.uncertain => Some(patch),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(record.counts(), (3, 0));
+    assert_eq!(record.files[1].hunks[0].lines, ["+two", "+three"]);
+    let said = "Success. Updated the following files:\nA a.txt\nA b.txt";
+    assert_eq!(output(&got.lock().unwrap()[1], "p1"), said);
+    let mut items = Vec::new();
+    store.items_of("s1", &mut items).unwrap();
+    let kept: Vec<_> = items.iter().filter(|item| item.get().contains(r#""call_id":"p1""#)).collect();
+    assert_eq!(kept.len(), 2);
+    let exact: Vec<_> = kept.iter().map(|item| item.get().to_owned()).collect();
+    assert_eq!(serde_json::from_str::<Value>(kept[0].get()).unwrap()["arguments"], args.to_string());
+    assert_eq!(kept[1].get(), serde_json::json!({"type": "function_call_output", "call_id": "p1", "output": said}).to_string());
+    let (url, got) = server_on(vec![Some(answer("still here"))], true);
+    turn_on(items, true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), |_| {});
+    let got = got.lock().unwrap();
+    let body = got[0]["_raw"].as_str().unwrap();
+    assert!(exact.iter().all(|item| body.contains(item)), "{body}");
+    assert_eq!(got[0]["prompt_cache_key"], "s1");
+}
+
+#[test]
+fn a_multi_file_patch_with_an_interrupted_result_is_not_run_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let patch = "*** Begin Patch\n*** Add File: a.txt\n+one\n*** Add File: b.txt\n+two\n*** End Patch";
+    // The process wrote both files, then stopped before it could keep the result.
+    store.call_started("s1", "p1", "apply_patch").unwrap();
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "two\n").unwrap();
+    std::fs::write(dir.path().join("b.txt"), "edited since then\n").unwrap();
+    let (url, got) = server(vec![Some(calls("p1", "apply_patch", serde_json::json!({"patch": patch}))), Some(answer("ok"))]);
+    let run = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    assert_eq!(std::fs::read_to_string(dir.path().join("b.txt")).unwrap(), "edited since then\n");
+    assert!(run.events.iter().any(|e| matches!(e, AgentEvent::PatchRecorded { id, patch } if id == "p1" && patch.uncertain && patch.files.is_empty())));
+    assert!(output(&got.lock().unwrap()[1], "p1").starts_with("apply_patch not run again:"));
+}
+
+#[test]
 fn calls_are_shown_as_claude_code_names_them() {
     // The screens read Edit, Write and mcp__collab__*, not
     // the model's JSON; the request keeps the model's names

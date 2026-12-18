@@ -126,6 +126,7 @@ impl App {
             attempt,
             run: 0,
             diff: Vec::new(),
+            patch: None,
             since: Instant::now(),
             topic: String::new(),
             about: About::default(),
@@ -412,6 +413,7 @@ impl App {
                 hidden: e.hidden && !shown.contains(&i),
                 run: e.run,
                 diff: e.diff.clone(),
+                patch: e.patch.clone(),
                 topic: e.topic.clone(),
                 // A provider's wait is observed only on the live stream.
                 took: if e.remote_start.is_none() { e.took } else { None },
@@ -496,6 +498,7 @@ impl App {
                 attempt: AttemptLine::Kept,
                 run: k.run,
                 diff: k.diff,
+                patch: k.patch,
                 since: Instant::now(),
                 topic: k.topic,
                 about: k.about,

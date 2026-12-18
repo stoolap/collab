@@ -75,7 +75,7 @@ mod question;
 mod recap;
 mod refs;
 mod render;
-mod secrets;
+pub(crate) mod secrets;
 mod selection;
 mod session;
 mod setup;
@@ -344,6 +344,7 @@ struct Entry {
     /// An edit's diff: where, the lines it removes and adds, and the
     /// unchanged lines around them.
     diff: Vec<(Mark, String)>,
+    patch: Option<crate::harness::native::patch::RecordedPatch>,
     /// When the entry came, to tell how long a tool call took.
     since: Instant,
     /// What a notice of collab's is about: "review", "merge", "join"…
@@ -502,6 +503,8 @@ struct Kept {
     hidden: bool,
     run: usize,
     diff: Vec<(Mark, String)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    patch: Option<crate::harness::native::patch::RecordedPatch>,
     topic: String,
     took: Option<Duration>,
     post: i64,

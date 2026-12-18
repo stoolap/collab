@@ -3643,6 +3643,65 @@ fn a_tool_card_is_folded_so_a_long_command_is_one_line() {
 }
 
 #[test]
+fn recorded_multi_file_patch_keeps_legacy_diff_and_reads_back_every_file() {
+    use crate::harness::native::patch::{RecordedFile, RecordedHunk, RecordedPatch};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    let event =
+        |id: &str, path: &str| AgentEvent::ToolUse { id: id.into(), name: "Write".into(), input: serde_json::json!({"file_path": path, "content": "one\n"}) };
+    let result = |id: &str| AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() };
+    app.agent_event(0, event("old", "old.txt"));
+    app.agent_event(0, result("old"));
+    app.agent_event(0, event("patch", "one.txt"));
+    let file = |path: &str, lines: &[&str]| {
+        RecordedFile::new(path.into(), vec![RecordedHunk { old_start: 1, new_start: 1, lines: lines.iter().map(|l| (*l).to_owned()).collect() }])
+    };
+    let mut moved = RecordedFile::new("moved.txt".into(), vec![]);
+    moved.from = Some("before.txt".into());
+    app.agent_event(
+        0,
+        AgentEvent::PatchRecorded {
+            id: "patch".into(),
+            patch: RecordedPatch { files: vec![file("one.txt", &["+one"]), file("two.txt", &["-old", "+two"]), moved], uncertain: false },
+        },
+    );
+    app.agent_event(0, result("patch"));
+
+    let assert_card = |app: &App| {
+        let ix = app.entries.iter().position(|e| e.text.starts_with("Write one.txt")).unwrap();
+        let view = app.transcript_node(ix, false, false, false);
+        assert_eq!(view.props()["meta"], serde_json::json!(["@alice", "+2 −1"]));
+        let files = view.child_nodes().iter().find(|n| n.props()["key"] == "patch").unwrap();
+        let diffs: Vec<_> = files.child_nodes().iter().map(|n| &n.child_nodes()[1].props()["path"]).collect();
+        assert_eq!(diffs, [&serde_json::json!("one.txt"), &serde_json::json!("two.txt"), &serde_json::json!("moved.txt")]);
+        assert_eq!(files.child_nodes()[1].child_nodes()[1].props()["text"], "@@ -1,1 +1,1 @@\n-old\n+two\n");
+        assert_eq!(files.child_nodes()[2].child_nodes()[0].props()["text"], "before.txt → moved.txt");
+        assert_eq!(files.child_nodes()[2].child_nodes()[1].props()["text"], "rename from before.txt\nrename to moved.txt\n");
+    };
+    assert_card(&app);
+    app.keep().unwrap();
+    let disk = std::fs::read_to_string(dir.path().join(super::super::STREAM_FILE)).unwrap();
+    let lines: Vec<serde_json::Value> = disk.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let old = lines.iter().find(|l| l["text"].as_str().is_some_and(|s| s.starts_with("Write old.txt"))).unwrap();
+    assert!(old.get("patch").is_none());
+    // An old reader gets the same first file and ignores the added field.
+    #[derive(serde::Deserialize)]
+    struct Legacy {
+        diff: Vec<(Mark, String)>,
+    }
+    let new = lines.iter().find(|l| l.get("patch").is_some()).unwrap();
+    let legacy: Legacy = serde_json::from_value(new.clone()).unwrap();
+    assert_eq!(legacy.diff, [(Mark::At, "@@ line 1".into()), (Mark::Add, "one".into())]);
+    let mut reopened = App::offline(&["alice"]);
+    reopened.paths.data = dir.path().to_path_buf();
+    assert!(reopened.restore());
+    assert!(reopened.entries.iter().any(|e| e.text.starts_with("Write old.txt") && e.patch.is_none() && !e.diff.is_empty()));
+    assert_card(&reopened);
+}
+
+#[test]
 fn an_edit_is_a_numbered_diff_and_a_long_one_folds() {
     let s = |m: Mark, l: &str| (m, l.to_owned());
     // two lines of context before line 5, the change, one after

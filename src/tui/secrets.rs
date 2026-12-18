@@ -96,18 +96,18 @@ pub fn mask_lines<'a>(lines: impl Iterator<Item = &'a mut String>) {
 }
 
 #[derive(Default, Clone, Copy)]
-pub(super) struct LineMask {
+pub(crate) struct LineMask {
     key: bool,
 }
 
 impl LineMask {
-    pub(super) fn line(&mut self, l: &str) -> String {
+    pub(crate) fn line(&mut self, l: &str) -> String {
         if self.pass(l) { HIDDEN.into() } else { mask(l) }
     }
 
     /// Moves past `l` without masking it: whether it is a key's body line,
     /// which `line` hides whole.
-    pub(super) fn pass(&mut self, l: &str) -> bool {
+    pub(crate) fn pass(&mut self, l: &str) -> bool {
         let t = l.trim();
         if self.key {
             self.key = !t.starts_with("-----END ");

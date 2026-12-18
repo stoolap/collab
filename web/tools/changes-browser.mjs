@@ -4,6 +4,29 @@ import { readJsonl } from "./kind-browser.mjs";
 const scene = () => readJsonl(new URL("../fixtures/recorded-changes.jsonl", import.meta.url));
 const root = "document.querySelector('.tsp-surface').shadowRoot";
 
+export function multiFileRecording(files = 2, lines = 2) {
+  const records = longRecording(lines);
+  const tool = records.at(-1).body.ops[0][4].c[1];
+  const text = `@@ -1,${lines / 2} +1,${lines / 2} @@\n${tool.c[0].p.hunks[0].lines.join("\n")}\n`;
+  tool.p.target = "src/file-1.ts";
+  tool.p.meta = [`+${files * lines / 2} −${files * lines / 2}`];
+  tool.c = [{ id: "edit.patch", k: "col", c: Array.from({ length: files }, (_, i) => {
+    const id = `edit.patch.${i}`, path = `src/file-${i + 1}.ts`;
+    return { id, k: "col", c: [{ id: `${id}.path`, k: "text", p: { text: path } }, { id: `${id}.diff`, k: "diff", p: { path, text } }] };
+  }) }];
+  return records;
+}
+
+export function moveRecording() {
+  const records = multiFileRecording();
+  const tool = records.at(-1).body.ops[0][4].c[1];
+  const [heading, diff] = tool.c[0].c[1].c;
+  heading.p.text = "src/before.ts → src/file-2.ts";
+  diff.p.text = "rename from src/before.ts\nrename to src/file-2.ts\n";
+  tool.p.meta = ["+1 −1"];
+  return records;
+}
+
 /** A run of one edit with a diff of `rows` changed lines. */
 export function longRecording(rows) {
   const lines = Array.from({ length: rows / 2 }, (_, i) => [`-  const value${i} = old(${i});`, `+  const value${i} = next(${i}, opts);`]).flat();
@@ -21,7 +44,7 @@ export function longRecording(rows) {
 }
 
 /** Chromium: the run head's count opens Recorded changes by mouse and keys, and the head's toggle is unaffected. */
-export async function verifyRecordedChanges({ evaluate, send }, { harness }) {
+export async function verifyRecordedChanges({ evaluate, send, capture, shots }, { harness }) {
   const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
   const draw = (records, dark = false) => evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 100, { height: 760, reader: true })`);
   const mouse = async (selector, click = true) => {
@@ -151,6 +174,26 @@ export async function verifyRecordedChanges({ evaluate, send }, { harness }) {
   })()`);
   assert.deepEqual(narrow, { stacked: true, fits: true }, "360 px: the files sit over the diff and only the diff scrolls sideways");
   await key("Escape");
+  await viewport(1100);
+  for (const dark of [false, true]) {
+    await draw(moveRecording(), dark);
+    await settle();
+    const theme = dark ? "dark" : "light";
+    assert.equal(await evaluate(`${root}.querySelectorAll('[data-id="edit"] .sf-dl').length`), 0);
+    await mouse('[data-id="edit"] .sf-work-line');
+    await settle();
+    assert.equal(await evaluate(`${root}.querySelectorAll('[data-id="edit"] .sf-dl').length`), 2);
+    assert.equal(await evaluate(`${root}.querySelector('[data-id="edit.patch.1.path"]').textContent`), "src/before.ts → src/file-2.ts");
+    if (shots) await capture(`patch-card-${theme}`);
+    await mouse(".sf-changes-stat");
+    await settle();
+    assert.equal(await evaluate(`${root}.querySelector('.sf-changes-files-head').textContent`), "Files 2+1 −1");
+    assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.sf-changes-file')].map(b => b.title)`), ["src/file-1.ts", "src/before.ts → src/file-2.ts"]);
+    await evaluate(`${root}.querySelectorAll('.sf-changes-file')[1].click()`);
+    assert.equal(await evaluate(`${root}.querySelector('.sf-changes-diff').textContent`), "Moved from src/before.ts. No line changes.");
+    if (shots) await capture(`patch-recorded-${theme}`);
+    await key("Escape");
+  }
   await viewport(1000);
   console.log("Chromium: Recorded changes opens from a run's count by mouse and keys, keeps its file under a stream and fits 360 px");
 }

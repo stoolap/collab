@@ -349,9 +349,21 @@ impl Runner<'_> {
 
     /// `pinned`: an MCP call's pin, or why it has none; none for any other.
     fn call(&mut self, p: &Pending, args: &Value, mode: &str, pinned: Option<Result<Pinned, String>>, emit: &mut dyn FnMut(AgentEvent)) -> Output {
+        let multi_patch = p.name == "apply_patch" && args["patch"].as_str().is_some_and(patch::multiple);
+        let uncertain_patch = |emit: &mut dyn FnMut(AgentEvent)| {
+            if multi_patch {
+                emit(AgentEvent::PatchRecorded { id: p.id.clone(), patch: patch::RecordedPatch { uncertain: true, ..Default::default() } });
+            }
+        };
         match self.store.call_of(self.session, &p.id) {
-            Ok(Some(store::Call::Done { text, is_error })) => return Output { text, is_error },
-            Ok(Some(store::Call::Started(_))) => return error(unknown(&p.name)),
+            Ok(Some(store::Call::Done { text, is_error })) => {
+                uncertain_patch(emit);
+                return Output { text, is_error };
+            }
+            Ok(Some(store::Call::Started(_))) => {
+                uncertain_patch(emit);
+                return error(unknown(&p.name));
+            }
             Ok(None) => {}
             Err(e) => return error(format!("{} not run: collab cannot read its calls: {e}", p.name)),
         }
@@ -398,14 +410,19 @@ impl Runner<'_> {
         if let Err(e) = self.store.call_started(self.session, &p.id, &p.name) {
             return error(format!("{} not run: collab cannot keep the call: {e}", p.name));
         }
+        uncertain_patch(emit);
+        let mut record = None;
         let out = match &*p.name {
             "shell" => self.shell(p, args),
-            "apply_patch" => self.patch(args),
+            "apply_patch" => self.patch(args, &mut record),
             _ => self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop),
         };
         let done = self.store.call_done(self.session, &p.id, &out.text, out.is_error);
         // a resume gives the model the kept result: what it read is read
         self.tools.kept(done.is_ok());
+        if let Some(patch) = record.or_else(|| multi_patch.then(patch::RecordedPatch::default)) {
+            emit(AgentEvent::PatchRecorded { id: p.id.clone(), patch });
+        }
         if let Err(e) = done {
             return error(format!("{}\n[collab cannot keep the result: {e}]", out.text));
         }
@@ -586,14 +603,14 @@ impl Runner<'_> {
         }
     }
 
-    fn patch(&self, args: &Value) -> Output {
+    fn patch(&self, args: &Value, record: &mut Option<patch::RecordedPatch>) -> Output {
         let Some(text) = args["patch"].as_str() else { return error("apply_patch refused: the call has no patch.".into()) };
         // a Move Lines call of this member cannot land in its check
         let _held = match crate::runtime::move_lines::lock(self.stop) {
             Ok(held) => held,
             Err(_) => return error("apply_patch not run: the person stopped the turn.".into()),
         };
-        match patch::apply(text, self.dir) {
+        match patch::apply_with_record(text, self.dir, record) {
             Ok(said) => Output { text: said, is_error: false },
             Err(why) => error(format!("apply_patch refused: {why}")),
         }

@@ -12,7 +12,7 @@ import { ChangeCounts } from "./work-meta";
 
 type Lookup = (id: string) => Node | undefined;
 type Hunk = { oldStart: number; newStart: number; lines: string[] };
-export type FileChange = { path: string; dir: string; name: string; hunks: Hunk[]; added: number; removed: number };
+export type FileChange = { path: string; from?: string; dir: string; name: string; hunks: Hunk[]; added: number; removed: number };
 export type Recorded = { files: FileChange[]; added: number; removed: number };
 
 const patches = new WeakMap<Node["props"], ReturnType<typeof parse>>();
@@ -23,9 +23,9 @@ export function recordedPatch(node: Node, lookup: Lookup) {
     patch = parse(text(node.props.text) ?? "", node.props.hunks);
     patches.set(node.props, patch);
   }
-  if (!patch.hunks.length) return;
+  if (!patch.hunks.length && !patch.from) return;
   const path = text(node.props.path) ?? patch.path ?? text(lookup(node.parent)?.props.target) ?? "";
-  return { path, hunks: patch.hunks };
+  return { path, from: patch.from, hunks: patch.hunks };
 }
 
 /** The diffs that a run's finished tools recorded, by file, each file's in the order they were made. */
@@ -43,6 +43,7 @@ export function recordedChanges(steps: readonly Step[], lookup: Lookup): Recorde
         file = { path, dir: path.slice(0, Math.max(0, cut - 1)), name: path.slice(cut), hunks: [], added: 0, removed: 0 };
         byPath.set(path, file);
       }
+      if (patch.from) file.from = patch.from;
       for (const hunk of patch.hunks) {
         file.hunks.push({ oldStart: hunk.old, newStart: hunk.next, lines: hunk.lines });
         for (const line of hunk.lines) {
@@ -83,8 +84,10 @@ function folders(files: readonly FileChange[]) {
 }
 
 function Counts({ added, removed }: { added: number; removed: number }) {
-  return <span className="sf-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
+  return <span className="sf-fold-stat">{added || removed ? <ChangeCounts added={added} removed={removed} /> : "+0 −0"}</span>;
 }
+
+const fileLabel = (file: FileChange) => file.from ? `${file.from} → ${file.name}` : file.name;
 
 function FileTip({ id, steps, store }: { id: string; steps: readonly Step[]; store: ViewStore }) {
   const { files } = recordedChanges(steps, store.node);
@@ -100,7 +103,7 @@ function FileTip({ id, steps, store }: { id: string; steps: readonly Step[]; sto
     {files.length ? folders(files).map(group => <Fragment key={group.dir}>
       {group.dir && <span className="sf-changes-dir"><Icon name="folder" /><span className="sf-changes-name">{group.dir}</span></span>}
       {group.files.map(file => <span key={file.path} className="sf-changes-tip-file" data-nested={group.dir ? "" : undefined}>
-        <Icon name="file" /><span className="sf-changes-name">{file.name}</span><Counts added={file.added} removed={file.removed} />
+        <Icon name="file" /><span className="sf-changes-name">{fileLabel(file)}</span><Counts added={file.added} removed={file.removed} />
       </span>)}
     </Fragment>) : <span className="sf-changes-none">No recorded diffs</span>}
   </span>;
@@ -156,7 +159,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
               onClick={e => void files.open({ path: target.path, returnFocus: e.currentTarget, leaveForFolder: close })}>{file.name}</button> : <b>{file.name}</b>}
           </span>
           <Counts added={file.added} removed={file.removed} />
-          <span className="sf-changes-tools">
+          {count > 0 && <span className="sf-changes-tools">
             <span className="sf-changes-modes" role="group" aria-label="Layout">
               <button type="button" aria-pressed={!split} aria-label="One column" title="One column" onClick={() => setSplit(false)}><Icon name="lines" /></button>
               <button type="button" aria-pressed={split} aria-label="Two columns" title="Two columns" onClick={() => setSplit(true)}><Icon name="columns" /></button>
@@ -164,10 +167,10 @@ function ChangesDialog({ store, steps, added, removed, close }: {
             <button type="button" aria-label="Previous change" title="Previous change" disabled={index <= 0} onClick={() => go(index - 1)}><Icon name="chevron-up" /></button>
             <span className="sf-changes-count" aria-live="polite">{index + 1}/{count}</span>
             <button type="button" aria-label="Next change" title="Next change" disabled={index >= count - 1} onClick={() => go(index + 1)}><Icon name="chevron-down" /></button>
-          </span>
+          </span>}
         </div>
         <div ref={pane} className="sf-changes-diff" tabIndex={0} aria-label={`Changes in ${file.path}`}>
-          <Diff props={props} attrs={{ className: "sf sf-diff" }} />
+          {count > 0 ? <Diff props={props} attrs={{ className: "sf sf-diff" }} /> : <p className="sf-diff-empty">Moved from {file.from}. No line changes.</p>}
         </div>
       </section>
       <nav className="sf-changes-files" aria-label="Files">
@@ -176,8 +179,8 @@ function ChangesDialog({ store, steps, added, removed, close }: {
           {group.dir && <li className="sf-changes-dir" title={group.dir}><Icon name="folder" /><span className="sf-changes-name">{group.dir}</span></li>}
           {group.files.map(item => <li key={item.path}>
             <button type="button" className="sf-changes-file" aria-current={item === file ? "true" : undefined} data-nested={group.dir ? "" : undefined}
-              title={item.path} onClick={() => choose(item.path)}>
-              <Icon name="file" /><span className="sf-changes-name">{item.name}</span><Counts added={item.added} removed={item.removed} />
+              title={item.from ? `${item.from} → ${item.path}` : item.path} onClick={() => choose(item.path)}>
+              <Icon name="file" /><span className="sf-changes-name">{fileLabel(item)}</span><Counts added={item.added} removed={item.removed} />
             </button>
           </li>)}
         </Fragment>)}</ul>

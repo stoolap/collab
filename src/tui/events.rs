@@ -685,6 +685,13 @@ impl App {
                 }
             }
             AgentEvent::ToolUse { id, name: tool, input } => self.member_tool_used(i, id, tool, input),
+            AgentEvent::PatchRecorded { id, patch } => {
+                if let Some(&ix) = self.tools.get(&id)
+                    && self.entries[ix].agent == Some(i)
+                {
+                    self.entries[ix].patch = Some(patch);
+                }
+            }
             AgentEvent::ToolResult { id, is_error, text } => self.member_tool_result(i, name, id, is_error, text),
             // a plan goes to the group, not to a card: a member reviews it,
             // then the person approves it, and the member waits in plan mode
