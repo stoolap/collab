@@ -87,6 +87,10 @@
 /* A flush panel beside the Reader has a single seam, not a floating frame. */
 .sf-overlay[data-beside]:not(.modal, .inset):is(.sf-file-sheet, .side-right) {
   & > .sf-ov-card { box-shadow: none; }
+  /* Continue the stream's top rule without moving the panel heading. */
+  & > .sf-ov-card::after {
+    content: ""; position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
+  }
   &.side-left > .sf-ov-card { border-right: var(--theme-panel-divider); }
   &.side-right > .sf-ov-card { border-left: var(--theme-panel-divider); }
   & > .sf-ov-card > .sf-ov-head { border-bottom: var(--theme-panel-divider); box-shadow: none; }

@@ -220,7 +220,36 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   const messages = scrollFrame(2, [["add", "messages", "layer", null, { id: "messages", k: "overlay",
     p: { side: "right", head: "My messages", size: "md" }, c: [{ id: "post", k: "text", p: { text: "The flight checks are ready." } }] }]]);
   const messageCard = node('[data-id="messages"] .sf-ov-card');
-  for (const dark of [false, true]) {
+  const settled = () => wait(`[...${root}.querySelectorAll('.sf-overlay[data-beside] > .sf-ov-card')]
+    .every(card => card.getAnimations().every(animation => !animation.pending && animation.playState !== 'running'))`);
+  const verifyTopLine = async state => {
+    await settled();
+    const clip = await evaluate(`(() => {
+      const {x, y, width} = ${node(".sf-reader")}.getBoundingClientRect();
+      return {x, y, width, height: 1, scale: 1};
+    })()`);
+    const { data } = await send("Page.captureScreenshot", { format: "png", clip });
+    const firstGap = await evaluate(`(async () => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(data)}), value => value.charCodeAt(0));
+      const image = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
+      const ctx = new OffscreenCanvas(image.width, 1).getContext('2d', {willReadFrequently: true});
+      ctx.drawImage(image, 0, 0);
+      const row = ctx.getImageData(0, 0, image.width, 1).data;
+      ctx.fillStyle = getComputedStyle(${node(".sf-reader")}, '::before').borderTopColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const expected = ctx.getImageData(0, 0, 1, 1).data;
+      for (let i = 0; i < row.length; i += 4) {
+        const actual = row.slice(i, i + 4);
+        if (!actual.every((channel, j) => channel === expected[j])) {
+          return { x: i / 4, actual: [...actual], expected: [...expected] };
+        }
+      }
+      return null;
+    })()`);
+    assert.equal(firstGap, null, `the top line has no gap (${state}): ${JSON.stringify(firstGap)}`);
+  };
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  for (const dark of [true, false]) {
     await size(1470);
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
     await draw(dark);
@@ -260,6 +289,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.equal(panels.files.shadow, "none");
     assert.equal(panels.messages.shadow, "none");
     assert.deepEqual([panels.left, panels.conversation, panels.right], [300, 770 - panels.inset, 400]);
+    await verifyTopLine("tree and Messages");
     console.log(`Chromium: 1470 px (${dark ? "dark" : "light"}): ${panels.left} px tree, ${panels.conversation} px conversation (${panels.column} px text), ${panels.right} px Messages`);
     if (shots) await capture(`project-files-and-messages-1470-${dark ? "dark" : "light"}`);
     await clickKind('.sf-file-card [aria-label="Close project files"]');
@@ -273,10 +303,19 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         return { shadow:css.boxShadow, edge:css.borderLeftWidth };
       })()`);
       assert.equal(style.edge, beside ? "1px" : "0px", `edge at ${width}px`);
-      if (beside) assert.equal(style.shadow, "none");
-      else assert.match(style.shadow, /px, .+ inset$/, `a floating panel keeps its outer shadow at ${width}px`);
+      if (beside) {
+        assert.equal(style.shadow, "none");
+        await verifyTopLine("Messages only");
+      } else assert.match(style.shadow, /px, .+ inset$/, `a floating panel keeps its outer shadow at ${width}px`);
     }
+    await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
+    await draw(dark);
+    await verifyTopLine("no panel");
+    await clickKind("folder");
+    await wait(`${node(".sf-reader")}?.style.getPropertyValue('--sf-reader-left') === '300px'`);
+    await verifyTopLine("tree only");
   }
+  await send("Emulation.setEmulatedMedia", { features: [] });
   console.log("Chromium: project links and previews still work; Markdown measures match the stream");
   await verifyFileNavigation({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, key, rootPath });
 }
