@@ -80,7 +80,18 @@ export function Questions(view: NodeView) {
   const selected = valueOf(current.id);
   const valid = items.every(item => !item.required || has(valueOf(item.id)));
   const answered = items.filter(item => has(valueOf(item.id))).length;
-  const choiceControls = <div className="q-choices" role={current.multi ? "group" : "radiogroup"} aria-label={current.prompt}>
+  const choiceControls = <div className="q-choices" role={current.multi ? "group" : "radiogroup"} aria-label={current.prompt}
+    // Arrows move the focus between the choices, as in a radio group, and pick nothing; they never reach the program.
+    onKeyDown={e => {
+      const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+      if (!by || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+      const choices = [...e.currentTarget.querySelectorAll<HTMLElement>(".q-choice")];
+      const at = choices.indexOf(e.target as HTMLElement);
+      if (at < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      choices[(at + by + choices.length) % choices.length]?.focus();
+    }}>
     {current.choices.map(({ value, label, detail }, i) => {
       const on = Array.isArray(selected) ? selected.includes(value) : selected === value;
       const pressChoice = control(n => {

@@ -44,15 +44,20 @@ export async function verifyQuestionCard({ evaluate, send, shots, capture }) {
     const card = ${root}.querySelector("[data-role='collab.choice']"), find = text => [...card.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(text));
     const at = ${seen};
     return { send: at(card, find('Send answers')), next: at(card, find('Next')), back: at(card, find('Back')), dismiss: at(card, find('Dismiss')),
-      other: at(card, find('Other')), focused: card.contains(${root}.activeElement) ? ${root}.activeElement.textContent.trim() : null };
+      other: at(card, find('Other')), first: card.querySelector('.q-choice .q-label').textContent,
+      focused: card.contains(${root}.activeElement) ? ${root}.activeElement.textContent.trim() : null,
+      focus: card.contains(${root}.activeElement) ? at(card, ${root}.activeElement) : 'none' };
   })()`;
-  const key = async (code, key, keyCode) => {
+  const key = async (code, key, keyCode, modifiers = 0) => {
     // A browser's order: Enter's char activates a button unless its keydown was handled.
-    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode });
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers });
     if (key === "Enter") await send("Input.dispatchKeyEvent", { type: "char", key, code, text: "\r" });
-    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
     await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   };
+  // What the card sent to collab since `from`, as {ev, item, act, value}.
+  const sentSince = async from => JSON.parse(JSON.stringify((await evaluate(`window.recordingSent.slice(${from})`))
+    .map(({ body: { ev, item, act, value } }) => ({ ev, item, act, value }))));
   for (const [width, height] of [[1100, 760], [768, 760], [360, 640]]) for (const [name, items, step] of [["one"], ["many", many, 2]]) {
     for (const dark of [false, true]) {
       const label = `question-${name}-${width}x${height}-${dark ? "dark" : "light"}`;
@@ -73,13 +78,37 @@ export async function verifyQuestionCard({ evaluate, send, shots, capture }) {
       const reached = await evaluate(look);
       assert.equal(reached.other, "whole", `${label}: Other shows whole above the actions once focused: ${JSON.stringify(reached)}`);
       if (shots) await capture(`${label}-other`);
-      const sent = await evaluate("window.recordingSent.length");
+      const item = items ? "2" : "0";
+      // Arrows move the focus between the choices, wrapping at the ends, keep it in view and send nothing.
+      let sent = await evaluate("window.recordingSent.length");
+      for (const [code, keyCode, back] of [["ArrowDown", 40], ["ArrowUp", 38, true], ["ArrowRight", 39], ["ArrowLeft", 37, true]]) {
+        await key(code, code, keyCode);
+        const now = await evaluate(look);
+        assert.ok(now.focused?.startsWith(back ? "Other" : now.first) && now.focus === "whole", `${label}: ${code} moves the focus to the ${back ? "last" : "first"} choice, in view: ${JSON.stringify(now)}`);
+      }
+      assert.deepEqual(await sentSince(sent), [], `${label}: arrow keys send nothing`);
       await key("Enter", "Enter", 13);
-      const change = (await evaluate(`window.recordingSent.slice(${sent})`)).map(message => message.body);
-      assert.deepEqual(change.map(({ ev, item, value }) => ({ ev, item, value })), [{ ev: "change", item: items ? "2" : "0", value: "other" }],
-        `${label}: Enter on Other sends the same change as a click: ${JSON.stringify(change)}`);
+      assert.deepEqual(await sentSince(sent), [{ ev: "change", item, value: "other" }], `${label}: Enter on Other sends the same change as a click`);
+      // Shift+Tab goes back to a listed answer; Enter picks it.
+      await key("Tab", "Tab", 9, 8);
+      assert.ok((await evaluate(look)).focused?.startsWith(items ? "Ask again later" : "Hide it"), `${label}: Shift+Tab goes back a choice`);
+      sent = await evaluate("window.recordingSent.length");
+      await key("Enter", "Enter", 13);
+      const picked = items ? "2" : "1";
+      assert.deepEqual(await sentSince(sent), [{ ev: "change", item, value: picked }], `${label}: Enter picks the focused choice`);
+      // Enter on Send answers sends the answers once; with required questions left unanswered it sends nothing.
+      await evaluate(`[...${root}.querySelectorAll("[data-role='collab.choice'] button")].find(b => b.textContent.trim() === 'Send answers').focus()`);
+      sent = await evaluate("window.recordingSent.length");
+      await key("Enter", "Enter", 13);
+      const submitted = await sentSince(sent);
+      if (items) assert.deepEqual(submitted, [], `${label}: Send answers sends nothing while questions 1 and 2 are unanswered`);
+      else {
+        assert.equal(submitted.length, 1, `${label}: Enter on Send answers sends once: ${JSON.stringify(submitted)}`);
+        assert.equal(submitted[0].act, "submit", `${label}: Send answers sends a submit: ${JSON.stringify(submitted)}`);
+        assert.equal(submitted[0].value[item], picked, `${label}: the submit carries the picked answer: ${JSON.stringify(submitted)}`);
+      }
     }
   }
   await evaluate("window.recording.dispose()");
-  console.log("Chromium: the question card keeps Send answers, Back and Dismiss in view and Tab brings Other into view, at 1100, 768 and 360 pixels in both themes");
+  console.log("Chromium: the question card keeps Send answers, Back and Dismiss in view and Tab brings Other into view; arrows move the focus, Enter picks and Send answers submits once, at 1100, 768 and 360 pixels in both themes");
 }
