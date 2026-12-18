@@ -1,16 +1,28 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { sourceColorLimit, sourceLanguage, tokenColors, type ColorReply, type ColorRequest, type SourceLanguage } from "../tsp/content/source-colors";
+import { fileIconName, sourceColorLimit, sourceLanguage, tokenColors, type ColorReply, type ColorRequest, type SourceLanguage } from "../tsp/content/source-colors";
 import { colorSource } from "../tsp/content/source-grammar";
 import { SourceSyntax } from "../tsp/content/source-syntax";
 
 test.each([
   ["site/index.HTML", "markup"], ["index.htm", "markup"], ["theme.css", "css"],
-  ["cargo.toml", "toml"], ["settings.yaml", "yaml"], ["settings.YML", "yaml"],
+  ["cargo.toml", "toml"], ["settings.yaml", "yaml"], ["settings.YML", "yaml"], ["pnpm-lock.yaml", "yaml"],
   ["Dockerfile", "docker"], ["Dockerfile.dev", "docker"], ["Containerfile", "docker"],
   ["containerfile.local", "docker"], ["html", undefined], ["a.html/readme", undefined],
   ["readme.txt", undefined], ["Dockerfiled", undefined],
 ])("selects a source grammar for %s by name only", (path, expected) => {
   expect(sourceLanguage(path)).toBe(expected);
+});
+
+test.each([
+  ["src/main.rs", "file-code"], ["Makefile", "file-code"], ["Dockerfile", "file-cog"],
+  ["Containerfile.dev", "file-cog"], ["page.HTML", "file-code"], ["style.css", "file-code"],
+  ["REPORT.MD", "file-text"], ["LICENSE", "file-text"], ["notes.txt", "file-text"],
+  ["settings.json", "file-cog"], ["Cargo.toml", "file-cog"], ["build.YML", "file-cog"],
+  ["photo.PNG", "file-image"], ["clip.mp4", "file-play"], ["song.flac", "file-music"],
+  ["release.tar.gz", "file-archive"], ["ci.sh", "file-terminal"], ["Cargo.lock", "file-lock"], ["pnpm-lock.yaml", "file-lock"],
+  ["a.rs/unknown", "file"], ["unknown.xyz", "file"], ["plain", "file"],
+])("selects the file icon for %s", (path, expected) => {
+  expect(fileIconName(path)).toBe(expected);
 });
 
 async function tokens(source: string, language: SourceLanguage) {

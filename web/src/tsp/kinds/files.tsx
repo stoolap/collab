@@ -2,6 +2,7 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { classes, localButton, plain, type NodeView, type Renderer } from "../common";
 import type { LoadImagePath } from "../content/blobs";
+import { fileIconName } from "../content/source-colors";
 import { Segment } from "./chrome";
 import { useClipboard } from "./clipboard";
 import { FileLinks, FileTreeNavigation } from "./file-link";
@@ -14,7 +15,8 @@ type Preference = { shown: boolean; expanded: string[] };
 type FileEntry = { name: string; dir?: boolean; size?: number };
 type FileListing = { entries: FileEntry[]; more: number };
 type Listing = FileListing | { error: string };
-type Row = { path: string; depth: number; parent: string; entry?: FileEntry; note?: string; error?: boolean };
+type Row = { path: string; depth: number; parent: string } &
+  ({ entry: FileEntry; icon: string } | { entry?: undefined; note: string; error?: boolean });
 
 export interface ProjectFiles {
   list(path: string, signal: AbortSignal): Promise<FileListing>;
@@ -49,7 +51,7 @@ function visibleRows(listings: ReadonlyMap<string, Listing>, expanded: ReadonlyS
     if ("error" in page) { note(page.error, true); return; }
     for (const entry of page.entries) {
       const path = join(parent, entry.name);
-      result.push({ path, entry, depth, parent });
+      result.push({ path, entry, depth, parent, icon: entry.dir ? "folder" : fileIconName(entry.name) });
       if (entry.dir && expanded.has(path)) append(path, depth + 1);
     }
     if (page.more) note(`${page.more} more`);
@@ -201,7 +203,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
             onFocus={() => focus(row.path)} onKeyDown={event => keys(event, row, at)} onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); choose(row, e.currentTarget); }}>
             <span className="sf-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
-            <Icon name={row.entry.dir ? "folder" : "file"} /><span className="sf-file-name">{row.entry.name}</span>
+            <Icon name={row.icon} /><span className="sf-file-name">{row.entry.name}</span>
             {recorded && <span className="sf-file-changed" title="Recorded changes"><Icon name="diff" /></span>}
           </button>;
         })}

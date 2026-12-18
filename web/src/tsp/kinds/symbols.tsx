@@ -1,7 +1,8 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
   Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDot, CircleX, Clock, Code, Columns2, Copy,
-  CornerDownRight, Cpu, Diff, Download, Eye, File, FilePlus, FileText, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
+  CornerDownRight, Cpu, Diff, Download, Eye, File, FileArchive, FileCode, FileCog, FileImage, FileLock, FileMusic, FilePlay, FilePlus, FileTerminal, FileText,
+  Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
   History, Image, Inbox, Info, Italic, Keyboard, Link, List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plug, Plus, Repeat, Reply, Search,
   Send, Server, Settings, SlidersHorizontal, Sparkles, Square, SquareTerminal, StickyNote, Terminal, TextAlignJustify, TriangleAlert, User, Users, X, Zap, type IconNode,
 } from "lucide";
@@ -19,6 +20,8 @@ const python: IconNode = [
 // Keep the accepted names and aliases explicit so the bundle only carries these icons.
 const icons: Record<string, IconNode> = {
   activity: Activity, braces: Braces, "file-plus": FilePlus, "file-text": FileText, globe: Globe,
+  "file-archive": FileArchive, "file-code": FileCode, "file-cog": FileCog, "file-image": FileImage, "file-lock": FileLock,
+  "file-music": FileMusic, "file-play": FilePlay, "file-terminal": FileTerminal,
   plug: Plug, python, "square-terminal": SquareTerminal, zap: Zap,
   bell: Bell, bold: Bold, brain: Brain, branch: GitBranch, check: Check, chev: ChevronDown, "chevron-down": ChevronDown,
   "chevron-left": ChevronLeft, "chevron-right": ChevronRight, "chevron-up": ChevronUp,
