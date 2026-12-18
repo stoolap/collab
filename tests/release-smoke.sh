@@ -30,9 +30,20 @@ stop_serve() {
   serve=
   # on Windows the killed process can end after wait returns: allow 10 s
   tries=0
-  until (collab status) | grep -q '^collab is not running for '; do
+  until (collab status) 2>&1 | tee "$work/status.txt" | grep -q '^collab is not running for '; do
     tries=$((tries + 1))
-    [ "$tries" -lt 20 ] || fail 'status still finds the group after serve ended'
+    if [ "$tries" -ge 20 ]; then
+      # show what still runs, so a failed release run tells why
+      echo "status after $1 ended:" >&2
+      cat "$work/status.txt" >&2
+      case $(uname -s) in
+        MINGW* | MSYS* | CYGWIN*)
+          powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'collab|git' } | Format-List ProcessId,ParentProcessId,CommandLine" >&2 || true
+          ;;
+        *) ps -eo pid,ppid,args | grep -F "$bin" | grep -v grep >&2 || true ;;
+      esac
+      fail "status still finds the group after $1 ended"
+    fi
     sleep 0.5
   done
 }
@@ -85,7 +96,7 @@ until (collab status) 2>/dev/null | grep -q '^collab runs for '; do
 done
 (collab say 'release smoke') >/dev/null
 (collab read) | grep -q 'release smoke' || fail 'read does not show what was said'
-stop_serve
+stop_serve serve
 
 if [ -n "$package" ]; then
   (collab web serve) </dev/null >"$work/web.txt" 2>&1 &
@@ -111,6 +122,6 @@ if [ -n "$package" ]; then
     fi
     cmp -s "$package/$asset" "$work/asset" || fail "wrong bytes for $asset"
   done <"$package/SHA256SUMS"
-  stop_serve
+  stop_serve 'web serve'
 fi
 echo "release smoke: $(collab --version) passed"
