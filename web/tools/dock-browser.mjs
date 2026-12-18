@@ -13,7 +13,7 @@ export async function verifyDockMotion(base, shots, ownBrowser) {
   assert.ok(driver, `Unknown Playwright browser: ${engine}`);
   const browser = await driver.launch(engine === "chromium" ? { executablePath: process.env.CHROMIUM } : {});
   ownBrowser(browser);
-  const page = await browser.newPage({ viewport: { width: 1470, height: 850 }, colorScheme: "light" });
+  const page = await browser.newPage({ viewport: { width: 1470, height: 850 }, colorScheme: "light", deviceScaleFactor: 2 });
   await page.goto(`${base}/framework.html`);
   await installKindPage({ evaluate: expression => page.evaluate(expression) });
 
@@ -108,4 +108,54 @@ export async function verifyDockMotion(base, shots, ownBrowser) {
       }
     }
   }
+
+  const failures = [];
+  for (const dark of [false, true]) {
+    for (const zoom of [1, 1.1]) {
+      await page.evaluate(async ({ records, dark, zoom }) => {
+        document.body.style.zoom = zoom;
+        document.querySelector("main").style.height = `calc(100vh / ${zoom})`;
+        await window.drawKind(records, dark, 400, { reader: true });
+      }, { records, dark, zoom });
+      await pip.waitFor();
+      for (const folded of [true, false]) {
+        if (!folded) {
+          await pip.click({ force: true });
+          await page.locator(".sf-tray-card").first().waitFor();
+        }
+        const mode = `${dark ? "dark" : "light"}, ${Math.round(zoom * 100)}%, ${folded ? "folded" : "open"}`;
+        const corner = shots && zoom === 1.1 && folded && join(shots, `dock-${engine}-${dark ? "dark" : "light"}-corner.png`);
+        const edges = await composerEdges(page, corner);
+        const contrast = edges.map(edge => edge.contrast);
+        if (Math.min(...contrast) < 8 || Math.max(...contrast) - Math.min(...contrast) > 8 ||
+            edges.some(edge => edge.pastBorder > 3)) failures.push({ mode, edges });
+      }
+    }
+  }
+  assert.deepEqual(failures, [], `${engine}: the composer frame contrasts with its fill evenly on every straight edge`);
+}
+
+async function composerEdges(page, corner) {
+  const box = await page.locator('[data-composer-part="composer"]').boundingBox();
+  const clip = { x: Math.floor(box.x) - 5, y: Math.floor(box.y) - 5,
+    width: Math.ceil(box.width) + 11, height: Math.ceil(box.height) + 11 };
+  const png = await page.screenshot({ clip });
+  if (corner) await page.screenshot({ path: corner, clip: { ...clip, width: 90, height: 75 } });
+  return page.evaluate(async ({ png, clip, box }) => {
+    const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+    const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+    const canvas = document.createElement("canvas");
+    canvas.width = image.width; canvas.height = image.height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const left = box.x - clip.x, top = box.y - clip.y;
+    const right = left + box.width, bottom = top + box.height;
+    const x = (left + right) / 2, y = (top + bottom) / 2;
+    const scale = window.devicePixelRatio;
+    const px = (a, b) => ctx.getImageData(Math.floor(a * scale), Math.floor(b * scale), 1, 1).data[0];
+    const sides = [d => px(x, top + d), d => px(left + d, y), d => px(right - d, y), d => px(x, bottom - d)];
+    // Sample just inside the edge. Allow for the device-pixel phase of fractional CSS boxes.
+    return sides.map(read => ({ contrast: read(4) - Math.min(read(.2), read(.55), read(.9), read(1.15)),
+      pastBorder: Math.abs(read(4) - read(2)) }));
+  }, { png: png.toString("base64"), clip, box });
 }

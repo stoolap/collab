@@ -252,11 +252,12 @@
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
   --theme-composer-tray: light-dark(var(--theme-floating), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
   --theme-composer-radius: var(--theme-radius-raised);
-  --theme-raised-surface-shadow:
-    0 0 0 0.5px light-dark(rgb(0 0 0 / 17%), rgb(0 0 0 / 60%)),
+  --theme-raised-surface-edge: light-dark(rgb(0 0 0 / 17%), rgb(0 0 0 / 60%));
+  --theme-raised-surface-depth:
     0 1px 2px light-dark(rgb(0 0 0 / 1.5%), rgb(0 0 0 / 35%)),
     0 3px 8px light-dark(rgb(0 0 0 / 2.5%), rgb(0 0 0 / 30%)),
     0 8px 21px -7px light-dark(rgb(0 0 0 / 9%), rgb(0 0 0 / 55%));
+  --theme-raised-surface-shadow: 0 0 0 0.5px var(--theme-raised-surface-edge), var(--theme-raised-surface-depth);
   --theme-composer-inset: var(--theme-space-8);
   --theme-composer-bottom: var(--theme-space-24);
   --theme-composer-action-size: 32px;

@@ -75,8 +75,9 @@
 }
 /* The editor and its controls share one raised surface. The tray sits behind its top edge. */
 .sf-reader [data-composer-part="composer"] {
-  border-color: transparent;
-  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-shadow);
+  /* Keep the edge inside the dock's clip when the folded grid is as wide as the composer. */
+  border-color: var(--theme-raised-surface-edge);
+  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-depth);
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
 }
