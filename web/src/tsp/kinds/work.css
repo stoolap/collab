@@ -127,9 +127,13 @@
 .sf-reader .sf-tool.ask-card > .sf-tool-head { padding-inline: 0; }
 /* In the dock the stream passes behind the card, so it stands on the composer's surface. */
 .sf-reader .sf-dock > .sf-tool.card.ask-card {
+  --sf-permission-inset: var(--theme-space-16);
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-shadow);
 }
-.sf-reader .sf-dock > .sf-tool.ask-card > .sf-tool-head { padding-inline: var(--theme-space-12); }
+.sf-reader .sf-dock > .sf-tool.ask-card > :is(.sf-tool-head, .sf-tool-ask.card, .sf-tool-body) { padding-inline: var(--sf-permission-inset); }
+.sf-reader .sf-dock > .sf-tool.ask-card > .sf-tool-head { padding-block: var(--theme-space-10); }
+.sf-reader .sf-dock > .sf-tool.ask-card > :is(.sf-tool-ask.card, .sf-tool-body:not([hidden], :empty)) { padding-block-end: var(--theme-space-12); }
+.sf-reader .sf-dock > .sf-tool.ask-card > .sf-tool-ask.card .sf-tool-ask-btn:first-child { margin-inline-start: calc(-1 * var(--theme-space-10)); }
 .sf-dock > .sf-tool.ask-card > .sf-tool-head > .sf-tool-target.in-ask { display: none; }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-foot {
   flex-shrink: 0; display: grid; grid-auto-flow: column; grid-template-columns: minmax(min-content, 1fr); gap: var(--theme-space-8);

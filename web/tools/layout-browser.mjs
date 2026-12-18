@@ -1523,6 +1523,50 @@ export async function verifyDockPermissionCommand({ evaluate, send, shots, captu
   console.log("Chromium: a dock permission shows the full command once at 360 and 1100 pixels");
 }
 
+async function verifyDockPermissionInsets({ evaluate, send, shots, capture }) {
+  const node = (id, k, p = {}, c = []) => ({ id, k, p, c });
+  const command = "cargo nextest run --workspace --all-features -- --test-threads 4";
+  const mcp = ["Send to MCP server docs at https://example.test/api/mcp, tool search_documentation",
+    "Always Allow covers this tool on this server for all members and conversations, with any arguments.",
+    `Arguments: ${JSON.stringify({ query: "very_long_argument_".repeat(8) })}`];
+  const failures = [];
+  for (const width of [360, 1100]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const dark of [false, true]) for (const kind of ["mcp", "command", "edit"]) {
+      const props = { title: kind === "mcp" ? "docs · search_documentation" : "@ann", status: "ask", confirm: "card",
+        note: "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny",
+        ask: { allow: "Allow once", always: "Always Allow", ...(kind === "command" && { text: command }) },
+        ...(kind === "command" && { targetKind: "command", command }) };
+      const body = kind === "mcp" ? [node("body", "col", {}, mcp.map((text, i) => node(`line${i}`, "text", { text })))]
+        : kind === "edit" ? [node("diff", "diff", { path: "demo.rs", hunks: [{ lines: ["-old", "+new"] }] })] : [];
+      const records = [{ dir: "out", verb: "o", body: { id: "permission", role: "demo.chat" } },
+        { dir: "out", verb: "f", body: { sf: "permission", s: 1, ops: [
+          ["add", "dock", "permission", null, node("dock", "col", {}, [node("ask", "tool", props, body),
+            node("composer", "col", { composerPart: "composer" }, [node("editor", "editor", { placeholder: "Message the group" })])])],
+        ] } }];
+      const layout = await evaluate(`(async () => {
+        await window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true);
+        const root = document.querySelector('main .tsp-surface').shadowRoot;
+        const card = root.querySelector('.sf-dock > .sf-tool.ask-card');
+        const box = el => el.getBoundingClientRect();
+        const bounds = box(card), placeholder = box(root.querySelector('.sf-ed-ph'));
+        const head = card.querySelector('.sf-tool-head'), foot = card.querySelector('.sf-tool-ask-foot');
+        const content = card.querySelector('.sf-tool-ask-text, .sf-tool-body > *');
+        const deny = foot.querySelector('.sf-btn-label'), allow = foot.querySelector('button:last-child');
+        return { aligned: [head.firstElementChild, content, deny].every(el => Math.abs(box(el).left - placeholder.left) <= 1),
+          right: Math.abs(bounds.right - box(allow).right - (placeholder.left - bounds.left)) <= 1,
+          top: box(head.firstElementChild).top - bounds.top, bottom: bounds.bottom - Math.max(box(content).bottom, box(foot).bottom),
+          fits: [card, content, head, foot, ...foot.querySelectorAll('button')].every(el => el.scrollWidth === el.clientWidth) };
+      })()`);
+      const scene = `dock-permission-${kind}-${width}-${dark ? "dark" : "light"}`;
+      if (shots && kind !== "edit") await capture(scene);
+      if (!layout.aligned || !layout.right || !layout.fits || layout.top < 10 || layout.bottom < 12) failures.push({ scene, ...layout });
+    }
+  }
+  await evaluate(`window.recording.dispose()`);
+  assert.deepEqual(failures, [], "dock permission content aligns with the composer and clears the corners");
+}
+
 async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features";
   const shell = `document.querySelector('main .tsp-surface').shadowRoot`;
@@ -1590,6 +1634,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyWorkDisclosure({ evaluate, send });
   await verifyApprovalCard({ evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
+  await verifyDockPermissionInsets({ evaluate, send, shots, capture });
   await verifyDockPermissionShadow({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
@@ -1664,10 +1709,10 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     assert.ok(width >= 1100 ? reader.width === 880 : reader.width < width);
     assert.ok(reader.aligned && reader.editor > 0 && reader.barBottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
     assert.equal(reader.bottomGap, 10, "short window keeps room for the permission and draft");
-    assert.equal(reader.askPadding, "10px 10px 10px 12px", `permission inset, as in Tern, at ${width}px`);
+    assert.equal(reader.askPadding, "10px 16px 12px", `dock permission inset at ${width}px`);
     assert.equal(reader.askGap, 8, `permission button gap at ${width}px`);
     assert.ok(reader.commandGap >= 10 && reader.footerInset >= 10, `permission body and actions have space at ${width}px: ${JSON.stringify(reader)}`);
-    assert.ok(Math.abs(reader.denyOffset - 4) <= 0.5 && Math.abs(reader.rightOffset) <= 0.5 && reader.buttonsFit, `three permission actions fit and align at ${width}px: ${JSON.stringify(reader)}`);
+    assert.ok(Math.abs(reader.denyOffset) <= 0.5 && Math.abs(reader.rightOffset) <= 0.5 && reader.buttonsFit, `three permission actions fit and align at ${width}px: ${JSON.stringify(reader)}`);
     for (const paint of reader.paints) {
       assert.equal(paint.edgeWidth, "0px", `the dock's permission has no outline at ${width}px`);
       assert.match(paint.fill, /^rgb\(/, `the dock's permission is opaque, so the stream behind it does not show: ${paint.fill}`);
