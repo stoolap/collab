@@ -3,16 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { installKindPage } from "./kind-browser.mjs";
 
-// PLAYWRIGHT_MODULE is the absolute path to an external install's playwright/index.mjs.
-// Use the same scenario in the other engines with DOCK_BROWSER=chromium or firefox.
-export async function verifyDockMotion(base, shots, ownBrowser) {
-  const entry = process.env.PLAYWRIGHT_MODULE;
-  assert.ok(entry, "Set PLAYWRIGHT_MODULE to an installed Playwright module");
-  const engine = process.env.DOCK_BROWSER ?? "webkit";
-  const driver = (await import(entry))[engine];
-  assert.ok(driver, `Unknown Playwright browser: ${engine}`);
-  const browser = await driver.launch(engine === "chromium" ? { executablePath: process.env.CHROMIUM } : {});
-  ownBrowser(browser);
+export async function verifyDockMotion(base, shots, engine, browser) {
   const page = await browser.newPage({ viewport: { width: 1470, height: 850 }, colorScheme: "light", deviceScaleFactor: 2 });
   await page.goto(`${base}/framework.html`);
   await installKindPage({ evaluate: expression => page.evaluate(expression) });

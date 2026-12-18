@@ -1,9 +1,9 @@
 // CHROMIUM=/path/to/chrome sh web/browser.sh [--family NAME] [http://127.0.0.1:PORT] [corpus-dir shot-dir [kind ...]]
 // READER_SHOTS=1 captures inline corpus recordings in Reader at two widths and in both themes.
 // PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
-// Without an address, start Vite in this process. No automation package or live account is needed.
+// Without an address, start Vite in this process. No live account is needed.
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { verifyBranchSplit } from "./branch-browser.mjs";
@@ -53,9 +53,18 @@ function close() {
 }
 const offInterrupt = onInterrupt(close);
 try {
+  await runChecks();
+} finally {
+  await close();
+  offInterrupt();
+}
+
+async function runChecks() {
   assert.ok(!selectFamily || families.includes(family),
     `Unknown browser family ${family ?? "(missing)"}. Choose ${families.join(", ")}.`);
   assert.ok(!palette || run("styles"), "PALETTE_SHOTS belongs to the styles family");
+  const dock = family === "webkit" ? await dockBrowsers() : [];
+  if (!dock) return;
   if (base) assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
   else {
     const { createServer } = await import("vite");
@@ -64,11 +73,29 @@ try {
     base = `http://127.0.0.1:${vite.httpServer.address().port}`;
     console.log(`Vite: ${base}`);
   }
-  if (family === "webkit") await verifyDockMotion(base, shots, launched => { browser = launched; });
-  else await chromiumChecks();
-} finally {
-  await close();
-  offInterrupt();
+  if (!dock.length) return chromiumChecks();
+  for (const { name, driver, executablePath } of dock) {
+    browser = await driver.launch({ executablePath });
+    try { await verifyDockMotion(base, shots, name, browser); }
+    finally { await browser.close(); browser = undefined; }
+  }
+}
+
+async function dockBrowsers() {
+  const { webkit, firefox, chromium } = await import("playwright-core");
+  const browsers = Object.entries({ webkit, firefox, chromium }).map(([name, driver]) => ({
+    name, driver, executablePath: (name === "chromium" && process.env.CHROMIUM) || driver.executablePath(),
+  }));
+  const missing = browsers.filter(({ executablePath }) => !existsSync(executablePath));
+  if (!missing.length) return browsers;
+  const engines = missing.map(({ name, executablePath }) => `${name} (${executablePath})`).join(", ");
+  const install = [];
+  if (missing.some(({ name }) => name !== "chromium")) install.push("Run npx -y playwright@1.66.1 install webkit firefox.");
+  if (missing.some(({ name }) => name === "chromium")) {
+    install.push("Set CHROMIUM to a Chromium executable or run npx -y playwright@1.66.1 install chromium.");
+  }
+  console.error(`Missing browser build: ${engines}. ${install.join(" ")}`);
+  process.exitCode = 1;
 }
 
 async function chromiumChecks() {
