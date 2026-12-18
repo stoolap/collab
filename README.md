@@ -948,6 +948,12 @@ the transition, verify that release with its old trusted key before installing
 it by hand. Keep the transition release available. If the old key is lost or
 compromised, install a new release by hand after verifying it independently.
 
+## Trademarks
+
+Model provider names and logos are trademarks of their respective owners.
+Collab shows them only to identify which provider's model a member runs.
+Collab is not affiliated with, sponsored by, or endorsed by these companies.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
