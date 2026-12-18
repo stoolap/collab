@@ -22,11 +22,12 @@ export function projectPath(root: string, value: string): ProjectPath | undefine
 
 const word = /[^\s<>"'`()[\]{},;!?]+/g;
 const fileName = /\.[\p{L}\p{N}_+-]{1,20}$/u;
+const numberLike = /^(?:[+-]?\d+(?:[./]\d+)*|v\d+(?:\.\d+)+)$/i;
 
 export function looksLikeFile(value: string) {
   const suffix = fileLocation.exec(value);
   const path = suffix ? value.slice(0, suffix.index) : value;
-  return !!path && !/[:@\\<>|*]/.test(path) && (path.includes("/") || fileName.test(path) || !!suffix);
+  return !!path && !/[:@\\<>|*]/.test(path) && (path.includes("/") || fileName.test(path) || !!suffix) && !numberLike.test(path);
 }
 
 /** In prose, require a path separator, extension, or line suffix. A whole token is tested so that URLs never split into file links. */

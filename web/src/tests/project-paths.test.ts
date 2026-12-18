@@ -18,3 +18,10 @@ test("prose references keep their exact range and do not link pieces of URLs or 
   const prose = "See (src/app.rs:12:4), README.md, and ./Makefile. Not https://host/src/app.rs or me@example.com.";
   expect(fileReferences(prose).map(({ at, value }) => prose.slice(at, at + value.length))).toEqual(["src/app.rs:12:4", "README.md", "./Makefile"]);
 });
+
+test("prose keeps times, ratios, versions and decimals as text", () => {
+  const prose = "Saat 13:45, 2/3 test, v0.9.60 ve 1.5 ms. README.md ve src/app.rs:12.";
+  expect(fileReferences(prose).map(({ value }) => value)).toEqual(["README.md", "src/app.rs:12"]);
+  expect(projectPath(root, "2/3")).toEqual({ path: "2/3" });
+  expect(projectPath(root, "1.5")).toEqual({ path: "1.5" });
+});

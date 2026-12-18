@@ -18,7 +18,7 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
   scene[1].body.ops[0][4].c.push({ id: "file-note", k: "message", p: { author: "Member" }, c: [{ id: "file-prose", k: "md", p: {
     text: `Read \`${rootPath}/build.rs:612:4\`, docs/README.md and [this file](build.rs:12). Not \`/outside/build.rs\` or \`../build.rs\`.
 
-Open missing.txt or /tmp/preview.png.`,
+Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.`,
   } }] }, { id: "file-tool", k: "tool", p: { name: "read", target: "build.rs:7-20,88-", targetKind: "path", status: "done" } });
   const recordedDock = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
     .find(record => record.verb === "f").body.ops.find(op => op[1] === "dock");
