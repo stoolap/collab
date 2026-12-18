@@ -100,7 +100,7 @@ pub struct Server {
     socket: std::path::PathBuf,
     accept: thread::JoinHandle<()>,
     due: thread::JoinHandle<()>,
-    accept_woken: bool,
+    accept_wake: Option<ipc::AcceptWake>,
 }
 
 impl Server {
@@ -112,13 +112,12 @@ impl Server {
     /// also stop before the owner calls `close`.
     pub fn stop(&mut self) -> io::Result<()> {
         self.hub.stop_work();
-        if !self.accept_woken && !self.accept.is_finished() {
-            if let Err(e) = ipc::wake_accept(&self.socket)
-                && !self.accept.is_finished()
-            {
-                return Err(other(format!("wake listener at {}: {e}", self.socket.display())));
+        if self.accept_wake.is_none() && !self.accept.is_finished() {
+            match ipc::wake_accept(&self.socket) {
+                Ok(wake) => self.accept_wake = Some(wake),
+                Err(e) if !self.accept.is_finished() => return Err(other(format!("wake listener at {}: {e}", self.socket.display()))),
+                Err(_) => {}
             }
-            self.accept_woken = true;
         }
         Ok(())
     }
@@ -143,6 +142,7 @@ impl Server {
             }
             self.accept.join().map_err(|_| other("listener panicked during shutdown"))
         });
+        self.accept_wake = None;
         let due = self.due.join();
         self.hub.drain_work();
         if !before_db(accept.is_ok() && due.is_ok()) {
@@ -220,7 +220,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, accept_woken: false }))
+    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, accept_wake: None }))
 }
 
 /// The longest `open` waits for a lock no running collab holds.

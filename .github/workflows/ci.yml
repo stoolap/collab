@@ -52,5 +52,8 @@ jobs:
         with:
           tool: nextest
       - run: cargo nextest run --no-fail-fast
+      - name: Stress named-pipe shutdown
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: cargo nextest run --stress-count 20 --test-threads 1 -E "test(a_restart_without_a_wake_file_recovers_only_the_written_post) | test(a_wake_before_named_pipe_accept_stays_connected)"
       - if: ${{ !cancelled() }}
         run: cargo clippy --all-targets --features examples -q -- -D warnings

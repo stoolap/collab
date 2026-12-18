@@ -13,6 +13,11 @@ pub use interprocess::local_socket::{Listener, Stream};
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 
+#[cfg(unix)]
+pub(crate) type AcceptWake = ();
+#[cfg(windows)]
+pub(crate) type AcceptWake = Stream;
+
 pub fn connect(path: &Path) -> io::Result<Stream> {
     #[cfg(unix)]
     return Stream::connect(path);
@@ -21,11 +26,11 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
 }
 
 /// Interrupts a blocking accept. Do not wait indefinitely for a pipe instance.
-pub(crate) fn wake_accept(path: &Path) -> io::Result<()> {
+pub(crate) fn wake_accept(path: &Path) -> io::Result<AcceptWake> {
     #[cfg(unix)]
     return connect(path).map(drop);
-    // Just after an accept, the pipe has no instance until the listener
-    // makes the next one: a connect then finds no pipe. Try again for 1 s.
+    // Keep the client open until accept returns. If it closes first,
+    // interprocess discards the dead connection and waits again.
     #[cfg(windows)]
     {
         use std::time::{Duration, Instant};
@@ -36,8 +41,9 @@ pub(crate) fn wake_accept(path: &Path) -> io::Result<()> {
                 .wait_mode(interprocess::ConnectWaitMode::Timeout(Duration::from_secs(1)))
                 .connect_sync();
             match woke {
+                // After an accept, a connect can beat creation of the next instance.
                 Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                woke => return woke.map(drop),
+                woke => return woke,
             }
         }
     }
@@ -112,4 +118,22 @@ pub fn read_timeout(s: &Stream, t: Option<std::time::Duration>) -> io::Result<()
 #[cfg(windows)]
 fn pipe(path: &Path) -> String {
     format!("collab-{}", path.to_string_lossy().replace(['\\', '/', ':'], "-"))
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_wake_before_named_pipe_accept_stays_connected() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let listener = bind(&path).unwrap();
+
+    // Start accept only after the wake returns. The old wake dropped its
+    // client by then, so the blocking accept waited for another connection.
+    let _wake = wake_accept(&path).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let accept = thread::spawn(move || tx.send(listener.accept().map(drop)).unwrap());
+    rx.recv_timeout(Duration::from_secs(5)).expect("an early wake must still be there when accept starts").unwrap();
+    accept.join().unwrap();
 }
