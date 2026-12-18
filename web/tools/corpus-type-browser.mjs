@@ -15,6 +15,8 @@ function typeErrors(root) {
     // exempt a whole message, tool, picker, chart, or code card around them.
     if (within('svg title, .av-face, .pk-mark, .sf-tool-st, .sf-in-stepb, .sf-term-clip .tv-mini, .sf-md pre, .sf-code-lines, .sf-diff-lines')) return null;
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
+    if (within('[data-role="collab.choice.tag"]')) return [13, 20, 600];
+    if (within('[data-role="collab.question.heading"], .q-prompt')) return weight(ui, 600);
     // Thought step titles stay muted and regular; bold body spans are separate.
     if (within('[data-chat-part="thought"] .sf-section-head .sf-head')) return ui;
     if (within('.kbd, .sf-badge, .sf-tool-askchip, .sf-tool-exit, .sf-tray-counts, .sf-tray-main-label, .sf-tray-tape, .pk-gc, .sf-tape-live, .sf-tape-badge, .sf-tape-cat, .sf-tape-lg, .sf-tape-sl, .sf-tape-tick')) {
@@ -88,12 +90,44 @@ function typeErrors(root) {
   return [...errors.values()];
 }
 
+async function verifyDockTypography(evaluate, send) {
+  const records = readJsonl(new URL('../fixtures/dock.jsonl', import.meta.url))
+    .filter(record => record.verb !== 'x');
+  const roles = [
+    ['[data-role="omp.hud.todo"] .t', '13px/18px/500'],
+    ['[data-role="omp.hud.todo"] .n', '13px/18px/500'],
+    ['[data-role="omp.working.label"]', '14px/20px/400'],
+    ['[data-role="omp.hud.progress"] .sf-text', '14px/20px/400'],
+    ['[data-role="omp.hud.progress"] .sf-elapsed', '13px/18px/400'],
+    ['.sf-dock .sf-ed-ph', '16px/24px/400'],
+  ];
+  for (const width of [360, 1100]) for (const dark of [false, true]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+    const actual = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return ${JSON.stringify(roles.map(([selector]) => selector))}.map(selector => {
+        const el = root.querySelector(selector);
+        if (!el?.checkVisibility({ visibilityProperty: true })) return null;
+        const style = getComputedStyle(el);
+        return [style.fontSize, style.lineHeight, style.fontWeight].join('/');
+      });
+    })()`);
+    for (const [i, [selector, expected]] of roles.entries()) {
+      assert.equal(actual[i], expected, `dock ${selector} at ${width}px, ${dark ? 'dark' : 'light'}`);
+    }
+  }
+  console.log('Chromium: dock task, status, checks and composer keep their text roles at 360 and 1100px in both themes');
+}
+
 export async function verifyCorpusTypography({ corpus, evaluate, send, shots }) {
-  if (!corpus) return;
   const errors = [];
-  const files = readdirSync(corpus).filter(name => name.endsWith('.jsonl')).sort();
-  assert.ok(files.length, 'SDK corpus: no recordings to check');
+  let files;
   try {
+    await verifyDockTypography(evaluate, send);
+    if (!corpus) return;
+    files = readdirSync(corpus).filter(name => name.endsWith('.jsonl')).sort();
+    assert.ok(files.length, 'SDK corpus: no recordings to check');
     for (const file of files) {
       const name = file.slice(0, -6);
       const records = readJsonl(join(corpus, file)).filter(record => record.verb !== 'x');
