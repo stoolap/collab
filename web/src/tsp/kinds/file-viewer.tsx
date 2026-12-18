@@ -66,7 +66,7 @@ function Source({ source, path, line }: { source: string; path: string; line?: n
 }
 
 type Loaded = { source: string; version?: string };
-type Asking = { kind: "unsaved" | "conflict"; version?: string; answer(ok: boolean): void };
+type Asking = { answer(ok: boolean): void };
 const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
 const conflictVersion = (error: unknown) =>
   error instanceof Error && "version" in error && typeof error.version === "string" ? error.version : undefined;
@@ -89,6 +89,8 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState<string>();
   const [asking, setAsking] = useState<Asking>();
+  // The version on disk when a save found the file changed: the bar above the text offers it (as Tern 0.9.60).
+  const [conflict, setConflict] = useState<string>();
   const draft = useRef<string>(undefined);
   useEffect(() => {
     const stop = new AbortController();
@@ -99,6 +101,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       setResult(loaded);
       draft.current = undefined;
       setDirty(false);
+      setConflict(undefined);
     }, (error: unknown) => {
       if (!stop.signal.aborted) setResult({ error: errorText(error, "Could not read this file.") });
     });
@@ -110,7 +113,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   const indent = useMemo(() => indentUnit(shown), [shown]);
   const editable = !!loaded?.version && !!provider.save;
 
-  const ask = (kind: Asking["kind"], version?: string) => new Promise<boolean>(answer => setAsking({ kind, version, answer }));
+  const ask = () => new Promise<boolean>(answer => setAsking({ answer }));
   const answer = (ok: boolean) => { asking?.answer(ok); setAsking(undefined); };
   // Writes the draft over `base`; true once the file on disk holds it.
   const save = async (base: string): Promise<boolean> => {
@@ -123,6 +126,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     const saved = (version: string) => {
       setResult({ source: text, version });
       setDirty(draft.current !== sent);
+      setConflict(undefined);
       return true;
     };
     try {
@@ -135,7 +139,10 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
         if (now?.text === text) return saved(now.version);
         version = now?.version;
       }
-      if (version !== undefined) return ask("conflict", version);
+      if (version !== undefined) {
+        setConflict(version);
+        return false;
+      }
       setNote(errorText(error, "Could not save the file."));
       return false;
     } finally {
@@ -145,7 +152,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   const saveNow = () => { if (loaded?.version && dirty && !saving) void save(loaded.version); };
   // Set in an effect so the guard asks with this render's draft state.
   useEffect(() => {
-    guard.current = dirty ? () => ask("unsaved") : undefined;
+    guard.current = dirty ? ask : undefined;
     return () => { guard.current = undefined; };
   });
   useEffect(() => {
@@ -155,18 +162,20 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     return () => removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const questions = asking && (asking.kind === "unsaved"
-    ? <FileQuestion store={store} title="Save changes?" body={`${name} has unsaved changes.`} choices={[
-      { label: "Save", primary: true, focus: true, act: () => { const pending = asking; setAsking(undefined); void (loaded?.version ? save(loaded.version) : Promise.resolve(false)).then(pending.answer); } },
-      { label: "Don't Save", act: () => answer(true) },
-      { label: "Cancel", act: () => answer(false) },
-    ]} />
-    : <FileQuestion store={store} title="This file changed on disk" body={`${name} changed on disk after you opened it.`} choices={[
-      { label: "Reload", act: () => { answer(false); setEditing(false); setResult(undefined); setGeneration(n => n + 1); } },
-      { label: "Overwrite", act: () => { const pending = asking; setAsking(undefined); void save(pending.version!).then(pending.answer); } },
-      // Reload drops the edits, so the focus starts on Cancel.
-      { label: "Cancel", focus: true, act: () => answer(false) },
-    ]} />);
+  // A save that finds the file changed closes the question and keeps the viewer: the bar then says why.
+  const questions = asking && <FileQuestion store={store} title="Save changes?" body={`${name} has unsaved changes.`} choices={[
+    { label: "Save", primary: true, focus: true, act: () => { const pending = asking; setAsking(undefined); void (loaded?.version ? save(loaded.version) : Promise.resolve(false)).then(pending.answer); } },
+    { label: "Don't Save", act: () => answer(true) },
+    { label: "Cancel", act: () => answer(false) },
+  ]} />;
+  // The bar never takes the focus: the text stays where the user types, and Tab reaches its buttons.
+  const conflictBar = conflict && <div className="sf-file-conflict" role="alert">
+    <Icon name="warning" /><span>Changed on disk since you edited it.</span>
+    <span className="sf-file-conflict-acts">
+      <button type="button" {...localButton(() => { if (!saving) void save(conflict); })}>Keep mine</button>
+      <button type="button" {...localButton(() => { setResult(undefined); setGeneration(n => n + 1); })}>Use disk version</button>
+    </span>
+  </div>;
 
   return <Modal store={store} labelledBy={heading} className="sf-changes sf-file-viewer" close={close} returnTo={returnFocus}
     onKey={e => {
@@ -187,8 +196,8 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     </header>
     <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
-        : editing ? <FileEditor key={generation} initial={draft.current ?? shown} label={`Edit ${name}`} indent={indent}
-          onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} />
+        : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} label={`Edit ${name}`} indent={indent}
+          onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>
           : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
             : <Source source={result.source} path={path} line={line} />}
     </div>

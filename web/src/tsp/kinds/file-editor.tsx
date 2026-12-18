@@ -56,7 +56,8 @@ export function FileEditor({ initial, label, indent, onText, onLeave }: {
   };
   useLayoutEffect(() => {
     measure();
-    const sizes = new ResizeObserver(measure);
+    // Measured in the next frame: a state change inside the observer would lay out again in the same frame.
+    const sizes = new ResizeObserver(() => requestAnimationFrame(measure));
     sizes.observe(area.current!);
     return () => sizes.disconnect();
   }, []);

@@ -301,28 +301,46 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await harness("key", "Escape"); // Cancel: the viewer and the edits stay.
     await wait(`!${question} && !!${node(".sf-file-viewer")} && !!${node(".sf-file-dirty")}`);
 
-    // A member wrote the file: the save asks, with the focus on Cancel since Reload drops the edits.
-    await evaluate(`projectDisk['notes.txt'] = 'member\\n'; projectVersions['notes.txt'] = 'v9'`);
+    // A member wrote the file: a bar above the text says so, as Tern does, and the focus stays in the text.
+    const bar = node(".sf-file-conflict");
+    const click = label => evaluate(`[...${bar}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
+    await evaluate(`projectDisk['notes.txt'] = 'member\\n'; projectVersions['notes.txt'] = 'v9'; ${area}.focus()`);
     await harness("key", "Meta+s");
-    await wait(`${question}?.querySelector('h2')?.textContent === 'This file changed on disk'`);
-    assert.deepEqual(await evaluate(`[${question}.querySelector('p').textContent, [...${question}.querySelectorAll('button')].map(b => b.textContent), ${focused}.textContent]`),
-      ["notes.txt changed on disk after you opened it.", ["Reload", "Overwrite", "Cancel"], "Cancel"]);
-    if (shots) await capture(`project-file-conflict-${name}`);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Overwrite').click()`);
+    await wait(`${bar}?.textContent.includes('Changed on disk since you edited it.')`);
+    assert.deepEqual(await evaluate(`[${bar}.getAttribute('role'), !!${bar}.querySelector('svg'), [...${bar}.querySelectorAll('button')].map(b => b.textContent), ${focused} === ${area}, !!${question}]`),
+      ["alert", true, ["Keep mine", "Use disk version"], true, false]);
+    await harness("key", "Meta+s");
     await wait("projectSaves.length === 3");
-    assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v9", text: "one\r\ntwo\r\nthree    x!" }, "Overwrite names the version on disk");
-    await wait(`!${question} && !${node(".sf-file-dirty")}`);
+    assert.equal(await evaluate(`${root}.querySelectorAll('.sf-file-conflict').length`), 1, "a second save keeps the one bar");
+    if (shots) {
+      await capture(`project-file-conflict-${name}`);
+      await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
+      await wait(`${bar}.scrollWidth <= ${bar}.clientWidth`);
+      await capture(`project-file-conflict-360-${dark ? "dark" : "light"}`);
+      await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+    }
+    // Closing asks; a save there that finds the file changed again keeps the viewer and the bar.
+    await harness("key", "Escape");
+    await harness("key", "Escape");
+    await wait(question);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Save').click()`);
+    await wait(`projectSaves.length === 4 && !${question}`);
+    await wait(`![...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`);
+    assert.deepEqual(await evaluate(`[!!${node(".sf-file-viewer")}, ${root}.querySelectorAll('.sf-file-conflict').length]`), [true, 1]);
+    await click("Keep mine");
+    await wait("projectSaves.length === 5");
+    assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v9", text: "one\r\ntwo\r\nthree    x!" }, "Keep mine names the version on disk");
+    await wait(`!${bar} && !${node(".sf-file-dirty")}`);
 
-    // Reload drops the edits and reads the file again.
+    // Use disk version drops the edits and reads the file again.
     await typeAtEnd("?");
     await evaluate(`projectVersions['notes.txt'] = 'v10'; projectDisk['notes.txt'] = 'theirs\\n'`);
     await harness("key", "Meta+s");
-    await wait(question);
-    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Reload').click()`);
-    await wait(`${node(".sf-file-viewer .sf-ln")}?.textContent.includes('theirs') && !${node(".sf-file-dirty")}`);
+    await wait(bar);
+    await click("Use disk version");
+    await wait(`${area}?.value === 'theirs\\n' && !${node(".sf-file-dirty")} && !${bar}`);
 
     // Don't Save closes without writing.
-    await edit();
     await typeAtEnd("dropped");
     await harness("key", "Escape");
     await harness("key", "Escape");

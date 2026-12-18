@@ -32,10 +32,19 @@
 .sf-file-content .sf-code { width: 100%; }
 .sf-file-content .sf-code-head { display: none; }
 /* The editor fills the window: the text area scrolls, the line numbers follow it. */
-.sf-file-content.editing { display: grid; padding: 0; overflow: hidden; }
+.sf-file-content.editing { display: flex; flex-direction: column; padding: 0; overflow: hidden; }
+/* A file changed on disk, as Tern 0.9.60 tells it: a bar above the text; its buttons wrap under it when narrow. */
+.sf-file-conflict {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-6) var(--theme-space-8);
+  padding: var(--theme-space-6) var(--theme-space-8) var(--theme-space-6) var(--theme-space-12);
+  border-bottom: 1px solid var(--theme-border); background: color-mix(in srgb, var(--theme-warning) 10%, var(--theme-page));
+}
+.sf-file-conflict > .ico { color: var(--theme-warning-on-tint); }
+.sf-file-conflict > span:first-of-type { flex: 1 1 auto; min-width: 0; }
+.sf-file-conflict-acts { display: flex; flex-wrap: wrap; gap: var(--theme-space-4); margin-inline-start: auto; }
 /* The numbers' column is as wide as the last number, and holds only the numbers in view (file-editor.tsx). */
 .sf-file-editor {
-  display: grid; grid-template-columns: calc(var(--sf-file-digits) * 1ch + var(--theme-space-18)) minmax(0, 1fr); min-height: 0;
+  flex: 1; display: grid; grid-template-columns: calc(var(--sf-file-digits) * 1ch + var(--theme-space-18)) minmax(0, 1fr); min-height: 0;
   font: var(--theme-code-size)/var(--theme-code-line) var(--sf-mono); font-variant-ligatures: none;
 }
 .sf-file-gutter {
