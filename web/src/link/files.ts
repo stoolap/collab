@@ -35,8 +35,11 @@ export function projectFiles(access: AttachmentAccess) {
     return fetch(endpoint, { method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal,
       headers: { "Content-Type": "application/json", "X-Collab-Files": access.token }, body: JSON.stringify(body) });
   }
+  // A body cut off by the connection throws (a TypeError); only a body that is not JSON reads as no detail.
   const reply = async (result: Response) => {
-    const detail: unknown = await result.json().catch(() => undefined);
+    const body = await result.text();
+    let detail: unknown;
+    try { detail = JSON.parse(body); } catch { detail = undefined; }
     return object(detail) ? detail : {};
   };
   async function request(endpoint: string, path: string, signal: AbortSignal) {

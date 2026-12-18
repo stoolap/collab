@@ -43,6 +43,14 @@ test("a save names the version it edits and tells a changed file from a refusal"
   await expect(files.load("a.md", signal)).rejects.toThrow("Could not read from the project.");
 });
 
+test("a save whose reply is cut off after its head fails as a broken connection, not as a refusal", async () => {
+  const cut = new ReadableStream({ start(stream) { stream.enqueue(new TextEncoder().encode('{"vers')); stream.error(new TypeError("network error")); } });
+  const fetch = vi.fn().mockResolvedValueOnce(new Response(cut, { headers: { "Content-Type": "application/json" } }));
+  vi.stubGlobal("fetch", fetch);
+  await expect(projectFiles(access).save("a.md", "a".repeat(64), "x")).rejects.toBeInstanceOf(TypeError);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 test("a project image does not fall back to unrestricted image access", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ error: "outside" }, { status: 403 }));
   vi.stubGlobal("fetch", fetch);

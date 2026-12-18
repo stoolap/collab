@@ -168,7 +168,7 @@ fn list_dir(path: &Path, active: impl Fn() -> bool) -> io::Result<Listing> {
     Ok(Listing { entries, more })
 }
 
-pub(super) fn text(bytes: &[u8]) -> bool {
+fn text(bytes: &[u8]) -> bool {
     !bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) && std::str::from_utf8(bytes).is_ok()
 }
 

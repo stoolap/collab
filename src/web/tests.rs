@@ -653,6 +653,9 @@ fn only_the_paired_tab_saves_a_project_file_over_the_version_it_read() {
     let large = "x".repeat(tree::FILE_MAX as usize + 1);
     assert_eq!(uploaded(save(&token, "large", &save::version(b"x"), &large), "413")["error"], "size");
     assert_eq!(uploaded(save(&token, "notes.md", &base, "a\0b"), "415")["error"], "binary");
+    // A read probes only the start for NUL; a save checks the whole text.
+    let late = format!("{}\0", "a".repeat(8192));
+    assert_eq!(uploaded(save(&token, "notes.md", &base, &late), "415")["error"], "binary");
     let body = br#"{"path":"notes.md","base":"","text":"","force":true}"#;
     assert_eq!(uploaded(request_files(port, "/file-save", &token, body.len(), body), "400")["error"], "request");
     // A body that is not UTF-8 is not JSON text.

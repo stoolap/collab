@@ -51,6 +51,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       },
       // Saved files, as /file-save keeps them: a save names the version it edits.
       async load(path, signal) {
+        projectLoads.push(path);
         return { text: Object.hasOwn(projectDisk, path) ? projectDisk[path] : await provider.read(path, signal), version: projectVersions[path] ?? 'v0' };
       },
       async save(path, base, text) {
@@ -58,8 +59,12 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         if (path === 'locked.txt') throw new Error('This file is read-only.');
         const now = projectVersions[path] ?? 'v0';
         if (base !== now) throw Object.assign(new Error('This file changed on disk.'), { version: now });
+        // A held save answers when the test opens the gate; a cut one writes and then loses its reply.
+        if (saveGate) await saveGate.promise;
         projectDisk[path] = text;
-        return projectVersions[path] = 'v' + projectSaves.length;
+        projectVersions[path] = 'v' + projectSaves.length;
+        if (cutSave) { cutSave = false; throw new TypeError('network error'); }
+        return projectVersions[path];
       },
       async read(path) {
         projectCalls.push('read:' + path);
@@ -74,6 +79,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     window.projectDisk = { 'notes.txt': 'one\r\ntwo\r\n', 'mixed.txt': 'a\r\nb\n', 'locked.txt': 'fixed\n' };
     window.projectVersions = {};
     window.projectSaves = [];
+    window.projectLoads = [];
+    window.saveGate = undefined;
+    window.cutSave = false;
     window.existingImage = async path => { projectCalls.push('existing-image:' + path); throw new Error('Fixture image'); };
     window.projectRoles = { 'fixture.project-folder': projectFolder(provider, 'project-files-test') };
     window.projectView = { folder: 'folder', provider };
@@ -340,6 +348,36 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await click("Use disk version");
     await wait(`${area}?.value === 'theirs\\n' && !${node(".sf-file-dirty")} && !${bar}`);
 
+    // A slow save: closing joins it rather than starting a second, and text typed meanwhile keeps the viewer open.
+    const saving = `[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`;
+    let saves = await evaluate("projectSaves.length");
+    await typeAtEnd("held");
+    await evaluate("saveGate = Promise.withResolvers()");
+    await harness("key", "Meta+s");
+    await wait(`projectSaves.length === ${saves + 1} && ${saving}`);
+    await harness("key", "Escape");
+    await harness("key", "Escape");
+    await wait(question);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Save').click()`);
+    await wait(`!${question}`);
+    await typeAtEnd(" more");
+    await evaluate("saveGate.resolve(); saveGate = undefined");
+    await wait(`!${saving}`);
+    assert.deepEqual(await evaluate(`[projectSaves.length, projectDisk['notes.txt'], !!${node(".sf-file-viewer")}, !!${node(".sf-file-dirty")}, ${area}.value]`),
+      [saves + 1, "theirs\nheld", true, true, "theirs\nheld more"], "the close waits for the one save and keeps what was typed after it");
+    await harness("key", "Meta+s");
+    await wait(`!${node(".sf-file-dirty")}`);
+
+    // A reply lost after the save reached the disk: the viewer reads the file and does not write again.
+    saves = await evaluate("projectSaves.length");
+    const loads = await evaluate("projectLoads.length");
+    await typeAtEnd("cut");
+    await evaluate("cutSave = true");
+    await harness("key", "Meta+s");
+    await wait(`!${node(".sf-file-dirty")} && !${saving}`);
+    assert.deepEqual(await evaluate(`[projectSaves.length, projectLoads.length, projectDisk['notes.txt'], !!${bar}, !!${node(".sf-file-save-note")}]`),
+      [saves + 1, loads + 1, "theirs\nheld morecut", false, false]);
+
     // Don't Save closes without writing.
     await typeAtEnd("dropped");
     await harness("key", "Escape");
@@ -347,7 +385,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await wait(question);
     await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
     await wait(`!${node(".sf-file-viewer")}`);
-    assert.equal(await evaluate("projectDisk['notes.txt']"), "theirs\n");
+    assert.equal(await evaluate("projectDisk['notes.txt']"), "theirs\nheld morecut");
     assert.equal(await evaluate(`(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()`), false);
 
     // A refused save says why and keeps the edits; a file with both line ends is not edited.

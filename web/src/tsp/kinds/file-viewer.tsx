@@ -115,8 +115,11 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
 
   const ask = () => new Promise<boolean>(answer => setAsking({ answer }));
   const answer = (ok: boolean) => { asking?.answer(ok); setAsking(undefined); };
-  // Writes the draft over `base`; true once the file on disk holds it.
-  const save = async (base: string): Promise<boolean> => {
+  // One save at a time: a second asks for the result of the one that runs.
+  const running = useRef<Promise<boolean>>(undefined);
+  const save = (base: string) => running.current ??= write(base).finally(() => { running.current = undefined; });
+  // Writes the draft over `base`; true once the file on disk holds the draft as it is now.
+  const write = async (base: string): Promise<boolean> => {
     if (!provider.save || draft.current === undefined) return true;
     const text = diskText(draft.current, ends);
     setSaving(true);
@@ -127,7 +130,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       setResult({ source: text, version });
       setDirty(draft.current !== sent);
       setConflict(undefined);
-      return true;
+      return draft.current === sent;
     };
     try {
       return saved(await provider.save(path, base, text));

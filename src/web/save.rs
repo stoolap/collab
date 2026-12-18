@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 
 use super::attachment::{Slot, Tab, reject};
 use super::preview::{ReadError, claim_body, read_file};
-use super::tree::{FILE_MAX, locate, refuse, text};
+use super::tree::{FILE_MAX, locate, refuse};
 use super::{Shared, auth, wire};
 
 /// The response header of `/file` that names the version of the text it sends.
@@ -70,7 +70,8 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
     if save.text.len() as u64 > FILE_MAX {
         return reject(input, request, "413 Content Too Large", "size");
     }
-    if !text(save.text.as_bytes()) {
+    // The text is UTF-8 (a JSON string); a NUL anywhere in it makes it binary, not only in a read's probe.
+    if save.text.contains('\0') {
         return reject(input, request, "415 Unsupported Media Type", "binary");
     }
     let path = match locate(root, &save.path) {
