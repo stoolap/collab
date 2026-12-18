@@ -59,37 +59,36 @@
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
-.sf-reader {
-  --sf-dock-height: 0px;
-  --sf-dock-cover: var(--sf-dock-height);
-  --sf-fade-size: calc(var(--theme-transcript-fade) + var(--sf-dock-cover));
-  --sf-dock-fade-end: min(var(--sf-dock-cover), var(--theme-transcript-dock-fade-end));
-  --sf-dock-opaque-at: min(var(--sf-dock-cover), calc(var(--sf-dock-fade-end) + 2 * var(--theme-space-16)));
-  --sf-blur-lead: var(--theme-space-24);
-  --sf-blur-size: calc(var(--sf-blur-lead) + var(--sf-dock-fade-end));
-}
+/* view.tsx writes the dock's height on the Reader and registers it as not inherited: only the parts below take it, so
+   a new height restyles them and not the whole transcript inside them. */
+.sf-reader :is(.sf-main-area, .sf-main-viewport, .sf-main-floats, .sf-main-content, .sf-main-fade) { --sf-dock-height: inherit; }
 /* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
 .sf-reader .sf-main-viewport {
-  scroll-padding-block-end: var(--sf-dock-cover); scrollbar-gutter: stable both-edges;
+  scroll-padding-block-end: var(--sf-dock-height); scrollbar-gutter: stable both-edges;
 }
 .sf-reader .sf-main-floats { inset-block-end: var(--sf-dock-height); }
-.sf-reader .sf-main-content { padding-block-end: var(--sf-dock-cover); }
+.sf-reader .sf-main-content { padding-block-end: var(--sf-dock-height); }
 @supports selector(::-webkit-scrollbar-track) {
   @media (forced-colors: none) {
     .sf-reader .sf-main-viewport { scrollbar-width: auto; scrollbar-color: auto; }
     .sf-reader .sf-main-content { scrollbar-color: var(--theme-scroll-thumb) var(--theme-scroll-track); }
     .sf-reader .sf-main-viewport::-webkit-scrollbar { width: var(--theme-scroll-width); height: var(--theme-scroll-width); }
-    .sf-reader .sf-main-viewport::-webkit-scrollbar-track { margin-block-end: var(--sf-dock-cover); }
+    .sf-reader .sf-main-viewport::-webkit-scrollbar-track { --sf-dock-height: inherit; margin-block-end: var(--sf-dock-height); }
     .sf-reader .sf-main-viewport::-webkit-scrollbar-thumb { background: var(--theme-scroll-thumb); border-radius: var(--theme-radius-round); }
   }
 }
 @media (forced-colors: active) {
-  .sf-reader { --sf-dock-cover: 0px; }
-  .sf-reader .sf-main-viewport { margin-block-end: var(--sf-dock-height); }
+  .sf-reader .sf-main-viewport { margin-block-end: var(--sf-dock-height); scroll-padding-block-end: 0; }
+  .sf-reader .sf-main-content { padding-block-end: 0; }
   .sf-reader .sf-main-viewport > .sf-main-fade { display: none !important; }
 }
 /* The jump is visible only with more content below. Keep the fade inside the gutters and out of the scroll range. */
 .sf-main-fade {
+  --sf-fade-size: calc(var(--theme-transcript-fade) + var(--sf-dock-height));
+  --sf-dock-fade-end: min(var(--sf-dock-height), var(--theme-transcript-dock-fade-end));
+  --sf-dock-opaque-at: min(var(--sf-dock-height), calc(var(--sf-dock-fade-end) + 2 * var(--theme-space-16)));
+  --sf-blur-lead: var(--theme-space-24);
+  --sf-blur-size: calc(var(--sf-blur-lead) + var(--sf-dock-fade-end));
   display: none; position: sticky; inset-block-end: 0; z-index: 1;
   block-size: var(--sf-fade-size); margin-block-start: calc(-1 * var(--sf-fade-size));
   pointer-events: none; overflow-anchor: none;

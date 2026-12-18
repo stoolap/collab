@@ -223,6 +223,10 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const dockBox = await rect(dock);
     assert.ok(gradient.overlap > 0 && Math.abs(gradient.overlap - (dockBox.bottom - dockBox.top)) < 1);
     assert.ok(Math.abs(gradient.height - 64 - gradient.overlap) < 1);
+    // A new dock height restyles the parts that take it, not each node of the transcript (task 2324).
+    const reach = await evaluate(`[${view}, ${view}.querySelector('.sf-main > *')].map(el => getComputedStyle(el).getPropertyValue('--sf-dock-height'))`);
+    assert.deepEqual([Math.abs(parseFloat(reach[0]) - gradient.overlap) < 1, reach[1]], [true, "0px"],
+      `the dock height reaches the viewport and not the transcript inside it: ${reach}`);
     assert.ok(Math.abs(opaqueAt(gradient.background) - (64 + Math.min(dockFadeDepth, gradient.overlap))) <= 0.1,
       `the fade becomes opaque ${dockFadeDepth}px into the dock, or at its bottom: ${gradient.background}`);
     assert.ok(Math.abs(gradient.bottom - dockBox.bottom) < 1, "the transcript fades to the bottom of the dock");

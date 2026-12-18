@@ -20,6 +20,11 @@ const showTabFocus = (event: KeyboardEvent<HTMLDivElement>) => {
   if (event.key === "Tab") event.currentTarget.setAttribute("data-tab-focus", "");
 };
 const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarget.removeAttribute("data-tab-focus");
+// The Reader's dock height does not inherit, so a new height restyles only the parts that take it (layout.css), not
+// every node of a long transcript. Chromium ignores @property in a shadow root's sheet; a registration is global.
+try {
+  CSS.registerProperty({ name: "--sf-dock-height", syntax: "<length>", inherits: false, initialValue: "0px" });
+} catch { /* registered already, or a browser without registerProperty: the height then inherits as before */ }
 
 const jumpName = "Jump to end";
 function describeJump(button: HTMLButtonElement, lines?: number) {
