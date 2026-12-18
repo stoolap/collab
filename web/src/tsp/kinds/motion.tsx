@@ -64,7 +64,27 @@ function useNow(next: (now: number) => number | undefined) {
   return now;
 }
 
-function Elapsed({ node: { props: p }, attrs, compact }: NodeView & { compact?: boolean }) {
+type DigitRoll = { from: string; alternate: boolean };
+
+function WorkingDigits({ value }: { value: string }) {
+  const [tick, setTick] = useState(() => ({ value, rolls: [] as (DigitRoll | undefined)[] }));
+  if (tick.value !== value) {
+    const rolls = value.length === tick.value.length ? Array.from(value, (digit, index) => {
+      const from = tick.value.charAt(index);
+      const prev = tick.rolls[index];
+      return digit !== from && /\d/.test(digit) && /\d/.test(from) ? { from, alternate: !prev?.alternate } : prev;
+    }) : [];
+    setTick({ value, rolls });
+  }
+  // Keep digit nodes in place. Replacing them on a tick can restyle the long transcript.
+  return Array.from(value, (digit, index) => {
+    const roll = tick.rolls[index];
+    return /\d/.test(digit) ? <span key={index} className="sf-elapsed-roll" data-from={roll?.from}
+      data-phase={roll ? Number(roll.alternate) : undefined} aria-hidden="true"><span>{digit}</span></span> : digit;
+  });
+}
+
+function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { compact?: boolean; roll?: boolean }) {
   const format = p.format === "clock" ? "clock" : compact ? "compact" : "short";
   const stopped = finite(p.stopped);
   const age = finite(p.age) ?? 0;
@@ -81,7 +101,19 @@ function Elapsed({ node: { props: p }, attrs, compact }: NodeView & { compact?: 
     const step = format === "clock" ? 1000 : ms < 60000 ? 100 : format === "compact" ? 60000 : 1000;
     return age < 0 ? (ms % step || step) : step - (ms % step);
   }));
-  return <span {...attrs} role="timer">{formatElapsed(shown(now), format)}</span>;
+  const ms = shown(now);
+  const value = formatElapsed(ms, format);
+  // Tern rolls the whole-second clock in the working row, not the card clocks or tenths.
+  const rolling = roll && stopped === undefined && age >= 0 && ms >= 60000 && format === "short";
+  return <span {...attrs} className={classes(attrs.className, rolling && "sf-elapsed-rolling")}
+    role="timer" aria-label={attrs["aria-label"] ?? (rolling ? value : undefined)}>
+    {rolling ? <WorkingDigits value={value} /> : value}
+  </span>;
+}
+
+function SurfaceElapsed(view: NodeView) {
+  const roll = view.useNodeValue(view.node.parent, parent => parent?.props.role === "omp.working");
+  return <Elapsed {...view} roll={roll} />;
 }
 
 export function TrayElapsed(view: NodeView) {
@@ -138,7 +170,7 @@ function Stats({ node: { props: p }, attrs }: NodeView) {
 export const motion = {
   spinner: { View: Spinner, props: ["style", "label"] },
   shimmer: { View: Shimmer, props: ["spans", "text", "mode", "palette"] },
-  elapsed: { View: Elapsed, props: ["age", "stopped", "format"] },
+  elapsed: { View: SurfaceElapsed, props: ["age", "stopped", "format"] },
   progress: { View: Progress, props: ["value", "label"] },
   effort: { View: Effort, props: ["level"] },
   stats: { View: Stats, props: ["items"] },

@@ -39,6 +39,28 @@ test("elapsed reads as Tern's short and clock formats", () => {
   expect([12000, 245000, 3723000].map(ms => formatElapsed(ms, "clock"))).toEqual(["0:12", "4:05", "1:02:03"]);
 });
 
+test("only changed whole-second digits roll in the working row", () => {
+  vi.useFakeTimers();
+  const v = mount();
+  v.draw([{ ...node("working", "row", { role: "omp.working" }), c: [
+    node("time", "elapsed", { age: 839_000 }), node("tenths", "elapsed", { age: 1000 }),
+    node("stopped", "elapsed", { stopped: 839_000 }),
+  ] }, node("other", "elapsed", { age: 839_000 })]);
+  const slots = v.$$(".sf-elapsed-roll");
+  const rolls = () => v.$$(".sf-elapsed-roll[data-phase]").map(digit => [digit.dataset.from, digit.textContent, digit.dataset.phase]);
+  expect(slots).toHaveLength(4);
+  expect(rolls()).toEqual([]);
+  tick(1000);
+  expect(rolls()).toEqual([["3", "4", "1"], ["5", "0", "1"], ["9", "0", "1"]]);
+  expect(v.node("time").textContent).toBe("14m 00s");
+  expect(v.node("time").getAttribute("aria-label")).toBe("14m 00s");
+  expect(v.node("other").textContent).toBe("14m 00s");
+  expect(v.node("tenths").textContent).toBe("2.0s");
+  tick(1000);
+  expect(rolls()).toEqual([["3", "4", "1"], ["5", "0", "1"], ["0", "1", "0"]]);
+  v.$$(".sf-elapsed-roll").forEach((digit, index) => expect(digit).toBe(slots[index]));
+});
+
 test("only the member card timer drops seconds at the minute boundary", () => {
   vi.useFakeTimers();
   const v = mount();

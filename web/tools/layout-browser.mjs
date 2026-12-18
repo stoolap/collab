@@ -1711,6 +1711,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   const dockRecords = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
     .filter(record => record.verb !== "x");
   await verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords);
+  const clockRecords = structuredClone(dockRecords);
   dockRecords.forEach(aged);
   dockRecords.find(record => record.verb === "f").body.ops.push(["focus", "dock.line.ed"]);
   const suggestionRecords = structuredClone(dockRecords);
@@ -2090,6 +2091,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       return chips().every(chip => box(chip).bottom <= project.top) && project.bottom <= box(get('dock.line')).top;`);
     assert.ok(withoutTray, `${width}px: suggestions and the project check clear the composer without member cards`);
   }
+  await verifyWorkingClock({ evaluate, send }, clockRecords);
+
   async function dockAt(width, member, at) {
       const dock = await evaluate(`(async () => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -2243,4 +2246,54 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
     }
   }
   console.log('Chromium: folded indicators and the task label share one row above the composer');
+}
+
+async function verifyWorkingClock({ evaluate, send }, records) {
+  const dock = records.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === 'dock')[4];
+  const activity = dock.c.find(node => node.p.role === 'omp.hud.activity');
+  const time = activity.c.find(node => node.p.role === 'omp.hud.status').c[0].c.find(node => node.k === 'elapsed');
+  time.p.age = 839_000;
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  try {
+    const motion = await evaluate(`(async () => {
+      const realNow = Date.now;
+      try {
+        const start = realNow();
+        Date.now = () => start;
+        await window.drawRecording(${JSON.stringify(records)}, null, false, true);
+        const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="omp.working"] [role="timer"]');
+        const width = clock.getBoundingClientRect().width;
+        Date.now = () => start + 1000;
+        document.dispatchEvent(new Event('visibilitychange'));
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const digit = clock.querySelector('.sf-elapsed-roll[data-phase]');
+        const animations = [...clock.querySelectorAll('.sf-elapsed-roll')].flatMap(digit => digit.getAnimations({ subtree: true }));
+        for (const animation of animations) {
+          animation.pause();
+          animation.currentTime = 150;
+        }
+        if (!digit) return { text: clock.textContent };
+        const activity = clock.closest('[data-role="omp.hud.activity"]');
+        return { text: clock.textContent, width, now: clock.getBoundingClientRect().width,
+          overflow: activity.scrollHeight - activity.clientHeight,
+          durations: animations.map(animation => animation.effect.getTiming().duration),
+          oldY: new DOMMatrix(getComputedStyle(digit, '::before').transform).m42,
+          newY: new DOMMatrix(getComputedStyle(digit.firstElementChild).transform).m42 };
+      } finally { Date.now = realNow; }
+    })()`);
+    assert.equal(motion.text, '14m 00s');
+    assert.deepEqual(motion.durations, Array(6).fill(300), 'only the three changed digits roll, over 300 ms');
+    assert.ok(motion.oldY < 0 && motion.newY > 0, 'the old digit moves up and the new digit enters from below');
+    assert.ok(Math.abs(motion.now - motion.width) < 0.25, 'tabular digits keep the same width');
+    assert.ok(motion.overflow <= 1, 'moving digits do not add a scrollbar to the activity row');
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    const reduced = await evaluate(`(() => {
+      const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="omp.working"] [role="timer"]');
+      return [clock.textContent, clock.getAnimations({ subtree: true }).length, getComputedStyle(clock.querySelector('.sf-elapsed-roll[data-phase]'), '::before').content];
+    })()`);
+    assert.deepEqual(reduced, ['14m 00s', 0, 'none']);
+  } finally {
+    await send('Emulation.setEmulatedMedia', { features: [] });
+  }
+  console.log('Chromium: only changed working-clock digits roll up, and reduced motion stays plain');
 }

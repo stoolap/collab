@@ -58,6 +58,35 @@
 
 .sf-elapsed { flex: none; font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); white-space: nowrap; }
 
+@media (prefers-reduced-motion: no-preference) {
+  /* The moving glyphs must not give the activity row a scrollbar. */
+  .sf-elapsed-rolling { overflow: clip; }
+  .sf-elapsed-roll { display: inline-block; position: relative; }
+  /* Alternate names to restart the same motion without replacing a digit's element. */
+  .sf-elapsed-roll[data-phase="0"] { --sf-roll-name: sf-elapsed-roll; }
+  .sf-elapsed-roll[data-phase="1"] { --sf-roll-name: sf-elapsed-roll-alt; }
+  .sf-elapsed-roll > span, .sf-elapsed-roll::before {
+    display: inline-block;
+    animation: var(--sf-roll-name, none) var(--theme-motion-standard) ease-in-out backwards;
+  }
+  .sf-elapsed-roll[data-phase]::before {
+    content: attr(data-from);
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    --sf-roll-shift: calc(-1 * var(--theme-motion-elapsed-shift));
+    animation-direction: reverse;
+  }
+}
+@keyframes sf-elapsed-roll {
+  from { opacity: 0; transform: translateY(var(--sf-roll-shift, var(--theme-motion-elapsed-shift))); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes sf-elapsed-roll-alt {
+  from { opacity: 0; transform: translateY(var(--sf-roll-shift, var(--theme-motion-elapsed-shift))); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
 .sf-progress { display: flex; align-items: center; gap: var(--theme-space-10); min-width: 0; }
 .sf-progress .track { position: relative; flex: 1; min-width: 40px; height: 4px; border-radius: var(--theme-radius-round); overflow: hidden; background: var(--sf-track); }
 .sf-progress .fill { position: absolute; inset: 0; border-radius: inherit; background: var(--tc);

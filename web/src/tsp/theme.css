@@ -113,6 +113,7 @@
   --theme-icon-action-glyph: 13px;
   --theme-motion-quick: .15s;
   --theme-motion-standard: .3s;
+  --theme-motion-elapsed-shift: .55em;
   --theme-motion-note: .22s;
   --theme-motion-caret: 1.06s;
   --theme-motion-text-pulse: 1.6s;
