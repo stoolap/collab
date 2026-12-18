@@ -30,21 +30,31 @@ for (const host of ["127.0.0.1", "localhost"]) {
     const manifest = await page("Page.getAppManifest");
     assert.deepEqual(manifest.errors, []);
     assert.equal(new URL(manifest.url).origin, new URL(address).origin);
-    assert.equal(JSON.parse(manifest.data).name, name);
+    const app = JSON.parse(manifest.data);
+    assert.equal(app.name, name);
     assert.deepEqual((await page("Page.getInstallabilityErrors")).installabilityErrors, []);
 
     for (const scheme of ["light", "dark"]) {
       await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-      assert.ok(await evaluate(`(() => {
+      const colors = await evaluate(`(() => {
         const active = [...document.querySelectorAll('meta[name="theme-color"]')].filter(tag => matchMedia(tag.media).matches);
-        if (active.length !== 1) return false;
+        if (active.length !== 1) throw Error('Expected one active theme-color tag.');
         const probe = document.createElement('span');
-        probe.style.color = active[0].content;
+        probe.style.backgroundColor = 'var(--theme-panel)';
         document.body.append(probe);
-        const equal = getComputedStyle(probe).color === getComputedStyle(document.documentElement).backgroundColor;
+        const style = getComputedStyle(probe);
+        const panel = style.backgroundColor;
+        const rgb = color => { probe.style.color = color; return style.color; };
+        const colors = { panel, title: rgb(active[0].content), fallback: rgb(${JSON.stringify(app.theme_color)}),
+          splash: rgb(${JSON.stringify(app.background_color)}), page: getComputedStyle(document.documentElement).backgroundColor };
         probe.remove();
-        return equal;
-      })()`), `${scheme} title color must match the page background at ${address}`);
+        return colors;
+      })()`);
+      assert.equal(colors.title, colors.panel, `${scheme} title color must match the panel at ${address}`);
+      if (scheme === "light") {
+        assert.equal(colors.fallback, colors.panel);
+        assert.equal(colors.splash, colors.page);
+      }
     }
     console.log(`Chromium: installable as ${name} in both themes at ${address}`);
   } finally {

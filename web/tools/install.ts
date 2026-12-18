@@ -17,21 +17,31 @@ export const icons = [
   { src: "/assets/favicon.svg", sizes: "any", type: "image/svg+xml", purpose: "any" },
 ];
 
-export function installColors() {
-  const theme = readFileSync(new URL("../src/tsp/theme.css", import.meta.url), "utf8");
-  const colors = theme.match(/--theme-page:\s*light-dark\((#[\da-f]{6}),\s*(#[\da-f]{6})\)\s*;/i);
+export function installColors(theme = readFileSync(new URL("../src/tsp/theme.css", import.meta.url), "utf8")) {
+  const page = theme.match(/--theme-page:\s*light-dark\((#[\da-f]{6}),\s*(#[\da-f]{6})\)\s*;/i);
+  const panel = theme.match(/--theme-panel:\s*light-dark\((#[\da-f]{6}|var\(--theme-page\)),\s*(#[\da-f]{6}|var\(--theme-page\))\)\s*;/i);
   const brand = theme.match(/--theme-brand:\s*(#[\da-f]{6})\s*;/i)?.[1];
-  if (!colors || !brand) throw new Error("Set --theme-page and --theme-brand in the theme.");
-  return { light: colors[1], dark: colors[2], brand };
+  if (!page || !panel || !brand) throw new Error("Set --theme-page, --theme-panel and --theme-brand in the theme.");
+  return {
+    page: { light: page[1], dark: page[2] },
+    panel: { light: panel[1].startsWith("#") ? panel[1] : page[1], dark: panel[2].startsWith("#") ? panel[2] : page[2] },
+    brand,
+  };
+}
+
+export function installThemeMeta(theme?: string) {
+  return Object.entries(installColors(theme).panel).map(([scheme, color]) =>
+    `<meta name="theme-color" content="${color}" media="(prefers-color-scheme: ${scheme})">`,
+  ).join("\n");
 }
 
 export function installIcons(svg: string) {
-  const { brand, dark } = installColors();
-  return iconSizes.map(({ path, size, maskable }) => ({ path, bytes: installIcon(svg, brand, dark, size, !!maskable) }));
+  const { brand, page } = installColors();
+  return iconSizes.map(({ path, size, maskable }) => ({ path, bytes: installIcon(svg, brand, page.dark, size, !!maskable) }));
 }
 
-export function installManifest() {
-  const { light } = installColors();
+export function installManifest(theme?: string) {
+  const { page, panel } = installColors(theme);
   return {
     id: "/",
     name: "Collab",
@@ -39,8 +49,8 @@ export function installManifest() {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    theme_color: light,
-    background_color: light,
+    theme_color: panel.light,
+    background_color: page.light,
     icons,
   };
 }

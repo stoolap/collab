@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defaultClientConditions, defineConfig } from "vite";
-import { installColors, installIcons, installManifest, manifestPath } from "./tools/install.ts";
+import { installColors, installIcons, installManifest, installThemeMeta, manifestPath } from "./tools/install.ts";
 import { licenses } from "./tools/licenses.ts";
 
 const liveOnly = process.env.COLLAB_WEB_LIVE === "1";
@@ -46,11 +46,7 @@ export default defineConfig({
       name: "collab-install",
       transformIndexHtml(html) {
         const slot = "<!-- install-theme-colors -->";
-        if (!html.includes(slot)) return html;
-        const { light, dark } = installColors();
-        return html.replace(slot, Object.entries({ light, dark }).map(([scheme, color]) =>
-          `<meta name="theme-color" content="${color}" media="(prefers-color-scheme: ${scheme})">`,
-        ).join("\n"));
+        return html.includes(slot) ? html.replace(slot, installThemeMeta()) : html;
       },
       configureServer(server) {
         const icons = new Map(installIcons(logo()).map(({ path, bytes }) => [`/${path}`, bytes]));

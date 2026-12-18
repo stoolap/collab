@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { expect, test } from "vitest";
-import { installIcons, installManifest, touchIcon } from "../../tools/install.ts";
+import { installIcons, installManifest, installThemeMeta, touchIcon } from "../../tools/install.ts";
 
 const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../../../src/tui/logo.svg", import.meta.url), "utf8");
 
@@ -34,9 +34,17 @@ test("install icons are deterministic PNGs and the maskable mark stays in the sa
   }
 });
 
-test("the manifest keeps the root origin and uses the page color", () => {
-  const theme = readFileSync("src/tsp/theme.css", "utf8");
-  const page = theme.match(/--theme-page:\s*light-dark\((#[\da-f]{6}),/i)?.[1];
-  expect(page).toBeDefined();
-  expect(installManifest()).toMatchObject({ id: "/", start_url: "/", scope: "/", display: "standalone", theme_color: page, background_color: page });
+test("the title follows the panel in both themes and the splash keeps the page color", () => {
+  const theme = `
+    --theme-page: light-dark(#fafafa, #111111);
+    --theme-panel: light-dark(var(--theme-page), #222222);
+    --theme-brand: #123456;
+  `;
+  expect(installThemeMeta(theme)).toBe([
+    '<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#222222" media="(prefers-color-scheme: dark)">',
+  ].join("\n"));
+  expect(installManifest(theme.replace("var(--theme-page)", "#eeeeee"))).toMatchObject({
+    id: "/", start_url: "/", scope: "/", display: "standalone", theme_color: "#eeeeee", background_color: "#fafafa",
+  });
 });
