@@ -15,8 +15,20 @@ package=
 if [ "$#" -eq 2 ]; then package=$(cd "$2" && pwd); fi
 work=$(mktemp -d)
 serve=
+kill_serve() {
+  case $(uname -s) in
+    MINGW* | MSYS* | CYGWIN*)
+      # web serve runs the group in a child of a restart supervisor.
+      # taskkill takes a Windows PID, not the shell's MSYS PID.
+      winpid=$(cat "/proc/$serve/winpid") || return 1
+      case $winpid in '' | 0 | *[!0-9]*) return 1 ;; esac
+      MSYS2_ARG_CONV_EXCL='*' taskkill.exe /PID "$winpid" /T /F
+      ;;
+    *) kill "$serve" ;;
+  esac
+}
 cleanup() {
-  [ -z "$serve" ] || kill "$serve" 2>/dev/null || true
+  [ -z "$serve" ] || kill_serve >/dev/null 2>&1 || true
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -25,10 +37,10 @@ fail() {
   exit 1
 }
 stop_serve() {
-  kill "$serve"
+  kill_serve || fail "cannot stop $1"
   wait "$serve" 2>/dev/null || true
   serve=
-  # on Windows the killed process can end after wait returns: allow 10 s
+  # allow up to 10 s for the group to stop answering
   tries=0
   until (collab status) 2>&1 | tee "$work/status.txt" | grep -q '^collab is not running for '; do
     tries=$((tries + 1))
