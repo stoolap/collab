@@ -31,6 +31,7 @@ pub use assets::Assets;
 use auth::{Auth, Credential, Pair, hex, unhex};
 pub use restart::{RestartGuard, RestartState, take_restart};
 use terminal::{Peer, Wake};
+pub use wire::AllowedOrigin;
 use wire::{BINARY, CLOSE, Frame, IO_TICK, MAX_INPUT, PING, PONG, TEXT};
 
 const REPLACED: u16 = 4000;
@@ -75,6 +76,7 @@ struct Shared {
     inbox: Arc<dyn Inbox>,
     attachments: Option<PathBuf>,
     app_name: String,
+    allowed: Option<AllowedOrigin>,
     /// The project folder, canonical, that /files and /file serve; none when it cannot be resolved.
     root: Option<PathBuf>,
 }
@@ -137,8 +139,12 @@ pub struct Server {
 
 impl Server {
     pub fn start(assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>, root: &Path) -> io::Result<Self> {
+        Self::start_with_origin(assets, inbox, data, root, None)
+    }
+
+    pub fn start_with_origin(assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>, root: &Path, allowed: Option<AllowedOrigin>) -> io::Result<Self> {
         let listener = bind_saved(data)?;
-        Self::listen(listener, None, assets, inbox, data, root)
+        Self::listen(listener, None, assets, inbox, data, root, allowed)
     }
 
     fn listen(
@@ -148,6 +154,7 @@ impl Server {
         inbox: Arc<dyn Inbox>,
         data: Option<&Path>,
         root: &Path,
+        allowed: Option<AllowedOrigin>,
     ) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
         let incoming = listener.try_clone()?;
@@ -163,6 +170,7 @@ impl Server {
             inbox,
             attachments: data.map(attachment::prepare).transpose()?,
             app_name: assets::app_name(root),
+            allowed,
             root: root.canonicalize().ok(),
         });
         let worker = shared.clone();
@@ -324,9 +332,16 @@ fn accept(listener: TcpListener, shared: &Arc<Shared>) {
 
 fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     let mut input = BufReader::new(socket);
-    let Ok(request) = wire::read_request(&mut input) else {
-        return wire::response(input.get_mut(), "400 Bad Request", "text/plain; charset=utf-8", "127.0.0.1", b"Invalid local request.");
+    let request = match wire::read_request(&mut input, shared.allowed.as_ref()) {
+        Ok(request) => request,
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            return wire::response(input.get_mut(), "400 Bad Request", "text/plain; charset=utf-8", wire::Site::LOOPBACK, error.to_string().as_bytes());
+        }
+        Err(_) => return wire::response(input.get_mut(), "400 Bad Request", "text/plain; charset=utf-8", wire::Site::LOOPBACK, b"Invalid local request."),
     };
+    if let Err(error) = request.check_https_request() {
+        return wire::response(input.get_mut(), "403 Forbidden", "text/plain; charset=utf-8", request.site(), error.to_string().as_bytes());
+    }
     if let Some(length) = request.body_length {
         return match request.path.as_str() {
             "/attachment" => attachment::receive(&mut input, shared, id, &request, length),
@@ -340,18 +355,18 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     if request.path != "/live" {
         if request.path == assets::INSTALL_MANIFEST {
             if let Some(body) = assets.install_manifest(&shared.app_name) {
-                return wire::response(input.get_mut(), "200 OK", assets::MANIFEST_MIME, &request.host, &body);
+                return wire::response(input.get_mut(), "200 OK", assets::MANIFEST_MIME, request.site(), &body);
             }
         } else if let Some((mime, bytes)) = assets.serve(&request.path) {
-            return wire::response(input.get_mut(), "200 OK", mime, &request.host, bytes);
+            return wire::response(input.get_mut(), "200 OK", mime, request.site(), bytes);
         } else if request.path == "/favicon.ico" {
-            return wire::response(input.get_mut(), "204 No Content", "image/svg+xml", &request.host, b"");
+            return wire::response(input.get_mut(), "204 No Content", "image/svg+xml", request.site(), b"");
         }
-        return wire::response(input.get_mut(), "404 Not Found", "text/plain; charset=utf-8", &request.host, b"Not found.");
+        return wire::response(input.get_mut(), "404 Not Found", "text/plain; charset=utf-8", request.site(), b"Not found.");
     }
     if let Err(e) = request.upgrade(input.get_mut()) {
         if e.kind() == io::ErrorKind::InvalidData {
-            return wire::response(input.get_mut(), "403 Forbidden", "text/plain; charset=utf-8", &request.host, b"Invalid local WebSocket request.");
+            return wire::response(input.get_mut(), "403 Forbidden", "text/plain; charset=utf-8", request.site(), e.to_string().as_bytes());
         }
         return Err(e);
     }

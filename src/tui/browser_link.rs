@@ -1,7 +1,7 @@
 //! Local controls for the shared browser screen. The transcript never owns an invite.
 
 use super::*;
-use crate::web::{Assets, RestartGuard, RestartState, Server};
+use crate::web::{AllowedOrigin, Assets, RestartGuard, RestartState, Server};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::JoinHandle;
 
@@ -14,6 +14,7 @@ pub(super) struct Link {
     pub(super) inbox: WebScreenInbox,
     server: Option<Server>,
     restart: Option<RestartState>,
+    pub(super) allowed: Option<AllowedOrigin>,
     worker: Option<Build>,
     refresh_pending: bool,
     served_tree: Option<String>,
@@ -88,6 +89,7 @@ impl Link {
             inbox: WebScreenInbox::default(),
             server: None,
             restart,
+            allowed: None,
             worker: None,
             refresh_pending: false,
             served_tree: None,
@@ -264,14 +266,14 @@ impl Link {
                         return Ok(true);
                     }
                 } else if let Some(restart) = restart {
-                    self.server = Some(Server::resume(restart, assets, Arc::new(self.inbox.clone()), data, root)?);
+                    self.server = Some(Server::resume(restart, assets, Arc::new(self.inbox.clone()), data, root, self.allowed.clone())?);
                     self.window = None;
                     if self.interrupt.is_some() {
                         self.new_code()?;
                     }
                     return Ok(true);
                 } else {
-                    self.server = Some(Server::start(assets, Arc::new(self.inbox.clone()), data, root)?);
+                    self.server = Some(Server::start_with_origin(assets, Arc::new(self.inbox.clone()), data, root, self.allowed.clone())?);
                     if self.interrupt.is_none() && !self.recording {
                         open(self.server.as_ref().and_then(|server| server.port().ok()));
                     }

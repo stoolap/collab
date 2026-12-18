@@ -97,7 +97,7 @@ use context::*;
 use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
-pub use session::{run, run_browser_enabled, run_with_web};
+pub use session::{BrowserOptions, run, run_browser_enabled, run_with_web};
 use spend::*;
 use startup::*;
 pub use tsp::WebScreenInbox;

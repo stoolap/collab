@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{Ipv4Addr, Ipv6Addr, TcpStream};
 use std::time::{Duration, Instant};
 
 use ring::digest;
@@ -18,11 +18,102 @@ pub(super) const MAX_INPUT: usize = 4 << 20;
 pub(super) const IO_TICK: Duration = Duration::from_millis(250);
 const IO_LIMIT: Duration = Duration::from_secs(5);
 const HEAD_LIMIT: usize = 16 << 10;
+pub(super) const POST_PATHS: &[&str] = &["/attachment", "/image-preview", "/files", "/file", "/file-save"];
+
+/// The exact origin that the operator trusts the HTTPS proxy to serve.
+#[derive(Clone, Debug)]
+pub struct AllowedOrigin(String);
+
+impl AllowedOrigin {
+    pub fn parse(origin: &str) -> io::Result<Self> {
+        let Some(authority) = origin.strip_prefix("https://") else { return Err(Self::invalid()) };
+        let (host, port) = if let Some(ip) = authority.strip_prefix('[') {
+            let Some((ip, suffix)) = ip.split_once(']') else { return Err(Self::invalid()) };
+            if !ip.parse::<Ipv6Addr>().is_ok_and(|addr| {
+                if addr.to_ipv4_mapped().is_some() {
+                    let parts = addr.segments();
+                    format!("::ffff:{:x}:{:x}", parts[6], parts[7]) == ip
+                } else {
+                    addr.to_string() == ip
+                }
+            }) {
+                return Err(Self::invalid());
+            }
+            let port = if suffix.is_empty() { None } else { Some(suffix.strip_prefix(':').ok_or_else(Self::invalid)?) };
+            (None, port)
+        } else {
+            let (host, port) = authority.split_once(':').map_or((authority, None), |(host, port)| (host, Some(port)));
+            (Some(host), port)
+        };
+        if host.is_some_and(|host| !canonical_host(host))
+            || port.is_some_and(|port| !port.parse::<u16>().is_ok_and(|n| n != 0 && n != 443 && n.to_string() == port))
+            || loopback_host(authority)
+        {
+            return Err(Self::invalid());
+        }
+        Ok(Self(origin.into()))
+    }
+
+    fn invalid() -> io::Error {
+        invalid("Set --allow-origin to one HTTPS origin, for example https://collab.example:8443. Do not add a path or the default port :443.")
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    pub(super) fn allows_host(&self, host: &str) -> bool {
+        &self.0["https://".len()..] == host
+    }
+}
+
+fn canonical_host(host: &str) -> bool {
+    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+        return ip.to_string() == host;
+    }
+    // Reject numeric final labels that browsers can interpret as IPv4, including hexadecimal.
+    let last = host.rsplit('.').next().unwrap_or_default();
+    !last.bytes().all(|b| b.is_ascii_digit())
+        && !last.strip_prefix("0x").is_some_and(|s| s.bytes().all(|b| b.is_ascii_hexdigit()))
+        && host.len() <= 253
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Site<'a> {
+    host: &'a str,
+    https: bool,
+}
+
+impl<'a> Site<'a> {
+    pub const LOOPBACK: Site<'static> = Site { host: "127.0.0.1", https: false };
+
+    fn check(host: &'a str, allowed: Option<&AllowedOrigin>) -> io::Result<Self> {
+        if loopback_host(host) {
+            Ok(Self { host, https: false })
+        } else if allowed.is_some_and(|origin| origin.allows_host(host)) {
+            Ok(Self { host, https: true })
+        } else {
+            Err(invalid("Host is not allowed. Use the loopback address or set --allow-origin to the HTTPS origin."))
+        }
+    }
+
+    fn scheme(self) -> &'static str {
+        if self.https { "https://" } else { "http://" }
+    }
+}
 
 pub(super) struct Request {
     pub path: String,
     pub host: String,
     pub body_length: Option<usize>,
+    https: bool,
     headers: BTreeMap<String, String>,
 }
 
@@ -45,13 +136,13 @@ pub(super) fn loopback_host(host: &str) -> bool {
         && port.is_none_or(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n != 0))
 }
 
-fn request(head: &[u8]) -> io::Result<Request> {
+fn request(head: &[u8], allowed: Option<&AllowedOrigin>) -> io::Result<Request> {
     let head = std::str::from_utf8(head).map_err(|_| invalid("Invalid HTTP headers."))?;
     let mut lines = head.strip_suffix("\r\n\r\n").ok_or_else(|| invalid("Missing end of HTTP headers."))?.split("\r\n");
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next();
     let path = first.next().unwrap_or_default();
-    let post = method == Some("POST") && matches!(path, "/attachment" | "/image-preview" | "/files" | "/file" | "/file-save");
+    let post = method == Some("POST") && POST_PATHS.contains(&path);
     if (method != Some("GET") && !post)
         || first.next() != Some("HTTP/1.1")
         || first.next().is_some()
@@ -73,7 +164,8 @@ fn request(head: &[u8]) -> io::Result<Request> {
             return Err(invalid("Repeated HTTP header."));
         }
     }
-    let host = headers.get("host").filter(|host| loopback_host(host)).ok_or_else(|| invalid("Only loopback hosts are accepted."))?;
+    let host = headers.get("host").map_or("", String::as_str);
+    let https = Site::check(host, allowed)?.https;
     let length = headers.get("content-length");
     if headers.contains_key("transfer-encoding") || (!post && length.is_some_and(|length| length != "0")) {
         return Err(invalid("Invalid HTTP body framing."));
@@ -88,10 +180,10 @@ fn request(head: &[u8]) -> io::Result<Request> {
     } else {
         None
     };
-    Ok(Request { path: path.into(), host: host.clone(), body_length, headers })
+    Ok(Request { path: path.into(), host: host.into(), body_length, https, headers })
 }
 
-pub(super) fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Request> {
+pub(super) fn read_request(reader: &mut BufReader<TcpStream>, allowed: Option<&AllowedOrigin>) -> io::Result<Request> {
     let until = Instant::now() + IO_LIMIT;
     let mut head = Vec::with_capacity(1024);
     loop {
@@ -111,7 +203,7 @@ pub(super) fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Requ
         head.extend_from_slice(&data[..take]);
         reader.consume(take);
         if head.ends_with(b"\r\n\r\n") {
-            return request(&head);
+            return request(&head, allowed);
         }
     }
 }
@@ -121,8 +213,32 @@ impl Request {
         self.headers.get(name).map_or("", String::as_str)
     }
 
+    pub fn site(&self) -> Site<'_> {
+        Site { host: &self.host, https: self.https }
+    }
+
+    pub fn check_origin(&self) -> io::Result<()> {
+        let origin = self.header("origin");
+        if origin.is_empty() {
+            return Err(invalid("Origin is missing. Open Collab from its allowed address."));
+        }
+        if origin.strip_prefix(self.site().scheme()) != Some(self.host.as_str()) {
+            return Err(invalid("Origin does not match this Host. Open Collab from its allowed address."));
+        }
+        Ok(())
+    }
+
+    pub fn check_https_request(&self) -> io::Result<()> {
+        // The live upgrade checks its own Origin, including for loopback.
+        if self.https && (self.body_length.is_some() || self.path != "/live" && self.headers.contains_key("origin")) {
+            self.check_origin()?;
+        }
+        Ok(())
+    }
+
     /// Check origin and the client handshake before emitting an upgrade response.
     pub fn upgrade(&self, stream: &mut impl Write) -> io::Result<()> {
+        self.check_origin()?;
         let header = |name: &str| self.header(name);
         let list = |name, value: &str| header(name).split(',').any(|entry| entry.trim().eq_ignore_ascii_case(value));
         let key = header("sec-websocket-key").as_bytes();
@@ -131,7 +247,6 @@ impl Request {
             || !header("upgrade").eq_ignore_ascii_case("websocket")
             || header("sec-websocket-version") != "13"
             || !header("sec-websocket-protocol").split(',').any(|p| p.trim() == PROTOCOL)
-            || header("origin") != format!("http://{}", self.host)
             || key.len() != 24
             || !key.ends_with(b"==")
             || !matches!(key[21], b'A' | b'Q' | b'g' | b'w')
@@ -151,12 +266,12 @@ impl Request {
     }
 }
 
-pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: &str, body: &[u8]) -> io::Result<()> {
-    response_with(stream, status, mime, host, &[], body)
+pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, site: Site<'_>, body: &[u8]) -> io::Result<()> {
+    response_with(stream, status, mime, site, &[], body)
 }
 
 /// A response with more headers, each a fixed name and a value the server made (no request text).
-pub(super) fn response_with(stream: &mut impl Write, status: &str, mime: &str, host: &str, headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+pub(super) fn response_with(stream: &mut impl Write, status: &str, mime: &str, site: Site<'_>, headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
     let cache = if mime == super::assets::MANIFEST_MIME { "no-cache" } else { "no-store" };
     write!(
         stream,
@@ -169,11 +284,14 @@ pub(super) fn response_with(stream: &mut impl Write, status: &str, mime: &str, h
     if status != "204 No Content" {
         write!(stream, "Content-Length: {}\r\n", body.len())?;
     }
+    let Site { host, https } = site;
+    let scheme = site.scheme();
+    let socket = if https { "wss" } else { "ws" };
     write!(
         stream,
         "\
         Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; manifest-src 'self'; \
-        connect-src http://{host} ws://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n"
+        connect-src {scheme}{host} {socket}://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n"
     )?;
     stream.write_all(body)
 }
@@ -287,14 +405,51 @@ mod tests {
     const REQUEST: &[u8] = b"GET /live HTTP/1.1\r\nHost: 127.0.0.1:5555\r\nOrigin: http://127.0.0.1:5555\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Protocol: collab-web.1\r\n\r\n";
 
     #[test]
+    fn the_allowed_origin_has_one_canonical_https_authority() {
+        for origin in
+            ["https://collab.example", "https://collab.example:8443", "https://192.0.2.1:8443", "https://[2001:db8::1]:8443", "https://[::ffff:c000:201]:8443"]
+        {
+            assert_eq!(AllowedOrigin::parse(origin).unwrap().as_str(), origin);
+        }
+        for origin in [
+            "http://collab.example",
+            "HTTPS://collab.example",
+            "https://",
+            "https://Collab.Example",
+            "https://collab.example:443",
+            "https://collab.example:0",
+            "https://collab.example:+8443",
+            "https://collab.example:08443",
+            "https://collab.example:65536",
+            "https://collab.example/",
+            "https://collab.example?x=1",
+            "https://collab.example#x",
+            "https://user@collab.example",
+            "https://*.example",
+            "https://collab.example;",
+            "https://collab.example\r\nX:",
+            "https://localhost:8443",
+            "https://127.0.0.1",
+            "https://127.1",
+            "https://[2001:db8::1]tail",
+            "https://[2001:db8::1]:443",
+            "https://[2001:DB8::1]",
+            "https://[::ffff:192.0.2.1]",
+            "https://0x7f000001",
+        ] {
+            assert!(AllowedOrigin::parse(origin).is_err(), "{origin:?}");
+        }
+    }
+
+    #[test]
     fn rfc_upgrade_accept_hash_and_origin_are_checked() {
         let mut response = Vec::new();
-        request(REQUEST).unwrap().upgrade(&mut response).unwrap();
+        request(REQUEST, None).unwrap().upgrade(&mut response).unwrap();
         assert!(std::str::from_utf8(&response).unwrap().contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="));
         let bad = std::str::from_utf8(REQUEST).unwrap().replace("Origin: http://127.0.0.1:5555", "Origin: http://elsewhere.invalid");
-        assert!(request(bad.as_bytes()).unwrap().upgrade(&mut Vec::new()).is_err());
+        assert!(request(bad.as_bytes(), None).unwrap().upgrade(&mut Vec::new()).is_err());
         let duplicate = std::str::from_utf8(REQUEST).unwrap().replace("Origin:", "Host: localhost\r\nOrigin:");
-        assert!(request(duplicate.as_bytes()).is_err());
+        assert!(request(duplicate.as_bytes(), None).is_err());
         for host in ["127.0.0.1.example", "localhost:0", "localhost:+80", "0.0.0.0", "[::1]"] {
             assert!(!loopback_host(host));
         }
@@ -316,7 +471,7 @@ mod tests {
     #[test]
     fn the_test_page_loads_images_under_the_live_rule() {
         let mut head = Vec::new();
-        response(&mut head, "200 OK", "text/html", "127.0.0.1:1", b"").unwrap();
+        response(&mut head, "200 OK", "text/html", Site::LOOPBACK, b"").unwrap();
         let img_src = |s: &str| s.split("img-src ").nth(1).and_then(|r| r.split(';').next()).map(str::to_owned);
         let live = img_src(std::str::from_utf8(&head).unwrap());
         assert_eq!(live.as_deref(), Some("'self' blob:"));

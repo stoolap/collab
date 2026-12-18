@@ -67,7 +67,7 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
             return Ok(());
         }
         match result {
-            Ok(listing) => wire::response(input.get_mut(), "200 OK", "application/json", &request.host, &serde_json::to_vec(&listing)?),
+            Ok(listing) => wire::response(input.get_mut(), "200 OK", "application/json", request.site(), &serde_json::to_vec(&listing)?),
             Err(_) => refuse(input, request, Refusal::Unavailable),
         }
     } else {
@@ -79,7 +79,7 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
             Ok(bytes) if text(&bytes) => {
                 // A save names the version it edits, so it cannot overwrite a newer one (save.rs).
                 let version = save::version(&bytes);
-                wire::response_with(input.get_mut(), "200 OK", "text/plain; charset=utf-8", &request.host, &[(save::VERSION_HEADER, &version)], &bytes)
+                wire::response_with(input.get_mut(), "200 OK", "text/plain; charset=utf-8", request.site(), &[(save::VERSION_HEADER, &version)], &bytes)
             }
             Ok(_) => reject(input, request, "415 Unsupported Media Type", "binary"),
             Err(ReadError::Size) => reject(input, request, "413 Content Too Large", "size"),

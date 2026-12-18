@@ -60,6 +60,114 @@ fn get(port: u16, path: &str) -> (String, Vec<u8>) {
     (String::from_utf8(response).unwrap(), body)
 }
 
+const HTTPS_HOST: &str = "collab.example:8443";
+const HTTPS_ORIGIN: &str = "https://collab.example:8443";
+
+fn https_server(root: &Path) -> (Server, mpsc::Receiver<Attached>) {
+    let (manifest, files) = assets::tests::fixture();
+    let assets = Assets::embedded(manifest.as_bytes(), &files).unwrap();
+    let (send, inbox) = mpsc::channel();
+    let allowed = AllowedOrigin::parse(HTTPS_ORIGIN).unwrap();
+    (Server::start_with_origin(assets, Arc::new(TestInbox(Mutex::new(0), send)), None, root, Some(allowed)).unwrap(), inbox)
+}
+
+/// The proxy keeps these browser headers and connects to the loopback listener.
+fn proxy_head(port: u16, method: &str, path: &str, host: &str, origin: Option<&str>, rest: &str) -> TcpStream {
+    let mut stream = tcp(port);
+    write!(stream, "{method} {path} HTTP/1.1\r\nHost: {host}\r\n").unwrap();
+    if let Some(origin) = origin {
+        write!(stream, "Origin: {origin}\r\n").unwrap();
+    }
+    write!(stream, "{rest}\r\n").unwrap();
+    stream
+}
+
+const UPGRADE: &str = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Protocol: collab-web.1\r\n\
+                       Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+#[test]
+fn https_host_origin_and_connect_policy_are_bound_without_disabling_loopback() {
+    let (server, _) = https_server(Path::new("/test"));
+    let port = server.port().unwrap();
+    let check = |method, path, host, origin, rest, status, body| {
+        let (head, text) = files_response(proxy_head(port, method, path, host, origin, rest));
+        assert!(head.starts_with(status), "{head}");
+        assert!(String::from_utf8_lossy(&text).contains(body), "{text:?}");
+        head
+    };
+    let head = check("GET", "/", HTTPS_HOST, None, "", "HTTP/1.1 200 ", "");
+    assert!(head.contains("connect-src https://collab.example:8443 wss://collab.example:8443;"));
+    let (local, _) = get(port, "/");
+    assert!(local.contains(&format!("connect-src http://127.0.0.1:{port} ws://127.0.0.1:{port};")));
+    assert!(!local.contains(HTTPS_HOST));
+    let _local_tab = Client::connect(port);
+
+    let (default, _) = test_server();
+    assert!(files_response(proxy_head(default.port().unwrap(), "GET", "/", HTTPS_HOST, None, "")).0.starts_with("HTTP/1.1 400 "));
+
+    for host in ["untrusted.example:8443", "Collab.example:8443", "collab.example", "collab.example:443"] {
+        let forwarded = "X-Forwarded-Proto: https\r\nX-Forwarded-Host: collab.example:8443\r\n";
+        let head = check("GET", "/live", host, Some(HTTPS_ORIGIN), forwarded, "HTTP/1.1 400 ", "Host is not allowed.");
+        assert!(!head.contains(host));
+    }
+    let local_origin = format!("http://127.0.0.1:{port}");
+    for origin in [None, Some("https://second.example:8443"), Some(&local_origin), Some("http://collab.example:8443"), Some("null"), Some("")] {
+        let reason = if origin.is_none_or(str::is_empty) { "Origin is missing." } else { "Origin does not match this Host." };
+        check("GET", "/live", HTTPS_HOST, origin, UPGRADE, "HTTP/1.1 403 ", reason);
+        if origin.is_some() {
+            check("GET", "/", HTTPS_HOST, origin, "", "HTTP/1.1 403 ", reason);
+        }
+        for path in wire::POST_PATHS {
+            // Send no body. The rejection must not wait for it.
+            check("POST", path, HTTPS_HOST, origin, "Content-Length: 24\r\n", "HTTP/1.1 403 ", reason);
+        }
+    }
+    let mut external_tab = Client::connect_at(port, HTTPS_HOST, HTTPS_ORIGIN);
+    external_tab.code(&server.pairing_code().unwrap());
+}
+
+#[test]
+fn the_fifth_wrong_https_code_expires_across_connections() {
+    let (server, _) = https_server(Path::new("/test"));
+    let port = server.port().unwrap();
+    let code = server.pairing_code().unwrap();
+    let wrong = if code == "000000" { "000001" } else { "000000" };
+    for left in (0..5).rev() {
+        let mut tab = Client::connect_at(port, HTTPS_HOST, HTTPS_ORIGIN);
+        tab.message(json!({ "t": "code", "code": wrong }));
+        let expected = if left == 0 { json!({ "t": "no", "why": "expired" }) } else { json!({ "t": "no", "why": "wrong", "left": left }) };
+        assert_eq!(tab.json(), expected);
+    }
+    let mut tab = Client::connect_at(port, HTTPS_HOST, HTTPS_ORIGIN);
+    tab.message(json!({ "t": "code", "code": code }));
+    assert_eq!(tab.json(), json!({ "t": "no", "why": "expired" }));
+    tab.code(&server.pairing_code().unwrap());
+}
+
+#[test]
+fn a_paired_https_tab_can_read_files_with_its_origin_and_token() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("notes.txt"), "fixture").unwrap();
+    let (server, inbox) = https_server(root.path());
+    let port = server.port().unwrap();
+    let mut tab = Client::connect_at(port, HTTPS_HOST, HTTPS_ORIGIN);
+    let (token, _) = files_access(&mut tab, &server);
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let get = |port, host, origin: &str| {
+        let body = br#"{"path":"notes.txt"}"#;
+        let rest = format!("X-Collab-Files: {token}\r\nContent-Length: {}\r\n", body.len());
+        let mut socket = proxy_head(port, "POST", "/file", host, Some(origin), &rest);
+        socket.write_all(body).unwrap();
+        socket
+    };
+    let (head, body) = files_response(get(port, HTTPS_HOST, HTTPS_ORIGIN));
+    assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+    assert_eq!(body, b"fixture");
+    let host = format!("127.0.0.1:{port}");
+    assert_eq!(uploaded(get(port, &host, &format!("http://{host}")), "403")["error"], "forbidden");
+}
+
 #[test]
 fn an_old_package_returns_no_content_for_the_favicon_fallback() {
     let (server, _) = test_server();
@@ -103,14 +211,12 @@ fn the_install_manifest_names_only_the_local_project_before_pairing() {
 impl Client {
     fn connect(port: u16) -> Self {
         let host = format!("127.0.0.1:{port}");
-        let mut stream = tcp(port);
-        write!(
-            stream,
-            "GET /live HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
-            Sec-WebSocket-Protocol: collab-web.1\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
-        )
-        .unwrap();
-        let mut client = Self { wire: BufReader::new(stream), host, page: String::new(), offers_files: false };
+        Self::connect_at(port, &host, &format!("http://{host}"))
+    }
+
+    fn connect_at(port: u16, host: &str, origin: &str) -> Self {
+        let stream = proxy_head(port, "GET", "/live", host, Some(origin), UPGRADE);
+        let mut client = Self { wire: BufReader::new(stream), host: host.into(), page: String::new(), offers_files: false };
         let mut line = String::new();
         client.wire.read_line(&mut line).unwrap();
         assert!(line.starts_with("HTTP/1.1 101 "), "{line}");
@@ -194,6 +300,18 @@ impl Client {
         let mac = unhex(proof["mac"].as_str().unwrap()).unwrap();
         hmac::verify(&key, &payload(b"collab-web.1 server"), &mac).unwrap();
         hex(hmac::sign(&key, &payload(b"collab-web.1 tab")).as_ref())
+    }
+}
+
+pub(super) fn check_https_restart_proof(port: u16, host: &str, origin: &str, key: Option<[u8; 32]>) {
+    let mut tab = Client::connect_at(port, host, origin);
+    if let Some(key) = key {
+        let answer = tab.answer(key);
+        tab.message(json!({ "t": "answer", "mac": answer }));
+        assert_eq!(tab.json(), json!({ "t": "open" }));
+    } else {
+        tab.message(json!({ "t": "resume", "c": hex(&[9; 32]) }));
+        assert_eq!(tab.recv(CLOSE), REFUSED.to_be_bytes());
     }
 }
 

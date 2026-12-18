@@ -92,7 +92,7 @@ const COMMANDS: &[(&str, &str, &str, &str)] = &[
         "up",
         "run the group for a directory on this screen (the default)",
         "\
-usage: collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M]
+usage: collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M] [--allow-origin HTTPS_ORIGIN]
 
 Runs the group for the project in DIR (default .) on this screen. The members
 are the ones it last ran with there, each going on with its session; alice,
@@ -143,7 +143,7 @@ socket only, for members that join on their own (collab mcp --as NAME).",
         "web",
         "open the group in a local browser",
         "\
-usage: collab web serve [DIR]
+usage: collab web serve [DIR] [--allow-origin HTTPS_ORIGIN]
 
 Run the group for DIR (default .) and print a loopback address and pairing code.
 Press Enter for a new code. Press Ctrl+C to stop the group.
@@ -425,7 +425,7 @@ fn main() -> ExitCode {
         }
         Some(a) if a.starts_with("--") => up(&args, resume.as_ref(), false),
         Some("serve") if args.len() <= 2 => serve(args.get(1).map_or(".", String::as_str)),
-        Some("web") if args.get(1).is_some_and(|arg| arg == "serve") && args.len() <= 3 && args.get(2).is_none_or(|dir| !dir.starts_with('-')) => {
+        Some("web") if args.get(1).is_some_and(|arg| arg == "serve") => {
             up(&args[2..], None, true)
         }
         Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
@@ -653,24 +653,27 @@ fn program_resume_only_reports_starts_that_plain_up_can_restore() {
 
 fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) -> std::io::Result<()> {
     warn_renamed_openai_env();
-    let mut dir = ".";
+    let mut dir = None;
     let mut members = None;
+    let mut allowed = None;
     let mut opts = Options { model: None, permission_mode: None, human: String::new(), resume: Vec::new(), name: None, hub: None };
     let mut it = args.iter();
+    let usage = || usage(if browser_only { "web" } else { "up" });
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--members" => members = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
-            "--model" => opts.model = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
-            "--permission-mode" => opts.permission_mode = Some(permission_mode(it.next().ok_or_else(|| usage("up"))?)?.into()),
-            "--resume" => {
-                let (n, s) = it.next().and_then(|v| v.split_once('=')).ok_or_else(|| usage("up"))?;
+            "--allow-origin" if allowed.is_none() => allowed = Some(collab::web::AllowedOrigin::parse(it.next().ok_or_else(usage)?)?),
+            "--members" if !browser_only => members = Some(it.next().ok_or_else(usage)?.clone()),
+            "--model" if !browser_only => opts.model = Some(it.next().ok_or_else(usage)?.clone()),
+            "--permission-mode" if !browser_only => opts.permission_mode = Some(permission_mode(it.next().ok_or_else(usage)?)?.into()),
+            "--resume" if !browser_only => {
+                let (n, s) = it.next().and_then(|v| v.split_once('=')).ok_or_else(usage)?;
                 opts.resume.push((n.to_owned(), s.to_owned()));
             }
-            d if !d.starts_with('-') && dir == "." => dir = d,
-            _ => return Err(usage("up")),
+            d if !d.starts_with('-') && dir.is_none() => dir = Some(d),
+            _ => return Err(usage()),
         }
     }
-    let paths = Paths::for_dir(Path::new(dir))?;
+    let paths = Paths::for_dir(Path::new(dir.unwrap_or(".")))?;
     let setup = !browser_only && members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
     // without --members, the group goes on with the members it last ran with here
     let mut names = match members {
@@ -696,7 +699,8 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     let expected = windows_restarts(resume)?;
     #[cfg(not(windows))]
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
-    let (restart, web) = tui::run_browser_enabled(paths, names, opts, setup, resume, browser_only, expected)?;
+    let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed };
+    let (restart, web) = tui::run_browser_enabled(paths, names, opts, setup, resume, browser)?;
     if restart {
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]

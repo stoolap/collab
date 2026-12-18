@@ -91,7 +91,7 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
         Err(Failure::Stopped) => return Ok(()),
         Err(Failure::Write) => ("500 Internal Server Error", json!({ "error": "write" })),
     };
-    wire::response(input.get_mut(), status, "application/json", &request.host, &serde_json::to_vec(&body)?)
+    wire::response(input.get_mut(), status, "application/json", request.site(), &serde_json::to_vec(&body)?)
 }
 
 /// The temporary file, removed unless it was renamed over the target.

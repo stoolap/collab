@@ -112,7 +112,7 @@ impl Tab {
     fn permits(&self, request: &wire::Request, header: &str, label: &[u8]) -> bool {
         self.ready
             && self.host == request.host
-            && request.header("origin") == format!("http://{}", request.host)
+            && request.check_origin().is_ok()
             && auth::unhex(request.header(header)).is_some_and(|token| hmac::verify(&self.key, label, &token).is_ok())
     }
 
@@ -154,7 +154,7 @@ pub(super) fn upload_folder(name: &str) -> bool {
 
 pub(super) fn reject(input: &mut BufReader<TcpStream>, request: &wire::Request, status: &str, reason: &str) -> io::Result<()> {
     let body = serde_json::to_vec(&json!({ "error": reason }))?;
-    wire::response(input.get_mut(), status, "application/json", &request.host, &body)
+    wire::response(input.get_mut(), status, "application/json", request.site(), &body)
 }
 
 /// Only the current transfer can release its slot. A canceled worker must
@@ -282,5 +282,5 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
         Err(_) => return reject(input, request, "500 Internal Server Error", "save"),
     };
     let body = serde_json::to_vec(&json!({ "path": path }))?;
-    wire::response(input.get_mut(), "201 Created", "application/json", &request.host, &body)
+    wire::response(input.get_mut(), "201 Created", "application/json", request.site(), &body)
 }

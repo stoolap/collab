@@ -126,7 +126,7 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
     }
     match result {
         Ok(bytes) => match mime(&bytes) {
-            Some(mime) => wire::response(input.get_mut(), "200 OK", mime, &request.host, &bytes),
+            Some(mime) => wire::response(input.get_mut(), "200 OK", mime, request.site(), &bytes),
             None => reject(input, request, "415 Unsupported Media Type", "type"),
         },
         Err(ReadError::Size) => reject(input, request, "413 Content Too Large", "size"),

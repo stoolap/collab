@@ -18,6 +18,12 @@ pub fn run_with_web(
     run_inner(paths, names, opts, setup, resume, Screen::Transport(web, headless)).map(|(restart, _)| restart)
 }
 
+pub struct BrowserOptions {
+    pub headless: bool,
+    pub expected_restart: bool,
+    pub allowed: Option<crate::web::AllowedOrigin>,
+}
+
 /// Run the ordinary screen with /web, or start the same group without a Tern or terminal view.
 pub fn run_browser_enabled(
     paths: Paths,
@@ -25,17 +31,17 @@ pub fn run_browser_enabled(
     opts: Options,
     setup: bool,
     resume: Option<&ResumeToken>,
-    headless: bool,
-    expected_restart: bool,
+    browser: BrowserOptions,
 ) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
+    let BrowserOptions { headless, expected_restart, allowed } = browser;
     let restart = crate::web::take_restart(&paths.data, expected_restart)?;
-    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart })
+    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart, allowed })
 }
 
 enum Screen {
     Local,
     Transport(WebScreenInbox, bool),
-    Browser { headless: bool, restart: Option<crate::web::RestartState> },
+    Browser { headless: bool, restart: Option<crate::web::RestartState>, allowed: Option<crate::web::AllowedOrigin> },
 }
 
 fn run_inner(
@@ -48,6 +54,12 @@ fn run_inner(
 ) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
     let headless = matches!(screen, Screen::Transport(_, true) | Screen::Browser { headless: true, .. });
     let (mut tsp, wire) = if headless { (None, None) } else { tsp::connect_counted().unzip() };
+    if let Screen::Browser { allowed: Some(origin), .. } = &screen {
+        if !headless && tsp.is_none() {
+            return Err(io::Error::other("Use --allow-origin in Tern or with collab web serve."));
+        }
+        eprintln!("HTTPS origin enabled: {}. A paired tab can read and write project files and approve tool calls.", origin.as_str());
+    }
     let headless = tsp.is_none() && (headless || matches!(screen, Screen::Transport(..)));
     signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
@@ -91,9 +103,10 @@ fn run_inner(
     let (tx, rx) = mpsc::channel::<Ev>();
     let (link, web) = match screen {
         Screen::Transport(web, _) => (None, Some(web)),
-        Screen::Browser { restart, .. } if headless || tsp.is_some() => {
+        Screen::Browser { restart, allowed, .. } if headless || tsp.is_some() => {
             let start = headless || restart.is_some();
             let mut link = browser_link::Link::new(headless, restart);
+            link.allowed = allowed;
             if start {
                 link.request(&paths.data, Some(tx.clone()))?;
             }

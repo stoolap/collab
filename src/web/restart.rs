@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 
 use super::auth::{Credential, hex, unhex};
-use super::{Assets, Inbox, RESTART, Server, wire};
+use super::{AllowedOrigin, Assets, Inbox, RESTART, Server, wire};
 
 const FILE: &str = "web-restart.json";
 const VERSION: u8 = 1;
@@ -86,8 +86,16 @@ impl Server {
         })
     }
 
-    pub fn resume(state: RestartState, assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>, root: &Path) -> io::Result<Self> {
-        Self::listen(state.listener, state.credential, assets, inbox, data, root)
+    pub fn resume(
+        state: RestartState,
+        assets: Assets,
+        inbox: Arc<dyn Inbox>,
+        data: Option<&Path>,
+        root: &Path,
+        allowed: Option<AllowedOrigin>,
+    ) -> io::Result<Self> {
+        let credential = state.credential.filter(|key| wire::loopback_host(&key.host) || allowed.as_ref().is_some_and(|origin| origin.allows_host(&key.host)));
+        Self::listen(state.listener, credential, assets, inbox, data, root, allowed)
     }
 }
 
@@ -167,7 +175,7 @@ pub fn take_restart(dir: &Path, expected: bool) -> io::Result<Option<RestartStat
         return Ok(None);
     }
     let credential = match (saved.host, saved.key) {
-        (Some(host), Some(key)) if wire::loopback_host(&host) => {
+        (Some(host), Some(key)) => {
             let Some(bytes) = unhex(&key) else { return Ok(None) };
             Some(Credential { host, bytes })
         }
@@ -229,12 +237,34 @@ fn is_listener(fd: i32, port: u16) -> bool {
         && u16::from_be(addr.sin_port) == port
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::fd::AsRawFd as _;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt as _;
 
+    #[test]
+    fn https_restart_only_restores_the_credential_for_the_current_authority() {
+        let (fixture, _) = super::super::tests::test_server();
+        let (manifest, files) = super::super::assets::tests::fixture();
+        let host = "collab.example:8443";
+        let key = [17; 32];
+        for (current, expected) in [(Some("https://collab.example:8443"), Some(key)), (Some("https://new.example:8443"), None), (None, None)] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let state = RestartState { listener, credential: Some(Credential { host: host.into(), bytes: key }) };
+            let allowed = current.map(|origin| AllowedOrigin::parse(origin).unwrap());
+            let assets = Assets::embedded(manifest.as_bytes(), &files).unwrap();
+            let server = Server::resume(state, assets, fixture.shared.inbox.clone(), None, Path::new("/test"), allowed).unwrap();
+            assert_eq!(server.shared.lock().auth.credential.is_some(), expected.is_some());
+            if let Some(origin) = current {
+                super::super::tests::check_https_restart_proof(server.port().unwrap(), &origin["https://".len()..], origin, expected);
+            }
+        }
+    }
+
+    #[cfg(unix)]
     #[test]
     fn inherited_listener_holds_the_port_and_is_closed_on_future_execs() {
         let dir = tempfile::tempdir().unwrap();
@@ -266,6 +296,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_slot_for_a_closed_or_wrong_pid_is_consumed_but_not_used() {
         let dir = tempfile::tempdir().unwrap();
