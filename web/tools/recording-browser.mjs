@@ -416,7 +416,7 @@ export async function installRecordingPage(evaluate) {
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     function inspectContent(records, root) {
       let surface;
-      const replay = new Replay({ kinds: {}, roles: [], pending: { kinds: {}, roles: [] } }, {
+      const replay = new Replay({
         update: model => { surface = model; }, close: () => {}, warn: () => {},
       });
       for (const record of records) replay.accept(record);

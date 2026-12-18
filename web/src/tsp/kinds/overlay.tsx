@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "rea
 import { object, type Node } from "../../engine";
 import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { useStore } from "../view";
-import { useNoticeCover } from "./chrome";
+import { useNoticeCover } from "./notices";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";

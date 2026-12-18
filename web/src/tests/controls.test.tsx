@@ -143,6 +143,18 @@ test("a control inside a row with an action sends only its own event, by mouse, 
   view.done();
 });
 
+test("an unknown prop leaves a button's action on, and an unknown kind turns its controls' off, as in Tern", async () => {
+  const view = mount();
+  const recording = [...parseRecording(readFileSync("fixtures/unknown-prop.jsonl", "utf8"))];
+  act(() => { for (const message of recording) if (message.dir === "out") view.tsp.accept(message); });
+  const user = userEvent.setup();
+  for (const id of ["plain", "extra", "inner"]) await user.click(view.node(id));
+  const tern = recording.filter(message => message.dir === "in" && (message.body as { ev?: string }).ev === "action").map(message => message.body);
+  expect(tern.map(event => (event as { id: string }).id)).toEqual(["plain", "extra"]);
+  expect(view.sent).toEqual(tern);
+  view.done();
+});
+
 test("a button cancels an unfinished key on blur and a touch on pointercancel", async () => {
   const view = mount();
   act(() => {

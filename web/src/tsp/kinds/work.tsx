@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
-import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
 import { useClipboard } from "./clipboard";
 import { FileLink } from "./file-link";
 import { spans } from "./text";
@@ -422,9 +422,13 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
 }
 
 export const work = {
-  tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent",
+  tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent", "access",
     "frame", "collapsible", "collapsed", "preview", "command", "tools", "confirm", "ask", "approved"], View: Tool },
   agent: { props: ["name", "agent", "badges", "task", "status", "model", "thinking", "stats", "tool", "retry", "depth", "collapsible", "collapsed", "open"], View: Agent },
   checklist: { props: ["phases", "mode", "note"], View: Checklist },
   block: { props: ["cmd", "line", "cwd", "lens", "state", "exit", "took", "age"], View: Block },
 } satisfies Renderers;
+/** A fleet receipt is a `col` that work.css colours by its status. */
+export const workRoles = {
+  "omp.fleet.receipt": { props: ["ref", "status"] },
+} satisfies Roles;

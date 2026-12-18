@@ -477,6 +477,38 @@ test("page source rules catch cycles, unused modules, and global TSP CSS", () =>
   expect(structureViolations(files, ["live-page.ts"])).toEqual(["unused.ts: not reachable from a page"]);
 });
 
+// A family's table (`satisfies Renderers` or `Roles`) lives in its own file under tsp/kinds/; index.tsx only collects them.
+// The TSP core around them (the files at tsp/'s root) imports no family file, so a view never depends on one family.
+function familyViolations(files: ReadonlyMap<string, string>): string[] {
+  const table = /\bsatisfies\s+(?:Renderers|Roles)\b/;
+  const families = new Set([...files].filter(([file, source]) => file.startsWith("tsp/kinds/") && table.test(source)).map(([file]) => file));
+  const violations: string[] = [];
+  for (const [file, source] of files) {
+    if (!file.startsWith("tsp/") || file.endsWith(".css")) continue;
+    if (!file.startsWith("tsp/kinds/") && table.test(source)) violations.push(`${file}: a family table belongs in tsp/kinds/`);
+    if (file === "tsp/index.tsx" || /\//.test(file.slice(4))) continue;
+    for (const name of runtimeImports(file, source)) {
+      const target = sourceTarget(files, file, name);
+      if (target && families.has(target)) violations.push(`${file}: the TSP core imports the family ${target}`);
+    }
+  }
+  return violations;
+}
+
+test("each family gives its table from its own file, and the TSP core imports none", () => {
+  expect(familyViolations(pageSources())).toEqual([]);
+  expect(familyViolations(new Map([
+    ["tsp/index.tsx", `import { a } from "./kinds/a"; const b = {} satisfies Renderers;`],
+    ["tsp/view.tsx", `import { A } from "./kinds/a"; import type { R } from "./kinds/b"; import { h } from "./kinds/helper";`],
+    ["tsp/kinds/a.tsx", "export const a = {} satisfies Renderers;"],
+    ["tsp/kinds/b.tsx", "export const b = {} satisfies Roles;"],
+    ["tsp/kinds/helper.ts", "export const h = 1;"],
+  ]))).toEqual([
+    "tsp/index.tsx: a family table belongs in tsp/kinds/",
+    "tsp/view.tsx: the TSP core imports the family tsp/kinds/a.tsx",
+  ]);
+});
+
 test("package.json has only the approved runtime dependencies", () => {
   const { dependencies } = JSON.parse(readFileSync(resolve(root, "../package.json"), "utf8"));
   expect(runtimeDependencyViolations(dependencies)).toEqual([]);
@@ -489,11 +521,10 @@ test("package.json has only the approved runtime dependencies", () => {
 
 test("built-in renderer families do not claim the same kind", () => {
   expect(duplicateKinds(rendererFamilies)).toEqual([]);
-  // Controls is imported; prose and conversation are declared in tsp/index.tsx.
   const { text } = rendererFamilies.prose;
-  const { seg } = rendererFamilies.conversation;
+  const { seg } = rendererFamilies.chrome;
   expect(duplicateKinds({ ...rendererFamilies, controls: { ...rendererFamilies.controls, text, seg } })).toEqual([
     "tsp/index.tsx: kind text belongs to both controls and prose",
-    "tsp/index.tsx: kind seg belongs to both controls and conversation",
+    "tsp/index.tsx: kind seg belongs to both controls and chrome",
   ]);
 });

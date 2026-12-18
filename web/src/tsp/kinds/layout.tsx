@@ -237,7 +237,8 @@ function Empty({ node: { props: p }, attrs, children }: NodeView) {
 const stackProps = ["gap", "align", "justify", "wrap"];
 const foldProps = ["head", "collapsible", "collapsed"];
 export const layout = {
-  col: { props: stackProps, View: Stack }, row: { props: stackProps, View: Stack },
+  // A reply's `at` is taken and not drawn: the web draws no live clock on it.
+  col: { props: [...stackProps, "at"], View: Stack }, row: { props: stackProps, View: Stack },
   section: { props: [...foldProps, "took", "author"], View: Section },
   card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant"], View: Disclosure },
   rule: { props: ["variant", "label", "time", "icon", "end"], View: Rule },

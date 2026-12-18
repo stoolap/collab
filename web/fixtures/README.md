@@ -26,9 +26,19 @@ The web tests check plan replacement and incremental Write output, and play
 `checked_in_web_day_has_every_scene` checks the recording; copy a fresh
 export over it when the day changes.
 
-`../registry.json` lists the node kinds, properties, and roles from the Rust
-view tests. A `pending` entry records an emitted feature without claiming the
-web client supports it yet.
+`../registry.json` lists the node kinds, properties, and roles that collab
+sends. The Rust view tests and the screen corpus check it against collab's
+views. `src/tests/kind-fixtures.test.ts` checks that the library takes each of
+its kinds and properties.
+
+## Unknown kinds and properties
+
+`unknown-prop.jsonl` is Tern 0.9.60 with three buttons: a plain one, one with
+a property Tern does not know, and one inside a kind Tern does not know. Tern
+sends the click of the first two. It rejects the third's `add` with an
+`error` event, so that button is never drawn. The web sends the same two
+clicks; it draws the unknown kind as a placeholder whose controls take no
+action.
 
 ## Collab screen corpus
 

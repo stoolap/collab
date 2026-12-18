@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
-import { classes, number, text, type NodeView } from "../common";
+import { classes, number, text, type NodeView, type Renderers } from "../common";
 import { pinToEnd, updateScrollPin, useScrollIntent } from "../input/scroll-intent";
 import { More, previewLines } from "./code";
 
@@ -137,3 +137,7 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
     {!follow && button}
   </div>;
 }
+
+export const ansi = {
+  ansi: { View: AnsiView, props: ["text", "cols", "preview", "follow"] },
+} satisfies Renderers;

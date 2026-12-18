@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { object, type Node, type Props } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView } from "../common";
+import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
 import { Icon, Keys } from "./symbols";
 
 type Answer = string | string[];
@@ -157,3 +157,7 @@ export function Questions(view: NodeView) {
       </div>}
   </div>;
 }
+
+export const questionKinds = {
+  questions: { View: Questions, props: ["items", "answers", "step", "variant", "hint", "submit"] },
+} satisfies Renderers;

@@ -55,8 +55,10 @@ on a Mac.
 2. Keep application-specific names, IDs, and roles out of the library.
    ([Boundary tests][boundaries].)
 3. Give each kind one family. Keep its renderer, props, and CSS in the family
-   files; `index.tsx` collects them. (Duplicate kinds: [boundary tests][boundaries];
-   family ownership is checked in review.)
+   files; `index.tsx` collects them. A role's props go in its family's role
+   table. The TSP core (`src/tsp/*`) imports no family file.
+   (Duplicate kinds, tables only in `kinds/`, core imports: [boundary tests][boundaries];
+   CSS ownership is checked in review.)
 4. Give each decision or drawing operation one implementation: action permission,
    spans, and semantic colors are examples. Call that implementation from each
    place that needs it. (Checked in review.)
@@ -126,9 +128,11 @@ Defects and reports from the recordings or live web view:
 | Panels | Panel, Help, and Tasks spacing and chart sizing (#2063). Notice overlap and the Spend member checkbox hitting the underlying Unread action were fixed in #2065. Spend chart values and order matched Tern after the animation settled. |
 | Both themes | Low-contrast text and inconsistent colors (#2081); web icons do not all match Tern's drawings (#2082). |
 
-The first nine renderers implement the layout family; `controls.tsx` adds
-`button`, `buttons`, `list`, `item` and `field`. Each family brings its own
-sheet, which `index.tsx` adds to every surface. Add a renderer with
+Each family in `src/tsp/kinds/` gives its table of renderers, and the roles it
+draws or reads give theirs, from its own file: `layout.tsx` has `col`, `row`
+and the other layout kinds; `controls.tsx` has `button`, `buttons`, `list`,
+`item` and `field`. Each family brings its own sheet. `index.tsx` collects the
+tables and adds the sheets to every surface. Add a renderer with
 `renderers: { kind: { View, props } }`. `View` receives the node, its common
 DOM attributes, and its children. Use `press(resolve, activate)` for an action
 whose target can change while pressed; `resolve` checks the current node on
@@ -140,8 +144,10 @@ own click event sets `ownClick`, so the common `actions.click` handler stays
 off; its press stops at its own element, so an ancestor's action does not run.
 A virtual list's rows only select and activate, as in Tern. The
 `hello` reply describes only registered renderers; a placeholder is not a
-capability. `registry.json` records the corpus vocabulary, not the library's
-capability list.
+capability. A node of a kind with no renderer, and every node in it, takes no
+action; a prop no renderer lists does not stop one, as in Tern
+(`fixtures/unknown-prop.jsonl`). `ViewStore.canAct` makes that decision.
+`registry.json` records what collab sends, not the library's capability list.
 
 Layout hooks and extents are based on `tern docs elements/layout` and
 `tern docs protocol/surfaces` from Tern 0.9.59 (`121fc3e`). Scroll uses native
@@ -247,8 +253,8 @@ text as their lengths only.
 
 Not done yet, with the reason:
 
-- `lang` highlighting and `highlight`: the field gets `.code`. The highlighter
-  comes with the code kinds task.
+- `lang` highlighting and `highlight`: the field gets `.code`, but the editor
+  does not use the code kinds' highlighter (`src/tsp/content/highlight.tsx`).
 - `typeahead`, `hold` and paste mode 5522: collab does not use them, and the
   hello reply does not list `hold`.
 - `decor` `blob`: image blobs wait for the binary `b` message path.
@@ -285,9 +291,8 @@ action, as every kind without its own handler does. `dblclick`, `menu`,
 ### Tray
 
 `tray.tsx` draws a `col` with role `omp.tray` as `tern docs protocol/surfaces`
-describes the tray, with `tray.css` adapted from Tern's own sheet. The
-registry's `roleProps` lists the tray props, so the engine lets the node
-act. Every action goes on the `omp.tray` node, as Tern sends it:
+describes the tray, with `tray.css` adapted from Tern's own sheet. Its
+`trayRoles` table lists the props of each tray role. Every action goes on the `omp.tray` node, as Tern sends it:
 
 - A click peeks a card, or closes the peek it shows; a click on a
   `look:false` card, or with no room for the peek, opens it. A double-click

@@ -1,7 +1,7 @@
 import { Fragment, useMemo, type CSSProperties, type HTMLAttributes } from "react";
 import { object, type Props } from "../../engine";
 import { excerpt } from "./code";
-import { classes, number, text, type NodeView } from "../common";
+import { classes, number, text, type NodeView, type Renderers } from "../common";
 import { highlight, language } from "../content/highlight";
 
 type Hunk = { old: number; next: number; lines: string[]; label?: string };
@@ -113,3 +113,7 @@ export function Diff({ props: p, attrs }: { props: Props; attrs: HTMLAttributes<
     }) : <div className="sf-diff-empty">No changes</div>}</div></div>
   </div>;
 }
+
+export const diff = {
+  diff: { View: DiffView, props: ["text", "hunks", "path", "lang", "mode", "stream", "wrap"] },
+} satisfies Renderers;

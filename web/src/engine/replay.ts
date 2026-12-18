@@ -1,4 +1,4 @@
-import { type Delta, type Effect, type Registry, Surface, frameSequence, object } from "./index";
+import { type Delta, type Effect, Surface, frameSequence, object } from "./index";
 
 export type Notices = {
   update(surface: Surface, delta?: Delta, sequence?: number): void;
@@ -27,7 +27,7 @@ export class Replay {
   readonly #closed = new Set<string>();
   #hidden = false;
 
-  constructor(private readonly registry: Registry, private readonly view: Notices) {}
+  constructor(private readonly view: Notices) {}
 
   surface(id: string) { return this.#surfaces.get(id); }
   *sheets(surface: Surface) {
@@ -97,7 +97,7 @@ export class Replay {
         this.view.warn(`Surface already open: ${id}`);
         return;
       }
-      const opened = new Surface(id, this.registry, body);
+      const opened = new Surface(id, body);
       this.#surfaces.set(id, opened);
       if (this.#hidden) this.#dirty.set(id, {});
       else this.view.update(opened);

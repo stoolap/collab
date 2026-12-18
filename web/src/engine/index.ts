@@ -1,16 +1,5 @@
 export type Props = Readonly<Record<string, unknown>>;
 
-interface Vocabulary {
-  kinds: Readonly<Record<string, readonly string[]>>;
-  roles: readonly string[];
-}
-
-export interface Registry extends Vocabulary {
-  pending: Vocabulary;
-  /** The props a node takes for its `role`, on top of its kind's: `omp.tray` takes `quiet`. */
-  roleProps?: Readonly<Record<string, readonly string[]>>;
-}
-
 export interface Node {
   readonly id: string;
   readonly kind: string;
@@ -47,10 +36,6 @@ export function object(value: unknown): value is Props {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function lookup(vocabulary: Vocabulary, kind: string) {
-  return Object.hasOwn(vocabulary.kinds, kind) ? vocabulary.kinds[kind] : undefined;
-}
-
 export const frameSequence = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
 const maxNodes = 200_000;
 const maxDepth = 64;
@@ -64,7 +49,7 @@ export class Surface {
   readonly #nodes = new Map<string, Node>();
   #sequence = 0;
 
-  constructor(readonly id: string, private readonly registry: Registry, readonly options: Props = {}) {
+  constructor(readonly id: string, readonly options: Props = {}) {
     this.#nodes.set(id, { id, parent: "", kind: "", props: {}, children: [] });
   }
 
@@ -73,33 +58,6 @@ export class Surface {
 
   node(id: string): Node | undefined {
     return id === this.id ? undefined : this.#nodes.get(id);
-  }
-
-  inspect(node: Node) {
-    const supported = lookup(this.registry, node.kind);
-    const pending = lookup(this.registry.pending, node.kind);
-    const known = !!(supported || pending);
-    const warnings = known ? [] : [`Unknown kind: ${node.kind}`];
-    const role = node.props.role;
-    const roleProps = typeof role === "string" && this.registry.roleProps && Object.hasOwn(this.registry.roleProps, role)
-      ? this.registry.roleProps[role] : undefined;
-    const props = known
-      ? Object.keys(node.props).filter(key => !supported?.includes(key) && !pending?.includes(key) && !roleProps?.includes(key))
-      : [];
-    for (const key of props) warnings.push(`Unknown property: ${node.kind}.${key}`);
-    if (typeof role === "string" && !this.registry.roles.includes(role) && !this.registry.pending.roles.includes(role)) {
-      warnings.push(`Unknown role: ${role}`);
-    }
-    return { warnings, known, ownActionAllowed: known && !props.length };
-  }
-
-  mayAct(id: string): boolean {
-    let node = this.node(id);
-    if (!node || !this.inspect(node).ownActionAllowed) return false;
-    while ((node = this.node(node.parent))) {
-      if (!lookup(this.registry, node.kind) && !lookup(this.registry.pending, node.kind)) return false;
-    }
-    return true;
   }
 
   apply(sequence: unknown, operations: unknown): Delta {

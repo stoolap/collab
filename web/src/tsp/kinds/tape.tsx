@@ -1,7 +1,7 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { Node } from "../../engine";
-import { classes, number, text, type NodeView, type Renderers } from "../common";
+import { classes, number, text, type NodeView, type Roles } from "../common";
 import { linkKind } from "../content/markdown-tokens";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
@@ -16,14 +16,6 @@ import {
 // for its span at the cursor. Its children are data, none is mounted. While it shows it takes
 // every key, as Tern does. What the user does arrives on the `omp.tape` node, field by field as
 // Tern sends it; zoom, pan and the overview stay in the page, as Tern keeps them in the pane.
-
-/** The props each Tape role takes, on top of its kind's. */
-export const tapeRoleProps = {
-  "omp.tape": ["start", "now", "follow"],
-  "omp.tape.lane": ["ref", "name", "kind", "status", "meta"],
-  "omp.tape.span": ["t0", "t1", "state", "label", "target", "tool"],
-  "omp.tape.cmd": ["t0", "t1", "state", "label", "runs"],
-} as const;
 
 /** ←/→ move the cursor this far. */
 export const scrubMs = 30_000;
@@ -570,6 +562,10 @@ function Door({ target, thread }: { target: Door; thread(ref: string): void }) {
   return <button type="button" className="sf-tape-door" onClick={() => thread(target.value)}>{body}</button>;
 }
 
+/** Tape's roles and the props each takes on top of its kind's; Tape reads its lanes, spans and commands as data. */
 export const tapeRoles = {
-  "omp.tape": { View: Tape, props: [] },
-} satisfies Renderers;
+  "omp.tape": { View: Tape, props: ["start", "now", "follow"] },
+  "omp.tape.lane": { props: ["ref", "name", "kind", "status", "meta"] },
+  "omp.tape.span": { props: ["t0", "t1", "state", "label", "target", "tool"] },
+  "omp.tape.cmd": { props: ["t0", "t1", "state", "label", "runs"] },
+} satisfies Roles;

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { object, type Node } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView } from "../common";
+import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
 import { useClipboard } from "./clipboard";
 import { Icon, Keys } from "./symbols";
 import { visibleText } from "./text";
@@ -120,3 +120,8 @@ export function Suggestions({ node, attrs, press, emit }: NodeView) {
     </div>;
   })}</div>;
 }
+
+export const chat = {
+  message: { View: Message, props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending"] },
+  suggestions: { View: Suggestions, props: ["items", "variant"] },
+} satisfies Renderers;

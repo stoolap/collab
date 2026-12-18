@@ -1,7 +1,7 @@
 import type { Token, Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
-import { classes, ownClick, text, type NodeView } from "../common";
+import { classes, ownClick, text, type NodeView, type Renderers } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { useClipboard } from "./clipboard";
 import { FileLink, FileLinks } from "./file-link";
@@ -206,3 +206,7 @@ export function MarkdownView({ node: { props: p }, attrs }: NodeView) {
   if (prior.current?.source !== source) prior.current = splitBlocks(source, prior.current);
   return <div {...attrs}>{markdownBlocks(prior.current.tokens, p.stream === true, p.head === "always")}</div>;
 }
+
+export const markdown = {
+  md: { View: MarkdownView, props: ["text", "stream", "head"] },
+} satisfies Renderers;

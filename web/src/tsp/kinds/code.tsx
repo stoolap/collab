@@ -1,6 +1,6 @@
 import { memo, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
-import { classes, number, text, type NodeView } from "../common";
+import { classes, number, text, type NodeView, type Renderers } from "../common";
 import { highlight, language } from "../content/highlight";
 import { Icon } from "./symbols";
 
@@ -80,3 +80,7 @@ export function CodeView({ node: { props: p }, attrs }: { node: Pick<NodeView["n
     {more && <More count={lines.length - limit} kind="code" open={open} toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />}
   </div>;
 }
+
+export const code = {
+  code: { View: CodeView, props: ["text", "lang", "path", "numbers", "start", "nums", "marks", "wrap", "preview"] },
+} satisfies Renderers;

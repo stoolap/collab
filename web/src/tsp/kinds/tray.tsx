@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Node } from "../../engine";
-import { classes, number, plain, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
+import { classes, number, plain, text, type NodeAttrs, type NodeView, type Roles } from "../common";
 import { layout } from "./layout";
 import { TrayElapsed } from "./motion";
 import type { ViewStore } from "../store";
@@ -11,16 +11,6 @@ import { useStore } from "../view";
 // The tray as Tern draws `omp.tray` (protocol/surfaces, Tray): the cards in the order sent, a
 // lane of their states, a closer look above them, and a menu per card. Every action goes on the
 // tray node as Tern sends it, field by field: `{"ev":"action","id":tray,"act","value"}`.
-
-/** The props each tray role takes, on top of its kind's. */
-export const trayRoleProps = {
-  "omp.tray": ["main", "quiet", "focus", "peek", "readonly"],
-  "omp.tray.card": ["item", "ref", "status", "acted", "look", "count", "waiting"],
-  "omp.tray.dot": ["status"],
-  "omp.tray.peek": ["ref"],
-  "omp.tray.ev": ["state"],
-  "omp.tray.done.item": ["ref", "status"],
-} as const;
 
 const statuses = ["failed", "queued", "running", "done", "stopped"] as const;
 type Status = typeof statuses[number];
@@ -478,9 +468,13 @@ function DoneRow({ attrs, ...view }: NodeView) {
   return <Stated {...view} attrs={{ ...attrs, "data-key-selected": selected ? "" : undefined } as NodeAttrs} />;
 }
 
+/** The tray's roles and the props each takes on top of its kind's; the tray reads its cards, dots and peek as data. */
 export const trayRoles = {
-  "omp.tray": { View: Tray, props: [] },
+  "omp.tray": { View: Tray, props: ["main", "quiet", "focus", "peek", "readonly"] },
+  "omp.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting"] },
+  "omp.tray.dot": { props: ["status"] },
+  "omp.tray.peek": { props: ["ref"] },
   "omp.tray.time": { View: TrayElapsed, props: [] },
-  "omp.tray.ev": { View: Stated, props: [] },
-  "omp.tray.done.item": { View: DoneRow, props: [] },
-} satisfies Renderers;
+  "omp.tray.ev": { View: Stated, props: ["state"] },
+  "omp.tray.done.item": { View: DoneRow, props: ["ref", "status"] },
+} satisfies Roles;

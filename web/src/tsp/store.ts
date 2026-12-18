@@ -1,5 +1,5 @@
 import { type Delta, type Node, type Surface } from "../engine";
-import type { EventBody, NodeView, Renderers } from "./common";
+import type { EventBody, NodeView, Renderers, Roles } from "./common";
 import { clamp, masked, type FieldFiles, type FieldName, type KeyBoxes } from "./input/fields";
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
@@ -88,7 +88,7 @@ export class ViewStore {
 
   /** `roles` draw a node of a known kind by its `role` instead: `omp.tray` on a `col`. */
   constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void, readonly program: Program,
-    readonly roles: Renderers = {}, readonly files?: FieldFiles) {}
+    readonly roles: Roles = {}, readonly files?: FieldFiles) {}
 
   local = (id: string) => this.#local.get(id) ?? none;
 
@@ -251,7 +251,9 @@ export class ViewStore {
   canAct(id?: string) {
     if (!this.#live || this.surface.options.listen === false) return false;
     if (!id) return true;
-    if (!this.surface.mayAct(id)) return false;
+    // A node of a kind the library does not draw, and all it holds, takes no action;
+    // a prop it does not know does not stop one, as in Tern (fixtures/unknown-prop.jsonl).
+    if (!this.node(id)) return false;
     for (let node = this.node(id); node; node = this.node(node.parent)) {
       if (node.parent === this.surface.id && regions.has(node.id)) continue;
       if (!Object.hasOwn(this.kinds, node.kind) || node.props.hidden === true || node.props.disabled === true) return false;

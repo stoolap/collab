@@ -3,7 +3,7 @@ import { object } from "../../engine";
 import { byData, classes, number, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { nameKeys } from "../input/fields";
 import { useStore } from "../view";
-import { useNoticeCover } from "./chrome";
+import { useNoticeCover } from "./notices";
 import { spans } from "./text";
 import { useCover } from "./overlay";
 import { faceStyle, Icon, initialsOf } from "./symbols";

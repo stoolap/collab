@@ -1,6 +1,6 @@
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { object } from "../../engine";
-import { classes, number, pick, text, type NodeView } from "../common";
+import { classes, number, pick, text, type NodeView, type Renderers } from "../common";
 import { linkKind } from "../content/markdown-tokens";
 import { revealElement } from "../effects";
 import { FileLink } from "./file-link";
@@ -168,3 +168,7 @@ function marked(t: string, from: number, hits: Hits): ReactNode {
   if (at < t.length) parts.push(t.slice(at));
   return parts;
 }
+
+export const prose = {
+  text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
+} satisfies Renderers;

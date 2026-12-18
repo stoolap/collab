@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import registry from "../../registry.json";
 import { Surface } from "../engine";
 import { Replay, type Notices } from "../engine/replay";
 import { parseRecording } from "../link";
@@ -9,7 +8,7 @@ const open = { dir: "out", verb: "o", body: { id: "s1" } } as const;
 const frame = (s: number, ops: unknown[]) => ({ dir: "out", verb: "f", body: { sf: "s1", s, ops } }) as const;
 
 test("applies tree order, deletion, props and Unicode text atomically", () => {
-  const surface = new Surface("s1", registry);
+  const surface = new Surface("s1");
   expect(surface.apply(1, [add("main", "s1", "col"), add("a", "main", "code", { text: "a😀ğ", lang: "txt" }), add("b", "main")]).error).toBeUndefined();
   expect(surface.apply(2, [["move", "b", "main", "a"], ["set", "a", { lang: null }], ["splice", "a", 1, 2, "🧪"]]).error).toBeUndefined();
   expect(surface.node("main")?.children).toEqual(["b", "a"]);
@@ -21,7 +20,7 @@ test("applies tree order, deletion, props and Unicode text atomically", () => {
 });
 
 test("only a rejected operation is rolled back; later operations and actions still work", () => {
-  const surface = new Surface("s1", registry);
+  const surface = new Surface("s1");
   surface.apply(1, [add("main", "s1", "col"), add("button", "main", "button")]);
   const button = surface.node("button");
   const result = surface.apply(7, [
@@ -43,7 +42,6 @@ test("only a rejected operation is rolled back; later operations and actions sti
   expect(surface.node("main")?.children).toEqual(["button", "tail"]);
   expect(surface.node("button")).toBe(button);
   expect(surface.node("broken")).toBeUndefined();
-  expect(surface.mayAct("button")).toBe(true);
   expect(surface.apply(8, false).error).toBe("Expected frame operations");
   expect(surface.sequence).toBe(7);
   expect(surface.apply(2, [["set", "tail", { text: "live" }]]).rejected).toBeUndefined();
@@ -52,7 +50,7 @@ test("only a rejected operation is rolled back; later operations and actions sti
 });
 
 test("rejects cycles, excess depth and invalid UTF-16 splice boundaries", () => {
-  const surface = new Surface("s", registry);
+  const surface = new Surface("s");
   const chain = Array.from({ length: 64 }, (_, i) => add(`d${i}`, i ? `d${i - 1}` : "s", "col"));
   const { rejected } = surface.apply(1, [...chain, add("code", "s", "code", { text: "a😀b" }),
     ["move", "d0", "d1", null], add("too-deep", "d63"), ["move", "d0", "code", null],
@@ -66,24 +64,12 @@ test("rejects cycles, excess depth and invalid UTF-16 splice boundaries", () => 
   expect(surface.node("code")?.props.text).toBe("a😀b");
 });
 
-test("unknown kinds block descendants, unknown props block only their node, and roles only warn", () => {
-  const surface = new Surface("s1", registry);
-  surface.apply(1, [
-    add("odd", "s1", "new-kind"), add("inside", "odd", "button"),
-    add("row", "s1", "row", { newProperty: 5, role: "new-role" }), add("ok", "row", "button", { role: "new-role" }),
-  ]);
-  expect(surface.inspect(surface.node("odd")!).warnings).toEqual(["Unknown kind: new-kind"]);
-  expect(surface.inspect(surface.node("row")!).warnings).toEqual(["Unknown property: row.newProperty", "Unknown role: new-role"]);
-  expect(surface.inspect(surface.node("ok")!).warnings).toEqual(["Unknown role: new-role"]);
-  expect(["odd", "inside", "row", "ok"].map(id => surface.mayAct(id))).toEqual([false, false, false, true]);
-});
-
 test("when shown, a hidden replay publishes only the last tree and last focus", () => {
   const updates: Parameters<Notices["update"]>[1][] = [];
   const closed: string[] = [];
   const warnings: string[] = [];
   const errors: Parameters<NonNullable<Notices["frameError"]>>[] = [];
-  const replay = new Replay(registry, { update: (_, delta) => updates.push(delta), close: id => closed.push(id),
+  const replay = new Replay({ update: (_, delta) => updates.push(delta), close: id => closed.push(id),
     warn: message => warnings.push(message), frameError: (...error) => errors.push(error) });
   replay.accept(open);
   replay.accept(frame(1, [add("main", "s1", "col"), add("a", "main"), add("b", "main")]));
@@ -107,7 +93,7 @@ test("when shown, a hidden replay publishes only the last tree and last focus", 
 
 test("a replay retains a row across 200 additions and removes it when the 300-row window advances", () => {
   let publications = 0;
-  const replay = new Replay(registry, { update: () => publications++, close() {}, warn: message => { throw new Error(message); } });
+  const replay = new Replay({ update: () => publications++, close() {}, warn: message => { throw new Error(message); } });
   const rows = (start: number, count: number) => Array.from({ length: count }, (_, i) => add(`row${start + i}`, "main", "text", { text: `Row ${start + i}` }));
   replay.accept(open);
   replay.accept(frame(1, [add("main", "s1", "col"), ...rows(0, 80)]));
@@ -140,7 +126,7 @@ test("sheets retain order, respect the byte limit and arrive together on resume"
   const changes: string[][] = [];
   const errors: string[] = [];
   const styles = (surface: Surface) => changes.push([...replay.sheets(surface)].map(({ name, css }) => `${name}:${css}`));
-  const replay = new Replay(registry, {
+  const replay = new Replay({
     update: (surface, delta) => { if (delta?.reset) styles(surface); }, style: styles,
     close: () => {}, warn: msg => { throw new Error(msg); }, styleError: (_, __, msg) => errors.push(msg),
   });

@@ -20,7 +20,7 @@ export function applyEffects(root: ShadowRoot, effects: readonly Effect[], befor
   for (const effect of effects) {
     switch (effect.type) {
       case "focus":
-        // Task 1991 draws the caret and moves the focus.
+        // ViewStore moves the focus and the editor draws the caret.
         break;
       case "scroll":
         scroll(root, effect.id, effect.direction);

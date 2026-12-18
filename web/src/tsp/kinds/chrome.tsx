@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { object } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView } from "../common";
+import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
+import { Notices } from "./notices";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -91,43 +92,6 @@ export function Segment({ attrs, node, children, useNodeValue, canAct, emit, ele
   </div>;
 }
 
-type Notice = { token: symbol; body: ReactNode; important: boolean; remaining: number };
-type NoticeApi = { show(notice: Notice): void; hide(token: symbol): void; cover(): () => void };
-const Notices = createContext<NoticeApi | null>(null);
-const Visible = createContext<Notice | undefined>(undefined);
-
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [notice, setNotice] = useState<Notice>();
-  const [covers, setCovers] = useState(0);
-  const api = useMemo<NoticeApi>(() => ({
-    show(next) { setNotice(old => old?.important && !next.important ? old : next); },
-    hide(token) { setNotice(old => old?.token === token ? undefined : old); },
-    cover() { setCovers(n => n + 1); return () => setCovers(n => n - 1); },
-  }), []);
-  return <Notices.Provider value={api}><Visible.Provider value={covers ? undefined : notice}>{children}</Visible.Provider></Notices.Provider>;
-}
-
-/** A sheet keeps notices and their actions waiting until it closes. */
-export function useNoticeCover(active: boolean) {
-  const api = useContext(Notices);
-  useLayoutEffect(() => active ? api?.cover() : undefined, [active, api]);
-}
-
-export function ToastLayer() {
-  const api = useContext(Notices);
-  const notice = useContext(Visible);
-  useEffect(() => {
-    if (!api || !notice) return;
-    const start = performance.now();
-    const timeout = setTimeout(() => api.hide(notice.token), notice.remaining);
-    return () => {
-      clearTimeout(timeout);
-      notice.remaining = Math.max(0, notice.remaining - (performance.now() - start));
-    };
-  }, [api, notice]);
-  return <div className="sf-toast-layer">{notice?.body}</div>;
-}
-
 export function Toast({ node, attrs, press, emit }: NodeView) {
   const p = node.props;
   const host = useContext(Notices);
@@ -157,3 +121,10 @@ export function Toast({ node, attrs, press, emit }: NodeView) {
   }, [host, body, sub, tone, ttl, label, action, urgent]);
   return <div {...attrs} aria-hidden="true" />;
 }
+
+export const chrome = {
+  status: { View: Status, props: ["transparent"] },
+  // `hovercard` is taken and not drawn: the web shows no card over a reference chip.
+  seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority", "hovercard"] },
+  toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label"] },
+} satisfies Renderers;

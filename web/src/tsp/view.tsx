@@ -1,6 +1,6 @@
 import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from "react";
 import type { Node } from "../engine";
-import { ToastLayer, ToastProvider } from "./kinds/chrome";
+import { ToastLayer, ToastProvider } from "./kinds/notices";
 import { attrsFor, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
 import { attach, describe } from "./input/fields";
 import { followSlop, useScrollIntent } from "./input/scroll-intent";
@@ -61,7 +61,8 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
   if (!node) return null;
   const role = text(node.props.role);
   const kind: Renderer | undefined = Object.hasOwn(store.kinds, node.kind) ? store.kinds[node.kind] : undefined;
-  const renderer = kind && role && Object.hasOwn(store.roles, role) ? store.roles[role] : kind;
+  const byRole = kind && role && Object.hasOwn(store.roles, role) ? store.roles[role] : undefined;
+  const renderer = byRole?.View ? byRole as Renderer : kind;
   const attrs = attrsFor(node, !!renderer);
   if (mark) attrs.className += ` ${mark}`;
   if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="sf-unsupported-label">Unsupported: {node.kind}{

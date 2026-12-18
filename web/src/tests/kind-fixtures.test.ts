@@ -5,21 +5,19 @@ import { expect, test } from "vitest";
 import registry from "../../registry.json";
 import { Replay } from "../engine/replay";
 import { parseRecording } from "../link";
+import { rendererFamilies, roleFamilies, type Renderers } from "../tsp";
+import { commonProps } from "../tsp/common";
 
 const root = new URL("../../fixtures/", import.meta.url);
 const dir = new URL("kinds/", root);
 const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(name => name.slice(0, -".jsonl".length));
 
-// Every kind collab sends: the registry's drawn and pending kinds, and the
-// kinds the registry does not list yet: `el` (src/tui/tsp/spend.rs), `block`
-// (cards.rs output_node), `effort` (cards.rs, the member row), `field` and
-// `input` (signin.rs, other_endpoints.rs).
-const unlisted = ["block", "effort", "el", "field", "input"];
 // A fixture of a documented role that Tern draws over a kind: the tray is `omp.tray` on a `col`.
 const roleFixtures: Readonly<Record<string, string>> = { tray: "omp.tray", tape: "omp.tape", "tray-keyboard": "omp.tray" };
 // `side` records a non-modal sheet. `work-fold` is the web's synthetic folding scene.
 const kindFixtures: Readonly<Record<string, string>> = { side: "overlay", "work-fold": "tool" };
-const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), ...unlisted])].sort();
+// Every kind collab sends.
+const collabKinds = Object.keys(registry.kinds).sort();
 
 test("every kind collab sends has its own fixture", () => {
   expect(collabKinds.filter(kind => !fixtures.includes(kind))).toEqual([]);
@@ -27,7 +25,7 @@ test("every kind collab sends has its own fixture", () => {
 
 const otherFiles = new Set(["README.md", "role-inventory.md", "kinds/README.md", "kinds/play.mjs",
   "kinds/shoot.sh", "kinds/events/record.sh", "corpus-exceptions.json", "corpus-gestures.json",
-  "dock.jsonl", "keys.jsonl", "live-proof.json", "paper-kite.jsonl", "recorded-changes.jsonl", "turn-receipt.jsonl"]);
+  "dock.jsonl", "keys.jsonl", "live-proof.json", "paper-kite.jsonl", "recorded-changes.jsonl", "turn-receipt.jsonl", "unknown-prop.jsonl"]);
 const kindFiles = new Set([...collabKinds, ...Object.keys(roleFixtures), ...Object.keys(kindFixtures)].map(name => `${name}.jsonl`));
 function unusedFixtures(files: string[]) {
   const names = new Set(files);
@@ -58,18 +56,23 @@ test("the fixture inventory names orphan scenes and unpaired gesture or event fi
   ]);
 });
 
-test("every kind, property and role still pending in the registry says why", () => {
-  const { reason, kinds, roles } = registry.pending;
-  const said = reason.overrides as Record<string, string>;
-  for (const [kind, props] of Object.entries(kinds)) {
-    for (const prop of props) expect(said[`${kind}.${prop}`] ?? said[kind], `${kind}.${prop}`).toMatch(/\w{4,}.*\./);
-  }
-  for (const role of roles) expect(said[`role ${role.split(".")[0]}`] ?? said[`role ${role}`], role).toMatch(/\w{4,}.*\./);
+// The props the library takes for `kind`: its own, the common ones and those of every role.
+const roleProps = new Set(Object.values(roleFamilies).flatMap(roles => Object.values(roles).flatMap(role => role.props)));
+function missing(sent: Readonly<Record<string, readonly string[]>>) {
+  const renderers: Renderers = Object.assign({}, ...Object.values(rendererFamilies));
+  return Object.entries(sent).flatMap(([kind, props]) => !Object.hasOwn(renderers, kind) ? [`kind ${kind}`]
+    : props.filter(prop => !(commonProps as readonly string[]).includes(prop) && !renderers[kind].props.includes(prop) && !roleProps.has(prop))
+      .map(prop => `prop ${kind}.${prop}`));
+}
+
+test("the library takes every kind and prop collab sends", () => {
+  expect(missing(registry.kinds)).toEqual([]);
+  expect(missing({ button: ["text", "newProp"], "new-kind": [] })).toEqual(["prop button.newProp", "kind new-kind"]);
 });
 
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
   const kinds = new Set<string>(), roles = new Set<string>();
-  const replay = new Replay(registry, {
+  const replay = new Replay({
     update: () => {},
     frameError: msg => { throw new Error(msg); },
     close: () => {},

@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import { act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import registry from "../../registry.json";
 import { Replay } from "../engine/replay";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
@@ -15,7 +14,7 @@ test("Paper Kite replaces the approval and publishes only new Write text", () =>
   const newApproval = "main.13.plan.approve13";
   const output = "main.24.live-code";
   const checked: number[] = [];
-  const replay = new Replay(registry, {
+  const replay = new Replay({
     update(surface, delta) {
       switch (surface.sequence) {
         case 31:

@@ -55,6 +55,8 @@ export interface NodeView {
 // `ownClick`: the kind sends its own click event, so the common `actions.click` handler stays off.
 export interface Renderer { props: readonly string[]; View: ComponentType<NodeView>; ownClick?: boolean }
 export type Renderers = Readonly<Record<string, Renderer>>;
+/** A role's props, on top of its kind's; with a `View`, the role draws its node instead of the kind. */
+export type Roles = Readonly<Record<string, Omit<Renderer, "View"> & { View?: Renderer["View"] }>>;
 
 export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions", ...partProps] as const;
 const tones = ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
