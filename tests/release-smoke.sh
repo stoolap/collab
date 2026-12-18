@@ -28,7 +28,13 @@ stop_serve() {
   kill "$serve"
   wait "$serve" 2>/dev/null || true
   serve=
-  (collab status) | grep -q '^collab is not running for ' || fail 'status still finds the group after serve ended'
+  # on Windows the killed process can end after wait returns: allow 10 s
+  tries=0
+  until (collab status) | grep -q '^collab is not running for '; do
+    tries=$((tries + 1))
+    [ "$tries" -lt 20 ] || fail 'status still finds the group after serve ended'
+    sleep 0.5
+  done
 }
 
 mkdir "$work/home" "$work/repo"
