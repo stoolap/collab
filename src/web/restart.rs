@@ -226,14 +226,30 @@ fn cloexec(fd: i32, on: bool) -> io::Result<()> {
     if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-#[cfg(unix)]
-fn is_listener(fd: i32, port: u16) -> bool {
+#[cfg(all(unix, not(target_os = "macos")))]
+fn is_listening(fd: i32) -> bool {
     let mut accept = 0i32;
     let mut size = std::mem::size_of_val(&accept) as libc::socklen_t;
     // SAFETY: getsockopt writes to the integer and length supplied.
-    if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut accept as *mut i32).cast(), &mut size) } != 0 || accept == 0 {
-        return false;
-    }
+    let read = unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut accept as *mut i32).cast(), &mut size) == 0 };
+    read && accept != 0
+}
+
+#[cfg(target_os = "macos")]
+fn is_listening(fd: i32) -> bool {
+    // XNU uses SO_ACCEPTCONN internally but does not expose it through getsockopt.
+    const TCPS_LISTEN: u8 = 1; // XNU bsd/netinet/tcp_fsm.h
+    // SAFETY: this C struct contains only integer fields and padding.
+    let mut info: libc::tcp_connection_info = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of_val(&info) as libc::socklen_t;
+    // SAFETY: info and size are writable, with room for the supplied size.
+    let read =
+        unsafe { libc::getsockopt(fd, libc::IPPROTO_TCP, libc::TCP_CONNECTION_INFO, (&mut info as *mut libc::tcp_connection_info).cast(), &mut size) == 0 };
+    read && info.tcpi_state == TCPS_LISTEN
+}
+
+#[cfg(unix)]
+fn is_listener(fd: i32, port: u16) -> bool {
     // SAFETY: a zeroed C socket address is valid storage for getsockname.
     let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
     let mut size = std::mem::size_of_val(&addr) as libc::socklen_t;
@@ -243,6 +259,7 @@ fn is_listener(fd: i32, port: u16) -> bool {
         && i32::from(addr.sin_family) == libc::AF_INET
         && Ipv4Addr::from(addr.sin_addr.s_addr.to_ne_bytes()) == Ipv4Addr::LOCALHOST
         && u16::from_be(addr.sin_port) == port
+        && is_listening(fd)
 }
 
 #[cfg(test)]
@@ -302,6 +319,18 @@ mod tests {
             let child = std::process::Command::new("readlink").arg(format!("/proc/self/fd/{fd}")).output().unwrap();
             assert_ne!(String::from_utf8_lossy(&child.stdout).trim(), socket.to_str().unwrap());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_connected_socket_on_the_saved_port_is_not_a_listener() {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let _client = std::net::TcpStream::connect(address).unwrap();
+        let (connected, _) = listener.accept().unwrap();
+        assert_eq!(connected.local_addr().unwrap(), address);
+        assert!(is_listener(listener.as_raw_fd(), address.port()));
+        assert!(!is_listener(connected.as_raw_fd(), address.port()));
     }
 
     #[cfg(unix)]
