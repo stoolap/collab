@@ -20,12 +20,12 @@
   letter-spacing: var(--theme-tracking);
 }
 
-/* WebKit can sample the window canvas for its toolbar. Keep the page paint on the body. */
-:root[data-live-connected] { background-color: var(--theme-docked-panel); }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background-color: var(--page); }
-#surface { --collab-brand: var(--theme-brand); height: 100dvh; }
+/* Safari can use the body color for its toolbar. Keep the live surface page-colored. */
+:root[data-live-connected] > body { background-color: var(--theme-docked-panel); }
+#surface { --collab-brand: var(--theme-brand); height: 100dvh; background-color: var(--page); }
 #connection {
   --connection-width: 384px;
   /* 120px wide, smaller in a narrow or short window so the card stays in view. */

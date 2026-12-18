@@ -24,13 +24,15 @@ export async function verifyLiveColors(base, engine, browser) {
         probe.style.backgroundColor = "var(--theme-page)";
         document.body.append(probe);
         const result = { connected: root.hasAttribute("data-live-connected"), root: getComputedStyle(root).backgroundColor,
-          body: getComputedStyle(document.body).backgroundColor, panel: getComputedStyle(probe).color, page: getComputedStyle(probe).backgroundColor };
+          body: getComputedStyle(document.body).backgroundColor, surface: getComputedStyle(document.querySelector("#surface")).backgroundColor,
+          panel: getComputedStyle(probe).color, page: getComputedStyle(probe).backgroundColor };
         probe.remove();
         return result;
       });
       assert.equal(colors.connected, connected, `${engine} ${scheme}: root follows the live surface`);
-      assert.equal(colors.body, colors.page, `${engine} ${scheme}: body stays page-colored`);
-      assert.equal(colors.root, connected ? colors.panel : colors.body, `${engine} ${scheme}: root color`);
+      assert.equal(colors.body, connected ? colors.panel : colors.page, `${engine} ${scheme}: body color`);
+      assert.equal(colors.root, colors.page, `${engine} ${scheme}: root stays page-colored`);
+      assert.equal(colors.surface, colors.page, `${engine} ${scheme}: live surface stays page-colored`);
     };
     await check(false, "dark");
     await check(false, "light");
@@ -42,7 +44,7 @@ export async function verifyLiveColors(base, engine, browser) {
     await surface.waitFor({ state: "hidden" });
     await check(false, "dark");
     await check(false, "light");
-    console.log(`${engine}: connection and system theme set the root canvas without repainting the body`);
+    console.log(`${engine}: connection and system theme set the body color without repainting the live surface`);
   } finally {
     await page.close();
   }

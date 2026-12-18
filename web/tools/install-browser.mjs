@@ -45,28 +45,27 @@ for (const host of ["127.0.0.1", "localhost"]) {
         const style = getComputedStyle(probe);
         const panel = style.backgroundColor;
         const rgb = color => { probe.style.color = color; return style.color; };
-        const root = getComputedStyle(document.documentElement);
         const surface = document.querySelector('#surface');
         const connection = document.querySelector('#connection');
-        const startup = root.backgroundColor;
+        const startup = getComputedStyle(document.body).backgroundColor;
         // Simulate opening the live surface without exchanging a pairing code.
         connection.hidden = true;
         surface.hidden = false;
         document.documentElement.setAttribute('data-live-connected', '');
-        const canvas = root.backgroundColor;
         const body = getComputedStyle(document.body).backgroundColor;
+        const surfaceColor = getComputedStyle(surface).backgroundColor;
         document.documentElement.removeAttribute('data-live-connected');
         surface.hidden = true;
         connection.hidden = false;
         const colors = { panel, title: rgb(active[0].content), fallback: rgb(${JSON.stringify(app.theme_color)}),
-          splash: rgb(${JSON.stringify(app.background_color)}), page: rgb('var(--theme-page)'), startup, canvas, body };
+          splash: rgb(${JSON.stringify(app.background_color)}), page: rgb('var(--theme-page)'), startup, body, surfaceColor };
         probe.remove();
         return colors;
       })()`);
       assert.equal(colors.title, colors.panel, `${scheme} title color must match the panel at ${address}`);
       assert.equal(colors.startup, colors.page, `${scheme} pairing canvas stays page-colored`);
-      assert.equal(colors.canvas, colors.panel, `${scheme} connected canvas matches the panel`);
-      assert.equal(colors.body, colors.page, `${scheme} the page still paints over the canvas`);
+      assert.equal(colors.body, colors.panel, `${scheme} connected body matches the panel`);
+      assert.equal(colors.surfaceColor, colors.page, `${scheme} live surface stays page-colored`);
       if (scheme === "light") {
         assert.equal(colors.fallback, colors.panel);
         assert.equal(colors.splash, colors.page);
