@@ -2,7 +2,7 @@ import { Fragment, memo, useContext, useId, useLayoutEffect, useMemo, useRef, us
 import type { Node } from "../../engine";
 import { localButton, text } from "../common";
 import type { ViewStore } from "../store";
-import { Diff, parse } from "./diff";
+import { Diff, readPatch } from "./diff";
 import { FileLinks } from "./file-link";
 import { isTool, type Step } from "./fold-model";
 import { Modal } from "./modal";
@@ -15,14 +15,8 @@ type Hunk = { oldStart: number; newStart: number; lines: string[] };
 export type FileChange = { path: string; from?: string; dir: string; name: string; hunks: Hunk[]; added: number; removed: number };
 export type Recorded = { files: FileChange[]; added: number; removed: number };
 
-const patches = new WeakMap<Node["props"], ReturnType<typeof parse>>();
-
 export function recordedPatch(node: Node, lookup: Lookup) {
-  let patch = patches.get(node.props);
-  if (!patch) {
-    patch = parse(text(node.props.text) ?? "", node.props.hunks);
-    patches.set(node.props, patch);
-  }
+  const patch = readPatch(node.props);
   if (!patch.hunks.length && !patch.from) return;
   const path = text(node.props.path) ?? patch.path ?? text(lookup(node.parent)?.props.target) ?? "";
   return { path, from: patch.from, hunks: patch.hunks };
@@ -196,7 +190,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
 type ButtonProps = { store: ViewStore; steps: readonly Step[]; added: number; removed: number };
 // A frame rebuilds the run's steps; the count draws again only when one of them changed.
 const sameStep = (a: Step, b: Step) => a === b || a.id === b.id && a.status === b.status && a.added === b.added && a.removed === b.removed &&
-  a.members.length === b.members.length;
+  a.moved === b.moved && a.members.length === b.members.length;
 const sameButton = (a: ButtonProps, b: ButtonProps) => a.store === b.store && a.added === b.added && a.removed === b.removed &&
   a.steps.length === b.steps.length && a.steps.every((step, i) => sameStep(step, b.steps[i]));
 
@@ -212,14 +206,14 @@ export const ChangesButton = memo(function ChangesButton({ store, steps, added, 
     if (delay) timer.current = setTimeout(() => setTip(on), delay);
     else setTip(on);
   };
-  if (!added && !removed) return null;
+  if (!added && !removed && !steps.some(step => step.moved)) return null;
   return <span className="sf-changes-at">
     <button type="button" className="sf-fold-stat sf-changes-stat" aria-haspopup="dialog" aria-describedby={tip ? tipId : undefined}
       aria-label={`Recorded changes: ${added} added, ${removed} removed`}
       onPointerEnter={() => show(true, 300)} onPointerLeave={() => show(false)}
       onFocus={e => { if (e.currentTarget.matches(":focus-visible")) show(true); }} onBlur={() => show(false)}
       {...localButton(() => { show(false); setOpen(true); })}>
-      <ChangeCounts added={added} removed={removed} />
+      {added || removed ? <ChangeCounts added={added} removed={removed} /> : "+0 −0"}
     </button>
     {tip && !open && <FileTip id={tipId} steps={steps} store={store} />}
     {open && <ChangesDialog store={store} steps={steps} added={added} removed={removed} close={() => setOpen(false)} />}

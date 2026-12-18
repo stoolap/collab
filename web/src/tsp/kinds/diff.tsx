@@ -36,6 +36,27 @@ export function parse(raw: string, hunks: unknown) {
   return { hunks: result, path, from };
 }
 
+const patches = new WeakMap<Props, ReturnType<typeof parse>>();
+export function readPatch(props: Props) {
+  let patch = patches.get(props);
+  if (!patch) {
+    patch = parse(text(props.text) ?? "", props.hunks);
+    patches.set(props, patch);
+  }
+  return patch;
+}
+
+const moves = new WeakMap<Props, boolean>();
+export function recordsMove(props: Props) {
+  if (typeof props.text !== "string" || Array.isArray(props.hunks)) return false;
+  let moved = moves.get(props);
+  if (moved === undefined) {
+    moved = props.text.includes("rename from ") && !!readPatch(props).from;
+    moves.set(props, moved);
+  }
+  return moved;
+}
+
 function rows(hunk: Hunk): Row[] {
   let { old, next } = hunk;
   return hunk.lines.flatMap(value => {

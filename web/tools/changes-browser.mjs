@@ -194,6 +194,28 @@ export async function verifyRecordedChanges({ evaluate, send, capture, shots }, 
     if (shots) await capture(`patch-recorded-${theme}`);
     await key("Escape");
   }
+  const moved = moveRecording();
+  const tool = moved.at(-1).body.ops[0][4].c[1];
+  tool.p.meta = [];
+  const [heading, diff] = tool.c[0].c[0].c;
+  heading.p.text = "src/old.ts → src/file-1.ts";
+  diff.p.text = "rename from src/old.ts\nrename to src/file-1.ts\n";
+  await draw(moved);
+  await settle();
+  assert.equal(await evaluate(`${root}.querySelector('.sf-changes-stat').textContent`), "+0 −0");
+  if (shots) await capture("moves-only-count");
+  await mouse(".sf-changes-stat");
+  await settle();
+  assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.sf-changes-file')].map(b => [b.title, b.textContent])`), [
+    ["src/old.ts → src/file-1.ts", "src/old.ts → file-1.ts+0 −0"], ["src/before.ts → src/file-2.ts", "src/before.ts → file-2.ts+0 −0"],
+  ]);
+  assert.equal(await evaluate(`${root}.querySelector('.sf-changes-files-head').textContent`), "Files 2+0 −0");
+  if (shots) await capture("moves-only-recorded");
+  await key("Escape");
+  tool.c = [];
+  await draw(moved);
+  await settle();
+  assert.equal(await evaluate(`${root}.querySelector('.sf-changes-stat') === null`), true, "a run with no edits or moves needs no button");
   await viewport(1000);
   console.log("Chromium: Recorded changes opens from a run's count by mouse and keys, keeps its file under a stream and fits 360 px");
 }

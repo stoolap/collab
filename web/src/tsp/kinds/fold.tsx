@@ -7,6 +7,7 @@ import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { ChangeCounts } from "./work-meta";
 import { ChangesButton } from "./changes";
+import { recordsMove } from "./diff";
 
 export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
 export type FoldSlot = { mark?: string; before?: ReactNode; work?: WorkFold; thought?: NodeView["thought"] };
@@ -48,7 +49,9 @@ function observe(store: ViewStore, options: FoldOptions, before: () => void) {
           if (snapshot.ids === (store.node("main")?.children ?? empty)) return;
         } else {
           const entry = watched.get(id), node = store.node(id);
-          if (same(entry?.node, node)) {
+          const moveChanged = options.foldWork && entry && node?.kind === "diff" && entry.node.props !== node.props &&
+            recordsMove(entry.node.props) !== recordsMove(node.props);
+          if (!moveChanged && same(entry?.node, node)) {
             if (!options.foldWork || !entry || node?.kind !== "md" || entry.node === node || entry.node.props.text === node.props.text) return;
             const section = store.node(node.parent);
             if (!section || !thoughtSection(section) || thoughtBodyId(section) !== id) return;

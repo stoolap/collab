@@ -1,6 +1,7 @@
 import type { Node } from "../../engine";
 import { number, text } from "../common";
 import { chatPart, liveThought } from "../parts";
+import { recordsMove } from "./diff";
 import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { toolIcon } from "./symbols";
 import { changeCount, preparingWrite } from "./work-meta";
@@ -18,6 +19,7 @@ export type Step = {
   took: number;
   added: number;
   removed: number;
+  moved?: number;
   status?: string;
   thought?: { section: string; index: number; live: boolean; segmented: boolean };
 };
@@ -32,24 +34,24 @@ export function isTool(node: Node) {
 const isReply = (node: Node) => (node.kind === "col" || node.kind === "message") && chatPart(node.props) === "reply";
 export const mayFoldChildren = (node: Node) => isTool(node) || isReply(node);
 
-function countDiff(node: Node, lookup: Lookup): [number, number] {
-  let added = 0, removed = 0;
+function countDiff(node: Node, lookup: Lookup, count: { added: number; removed: number; moved: number }, done = false) {
+  if (node.kind === "diff") {
+    if (done && recordsMove(node.props)) count.moved++;
+    return;
+  }
   if (isTool(node)) {
+    done = node.props.status === "done";
     const meta = Array.isArray(node.props.meta) ? node.props.meta : [node.props.meta];
     const preparing = preparingWrite(node);
     for (const value of meta) {
-      const count = changeCount(value, preparing);
-      if (count) { added += count[0]; removed += count[1]; }
+      const lines = changeCount(value, preparing);
+      if (lines) { count.added += lines[0]; count.removed += lines[1]; }
     }
   }
   for (const id of node.children) {
     const child = lookup(id);
-    if (!child) continue;
-    const [plus, minus] = countDiff(child, lookup);
-    added += plus;
-    removed += minus;
+    if (child) countDiff(child, lookup, count, done);
   }
-  return [added, removed];
 }
 
 export function seconds(ms: number) {
@@ -58,14 +60,15 @@ export function seconds(ms: number) {
 
 function toolStep(node: Node, lookup: Lookup): Step {
   const p = node.props;
-  const [added, removed] = countDiff(node, lookup);
+  const counts = { added: 0, removed: 0, moved: 0 };
+  countDiff(node, lookup, counts);
   const name = text(p.name);
   const target = text(p.command) ?? text(p.target);
   const intent = text(p.intent);
   return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
     command: p.targetKind === "command" || typeof p.command === "string",
     icon: toolIcon(name), access: text(p.access),
-    at: number(p.at), took: number(p.took) ?? 0, added, removed, status: text(p.status) };
+    at: number(p.at), took: number(p.took) ?? 0, ...counts, status: text(p.status) };
 }
 
 const thoughtTime = (nodes: Node[]) => nodes.reduce((sum, item) => sum + (number(item.props.took) ?? 0), 0);

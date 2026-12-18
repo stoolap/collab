@@ -158,3 +158,35 @@ test("a move keeps one file entry with both paths and counts only its changed li
   expect(dialog.querySelector(".sf-changes-path")?.textContent).toBe("new/edit.txt");
   expect(dialog.querySelectorAll(".sf-dl.add, .sf-dl.del")).toHaveLength(2);
 });
+
+test("a run of completed moves opens Recorded changes even with no changed lines", async () => {
+  const { shadow, frame } = fixture(recording);
+  const button = () => shadow.querySelector<HTMLButtonElement>('[aria-label="Recorded changes: 0 added, 0 removed"]');
+  const move = (from: string, to: string) => `rename from ${from}\nrename to ${to}\n`;
+  frame(2, [["del", "main.11.diff"], ["set", "main.11", { meta: [], status: "running" }],
+    ["add", "first-move", "main.11", null, { id: "first-move", k: "diff", p: { path: "after.txt", text: move("before.txt", "after.txt") } }],
+    ["add", "second-move", "main.11", null, { id: "second-move", k: "diff", p: { path: "new/doc.txt", text: "" } }]]);
+  expect(button()).toBeNull();
+  frame(3, [["set", "main.11", { status: "error" }]]);
+  expect(button()).toBeNull();
+  frame(4, [["set", "main.11", { status: "done" }]]);
+  expect(button()?.textContent).toBe("+0 −0");
+  const user = userEvent.setup();
+  await user.click(button()!);
+  const dialog = shadow.querySelector("dialog.sf-changes")!;
+  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 1+0 −0");
+  // Only a descendant changes; the tool's status and line counts stay the same.
+  frame(5, [["set", "second-move", { text: move("old/doc.txt", "new/doc.txt") }]]);
+  const files = [...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")];
+  expect(files.map(file => [file.title, file.textContent])).toEqual([
+    ["before.txt → after.txt", "before.txt → after.txt+0 −0"], ["old/doc.txt → new/doc.txt", "old/doc.txt → doc.txt+0 −0"],
+  ]);
+  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 2+0 −0");
+  await user.click(files[1]);
+  expect(dialog.querySelector(".sf-changes-diff")?.textContent).toBe("Moved from old/doc.txt. No line changes.");
+  await user.keyboard("{Escape}");
+  frame(6, [["del", "first-move"], ["set", "second-move", { text: "" }]]);
+  expect(button()).toBeNull();
+  frame(7, [["set", "second-move", { text: move("old/doc.txt", "new/doc.txt") }]]);
+  expect(button()?.textContent).toBe("+0 −0");
+});
