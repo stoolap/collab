@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
-import { parseRecording } from "../link";
+import { parseRecording } from "../link/recording";
 import { mountTsp, type Message } from "../tsp";
 
 const out = (verb: string, body: unknown): Message => ({ dir: "out", verb, body });

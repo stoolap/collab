@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import blob from "../../fixtures/kinds/image.jsonl?raw";
 import day from "../../fixtures/paper-kite.jsonl?raw";
-import { parseRecording } from "../link";
+import { parseRecording } from "../link/recording";
 import { type ProgramStatus, TerminalWire, terminalInput } from "../link/terminal";
 
 const apc = (verb: string, body: string, params = "") => `\x1b_tsp;${verb};${params}${body}\x1b\\`;

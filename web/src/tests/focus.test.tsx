@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { act } from "@testing-library/react";
 import { expect, test } from "vitest";
-import { parseRecording } from "../link";
+import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 
 const kinds = readdirSync("fixtures/kinds").filter(name => name.endsWith(".jsonl"));

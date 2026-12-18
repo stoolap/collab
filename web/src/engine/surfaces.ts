@@ -19,8 +19,8 @@ export interface Message {
   body: unknown;
 }
 
-/** Keeps the model current even when a view cannot redraw. */
-export class Replay {
+/** The open surfaces of a live or recorded program: keeps each tree current even when a view cannot redraw. */
+export class Surfaces {
   readonly #surfaces = new Map<string, Surface>();
   readonly #sheets = new WeakMap<Surface, Map<string, { css: string; bytes: number }>>();
   readonly #dirty = new Map<string, { focus?: Extract<Effect, { type: "focus" }> }>();

@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import { parseRecording } from "../link";
+import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { axisStep, clock, duration } from "../tsp/kinds/tape";
 import { isPaneReport } from "./tsp-fixture";

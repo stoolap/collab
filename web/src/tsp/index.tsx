@@ -1,7 +1,7 @@
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Surface } from "../engine";
-import { Replay, type Message } from "../engine/replay";
+import { Surfaces, type Message } from "../engine/surfaces";
 import { ansi } from "./kinds/ansi";
 import { BlobContext, Blobs, ImagePathLoader, type LoadImagePath } from "./content/blobs";
 import { chart } from "./kinds/chart";
@@ -180,7 +180,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
     const view = mounted.get(surface.id);
     if (!view) return;
     const next: Mounted["sheets"] = new Map();
-    for (const { name, css } of replay.sheets(surface)) {
+    for (const { name, css } of surfaces.sheets(surface)) {
       const previous = view.sheets.get(name);
       if (previous?.css === css) { next.set(name, previous); continue; }
       const identity = previous?.identity ?? ++nextSheet;
@@ -249,7 +249,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
     }
     if (opened || delta?.reset) styles(surface);
   };
-  const replay = new Replay({
+  const surfaces = new Surfaces({
     update, close, warn: error, style: styles, styleError: (sf, sheet, msg) => error(msg, sf, sheet),
     frameError: (msg, sf, s, op) => options.send({ verb: "e", body: { ev: "error", msg,
       ...(sf !== undefined && { sf }), ...(s !== undefined && { s }), ...(op !== undefined && { op }) } }),
@@ -280,7 +280,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   });
   const visibility = () => {
     const hidden = doc.hidden;
-    replay.visibility(hidden);
+    surfaces.visibility(hidden);
     reports.visibility();
     if (hidden) for (const view of mounted.values()) view.receipt?.flush();
   };
@@ -290,7 +290,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   return {
     accept(message: Message) {
       if (message.dir === "out" && message.verb === "b") void blobs.accept(message.body, message.params);
-      else replay.accept(message);
+      else surfaces.accept(message);
     },
     /** Submit `text` through composer `id` of surface `sf`, as Tern's `send`: only to a `sendable` field of a program with `send`. */
     send(sf: string, id: string, text: string) {

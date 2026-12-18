@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
-import { Replay } from "../engine/replay";
-import { parseRecording } from "../link";
+import { Surfaces } from "../engine/surfaces";
+import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 
 const recording = () => parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8"));
@@ -14,7 +14,7 @@ test("Paper Kite replaces the approval and publishes only new Write text", () =>
   const newApproval = "main.13.plan.approve13";
   const output = "main.24.live-code";
   const checked: number[] = [];
-  const replay = new Replay({
+  const replay = new Surfaces({
     update(surface, delta) {
       switch (surface.sequence) {
         case 31:

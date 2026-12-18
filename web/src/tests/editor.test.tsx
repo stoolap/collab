@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { parseRecording } from "../link";
+import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import type { FieldFiles, FileTarget } from "../tsp/input/fields";
 import { encode, paste } from "../tsp/input/keys";

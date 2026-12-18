@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { Surface } from "../engine";
-import { Replay, type Notices } from "../engine/replay";
-import { parseRecording } from "../link";
+import { Surfaces, type Notices } from "../engine/surfaces";
+import { parseRecording } from "../link/recording";
 
 const add = (id: string, parent: string, k = "text", p = {}) => ["add", id, parent, null, { id, k, p }];
 const open = { dir: "out", verb: "o", body: { id: "s1" } } as const;
@@ -69,7 +69,7 @@ test("when shown, a hidden replay publishes only the last tree and last focus", 
   const closed: string[] = [];
   const warnings: string[] = [];
   const errors: Parameters<NonNullable<Notices["frameError"]>>[] = [];
-  const replay = new Replay({ update: (_, delta) => updates.push(delta), close: id => closed.push(id),
+  const replay = new Surfaces({ update: (_, delta) => updates.push(delta), close: id => closed.push(id),
     warn: message => warnings.push(message), frameError: (...error) => errors.push(error) });
   replay.accept(open);
   replay.accept(frame(1, [add("main", "s1", "col"), add("a", "main"), add("b", "main")]));
@@ -93,7 +93,7 @@ test("when shown, a hidden replay publishes only the last tree and last focus", 
 
 test("a replay retains a row across 200 additions and removes it when the 300-row window advances", () => {
   let publications = 0;
-  const replay = new Replay({ update: () => publications++, close() {}, warn: message => { throw new Error(message); } });
+  const replay = new Surfaces({ update: () => publications++, close() {}, warn: message => { throw new Error(message); } });
   const rows = (start: number, count: number) => Array.from({ length: count }, (_, i) => add(`row${start + i}`, "main", "text", { text: `Row ${start + i}` }));
   replay.accept(open);
   replay.accept(frame(1, [add("main", "s1", "col"), ...rows(0, 80)]));
@@ -126,7 +126,7 @@ test("sheets retain order, respect the byte limit and arrive together on resume"
   const changes: string[][] = [];
   const errors: string[] = [];
   const styles = (surface: Surface) => changes.push([...replay.sheets(surface)].map(({ name, css }) => `${name}:${css}`));
-  const replay = new Replay({
+  const replay = new Surfaces({
     update: (surface, delta) => { if (delta?.reset) styles(surface); }, style: styles,
     close: () => {}, warn: msg => { throw new Error(msg); }, styleError: (_, __, msg) => errors.push(msg),
   });

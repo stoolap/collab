@@ -3,8 +3,8 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import registry from "../../registry.json";
-import { Replay } from "../engine/replay";
-import { parseRecording } from "../link";
+import { Surfaces } from "../engine/surfaces";
+import { parseRecording } from "../link/recording";
 import { rendererFamilies, roleFamilies, type Renderers } from "../tsp";
 import { commonProps } from "../tsp/common";
 
@@ -72,7 +72,7 @@ test("the library takes every kind and prop collab sends", () => {
 
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
   const kinds = new Set<string>(), roles = new Set<string>();
-  const replay = new Replay({
+  const replay = new Surfaces({
     update: () => {},
     frameError: msg => { throw new Error(msg); },
     close: () => {},

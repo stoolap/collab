@@ -1,4 +1,4 @@
-import type { RecordedMessage } from "./index";
+import type { RecordedMessage } from "./recording";
 
 type Message = Omit<RecordedMessage, "t">;
 /** A program's OSC 7501 status, as Tern reads it: `state` such as `blocked`, its `kind`, and the base64 `title` and `msg` decoded. */

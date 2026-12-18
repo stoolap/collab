@@ -1,5 +1,5 @@
 import { object } from "../engine";
-import { parseRecording, type RecordedMessage } from "../link";
+import { parseRecording, type RecordedMessage } from "../link/recording";
 import { mountTsp, type Message } from "../tsp";
 
 const host = document.querySelector<HTMLElement>("#surface")!;

@@ -407,7 +407,7 @@ export async function verifyContent(evaluate) {
 export async function installRecordingPage(evaluate) {
   await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
-    const { Replay } = await import('/src/engine/replay.ts');
+    const { Surfaces } = await import('/src/engine/surfaces.ts');
     const { scopeSheet } = await import('/src/tsp/sheet.ts');
     const host = document.createElement('main');
     // The first row of framework.html's grid belongs to the demo toolbar.
@@ -416,7 +416,7 @@ export async function installRecordingPage(evaluate) {
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     function inspectContent(records, root) {
       let surface;
-      const replay = new Replay({
+      const replay = new Surfaces({
         update: model => { surface = model; }, close: () => {}, warn: () => {},
       });
       for (const record of records) replay.accept(record);
