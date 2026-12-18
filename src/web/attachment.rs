@@ -32,13 +32,16 @@ pub(super) struct Tab {
     pub(super) reading: Option<(u64, TcpStream)>,
     /// One folder listing; it never cancels a file read.
     pub(super) listing: Option<(u64, TcpStream)>,
+    /// One file save; a read or a listing never cancels it.
+    saving: Option<(u64, TcpStream)>,
 }
 
-/// The tab's read slots: a request takes one and cancels the request that held it.
+/// The tab's request slots: a request takes one and cancels the request that held it.
 #[derive(Clone, Copy)]
 pub(super) enum Slot {
     Read,
     List,
+    Save,
 }
 
 impl Tab {
@@ -57,7 +60,7 @@ impl Tab {
         if files {
             reply["files"] = json!({ "token": token(FILES_LABEL), "max_bytes": super::tree::FILE_MAX });
         }
-        Ok(Some(Self { host: host.into(), key, ready: false, upload, preview, files, transfer: None, reading: None, listing: None }))
+        Ok(Some(Self { host: host.into(), key, ready: false, upload, preview, files, transfer: None, reading: None, listing: None, saving: None }))
     }
 
     pub fn cancel(&mut self) {
@@ -66,12 +69,14 @@ impl Tab {
         }
         self.cancel_read(Slot::Read);
         self.cancel_read(Slot::List);
+        self.cancel_read(Slot::Save);
     }
 
     pub(super) fn slot(&mut self, slot: Slot) -> &mut Option<(u64, TcpStream)> {
         match slot {
             Slot::Read => &mut self.reading,
             Slot::List => &mut self.listing,
+            Slot::Save => &mut self.saving,
         }
     }
 
@@ -80,6 +85,7 @@ impl Tab {
         match slot {
             Slot::Read => &self.reading,
             Slot::List => &self.listing,
+            Slot::Save => &self.saving,
         }
         .as_ref()
         .map(|(id, _)| *id)

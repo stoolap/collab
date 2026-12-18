@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::attachment::{Slot, Tab, reject};
-use super::{Shared, tree, wire};
+use super::{Shared, save, tree, wire};
 use crate::harness::native::image::{IMAGE_MAX, kind};
 
 const REQUEST_MAX: usize = 16 << 10;
@@ -55,6 +55,27 @@ pub(super) fn claim<'a>(
     slot: Slot,
     permits: impl Fn(&Tab, &wire::Request) -> bool,
 ) -> io::Result<Option<(Reading<'a>, String)>> {
+    let Some((reading, body)) = claim_body(input, shared, id, request, length, slot, permits)? else {
+        return Ok(None);
+    };
+    match serde_json::from_slice::<Location>(&body) {
+        Ok(location) => Ok(Some((reading, location.path))),
+        Err(_) => reject(input, request, "400 Bad Request", "path").map(|()| None),
+    }
+}
+
+/// Takes the slot for a permitted request and reads its body: at most SAVE_REQUEST_MAX bytes for a save, else
+/// REQUEST_MAX. `None`: the request is already answered.
+pub(super) fn claim_body<'a>(
+    input: &mut BufReader<TcpStream>,
+    shared: &'a Shared,
+    id: u64,
+    request: &wire::Request,
+    length: usize,
+    slot: Slot,
+    permits: impl Fn(&Tab, &wire::Request) -> bool,
+) -> io::Result<Option<(Reading<'a>, Vec<u8>)>> {
+    let limit = if matches!(slot, Slot::Save) { save::SAVE_REQUEST_MAX } else { REQUEST_MAX };
     {
         let mut state = shared.lock();
         if !state.waiting.iter().any(|(waiting, _)| *waiting == id) {
@@ -65,7 +86,7 @@ pub(super) fn claim<'a>(
             drop(state);
             return reject(input, request, "403 Forbidden", "forbidden").map(|()| None);
         };
-        if length == 0 || length > REQUEST_MAX {
+        if length == 0 || length > limit {
             drop(state);
             return reject(input, request, "413 Content Too Large", "request").map(|()| None);
         }
@@ -79,10 +100,7 @@ pub(super) fn claim<'a>(
     if wire::read_body(input, &mut body).is_err() {
         return if reading.active() { reject(input, request, "400 Bad Request", "request").map(|()| None) } else { Ok(None) };
     }
-    match serde_json::from_slice::<Location>(&body) {
-        Ok(location) => Ok(Some((reading, location.path))),
-        Err(_) => reject(input, request, "400 Bad Request", "path").map(|()| None),
-    }
+    Ok(Some((reading, body)))
 }
 
 pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {

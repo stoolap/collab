@@ -1,4 +1,4 @@
-//! Serve the project folder to the paired browser tab, read only: a folder's entries and one text file.
+//! Serve the project folder to the paired browser tab: a folder's entries and one text file (save.rs writes one back).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -11,7 +11,7 @@ use serde::Serialize;
 
 use super::attachment::{Slot, Tab, reject};
 use super::preview::{ReadError, claim, read_file};
-use super::{Shared, wire};
+use super::{Shared, save, wire};
 
 /// The largest text file the viewer gets.
 pub(super) const FILE_MAX: u64 = 1 << 20;
@@ -76,7 +76,11 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
             return Ok(());
         }
         match result {
-            Ok(bytes) if text(&bytes) => wire::response(input.get_mut(), "200 OK", "text/plain; charset=utf-8", &request.host, &bytes),
+            Ok(bytes) if text(&bytes) => {
+                // A save names the version it edits, so it cannot overwrite a newer one (save.rs).
+                let version = save::version(&bytes);
+                wire::response_with(input.get_mut(), "200 OK", "text/plain; charset=utf-8", &request.host, &[(save::VERSION_HEADER, &version)], &bytes)
+            }
             Ok(_) => reject(input, request, "415 Unsupported Media Type", "binary"),
             Err(ReadError::Size) => reject(input, request, "413 Content Too Large", "size"),
             Err(ReadError::Unavailable) => refuse(input, request, Refusal::Unavailable),
@@ -138,7 +142,7 @@ fn list_dir(path: &Path, active: impl Fn() -> bool) -> io::Result<Listing> {
             more += 1;
             continue;
         };
-        if name == HIDDEN {
+        if name == HIDDEN || save::temporary(&name) {
             continue;
         }
         // A link counts as what it points to; the viewer refuses one that leaves the root when opened.
@@ -164,7 +168,7 @@ fn list_dir(path: &Path, active: impl Fn() -> bool) -> io::Result<Listing> {
     Ok(Listing { entries, more })
 }
 
-fn text(bytes: &[u8]) -> bool {
+pub(super) fn text(bytes: &[u8]) -> bool {
     !bytes[..bytes.len().min(BINARY_PROBE)].contains(&0) && std::str::from_utf8(bytes).is_ok()
 }
 

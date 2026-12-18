@@ -51,7 +51,7 @@ fn request(head: &[u8]) -> io::Result<Request> {
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next();
     let path = first.next().unwrap_or_default();
-    let post = method == Some("POST") && matches!(path, "/attachment" | "/image-preview" | "/files" | "/file");
+    let post = method == Some("POST") && matches!(path, "/attachment" | "/image-preview" | "/files" | "/file" | "/file-save");
     if (method != Some("GET") && !post)
         || first.next() != Some("HTTP/1.1")
         || first.next().is_some()
@@ -152,12 +152,20 @@ impl Request {
 }
 
 pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: &str, body: &[u8]) -> io::Result<()> {
+    response_with(stream, status, mime, host, &[], body)
+}
+
+/// A response with more headers, each a fixed name and a value the server made (no request text).
+pub(super) fn response_with(stream: &mut impl Write, status: &str, mime: &str, host: &str, headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
     let cache = if mime == super::assets::MANIFEST_MIME { "no-cache" } else { "no-store" };
     write!(
         stream,
         "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\n\
         Content-Type: {mime}\r\n",
     )?;
+    for (name, value) in headers {
+        write!(stream, "{name}: {value}\r\n")?;
+    }
     if status != "204 No Content" {
         write!(stream, "Content-Length: {}\r\n", body.len())?;
     }

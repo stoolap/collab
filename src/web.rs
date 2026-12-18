@@ -20,6 +20,7 @@ mod auth;
 mod files;
 mod preview;
 mod restart;
+mod save;
 mod terminal;
 #[cfg(test)]
 mod tests;
@@ -331,6 +332,7 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
             "/attachment" => attachment::receive(&mut input, shared, id, &request, length),
             "/files" => tree::receive(&mut input, shared, id, &request, length, true),
             "/file" => tree::receive(&mut input, shared, id, &request, length, false),
+            "/file-save" => save::receive(&mut input, shared, id, &request, length),
             _ => preview::receive(&mut input, shared, id, &request, length),
         };
     }

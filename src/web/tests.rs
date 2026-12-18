@@ -607,6 +607,73 @@ fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
     assert_eq!(uploaded(request_files(port, "/files", &token, body.len(), body), "400")["error"], "path");
 }
 
+fn save_file(port: u16, token: &str, save: serde_json::Value) -> TcpStream {
+    let body = serde_json::to_vec(&save).unwrap();
+    request_files(port, "/file-save", token, body.len(), &body)
+}
+
+#[test]
+fn only_the_paired_tab_saves_a_project_file_over_the_version_it_read() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::write(root.join(".git/config"), "x").unwrap();
+    fs::write(root.join("notes.md"), "one\r\ntwo").unwrap();
+    fs::write(root.join("large"), "x").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), "x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path().join("secret"), root.join("away")).unwrap();
+    let (server, inbox) = project_server(root);
+    let port = server.port().unwrap();
+    let mut tab = Client::connect(port);
+    let (token, preview_token) = files_access(&mut tab, &server);
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    // `/file` names the version of the text it sends.
+    let (head, body) = files_response(ask_files(port, "/file", &token, "notes.md"));
+    let base = save::version(&body);
+    assert!(head.contains(&format!("\r\nX-Collab-Version: {base}\r\n")), "{head}");
+    let save = |token: &str, path: &str, base: &str, text: &str| save_file(port, token, json!({ "path": path, "base": base, "text": text }));
+
+    assert_eq!(uploaded(save(&preview_token, "notes.md", &base, "lost"), "403")["error"], "forbidden");
+    assert_eq!(uploaded(save("", "notes.md", &base, "lost"), "403")["error"], "forbidden");
+    for (path, status, error) in [
+        ("missing", "404", "unavailable"),
+        ("../secret", "400", "path"),
+        ("/etc/hostname", "400", "path"),
+        (".git/config", "400", "path"),
+        ("", "404", "unavailable"),
+    ] {
+        assert_eq!(uploaded(save(&token, path, &base, "lost"), status)["error"], error, "{path}");
+    }
+    #[cfg(unix)]
+    assert_eq!(uploaded(save(&token, "away", &base, "lost"), "403")["error"], "outside");
+    let large = "x".repeat(tree::FILE_MAX as usize + 1);
+    assert_eq!(uploaded(save(&token, "large", &save::version(b"x"), &large), "413")["error"], "size");
+    assert_eq!(uploaded(save(&token, "notes.md", &base, "a\0b"), "415")["error"], "binary");
+    let body = br#"{"path":"notes.md","base":"","text":"","force":true}"#;
+    assert_eq!(uploaded(request_files(port, "/file-save", &token, body.len(), body), "400")["error"], "request");
+    // A body that is not UTF-8 is not JSON text.
+    let body = b"{\"path\":\"notes.md\",\"base\":\"\",\"text\":\"\xff\"}";
+    assert_eq!(uploaded(request_files(port, "/file-save", &token, body.len(), body), "400")["error"], "request");
+    assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"one\r\ntwo", "no refused save wrote");
+
+    let saved = uploaded(save(&token, "notes.md", &base, "one\r\nthree"), "200");
+    assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"one\r\nthree");
+    assert_eq!(saved["version"], save::version(b"one\r\nthree"));
+    // A member wrote the file after the tab read it: the old version does not overwrite it.
+    fs::write(root.join("notes.md"), "member").unwrap();
+    let changed = uploaded(save(&token, "notes.md", saved["version"].as_str().unwrap(), "mine"), "409");
+    assert_eq!(changed, json!({ "error": "changed", "version": save::version(b"member") }));
+    // Overwrite sends the version on disk.
+    uploaded(save(&token, "notes.md", changed["version"].as_str().unwrap(), "mine"), "200");
+    assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"mine");
+    let names = uploaded(ask_files(port, "/files", &token, ""), "200")["entries"].as_array().unwrap().len();
+    assert_eq!(names, if cfg!(unix) { 3 } else { 2 }, "no temporary file is left or listed");
+}
+
 #[test]
 fn project_images_use_the_same_root_as_text_files() {
     let project = tempfile::tempdir().unwrap();
