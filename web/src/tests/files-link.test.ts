@@ -15,7 +15,7 @@ test("project listing and an empty file use the project grant and pass through c
   expect(result.entries.map(entry => [entry.name, entry.dir, entry.size])).toEqual([["src", true, undefined], ["empty", undefined, 0]]);
   expect(result.more).toBe(3);
   expect(await read("empty", signal)).toBe("");
-  const request = { method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal,
+  const request = { method: "POST", mode: "same-origin", redirect: "error", referrerPolicy: "strict-origin", cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "X-Collab-Files": access.token } };
   expect(fetch.mock.calls).toEqual([["/files", { ...request, body: '{"path":""}' }], ["/file", { ...request, body: '{"path":"empty"}' }]]);
 });

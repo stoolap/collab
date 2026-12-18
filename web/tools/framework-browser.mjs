@@ -12,6 +12,7 @@ import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyDockMotion } from "./dock-browser.mjs";
 import { verifyProjectFiles } from "./file-browser.mjs";
+import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout } from "./layout-browser.mjs";
@@ -78,6 +79,7 @@ async function runChecks() {
   for (const { name, driver, executablePath } of dock) {
     browser = await driver.launch({ executablePath });
     try {
+      await verifyFileOrigins(base, name, browser);
       await verifyLiveColors(base, name, browser, shots);
       await verifyDockMotion(base, shots, name, browser);
     }

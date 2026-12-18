@@ -1,8 +1,9 @@
 import type { AttachmentAccess } from "./live";
+import { localPost } from "./local-post";
 
 export async function readImagePreview(access: AttachmentAccess, path: string, signal: AbortSignal) {
   const result = await fetch("/image-preview", {
-    method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal,
+    ...localPost, cache: "no-store", signal,
     headers: { "Content-Type": "application/json", "X-Collab-Image-Preview": access.token },
     body: JSON.stringify({ path }),
   });

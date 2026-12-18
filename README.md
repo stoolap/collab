@@ -411,7 +411,9 @@ public access.
 
 Put this block in the TLS `server` and replace `48123` with the local port
 Collab prints. Do not proxy from a plain HTTP listener. Forward the original
-`Host` and leave `Origin` untouched. Keep Collab's Content Security Policy.
+`Host` and leave the browser's `Origin` header untouched, including for file
+requests. The proxy may set a `Referrer-Policy`. Keep Collab's Content Security
+Policy.
 
 ```nginx
 location / {
