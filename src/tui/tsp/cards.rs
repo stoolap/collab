@@ -498,18 +498,6 @@ pub(super) fn sub_card(a: &Agent, id: &str, e: &Entry) -> Node<Msg> {
         .into()
 }
 
-/// A tool call's card, its head drawn from the stream's line for it
-/// ("Bash cargo test · 5.1s → exit 101: error…"): the tool's icon and name,
-/// its argument drawn as a command, path or pattern, who ran it, how long
-/// it took, the edit's size, why it failed (with `note`; without, its body
-/// shows the failure), and "+N" for the calls of the run it stands for.
-pub(super) fn tool_card(who: &str, text: &str, style: Option<ToolStyle>, status: &str, run: usize, note: bool, named: bool) -> Node<Msg> {
-    // its time is tern's timer, from the numbers the caller sets
-    let line = tool_line(text);
-    let style = style.unwrap_or_else(|| ToolStyle::from_heading(line.name, text));
-    tool_card_parts(who, line, style, status, run, note, named)
-}
-
 pub(super) fn approval_card(who: &str, text: &str, style: Option<ToolStyle>, status: &str) -> Node<Msg> {
     let line = match text.split_once('\n') {
         Some((name, target)) => ToolLine { name, target, size: "", why: "" },
@@ -519,7 +507,8 @@ pub(super) fn approval_card(who: &str, text: &str, style: Option<ToolStyle>, sta
     tool_card_parts(who, line, style, status, 0, true, false)
 }
 
-fn tool_card_parts(
+/// A tool card's head: its name, target, owner, count and optional note.
+pub(super) fn tool_card_parts(
     who: &str,
     ToolLine { name, target, size, why }: ToolLine<'_>,
     style: ToolStyle,

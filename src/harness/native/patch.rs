@@ -534,7 +534,7 @@ pub(crate) fn apply_with_record(patch: &str, root: &Path, record: &mut Option<Re
     }
     let mut lost = Vec::new();
     let outcome = write(&writes, &mut lost);
-    if track && (outcome.is_ok() || !lost.is_empty()) {
+    if (track && outcome.is_ok()) || !lost.is_empty() {
         let mut patch = RecordedPatch { uncertain: !lost.is_empty(), ..RecordedPatch::default() };
         for (range, file, unknown) in records {
             if outcome.is_ok()

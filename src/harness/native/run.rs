@@ -349,10 +349,12 @@ impl Runner<'_> {
 
     /// `pinned`: an MCP call's pin, or why it has none; none for any other.
     fn call(&mut self, p: &Pending, args: &Value, mode: &str, pinned: Option<Result<Pinned, String>>, emit: &mut dyn FnMut(AgentEvent)) -> Output {
-        let multi_patch = p.name == "apply_patch" && args["patch"].as_str().is_some_and(patch::multiple);
+        let patch_call = p.name == "apply_patch";
+        let multi_patch = patch_call && args["patch"].as_str().is_some_and(patch::multiple);
+        let record_patch = |emit: &mut dyn FnMut(AgentEvent), patch| emit(AgentEvent::PatchRecorded { id: p.id.clone(), patch });
         let uncertain_patch = |emit: &mut dyn FnMut(AgentEvent)| {
             if multi_patch {
-                emit(AgentEvent::PatchRecorded { id: p.id.clone(), patch: patch::RecordedPatch { uncertain: true, ..Default::default() } });
+                record_patch(emit, patch::RecordedPatch { uncertain: true, ..Default::default() });
             }
         };
         match self.store.call_of(self.session, &p.id) {
@@ -379,19 +381,25 @@ impl Runner<'_> {
                 None => error("stop_job refused: this session runs no background jobs.".into()),
             };
         }
-        let collab = p.name != "shell" && p.name != "apply_patch";
+        let collab = p.name != "shell" && !patch_call;
         // they change nothing: run again, not kept
         if collab && unkept(&p.name, args["before"].as_i64()) {
             return self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop);
         }
         let mut approved = false;
         if !collab || p.name == "move_lines" {
+            let refuse = |why, emit: &mut dyn FnMut(AgentEvent)| {
+                if patch_call {
+                    record_patch(emit, patch::RecordedPatch::default());
+                }
+                error(format!("{} refused: {why}", p.name))
+            };
             match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
                 Decision::Allow => {}
-                Decision::Deny(why) => return error(format!("{} refused: {why}", p.name)),
+                Decision::Deny(why) => return refuse(why, emit),
                 Decision::Ask => {
                     if let Some(why) = self.ask(p, args, emit) {
-                        return error(format!("{} refused: {why}", p.name));
+                        return refuse(why, emit);
                     }
                     approved = true;
                 }
@@ -420,8 +428,9 @@ impl Runner<'_> {
         let done = self.store.call_done(self.session, &p.id, &out.text, out.is_error);
         // a resume gives the model the kept result: what it read is read
         self.tools.kept(done.is_ok());
-        if let Some(patch) = record.or_else(|| multi_patch.then(patch::RecordedPatch::default)) {
-            emit(AgentEvent::PatchRecorded { id: p.id.clone(), patch });
+        // An empty record is not a proposed patch: no file change survived.
+        if let Some(patch) = record.or_else(|| (multi_patch || patch_call && out.is_error).then(patch::RecordedPatch::default)) {
+            record_patch(emit, patch);
         }
         if let Err(e) = done {
             return error(format!("{}\n[collab cannot keep the result: {e}]", out.text));

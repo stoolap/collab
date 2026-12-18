@@ -2066,10 +2066,30 @@ fn a_patch_is_applied_and_kept() {
     let store = db();
     let patch = "*** Begin Patch\n*** Add File: a.txt\n+one\n*** End Patch";
     let (url, got) = server(vec![Some(calls("p1", "apply_patch", serde_json::json!({"patch": patch}))), Some(answer("ok"))]);
-    turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    let run = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
     assert!(output(&got.lock().unwrap()[1], "p1").contains("A a.txt"));
     assert!(matches!(store.call_of("s1", "p1").unwrap(), Some(store::Call::Done { is_error: false, .. })));
+    assert!(!run.events.iter().any(|e| matches!(e, AgentEvent::PatchRecorded { .. })));
+}
+
+#[test]
+fn refused_single_file_patch_records_no_file_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("blocked.txt")).unwrap();
+    let patch = "*** Begin Patch\n*** Add File: blocked.txt\n+one\n*** End Patch";
+    let args = serde_json::json!({"patch": patch});
+    for mode in ["auto", "plan"] {
+        let store = db();
+        let (url, got) = server(vec![Some(calls("p1", "apply_patch", args.clone())), Some(answer("ok"))]);
+        let run = turn(&url, dir.path(), &store, mode, &AtomicBool::new(false), |_| {});
+        let pair = run.events.windows(2).find(|pair| matches!(&pair[1], AgentEvent::ToolResult { id, is_error: true, .. } if id == "p1")).unwrap();
+        assert!(matches!(&pair[0], AgentEvent::PatchRecorded { id, patch } if id == "p1" && !patch.uncertain && patch.files.is_empty()));
+        let AgentEvent::ToolResult { text, .. } = &pair[1] else { unreachable!() };
+        assert!(text.starts_with("apply_patch refused:"), "{text}");
+        assert_eq!(output(&got.lock().unwrap()[1], "p1"), *text);
+        assert!(dir.path().join("blocked.txt").is_dir());
+    }
 }
 
 #[test]

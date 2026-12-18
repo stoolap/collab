@@ -3702,6 +3702,72 @@ fn recorded_multi_file_patch_keeps_legacy_diff_and_reads_back_every_file() {
 }
 
 #[test]
+fn refused_native_patches_keep_the_owner_not_the_proposed_count() {
+    use crate::harness::native::patch::{RecordedFile, RecordedHunk, RecordedPatch, shown};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["luna", "sol"]);
+    app.agents[0].harness = crate::harness::Kind::OpenAi;
+    app.paths.data = dir.path().to_path_buf();
+    let why = "apply_patch refused: the file changed before the patch ran.";
+    let confirmed = RecordedFile::new("confirmed.txt".into(), vec![RecordedHunk { old_start: 1, new_start: 1, lines: vec!["+one".into()] }]);
+    for (member, path, record, result) in [
+        (0, "old.txt", None, why),
+        (0, "denied.txt", Some(RecordedPatch::default()), "Denied"),
+        (0, "uncertain.txt", Some(RecordedPatch { files: vec![], uncertain: true }), why),
+        (0, "confirmed.txt", Some(RecordedPatch { files: vec![confirmed], uncertain: true }), why),
+        (1, "other.txt", None, why),
+    ] {
+        let patch = format!("*** Begin Patch\n*** Add File: {path}\n+one\n*** End Patch");
+        let (name, input) = shown(&patch, std::path::Path::new(""));
+        app.agent_event(member, AgentEvent::ToolUse { id: "patch".into(), name, input });
+        let ix = app.tools["patch"];
+        assert_eq!(app.transcript_node(ix, false, false, true).props()["meta"], serde_json::json!(["+1"]));
+        if let Some(patch) = record {
+            app.agent_event(member, AgentEvent::PatchRecorded { id: "patch".into(), patch });
+        }
+        app.agent_event(member, AgentEvent::ToolResult { id: "patch".into(), is_error: true, text: result.into() });
+    }
+    let cards = |app: &App| {
+        for (ix, e) in app.entries.iter().enumerate().filter(|(_, e)| matches!(e.kind, Kind::Tool(_))) {
+            let other = e.text.starts_with("Write other.txt");
+            let confirmed = e.text.starts_with("Write confirmed.txt");
+            let uncertain = confirmed || e.text.starts_with("Write uncertain.txt");
+            for named in [false, true] {
+                let card = app.transcript_node(ix, false, false, named);
+                assert_eq!(card.props()["title"], if named { format!("@{} · Write", e.who) } else { "Write".into() });
+                let mut meta = Vec::new();
+                if !named {
+                    meta.push(format!("@{}", e.who));
+                }
+                if confirmed || other {
+                    meta.push("+1".into());
+                }
+                assert_eq!(card.props()["meta"], serde_json::json!(meta), "{}", e.text);
+                assert_eq!(card.props().get("note").is_some(), other);
+                let body = card.to_json()["c"].to_string();
+                assert_eq!(body.contains("\"k\":\"diff\""), confirmed || other, "{body}");
+                assert_eq!(body.contains("Some file changes could not be verified."), uncertain);
+                if !other {
+                    assert!(body.contains(if e.text.starts_with("Write denied.txt") { "Denied" } else { why }));
+                }
+            }
+        }
+    };
+    cards(&app);
+    app.keep().unwrap();
+    let mut reopened = App::offline(&["luna", "sol"]);
+    reopened.agents[0].harness = crate::harness::Kind::OpenAi;
+    reopened.paths.data = dir.path().to_path_buf();
+    assert!(reopened.restore());
+    assert!(reopened.entries.iter().find(|e| e.text.starts_with("Write old.txt")).unwrap().patch.is_none());
+    let denied = reopened.entries.iter().find(|e| e.text.starts_with("Write denied.txt")).unwrap();
+    assert!(denied.patch.as_ref().is_some_and(|p| p.files.is_empty() && !p.uncertain));
+    assert!(!denied.diff.is_empty(), "legacy readers retain the first file's proposed diff");
+    cards(&reopened);
+}
+
+#[test]
 fn an_edit_is_a_numbered_diff_and_a_long_one_folds() {
     let s = |m: Mark, l: &str| (m, l.to_owned());
     // two lines of context before line 5, the change, one after
@@ -10402,7 +10468,8 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     // the error is in those lines, not said again in the head
     assert!(tool.props().get("note").is_none());
     // an older one, its output no longer held, still says it
-    assert_eq!(tool_card("alice", "Bash cargo test → exit 101: error[E0425]", None, "error", 0, true, false).props()["note"], "error[E0425]");
+    let line = tool_line("Bash cargo test → exit 101: error[E0425]");
+    assert_eq!(tool_card_parts("alice", line, ToolStyle::from_heading("Bash", ""), "error", 0, true, false).props()["note"], "error[E0425]");
     assert_eq!((tool.props()["collapsed"].clone(), tool.props()["preview"]["tail"].clone()), (serde_json::json!(true), serde_json::json!(3)));
     assert_eq!(tool.child_nodes()[0].props()["text"], "Compiling\nerror[E0425]");
     assert_eq!(main.child_nodes()[kinds.len() - 1].props()["side"], "end");

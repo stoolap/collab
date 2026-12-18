@@ -93,6 +93,55 @@ fn tool_icon_shot_fixture() {
     let _ = record(&dir.join("tool-icons.jsonl"), &mut app);
 }
 
+#[test]
+#[ignore = "export native patch tool rows for the Tern and web shots"]
+fn refused_patch_shot_fixture() {
+    use crate::harness::native::patch::{RecordedFile, RecordedHunk, RecordedPatch, shown};
+    use crate::tui::AgentEvent;
+
+    let dir = std::env::var_os("COLLAB_PATCH_ROW_RECORDS").unwrap();
+    let mut app = App::offline(&["luna", "sol"]);
+    app.agents[0].harness = crate::harness::Kind::OpenAi;
+    for (member, id, name, input, patch, result) in [
+        (0, "bash", "Bash".into(), json!({"command": "nl -ba src/check.rs"}), None, Ok("one")),
+        (0, "single", "Write".into(), json!({"file_path": "src/check.rs", "content": "one"}), None, Err("apply_patch refused: cannot write this file.")),
+        (0, "move", "mcp__collab__move_lines".into(), json!({"source": "src/check.rs", "target": "src/next.rs", "first": 20, "last": 21}), None, Ok("moved")),
+        (
+            1,
+            "multi",
+            "Write".into(),
+            json!({"file_path": "src/other.rs", "content": "one"}),
+            Some(RecordedPatch::default()),
+            Err("apply_patch refused: check the path."),
+        ),
+        (
+            1,
+            "confirmed",
+            "Write".into(),
+            json!({"file_path": "src/kept.rs", "content": "one"}),
+            Some(RecordedPatch {
+                files: vec![RecordedFile::new("src/kept.rs".into(), vec![RecordedHunk { old_start: 1, new_start: 1, lines: vec!["+one".into()] }])],
+                uncertain: true,
+            }),
+            Err("apply_patch refused: could not restore the file."),
+        ),
+    ] {
+        app.agent_event(member, AgentEvent::ToolUse { id: id.into(), name, input });
+        if let Some(patch) = patch {
+            app.agent_event(member, AgentEvent::PatchRecorded { id: id.into(), patch });
+        }
+        app.agent_event(member, AgentEvent::ToolResult { id: id.into(), is_error: result.is_err(), text: result.unwrap_or_else(|err| err).into() });
+    }
+    let (name, input) = shown("*** Begin Patch\n*** Add File: ready.rs\n+ready\n*** End Patch", Path::new(""));
+    app.agent_event(1, AgentEvent::ToolUse { id: "success".into(), name, input });
+    app.agent_event(1, AgentEvent::ToolResult { id: "success".into(), is_error: false, text: "ok".into() });
+    app.agent_event(1, AgentEvent::Text("Checked the files.".into()));
+    let path = Path::new(&dir).join("patch-rows.jsonl");
+    let _ = std::fs::remove_file(&path);
+    let log: String = record_as(&path, &mut app, SurfaceOptions::inline()).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
+    std::fs::write(&path, log).unwrap();
+}
+
 /// The Members window and /model picker of an eleven-member group with
 /// models of three providers and two of the user's endpoints, to shoot
 /// the same records in Tern and the web: members.jsonl and model.jsonl.

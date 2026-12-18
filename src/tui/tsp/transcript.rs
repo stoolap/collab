@@ -324,21 +324,38 @@ impl App {
             }
             Kind::Tool(state) => {
                 let status = tool_status(state);
+                let mut line = tool_line(&e.text);
+                let style = e.tool_style.unwrap_or_else(|| ToolStyle::from_heading(line.name, &e.text));
+                // Older native stream rows kept the proposed diff even on refusal.
+                let old_refusal = (e.patch.is_none()
+                    && state == ToolState::Failed
+                    && matches!(line.name, "Write" | "Edit" | "MultiEdit")
+                    && line.why.starts_with("apply_patch refused:")
+                    && e.agent.is_some_and(|a| matches!(self.agents[a].harness, crate::harness::Kind::OpenAi | crate::harness::Kind::Others)))
+                .then(|| crate::harness::native::patch::RecordedPatch { uncertain: line.why.contains("; these could not be put back:"), ..Default::default() });
+                let patch = e.patch.as_ref().or(old_refusal.as_ref()).filter(|_| state != ToolState::Running);
+                let size = patch.map(|p| match p.counts() {
+                    (0, 0) => String::new(),
+                    (0, removed) => format!("−{removed}"),
+                    (added, 0) => format!("+{added}"),
+                    (added, removed) => format!("+{added} −{removed}"),
+                });
+                line.size = size.as_deref().unwrap_or(line.size);
                 // a failure's last lines show in its body: its head does not
                 // say the error again
                 let out = if self.carries(i) { output(&e.detail) } else { "" };
+                let out = if patch.is_some() && state == ToolState::Failed && out.is_empty() { line.why } else { out };
                 let tail = state == ToolState::Failed && e.diff.is_empty() && !out.is_empty();
                 let run = if self.filter == Filter::All { 0 } else { e.run };
                 let serial = e.serial;
-                let mut t =
-                    timed(tool_card(&e.who, &e.text, e.tool_style, status, run, !tail, named).key(serial), e.remote_start.unwrap_or(e.since), e.took, state)
-                        .on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
+                let path = line.target;
+                let head = tool_card_parts(&e.who, line, style, status, run, !tail && patch.is_none(), named).key(serial);
+                let mut t = timed(head, e.remote_start.unwrap_or(e.since), e.took, state).on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
                 // a call the model still writes: "42 lines · Preparing"
                 if let Some(lines) = e.preparing.filter(|_| state == ToolState::Running) {
                     t = t.prop("meta", (!named).then(|| format!("@{}", e.who)).into_iter().chain(prepared(lines)).collect::<Vec<_>>());
                 }
                 if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
-                    let path = tool_line(&e.text).target;
                     let lang = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or_default();
                     let t = t.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "tail": super::super::CODE_TAIL }));
                     // an edit's signed lines as the finished card's diff, on
@@ -381,23 +398,8 @@ impl App {
                         t = t.child(ui::button(label).key("steps").size(ui::ButtonSize::Sm).on_click(Msg::Open(format!("{}/{}", e.who, e.call))));
                     }
                 }
-                if let Some(patch) = e.patch.as_ref().filter(|_| state != ToolState::Running) {
-                    let (added, removed) = patch.counts();
-                    let mut meta = Vec::new();
-                    if !named {
-                        meta.push(format!("@{}", e.who));
-                    }
-                    if added > 0 || removed > 0 {
-                        meta.push(match (added, removed) {
-                            (0, removed) => format!("−{removed}"),
-                            (added, 0) => format!("+{added}"),
-                            _ => format!("+{added} −{removed}"),
-                        });
-                    }
-                    t = t.prop("meta", meta).prop("collapsible", true).prop("collapsed", true);
-                    if patch.uncertain {
-                        t = t.prop("note", "Some file changes could not be verified.");
-                    }
+                if let Some(patch) = patch {
+                    t = t.prop("collapsible", true).prop("collapsed", true);
                     // Confirmed changes from a failed rollback are still recorded.
                     // Give them a completed child, not a successful call status.
                     let mut changes = ui::node(if state == ToolState::Failed { "tool" } else { "col" }).key("patch");
@@ -418,7 +420,6 @@ impl App {
                     }
                 } else if !e.diff.is_empty() {
                     // numbered lines in the file's colors
-                    let path = tool_line(&e.text).target;
                     // the head names the line the change starts at: "lib.rs:5"
                     if let Some((Mark::At, at)) = e.diff.first()
                         && let Some(n) = at.strip_prefix("@@ line ")
@@ -440,7 +441,7 @@ impl App {
                 {
                     t = t.child(cmd);
                 }
-                if (e.diff.is_empty() || e.patch.as_ref().is_some_and(|p| p.uncertain)) && !out.is_empty() {
+                if (e.diff.is_empty() || patch.is_some_and(|p| state == ToolState::Failed || p.uncertain)) && !out.is_empty() {
                     t = t.child(output_node(e, out, "out".into()));
                     // a failed test, CI run or build shows what failed, any
                     // other failure its last lines
@@ -449,6 +450,10 @@ impl App {
                     } else if state == ToolState::Failed {
                         t = t.prop("preview", serde_json::json!({ "tail": 3 }));
                     }
+                }
+                // Keep the uncertainty visible in the tail, not over the tool's name.
+                if patch.is_some_and(|p| p.uncertain) {
+                    t = t.child(ui::text("Some file changes could not be verified.").key("patch-warning")).prop("preview", serde_json::json!({ "tail": 3 }));
                 }
                 t
             }
