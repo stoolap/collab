@@ -82,6 +82,8 @@ function misplacedFiles(files: string[]): string[] {
     "tsp/terminal.ts", "tsp/sheet.ts", "tsp/theme.css", "tsp/TERN-LICENSE.txt",
     "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/scroll-intent.ts", "tsp/input/tray-keys.ts",
     "tsp/content/blobs.ts", "tsp/content/highlight.tsx", "tsp/content/markdown-tokens.ts", "tsp/content/svg.ts",
+    "tsp/content/line-lexer.ts", "tsp/content/source-color-worker.ts", "tsp/content/source-colors.ts",
+    "tsp/content/source-grammar.ts", "tsp/content/source-syntax.tsx",
   ]);
   return files.flatMap(file => {
     if (!file.includes("/")) return [`src/${file}: use a source subdirectory`];
@@ -364,7 +366,7 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
 }
 
 function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
-  const allowed = ["lucide", "marked", "react", "react-dom"];
+  const allowed = ["lucide", "marked", "react", "react-dom", "refractor"];
   return [
     ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
     ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),

@@ -2,6 +2,8 @@ import { memo, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
 import { highlight, language } from "../content/highlight";
+import type { SourceColors } from "../content/source-colors";
+import { coloredLine } from "../content/source-syntax";
 import { Icon } from "./symbols";
 
 const encoder = new TextEncoder();
@@ -19,8 +21,8 @@ export function excerpt(line: string) {
   return { line: head, extra: Array.from(line.slice(head.length)).length };
 }
 
-const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark }: {
-  value: string; lang: string; lineNo: number; gutter: boolean; mark?: Record<string, unknown>;
+const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark, colors, row = 0 }: {
+  value: string; lang: string; lineNo: number; gutter: boolean; mark?: Record<string, unknown>; colors?: SourceColors; row?: number;
 }) {
   const { line, extra } = excerpt(value);
   const ranges = Array.isArray(mark?.ranges) ? mark.ranges : [];
@@ -40,7 +42,7 @@ const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark }: {
   }) : undefined;
   return <div className={classes("sf-ln", !!mark && "mk")} data-tone={tone(mark)}>
     {gutter && <span className="sf-gut" aria-hidden="true">{lineNo}</span>}
-    <span className="sf-lt">{body}{highlight(bytes && decoder ? decoder.decode(bytes.subarray(at)) : line, lang, at)}{extra > 0 && <span className="sf-elided">… {extra} more characters</span>}</span>
+    <span className="sf-lt">{body}{colors && !bytes ? coloredLine(line, colors, row) : highlight(bytes && decoder ? decoder.decode(bytes.subarray(at)) : line, lang, at)}{extra > 0 && <span className="sf-elided">… {extra} more characters</span>}</span>
   </div>;
 });
 
@@ -50,7 +52,9 @@ export function More({ count, open, tail, kind, toggle }: { count: number; open:
     <Icon name={open || tail ? "chevron-up" : "chevron-down"} /></button>;
 }
 
-export function CodeView({ node: { props: p }, attrs }: { node: Pick<NodeView["node"], "props">; attrs: Pick<NodeView["attrs"], "className" | "style"> }) {
+export function CodeView({ node: { props: p }, attrs, colors, rowOffset = 0 }: {
+  node: Pick<NodeView["node"], "props">; attrs: Pick<NodeView["attrs"], "className" | "style">; colors?: SourceColors; rowOffset?: number;
+}) {
   const lines = sourceLines(text(p.text) ?? "");
   const lang = language(text(p.lang), text(p.path));
   const path = text(p.path);
@@ -75,7 +79,7 @@ export function CodeView({ node: { props: p }, attrs }: { node: Pick<NodeView["n
       const prev = valid && i > 0 ? nums[i - 1] : n - 1;
       const mark = marks.get(n);
       const gap = n !== prev + 1 && !(tone(mark) === "accent" && tone(marks.get(prev)) === "accent");
-      return <div key={n}>{gap && <div className="sf-ln sf-gap" aria-hidden="true">…</div>}<CodeLine value={value} lang={lang} lineNo={n} gutter={gutter} mark={mark} /></div>;
+      return <div key={n}>{gap && <div className="sf-ln sf-gap" aria-hidden="true">…</div>}<CodeLine value={value} lang={lang} lineNo={n} gutter={gutter} mark={mark} colors={colors} row={colors ? rowOffset + i : undefined} /></div>;
     })}</div></div>
     {more && <More count={lines.length - limit} kind="code" open={open} toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />}
   </div>;

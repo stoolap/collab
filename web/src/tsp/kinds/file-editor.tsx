@@ -1,6 +1,8 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { localButton } from "../common";
 import { highlight, language, supportsHighlight } from "../content/highlight";
+import { sourceLanguage, type SourceColors } from "../content/source-colors";
+import { coloredLine, useSourceColors, type SourceSyntax } from "../content/source-syntax";
 import type { ViewStore } from "../store";
 import { Modal } from "./modal";
 
@@ -62,22 +64,24 @@ function visibleLines(text: string, lines: number, first: number, count: number)
   return rows;
 }
 
-const ColorLine = memo(function ColorLine({ text, lang }: { text: string; lang: string }) {
-  return <>{highlight(text, lang)}{"\n"}</>;
+const ColorLine = memo(function ColorLine({ text, lang, colors, row }: { text: string; lang: string; colors?: SourceColors; row: number }) {
+  return <>{colors ? coloredLine(text, colors, row) : highlight(text, lang)}{"\n"}</>;
 });
 
 /**
  * The browser's own text area over a file, with line numbers beside it: lines do not wrap, so each number stays
  * beside its line. Tab indents; Esc leaves the field, so a second Esc closes the window.
  */
-export function FileEditor({ initial, path, label, indent, onText, onLeave }: {
-  initial: string; path: string; label: string; indent: string; onText(text: string): void; onLeave(): void;
+export function FileEditor({ initial, path, label, indent, syntax, onText, onLeave }: {
+  initial: string; path: string; label: string; indent: string; syntax: SourceSyntax; onText(text: string): void; onLeave(): void;
 }) {
   const area = useRef<HTMLTextAreaElement>(null);
   const lang = language(undefined, path);
   const [source, setSource] = useState(initial);
   const lines = useMemo(() => lineCount(source), [source]);
   const [composing, setComposing] = useState(false);
+  const grammar = sourceLanguage(path);
+  const colors = useSourceColors(syntax, grammar, composing ? "" : source, source === initial ? 0 : 120);
   // Only the numbers in view are drawn: a column of every number in a long file is laid out again on each key.
   const [view, setView] = useState({ top: 0, left: 0, width: 0, height: 0, line: 1 });
   const measure = () => {
@@ -102,8 +106,9 @@ export function FileEditor({ initial, path, label, indent, onText, onLeave }: {
   const first = Math.max(0, Math.min(lines - 1, Math.floor(view.top / view.line)));
   const count = Math.min(lines - first, Math.ceil(view.height / view.line) + 1);
   const numbers = useMemo(() => Array.from({ length: count }, (_, i) => first + i + 1).join("\n"), [first, count]);
-  const rows = useMemo(() => supportsHighlight(lang) && view.height && !composing
-    ? visibleLines(source, lines, first, count) : undefined, [lang, view.height, composing, source, lines, first, count]);
+  const colored = grammar ? !!colors : supportsHighlight(lang);
+  const rows = useMemo(() => colored && view.height && !composing
+    ? visibleLines(source, lines, first, count) : undefined, [colored, view.height, composing, source, lines, first, count]);
   const y = first * view.line - view.top;
   return <div className="sf-file-editor" data-colored={rows ? "" : undefined} style={{ ["--sf-file-digits" as string]: String(lines).length }}>
     <div className="sf-file-gutter" aria-hidden="true">
@@ -111,7 +116,7 @@ export function FileEditor({ initial, path, label, indent, onText, onLeave }: {
     </div>
     {rows && <div className="sf-file-colors" aria-hidden="true" style={{ width: view.width, height: view.height }}>
       <div style={{ transform: `translate(${-view.left}px, ${y}px)` }}>
-        {rows.map((text, index) => <ColorLine key={first + index} text={text} lang={lang} />)}
+        {rows.map((text, index) => <ColorLine key={first + index} text={text} lang={lang} colors={colors} row={first + index} />)}
       </div>
     </div>}
     <textarea ref={area} defaultValue={initial} wrap="off" spellCheck={false} autoCapitalize="off" autoComplete="off" autoCorrect="off"

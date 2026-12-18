@@ -560,6 +560,39 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await harness("key", "Escape");
     await wait(`!${node(".sf-file-viewer")}`);
   }
+  const webSource = '<!-- note\ncontinues -->\n<div title="&amp;">Open</div>\n<style>.x { color: red; }</style>\n<script>let n = 7; window.sourceRan = true;</script>';
+  const sourceFiles = {
+    "index.HTML": [webSource, "keyword", "let"],
+    "main.css": [".x { color: red; }", "type", "color"],
+    "config.toml": ['title = "Paper Kite"', "string", '"Paper Kite"'],
+    "config.yml": ["enabled: true", "constant", "true"],
+    "Dockerfile": ["FROM alpine:3.21", "keyword", "FROM"],
+  };
+  for (const dark of [false, true]) {
+    await evaluate(`Object.assign(projectDisk, ${JSON.stringify(Object.fromEntries(Object.entries(sourceFiles).map(([name, [value]]) => [name, value])))})`);
+    await draw(dark);
+    for (const [name, [value, color, word]] of Object.entries(sourceFiles)) {
+      await openFile(name);
+      const found = (scope, token, text) => `[...${root}.querySelectorAll('${scope} .tk-${token}')].some(el => el.textContent === ${JSON.stringify(text)})`;
+      await wait(found(".sf-file-viewer", color, word));
+      assert.equal(await evaluate(`[...${root}.querySelectorAll('.sf-file-viewer .sf-lt')].map(el => el.textContent).join('\\n')`), value);
+      if (shots) await capture(`project-source-${name}-${dark ? "dark" : "light"}`);
+      if (name === "index.HTML") {
+        assert.equal(await evaluate("window.sourceRan"), undefined, "project HTML is shown as text, never run");
+        await wait(found(".sf-file-viewer", "type", "color"));
+        await edit();
+        await wait(found(".sf-file-colors", "keyword", "let"));
+        await typeAtEnd("\n<!-- changed -->");
+        await wait(found(".sf-file-colors", "comment", "<!-- changed -->"));
+        if (shots) await capture(`project-source-html-edit-${dark ? "dark" : "light"}`);
+        await harness("key", "Meta+z");
+        await wait(`${area}.value === ${JSON.stringify(value)} && !${node(".sf-file-dirty")}`);
+        await harness("key", "Escape");
+      }
+      await harness("key", "Escape");
+      await wait(`!${node(".sf-file-viewer")}`);
+    }
+  }
   // Keys in a 1 MB file: from the key to the next frame.
   await draw(false);
   await openFile("build.rs");

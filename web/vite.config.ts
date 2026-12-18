@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "vite";
+import { defaultClientConditions, defineConfig } from "vite";
 import { installColors, installIcons, installManifest, manifestPath } from "./tools/install.ts";
 import { licenses } from "./tools/licenses.ts";
 
@@ -14,6 +14,12 @@ function favicon() {
 
 export default defineConfig({
   cacheDir: ".vite",
+  worker: { format: "es" },
+  // Refractor's entity decoder must select its DOM-free worker export.
+  resolve: { conditions: ["worker", ...defaultClientConditions] },
+  // Vite's page scan does not follow worker entries. Prebundle their imports in dev
+  // so opening the first source file does not optimize dependencies and reload the page.
+  optimizeDeps: { include: ["refractor/core", "refractor/css", "refractor/markup", "refractor/toml", "refractor/yaml", "refractor/docker"] },
   plugins: [
     {
       name: "collab-logo",

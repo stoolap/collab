@@ -1,6 +1,8 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { localButton, plain } from "../common";
 import { splitBlocks } from "../content/markdown-tokens";
+import { sourceColorLimit, sourceLanguage } from "../content/source-colors";
+import { SourceSyntax, useSourceColors } from "../content/source-syntax";
 import type { ViewStore } from "../store";
 import { CodeView, sourceLines } from "./code";
 import { FileEditor, FileQuestion, diskText, editorText, indentUnit, lineEnds } from "./file-editor";
@@ -41,7 +43,7 @@ function FileMarkdown({ source, path, provider }: { source: string; path: string
 
 const pageLines = 500;
 
-function Source({ lines, path, line }: { lines: string[]; path: string; line?: number }) {
+function Source({ source, lines, path, line, syntax }: { source: string; lines: string[]; path: string; line?: number; syntax: SourceSyntax }) {
   const selected = line === undefined ? undefined : Math.min(line, lines.length);
   const [page, setPage] = useState(() => Math.floor(((selected ?? 1) - 1) / pageLines));
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -53,13 +55,16 @@ function Source({ lines, path, line }: { lines: string[]; path: string; line?: n
   const offset = page * pageLines;
   const end = Math.min(offset + pageLines, lines.length);
   const body = lines.slice(offset, end).join("\n");
+  const grammar = sourceLanguage(path);
+  const colorText = useMemo(() => grammar && source.length <= sourceColorLimit ? source.replaceAll("\r\n", "\n") : "", [grammar, source]);
+  const colors = useSourceColors(syntax, grammar, colorText);
   return <>
     {lines.length > pageLines && <nav className="sf-file-pages" aria-label="Source pages">
       <button type="button" disabled={!page} onClick={() => setPage(page - 1)}>Previous lines</button>
       <span aria-live="polite">{offset + 1}–{end} of {lines.length}</span>
       <button type="button" disabled={end === lines.length} onClick={() => setPage(page + 1)}>Next lines</button>
     </nav>}
-    <div ref={bodyRef}><CodeView node={{ props: { text: body, path, start: offset + 1, numbers: true, wrap: false,
+    <div ref={bodyRef}><CodeView colors={colors} rowOffset={offset} node={{ props: { text: body, path, start: offset + 1, numbers: true, wrap: false,
       marks: selected === undefined ? undefined : [{ line: selected }] } }} attrs={{ className: "sf sf-code" }} /></div>
   </>;
 }
@@ -103,6 +108,8 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   const [editing, setEditing] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
+  const syntax = useMemo(() => new SourceSyntax(), []);
+  useEffect(() => () => syntax.close(), [syntax]);
   const [note, setNote] = useState<string>();
   const [asking, setAsking] = useState<Asking>();
   // The version on disk when a save found the file changed: the bar above the text offers it (as Tern 0.9.60).
@@ -225,10 +232,10 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     </header>
     <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
-        : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent}
+        : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent} syntax={syntax}
           onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>
           : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
-            : <Source lines={lines} path={path} line={line} />}
+            : <Source source={result.source} lines={lines} path={path} line={line} syntax={syntax} />}
     </div>
     {questions}
   </Modal>;
