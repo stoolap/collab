@@ -86,14 +86,26 @@
 .sf-overlay.at-side.inset > .sf-ov-card { border-radius: var(--theme-radius-card); }
 /* A flush panel beside the Reader has a single seam, not a floating frame. */
 .sf-overlay[data-beside]:not(.modal, .inset):is(.sf-file-sheet, .side-right) {
+  --sf-junction-radius: var(--theme-radius-small);
   & > .sf-ov-card { box-shadow: none; }
-  /* Continue the stream's top rule without moving the panel heading. */
-  & > .sf-ov-card::after {
-    content: ""; position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
-  }
   &.side-left > .sf-ov-card { border-right: var(--theme-panel-divider); }
   &.side-right > .sf-ov-card { border-left: var(--theme-panel-divider); }
   & > .sf-ov-card > .sf-ov-head { border-bottom: var(--theme-panel-divider); box-shadow: none; }
+  /* Extend the panel's surface behind the Reader's corner. Both parts follow the sliding card. */
+  & > .sf-ov-card::before, & > .sf-ov-card::after {
+    content: ""; position: absolute; top: 0; width: var(--sf-junction-radius); height: var(--sf-junction-radius);
+    pointer-events: none;
+  }
+  & > .sf-ov-card::before { background: var(--sf-glass); }
+  & > .sf-ov-card::after { background: var(--page); border-top: var(--theme-panel-divider); }
+  &.side-left > .sf-ov-card {
+    &::before, &::after { left: 100%; }
+    &::after { border-left: var(--theme-panel-divider); border-top-left-radius: var(--sf-junction-radius); }
+  }
+  &.side-right > .sf-ov-card {
+    &::before, &::after { right: 100%; }
+    &::after { border-right: var(--theme-panel-divider); border-top-right-radius: var(--sf-junction-radius); }
+  }
 }
 /* Side sheets use the panel's text measure, not the main stream's. */
 .sf-reader .sf-overlay.at-side {

@@ -159,7 +159,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await evaluate(`${node(row("docs"))}.focus()`);
     const dims = await evaluate(`(() => {
       const p = ${node(".sf-file-card")}, box = p.getBoundingClientRect();
-      return { left: box.left, width: box.width, spill: p.scrollWidth - p.clientWidth, notes: p.querySelector('.sf-file-note').textContent };
+      const rows = p.querySelector('.sf-file-rows');
+      return { left: box.left, width: box.width, spill: rows.scrollWidth - rows.clientWidth, notes: p.querySelector('.sf-file-note').textContent };
     })()`);
     assert.ok(Math.abs(dims.left) <= 1 && dims.width === 300 && dims.spill <= 1, JSON.stringify(dims));
     assert.equal(dims.notes, "6 more");
@@ -225,31 +226,47 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   const messageCard = node('[data-id="messages"] .sf-ov-card');
   const settled = () => wait(`[...${root}.querySelectorAll('.sf-overlay[data-beside] > .sf-ov-card')]
     .every(card => card.getAnimations().every(animation => !animation.pending && animation.playState !== 'running'))`);
-  const verifyTopLine = async state => {
-    await settled();
+  const verifyTopLine = async (state, moving = false) => {
+    if (!moving) await settled();
     const clip = await evaluate(`(() => {
       const {x, y, width} = ${node(".sf-reader")}.getBoundingClientRect();
-      return {x, y, width, height: 1, scale: 1};
+      return {x, y, width, height: 9, scale: 1};
     })()`);
+    const panels = await evaluate(`[...${root}.querySelectorAll('.sf-overlay[data-beside]:not(.inset) > .sf-ov-card')].map(card => {
+      const {left, right} = card.getBoundingClientRect();
+      return {left, right, seam: card.parentElement.classList.contains('side-left') ? right - 1 : left,
+        fill: getComputedStyle(card).backgroundColor};
+    })`);
     const { data } = await send("Page.captureScreenshot", { format: "png", clip });
-    const firstGap = await evaluate(`(async () => {
+    const problem = await evaluate(`(async () => {
       const bytes = Uint8Array.from(atob(${JSON.stringify(data)}), value => value.charCodeAt(0));
       const image = await createImageBitmap(new Blob([bytes], {type: 'image/png'}));
-      const ctx = new OffscreenCanvas(image.width, 1).getContext('2d', {willReadFrequently: true});
+      const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d', {willReadFrequently: true});
       ctx.drawImage(image, 0, 0);
-      const row = ctx.getImageData(0, 0, image.width, 1).data;
+      const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
       ctx.fillStyle = getComputedStyle(${node(".sf-reader")}, '::before').borderTopColor;
       ctx.fillRect(0, 0, 1, 1);
       const expected = ctx.getImageData(0, 0, 1, 1).data;
-      for (let i = 0; i < row.length; i += 4) {
-        const actual = row.slice(i, i + 4);
-        if (!actual.every((channel, j) => channel === expected[j])) {
-          return { x: i / 4, actual: [...actual], expected: [...expected] };
-        }
+      const same = (x, y, color) => color.every((channel, i) => pixels[4 * (y * image.width + x) + i] === channel);
+      const panels = ${JSON.stringify(panels)};
+      for (const panel of panels) {
+        ctx.fillStyle = panel.fill;
+        ctx.fillRect(0, 0, 1, 1);
+        panel.color = ctx.getImageData(0, 0, 1, 1).data;
+      }
+      for (let x = 0; x < image.width; x++) {
+        if (panels.some(panel => Math.abs(x - panel.seam) <= 7)) continue;
+        const panel = panels.find(panel => x >= panel.left && x < panel.right);
+        if (!same(x, 0, panel?.color ?? expected)) return { top: x };
+      }
+      for (const panel of panels) {
+        const x = Math.round(panel.seam);
+        if (${!moving} && !same(x, 0, panel.color)) return { square: x };
+        if (${!moving} && !same(x, 8, expected)) return { missingDivider: x };
       }
       return null;
     })()`);
-    assert.equal(firstGap, null, `the top line has no gap (${state}): ${JSON.stringify(firstGap)}`);
+    assert.equal(problem, null, `the top line meets the divider (${state}): ${JSON.stringify(problem)}`);
   };
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   for (const dark of [true, false]) {
@@ -285,7 +302,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.deepEqual(panels.files.heading, panels.messages.heading, "the panel heading lines align and match");
     assert.deepEqual(panels.files.heading.slice(1), ["1px", panels.files.edge, "none"], "the heading has one divider in the edge color");
     assert.equal(panels.files.edge, panels.messages.edge);
-    assert.deepEqual(panels.line, ["absolute", "0px", "300px", "400px", "1px", panels.files.edge, "none"],
+    assert.deepEqual(panels.line, ["absolute", "0px", "0px", "0px", "1px", panels.files.edge, "none"],
       "the rule sits at the Reader's very top and does not use any space or capture presses");
     assert.deepEqual(panels.files.border, ["0px", "1px", "0px", "0px"]);
     assert.deepEqual(panels.messages.border, ["0px", "0px", "0px", "1px"]);
@@ -295,6 +312,13 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await verifyTopLine("tree and Messages");
     console.log(`Chromium: 1470 px (${dark ? "dark" : "light"}): ${panels.left} px tree, ${panels.conversation} px conversation (${panels.column} px text), ${panels.right} px Messages`);
     if (shots) await capture(`project-files-and-messages-1470-${dark ? "dark" : "light"}`);
+    assert.equal(await evaluate(`(() => {
+      const viewport = ${node(".sf-main-viewport")};
+      viewport.scrollTop = 180;
+      return viewport.scrollTop;
+    })()`), 180);
+    await verifyTopLine("tree and Messages while reading back");
+    if (shots) await capture(`project-junction-scrolled-${dark ? "dark" : "light"}`);
     await clickKind('.sf-file-card [aria-label="Close project files"]');
     await wait(`!${node(".sf-file-card")}`);
     for (const width of [1100, 360, 1470]) {
@@ -317,6 +341,27 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await clickKind("folder");
     await wait(`${node(".sf-reader")}?.style.getPropertyValue('--sf-reader-left') === '300px'`);
     await verifyTopLine("tree only");
+    await clickKind('.sf-file-card [aria-label="Close project files"]');
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    await wait(`!${node('.sf-file-sheet .sf-file-card')}`);
+    const middle = async (selector, state) => {
+      const card = node(selector);
+      await wait(`${card}?.getAnimations().length`);
+      await evaluate(`(() => {
+        for (const animation of ${card}.getAnimations()) {
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration * .16;
+        }
+      })()`);
+      await verifyTopLine(state, true);
+      if (shots) await capture(`project-junction-${state}-${dark ? "dark" : "light"}`);
+      await evaluate(`${card}.getAnimations().forEach(animation => animation.finish())`);
+    };
+    await clickKind("folder");
+    await middle('.sf-file-sheet:not(.sf-sheet-exit) .sf-file-card', "entrance");
+    await clickKind('.sf-file-card [aria-label="Close project files"]');
+    await middle('.sf-file-sheet.sf-sheet-exit .sf-file-card', "exit");
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   }
   await send("Emulation.setEmulatedMedia", { features: [] });
   console.log("Chromium: project links and previews still work; Markdown measures match the stream");

@@ -60,6 +60,9 @@
   content: ""; position: absolute; top: 0; left: var(--sf-reader-left, 0px); right: var(--sf-reader-right, 0px);
   border-top: var(--theme-panel-divider); pointer-events: none;
 }
+/* Keep the rule under a moving panel. The panel draws its junction at its visible edge. */
+.sf-reader:has(> .sf-layer > .sf-file-sheet[data-beside]:not(.sf-hidden))::before { left: 0; }
+.sf-reader:has(> .sf-layer > .sf-overlay.side-right[data-beside]:not(.modal, .inset, .sf-hidden))::before { right: 0; }
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
