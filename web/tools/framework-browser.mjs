@@ -78,7 +78,7 @@ async function runChecks() {
   for (const { name, driver, executablePath } of dock) {
     browser = await driver.launch({ executablePath });
     try {
-      await verifyLiveColors(base, name, browser);
+      await verifyLiveColors(base, name, browser, shots);
       await verifyDockMotion(base, shots, name, browser);
     }
     finally { await browser.close(); browser = undefined; }
