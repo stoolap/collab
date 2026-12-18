@@ -51,7 +51,7 @@ fn request(head: &[u8]) -> io::Result<Request> {
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next();
     let path = first.next().unwrap_or_default();
-    let post = method == Some("POST") && matches!(path, "/attachment" | "/image-preview");
+    let post = method == Some("POST") && matches!(path, "/attachment" | "/image-preview" | "/files" | "/file");
     if (method != Some("GET") && !post)
         || first.next() != Some("HTTP/1.1")
         || first.next().is_some()

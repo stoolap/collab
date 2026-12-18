@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use super::attachment::{Tab, reject};
+use super::attachment::{Slot, Tab, reject};
 use super::{Shared, wire};
 use crate::harness::native::image::{IMAGE_MAX, kind};
 
@@ -19,58 +19,80 @@ struct Location {
     path: String,
 }
 
-struct Preview<'a> {
+/// A request's hold on one of the tab's read slots. Only the current holder
+/// releases it; a canceled read must not clear the request that replaced it.
+pub(super) struct Reading<'a> {
     shared: &'a Shared,
     id: u64,
+    slot: Slot,
 }
 
-impl Preview<'_> {
+impl Reading<'_> {
     fn current(&self, tab: &Tab) -> bool {
-        tab.reading.as_ref().is_some_and(|(id, _)| *id == self.id)
+        tab.holder(self.slot) == Some(self.id)
     }
 
-    fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         self.shared.lock().active.as_ref().is_some_and(|active| !active.peer.is_closed() && active.attachment.as_ref().is_some_and(|tab| self.current(tab)))
     }
 }
 
-impl Drop for Preview<'_> {
+impl Drop for Reading<'_> {
     fn drop(&mut self) {
         if let Some(tab) = self.shared.lock().active.as_mut().and_then(|active| active.attachment.as_mut()).filter(|tab| self.current(tab)) {
-            tab.reading.take();
+            tab.slot(self.slot).take();
         }
     }
 }
 
-pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
+/// Takes the slot for a permitted request and reads its path. `None`: the request is already answered.
+pub(super) fn claim<'a>(
+    input: &mut BufReader<TcpStream>,
+    shared: &'a Shared,
+    id: u64,
+    request: &wire::Request,
+    length: usize,
+    slot: Slot,
+    permits: impl Fn(&Tab, &wire::Request) -> bool,
+) -> io::Result<Option<(Reading<'a>, String)>> {
     {
         let mut state = shared.lock();
         if !state.waiting.iter().any(|(waiting, _)| *waiting == id) {
-            return Ok(());
+            return Ok(None);
         }
         let tab = state.active.as_mut().filter(|active| !active.peer.is_closed()).and_then(|active| active.attachment.as_mut());
-        let Some(tab) = tab.filter(|tab| tab.permits_preview(request)) else {
+        let Some(tab) = tab.filter(|tab| permits(tab, request)) else {
             drop(state);
-            return reject(input, request, "403 Forbidden", "forbidden");
+            return reject(input, request, "403 Forbidden", "forbidden").map(|()| None);
         };
         if length == 0 || length > REQUEST_MAX {
             drop(state);
-            return reject(input, request, "413 Content Too Large", "request");
+            return reject(input, request, "413 Content Too Large", "request").map(|()| None);
         }
         let socket = input.get_ref().try_clone()?;
-        tab.cancel_preview();
-        tab.reading = Some((id, socket));
+        tab.cancel_read(slot);
+        *tab.slot(slot) = Some((id, socket));
         state.waiting.retain(|(n, _)| *n != id);
     }
-    let preview = Preview { shared, id };
+    let reading = Reading { shared, id, slot };
     let mut body = vec![0; length];
     if wire::read_body(input, &mut body).is_err() {
-        return if preview.active() { reject(input, request, "400 Bad Request", "request") } else { Ok(()) };
+        return if reading.active() { reject(input, request, "400 Bad Request", "request").map(|()| None) } else { Ok(None) };
     }
-    let Some(path) = serde_json::from_slice::<Location>(&body).ok().and_then(|value| resolve(&value.path)) else {
+    match serde_json::from_slice::<Location>(&body) {
+        Ok(location) => Ok(Some((reading, location.path))),
+        Err(_) => reject(input, request, "400 Bad Request", "path").map(|()| None),
+    }
+}
+
+pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
+    let Some((preview, path)) = claim(input, shared, id, request, length, Slot::Read, Tab::permits_preview)? else {
+        return Ok(());
+    };
+    let Some(path) = resolve(&path) else {
         return reject(input, request, "400 Bad Request", "path");
     };
-    let result = read_image(&path, || preview.active());
+    let result = read_file(&path, IMAGE_MAX, || preview.active());
     if !preview.active() {
         return Ok(());
     }
@@ -149,30 +171,31 @@ fn open(path: &Path) -> io::Result<File> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum ReadError {
+pub(super) enum ReadError {
     Size,
     Unavailable,
 }
 
-fn read_image(path: &Path, active: impl Fn() -> bool) -> Result<Vec<u8>, ReadError> {
+/// Reads a regular file of at most `max` bytes, stopping when the request is no longer `active`.
+pub(super) fn read_file(path: &Path, max: u64, active: impl Fn() -> bool) -> Result<Vec<u8>, ReadError> {
     if !active() {
         return Err(ReadError::Unavailable);
     }
     let file = open(path).map_err(|_| ReadError::Unavailable)?;
     let size = file.metadata().map_err(|_| ReadError::Unavailable)?.len();
-    if size > IMAGE_MAX {
+    if size > max {
         return Err(ReadError::Size);
     }
-    read_bytes(file, size as usize, active)
+    read_bytes(file, size as usize, max, active)
 }
 
-fn read_bytes(mut file: impl Read, size: usize, active: impl Fn() -> bool) -> Result<Vec<u8>, ReadError> {
+fn read_bytes(mut file: impl Read, size: usize, max: u64, active: impl Fn() -> bool) -> Result<Vec<u8>, ReadError> {
     let mut bytes = Vec::with_capacity(size);
     let mut chunk = [0; 64 << 10];
     while active() {
         match file.read(&mut chunk) {
             Ok(0) => return Ok(bytes),
-            Ok(n) if (bytes.len() + n) as u64 > IMAGE_MAX => return Err(ReadError::Size),
+            Ok(n) if (bytes.len() + n) as u64 > max => return Err(ReadError::Size),
             Ok(n) => bytes.extend_from_slice(&chunk[..n]),
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(_) => break,
@@ -201,7 +224,7 @@ mod tests {
     #[test]
     fn preview_counts_bytes_beyond_the_opening_size() {
         let grew = io::repeat(0).take(IMAGE_MAX + 1);
-        assert_eq!(read_bytes(grew, 2, || true), Err(ReadError::Size));
+        assert_eq!(read_bytes(grew, 2, IMAGE_MAX, || true), Err(ReadError::Size));
     }
 
     #[test]
@@ -211,8 +234,8 @@ mod tests {
             checks.set(checks.get() + 1);
             checks.get() == 1
         };
-        assert_eq!(read_bytes(io::repeat(0), 2, active), Err(ReadError::Unavailable));
+        assert_eq!(read_bytes(io::repeat(0), 2, IMAGE_MAX, active), Err(ReadError::Unavailable));
         assert_eq!(checks.get(), 2);
-        assert_eq!(read_bytes(io::empty(), 0, || false), Err(ReadError::Unavailable));
+        assert_eq!(read_bytes(io::empty(), 0, IMAGE_MAX, || false), Err(ReadError::Unavailable));
     }
 }

@@ -14,6 +14,7 @@ use crate::harness::native::image::{IMAGE_MAX, kind};
 
 const LABEL: &[u8] = b"collab-web.1 attachment";
 const PREVIEW_LABEL: &[u8] = b"collab-web.1 image preview";
+const FILES_LABEL: &[u8] = b"collab-web.1 files";
 const IDLE_LIMIT: Duration = Duration::from_secs(10);
 const TOTAL_LIMIT: Duration = Duration::from_secs(90);
 const PREFIX: &str = ".collab-upload-";
@@ -25,13 +26,24 @@ pub(super) struct Tab {
     pub ready: bool,
     upload: bool,
     preview: bool,
+    files: bool,
     transfer: Option<(u64, TcpStream)>,
+    /// One file or image the viewer shows; a new read cancels the old one.
     pub(super) reading: Option<(u64, TcpStream)>,
+    /// One folder listing; it never cancels a file read.
+    pub(super) listing: Option<(u64, TcpStream)>,
+}
+
+/// The tab's read slots: a request takes one and cancels the request that held it.
+#[derive(Clone, Copy)]
+pub(super) enum Slot {
+    Read,
+    List,
 }
 
 impl Tab {
-    pub fn new(host: &str, upload: bool, preview: bool, reply: &mut serde_json::Value) -> io::Result<Option<Self>> {
-        if !upload && !preview {
+    pub fn new(host: &str, upload: bool, preview: bool, files: bool, reply: &mut serde_json::Value) -> io::Result<Option<Self>> {
+        if !upload && !preview && !files {
             return Ok(None);
         }
         let key = hmac::Key::new(hmac::HMAC_SHA256, &auth::random::<32>()?);
@@ -42,18 +54,39 @@ impl Tab {
         if preview {
             reply["image_preview"] = json!({ "token": token(PREVIEW_LABEL), "max_bytes": IMAGE_MAX });
         }
-        Ok(Some(Self { host: host.into(), key, ready: false, upload, preview, transfer: None, reading: None }))
+        if files {
+            reply["files"] = json!({ "token": token(FILES_LABEL), "max_bytes": super::tree::FILE_MAX });
+        }
+        Ok(Some(Self { host: host.into(), key, ready: false, upload, preview, files, transfer: None, reading: None, listing: None }))
     }
 
     pub fn cancel(&mut self) {
         if let Some((_, socket)) = self.transfer.take() {
             let _ = socket.shutdown(Shutdown::Both);
         }
-        self.cancel_preview();
+        self.cancel_read(Slot::Read);
+        self.cancel_read(Slot::List);
     }
 
-    pub fn cancel_preview(&mut self) {
-        if let Some((_, socket)) = self.reading.take() {
+    pub(super) fn slot(&mut self, slot: Slot) -> &mut Option<(u64, TcpStream)> {
+        match slot {
+            Slot::Read => &mut self.reading,
+            Slot::List => &mut self.listing,
+        }
+    }
+
+    /// The request that holds the slot.
+    pub(super) fn holder(&self, slot: Slot) -> Option<u64> {
+        match slot {
+            Slot::Read => &self.reading,
+            Slot::List => &self.listing,
+        }
+        .as_ref()
+        .map(|(id, _)| *id)
+    }
+
+    pub(super) fn cancel_read(&mut self, slot: Slot) {
+        if let Some((_, socket)) = self.slot(slot).take() {
             let _ = socket.shutdown(Shutdown::Both);
         }
     }
@@ -64,6 +97,10 @@ impl Tab {
 
     pub fn permits_preview(&self, request: &wire::Request) -> bool {
         self.preview && self.permits(request, "x-collab-image-preview", PREVIEW_LABEL)
+    }
+
+    pub fn permits_files(&self, request: &wire::Request) -> bool {
+        self.files && self.permits(request, "x-collab-files", FILES_LABEL)
     }
 
     fn permits(&self, request: &wire::Request, header: &str, label: &[u8]) -> bool {

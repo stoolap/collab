@@ -40,6 +40,7 @@ struct Client {
     wire: BufReader<TcpStream>,
     host: String,
     page: String,
+    offers_files: bool,
 }
 
 fn tcp(port: u16) -> TcpStream {
@@ -109,7 +110,7 @@ impl Client {
             Sec-WebSocket-Protocol: collab-web.1\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
         )
         .unwrap();
-        let mut client = Self { wire: BufReader::new(stream), host, page: String::new() };
+        let mut client = Self { wire: BufReader::new(stream), host, page: String::new(), offers_files: false };
         let mut line = String::new();
         client.wire.read_line(&mut line).unwrap();
         assert!(line.starts_with("HTTP/1.1 101 "), "{line}");
@@ -120,6 +121,7 @@ impl Client {
         let hello = client.json();
         assert_eq!(hello["t"], "hello");
         client.page = hello["page"].as_str().unwrap().into();
+        client.offers_files = hello["files"] == true;
         client
     }
 
@@ -499,6 +501,170 @@ fn preview_cancels_only_its_previous_read_and_stops_with_the_tab() {
     let mut closing = slow_preview(&new_token);
     server.group_closing(false);
     assert_eq!(closing.read(&mut [0]).unwrap(), 0);
+}
+
+fn project_server(root: &Path) -> (Server, mpsc::Receiver<Attached>) {
+    let (manifest, files) = assets::tests::fixture();
+    server_with_assets(Assets::embedded(manifest.as_bytes(), &files).unwrap(), None, root)
+}
+
+/// Pairs a tab that asks for the project files and image previews; returns (files, preview) tokens.
+fn files_access(tab: &mut Client, server: &Server) -> (String, String) {
+    tab.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "image_preview": true, "files": true }));
+    let opened = tab.json();
+    assert_eq!(opened["files"]["max_bytes"], tree::FILE_MAX);
+    let access = |key| opened[key]["token"].as_str().unwrap().to_owned();
+    (access("files"), access("image_preview"))
+}
+
+fn request_files(port: u16, endpoint: &str, token: &str, length: usize, body: &[u8]) -> TcpStream {
+    let mut socket = tcp(port);
+    write!(
+        socket,
+        "POST {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\nX-Collab-Files: {token}\r\nContent-Length: {length}\r\n\r\n"
+    )
+    .unwrap();
+    socket.write_all(body).unwrap();
+    socket
+}
+
+fn ask_files(port: u16, endpoint: &str, token: &str, path: &str) -> TcpStream {
+    let body = serde_json::to_vec(&json!({ "path": path })).unwrap();
+    request_files(port, endpoint, token, body.len(), &body)
+}
+
+/// The status line, the headers and the body of a whole response.
+fn files_response(mut socket: TcpStream) -> (String, Vec<u8>) {
+    let mut response = Vec::new();
+    socket.read_to_end(&mut response).unwrap();
+    let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    (String::from_utf8(response[..end].to_vec()).unwrap(), response[end + 4..].to_vec())
+}
+
+#[test]
+fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::create_dir_all(root.join("src/.git")).unwrap();
+    fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+    fs::write(root.join("README.md"), "<script>alert(1)</script>\n").unwrap();
+    fs::write(root.join("empty"), "").unwrap();
+    fs::write(root.join("latin1"), b"caf\xe9").unwrap();
+    fs::write(root.join("nul"), b"ok\0").unwrap();
+    fs::File::create(root.join("large")).unwrap().set_len(tree::FILE_MAX + 1).unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("secret"), "x").unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), root.join("away")).unwrap();
+    let (server, inbox) = project_server(root);
+    let port = server.port().unwrap();
+
+    let mut tab = Client::connect(port);
+    let (token, preview_token) = files_access(&mut tab, &server);
+    assert_eq!(uploaded(ask_files(port, "/files", &token, ""), "403")["error"], "forbidden", "not ready yet");
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(uploaded(ask_files(port, "/files", "", ""), "403")["error"], "forbidden");
+    assert_eq!(uploaded(ask_files(port, "/file", &preview_token, "README.md"), "403")["error"], "forbidden");
+
+    let listing = uploaded(ask_files(port, "/files", &token, ""), "200");
+    let names: Vec<_> = listing["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
+    #[cfg(unix)]
+    assert_eq!(names, ["away", "src", "empty", "large", "latin1", "nul", "README.md"]);
+    assert_eq!(listing["more"], 0);
+    assert_eq!(uploaded(ask_files(port, "/files", &token, "src"), "200")["entries"], json!([{ "name": "main.rs", "size": 13 }]));
+
+    let (head, body) = files_response(ask_files(port, "/file", &token, "README.md"));
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n"), "{head}");
+    for header in ["Content-Type: text/plain; charset=utf-8", "Cache-Control: no-store", "X-Content-Type-Options: nosniff"] {
+        assert!(head.contains(&format!("\r\n{header}\r\n")), "{head}");
+    }
+    assert_eq!(body, b"<script>alert(1)</script>\n");
+    let (head, body) = files_response(ask_files(port, "/file", &token, "empty"));
+    assert!(head.starts_with("HTTP/1.1 200 OK\r\n") && head.contains("\r\nContent-Length: 0\r\n") && body.is_empty(), "{head}");
+
+    for (endpoint, path, status, error) in [
+        ("/file", "large", "413", "size"),
+        ("/file", "latin1", "415", "binary"),
+        ("/file", "nul", "415", "binary"),
+        ("/file", "src", "404", "unavailable"),
+        ("/files", "README.md", "404", "unavailable"),
+        ("/file", "missing", "404", "unavailable"),
+        ("/file", "../secret", "400", "path"),
+        ("/file", "src/../README.md", "400", "path"),
+        ("/file", "/etc/hostname", "400", "path"),
+        ("/files", "src/.git", "400", "path"),
+    ] {
+        assert_eq!(uploaded(ask_files(port, endpoint, &token, path), status)["error"], error, "{endpoint} {path}");
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(uploaded(ask_files(port, "/files", &token, "away"), "403")["error"], "outside");
+        assert_eq!(uploaded(ask_files(port, "/file", &token, "away/secret"), "403")["error"], "outside");
+    }
+    let body = br#"{"path":"","extra":1}"#;
+    assert_eq!(uploaded(request_files(port, "/files", &token, body.len(), body), "400")["error"], "path");
+}
+
+#[test]
+fn a_tab_that_does_not_ask_for_files_gets_no_access_and_a_server_without_a_root_offers_none() {
+    let project = tempfile::tempdir().unwrap();
+    let (server, _inbox) = project_server(project.path());
+    let mut tab = Client::connect(server.port().unwrap());
+    assert!(tab.offers_files);
+    tab.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "image_preview": true }));
+    assert!(tab.json().get("files").is_none());
+
+    let (server, _inbox) = project_server(Path::new("/no/such/project"));
+    let mut tab = Client::connect(server.port().unwrap());
+    assert!(!tab.offers_files);
+    tab.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "files": true }));
+    assert!(tab.json().get("files").is_none());
+}
+
+#[test]
+fn a_listing_never_cancels_a_file_read_and_each_slot_stops_with_the_tab() {
+    let project = tempfile::tempdir().unwrap();
+    let (server, inbox) = project_server(project.path());
+    let port = server.port().unwrap();
+    let mut tab = Client::connect(port);
+    let (token, preview_token) = files_access(&mut tab, &server);
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let holder = |slot| server.shared.lock().active.as_ref().and_then(|a| a.attachment.as_ref()?.holder(slot));
+    // A body that never arrives keeps the request holding its slot.
+    let slow = |endpoint: &str, header: &str, token: &str, slot| {
+        let old = holder(slot);
+        let mut socket = tcp(port);
+        write!(
+            socket,
+            "POST {endpoint} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: http://127.0.0.1:{port}\r\n{header}: {token}\r\nContent-Length: 100\r\n\r\n{{"
+        )
+        .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while holder(slot).is_none_or(|id| Some(id) == old) {
+            assert!(Instant::now() < deadline, "the server did not take the {endpoint} request");
+            thread::sleep(Duration::from_millis(5));
+        }
+        socket
+    };
+    let mut file = slow("/file", "X-Collab-Files", &token, attachment::Slot::Read);
+    let mut listing = slow("/files", "X-Collab-Files", &token, attachment::Slot::List);
+    let mut next_listing = slow("/files", "X-Collab-Files", &token, attachment::Slot::List);
+    assert_eq!(listing.read(&mut [0]).unwrap(), 0, "a new listing cancels the old one");
+    file.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    assert!(file.read(&mut [0]).is_err(), "a listing must not cancel a file read");
+    let mut image = slow("/image-preview", "X-Collab-Image-Preview", &preview_token, attachment::Slot::Read);
+    assert_eq!(file.read(&mut [0]).unwrap(), 0, "an image preview takes the viewer's read slot");
+    server.stop_attachment();
+    assert_eq!(image.read(&mut [0]).unwrap(), 0);
+    assert_eq!(next_listing.read(&mut [0]).unwrap(), 0);
+
+    let mut file = slow("/file", "X-Collab-Files", &token, attachment::Slot::Read);
+    let mut listing = slow("/files", "X-Collab-Files", &token, attachment::Slot::List);
+    drop(tab);
+    assert_eq!(file.read(&mut [0]).unwrap(), 0, "closing the tab ends its file read");
+    assert_eq!(listing.read(&mut [0]).unwrap(), 0, "closing the tab ends its listing");
 }
 
 #[test]
