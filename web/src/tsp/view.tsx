@@ -21,8 +21,8 @@ const showTabFocus = (event: KeyboardEvent<HTMLDivElement>) => {
   if (event.key === "Tab") event.currentTarget.setAttribute("data-tab-focus", "");
 };
 const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarget.removeAttribute("data-tab-focus");
-// The Reader's dock height does not inherit, so a new height restyles only the parts that take it (layout.css), not
-// every node of a long transcript. Chromium ignores @property in a shadow root's sheet; a registration is global.
+// The Reader's dock height does not inherit, so a new height does not restyle every node of a long transcript.
+// Chromium ignores @property in a shadow root's sheet; a registration is global.
 try {
   CSS.registerProperty({ name: "--sf-dock-height", syntax: "<length>", inherits: false, initialValue: "0px" });
 } catch { /* registered already, or a browser without registerProperty: the height then inherits as before */ }
@@ -283,12 +283,16 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fil
     const content = body.current!;
     const host = surface.current!;
     const dock = reading ? host.querySelector<HTMLElement>(":scope > .sf-dock") : null;
+    // WebKit can report the new value for an explicit inherit but keep its consumers at zero.
+    const parts = dock && host.querySelectorAll<HTMLElement>(".sf-main-viewport, .sf-main-content, .sf-main-floats, .sf-main-fade");
     let overlap = 0;
     function syncDock() {
-      const height = dock?.getBoundingClientRect().height ?? 0;
+      if (!dock || !parts) return;
+      const height = dock.offsetHeight;
       if (height === overlap) return;
       overlap = height;
-      host.style.setProperty("--sf-dock-height", `${height}px`);
+      const value = `${height}px`;
+      for (let i = 0; i < parts.length; i++) parts[i].style.setProperty("--sf-dock-height", value);
     }
     syncDock();
     if (dock && view.hasAttribute("data-following")) followEnd();
@@ -304,7 +308,10 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fil
     observer.observe(content);
     observer.observe(view);
     if (dock) observer.observe(dock, { box: "border-box" });
-    return () => { observer.disconnect(); host.style.removeProperty("--sf-dock-height"); };
+    return () => {
+      observer.disconnect();
+      parts?.forEach(part => part.style.removeProperty("--sf-dock-height"));
+    };
   }, [followEnd, reading, updateJump]);
   useLayoutEffect(() => {
     const el = surface.current!;

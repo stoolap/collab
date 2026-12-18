@@ -10,6 +10,7 @@ import { verifyBranchSplit } from "./branch-browser.mjs";
 import { verifyRecordedChanges } from "./changes-browser.mjs";
 import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
+import { verifyDockMotion } from "./dock-browser.mjs";
 import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
@@ -31,7 +32,7 @@ import { verifyToolCopy } from "./tool-copy-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
 const args = process.argv.slice(2);
-const families = ["styles", "layout", "input", "recordings", "files"];
+const families = ["styles", "layout", "input", "recordings", "files", "webkit"];
 const selectFamily = args[0] === "--family";
 const family = selectFamily ? args.splice(0, 2)[1] : undefined;
 const run = name => !family || family === name;
@@ -63,6 +64,14 @@ try {
     base = `http://127.0.0.1:${vite.httpServer.address().port}`;
     console.log(`Vite: ${base}`);
   }
+  if (family === "webkit") await verifyDockMotion(base, shots, launched => { browser = launched; });
+  else await chromiumChecks();
+} finally {
+  await close();
+  offInterrupt();
+}
+
+async function chromiumChecks() {
   // Keep the profile next to the web root so pruning can recover it after SIGKILL.
   browser = launchChromium({ profileRoot: ownWork?.path, timeout: 60000, onEvent(message) {
     if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
@@ -148,7 +157,4 @@ try {
     assert.deepEqual(faults.filter(fault => !fault.startsWith("javascript warning: @import rules are not allowed here.")), [],
       "the page logged a refused load, an accessibility warning or an error");
   }
-} finally {
-  await close();
-  offInterrupt();
 }

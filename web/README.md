@@ -377,6 +377,16 @@ The full run shares one Chromium session. Put `--family NAME` before the
 optional address and capture arguments. Use `recordings` to capture the
 corpus or specific kinds, and `styles` with `PALETTE_SHOTS=1`.
 
+Run the dock open/fold check in WebKit with an external Playwright installation:
+
+```sh
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright/index.mjs sh web/browser.sh --family webkit
+```
+
+Use `DOCK_BROWSER=chromium` or `DOCK_BROWSER=firefox` to run the same check
+in another Playwright browser. Pass `. /path/to/shots` after `webkit` to save
+the folded, opening, open and refolded states without a corpus.
+
 On Linux, run `node tests/web-lifecycle.mjs /path/to/collab` with the same
 `CHROMIUM` setting to check process and workspace cleanup after `SIGKILL`.
 

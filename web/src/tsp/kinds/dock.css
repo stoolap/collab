@@ -37,8 +37,9 @@
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:active { background: var(--theme-press-fill); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
-/* A folded tray fills the activity row's free columns when the rows are adjacent. */
-.sf-reader .sf-dock:has(> [data-role="omp.hud.activity"]:not(.sf-void) + .sf-tray.tier-dots:not(.sf-void) + [data-composer-part="composer"]) {
+/* A folded tray fills the activity row's free columns when the rows are adjacent.
+   Test the tray state directly: WebKit can keep the old dock layout if the state is between two sibling combinators. */
+.sf-reader .sf-dock:has(> .sf-tray.tier-dots:not(.sf-void)):has(> [data-role="omp.hud.activity"]:not(.sf-void) + :where(.sf-tray) + [data-composer-part="composer"]) {
   display: grid; grid-auto-flow: row dense;
   grid-template-columns: repeat(6, minmax(0, 1fr));
   width: var(--sf-dock-w); justify-self: center; padding-inline: var(--theme-composer-inset);

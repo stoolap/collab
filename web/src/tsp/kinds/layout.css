@@ -70,9 +70,6 @@
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
-/* view.tsx writes the dock's height on the Reader and registers it as not inherited: only the parts below take it, so
-   a new height restyles them and not the whole transcript inside them. */
-.sf-reader :is(.sf-main-area, .sf-main-viewport, .sf-main-floats, .sf-main-content, .sf-main-fade) { --sf-dock-height: inherit; }
 /* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
 .sf-reader .sf-main-viewport {
   scroll-padding-block-end: var(--sf-dock-height); scrollbar-gutter: stable both-edges;
