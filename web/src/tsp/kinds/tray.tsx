@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { Node } from "../../engine";
 import { classes, number, plain, text, type NodeAttrs, type NodeView, type Roles } from "../common";
@@ -146,6 +146,55 @@ function Head({ id, state, viewed, useNodeValue, child }: { id: string; state: S
   </div>;
 }
 
+type ObserveName = (box: HTMLElement, slide: HTMLElement) => (() => void) | undefined;
+const ModelWidths = createContext<ObserveName | undefined>(undefined);
+
+function modelWidths(): ObserveName {
+  let observer: ResizeObserver | undefined;
+  const read = new Map<Element, (width: number) => void>();
+  return (box, slide) => {
+    if (typeof ResizeObserver === "undefined") return;
+    observer ??= new ResizeObserver(entries => {
+      for (const { target, contentRect: { width } } of entries) read.get(target)?.(width);
+    });
+    let room = 0, ink = 0, last = 0;
+    const update = () => {
+      const distance = room > 0 ? Math.max(0, ink - room) : 0;
+      if (distance === last) return;
+      last = distance;
+      if (distance) {
+        slide.style.setProperty("--sf-model-offset", `${-distance}px`);
+        // Movement occupies 75% of a leg. Keep it at 25 px/s.
+        slide.style.setProperty("--sf-model-leg", `${distance / (25 * 0.75)}s`);
+      } else {
+        slide.style.removeProperty("--sf-model-offset");
+        slide.style.removeProperty("--sf-model-leg");
+      }
+    };
+    read.set(box, width => { room = width; update(); });
+    read.set(slide, width => { ink = width; update(); });
+    observer.observe(box);
+    observer.observe(slide);
+    return () => {
+      for (const element of [box, slide]) {
+        observer?.unobserve(element);
+        read.delete(element);
+      }
+    };
+  };
+}
+
+function ModelName({ attrs, children, ...view }: NodeView) {
+  const observe = useContext(ModelWidths);
+  const box = useRef<HTMLDivElement>(null), slide = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (box.current && slide.current) return observe?.(box.current, slide.current);
+  }, [observe]);
+  return observe ? <div {...attrs} ref={box} className={classes(attrs.className, "sf-tray-model")}>
+    <div className="sf-tray-model-slide" ref={slide}>{children}</div>
+  </div> : <Row {...view} attrs={attrs} children={children} />;
+}
+
 interface CardProps extends Pick<NodeView, "useNodeValue" | "child"> {
   card: Card; selected: boolean; viewed: boolean; line: boolean; kill: boolean;
   onClick(card: Card): void; onOpen(card: Card): void; onMenu(card: Card, e: MouseEvent): void; onKill(card: Card): void;
@@ -261,6 +310,16 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const readonly = p.readonly === true;
   const root = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
+  const observeModel = useMemo(modelWidths, []);
+  useLayoutEffect(() => {
+    const tray = root.current;
+    if (!tray) return;
+    const doc = tray.ownerDocument;
+    const visibility = () => tray.toggleAttribute("data-model-paused", doc.hidden);
+    visibility();
+    doc.addEventListener("visibilitychange", visibility);
+    return () => doc.removeEventListener("visibilitychange", visibility);
+  }, []);
   const keyboard = useSyncExternalStore(store.tray.subscribe, store.tray.snapshot);
   const selected = keyboard.card ?? undefined;
   const inTray = keyboard.card !== undefined;
@@ -450,7 +509,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
     <span ref={fullTier} className="sf-tray-fit" aria-hidden="true" />
     <div className="sf-tray-peek">{peek && child(peek.id)}</div>
-    {body}
+    <ModelWidths.Provider value={observeModel}>{body}</ModelWidths.Provider>
     {menu && entries.length > 0 && surface && createPortal(<Menu at={menu} entries={entries} pick={pick} close={() => setMenu(undefined)} />, surface)}
   </div>;
 }
@@ -475,6 +534,7 @@ export const trayRoles = {
   "omp.tray.dot": { props: ["status"] },
   "omp.tray.peek": { props: ["ref"] },
   "omp.tray.time": { View: TrayElapsed, props: [] },
+  "omp.tray.runs": { View: ModelName, props: [] },
   "omp.tray.ev": { View: Stated, props: ["state"] },
   "omp.tray.done.item": { View: DoneRow, props: ["ref", "status"] },
 } satisfies Roles;

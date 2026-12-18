@@ -31,6 +31,7 @@ import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from 
 import { verifyNarrowTape } from "./tape-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 import { verifyToolCopy } from "./tool-copy-browser.mjs";
+import { verifyTrayModels } from "./tray-model-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
 const args = process.argv.slice(2);
@@ -82,6 +83,7 @@ async function runChecks() {
       await verifyFileOrigins(base, name, browser);
       await verifyLiveColors(base, name, browser, shots);
       await verifyDockMotion(base, shots, name, browser);
+      await verifyTrayModels(base, name, browser);
     }
     finally { await browser.close(); browser = undefined; }
   }
