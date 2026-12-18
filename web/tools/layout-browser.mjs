@@ -1836,7 +1836,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       card.style.setProperty('--theme-task-list-height', '10000px');
       const placed = max() === parseFloat(card.style.getPropertyValue('--ck-room')) && max() < 700;
       card.style.removeProperty('--theme-task-list-height');
-      // As Tern's pop: no border, the card radius, and the shadow the composer and tray draw.
+      // As Tern's pop: no border, the card radius, and the tray's raised shadow.
       const probe = card.appendChild(document.createElement('i'));
       probe.style.boxShadow = 'var(--theme-raised-surface-shadow)';
       probe.style.borderRadius = 'var(--theme-radius-card)';
@@ -1859,20 +1859,27 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     const dock = root.querySelector('.sf-dock');
     const probe = dock.appendChild(document.createElement('i'));
     probe.style.boxShadow = 'var(--theme-raised-surface-shadow)';
-    const shadow = getComputedStyle(probe).boxShadow;
+    probe.style.color = 'var(--theme-raised-surface-edge)';
+    const trayShadow = getComputedStyle(probe).boxShadow;
+    const edge = getComputedStyle(probe).color;
+    probe.style.boxShadow = 'var(--theme-raised-surface-depth)';
+    const composerShadow = getComputedStyle(probe).boxShadow;
     probe.remove();
-    const surfaces = [...dock.querySelectorAll(':scope > :is([data-composer-part="composer"], .sf-tray:not(.tier-dots))')];
-    return { shadow, surfaces: surfaces.map(el => {
-      const style = getComputedStyle(el);
+    const surface = selector => {
+      const style = getComputedStyle(dock.querySelector(selector));
       return { border: style.borderTopColor, width: style.borderTopWidth, shadow: style.boxShadow };
-    }) };
+    };
+    return { trayShadow, edge, composerShadow, tray: surface('.sf-tray:not(.tier-dots)'),
+      composer: surface('[data-composer-part="composer"]') };
   })()`);
   for (const dark of [false, true]) {
     await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
-    const { shadow, surfaces } = await dockSurfaces();
-    assert.ok(shadow !== "none" && surfaces.length === 2 && surfaces.every(surface =>
-      surface.border === "rgba(0, 0, 0, 0)" && surface.shadow === shadow),
-      `the composer and open tray share a shadow without a visible border: ${JSON.stringify(surfaces)}`);
+    const { trayShadow, edge, composerShadow, tray, composer } = await dockSurfaces();
+    assert.ok(trayShadow !== "none" && composerShadow !== "none" && trayShadow !== composerShadow);
+    assert.deepEqual(tray, { border: "rgba(0, 0, 0, 0)", width: "1px", shadow: trayShadow },
+      "the open tray draws its edge and depth together as a shadow");
+    assert.deepEqual(composer, { border: edge, width: "1px", shadow: composerShadow },
+      "the composer draws its edge in the border and keeps the depth shadow");
     const colors = await evaluate(`(async () => {
       const extras = 'dock.line.bar.extras';
       window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
@@ -1951,12 +1958,13 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   assert.notEqual(light.thumb, dark.thumb, "the scrollbar thumb follows a theme change at once");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
   const forced = await scrollbars();
-  const forcedSurfaces = (await dockSurfaces()).surfaces;
+  const { tray: forcedTray, composer: forcedComposer } = await dockSurfaces();
   await send("Emulation.setEmulatedMedia", { features: [] });
   assert.equal(forced.color, "auto", `forced colors keep the browser's scrollbar: ${JSON.stringify(forced)}`);
-  assert.ok(forcedSurfaces.length === 2 && forcedSurfaces.every(surface =>
-    surface.shadow === "none" && surface.width === "1px" && surface.border !== "rgba(0, 0, 0, 0)"),
-    `the composer and open tray keep a visible edge in forced colors: ${JSON.stringify(forcedSurfaces)}`);
+  for (const [name, surface] of [["tray", forcedTray], ["composer", forcedComposer]]) {
+    assert.ok(surface.shadow === "none" && surface.width === "1px" && surface.border !== "rgba(0, 0, 0, 0)",
+      `the ${name} keeps a visible edge in forced colors: ${JSON.stringify(surface)}`);
+  }
   console.log("Chromium: thin themed scrollbars with a clear track in light and dark, browser bars under forced colors");
   const insetRecords = structuredClone(suggestionRecords);
   const insetDock = insetRecords.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === "dock")[4];
