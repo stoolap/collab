@@ -101,8 +101,5 @@
   .sf-file-sheet { --sf-file-pane-beside: 1; }
 }
 @media (max-width: 767px) {
-  .sf-file-away {
-    display: block; position: absolute; inset: 0; pointer-events: auto;
-    border: 0; background: var(--sf-dim); cursor: default;
-  }
+  .sf-file-away { display: block; border: 0; cursor: default; }
 }

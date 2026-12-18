@@ -59,6 +59,12 @@ export class SheetMotion {
     this.#live.delete(id);
   }
 
+  dismiss(id: string, root: HTMLElement) {
+    if (this.#live.get(id)?.root !== root) return;
+    this.#leave(id, root);
+    this.forget(id, root);
+  }
+
   beforeDraw(store: ViewStore, delta: Delta) {
     if (!this.#live.size || !delta.changes.length && !delta.reset) return;
     let restore: HTMLElement | null = null;
@@ -96,6 +102,7 @@ export class SheetMotion {
     copy.inert = true;
     copy.setAttribute("aria-hidden", "true");
     copy.removeAttribute("data-id");
+    cardIn(copy).removeAttribute("id");
     for (const node of copy.querySelectorAll("[data-id], [role], [autofocus]")) {
       node.removeAttribute("data-id");
       node.removeAttribute("role");

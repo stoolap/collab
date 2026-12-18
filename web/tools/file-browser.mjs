@@ -95,6 +95,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   await clickKind("folder");
   assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action')"), [{ ev: "action", sf: "scroll-scene", id: "folder", act: "copy" }]);
   assert.deepEqual(await evaluate("projectCalls"), []);
+  const reduced = on => send("Emulation.setEmulatedMedia", { features: on ? [{ name: "prefers-reduced-motion", value: "reduce" }] : [] });
+  await verifyFileTreeMotion({ evaluate, send, shots, capture }, { harness, node, root, row, wait, draw, key, trigger, reduced });
+  await reduced(true); // Exercise the rest of the file interactions without moving pointer targets.
   for (const width of [1100, 360]) for (const dark of [false, true]) {
     const name = `${width}-${dark ? "dark" : "light"}`;
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -215,7 +218,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action' || event.k !== undefined)"), []);
     if (shots) await capture(`project-markdown-stream-${name}`);
   }
-  await verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw });
+  await verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced });
   const size = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   const messages = scrollFrame(2, [["add", "messages", "layer", null, { id: "messages", k: "overlay",
     p: { side: "right", head: "My messages", size: "md" }, c: [{ id: "post", k: "text", p: { text: "The flight checks are ready." } }] }]]);
@@ -318,6 +321,70 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   await send("Emulation.setEmulatedMedia", { features: [] });
   console.log("Chromium: project links and previews still work; Markdown measures match the stream");
   await verifyFileNavigation({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, key, rootPath });
+  await reduced(false);
+}
+
+async function verifyFileTreeMotion({ evaluate, send, shots, capture }, { harness, node, root, row, wait, draw, key, trigger, reduced }) {
+  const live = node(".sf-file-sheet:not(.sf-sheet-exit) .sf-file-card");
+  const leaving = node(".sf-file-sheet.sf-sheet-exit .sf-file-card");
+  const press = selector => evaluate(`${selector}.click()`);
+  const sample = (target, fraction) => evaluate(`(() => {
+    const card = ${target};
+    const motion = card?.getAnimations()[0];
+    if (motion) { motion.pause(); motion.currentTime = motion.effect.getTiming().duration * ${fraction}; }
+    const css = card && getComputedStyle(card);
+    return { duration: motion?.effect.getTiming().duration, x: css?.transform && new DOMMatrix(css.transform).m41 };
+  })()`);
+  const finish = target => evaluate(`${target}.getAnimations().forEach(motion => motion.finish())`);
+  for (const width of [1470, 360]) for (const dark of [false, true]) {
+    const name = `project-tree-motion-${width}-${dark ? "dark" : "light"}`;
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
+    await draw(dark);
+    await press(trigger);
+    await wait(node(row("docs")));
+    const start = await sample(live, 0);
+    assert.equal(start.duration, 320, "the tree uses the side-sheet entrance time");
+    assert.ok(start.x <= -300, "the tree starts off the left edge");
+    if (shots) await capture(`${name}-open-start`);
+    const mid = await sample(live, .16);
+    assert.ok(mid.x > start.x && mid.x < 0);
+    if (shots) await capture(`${name}-open-middle`);
+    await finish(live);
+    assert.equal((await sample(live, 1)).x, 0);
+    if (shots) await capture(`${name}-open-end`);
+    await evaluate(`${node(row("docs"))}.focus()`);
+    await harness("key", "Escape");
+    assert.deepEqual(await sample(leaving, 0), { duration: 180, x: 0 });
+    if (shots) await capture(`${name}-close-start`);
+    assert.ok(await evaluate(`(() => {
+      const exit = ${leaving}.parentElement;
+      return exit.inert && exit.getAttribute('aria-hidden') === 'true' && !exit.querySelector('[id], [role]') && ${root}.activeElement === ${trigger};
+    })()`), "the exit is inert and only the trigger keeps focus");
+    const exit = await sample(leaving, .16);
+    assert.ok(exit.x < 0);
+    if (shots) await capture(`${name}-close-middle`);
+    await press(trigger);
+    assert.ok(Math.abs((await sample(live, 0)).x - exit.x) <= 1 && !await evaluate(`!!${leaving}`), "reopening starts at the current position");
+    await finish(live);
+    await press(trigger);
+    await finish(leaving);
+    await wait(`!${live} && !${leaving}`);
+    if (shots) await capture(`${name}-close-end`);
+    await press(trigger);
+    await draw(dark);
+    await wait(node(row("docs")));
+    assert.deepEqual(await sample(live, 0), { x: 0 }, "restoring a saved open tree does not slide in");
+    await reduced(true);
+    await press(trigger);
+    assert.ok(!await evaluate(`!!${leaving}`), "reduced motion does not slide out");
+    await press(trigger);
+    const fade = await sample(live, 0);
+    assert.ok(fade.duration < 320 && fade.x === 0, "the reduced entrance fades without moving");
+    await finish(live);
+    await reduced(false);
+  }
+  console.log("Chromium: the project tree enters and leaves on the left, reopens in place, and restores focus");
 }
 
 async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, key, rootPath }) {
@@ -389,6 +456,7 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
     await apply(scrollFrame(4, [["del", "ongoing"]]));
     await wait(`!${node(row("notes.txt"))}?.hasAttribute('aria-label')`);
     if (shots) await capture(`project-files-marked-${width}-${dark ? "dark" : "light"}`);
+    await wait(`${node(".sf-file-card")}?.getAnimations().length === 0`);
     await clickKind(row("manual.md"));
     await wait(`${node(".sf-file-viewer h2")}?.textContent === 'manual.md' && ${node(next)}.disabled`);
     await wait(node(".sf-file-viewer h1"));
@@ -412,7 +480,7 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
 
 // Editing a project file: the text area, its keys, saving, the questions before unsaved changes are left, and a
 // file that changed on disk (task 2317).
-async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw }) {
+async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced }) {
   const area = node(".sf-file-editor textarea");
   const question = node(".sf-file-question");
   const focused = `${root}.activeElement`;
@@ -620,9 +688,9 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
       await wait(`!${paint} && ${area}.value.includes('日本')`);
       await harness("preedit", "");
       await wait(`${paint} && ${area}.value === projectDisk['colors.rs']`);
-      await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }, { name: "prefers-reduced-motion", value: "reduce" }] });
       await wait(`getComputedStyle(${paint}).visibility === 'hidden' && getComputedStyle(${area}).color !== 'rgba(0, 0, 0, 0)'`);
-      await send("Emulation.setEmulatedMedia", { features: [] });
+      await reduced(true);
     }
     await harness("key", "Escape");
     await harness("key", "Escape");

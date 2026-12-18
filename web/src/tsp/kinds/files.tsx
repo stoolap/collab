@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { classes, localButton, plain, type NodeView, type Renderer } from "../common";
 import type { LoadImagePath } from "../content/blobs";
@@ -7,6 +7,7 @@ import { useClipboard } from "./clipboard";
 import { FileLinks, FileTreeNavigation } from "./file-link";
 import { projectName } from "./project-paths";
 import { watchRecordedPaths } from "./recorded-paths";
+import { SheetMotion } from "./sheet-motion";
 import { Icon } from "./symbols";
 
 type Preference = { shown: boolean; expanded: string[] };
@@ -58,7 +59,8 @@ function visibleRows(listings: ReadonlyMap<string, Listing>, expanded: ReadonlyS
   return result;
 }
 
-function FileTree({ id, root, provider, folders, onExpanded, showing, onShown, close }: {
+function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onShown, close }: {
+  panel: RefObject<HTMLDivElement | null>;
   id: string; root: string; provider: ProjectFiles; folders: string[]; onExpanded(paths: string[]): void;
   showing?: string; onShown(): void; close(): void;
 }) {
@@ -169,11 +171,11 @@ function FileTree({ id, root, provider, folders, onExpanded, showing, onShown, c
   }
 
   let index = 0;
-  return <div className="sf-overlay at-side side-left sf-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
+  return <div ref={panel} className="sf-overlay at-side side-left sf-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     e.preventDefault(); e.stopPropagation(); close();
   }}>
-    <button type="button" tabIndex={-1} aria-label="Close project files" className="sf-file-away" {...localButton(close)} />
+    <button type="button" tabIndex={-1} aria-label="Close project files" className="sf-ov-dim sf-file-away" {...localButton(close)} />
     <aside ref={card} id={id} className="sf-ov-card sf-file-card" aria-label="Project files" tabIndex={-1}>
       <header className="sf-ov-head">
         <span className="sf-ov-ic"><Icon name="folder" /></span><span className="sf-ov-title" title={root}>{rootName}</span>
@@ -221,10 +223,22 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
   const navigation = useContext(FileTreeNavigation);
   const [layer, setLayer] = useState<Element | null>(null);
   const trigger = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const motion = useRef<SheetMotion>(null);
+  const enter = useRef(false);
   const id = useId();
   useLayoutEffect(() => {
     setLayer(trigger.current?.closest(".sf-surface")?.querySelector(":scope > .sf-layer") ?? null);
   }, []);
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!el) return;
+    const sheets = motion.current ??= new SheetMotion();
+    sheets.draw(id, el, true, enter.current);
+    enter.current = false;
+    return () => sheets.forget(id, el);
+  }, [id, layer, pref.shown]);
+  useLayoutEffect(() => () => motion.current?.dispose(), []);
   useLayoutEffect(() => {
     if (!navigation) return;
     navigation.reveal.current = path => {
@@ -237,10 +251,12 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
     return () => { navigation.reveal.current = undefined; };
   }, [navigation, pref, storageKey]);
   function save(next: Preference) {
+    if (next.shown && !pref.shown) enter.current = true;
     setPref(next);
     try { localStorage.setItem(storageKey, JSON.stringify(next)); } catch { /* Optional persistence. */ }
   }
   function close() {
+    if (panel.current) motion.current?.dismiss(id, panel.current);
     showFolder(undefined);
     save({ ...pref, shown: false });
     trigger.current?.focus({ preventScroll: true });
@@ -254,7 +270,7 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
       if (pref.shown) close(); else save({ ...pref, shown: true });
     } };
   return <><Segment {...view} attrs={attrs} element={trigger} node={{ ...view.node, props: { ...view.node.props, min: { w: "4ch" } } }} />
-    {pref.shown && layer && createPortal(<FileTree id={id} root={root} provider={provider} folders={pref.expanded}
+    {pref.shown && layer && createPortal(<FileTree id={id} panel={panel} root={root} provider={provider} folders={pref.expanded}
       onExpanded={expanded => save({ ...pref, expanded })} showing={showing} onShown={() => showFolder(undefined)} close={close} />, layer)}
   </>;
 }
