@@ -188,8 +188,8 @@
   .sf-tray[data-model-paused] .sf-tray-model-slide { animation-play-state: paused; }
 }
 @keyframes sf-tray-model-slide {
-  0%, 12.5% { transform: translateX(0); }
-  87.5%, 100% { transform: translateX(var(--sf-model-offset)); }
+  0%, 25% { transform: translateX(0); }
+  75%, 100% { transform: translateX(var(--sf-model-offset)); }
 }
 .sf-tray [data-role="omp.tray.glance"] { flex-wrap: wrap; align-items: center; column-gap: var(--theme-space-6); row-gap: 0; min-width: 0; height: calc(var(--theme-detail-line) + var(--theme-code-line)); overflow: hidden; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--t2); }
 .sf-tray [data-role="omp.tray.stage"] { flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--t3); }

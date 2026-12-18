@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { installKindPage } from "./kind-browser.mjs";
 import { trayModelScene } from "./tray-model-scene.mjs";
 
-export async function verifyTrayModels(base, engine, browser) {
+export async function verifyTrayModels(base, engine, browser, shots) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 }, reducedMotion: "no-preference" });
   try {
     await page.goto(`${base}/framework.html`);
@@ -10,7 +11,14 @@ export async function verifyTrayModels(base, engine, browser) {
     await page.evaluate(async records => {
       await window.drawKind(records, false, 400, { reader: true });
       const root = document.querySelector(".tsp-surface").shadowRoot;
-      window.trayModelTest = { read() {
+      window.trayModelTest = { seek(fraction, offset = 0) {
+        for (const slide of root.querySelectorAll(".sf-tray-model-slide")) {
+          const [animation] = slide.getAnimations();
+          if (!animation) continue;
+          animation.pause();
+          animation.currentTime = animation.effect.getTiming().duration * fraction + offset;
+        }
+      }, read() {
         const names = [...root.querySelectorAll(".sf-tray-model-slide")];
         const [long, , short] = names;
         if (!short) return {};
@@ -54,6 +62,23 @@ export async function verifyTrayModels(base, engine, browser) {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     assert.equal((await read()).paused, false);
+    const seek = (fraction, offset) => page.evaluate(([f, ms]) => window.trayModelTest.seek(f, ms), [fraction, offset]);
+    await seek(0, 750);
+    assert.ok(Math.abs((await read()).shift) < 1, `${engine}: hold the start for at least 750 ms on load`);
+    if (shots) await page.screenshot({ path: join(shots, `${engine}-tray-model-start.png`) });
+    for (const ms of [-750, 750]) {
+      await seek(1, ms);
+      const { shift, distance } = await read();
+      assert.ok(Math.abs(shift + distance) < 1, `${engine}: hold the end for at least 1.5 s`);
+    }
+    if (shots) await page.screenshot({ path: join(shots, `${engine}-tray-model-end.png`) });
+    await seek(1.5);
+    const returning = await read();
+    assert.ok(Math.abs(returning.shift + returning.distance / 2) < 1, `${engine}: slide back after the hold`);
+    for (const ms of [-750, 750]) {
+      await seek(2, ms);
+      assert.ok(Math.abs((await read()).shift) < 1, `${engine}: hold the start for at least 1.5 s before repeating`);
+    }
     await page.emulateMedia({ reducedMotion: "reduce" });
     const reduced = await read();
     assert.ok(reduced.longMoves === 0 && reduced.shortMoves === 0 && reduced.shift === 0 && reduced.ellipsis === "ellipsis",

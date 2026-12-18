@@ -83,7 +83,7 @@ async function runChecks() {
       await verifyFileOrigins(base, name, browser);
       await verifyLiveColors(base, name, browser, shots);
       await verifyDockMotion(base, shots, name, browser);
-      await verifyTrayModels(base, name, browser);
+      await verifyTrayModels(base, name, browser, shots);
     }
     finally { await browser.close(); browser = undefined; }
   }

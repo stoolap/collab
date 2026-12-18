@@ -164,8 +164,8 @@ function modelWidths(): ObserveName {
       last = distance;
       if (distance) {
         slide.style.setProperty("--sf-model-offset", `${-distance}px`);
-        // Movement occupies 75% of a leg. Keep it at 25 px/s.
-        slide.style.setProperty("--sf-model-leg", `${distance / (25 * 0.75)}s`);
+        // The middle half moves. The outer quarters hold before each turn.
+        slide.style.setProperty("--sf-model-leg", `${3 + distance / 10}s`);
       } else {
         slide.style.removeProperty("--sf-model-offset");
         slide.style.removeProperty("--sf-model-leg");
