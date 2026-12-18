@@ -132,6 +132,7 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
     if (target !== undefined) buttons.current.get(target)?.focus();
   }
   function keys(event: KeyboardEvent<HTMLButtonElement>, row: Row, index: number) {
+    if (event.key === "Escape") return; // The sheet closes and restores focus.
     event.stopPropagation();
     const next = items[index + 1];
     switch (event.key) {
@@ -215,13 +216,13 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
   }
   const attrs = { ...view.attrs, ...localButton(() => pref.shown ? close() : save({ ...pref, shown: true })),
     className: classes(view.attrs.className, "sf-act"), title: pref.shown ? "Close project files" : "Open project files",
-    role: "button", tabIndex: 0, "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,
+    role: "button", tabIndex: 0, "aria-label": "Project files", "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault(); e.stopPropagation();
       if (pref.shown) close(); else save({ ...pref, shown: true });
     } };
-  return <><Segment {...view} attrs={attrs} element={trigger} />
+  return <><Segment {...view} attrs={attrs} element={trigger} node={{ ...view.node, props: { ...view.node.props, min: { w: "4ch" } } }} />
     {pref.shown && layer && createPortal(<FileTree id={id} root={root} provider={provider} initial={pref.expanded}
       onExpanded={expanded => save({ ...pref, expanded })} close={close} />, layer)}
   </>;

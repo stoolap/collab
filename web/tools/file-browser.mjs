@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readJsonl } from "./kind-browser.mjs";
 import { scrollScene } from "./scroll-scene.mjs";
 
 export async function verifyProjectFiles({ evaluate, send, shots, capture }, { clickKind, harness }) {
@@ -12,11 +13,18 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     }
     return false;
   })()`), assertion);
-  const rootPath = "/work/paper-kite", key = `project-files-test:${rootPath}`;
+  const rootPath = "/home/member/workspaces/team/experiments/paper-kite", key = `project-files-test:${rootPath}`;
   const scene = scrollScene(80);
-  scene[1].body.ops[1][4].c.push({ id: "bar", k: "status", c: [{ id: "folder", k: "seg", p: {
-    text: rootPath, role: "fixture.project-folder", icon: "folder", actions: { click: "copy" },
-  } }] });
+  const recordedDock = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
+    .find(record => record.verb === "f").body.ops.find(op => op[1] === "dock");
+  const line = recordedDock[4].c.find(node => node.id === "dock.line");
+  const bar = line.c.find(node => node.id === "dock.line.bar");
+  bar.c.find(node => node.id === "dock.line.bar.extras").c.unshift({ id: "folder", k: "seg", p: {
+    text: rootPath, role: "fixture.project-folder", icon: "folder", priority: -1, max: { w: "28ch" }, actions: { click: "copy" },
+  } });
+  scene[1].body.ops[1][4].c = [line];
+  scene[1].body.ops.at(-1)[1] = "dock.line.ed";
+  const trigger = node('[data-id="folder"]');
   const draw = (dark, active = true) => evaluate(`drawKind(${JSON.stringify(scene)}, ${dark}, 0, {
     reader: true, roles: ${active ? "projectRoles" : "undefined"}
   })`);
@@ -45,6 +53,7 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     window.projectRoles = { 'fixture.project-folder': projectFolder(provider, 'project-files-test') };
     localStorage.removeItem(${JSON.stringify(key)});
   })()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   await draw(false, false);
   await clickKind("folder");
   assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action')"), [{ ev: "action", sf: "scroll-scene", id: "folder", act: "copy" }]);
@@ -54,6 +63,14 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)}); projectCalls.length = 0`);
     await draw(dark);
+    await wait(`(() => {
+      const button = ${trigger}, icon = button.querySelector('svg').getBoundingClientRect();
+      const rect = button.getBoundingClientRect();
+      return !button.classList.contains('sf-drop') && button.tabIndex === 0 &&
+        button.getAttribute('aria-label') === 'Project files' && icon.width > 0 &&
+        icon.left >= rect.left && icon.right <= rect.right && rect.right <= ${width};
+    })()`);
+    if (shots) await capture(`project-folder-trigger-${name}`);
     await clickKind("folder");
     await wait(node(row("docs")));
     assert.deepEqual(await evaluate("projectCalls"), ["list:"]);
@@ -64,6 +81,11 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     assert.equal(await evaluate(`${root}.activeElement.title`), "README.md");
     await harness("key", "ArrowLeft");
     assert.equal(await evaluate(`${root}.activeElement.title`), "docs");
+    await harness("key", "Escape");
+    await wait(`!${node(".sf-file-card")} && ${root}.activeElement === ${trigger}`);
+    await harness("key", "Enter");
+    await wait(node(row("README.md")));
+    await evaluate(`${node(row("docs"))}.focus()`);
     const dims = await evaluate(`(() => {
       const p = ${node(".sf-file-card")}, box = p.getBoundingClientRect();
       return { left: box.left, right: box.right, spill: p.scrollWidth - p.clientWidth, notes: p.querySelector('.sf-file-note').textContent };
@@ -101,7 +123,7 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     await draw(dark); // Restore the panel and nested folder from storage, as on reload.
     await wait(node(row("README.md")));
     await clickKind('.sf-file-card [aria-label="Refresh folders"]');
-    await wait("projectCalls.filter(call => call === 'list:docs').length === 3");
+    await wait("projectCalls.filter(call => call === 'list:docs').length === 4");
     await clickKind(row("slow"));
     await wait("projectCalls.includes('list:slow')");
     await clickKind('.sf-file-card [aria-label="Close project files"]');
