@@ -734,7 +734,7 @@ mod tests {
             .collect();
         assert_eq!(diff, vec![("n.txt", vec!["+hello", "+world"]), ("a.txt", vec!["-two", "+2"]), ("b.txt", vec!["-gone"]), ("d.txt", vec!["-y", "+z"])]);
         assert_eq!(record.files[1].hunks[1].old_start, 4);
-        assert_eq!(record.files[3].from.as_deref(), d.path().join("c.txt").to_str());
+        assert_eq!(record.files[3].from.as_deref(), fs::canonicalize(d.path()).unwrap().join("c.txt").to_str());
     }
 
     #[test]
@@ -748,8 +748,9 @@ mod tests {
         assert_eq!(record.files[0].diff_text(), "@@ -2,1 +2,1 @@\n-a\n+A\n@@ -4,1 +4,1 @@\n-b\n+B\n");
         assert_eq!(record.files[1].diff_text(), "@@ -2,0 +2,1 @@\n+more\n");
         let moved = &record.files[2];
-        assert_eq!(moved.from.as_deref(), d.path().join("old").to_str());
-        assert_eq!(Some(moved.path.as_str()), d.path().join("new").to_str());
+        let root = fs::canonicalize(d.path()).unwrap();
+        assert_eq!(moved.from.as_deref(), root.join("old").to_str());
+        assert_eq!(Some(moved.path.as_str()), root.join("new").to_str());
         assert!(moved.hunks.is_empty());
         assert_eq!(read(&d, "old"), None);
         assert_eq!(read(&d, "new").as_deref(), Some("same\n"));
