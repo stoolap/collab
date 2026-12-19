@@ -26,6 +26,7 @@ import { motion } from "./kinds/motion";
 import { overlay } from "./kinds/overlay";
 import { panes } from "./kinds/panes";
 import { picker } from "./kinds/picker";
+import type { RailOptions } from "./kinds/rail";
 import { questionKinds } from "./kinds/questions";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type Program, type SurfaceEvent } from "./store";
@@ -52,6 +53,7 @@ import editorCss from "./kinds/editor.css?inline";
 import elCss from "./kinds/el.css?inline";
 import overlayCss from "./kinds/overlay.css?inline";
 import pickerCss from "./kinds/picker.css?inline";
+import railCss from "./kinds/rail.css?inline";
 import trayCss from "./kinds/tray.css?inline";
 import tapeCss from "./kinds/tape.css?inline";
 import motionCss from "./kinds/motion.css?inline";
@@ -64,7 +66,7 @@ import themeCss from "./theme.css?inline";
 
 // Vite minifies these strings in production. The host installs them only in its shadow root.
 const css = themeCss + layoutCss + dockCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
-  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss;
+  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss + railCss;
 export const rendererFamilies = {
   layout, panes, symbols, controls, prose, markdown, code, diff, ansi, work, images, chat, questions: questionKinds, chrome, editor, elements, overlay, picker,
   motion, meter, chart,
@@ -105,6 +107,7 @@ interface Options {
   position?: Position;
   /** Center inline transcripts and keep the editor visible in their dock. */
   reader?: boolean;
+  rail?: RailOptions;
 }
 
 interface Mounted {
@@ -149,7 +152,8 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <ImagePathLoader.Provider value={options.imagePath}>
-      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} fileView={options.fileView} />
+      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} rail={options.rail}
+        fileView={options.fileView} />
     </ImagePathLoader.Provider>
     {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
       if (!position || !view.host.isConnected) return;

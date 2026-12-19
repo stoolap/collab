@@ -391,10 +391,9 @@ ${build}`);
 async function verifyProjectFolder() {
   const id = "dock.line.bar.extras.folder";
   const folder = `${root}?.querySelector('[data-id="${id}"]')`;
+  const rail = `${root}?.querySelector('.sf-rail')`;
   assert.equal(nodes(`[data-id="${id}"]`).length, 0, "Tern inserts its own folder");
-  assert.equal(await dom(`${folder}?.textContent`), repo);
-  assert.equal(await dom(`${folder}?.title`), "Open project files");
-  for (const [width, theme] of [[1100, "light"], [768, "light"], [360, "light"], [360, "dark"], [1100, "dark"]]) {
+  for (const [width, theme] of [[768, "light"], [360, "light"], [360, "dark"]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
     const layout = await dom(`(async () => {
@@ -411,6 +410,8 @@ async function verifyProjectFolder() {
         inside: box.left >= -1 && box.right <= innerWidth + 1 && Math.abs(action.right - box.right) <= 1 && action.width > 0,
         fits: segments.every(node => node.getBoundingClientRect().right <= action.left + 1) };
     })()`);
+    assert.equal(await dom(`${folder}?.textContent`), repo);
+    assert.equal(await dom(`${folder}?.title`), "Open project files");
     assert.deepEqual(layout.order, ["folder", "head", "crew", "spend"], "The welcome bar keeps its segment order");
     assert(layout.inside && layout.fits, `Segments and the composer button fit at ${width}px: ${JSON.stringify(layout)}`);
     assert(layout.visible.includes("folder") && layout.clipped, `The long folder path uses an ellipsis at ${width}px`);
@@ -418,10 +419,42 @@ async function verifyProjectFolder() {
     await shot(`web-folder-${width}-${theme}`);
     if (width !== 768) scenario(`appearance ${theme}`, `size ${width} 700`, `shot tern-folder-${width}-${theme}`);
   }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await until("Project files moves to the closed rail", () => dom(`${rail}?.contains(${folder}) && ${rail}.offsetWidth === 48`));
+  assert.equal(await dom(`${root}.querySelectorAll('[data-id="${id}"]').length`), 1);
+  await dom(`${folder}.focus()`);
+  await key("Tab", 9);
+  assert.equal(await dom(`${root}.activeElement?.getAttribute('aria-label')`), "Members, 2");
+  assert(await dom(`${root}.activeElement.querySelector('[role="tooltip"]').checkVisibility() &&
+    ${root}.activeElement.querySelector('[role="tooltip"]').textContent.includes('Ctrl+O')`));
+  const expand = `${rail}.querySelector('button[aria-label="Expand toolbar"]')`;
+  const expandTip = `${expand}.querySelector('[role="tooltip"]')`;
+  const tipVisible = `${expandTip}?.checkVisibility() && ${expandTip}.textContent === 'Expand toolbar'`;
+  const expandPoint = await dom(`(() => {
+    const { x, y, width, height } = ${expand}.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...expandPoint });
+  assert(await dom(`${tipVisible} && ${root}.activeElement !== ${expand}`), "Hover shows the Expand toolbar hint");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 100, y: 0 });
+  assert(!(await dom(tipVisible)), "The hint hides when the pointer leaves");
+  for (let i = 0; i < 3; i++) await key("Tab", 9); // Spend, branch, then the toggle.
+  assert(await dom(`${tipVisible} && ${root}.activeElement === ${expand}`), "Tab shows the Expand toolbar hint");
+  await shot("web-rail-expand-tooltip");
+  await click(expand);
+  await until("the rail expands without overlaying the composer", () => dom(`${rail}.offsetWidth === 232 &&
+    ${rail}.getBoundingClientRect().right <= ${root}.querySelector('[data-composer-part="composer"]').getBoundingClientRect().left`));
   await click(folder);
   const panel = `${root}?.querySelector('.sf-file-sheet:not(.sf-sheet-exit) .sf-file-card')`;
   const copy = `${panel}?.querySelector('button[aria-label="Copy project path"]')`;
   await until("the folder button opens Project files", () => dom(`Boolean(${copy}) && ${folder}.getAttribute('aria-expanded') === 'true' && !${panel}.getAnimations().some(a => a.pending || a.playState === 'running')`));
+  assert(await dom(`${panel}.getBoundingClientRect().left >= ${rail}.getBoundingClientRect().right`), "The file tree opens beside the rail");
+  await shot("web-folder-beside-open-rail");
+  await key("Escape", 27);
+  await until("Escape closes Project files and focuses its rail item", () => dom(`!${panel} && ${root}.activeElement === ${folder}`));
+  await click(folder);
+  await until("the file tree reopens", () => dom(`Boolean(${copy}) && !${panel}.getAnimations().some(a => a.pending || a.playState === 'running')`));
   await click(copy);
   await until("the folder copy announces Copied", () => dom(`Boolean(${panel}?.querySelector('button[aria-label="Copied"]'))`));
   assert.equal(await dom("navigator.clipboard.readText()"), repo);
@@ -433,12 +466,25 @@ async function verifyProjectFolder() {
   assert.match(await dom(`getComputedStyle(${code}).fontFamily`), /^ui-monospace, SFMono-Regular, Menlo,/);
   await key("Escape", 27);
   await until("the source viewer closes", () => dom(`!${root}?.querySelector('.sf-overlay:not(.sf-sheet-exit) .sf-file-viewer')`));
-  await click(`${panel}?.querySelector('button[aria-label="Close project files"]')`);
+  await dom(`${panel}.querySelector('button[aria-label="Close project files"]').focus()`);
+  await key("Escape", 27);
   await until("Project files closes", () => dom(`!${panel} && ${folder}.getAttribute('aria-expanded') === 'false'`));
+  assert(await dom(`${root}.activeElement === ${folder}`), "Escape returns focus to the rail item");
+  const columnAndPadding = await dom(`(() => {
+    const css = getComputedStyle(${root}.querySelector('.sf-reader'));
+    return parseFloat(css.getPropertyValue('--sf-reader-column')) + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
+  })()`);
+  for (const [threshold, expected] of [[48 - 1, 0], [48, 48], [232 - 1, 48], [232, 232]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: columnAndPadding + threshold, height: 900, deviceScaleFactor: 1, mobile: false });
+    await until(`Rail width is ${expected}px at ${columnAndPadding + threshold}px`, () => dom(`(${rail}?.offsetWidth ?? 0) === ${expected}`));
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await until("The rail keeps its expanded preference when room returns", () => dom(`${rail}?.offsetWidth === 232`));
+  await click(`${rail}?.querySelector('button[aria-label="Collapse toolbar"]')`);
   await send("Emulation.setEmulatedMedia", { features: [] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
   scenario("appearance light", "size 1120 700");
-  console.log("Live web: project folder order, ellipsis, narrow fit and full-path copy verified.");
+  console.log("Live web: narrow composer, rail placement and Tab order, file tree focus return and full-path copy verified.");
 }
 
 async function manualUpdates(baseline, live) {
@@ -544,11 +590,22 @@ async function manualUpdates(baseline, live) {
   assert.equal(nodes('[data-role="collab.web.code"]').length, 0);
   assert.equal(inviteInBrowser, false, "The pairing code role must never enter the browser stream");
 
-  await enter("/help");
+  const help = `${root}?.querySelector('.sf-rail [data-id="dock.line.bar.extras.keys"]')`;
+  await dom(`${help}.focus()`);
+  await key("Enter", 13);
   await until("browser Help panel", () => dom(`Boolean(${root}?.querySelector('[data-role="omp.overlay.hotkeys"]'))`));
   await until("Tern mirrors the Help panel", () => nodes('[data-role="omp.overlay.hotkeys"]').length);
   await key("Escape", 27);
   await until("Help panel closed", () => dom(`!${root}?.querySelector('[data-role="omp.overlay.hotkeys"]')`));
+  assert(await dom(`${root}.activeElement === ${help}`), "Escape returns to the Help rail item");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  const messages = `${root}?.querySelector('.sf-rail [data-id="dock.line.bar.extras.unread"]')`;
+  const inbox = `${root}?.querySelector('.sf-overlay.side-right[data-id="layer.inbox"][data-beside]')`;
+  await click(messages);
+  await until("My messages opens beside the conversation", () => dom(`Boolean(${inbox})`));
+  await key("Escape", 27);
+  await until("My messages closes and returns focus", () => dom(`!${inbox} && ${root}.activeElement === ${messages}`));
+  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
   await enter("/copy");
   const copyRow = `[...${root}.querySelectorAll('[role="option"]')].find(row => row.textContent.includes('Web smoke: permission denied.'))`;
   await until("copy picker selects the latest reply", () => dom(`(${copyRow})?.getAttribute('aria-selected') === 'true'`));
@@ -581,9 +638,11 @@ async function manualUpdates(baseline, live) {
   writeFileSync(installedPage, goodPage);
   ctl("key", "Escape");
 
+  await click(`${root}?.querySelector('.sf-rail button[aria-label="Expand toolbar"]')`);
   const beforeReload = await dom("performance.timeOrigin");
   await send("Page.reload");
   await until("reloaded conversation", async () => (await dom("performance.timeOrigin")) > beforeReload && await has("Web smoke: permission denied."));
+  await until("rail preference is kept on reload", () => dom(`${root}?.querySelector('.sf-rail[data-expanded]')?.offsetWidth === 232`));
   const before = disconnects;
   ternSend("/restart");
   await until("restart closed the socket", () => disconnects > before);

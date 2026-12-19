@@ -2,6 +2,7 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { object } from "../../engine";
 import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
 import { Notices } from "./notices";
+import { inRail, RailExtras, RailSegment } from "./rail";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -50,6 +51,8 @@ function fit(row: HTMLDivElement) {
 }
 
 export function Status(view: NodeView) {
+  const extras = useContext(RailExtras);
+  const rail = view.node.id === extras;
   const row = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = row.current;
@@ -69,14 +72,15 @@ export function Status(view: NodeView) {
   return <div {...view.attrs} className={classes(view.attrs.className, view.node.props.transparent === true && "transparent")}
     role="group" aria-label={view.attrs["aria-label"] ?? "Status"}>
     <div className="sf-st-row" ref={row}>{[false, true].map(right => <div key={String(right)} className={right ? "sf-st-r" : "sf-st-l"}>
-      {view.node.children.map(id => <Slot key={id} id={id} right={right} view={view} />)}
+      {view.node.children.map(id => rail && inRail(extras, id) ? null : <Slot key={id} id={id} right={right} view={view} />)}
     </div>)}<i className="sf-st-cell" aria-hidden="true" /></div>
   </div>;
 }
 
-export function Segment({ attrs, node, children, useNodeValue, canAct, emit, element }: NodeView & { element?: Ref<HTMLDivElement> }) {
+export function Segment({ attrs, node, children, useNodeValue, canAct, emit, element, rail }: NodeView & { element?: Ref<HTMLDivElement> }) {
   const p = node.props;
   const inStatus = useNodeValue(node.parent, parent => parent?.kind === "status");
+  if (rail) return <RailSegment attrs={attrs} node={node} element={element} />;
   const min = object(p.min) ? p.min.w : undefined;
   const cols = text(min)?.match(/^(\d+(?:\.\d+)?)ch$/)?.[1];
   const priority = typeof p.priority === "number" && Number.isFinite(p.priority) ? p.priority : undefined;

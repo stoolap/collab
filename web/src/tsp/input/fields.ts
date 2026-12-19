@@ -170,7 +170,8 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.
-  const scope = target === view && area ? area : root;
+  const fromReaderToRail = target === view && e.shiftKey && root.querySelector(":scope > .sf-rail");
+  const scope = target === view && area && !fromReaderToRail ? area : root;
   const direction = e.shiftKey ? globalThis.Node.DOCUMENT_POSITION_PRECEDING : globalThis.Node.DOCUMENT_POSITION_FOLLOWING;
   for (const el of scope.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary, [tabindex]")) {
     if (el.tabIndex < 0 || el.matches(":disabled") || el.closest("[inert]")) continue;

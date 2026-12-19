@@ -32,6 +32,7 @@ export type WorkFold = { open: boolean; added: number; removed: number; setOpen(
 export interface NodeView {
   node: Node;
   attrs: NodeAttrs;
+  rail?: boolean;
   work?: WorkFold;
   thought?: { hidden?: ReadonlySet<number>; links: readonly number[]; pin(index: number, open: boolean): void };
   // Call unconditionally at the top of a renderer. Return a stable value, not a new object.

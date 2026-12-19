@@ -211,6 +211,7 @@ const link = new LiveLink(endpoint, saved, {
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
     const term = mountTsp(surface, { position, reader: true, roles,
+      rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail" },
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       fileView: provider && { folder: projectFolderNode, provider },
       files: {

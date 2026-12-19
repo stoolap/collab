@@ -1,0 +1,134 @@
+import { createContext, useId, useLayoutEffect, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { object } from "../../engine";
+import { localButton, plain, text, tone, type NodeView } from "../common";
+import { Icon } from "./symbols";
+
+export type RailOptions = { extras: string; name: string; logo: string; storageKey: string };
+export const RailExtras = createContext<string | undefined>(undefined);
+type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; icon?: string; count?: boolean };
+const entries: readonly Entry[] = [
+  { key: "folder", group: "doors", label: "Project files" },
+  { key: "unread", group: "doors", label: "Messages", count: true },
+  { key: "crew", group: "doors", label: "Members", count: true },
+  { key: "spend", group: "doors", label: "Spend" },
+  { key: /^poll\d+$/, group: "status" },
+  { key: "paused", group: "status" },
+  { key: /^context\..+$/, group: "status", icon: "brain" },
+  { key: "restart", group: "status" },
+  { key: "head", group: "bottom" },
+  { key: "keys", group: "bottom" },
+];
+const keyOf = (parent: string, id: string) => id.slice(parent.length + 1);
+const matches = (entry: Entry, key: string) => typeof entry.key === "string" ? entry.key === key : entry.key.test(key);
+const entryFor = (key: string) => entries.find(entry => matches(entry, key));
+export const inRail = (parent: string, id: string) => entryFor(keyOf(parent, id)) !== undefined;
+
+export function railCount(value: unknown) {
+  return plain(value).match(/(?:^| · )([1-9]\d*) (?:new|members?)$/)?.[1];
+}
+
+// Program panels take the IME keys. Return those keys to their opener when Escape dismisses the panel.
+export function watchRailPanel(opener: HTMLElement, layer: HTMLElement) {
+  const current = () => layer.querySelector(":scope > :is(.sf-overlay, .sf-picker):not(.sf-file-sheet, .sf-hidden, .sf-sheet-exit, [inert])");
+  const before = current();
+  let panel: Element | null = null;
+  let escape = false;
+  const surface = layer.parentElement!;
+  const key = (event: KeyboardEvent) => { escape = !!panel && event.key === "Escape"; };
+  const pointer = () => { escape = false; };
+  const observer = new MutationObserver(() => {
+    const next = current();
+    if (!panel && next === before) { observe(); return; }
+    if (!panel && next) { panel = next; observe(); return; }
+    if (panel === next) return;
+    stop();
+    if (!next && escape && opener.isConnected) opener.focus({ preventScroll: true });
+  });
+  function observe() {
+    observer.disconnect();
+    observer.observe(layer, { childList: true });
+    for (const child of layer.children) observer.observe(child, { attributes: true, attributeFilter: ["class", "inert"] });
+  }
+  observe();
+  surface.addEventListener("keydown", key, true);
+  surface.addEventListener("pointerdown", pointer, true);
+  function stop() {
+    observer.disconnect();
+    surface.removeEventListener("keydown", key, true);
+    surface.removeEventListener("pointerdown", pointer, true);
+  }
+  return stop;
+}
+
+const closed = 48, open = 232;
+export function readerFits(css: CSSStyleDeclaration, width: number) {
+  return width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) >= parseFloat(css.getPropertyValue("--sf-reader-column"));
+}
+
+export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string) {
+  const [expanded, setExpanded] = useState(() => {
+    if (!storageKey) return false;
+    try { return localStorage.getItem(storageKey) === "open"; } catch { return false; }
+  });
+  const [max, setMax] = useState(0);
+  useLayoutEffect(() => {
+    const el = surface.current;
+    if (!storageKey || !el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const css = getComputedStyle(el);
+      setMax(readerFits(css, el.clientWidth - open) ? open : readerFits(css, el.clientWidth - closed) ? closed : 0);
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(el);
+    return () => sizes.disconnect();
+  }, [storageKey, surface]);
+  const width = storageKey && max ? expanded && max === open ? open : closed : 0;
+  return { width, expanded: width === open, canExpand: max === open, toggle() {
+    if (!storageKey) return;
+    const next = !expanded;
+    setExpanded(next);
+    try { localStorage.setItem(storageKey, next ? "open" : "closed"); } catch { /* Optional preference. */ }
+  } };
+}
+
+export function Rail({ options, ids, item, expanded, canExpand, toggle }: {
+  options: RailOptions; ids: readonly string[]; item(id: string): ReactNode; expanded: boolean; canExpand: boolean; toggle(): void;
+}) {
+  const tip = useId();
+  const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
+    .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
+  const name = expanded ? "Collapse toolbar" : "Expand toolbar";
+  return <nav className="sf-rail" aria-label="Workspace tools" data-expanded={expanded || undefined}
+    onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
+    <div className="sf-rail-brand"><i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} /><b>{options.name}</b></div>
+    <div className="sf-rail-doors">{grouped("doors")}</div>
+    <div className="sf-rail-status">{grouped("status")}</div>
+    <div className="sf-rail-bottom">{grouped("bottom")}
+      <button className="sf-rail-item" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(toggle)}>
+        <Icon name="columns" /><span className="sf-rail-label" aria-hidden="true">{name}</span>
+        <span id={tip} className="sf-rail-tip" role="tooltip">{name}</span>
+      </button>
+    </div>
+  </nav>;
+}
+
+export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "node"> & { element?: Ref<HTMLDivElement> }) {
+  const tip = useId();
+  const entry = entryFor(keyOf(node.parent, node.id))!;
+  const p = node.props;
+  const value = p.spans ?? p.text;
+  const label = entry.label ?? plain(value);
+  const count = entry.count ? railCount(value) : undefined;
+  const name = count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
+  const title = attrs.title ?? text(p.title);
+  const state = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
+  return <div {...attrs} className={`${attrs.className} sf-rail-item`} ref={element} tabIndex={0} aria-label={name}
+    role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state}
+    onPointerUp={event => event.stopPropagation()}>
+    <Icon name={p.icon ?? entry.icon} />
+    <span className="sf-rail-label" aria-hidden="true">{label}</span>
+    {count && <span className="sf-rail-count" aria-hidden="true">{count}</span>}
+    <span id={tip} className="sf-rail-tip" role="tooltip">{name}{title && title !== name ? ` · ${title}` : ""}</span>
+  </div>;
+}

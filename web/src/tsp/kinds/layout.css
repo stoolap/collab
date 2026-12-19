@@ -53,6 +53,7 @@
 /* --sf-reader-column is the composer's column; a side panel sits beside the conversation only where it fits whole (view.tsx fitReaderPanels). */
 .sf-reader {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  --sf-reader-start: calc(var(--sf-rail-width, 0px) + var(--sf-reader-left, 0px));
   font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
   font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px;
   /* The app window draws the top edge and its junctions; a browser tab already has a toolbar edge. */
@@ -60,16 +61,17 @@
     --sf-reader-window-trim: "";
   }
 }
+.sf-reader > .sf-layer { left: var(--sf-rail-width, 0px); }
 .sf-reader::before {
-  content: var(--sf-reader-window-trim, none); position: absolute; top: 0; left: var(--sf-reader-left, 0px); right: var(--sf-reader-right, 0px);
+  content: var(--sf-reader-window-trim, none); position: absolute; top: 0; left: var(--sf-reader-start); right: var(--sf-reader-right, 0px);
   border-top: var(--theme-panel-divider); pointer-events: none;
 }
 /* Keep the rule under a moving panel. The panel draws its junction at its visible edge. */
-.sf-reader:has(> .sf-layer > .sf-file-sheet[data-beside]:not(.sf-hidden))::before { left: 0; }
+.sf-reader:has(> .sf-layer > .sf-file-sheet[data-beside]:not(.sf-hidden))::before { left: var(--sf-rail-width, 0px); }
 .sf-reader:has(> .sf-layer > .sf-overlay.side-right[data-beside]:not(.modal, .inset, .sf-hidden))::before { right: 0; }
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
-.sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
+.sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-start); margin-right: var(--sf-reader-right, 0px); }
 /* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
 .sf-reader .sf-main-viewport {
   scroll-padding-block-end: var(--sf-dock-height); scrollbar-gutter: stable both-edges;

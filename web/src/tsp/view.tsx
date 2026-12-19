@@ -1,12 +1,13 @@
-import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from "react";
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/notices";
-import { attrsFor, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
+import { attrsFor, byData, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
 import { attach, describe } from "./input/fields";
 import { followSlop, useScrollIntent } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { FileViewHost, type FileViewOptions } from "./kinds/file-viewer";
 import { ImagePreview } from "./kinds/image-preview";
+import { Rail, RailExtras, readerFits, useRailWidth, watchRailPanel, type RailOptions } from "./kinds/rail";
 import { ScrollJump } from "./kinds/scroll-jump";
 import { reduceSheetMotion, sheetTiming } from "./kinds/sheet-motion";
 import { composerPart } from "./parts";
@@ -48,9 +49,9 @@ function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: Vi
   return useSelection(useContext(StoreContext)!, id, select);
 }
 
-const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, added = 0, removed = 0, setWorkOpen }: {
+const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, added = 0, removed = 0, setWorkOpen, rail }: {
   store: ViewStore; id: string; mark?: string; slots?: FoldSlots; thought?: NodeView["thought"];
-  workOpen?: boolean; added?: number; removed?: number; setWorkOpen?: WorkFold["setOpen"];
+  workOpen?: boolean; added?: number; removed?: number; setWorkOpen?: WorkFold["setOpen"]; rail?: (id: string) => void;
 }) {
   const node = useSelection(store, id, identity);
   const child = useCallback((childId: string): ReactNode => <Fragment key={childId}>
@@ -78,14 +79,22 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
   if (click && click !== "toggle" && !renderer.ownClick) {
     attrs.className += " sf-act";
     // Tern sends `select` and `activate` as their own events, naming the node as the item.
-    const events = press(action, act => emit(act === "select" || act === "activate" ? { ev: act, item: id } : { ev: "action", act }));
+    const events = press(action, act => {
+      rail?.(id);
+      emit(act === "select" || act === "activate" ? { ev: act, item: id } : { ev: "action", act });
+    });
     // A child's own interaction does not activate its ancestors.
     attrs.onPointerDown = e => { e.stopPropagation(); events.onPointerDown(e); };
     attrs.onPointerCancel = events.onPointerCancel;
     attrs.onClick = e => { e.stopPropagation(); events.onClick(e); };
+    if (rail) {
+      attrs.onKeyDown = events.onKeyDown;
+      attrs.onKeyUp = events.onKeyUp;
+      attrs.onBlur = events.onBlur;
+    }
   }
   const work = workOpen !== undefined && setWorkOpen ? { open: workOpen, added, removed, setOpen: setWorkOpen } : undefined;
-  return <renderer.View node={node} attrs={attrs} thought={thought} work={work} useNodeValue={useNodeValue} child={child} children={children}
+  return <renderer.View node={node} attrs={attrs} thought={thought} work={work} rail={!!rail} useNodeValue={useNodeValue} child={child} children={children}
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 
@@ -99,6 +108,23 @@ function readerDockChildren(children: readonly string[], lookup: ViewStore["node
   });
   if (composer <= tray + 1) return children;
   return [...children.slice(0, tray), ...children.slice(tray + 1, composer), children[tray]!, ...children.slice(composer)];
+}
+
+function ReaderRail({ store, surface, options, expanded, canExpand, toggle }: {
+  store: ViewStore; surface: RefObject<HTMLDivElement | null>; options: RailOptions; expanded: boolean; canExpand: boolean; toggle(): void;
+}) {
+  const ids = useSelection(store, options.extras, node => node?.children ?? noChildren);
+  const watched = useRef<() => void>(undefined);
+  useLayoutEffect(() => () => watched.current?.(), []);
+  const opened = useCallback((id: string) => {
+    watched.current?.();
+    const el = surface.current;
+    const layer = el?.querySelector<HTMLElement>(":scope > .sf-layer");
+    const trigger = layer && el && byData(el, "id", id);
+    watched.current = trigger && layer && !trigger.closest(".sf-rail-status") ? watchRailPanel(trigger, layer) : undefined;
+  }, [surface]);
+  return <Rail options={options} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
+    expanded={expanded} canExpand={canExpand} toggle={toggle} />;
 }
 
 function Region({ store, id, scope, app, fold, reveal, reading }: {
@@ -148,10 +174,9 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
       }
       // Beside only while the composer's whole column still fits; otherwise the panel opens over and nothing moves.
       const css = getComputedStyle(surface);
-      const column = parseFloat(css.getPropertyValue("--sf-reader-column"));
       // The persistent file tree can share the window with a narrower conversation.
       const reserved = panels.length === 1 && getComputedStyle(panels[0][0]).getPropertyValue("--sf-file-pane-beside") === "1";
-      if (!reserved && layer.clientWidth - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
+      if (!reserved && !readerFits(css, layer.clientWidth - start - end)) start = end = 0;
     }
     // Let each panel keep its finish on the copy that animates out.
     for (const [panel] of panels) panel.toggleAttribute("data-beside", start > 0 || end > 0);
@@ -206,8 +231,9 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
   };
 }
 
-export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fileView }: {
-  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean; fileView?: FileViewOptions;
+export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, rail, fileView }: {
+  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean; rail?: RailOptions;
+  fileView?: FileViewOptions;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -262,6 +288,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fil
   }, [updateJump]);
   const mode = text(store.surface.options.mode) ?? "inline";
   const reading = reader && mode === "inline";
+  const toolbar = useRailWidth(surface, reading ? rail?.storageKey : undefined);
   useLayoutEffect(() => {
     const boxes = store.ime!;
     const keyboard = attach(store, surface.current!, boxes, () => scroller.current, followEnd);
@@ -321,6 +348,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fil
   const regions = <>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+    {rail && !!toolbar.width && <ReaderRail store={store} surface={surface} options={rail} {...toolbar} />}
     <div className="sf-main-area">
       <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
         <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
@@ -342,8 +370,11 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fil
     <Region store={store} id="layer" scope={scope} app={app} />
   </>;
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
+    style={toolbar.width ? { "--sf-rail-width": `${toolbar.width}px` } as CSSProperties : undefined}
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
-    {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}
+    <RailExtras.Provider value={toolbar.width ? rail?.extras : undefined}>
+      {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}
+    </RailExtras.Provider>
   </ImagePreview></div></ToastProvider></StoreContext.Provider>;
 
   function onScroll(e: UIEvent<HTMLDivElement>) {

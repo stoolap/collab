@@ -263,13 +263,18 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
     save({ ...pref, shown: false });
     trigger.current?.focus({ preventScroll: true });
   }
-  const attrs = { ...view.attrs, ...localButton(() => pref.shown ? close() : save({ ...pref, shown: true })),
+  function toggle() {
+    if (pref.shown) return close();
+    save({ ...pref, shown: true });
+    if (view.rail) showFolder(rootPath);
+  }
+  const attrs = { ...view.attrs, ...localButton(toggle),
     className: classes(view.attrs.className, "sf-act"), title: pref.shown ? "Close project files" : "Open project files",
     role: "button", tabIndex: 0, "aria-label": "Project files", "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key !== "Enter" && e.key !== " ") return;
       e.preventDefault(); e.stopPropagation();
-      if (pref.shown) close(); else save({ ...pref, shown: true });
+      toggle();
     } };
   return <><Segment {...view} attrs={attrs} element={trigger} node={{ ...view.node, props: { ...view.node.props, min: { w: "4ch" } } }} />
     {pref.shown && layer && createPortal(<FileTree id={id} panel={panel} root={root} provider={provider} folders={pref.expanded}
