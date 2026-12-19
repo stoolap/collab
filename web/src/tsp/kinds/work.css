@@ -265,9 +265,10 @@
   display: flex; flex-direction: column; min-height: 100%;
   > .cb-main { flex: 1; }
 }
-/* The stream's last row: it spans the stream rows' width, its spinner at their left edge, in the working row's dock size. */
+/* The stream's last row, in the working row's dock size: it spans the stream rows' width, inset as the work rows above it
+   (fold.css), so the spinner starts under their marks. */
 .cb-reader .cb-main > [data-role="omp.stream.activity"] {
-  align-self: stretch; margin-block-start: auto; gap: var(--theme-space-6); color: var(--theme-muted);
+  align-self: stretch; margin-block-start: auto; padding-inline: var(--theme-space-4); gap: var(--theme-space-6); color: var(--theme-muted);
   [data-role="omp.working"] { padding-inline-start: 0; }
   > :has(> [data-role="omp.hud.progress"]) { min-width: 0; max-width: min(50%, 36ch); margin-inline: auto 0; }
   > .cb-background-jobs { flex: none; }

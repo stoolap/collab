@@ -29,14 +29,17 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const live = await geometry();
       assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
       console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
-      // The footer lines up with the stream row above it and keeps the working row's dock type from before 2ac597d2:
-      // 14 px on a 20 px line, the time 13 px, an 18 px spinner.
+      // The footer lines up with the `Worked` tool row above it, its spinner under the row's icon and its end at the row's
+      // content edge, and keeps the working row's dock type from before 2ac597d2: 14 px on a 20 px line, the time 13 px,
+      // an 18 px spinner.
       const linesUp = async where => {
         const edges = await footer.evaluate(el => {
-          const row = el.previousElementSibling.getBoundingClientRect(), spin = el.querySelector('[data-role="collab.spin"]');
+          const head = el.previousElementSibling.querySelector(".cb-tool-head"), box = head.getBoundingClientRect();
+          const row = [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
+          const spin = el.querySelector('[data-role="collab.spin"]');
           const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="omp.working"]');
           const label = type.querySelector('[data-role="omp.working.label"]'), { fontSize, lineHeight } = getComputedStyle(type);
-          return { row: [row.left, row.right], spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
+          return { row, spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
             end: last.right, fits: label.clientWidth === label.scrollWidth, fontSize, lineHeight, label: getComputedStyle(label).fontSize,
             time: getComputedStyle(type.querySelector(".cb-elapsed")).fontSize, mark: getComputedStyle(el.querySelector(".cb-background-mark")).fontSize };
         });

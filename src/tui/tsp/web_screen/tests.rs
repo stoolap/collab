@@ -542,6 +542,14 @@ fn paper_kite_stream_activity_scenes() {
         let who = if i % 2 == 0 { "finch" } else { "pebble" };
         app.entry(who, None, Kind::Text, format!("Compare saved batch {} with the exported list of headers.", i + 1), String::new());
     }
+    // The footer sits under a `Worked for` receipt, as in Semih's #34146.
+    app.entry(
+        "pebble",
+        Some(3),
+        Kind::Tool(crate::tui::ToolState::Ok),
+        "Read exports/headers.csv".into(),
+        json!({"file_path":"exports/headers.csv"}).to_string(),
+    );
     (app.agents[3].status, app.agents[3].since) = (Status::Idle, None);
     let root = Path::new("/projects/paper-kite");
     let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
