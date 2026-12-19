@@ -16,6 +16,7 @@
   "md.stream": "The corpus replays document text appends; it does not start the live reply pacer.",
   "meter.max": "The recorded context and spend meters use the default maximum.",
   "section.took": "The SDK corpus has no timed thought section. The web work-fold fixture covers this field.",
+  "seg.count": "The paired browser's Tasks rail segment carries this count. The Tern corpus has no Tasks segment.",
   "seg.hovercard": "The corpus draft holds no picked reference, so its bar has no reference chip.",
   "seg.max": "Only the paired browser receives the project folder. The Tern corpus omits it.",
   "seg.project": "The Paper Kite browser recording carries this name. The Tern corpus has no project folder segment.",

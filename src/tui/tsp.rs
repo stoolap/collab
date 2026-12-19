@@ -398,6 +398,8 @@ pub(super) enum Msg {
     },
     /// A lane of the Tape: that member's stream, the Tape closed.
     Thread(String),
+    /// The Web rail toggles the Tasks sheet.
+    Tasks,
     /// A click outside the Ctrl+T or Ctrl+O sheet: it closes.
     ClosePanel,
     /// A click on the filter's seg: the whole stream again.

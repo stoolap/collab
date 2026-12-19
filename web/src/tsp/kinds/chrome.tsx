@@ -129,6 +129,6 @@ export function Toast({ node, attrs, press, emit }: NodeView) {
 export const chrome = {
   status: { View: Status, props: ["transparent"] },
   // `hovercard` is taken and not drawn: the web shows no card over a reference chip.
-  seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority", "hovercard", "project"] },
+  seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority", "hovercard", "project", "count"] },
   toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label"] },
 } satisfies Renderers;

@@ -1,7 +1,7 @@
 import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
   type RefObject } from "react";
 import { object } from "../../engine";
-import { localButton, plain, text, tone, type NodeView } from "../common";
+import { localButton, number, plain, text, tone, type NodeView } from "../common";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
 import { Icon } from "./symbols";
 
@@ -11,6 +11,7 @@ type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label
 const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
   { key: "unread", group: "doors", label: "Messages", count: true },
+  { key: "tasks", group: "doors", label: "Tasks", count: true },
   { key: "crew", group: "doors", label: "Members", count: true },
   { key: "spend", group: "doors", label: "Usage" },
   { key: /^poll\d+$/, group: "status" },
@@ -230,7 +231,8 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const value = p.spans ?? p.text;
   const project = entry.key === "folder" ? text(p.project) : undefined;
   const label = project || entry.label || plain(value);
-  const count = entry.count ? railCount(value) : undefined;
+  const explicitCount = number(p.count);
+  const count = entry.count ? explicitCount || railCount(value) : undefined;
   const name = project ? `Project files: ${project}` : count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
   const title = attrs.title ?? text(p.title);
   const description = project ? `Project files · ${project}` : title && title !== name ? `${name} · ${title}` : name;

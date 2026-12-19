@@ -1004,7 +1004,7 @@ impl App {
         if !secret_window {
             composer = composer.child(ed);
         }
-        composer = composer.child(self.composer_bar(address.is_none(), self.composer_facts(board, fresh), folder));
+        composer = composer.child(self.composer_bar(address.is_none(), self.composer_facts(board, fresh, folder.is_some()), folder));
         // Tab takes the placeholder; the older suggestions share one native row.
         if suggest && self.ghosts.len() > 1 {
             let items: Vec<_> = self
@@ -1030,11 +1030,16 @@ impl App {
         fresh
     }
 
-    fn composer_facts(&self, board: &str, fresh: bool) -> Vec<Node<Msg>> {
+    fn composer_facts(&self, board: &str, fresh: bool, web: bool) -> Vec<Node<Msg>> {
         // the group's own facts go in the composer's bar after its own, as
         // omp puts its status line there: no row of their own, and tern
         // drops the lowest priority first when the bar runs out of room
         let mut facts: Vec<Node<Msg>> = Vec::new();
+        if web {
+            let count = board.lines().filter_map(board_item).count();
+            let tasks = ui::seg("Tasks").key("tasks").prop("icon", "list-checks").title("Tasks  Ctrl+T").on_click(Msg::Tasks);
+            facts.push(if count == 0 { tasks } else { tasks.prop("count", count) }.into());
+        }
         // a narrowed stream says so, or what is not shown seems gone
         let only = match self.filter {
             Filter::All => None,

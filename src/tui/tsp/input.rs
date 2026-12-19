@@ -307,6 +307,9 @@ impl App {
             Msg::Inbox => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
+            Msg::Tasks => {
+                self.panel = (!matches!(self.panel, Some((Panel::Tasks, _)))).then_some((Panel::Tasks, 0));
+            }
             Msg::Members => {
                 // the terminal's on the model the member runs on, as Ctrl+O
                 self.panel = if matches!(self.panel, Some((Panel::Members, _))) { None } else { self.open_models() };

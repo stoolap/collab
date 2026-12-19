@@ -572,6 +572,50 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
 }
 
 #[test]
+fn the_web_rail_tasks_segment_counts_live_tasks_and_toggles_the_panel() {
+    const TASKS: &str = "dock.line.bar.extras.tasks";
+    fn find(v: &Value) -> Option<&Value> {
+        if v["id"] == TASKS {
+            return Some(v);
+        }
+        v.as_array().or_else(|| v["c"].as_array())?.iter().find_map(find)
+    }
+
+    for count in [None, Some(2)] {
+        let mut app = app();
+        app.tern = true;
+        if count.is_some() {
+            app.hub.write(|store| {
+                store.add_task(1, "Compare the exports", "alice", None, None).unwrap();
+                store.add_task(2, "Check the rows", "alice", Some(1), None).unwrap();
+                store.add_task(3, "Ignore the retired format", "alice", Some(1), None).unwrap();
+                assert!(store.claim(1, "alice", &mut String::new()).unwrap().is_none());
+                assert!(store.drop_task(3, "alice", "Format retired.", &mut String::new()).unwrap().is_none());
+            });
+        }
+        let now = Instant::now();
+        let tern_dock = |app: &App| app.view_for_tern(None, now).regions()[1].unwrap().to_json().to_string();
+        let before = tern_dock(&app);
+        assert!(!before.contains("Tasks  Ctrl+T"));
+
+        let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));
+        assert!(browser.draw(&mut app, true, now));
+        let frame = tab.frame_with(TASKS);
+        let segment = &find(&frame["ops"]).unwrap()["p"];
+        assert_eq!(segment["title"], "Tasks  Ctrl+T");
+        assert_eq!(segment["icon"], "list-checks");
+        assert_eq!(segment.get("count").and_then(Value::as_u64), count);
+        assert_eq!(tern_dock(&app), before);
+
+        for open in [true, false] {
+            tab.event(json!({"ev":"action","sf":frame["sf"],"id":TASKS,"act":"click"}));
+            wake_loop(&mut browser, &mut app, &events, |_, a| matches!(a.panel, Some((crate::tui::Panel::Tasks, 0))) == open);
+            assert_eq!(app.panel.is_some(), open);
+        }
+    }
+}
+
+#[test]
 fn the_notifications_switch_is_only_in_web_help_and_does_not_send_an_action() {
     let now = Instant::now();
     let mut app = app();
