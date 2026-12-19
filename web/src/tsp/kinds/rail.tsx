@@ -61,8 +61,11 @@ export function watchRailPanel(opener: HTMLElement, layer: HTMLElement) {
 }
 
 const closed = 48, open = 232;
+export function readerRoom(css: CSSStyleDeclaration, width: number) {
+  return width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.getPropertyValue("--sf-reader-column"));
+}
 export function readerFits(css: CSSStyleDeclaration, width: number) {
-  return width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) >= parseFloat(css.getPropertyValue("--sf-reader-column"));
+  return readerRoom(css, width) >= 0;
 }
 
 export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string) {
@@ -105,7 +108,7 @@ export function Rail({ options, ids, item, expanded, canExpand, toggle }: {
     <div className="sf-rail-doors">{grouped("doors")}</div>
     <div className="sf-rail-status">{grouped("status")}</div>
     <div className="sf-rail-bottom">{grouped("bottom")}
-      <button className="sf-rail-item" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(toggle)}>
+      <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(toggle)}>
         <Icon name="columns" /><span className="sf-rail-label" aria-hidden="true">{name}</span>
         <span id={tip} className="sf-rail-tip" role="tooltip">{name}</span>
       </button>

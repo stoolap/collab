@@ -164,6 +164,8 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
 function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
   const area = view?.closest(".sf-main-area") ?? view;
+  // In a resizable panel, Tab reaches the separator instead of going to the program.
+  if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.sf-ov-card[data-panel-resize]')?.querySelector('.sf-panel-resize:not([hidden])')) return true;
   // Rows above the tray contain native controls, not the composer's input or the tray's own keys.
   if (!area?.contains(target) && (!target.closest(".sf-reader > .sf-dock") ||
     target.closest(".sf-tray, [data-composer-part='composer']"))) return false;

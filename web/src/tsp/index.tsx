@@ -108,6 +108,7 @@ interface Options {
   /** Center inline transcripts and keep the editor visible in their dock. */
   reader?: boolean;
   rail?: RailOptions;
+  panelWidthKey?: string;
 }
 
 interface Mounted {
@@ -153,7 +154,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <ImagePathLoader.Provider value={options.imagePath}>
       <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} rail={options.rail}
-        fileView={options.fileView} />
+        panelWidthKey={options.panelWidthKey} fileView={options.fileView} />
     </ImagePathLoader.Provider>
     {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
       if (!position || !view.host.isConnected) return;

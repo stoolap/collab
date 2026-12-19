@@ -110,8 +110,8 @@ async function dom(expression) {
 }
 const root = `document.querySelector(".tsp-surface")?.shadowRoot`;
 const has = text => dom(`${root}?.textContent.includes(${JSON.stringify(text)})`);
-const key = async (key, windowsVirtualKeyCode) => {
-  for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode });
+const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+  for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode, modifiers });
 };
 async function click(expression) {
   const point = await dom(`(() => { const node = ${expression}; if (!node) return; node.scrollIntoView({block:"nearest"});
@@ -517,6 +517,76 @@ async function verifyProjectFolder() {
   console.log("Live web: narrow composer, rail placement and Tab order, file tree focus return and full-path copy verified.");
 }
 
+async function verifyRightPanelWidth(messages) {
+  const inbox = `${root}?.querySelector('[data-id="layer.inbox"]')`;
+  const handle = `${inbox}?.querySelector('.sf-panel-resize')`;
+  const width = size => dom(`${inbox}?.querySelector('.sf-ov-card').offsetWidth === ${size}`);
+  const desktop = { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false };
+  await until("My Messages has its default width and resize handle", async () => await width(400) && await dom(`${handle}?.checkVisibility()`));
+  assert(!nodes('.sf-panel-resize').length, "Tern does not get the resize handle");
+
+  // A real pointer drag moves into the conversation without selecting text or dismissing the sheet.
+  const composer = `${root}?.querySelector('[data-id="dock.line.ed"]')`;
+  const draft = "resize draft";
+  await click(composer);
+  await send("Input.insertText", { text: draft });
+  await until("draft appears beside My Messages", () => dom(`${composer}.textContent.includes(${JSON.stringify(draft)})`));
+  const focus = await dom(`${root}.activeElement.className`);
+  const point = await dom(`(() => {
+    const { x, y, width, height } = ${handle}.getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  })()`);
+  const mouse = (type, x, clickCount = 1) => send("Input.dispatchMouseEvent", { type, x, y: point.y, button: "left", clickCount,
+    buttons: type === "mouseReleased" ? 0 : 1 });
+  await mouse("mousePressed", point.x);
+  await mouse("mouseMoved", point.x - 150);
+  await until("the card and the conversation move during a drag", async () => await width(550) &&
+    await dom(`${root}.querySelector('.sf-reader').style.getPropertyValue('--sf-reader-right') === '550px'`));
+  await mouse("mouseReleased", point.x - 150);
+  assert(await dom(`${inbox}.hasAttribute('data-beside') && ${composer}.textContent.includes(${JSON.stringify(draft)}) &&
+    ${root}.activeElement.className === ${JSON.stringify(focus)} && document.getSelection().isCollapsed`), "Drag preserves panel, draft, focus and selection");
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+  await key("Backspace", 8);
+  await until("draft cleared", () => dom(`!${composer}.textContent.includes(${JSON.stringify(draft)})`));
+
+  await send("Emulation.setDeviceMetricsOverride", { ...desktop, width: 1150 });
+  await until("width clamps beside the conversation", () => width(362));
+  await send("Emulation.setDeviceMetricsOverride", { ...desktop, width: 680 });
+  await until("overlay uses its default size without a handle", async () => await width(400) &&
+    await dom(`!${handle}.checkVisibility() && !${inbox}.hasAttribute('data-beside')`));
+  await send("Emulation.setDeviceMetricsOverride", desktop);
+  await until("the drag preference survives a narrow window", () => width(550));
+
+  await dom(`${inbox}.querySelector('.sf-ov-end button').focus()`);
+  await key("Tab", 9, 8); // Shift+Tab from the first header control to the handle.
+  assert(await dom(`${root}.activeElement === ${handle} && ${handle}.getAttribute('aria-valuenow') === '550'`));
+  await key("ArrowLeft", 37);
+  await until("a left step widens the right panel", () => width(558));
+  await key("Home", 36);
+  await until("Home clamps to 320px", () => width(320));
+  const minX = await dom(`${handle}.getBoundingClientRect().left + ${handle}.offsetWidth / 2`);
+  for (const count of [1, 2]) {
+    await mouse("mousePressed", minX, count);
+    await mouse("mouseReleased", minX, count);
+  }
+  await until("double-click returns to the frame default", () => width(400));
+  await key("End", 35);
+  await until("End keeps the conversation beside the widest panel", async () => await width(652) && await dom(`${inbox}.hasAttribute('data-beside')`));
+  await key("Escape", 27);
+  await until("Escape closes My Messages from the handle", () => dom(`!${inbox}`));
+  assert(await dom(`${root}.activeElement === ${messages} || ${root}.activeElement?.matches('.sf-ime')`), "Escape returns focus to the opener or composer");
+
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
+  const tasks = `${root}?.querySelector('[data-id="layer.board"]')`;
+  await until("Tasks has an independent width", () => dom(`${tasks}?.querySelector('.sf-ov-card').offsetWidth === 400`));
+  await key("Escape", 27);
+  await until("Tasks closes", () => dom(`!${tasks}`));
+  await click(messages);
+  await until("My Messages keeps its width on reopen", () => width(652));
+  await key("Escape", 27);
+  await until("My Messages closes again", () => dom(`!${inbox}`));
+}
+
 async function manualUpdates(baseline, live) {
   const tern = await startTern();
   scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann,cam`)}`);
@@ -642,6 +712,8 @@ async function manualUpdates(baseline, live) {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await key("Escape", 27);
   await until("My messages closes and returns focus", () => dom(`!${inbox} && ${root}.activeElement === ${messages}`));
+  await click(messages);
+  await verifyRightPanelWidth(messages);
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
   await enter("/copy");
   const copyRow = `[...${root}.querySelectorAll('[role="option"]')].find(row => row.textContent.includes('Web smoke: permission denied.'))`;
@@ -680,6 +752,13 @@ async function manualUpdates(baseline, live) {
   await send("Page.reload");
   await until("reloaded conversation", async () => (await dom("performance.timeOrigin")) > beforeReload && await has("Web smoke: permission denied."));
   await until("rail preference is kept on reload", () => dom(`${root}?.querySelector('.sf-rail[data-expanded]')?.offsetWidth === 232`));
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await click(messages);
+  await until("the restored panel width clamps beside the expanded rail", () => dom(`${inbox}?.querySelector('.sf-ov-card').offsetWidth === 468`));
+  await click(`${root}?.querySelector('.sf-rail button[aria-label="Collapse toolbar"]')`);
+  await until("the saved width survives reload and clamping", () => dom(`${inbox}?.querySelector('.sf-ov-card').offsetWidth === 652`));
+  await key("Escape", 27);
+  await until("My Messages closes after reload", () => dom(`!${inbox}`));
   const before = disconnects;
   ternSend("/restart");
   await until("restart closed the socket", () => disconnects > before);

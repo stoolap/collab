@@ -121,7 +121,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     const keeps = (e: Event) => {
       const path = e.composedPath();
       if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open ||
-        n instanceof HTMLButtonElement && n.classList.contains("sf-main-jump"))) return true;
+        n instanceof HTMLButtonElement && n.matches(".sf-main-jump, .sf-rail-toggle"))) return true;
       const dock = surface.querySelector(".sf-dock");
       return surface.dataset.sheet === "beside" && !!dock && path.includes(dock);
     };

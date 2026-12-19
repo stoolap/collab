@@ -85,6 +85,11 @@
 .sf-overlay.at-side.side-bottom.sz-lg { --ov-size: 75%; }
 .sf-overlay.at-side.inset { padding: var(--theme-space-8); }
 .sf-overlay.at-side > .sf-ov-card { flex: none; width: var(--ov-size); max-width: 100%; max-height: 100%; border-radius: 0; }
+.sf-overlay.at-side.side-right > .sf-ov-card[data-panel-resize] {
+  width: clamp(var(--sf-panel-min), var(--sf-panel-preferred, var(--ov-size)), var(--sf-panel-max));
+}
+.sf-split-handle.sf-panel-resize { position: absolute; inset: 0 auto 0 calc(-1 * var(--theme-space-3)); z-index: 1; }
+.sf-split-handle.sf-panel-resize[hidden], .sf-sheet-exit .sf-panel-resize { display: none; }
 .sf-overlay.at-side.side-bottom > .sf-ov-card { flex: 0 0 var(--ov-size); width: auto; min-height: 0; padding-top: var(--theme-space-10); border-radius: var(--theme-radius-card) var(--theme-radius-card) 0 0; }
 .sf-overlay.at-side.side-bottom > .sf-ov-card::before {
   content: ""; position: absolute; top: var(--theme-space-6); left: 50%; width: 36px; height: 5px; margin-left: calc(-1 * var(--theme-space-18)); border-radius: var(--theme-radius-round); background: var(--sf-l1);
