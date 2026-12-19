@@ -81,30 +81,58 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     assert.equal(await project.textContent(), "paper-kite");
     assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
     await capture(page, shots, "paper-kite-rail-expanded");
+    const expandedDoor = await checkRailEdge(rail, 0);
     await page.emulateMedia({ colorScheme: "dark" });
     await reader.and(page.locator('[data-theme="dark"]')).waitFor();
     await capture(page, shots, "paper-kite-rail-expanded-dark");
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
 
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await segment(rail, "folder").click();
     const files = reader.locator(".sf-file-sheet[data-beside]");
+    await files.waitFor();
+    const dividerTiming = await rail.evaluate(el => {
+      const ends = el.getAnimations({ subtree: true }).filter(motion => motion.transitionProperty === "transform");
+      return { actual: ends.map(end => end.effect.getTiming().duration),
+        expected: 1000 * parseFloat(getComputedStyle(el).getPropertyValue("--theme-motion-sheet-slide")) };
+    });
+    assert.deepEqual(dividerTiming.actual, [dividerTiming.expected, dividerTiming.expected], "both ends use the sheet slide duration");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await files.locator(".sf-file-card").evaluate(el => Promise.all(el.getAnimations().map(motion => motion.finished)));
     await fullyShown(files.locator('.sf-file-row[title="fixtures"]'), "project folder row");
     const railBox = await rail.boundingBox(), fileBox = await files.locator(".sf-file-card").boundingBox();
     assert.ok(fileBox.x >= railBox.x + railBox.width - 1, "file tree must sit beside the rail");
+    assert.deepEqual(await checkRailEdge(rail, 12), expandedDoor, "opening the tree leaves the door in place");
     await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-files");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+    await checkRailEdge(rail, 12);
+    await capture(page, shots, "paper-kite-rail-files-dark");
     // The open file tree slides with the closing rail.
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await rail.getByRole("button", { name: "Collapse toolbar" }).click();
     assert.ok(await reader.locator(".sf-file-sheet").evaluate(el => el.getAnimations().some(motion => motion.effect.getKeyframes()[0].transform?.startsWith("translateX"))),
       "the file tree must slide with the rail");
+    await page.mouse.move(380, 12);
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await reader.evaluate(el => el.getAnimations({ subtree: true }).forEach(motion => motion.effect.getComputedTiming().endTime !== Infinity && motion.finish()));
     await railWidth(rail, 48);
-    await page.emulateMedia({ reducedMotion: "reduce" });
+    await settle(page);
+    const closedDoor = await checkRailEdge(rail, 12);
+    await capture(page, shots, "paper-kite-rail-files-closed-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await reader.and(page.locator('[data-theme="light"]')).waitFor();
+    await capture(page, shots, "paper-kite-rail-files-closed-light");
+    await page.setViewportSize({ ...desktop, height: 260 });
+    assert.ok(await rail.locator(".sf-rail-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }), "the short rail scrolls");
+    await checkRailEdge(rail, 12);
+    await page.setViewportSize(desktop);
 
     await files.locator(".sf-file-card").getByRole("button", { name: "Close project files" }).click();
     await reader.locator(".sf-file-sheet").waitFor({ state: "hidden" });
+    assert.deepEqual(await checkRailEdge(rail, 0), closedDoor, "closing the tree leaves the door in place");
     // Too narrow to pin the open rail, still wide enough for the closed one: the peek still opens.
     await page.setViewportSize({ width: 900, height: 900 });
     await rail.getByRole("button", { name: "Expand toolbar", disabled: true }).waitFor();
@@ -187,6 +215,26 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-stress");
   });
+}
+
+async function checkRailEdge(rail, inset) {
+  return rail.evaluate((el, inset) => {
+    const brand = el.querySelector(".sf-rail-brand");
+    const box = brand.querySelector("i").getBoundingClientRect();
+    const icon = el.querySelector(".sf-rail-doors .ico").getBoundingClientRect();
+    const word = brand.querySelector("b").getBoundingClientRect();
+    for (const pseudo of ["::before", "::after"]) {
+      const css = getComputedStyle(el, pseudo);
+      const actual = parseFloat(css.height) * (1 - new DOMMatrixReadOnly(css.transform).d);
+      if (actual !== inset) throw new Error(`Rail divider ${pseudo}: expected ${inset} px inset, got ${actual}`);
+    }
+    if (box.width !== 24 || box.height !== 24 || brand.offsetHeight !== 44 || icon.width !== 16 ||
+      Math.abs(box.x + box.width / 2 - icon.x - icon.width / 2) > 1 ||
+      (word.width && word.x - el.getBoundingClientRect().x !== 44)) {
+      throw new Error("The 24 px logo must stay aligned with the doors and the wordmark must stay at 44 px");
+    }
+    return { x: icon.x, y: icon.y };
+  }, inset);
 }
 
 // The closed rail opens for a moment under a resting pointer, over the conversation, and closes when it leaves.
