@@ -110,19 +110,28 @@ impl App {
 
     /// The members in urgency order, then their background shells and
     /// subagents. Keep a failed member visible while it needs attention.
+    #[cfg(test)]
     pub(super) fn tray(&self, board: &str) -> Node<Msg> {
-        let members = self.urgent_members();
+        self.dock_tray(board, false).unwrap()
+    }
+
+    pub(super) fn dock_tray(&self, board: &str, web: bool) -> Option<Node<Msg>> {
+        let jobs: Vec<(&Agent, &Job)> = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |j| (a, j))).collect();
+        let subs = self.subs();
+        if web && jobs.is_empty() && subs.len() == 0 {
+            return None;
+        }
+        let members = if web { Vec::new() } else { self.urgent_members() };
         let quiet = self.quiet();
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-        let jobs: Vec<(&Agent, &Job)> = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |j| (a, j))).collect();
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|(_, a, _)| a.name == n) {
-            Some((_, a, failure)) => Some(self.peek_at(a, board, *failure)),
+            Some((_, a, failure)) => Some(self.peek_at(a, board, *failure, Msg::Peek(String::new()))),
             None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.job_tail(n))),
         });
         let mut tray = ui::col()
             .key("tray")
             .role("omp.tray")
-            .hidden(members.is_empty())
+            .hidden(!web && members.is_empty())
             .prop("quiet", quiet)
             .children(members.into_iter().map(|(_, a, failure)| tray_card(a, self.hub.role(&a.name), board, failure)))
             .children(jobs.into_iter().map(|(a, j)| {
@@ -132,17 +141,40 @@ impl App {
                 let tail = self.job_tail(&key);
                 job_card(a, j, key, run, tests, tail)
             }))
-            .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
+            .children(subs.map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {
             tray = tray.prop("peek", self.peek.clone()).child(peek);
         }
-        tray.on_action_with("tray.peek", move |a| Msg::Peek(value(a)))
+        Some(
+            tray.on_action_with("tray.peek", move |a| Msg::Peek(value(a)))
+                .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
+                .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
+                .on_action_with("tray.kill", move |a| Msg::TrayAction(TrayAction::Kill, value(a)))
+                .on_action_with("tray.dismiss", move |a| Msg::TrayAction(TrayAction::Dismiss, value(a)))
+                .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
+                .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
+                .into(),
+        )
+    }
+
+    pub(super) fn member_bar(&self, board: &str) -> Node<Msg> {
+        let members = self.agents.iter().enumerate().filter(|(_, a)| !a.removed);
+        let chosen = self.surface.member_bar_peek.as_ref().and_then(|(name, show)| members.clone().find(|(_, a)| &a.name == name).map(|(i, a)| (i, a, *show)));
+        let peek = chosen.map(|(i, a, _)| self.peek_at(a, board, self.member_failure(i, a), Msg::MemberBarPeek { name: String::new(), show: false }));
+        let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+        ui::col()
+            .key("member-bar")
+            .role("collab.member-bar")
+            .prop("peek", chosen.and_then(|(_, a, show)| show.then_some(&a.name)))
+            .children(
+                members.map(|(i, a)| tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a)).child(self.member_avatar(&a.name).key("avatar"))),
+            )
+            .children(self.checklist(board, "topbar"))
+            .children(peek)
+            .on_action_with("tray.peek", move |a| Msg::MemberBarPeek { name: value(a), show: false })
             .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
             .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
-            .on_action_with("tray.kill", move |a| Msg::TrayAction(TrayAction::Kill, value(a)))
-            .on_action_with("tray.dismiss", move |a| Msg::TrayAction(TrayAction::Dismiss, value(a)))
             .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
-            .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
             .into()
     }
 
@@ -202,7 +234,7 @@ impl App {
 
     /// The subagents members sent to the background that still run, each
     /// with its Agent call's id, oldest first; none of a removed member.
-    pub(in crate::tui) fn subs(&self) -> impl Iterator<Item = (&String, &super::super::Entry)> {
+    pub(in crate::tui) fn subs(&self) -> impl ExactSizeIterator<Item = (&String, &super::super::Entry)> {
         let mut subs: Vec<_> = self
             .tools
             .iter()
@@ -216,7 +248,7 @@ impl App {
     /// The closer look at a member's card, inside the tray: its name, what
     /// it holds, its turn's time and its buttons, then the task it holds
     /// and its last tool calls, the running one timed live.
-    fn peek_at(&self, a: &Agent, board: &str, failure: Option<&str>) -> Node<Msg> {
+    fn peek_at(&self, a: &Agent, board: &str, failure: Option<&str>, close: Msg) -> Node<Msg> {
         let (status, _) = tray_status(a, failure.is_some());
         let working = matches!(a.status, Status::Working | Status::Asking);
         let me = format!("@{}", a.name);
@@ -251,7 +283,7 @@ impl App {
             head = head.child(ui::button("Steer").key("steer").on_click(Msg::Steer(a.name.clone())));
             head = head.child(ui::button("Stop turn").key("stop").on_click(Msg::Stop(a.name.clone())));
         }
-        head = head.child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
+        head = head.child(ui::button("×").key("close").on_click(close));
         let mut peek = ui::col().key("peek").role("omp.tray.peek").prop("ref", a.name.clone()).child(head);
         let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
         if let Some((id, _, title)) = owned {

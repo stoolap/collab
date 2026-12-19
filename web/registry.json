@@ -16,7 +16,7 @@
     "editor": ["anchor","aria","cursor","decor","ghost","key","maxLines","placeholder","readonly","ref","role","sendable","text","variant"],
     "effort": ["key","level","shrink","title"],
     "el": ["attrs","checked","key","name","tag","text","type","value"],
-    "elapsed": ["age","format","key","role"],
+    "elapsed": ["age","format","key","role","stopped"],
     "empty": ["icon","key","text","title"],
     "field": ["key","label","role"],
     "icon": ["key","name","tone"],
@@ -52,7 +52,7 @@
       "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body",
       "collab.choice.tag", "collab.close", "collab.close.hint", "collab.close.lines", "collab.close.log", "collab.close.pending",
       "collab.close.sizing", "collab.context", "collab.context-chart", "collab.effort-step", "collab.for-me", "collab.inbox",
-      "collab.keys", "collab.keys.row", "collab.keys.what", "collab.logo", "collab.members", "collab.news", "collab.notify",
+      "collab.keys", "collab.keys.row", "collab.keys.what", "collab.logo", "collab.member-bar", "collab.members", "collab.news", "collab.notify",
       "collab.plans", "collab.project-folder", "collab.question.heading", "collab.reviews", "collab.rewind", "collab.setup",
       "collab.setup.actions", "collab.setup.brand", "collab.setup.note", "collab.setup.rows", "collab.setup.title", "collab.shot",
       "collab.signin.field", "collab.spin", "collab.stale", "collab.step.ok", "collab.step.waits", "collab.tip", "collab.version",
@@ -67,7 +67,7 @@
       "omp.tape", "omp.tape.lane", "omp.tape.span", "omp.thinking", "omp.tool.file", "omp.tool.read", "omp.tray", "omp.tray.call",
       "omp.tray.card", "omp.tray.doing", "omp.tray.dot", "omp.tray.ev", "omp.tray.ev.text", "omp.tray.ev.tool", "omp.tray.head",
       "omp.tray.id", "omp.tray.meta", "omp.tray.model", "omp.tray.name", "omp.tray.out", "omp.tray.peek", "omp.tray.peek.head",
-      "omp.tray.peek.meta", "omp.tray.role", "omp.tray.runs", "omp.tray.stats", "omp.tray.tail", "omp.tray.time", "omp.tray.why",
+      "omp.tray.peek.meta", "omp.tray.peek.task", "omp.tray.role", "omp.tray.runs", "omp.tray.stats", "omp.tray.tail", "omp.tray.time", "omp.tray.why",
       "omp.usage.activity.foot", "omp.usage.legend", "omp.usage.section", "omp.usage.section.meta", "omp.usage.section.title",
       "omp.usage.stat.label", "omp.working", "omp.working.label", "omp.working.sep"
   ]

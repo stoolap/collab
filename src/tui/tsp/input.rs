@@ -494,6 +494,7 @@ impl App {
             }
             Msg::Tape(on) => self.tape = on,
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
+            Msg::MemberBarPeek { name, show } => self.surface.member_bar_peek = (!name.is_empty()).then_some((name, show)),
             Msg::Thread(name) => {
                 self.tape = false;
                 if let Some(i) = crate::runtime::agents::find(&self.agents, &name) {

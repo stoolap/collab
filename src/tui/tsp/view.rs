@@ -214,10 +214,14 @@ impl App {
         let (why_shown, shown_poll) = self.decision_cards(&mut dock);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
+        let web = folder.is_some();
         let mut layer = Vec::new();
-        self.panel_overlays(&mut layer, suggestion_width, &board, folder.is_some());
+        if web {
+            layer.push(self.member_bar(&board));
+        }
+        self.panel_overlays(&mut layer, suggestion_width, &board, web);
         self.autocomplete_overlay(&mut layer);
-        self.dock_status(&mut dock, &board);
+        self.dock_status(&mut dock, &board, web);
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width, folder);
         if self.tape {
             layer.push(self.tape());
@@ -761,7 +765,7 @@ impl App {
         }
     }
 
-    fn dock_status(&self, dock: &mut Vec<Node<Msg>>, board: &str) {
+    fn dock_status(&self, dock: &mut Vec<Node<Msg>>, board: &str, web: bool) {
         // omp's activity row over the tray: while members work, a spinner,
         // the time since the first of them started, how many work and who
         // waits for the person, by name, as a card can be out of view (what
@@ -804,7 +808,7 @@ impl App {
         // only while a task waits on the board (open, held, in review or
         // scheduled): with all done, it would say "All done" for good
         let waits = || board.lines().any(|l| board_item(l).is_some());
-        if let Some(hud) = self.checklist(board, "hud").filter(|_| self.panel.is_none() && waits()) {
+        if !web && let Some(hud) = self.checklist(board, "hud").filter(|_| self.panel.is_none() && waits()) {
             activity = activity.child(hud.role("omp.hud.todo"));
         }
         // omp's progress rows over the activity: each check collab runs, and
@@ -906,7 +910,7 @@ impl App {
         let replying = self.replying().is_some();
         let suggest = !secret_window && self.input.is_empty() && !replying && !why_shown && self.searching.is_none();
         if !fresh && !self.surface.no_tray {
-            dock.push(self.tray(board));
+            dock.extend(self.dock_tray(board, folder.is_some()));
         }
         // a reply being written shows in its box only, not here too
         // and a vote's why in its card's field
@@ -1282,6 +1286,9 @@ impl App {
             );
         }
         place = place.child(ui::seg("usage").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
+        if folder.is_some() {
+            place = place.child(ui::seg("Tape").key("tape").prop("icon", "activity").title("Tape").on_click(Msg::Tape(true)));
+        }
         let end: Option<Node<Msg>> = if self.stop_button_visible() {
             Some(ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into())
         } else if self.replying().is_none() {

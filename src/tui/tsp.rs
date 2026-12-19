@@ -96,6 +96,8 @@ pub(super) struct ScreenState {
     spin: Option<String>,
     cols: u32,
     no_tray: bool,
+    /// The Web member whose details this screen requested, and whether the receipt opened them.
+    member_bar_peek: Option<(String, bool)>,
     hour12: bool,
     pace: bool,
     /// Screen visibility, independent of the group's hidden interval.
@@ -389,6 +391,11 @@ pub(super) enum Msg {
     Tape(bool),
     /// A click on a tray card: its closer look in the tray; empty closes it.
     Peek(String),
+    /// The Web member bar requests details; empty closes them on this screen.
+    MemberBarPeek {
+        name: String,
+        show: bool,
+    },
     /// A lane of the Tape: that member's stream, the Tape closed.
     Thread(String),
     /// A click outside the Ctrl+T or Ctrl+O sheet: it closes.
@@ -553,6 +560,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Submit(_)
             | Msg::Focus
             | Msg::FocusField(_)
+            | Msg::MemberBarPeek { .. }
             | Msg::Review(..)
             | Msg::Model(_)
             | Msg::Effort(_)

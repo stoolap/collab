@@ -112,8 +112,8 @@ fn web_member_faces_share_a_palette_across_messages_members_and_mentions() {
         app.panel = Some((Panel::Inbox, 0));
         let now = Instant::now();
         let view = if browser { app.view_for_web(None, now, &[]) } else { app.view_for_tern(None, now) };
-        let layer = view.regions()[2].unwrap().child_nodes()[0].to_json();
-        let list = keyed(&layer, "posts");
+        let layer = view.regions()[2].unwrap().to_json();
+        let list = keyed(keyed(&layer, "inbox"), "posts");
         for (index, mark) in [
             (i, expected.clone()),
             (old, serde_json::json!({"text": "departed", "seed": "departed", "variant": "pixel"})),

@@ -190,9 +190,16 @@ fn paper_kite_live_scene() {
         } else {
             assert!(!wire.contains("\"project\":"));
         }
-        for marker in
-            [r#""mode":"inline""#, "Keep the queue comparison", "@cedar", "@finch", "@pebble", "dock.line.bar.extras.folder", "dock.tray.pebble", "7 members"]
-        {
+        for marker in [
+            r#""mode":"inline""#,
+            "Keep the queue comparison",
+            "@cedar",
+            "@finch",
+            "@pebble",
+            "dock.line.bar.extras.folder",
+            "layer.member-bar.pebble",
+            "7 members",
+        ] {
             assert!(wire.contains(marker), "Missing {marker} in {name}");
         }
         if stress && panel.is_none() {
@@ -436,6 +443,7 @@ fn the_notifications_switch_is_only_in_web_help_and_does_not_send_an_action() {
     let (browser, _) = browser(&WebScreenInbox::default());
     let web = app.view_for_web(None, now, &browser.bar);
     let mut web_help = web.regions()[2].unwrap().to_json();
+    web_help["c"].as_array_mut().unwrap().retain(|node| node["p"]["key"] != "member-bar");
     let groups = web_help["c"][0]["c"][0]["c"].as_array_mut().unwrap();
     let switch = groups.remove(0);
     assert_eq!(switch["p"]["role"], "collab.notify");

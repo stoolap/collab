@@ -8,6 +8,7 @@
   "editor.aria": "Only the project check's command field names itself, and the corpus does not open that card.",
   "editor.decor": "The corpus draft holds no picked task://, pr:// or re:// reference.",
   "editor.ghost":"Command-history completion is distinct from the recorded member suggestions.",
+  "elapsed.stopped": "The Paper Kite Web member detail records a finished tool's duration. The Tern corpus does not open a member peek.",
   "icon.tone": "The grouped reads in the corpus succeed; the icon uses the default tone.",
   "image.path": "The corpus sends a blob logo, not a screenshot loaded from a local path.",
   "item.icon": "The plan and Diff panels have no line note yet.",

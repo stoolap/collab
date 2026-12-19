@@ -7084,6 +7084,73 @@ fn queued_tray() -> App {
 }
 
 #[test]
+fn web_member_bar_moves_only_members_and_the_board_pill() {
+    let mut app = queued_tray();
+    app.surface.browser = true;
+    app.member_palette.insert("idle".into(), 3);
+    app.agents[2].window = 200_000;
+    app.agents[2].context = 140_000;
+    app.agent_event(0, AgentEvent::Jobs(vec![("check".into(), "Run tests".into())]));
+    app.entry("robin", None, Kind::Mine, "Check the export".into(), String::new());
+    app.hub.add_task("Compare the export", "robin", None, &[], i64::MAX, &mut String::new()).unwrap();
+    app.hub.add_task("Read the headers", "robin", Some(1), &[], i64::MAX, &mut String::new()).unwrap();
+
+    let view = app.view_for_web(None, Instant::now(), &[]);
+    let layer = view.regions()[2].unwrap();
+    let bar = layer.child_nodes().iter().find(|node| node.props().get("role").is_some_and(|role| role == "collab.member-bar")).unwrap();
+    let cards: Vec<_> = bar.child_nodes().iter().filter(|node| node.props().get("item").is_some_and(|item| item == "agent")).collect();
+    assert_eq!(cards.iter().map(|card| card.props()["ref"].as_str().unwrap()).collect::<Vec<_>>(), ["idle", "queued-a", "working", "queued-b"]);
+    let avatar = cards[0].child_nodes().iter().find(|node| node.kind() == "avatar").unwrap();
+    assert_eq!(avatar.props()["variant"], "pixel");
+    assert_eq!(avatar.props()["palette"], 3);
+    let tasks = bar.child_nodes().iter().find(|node| node.kind() == "checklist").unwrap();
+    let phase = &tasks.props()["phases"][0];
+    assert_eq!(phase["id"], "1");
+    assert_eq!(phase["taskStatus"], "pending");
+    assert_eq!(phase["items"][0]["id"], "2");
+    let bar = bar.to_json().to_string();
+    assert!(bar.contains("omp.tray.stats") && bar.contains("Compare the export"));
+    assert!(!bar.contains("omp.tray.peek"));
+    let dock = view.regions()[1].unwrap().to_json().to_string();
+    assert!(dock.contains("Run tests") && dock.contains("\"item\":\"job\"") && dock.contains("\"key\":\"tape\""), "{dock}");
+    assert!(!dock.contains("\"item\":\"agent\"") && !dock.contains("omp.hud.todo"));
+}
+
+#[test]
+fn web_member_peek_does_not_change_the_tern_frame() {
+    let mut app = queued_tray();
+    app.entry("robin", None, Kind::Mine, "Check the export".into(), String::new());
+    let mut body = String::new();
+    app.hub.add_task("Read the export", "robin", None, &[], i64::MAX, &mut body).unwrap();
+    app.hub.write(|store| store.claim(1, "working", &mut body)).unwrap();
+    app.peek = Some("idle".into());
+    let now = Instant::now();
+    let bytes = |view: &View<Msg>| serde_json::to_vec(&view.regions().map(|node| node.map(Node::to_json))).unwrap();
+    let before = bytes(&app.view_for_tern(None, now));
+    let tern = std::mem::replace(&mut app.surface.screen, ScreenState { browser: true, ..Default::default() });
+    app.on_msg(Msg::MemberBarPeek { name: "working".into(), show: false });
+    let view = app.view_for_web(None, now, &[]);
+    let text = view.regions()[2].unwrap().to_json().to_string();
+    assert!(text.contains("omp.tray.peek") && text.contains("\"ref\":\"working\""));
+    assert!(text.contains("omp.tray.peek.task"));
+    let dock = view.regions()[1].unwrap().to_json().to_string();
+    assert!(!dock.contains("\"role\":\"omp.tray\""), "A Web dock without jobs has no tray: {dock}");
+    let web = std::mem::replace(&mut app.surface.screen, tern);
+    assert_eq!(bytes(&app.view_for_tern(None, now)), before);
+    let tern = std::mem::replace(&mut app.surface.screen, web);
+    app.on_msg(Msg::MemberBarPeek { name: "working".into(), show: true });
+    let bar = app.member_bar("").to_json();
+    assert_eq!(bar["p"]["peek"], "working");
+    app.agents[2].removed = true;
+    assert!(app.member_bar("").props().get("peek").is_none());
+    app.agents[2].removed = false;
+    app.on_msg(Msg::MemberBarPeek { name: String::new(), show: false });
+    assert!(!app.view_for_web(None, now, &[]).regions()[2].unwrap().to_json().to_string().contains("omp.tray.peek"));
+    app.surface.screen = tern;
+    assert_eq!(bytes(&app.view_for_tern(None, now)), before);
+}
+
+#[test]
 fn tern_queued_members_keep_group_order_behind_working_members() {
     let app = queued_tray();
     let cards = tray_cards(&app);

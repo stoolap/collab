@@ -26,7 +26,17 @@ impl App {
         if cache.0 != board {
             *cache = (board.to_owned(), self.board_phases(board));
         }
-        cache.1.as_ref().map(|p| ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", p.clone()))
+        let mut phases = cache.1.clone()?;
+        if mode == "topbar" {
+            // The checklist shows a parent as a heading, but the Web bar counts it as a task too.
+            for phase in phases.as_array_mut().into_iter().flatten().filter(|phase| number(&phase["id"]).is_some()) {
+                let id = phase["id"].as_str();
+                if let Some((_, state, _)) = board.lines().filter_map(board_item).find(|(task, ..)| Some(*task) == id) {
+                    phase["taskStatus"] = if state == "open" { "pending" } else { "active" }.into();
+                }
+            }
+        }
+        Some(ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", phases))
     }
 
     pub(in crate::tui) fn board_phases(&self, board: &str) -> Option<serde_json::Value> {

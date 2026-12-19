@@ -566,6 +566,7 @@ impl App {
                     .child(ui::text(format!("@{}", e.who)).key("name").role("omp.fleet.receipt.name"))
                     .child(ui::text(verb).key("verb").role("omp.fleet.receipt.verb"))
                     .child(ui::text(numbers.to_owned()).key("meta").role("omp.fleet.receipt.meta"));
+                let show = if self.surface.browser { Msg::MemberBarPeek { name: e.who.clone(), show: true } } else { Msg::Peek(e.who.clone()) };
                 let receipt = ui::col()
                     .key("receipt")
                     .role("omp.fleet.receipt")
@@ -573,7 +574,7 @@ impl App {
                     .prop("status", status)
                     .child(head)
                     .child(ui::text(changed.to_owned()).key("line").role("omp.fleet.receipt.line"))
-                    .child(ui::row().key("acts").role("omp.fleet.receipt.acts").child(ui::button("Show").key("show").on_click(Msg::Peek(e.who.clone()))));
+                    .child(ui::row().key("acts").role("omp.fleet.receipt.acts").child(ui::button("Show").key("show").on_click(show)));
                 // Tern folds a top-level omp receipt into the previous
                 // work, even without chatPart. Keep the full receipt out.
                 ui::col().key(e.serial).child(receipt).into()
