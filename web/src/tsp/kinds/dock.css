@@ -4,12 +4,18 @@
   max-height: calc(100% - min(25%, 108px)); overflow: clip; pointer-events: none;
 }
 /* The composer extends past the shared edges of the dock rows and member tray. */
-.sf-reader .sf-dock { --sf-dock-w: min(var(--sf-reader-column), 100%); }
+.sf-reader .sf-dock { --sf-dock-w: min(var(--sf-dock-column, var(--sf-reader-column)), 100%); }
 .sf-reader .sf-dock > * { width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }
 .sf-reader .sf-dock > :is([data-composer-part="composer"], .sf-editor) { width: var(--sf-dock-w); }
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
+}
+@media (width >= 768px) and (height > 480px) {
+  /* The dock can grow without changing the reader column or the side-panel fit threshold. */
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --sf-dock-column: 768px; }
+  .sf-reader .sf-dock > [data-composer-part="composer"] { min-height: 114px; }
+  .sf-reader .sf-dock > [data-composer-part="composer"] > .sf-editor { flex-grow: 1; }
 }
 /* Let raised dock surfaces paint outside the clip without changing the dock's size. */
 .sf-reader .sf-dock:has(> :is([data-composer-part="composer"], .sf-tool.card.ask-card)) {

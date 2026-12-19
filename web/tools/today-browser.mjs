@@ -46,6 +46,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       if (withRail) await captureRailJoin(page, reader, rail, shots, `rail-${scheme}`);
       else {
         const rest = await composer.boundingBox();
+        assert.deepEqual([rest.width, rest.height], [768, 114], `empty desktop composer in ${scheme}`);
         await composer.locator(".sf-editor").click();
         await reader.locator("textarea.sf-ime:focus").waitFor({ state: "attached" });
         assert.deepEqual(await composer.boundingBox(), rest, "focus does not move or resize the composer");
@@ -54,8 +55,21 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       }
     }
     if (!withRail) {
-      await page.setViewportSize({ width: 390, height: 844 });
-      await capture(page, shots, "paper-kite-composer-narrow");
+      const multilineHeight = await composer.evaluate(el => {
+        const draft = el.querySelector(".sf-ed-text");
+        const lines = draft.appendChild(document.createTextNode("Draft line\n".repeat(6)));
+        const height = el.getBoundingClientRect().height;
+        lines.remove();
+        return height;
+      });
+      assert.ok(multilineHeight > 114, "the desktop composer can grow for a multiline draft");
+      for (const [name, viewport] of [["narrow", { width: 390, height: 844 }], ["short", { ...desktop, height: 480 }]]) {
+        await page.setViewportSize(viewport);
+        await settle(page);
+        const box = await composer.boundingBox();
+        assert.ok(box.width <= Math.min(viewport.width, 720) && box.height < 114, `compact ${name} composer: ${JSON.stringify(box)}`);
+        await capture(page, shots, `paper-kite-composer-${name}`);
+      }
       return;
     }
     await page.emulateMedia({ colorScheme: "light" });
