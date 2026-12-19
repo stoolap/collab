@@ -97,7 +97,7 @@ test("the member card says what the member does in its head and parts the rest i
   expect(card.querySelector(".cb-member-detail-foot")?.textContent).toBe("collab/cedar · 2 ahead, 1 behind$12.40");
   expect(card.querySelector(".cb-member-branch > [aria-hidden='true'] svg")).not.toBeNull();
   expect([...card.querySelectorAll(".cb-member-actions button")].map(el => el.getAttribute("aria-label")))
-    .toEqual(["Steer @cedar's current turn", "Open @cedar's conversation", "Stop @cedar's current turn"]);
+    .toEqual(["Steer @cedar's current turn", "Show only @cedar in the stream", "Open @cedar in the side panel", "Stop @cedar's current turn"]);
 });
 
 test("hover details stay open over their card but close over the task count or the empty bar", async () => {

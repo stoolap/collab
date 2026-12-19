@@ -356,6 +356,10 @@ impl App {
             .children(peek)
             .on_action_with("tray.peek", move |a| Msg::MemberBarPeek { name: value(a), show: false })
             .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
+            .on_action_with("tray.sheet", |a| match a.value.as_ref().and_then(|v| v.as_str()) {
+                Some(name) if !name.is_empty() && !name.contains('/') => Msg::Open(name.to_owned()),
+                _ => Msg::Ignore,
+            })
             .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
             .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
             .into()

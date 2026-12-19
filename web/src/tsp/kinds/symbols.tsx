@@ -7,7 +7,7 @@ import {
   FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterRemoveIcon, Folder01Icon, FolderOpenIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
   GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
   LeftToRightListBulletIcon, Link04Icon, MinusSignIcon, Note01Icon, Notification03Icon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
-  PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SlidersHorizontalIcon, SourceCodeIcon,
+  PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
   SparklesIcon, SquareLock02Icon, StopIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
 } from "@hugeicons/core-free-icons";
@@ -29,6 +29,7 @@ const icons: Record<string, typeof Activity03Icon> = {
   help: HelpCircleIcon, history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon,
   lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
   lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
+  "panel-right": SidebarRightIcon,
   pause: PauseIcon, pen: PencilEdit01Icon, "pencil-edit": PencilEdit02Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
   send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon,
   square: StopIcon, steer: CornerUpRightIcon, steering: CornerUpRightIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,

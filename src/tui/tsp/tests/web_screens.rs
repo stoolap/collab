@@ -12,6 +12,8 @@ use web_day::{HELLO, record_day};
 mod addressed;
 #[path = "web_screens/approval.rs"]
 mod approval;
+#[path = "web_screens/member_sheet.rs"]
+mod member_sheet;
 
 fn peer() -> Fake {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));

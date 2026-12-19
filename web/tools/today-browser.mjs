@@ -596,18 +596,19 @@ const cacheLook = detail => detail.locator(".cb-member-detail-meter[data-cache]"
 });
 
 async function captureMemberBar(base, browser, corpus, shots) {
-  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "long", "unpeek", "panel", "unpanel", "overflow"].map(async scene =>
+  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "idle", "long", "unpeek", "panel", "unpanel", "sheet", "unsheet", "overflow"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
   for (const scheme of ["light", "dark"]) {
     const actions = [];
-    let send, peek = 0;
+    let send, peek = 0, sheet = false;
     await withScene(browser, base, frames.closed, async (page, reader) => {
       const bar = reader.locator(".cb-member-bar");
       const strip = bar.locator(".cb-member-strip");
       const member = name => bar.locator(`.cb-member-capsule[data-member="${name}"]`);
       const worker = member("pebble"), waiting = member("cedar"), failed = member("wren");
       const detail = bar.locator(".cb-member-detail");
-      const actionsInHead = ["Steer @pebble's current turn", "Open @pebble's conversation", "Stop @pebble's current turn"];
+      const sheetLabel = "Open @pebble in the side panel";
+      const actionsInHead = ["Steer @pebble's current turn", "Show only @pebble in the stream", sheetLabel, "Stop @pebble's current turn"];
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       await bar.waitFor();
       assert.equal(await strip.evaluate(el => getComputedStyle(el).maskImage), "none", "a strip that fits does not fade");
@@ -704,9 +705,10 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "detail text and actions do not overflow horizontally");
       const heads = detail.locator(".cb-member-actions button");
       assert.deepEqual(await heads.evaluateAll(buttons => buttons.map(el => el.getAttribute("aria-label"))), actionsInHead,
-        "Steer, Open, then Stop last");
-      const [, open, stop] = await Promise.all((await heads.all()).map(action => action.boundingBox()));
-      assert.equal(Math.round(stop.x - open.x - open.width), 8, "an 8 px gap stands before Stop");
+        "Steer, Message, Side panel, then Stop last");
+      const [, , side, stop] = await Promise.all((await heads.all()).map(action => action.boundingBox()));
+      assert.equal(Math.round(stop.x - side.x - side.width), 8, "an 8 px gap stands before Stop");
+      assert.equal(await heads.nth(2).locator("svg").count(), 1, "the side panel action has an icon");
       for (const label of actionsInHead) {
         const button = detail.locator(".cb-member-detail-head").getByRole("button", { name: label, exact: true });
         const action = await button.boundingBox();
@@ -797,7 +799,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await page.keyboard.press("Tab");
       await worker.focus();
       await detail.waitFor();
-      for (const label of actionsInHead) {
+      for (const label of actionsInHead.filter(label => label !== sheetLabel)) {
         await worker.press("ArrowDown");
         const action = detail.getByRole("button", { name: label, exact: true });
         await action.hover();
@@ -805,6 +807,33 @@ async function captureMemberBar(base, browser, corpus, shots) {
         await action.click();
         await detail.waitFor({ state: "hidden" });
       }
+      const sheetButton = detail.getByRole("button", { name: sheetLabel });
+      await worker.hover();
+      await sheetButton.click();
+      await detail.waitFor({ state: "hidden" });
+      const memberSheet = reader.locator('[data-id="layer.member"]');
+      await panelWidth(memberSheet, 400);
+      assert.ok((await memberSheet.locator(".cb-ov-card").boundingBox()).y >= before[0].y + before[0].height);
+      await dragPanel(page, memberSheet.getByRole("separator", { name: "Resize panel" }), -120);
+      await panelWidth(memberSheet, 520);
+      await page.mouse.move(1000, 500);
+      await detail.waitFor({ state: "hidden" });
+      await capture(page, shots, `paper-kite-member-sheet-${scheme}`);
+      if (scheme === "light") {
+        await worker.hover();
+        await sheetButton.click();
+      } else {
+        await page.keyboard.press("Tab");
+        await worker.press("ArrowDown");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Tab");
+        await sheetButton.and(page.locator(":focus")).waitFor();
+        await page.keyboard.press("Enter");
+      }
+      await memberSheet.waitFor({ state: "hidden" });
+      await detail.waitFor({ state: "hidden" });
+      await (scheme === "light" ? reader.locator("textarea.cb-ime:focus") : worker.and(page.locator(":focus"))).waitFor({ state: "attached" });
+      assert.equal(actions.filter(action => action.id === "layer.member-bar" && action.act === "tray.sheet" && action.value === "pebble").length, 2);
       await tape.click();
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal((await bar.boundingBox()).height, 44);
@@ -819,25 +848,32 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.ok(actions.some(action => action.act === "click" && action.id === "dock.line.bar.extras.tape"), "the rail Tape button activates Tape");
     }, scheme, 1, { onAction(action, socket) {
       actions.push(action);
+      if (action.act === "tray.sheet" && action.id === "layer.member-bar") {
+        sheet = !sheet;
+        socket.send(sheet ? frames.sheet : frames.unsheet);
+      }
       if (action.act !== "tray.peek" || action.id !== "layer.member-bar") return;
       if (peek === 0 && action.value === "pebble") { socket.send(frames.detail); peek++; }
       else if (peek === 1 && action.value === "") { socket.send(frames.unpeek); peek++; }
     }, onConnect(socket) { send = packet => socket.send(packet); } });
-    for (const [scene, name, status] of [["waiting", "cedar", "waiting for you"], ["failed", "wren", "Could not start"]]) {
+    for (const [scene, name, status] of [["waiting", "cedar", "waiting for you"], ["failed", "wren", "Could not start"], ["idle", "finch", "idle"]]) {
       await withScene(browser, base, frames[scene], async (page, reader) => {
         const detail = reader.getByRole("group", { name: `@${name} details` });
         await fullyShown(detail.getByText(status, { exact: false }), `${name} shows its state or failure`);
         assert.equal(await detail.locator(".cb-member-history").count(), 0, "no tool history draws no band");
-        assert.equal(await detail.getByRole("button").count(), scene === "failed" ? 1 : 3);
+        assert.equal(await detail.getByRole("button").count(), scene === "waiting" ? 4 : 2);
         if (scene === "waiting") {
           await fullyShown(detail.getByText("compacted", { exact: true }), "unknown context retains its compaction state");
           assert.doesNotMatch(await detail.innerText(), /0 of 200k/);
           await fullyShown(detail.getByText("cached 98%", { exact: true }), "an OpenAI member shows its cache read");
           assert.deepEqual(await cacheLook(detail), { cache: "warm", fill: await themeColor(page, "--theme-cache-warm") }, "a cache read is warm");
-        } else {
+        } else if (scene === "failed") {
           await fullyShown(detail.getByText("cold · re-sends ~95k", { exact: true }), "a cold cache says what the next wake re-sends");
           assert.deepEqual(await cacheLook(detail), { cache: "cold", share: "0", icon: await themeColor(page, "--theme-cache-cold") },
             "a cold cache has an empty track and a blue icon");
+        } else {
+          assert.deepEqual(await detail.locator(".cb-member-actions button").evaluateAll(buttons => buttons.map(el => el.getAttribute("aria-label"))),
+            ["Show only @finch in the stream", "Open @finch in the side panel"]);
         }
         await capture(page, shots, `paper-kite-member-detail-${scene}-${scheme}`);
       }, scheme, 1);

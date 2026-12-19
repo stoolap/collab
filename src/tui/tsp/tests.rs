@@ -7147,6 +7147,18 @@ fn web_member_bar_keeps_the_members_and_board_above_the_stream() {
 }
 
 #[test]
+fn web_member_sheet_action_never_opens_job_steps() {
+    let mut app = queued_tray();
+    app.surface.browser = true;
+    let event = serde_json::json!({"ev":"action","sf":"s1","id":"layer.member-bar","act":"tray.sheet","value":"working/job"});
+    let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view_for_web(None, Instant::now(), &[])).unwrap();
+    assert!(matches!(session.next(Some(Duration::from_millis(20))).unwrap(), Some(Input::Msg(Msg::Ignore, _))));
+}
+
+#[test]
 fn web_member_bar_marks_a_plan_that_waits_for_the_person() {
     let mut app = queued_tray();
     let plan = app.entry("idle", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());

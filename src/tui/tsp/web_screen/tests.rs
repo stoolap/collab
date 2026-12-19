@@ -378,8 +378,15 @@ fn paper_kite_member_bar_scenes() {
         ("unpeek", None, "", "peek"),
         ("panel", Some((Panel::Tasks, 0)), "", "layer.board"),
         ("unpanel", None, "", "layer.board"),
+        ("sheet", Some((Panel::Member(3), 0)), "", "\"layer.member\""),
+        ("unsheet", None, "", "\"layer.member\""),
     ] {
-        app.panel = panel;
+        if matches!(scene, "sheet" | "unsheet") {
+            tab.event(json!({"ev":"action","sf":"s1","id":"layer.member-bar","act":"tray.sheet","value":"pebble"}));
+            wake_loop(&mut browser, &mut app, &events, |_, app| app.panel == panel);
+        } else {
+            app.panel = panel;
+        }
         browser.state.member_bar_peek = (!peek.is_empty()).then(|| (peek.into(), false));
         let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, marker);
         let wire = String::from_utf8_lossy(&stream);
@@ -396,7 +403,7 @@ fn paper_kite_member_bar_scenes() {
     // cedar's last request read 98% from the cache; wren has context and no warm cache
     (app.agents[0].last, app.agents[0].last_at) = ([100_000, 98_000, 0, 0], Some(crate::harness::now_ms()));
     app.agents[6].harness = crate::harness::Kind::Claude;
-    for (scene, name) in [("waiting", "cedar"), ("failed", "wren")] {
+    for (scene, name) in [("waiting", "cedar"), ("failed", "wren"), ("idle", "finch")] {
         let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
         browser.state.member_bar_peek = Some((name.into(), true));
         let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, screen_role!(true, "tray.peek"));
