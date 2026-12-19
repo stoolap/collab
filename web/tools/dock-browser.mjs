@@ -117,14 +117,12 @@ export async function verifyDockMotion(base, shots, engine, browser) {
         const mode = `${dark ? "dark" : "light"}, ${Math.round(zoom * 100)}%, ${folded ? "folded" : "open"}`;
         const corner = shots && zoom === 1.1 && folded && join(shots, `dock-${engine}-${dark ? "dark" : "light"}-corner.png`);
         const edges = await composerEdges(page, corner);
-        const contrast = edges.map(edge => edge.contrast);
-        if (Math.min(...contrast) < 8 || Math.max(...contrast) - Math.min(...contrast) > 8 ||
-            edges.some(edge => edge.pastBorder > 3)) failures.push({ mode, edges });
+        if (edges.some(edge => edge.borderError > 3 || edge.fillError > 3 || edge.contrast < 8)) failures.push({ mode, edges });
         if (!dark && zoom === 1.1) await verifyTaskList(page, engine, shot, folded);
       }
     }
   }
-  assert.deepEqual(failures, [], `${engine}: the composer frame contrasts with its fill evenly on every straight edge`);
+  assert.deepEqual(failures, [], `${engine}: each straight composer edge paints a distinct border, then its fill`);
 }
 
 async function verifyTaskList(page, engine, shot, folded) {
@@ -147,12 +145,17 @@ async function verifyTaskList(page, engine, shot, folded) {
 }
 
 async function composerEdges(page, corner) {
-  const box = await page.locator('[data-composer-part="composer"]').boundingBox();
+  const composer = page.locator('[data-composer-part="composer"]');
+  const box = await composer.boundingBox();
+  const colors = await composer.evaluate(el => {
+    const style = getComputedStyle(el);
+    return { border: style.borderTopColor, fill: style.backgroundColor };
+  });
   const clip = { x: Math.floor(box.x) - 5, y: Math.floor(box.y) - 5,
     width: Math.ceil(box.width) + 11, height: Math.ceil(box.height) + 11 };
   const png = await page.screenshot({ clip });
   if (corner) await page.screenshot({ path: corner, clip: { ...clip, width: 90, height: 75 } });
-  return page.evaluate(async ({ png, clip, box }) => {
+  return page.evaluate(async ({ png, clip, box, colors }) => {
     const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
     const image = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
     const canvas = document.createElement("canvas");
@@ -163,10 +166,24 @@ async function composerEdges(page, corner) {
     const right = left + box.width, bottom = top + box.height;
     const x = (left + right) / 2, y = (top + bottom) / 2;
     const scale = window.devicePixelRatio;
-    const px = (a, b) => ctx.getImageData(Math.floor(a * scale), Math.floor(b * scale), 1, 1).data[0];
+    const rgb = (a, b) => ctx.getImageData(a, b, 1, 1).data.slice(0, 3);
+    const px = (a, b) => rgb(Math.floor(a * scale), Math.floor(b * scale));
+    const resolveColor = color => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return rgb(0, 0);
+    };
+    const border = resolveColor(colors.border), fill = resolveColor(colors.fill);
+    const distance = (a, b) => Math.max(...a.map((channel, i) => Math.abs(channel - b[i])));
     const sides = [d => px(x, top + d), d => px(left + d, y), d => px(right - d, y), d => px(x, bottom - d)];
-    // Sample just inside the edge. Allow for the device-pixel phase of fractional CSS boxes.
-    return sides.map(read => ({ contrast: read(4) - Math.min(read(.2), read(.55), read(.9), read(1.15)),
-      pastBorder: Math.abs(read(4) - read(2)) }));
-  }, { png: png.toString("base64"), clip, box });
+    // Allow for fractional boxes. The border is darker than the fill in light mode and lighter in dark mode.
+    return sides.map(read => {
+      const inside = read(4);
+      const edge = [.2, .55, .9, 1.15].map(read).reduce((best, pixel) =>
+        distance(border, pixel) < distance(border, best) ? pixel : best);
+      return { borderError: distance(border, edge), fillError: Math.max(distance(fill, read(2)), distance(fill, inside)),
+        contrast: distance(inside, edge) };
+    });
+  }, { png: png.toString("base64"), clip, box, colors });
 }
