@@ -127,6 +127,23 @@ fn program_status_tells_the_newest_unread_message_plain() {
 }
 
 #[test]
+fn program_status_skips_a_replys_table_and_code() {
+    let mut app = app();
+    let (mut out, mut msg) = (String::new(), StatusMsg::default());
+    let mut post = |app: &mut App, body: &str| {
+        let i = app.entry("bob", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        app.unread.clear();
+        app.unread.push(i);
+        app.program_status(&mut out, &mut msg);
+        msg.text.clone()
+    };
+    let table = "@robin re #1 (\"Keep the queue\"): | Batch | Result |\n|---|---|\n| morning | same |\n\nThe comparison is ready.";
+    assert_eq!(post(&mut app, table), "@bob: The comparison is ready.");
+    let code = "@robin re #1:\n~~~md\n```\n$ cargo test\n~~~\nIt passes.";
+    assert_eq!(post(&mut app, code), "@bob: It passes.");
+}
+
+#[test]
 fn program_status_tells_the_first_line_that_says_something() {
     let told = |body: &str| {
         let mut app = app();

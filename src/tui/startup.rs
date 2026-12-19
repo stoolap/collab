@@ -727,11 +727,11 @@ impl StatusMsg {
 /// Writes the newest of `n` unread messages, `e`, to `out` as a
 /// notification says it: `@luna: its first line (+2 more)`. The line is
 /// the first that says something, as plain text: no names or re://N
-/// before it, no ** or ` marks, cut at 120 characters.
+/// before it, no table row or code, no ** or ` marks, cut at 120 characters.
 fn unread_line(e: &Entry, n: usize, out: &mut String) {
     use std::fmt::Write as _;
     const SHOWN: usize = 120;
-    let s = e.detail.lines().map(said).find(|s| !s.is_empty()).unwrap_or("");
+    let s = prose_lines(&e.detail).map(said).find(|s| !s.is_empty() && !s.starts_with('|')).unwrap_or("");
     let _ = write!(out, "@{}: ", e.who);
     let mut chars = notice_chars(s);
     out.extend(chars.by_ref().take(SHOWN));
@@ -758,11 +758,31 @@ fn said(line: &str) -> &str {
         }
         .trim_start();
     }
-    // a reply's head alone: own_words keeps it when nothing follows
-    if s.starts_with("re #") && s.ends_with("\"):") {
+    // a reply's head alone, with a quote or not: own_words keeps it when nothing follows
+    if let Some(head) = s.strip_prefix("re #")
+        && (head.ends_with("\"):") || head.strip_suffix(':').is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())))
+    {
         return "";
     }
     notice_line(s)
+}
+
+/// The lines of `text` outside code, trimmed at the start: a fence and
+/// what it holds are left out. Only a fence of the open one's mark, at
+/// least as long and alone on its line, closes it.
+pub(super) fn prose_lines(text: &str) -> impl Iterator<Item = &str> {
+    let mut fence: Option<(u8, usize)> = None;
+    text.lines().map(str::trim_start).filter(move |l| {
+        let mark = l.bytes().next().filter(|&b| b == b'`' || b == b'~');
+        let run = mark.map_or(0, |m| l.bytes().take_while(|&b| b == m).count());
+        match (fence, mark) {
+            (None, Some(m)) if run >= 3 => fence = Some((m, run)),
+            (Some((open, len)), Some(m)) if m == open && run >= len && l[run..].trim().is_empty() => fence = None,
+            (None, _) => return true,
+            _ => {}
+        }
+        false
+    })
 }
 
 pub(super) fn notice_line(s: &str) -> &str {

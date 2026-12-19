@@ -15,7 +15,7 @@
 //! The person's messages in tern: the toast, the inbox, conversations and
 //! threads, and the copy and context pickers.
 
-use super::super::startup::{notice_chars, notice_line};
+use super::super::startup::{notice_chars, notice_line, prose_lines};
 use super::*;
 
 /// My messages' picked row of `len`: the last one when the list shrank
@@ -31,26 +31,7 @@ pub(super) fn preview_line(body: &str) -> &str {
     let Some((_, _, reply)) = text::reply_parts(body) else {
         return body.lines().map(str::trim_start).map(notice_line).find(|s| !s.is_empty()).unwrap_or_default();
     };
-    // the open fence's mark and length: only a fence as long, of the same mark, closes it
-    let mut fence: Option<(u8, usize)> = None;
-    reply
-        .lines()
-        .map(str::trim_start)
-        .find_map(|l| {
-            let mark = l.bytes().next().filter(|&b| b == b'`' || b == b'~');
-            let run = mark.map_or(0, |m| l.bytes().take_while(|&b| b == m).count());
-            match (fence, mark) {
-                (None, Some(m)) if run >= 3 => fence = Some((m, run)),
-                (Some((open, len)), Some(m)) if m == open && run >= len && l[run..].trim().is_empty() => fence = None,
-                (None, _) => {
-                    let l = notice_line(l);
-                    return (!l.is_empty() && !l.starts_with('|')).then_some(l);
-                }
-                _ => {}
-            }
-            None
-        })
-        .unwrap_or_default()
+    prose_lines(reply).map(notice_line).find(|l| !l.is_empty() && !l.starts_with('|')).unwrap_or_default()
 }
 
 impl App {
