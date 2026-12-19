@@ -200,6 +200,7 @@
   /* Unbordered blocks still need a fill when the page and panels match. */
   --theme-inset-fill: light-dark(color-mix(in srgb, black 3.5%, var(--theme-page)), var(--theme-panel));
   --theme-message-bubble-fill: light-dark(color-mix(in srgb, var(--theme-text) 6.5%, var(--theme-page)), color-mix(in srgb, var(--theme-text) 8.5%, var(--theme-page)));
+  --theme-message-for-me-fill: light-dark(color-mix(in srgb, var(--theme-accent) 11%, var(--theme-page)), color-mix(in srgb, var(--theme-accent) 16%, var(--theme-page)));
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);

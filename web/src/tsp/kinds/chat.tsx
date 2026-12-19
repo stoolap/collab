@@ -24,7 +24,7 @@ function MessageCopy({ id, label, icon, press, lookup }: {
   const { copy, label: result, write } = useClipboard();
   const handlers = press(current => records(current.props.actions).some(item => item.act === "copy") ? "copy" : undefined, () => {
     const current = lookup(id);
-    if (current) write(messageText(current, lookup));
+    if (current) write((text(current.props.replyHead) ?? "") + messageText(current, lookup));
   });
   return <>
     <button type="button" className="cb-msg-act cb-icon-action" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
@@ -45,6 +45,7 @@ export function Message(view: NodeView) {
   const showAvatar = !!avatar && !bubbleEnd && !continued;
   const authors = !continued && !bubbleEnd;
   const time = text(p.time);
+  const quote = p.forMe === true ? text(p.replyQuote) : undefined;
   const lookup = useNodeValue(node.id, (_, read) => read);
   const [local, setLocal] = useState(() => ({ source: p.reactions, flips: new Map<string, boolean>() }));
   let flips = local.flips;
@@ -58,13 +59,18 @@ export function Message(view: NodeView) {
   const actions = records(p.actions);
   const status = text(p.status) ?? (bubbleEnd ? time : undefined);
   return <article {...attrs} data-variant={variant} data-side={side}
-    className={classes(attrs.className, continued && "continued", showAvatar && "has-av", p.reveal === "always" && "reveal", p.pending === true && "pending")}>
+    className={classes(attrs.className, continued && "continued", showAvatar && "has-av", p.reveal === "always" && "reveal", p.pending === true && "pending", p.forMe === true && "for-me")}>
     {(showAvatar || variant === "flat" && continued) && <div className="cb-msg-av">
       {showAvatar && <div className="cb-msg-pic">{child(avatar)}</div>}
       {variant === "flat" && continued && time && <span className="cb-msg-stamp" aria-hidden="true">{time}</span>}
     </div>}
     {authors && <div className="cb-msg-head"><span className="cb-msg-author">{text(p.author)}</span><span className="cb-msg-time">{time}</span></div>}
-    {node.children.some(id => id !== avatar) && <div className="cb-msg-body">{node.children.filter(id => id !== avatar).map(child)}</div>}
+    {node.children.some(id => id !== avatar) && <div className="cb-msg-body">
+      {quote && <div className="cb-msg-quote" role="group" aria-label="Answered message" title={quote}>
+        <Icon name="reply" /><span>{quote}</span>
+      </div>}
+      {node.children.filter(id => id !== avatar).map(child)}
+    </div>}
     {reactions.length > 0 && <div className="cb-msg-reacts" role="group" aria-label="Reactions">{reactions.map((reaction, i) => {
       const emoji = text(reaction.text);
       if (!emoji) return null;
@@ -122,6 +128,6 @@ export function Suggestions({ node, attrs, press, emit }: NodeView) {
 }
 
 export const chat = {
-  message: { View: Message, props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending"] },
+  message: { View: Message, props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending", "forMe", "replyHead", "replyQuote"] },
   suggestions: { View: Suggestions, props: ["items", "variant"] },
 } satisfies Renderers;

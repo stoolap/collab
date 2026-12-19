@@ -45,6 +45,18 @@
   max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
   position: relative; border-radius: var(--theme-radius-card);
 }
+.cb-message.for-me[data-side="start"] > .cb-msg-body {
+  background: var(--theme-message-for-me-fill);
+  padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-card);
+  --cb-ink-link: var(--theme-accent-on-tint);
+}
+.cb-msg-quote {
+  display: flex; align-items: center; gap: var(--theme-space-6);
+  margin-block-end: calc(-1 * var(--theme-space-4)); color: var(--theme-muted);
+  font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
+}
+.cb-msg-quote > .ico { flex: none; width: var(--theme-ui-size); height: var(--theme-ui-size); }
+.cb-msg-quote > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cb-message:is([data-variant="auto"], [data-variant="bubble"])[data-side="end"] > .cb-msg-body {
   justify-self: end;
 }

@@ -63,7 +63,7 @@ function typeErrors(root) {
     if (within('.cb-stat-label, .cb-ck-pill, .cb-ck-ph .n, .cb-tray-word, .cb-seg.cb-act .cb-seg-t, .cb-picker-scope .meta, .cb-picker-tab .n, .cb-picker-schip, .cb-picker-lv-step')) return weight(detail, 500);
     if (within('.cb-tape-time, .cb-tape-eyebrow, .cb-tape-axis-h, .cb-picker-gl, .cb-picker-sgh')) return weight(detail, 600);
     if (within('.cb-picker-fh')) return weight(badge, 600);
-    if (within(`.cb-elapsed, .cb-msg-stamp, .cb-msg-time, .cb-msg-status,
+    if (within(`.cb-elapsed, .cb-msg-stamp, .cb-msg-time, .cb-msg-status, .cb-msg-quote,
       .cb-tool-time, .cb-tool-meta, .cb-tool-note, .cb-tool-target :is(.dir, .ln, .q, .op), .cb-fold-older,
       .cb-mt-lbl, .cb-mt-total, .cb-picker-count, .cb-picker-title .sub, .cb-in-well, .cb-ov-meta, .cb-agent-summary .time,
       .cb-stat-sub, .cb-ck-note, .cb-field-note, .cb-chart .sum, .cb-seg-t, .cb-tape-key, .cb-picker-fact,

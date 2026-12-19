@@ -276,6 +276,14 @@ impl App {
         e.kind == Kind::Text && e.fold && !self.pacing(i)
     }
 
+    fn web_reply_quote(&self, id: i64) -> std::borrow::Cow<'_, str> {
+        let line = self.entries.iter().rfind(|e| e.post == id && id > 0).map(|e| crate::runtime::hub::own_words(e.first_line()).trim());
+        match line.filter(|line| !line.is_empty()) {
+            Some(line) => line.char_indices().nth(120).map_or_else(|| line.into(), |(at, _)| format!("{}…", &line[..at]).into()),
+            None => format!("#{id}").into(),
+        }
+    }
+
     pub(in crate::tui) fn transcript_node(&self, i: usize, continued: bool, latest: bool, named: bool) -> Node<Msg> {
         let e = &self.entries[i];
         let pacing = self.pacing(i);
@@ -313,9 +321,21 @@ impl App {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let (kind, body) = e.post_kind();
                 let mut m = reply(member_variant(e, narrow, || text::unheaded(body)));
-                let mut text = ui::md(body.to_owned()).key("t");
+                let addressed_web = to_me && self.surface.browser;
+                let mut visible = body;
+                if addressed_web {
+                    m = m.prop("forMe", true);
+                    if let Some((id, quote, reply_body)) = text::reply_parts(body) {
+                        visible = reply_body;
+                        let quote = quote.map(std::borrow::Cow::Borrowed).unwrap_or_else(|| self.web_reply_quote(id));
+                        m = m.prop("replyHead", &body[..body.len() - visible.len()]).prop("replyQuote", quote.as_ref());
+                    }
+                }
+                let mut text = ui::md(visible.to_owned()).key("t");
                 if to_me {
-                    text = text.role(FOR_ME);
+                    if !addressed_web {
+                        text = text.role(FOR_ME);
+                    }
                     if self.unread.contains(&i) {
                         m = m.prop("status", "for you");
                     }

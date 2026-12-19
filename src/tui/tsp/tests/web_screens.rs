@@ -8,6 +8,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 use web_day::{HELLO, record_day};
 
+#[path = "web_screens/addressed.rs"]
+mod addressed;
+
 fn peer() -> Fake {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
     let (tx, _rx) = mpsc::sync_channel(0);
@@ -508,6 +511,12 @@ fn sdk_web_screen_corpus() {
     let mut browser = staged("spend").unwrap();
     browser.surface.browser = true;
     save("browser-spend", record_as(&temp.path().join("browser-spend"), &mut browser, SurfaceOptions::inline()), "layer.spend");
+    for (name, cols) in [("browser-addressed", 120), ("browser-addressed-phone", 48)] {
+        let mut browser = addressed::scene();
+        browser.surface.browser = true;
+        browser.surface.cols = cols;
+        save(name, record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline()), "The ordinary member bubble stays grey.");
+    }
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
     let mut app = staged("group").unwrap();

@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
+import { verifyAddressedPosts } from "./addressed-browser.mjs";
 import { verifyBranchSplit } from "./branch-browser.mjs";
 import { verifyRecordedChanges } from "./changes-browser.mjs";
 import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
@@ -184,6 +185,7 @@ async function chromiumChecks() {
   else {
     if (run("styles")) await verifyContent(evaluate);
     if (run("layout")) {
+      await verifyAddressedPosts(ctx);
       await verifyTrayReturn(ctx);
       await verifyReaderLayout(ctx);
       await verifyReplyRhythm(ctx);
