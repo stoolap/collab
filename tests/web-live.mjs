@@ -1,4 +1,6 @@
-// CHROMIUM=chromium node tests/web-live.mjs /path/to/collab [shot-directory]
+// Build main with `cargo build --locked` (without `embedded-web`). The release
+// binary cannot exercise installation and updates of packages from source.
+// env -u COLLAB_MEMBER CHROMIUM=chromium node tests/web-live.mjs target/debug/collab [shot-directory]
 // Set COLLAB_WEB_TEST_AUTO=1 to test updates in the binary's own source repo.
 // Set COLLAB_WEB_TEST_ATTACHMENTS=1 to test image attachments on the packaged page.
 // Set COLLAB_WEB_TEST_THOUGHT=1 to test thought streaming on the packaged page.
@@ -178,8 +180,8 @@ async function verifyFonts() {
     const reader = ${root}.querySelector('.sf-reader');
     const sample = document.createElement('div');
     sample.style.display = 'none';
-    sample.innerHTML = '<div class="sf-code">│─</div><div class="sf-diff">diff</div>'
-      + '<div class="sf-ansi">output</div><span class="sf-t-code">inline</span>'
+    sample.innerHTML = '<div class="sf-code sf-output">│─</div><div class="sf-diff sf-output">diff</div>'
+      + '<div class="sf-ansi sf-output">output</div><span class="sf-t-code">inline</span>'
       + '<div class="sf-md"><h1>Title</h1><h2>Subtitle</h2><h3>Heading</h3><p>ğüşöçıİĞŞ <strong>bold</strong> <code>code</code></p>'
       + '<div class="code-head"><button>Copy</button></div></div>';
     reader.append(sample);
@@ -391,7 +393,7 @@ async function verifyProjectFolder() {
   const folder = `${root}?.querySelector('[data-id="${id}"]')`;
   assert.equal(nodes(`[data-id="${id}"]`).length, 0, "Tern inserts its own folder");
   assert.equal(await dom(`${folder}?.textContent`), repo);
-  assert.equal(await dom(`${folder}?.title`), `Copy path: ${repo}`);
+  assert.equal(await dom(`${folder}?.title`), "Open project files");
   for (const [width, theme] of [[1100, "light"], [768, "light"], [360, "light"], [360, "dark"], [1100, "dark"]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
@@ -411,14 +413,28 @@ async function verifyProjectFolder() {
     })()`);
     assert.deepEqual(layout.order, ["folder", "head", "crew", "spend"], "The welcome bar keeps its segment order");
     assert(layout.inside && layout.fits, `Segments and the composer button fit at ${width}px: ${JSON.stringify(layout)}`);
-    if (width === 360) assert(!layout.visible.includes("folder") && layout.visible.includes("crew"), "The folder yields before Members");
-    else assert(layout.visible.includes("folder") && layout.clipped, `The long folder path uses an ellipsis at ${width}px`);
+    assert(layout.visible.includes("folder") && layout.clipped, `The long folder path uses an ellipsis at ${width}px`);
+    if (width === 360) assert(layout.visible.includes("crew"), "Members remain available beside Project files");
     await shot(`web-folder-${width}-${theme}`);
     if (width !== 768) scenario(`appearance ${theme}`, `size ${width} 700`, `shot tern-folder-${width}-${theme}`);
   }
   await click(folder);
-  await until("Chromium clipboard contains the full project path", async () => await dom("navigator.clipboard.readText()") === repo);
-  await until("the folder copy shows a Copied toast", () => has("Copied"));
+  const panel = `${root}?.querySelector('.sf-file-sheet:not(.sf-sheet-exit) .sf-file-card')`;
+  const copy = `${panel}?.querySelector('button[aria-label="Copy project path"]')`;
+  await until("the folder button opens Project files", () => dom(`Boolean(${copy}) && ${folder}.getAttribute('aria-expanded') === 'true' && !${panel}.getAnimations().some(a => a.pending || a.playState === 'running')`));
+  await click(copy);
+  await until("the folder copy announces Copied", () => dom(`Boolean(${panel}?.querySelector('button[aria-label="Copied"]'))`));
+  assert.equal(await dom("navigator.clipboard.readText()"), repo);
+  const file = `${panel}?.querySelector('[role="treeitem"][title="example.rs"]')`;
+  await until("Project files lists the source fixture", () => dom(`Boolean(${file})`));
+  await click(file);
+  const code = `${root}?.querySelector('.sf-file-viewer .sf-code .sf-lt')`;
+  await until("the source viewer renders code", () => dom(`${code}?.textContent === 'fn main() {}'`));
+  assert.match(await dom(`getComputedStyle(${code}).fontFamily`), /^ui-monospace, SFMono-Regular, Menlo,/);
+  await key("Escape", 27);
+  await until("the source viewer closes", () => dom(`!${root}?.querySelector('.sf-overlay:not(.sf-sheet-exit) .sf-file-viewer')`));
+  await click(`${panel}?.querySelector('button[aria-label="Close project files"]')`);
+  await until("Project files closes", () => dom(`!${panel} && ${folder}.getAttribute('aria-expanded') === 'false'`));
   await send("Emulation.setEmulatedMedia", { features: [] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
   scenario("appearance light", "size 1120 700");
@@ -663,13 +679,15 @@ try {
   if (!automatic) {
     writeFileSync(live, readFileSync(live, "utf8").replace("<title>", '<meta name="fixture-update" content="merged-page"><title>'));
     request("git", ["init", "-q"]);
+    writeFileSync(join(repo, "example.rs"), "fn main() {}\n");
     request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
   }
   const browserEnv = { ...process.env, COLLAB_WEB_TEST_OWNER: dir };
   chrome = launchChromium({ profileRoot: dir, profilePrefix: "browser-", env: browserEnv, timeout: 5000, onEvent(reply) {
     if (reply.method === "Network.webSocketClosed") disconnects++;
     const fault = pageFault(reply);
-    if (fault) faults.push(fault);
+    // The compatibility tag for installed iOS web apps is not a page failure.
+    if (fault && fault !== 'other warning: <meta name="apple-mobile-web-app-capable" content="yes"> is deprecated. Please include <meta name="mobile-web-app-capable" content="yes">') faults.push(fault);
     if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
       const bytes = Buffer.from(reply.params.response.payloadData, "base64");
       inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
