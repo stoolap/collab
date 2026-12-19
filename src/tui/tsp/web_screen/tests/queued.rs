@@ -74,7 +74,7 @@ fn web_queue_has_one_take_back_per_editable_post_and_keeps_the_shortcut() {
         assert_eq!(row[2]["p"]["text"], "waits for @cedar @pebble");
         assert_eq!(row[3]["p"]["icon"], "pencil-edit");
         assert_eq!(row[3]["p"]["title"], ["Edit: take it back to the composer", "Edit: take it back to the composer (Alt+Up)"][i]);
-        assert_eq!(row[4]["p"]["icon"], "steering");
+        assert_eq!(row[4]["p"]["icon"], "steer");
     }
     let tern = queue(app.view_for_tern(None, now), false);
     assert_eq!(tern["c"][0]["c"][0]["p"]["name"], "corner-down-right");

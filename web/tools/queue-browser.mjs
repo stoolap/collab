@@ -16,7 +16,7 @@ export async function verifyQueue(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
   const recording = await readFile(join(corpus, "paper-kite-queued.tsp"));
   const member = await readFile(join(corpus, "paper-kite-queued-member.tsp"));
-  let wheel;
+  let arrow;
   for (const scheme of ["light", "dark"]) {
     const actions = [], input = new EventEmitter();
     await withScene(browser, base, recording, async (page, reader) => {
@@ -31,8 +31,8 @@ export async function verifyQueue(base, browser, corpus, shots) {
       assert.match(await steer.getAttribute("title"), /^Steer: .+running command/i);
       const paths = [older.locator(".cb-icon svg"), edit.locator("svg"), steer.locator("svg")];
       const glyphs = await Promise.all(paths.map(icon => icon.innerHTML()));
-      assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === 3, "clock, pencil and steering wheel are distinct drawings");
-      wheel = glyphs[2];
+      assert.ok(glyphs.every(Boolean) && new Set(glyphs).size === 3, "clock, pencil and turn arrow are distinct drawings");
+      arrow = glyphs[2];
 
       await page.screenshot({ path: join(shots, `paper-kite-queue-${scheme}.png`) });
       await narrow(page);
@@ -64,7 +64,7 @@ export async function verifyQueue(base, browser, corpus, shots) {
 
     await withScene(browser, base, member, async (page, reader) => {
       const steer = reader.getByRole("button", { name: "Steer @pebble's current turn" });
-      assert.equal(await steer.locator("svg").innerHTML(), wheel);
+      assert.equal(await steer.locator("svg").innerHTML(), arrow);
       await page.screenshot({ path: join(shots, `paper-kite-queue-member-${scheme}.png`) });
     }, scheme);
   }

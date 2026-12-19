@@ -882,7 +882,7 @@ impl App {
                     .child(ui::text(body.lines().next().unwrap_or_default().to_owned()).key("text"))
                     .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role(screen_role!(self.surface.browser || web, "queue.count")));
                 let steer = ui::button("")
-                    .icon(if web { "steering" } else { "send" })
+                    .icon(if web { "steer" } else { "send" })
                     .variant(ui::ButtonVariant::Quiet)
                     .key("steer")
                     .size(ui::ButtonSize::Sm)

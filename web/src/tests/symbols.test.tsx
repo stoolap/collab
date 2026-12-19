@@ -19,6 +19,13 @@ test("an avatar takes Tern's hue for its seed and numbered names keep their numb
     .toEqual(["w1", "w2", "Ro", "şu", "a", "a1", "42", "7u", ""]);
 });
 
+test("Steer draws the turn arrow, also under the name older Rust frames send", () => {
+  const { container } = render(<><Icon name="steer" /><Icon name="steering" /></>);
+  const [steer, steering] = [...container.querySelectorAll("svg")].map(svg => svg.innerHTML);
+  expect(steer).toBeTruthy();
+  expect(steering).toBe(steer);
+});
+
 test("five seeds keep their own balanced, mirrored grids", () => {
   const seeds = ["astra", "web1", "web2", "claude", "şule"];
   const { container } = render(<>{seeds.map(seed => <span key={seed}>{pixelMark({ variant: "pixel", seed })}</span>)}</>);

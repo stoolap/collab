@@ -366,7 +366,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
       <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="cb-member-actions">
-        {card.status === "running" && <DetailAction icon="steering" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
+        {card.status === "running" && <DetailAction icon="steer" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
         <DetailAction icon="message" label={`Open @${card.ref}'s conversation`} onClick={() => command("tray.open")} />
         {card.status === "running" && <DetailAction icon="square" label={`Stop @${card.ref}'s current turn`} onClick={() => command("tray.stop")} stop />}
       </div>} />

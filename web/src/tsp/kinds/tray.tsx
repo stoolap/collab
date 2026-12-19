@@ -100,7 +100,7 @@ export function menuFor(card: Card, readonly: boolean): Entry[] {
   const dismiss = [{ label: "Dismiss", act: "tray.dismiss", icon: "x" }, { label: "Dismiss All Finished", act: "tray.dismiss_all", icon: "x" }];
   if (card.item !== "agent") return live ? [open, { label: "Cancel", act: "tray.stop", icon: "x", danger: true }] : [open, ...dismiss];
   const kill = { label: "Kill", act: "tray.kill", icon: "x", danger: true };
-  if (live) return [open, { label: "Steer…", act: "agent.steer", icon: "steering" }, { label: "Stop turn", act: "tray.stop", icon: "square" }, kill];
+  if (live) return [open, { label: "Steer…", act: "agent.steer", icon: "steer" }, { label: "Stop turn", act: "tray.stop", icon: "square" }, kill];
   return card.status === "stopped" ? [open, ...dismiss] : [open, kill, ...dismiss];
 }
 
