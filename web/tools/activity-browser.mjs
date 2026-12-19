@@ -5,27 +5,68 @@ import { withScene } from "./today-browser.mjs";
 
 export async function verifyActivity(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
-  const frames = Object.fromEntries(await Promise.all(["working", "jobs", "open", "detail", "closed", "idle"].map(async name =>
+  const frames = Object.fromEntries(await Promise.all(["rest", "working", "live", "jobs", "open", "detail", "closed", "idle"].map(async name =>
     [name, await readFile(join(corpus, `paper-kite-stream-${name}.tsp`))])));
-  for (const scheme of ["light", "dark"]) {
+  for (const [scheme, width] of [["light", 1440], ["dark", 1440], ["light", 390], ["dark", 390]]) {
+    const suffix = width === 390 ? `narrow-${scheme}` : scheme;
     let send;
-    await withScene(browser, base, frames.working, async (page, reader) => {
+    await withScene(browser, base, frames.rest, async (page, reader) => {
+      if (width === 390) await page.setViewportSize({ width, height: 844 });
       const footer = reader.locator('[data-role="omp.stream.activity"]');
       const button = footer.locator(".sf-background-mark");
       const popup = reader.getByRole("group", { name: "Background jobs" });
+      const dock = reader.locator(".sf-dock"), composer = reader.locator('[data-composer-part="composer"]');
+      const geometry = async () => ({ dock: (await dock.boundingBox()).height, composer: await composer.boundingBox() });
+      await composer.waitFor();
+      const rest = await geometry();
+      assert.equal(await footer.count(), 0);
+      send(frames.working);
       await footer.locator('[data-role="omp.working"]').waitFor();
       await footer.locator('[data-role="collab.checks"]').waitFor();
-      const composer = reader.locator('[data-composer-part="composer"]');
-      const rest = await composer.boundingBox();
+      assert.deepEqual(await geometry(), rest, "starting work leaves the dock and composer in place");
+      send(frames.live);
+      await button.filter({ hasText: "1 background" }).waitFor();
+      const live = await geometry();
+      assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
+      console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
       send(frames.jobs);
       await button.filter({ hasText: "2 background" }).waitFor();
       const label = footer.locator('[data-role="omp.working.label"]');
       const [seen, full] = await label.evaluate(el => [el.clientWidth, el.scrollWidth]);
-      assert.equal(seen, full, "the full working count fits on desktop");
-      await page.screenshot({ path: join(shots, `paper-kite-activity-closed-${scheme}.png`) });
-      assert.deepEqual(await composer.boundingBox(), rest, "a background job does not move the composer");
+      assert.equal(seen, full, "the full working count fits");
+      const checkBar = await footer.locator('[data-role="collab.checks"] .track').boundingBox();
+      assert.ok(checkBar.width > 0 && checkBar.x + checkBar.width <= width, "check progress fits on the right");
+      assert.ok(await footer.evaluate(el => el === el.parentElement.lastElementChild && el.parentElement.classList.contains("sf-main")),
+        "the footer is the last stream row");
+      assert.equal(await dock.locator('[data-role="omp.working"], [data-role="collab.checks"], [data-item="job"]').count(), 0);
+      await page.screenshot({ path: join(shots, `paper-kite-activity-closed-${suffix}.png`) });
+      assert.deepEqual(await geometry(), rest, "another job does not move the composer");
       assert.equal(await popup.count(), 0, "no popup opens by itself");
       assert.equal(await button.locator('i[data-state="failed"]').count(), 1);
+
+      const stream = reader.locator(".sf-main-viewport"), jump = reader.getByRole("button", { name: "Jump to end" });
+      const footerInView = () => footer.evaluate(el => {
+        const box = el.getBoundingClientRect(), view = el.closest(".sf-main-viewport").getBoundingClientRect();
+        return box.top >= view.top && box.bottom <= view.bottom;
+      });
+      assert.ok(await footerInView(), "the footer is in view at the end");
+      const view = await stream.boundingBox();
+      await page.mouse.move(view.x + view.width / 2, view.y + view.height / 2);
+      await page.mouse.wheel(0, -2000);
+      await jump.waitFor();
+      assert.ok((await footer.boundingBox()).y >= (await stream.boundingBox()).y + (await stream.boundingBox()).height,
+        "scrolling away takes the footer below the viewport");
+      await reader.locator('.sf-member-capsule[data-member="pebble"][data-status="running"]').waitFor();
+      if (width > 390) {
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+        const logo = reader.locator(".sf-rail-brand i");
+        assert.equal(await logo.evaluate(el => getComputedStyle(el).animationPlayState), "running", "the rail logo works while the footer is offscreen");
+        await page.emulateMedia({ reducedMotion: "reduce" });
+      }
+      await page.screenshot({ path: join(shots, `paper-kite-activity-scrolled-${suffix}.png`) });
+      await jump.click();
+      await jump.waitFor({ state: "hidden" });
+      assert.ok(await footerInView(), "Jump to end restores the footer");
 
       await button.hover();
       const failed = popup.getByRole("button", { name: /Audit the headers/ });
@@ -33,7 +74,8 @@ export async function verifyActivity(base, browser, corpus, shots) {
       assert.match(await failed.textContent(), /12\/40 · 2 failed/);
       const popupBox = await popup.boundingBox(), buttonBox = await button.boundingBox();
       assert.ok(popupBox.y + popupBox.height < buttonBox.y, "the card opens above its mark");
-      await page.screenshot({ path: join(shots, `paper-kite-activity-open-${scheme}.png`) });
+      assert.ok(popupBox.x >= 0 && popupBox.x + popupBox.width <= width, "the popup stays within the window");
+      await page.screenshot({ path: join(shots, `paper-kite-activity-open-${suffix}.png`) });
       await failed.click();
       await popup.getByText("Audit failed: missing header").waitFor();
       await page.keyboard.press("Escape");
@@ -41,10 +83,12 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await button.filter({ hasText: "1 background" }).waitFor();
       send(frames.idle);
       await footer.waitFor({ state: "detached" });
+      assert.deepEqual(await geometry(), rest, "going idle leaves the dock and composer in place");
+      await page.screenshot({ path: join(shots, `paper-kite-activity-idle-${suffix}.png`) });
     }, scheme, 1, { onConnect(socket) { send = frame => socket.send(frame); }, onAction(action) {
       if (action.act === "background.open") send(action.value ? frames.open : frames.closed);
       if (action.act === "click" && action.id.endsWith(".pebble/audit")) send(frames.detail);
     } });
-    console.log(`Chromium: stream activity and background popup (${scheme})`);
+    console.log(`Chromium: stream activity and background popup (${suffix})`);
   }
 }

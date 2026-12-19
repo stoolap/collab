@@ -273,6 +273,17 @@
   .sf-progress { max-inline-size: min(18ch, 12vw); }
   [data-role="omp.hud.progress"] > :last-child { width: auto; }
 }
+@media (max-width: 480px) {
+  .sf-reader .sf-main > [data-role="omp.stream.activity"] {
+    gap: var(--theme-space-4);
+    [data-role="omp.working"] { padding-inline-start: 0; gap: var(--theme-space-4); }
+    [data-role="omp.working.sep"] { display: none; }
+    .sf-background-mark { gap: var(--theme-space-4); padding-inline: var(--theme-space-4); }
+    > :has(> [data-role="omp.hud.progress"]) { max-width: 22%; }
+    .sf-progress { width: 26px; min-width: 0; }
+    .sf-progress .track { min-width: 0; }
+  }
+}
 .sf-background-mark {
   display: flex; align-items: center; gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted);
   border: 0; border-radius: var(--theme-radius-round); background: transparent; padding: var(--theme-space-4) var(--theme-space-6);

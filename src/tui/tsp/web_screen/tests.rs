@@ -540,13 +540,19 @@ fn paper_kite_stream_activity_scenes() {
         let who = if i % 2 == 0 { "finch" } else { "pebble" };
         app.entry(who, None, Kind::Text, format!("Compare saved batch {} with the exported list of headers.", i + 1), String::new());
     }
-    app.hub.check_start(41, "fixture");
-    app.hub.check_progress(41, "fixture", Some(crate::nextest::Progress { done: 23, total: 30, failed: 0 }));
+    (app.agents[3].status, app.agents[3].since) = (Status::Idle, None);
     let root = Path::new("/projects/paper-kite");
     let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
-    for scene in ["working", "jobs", "open", "detail", "closed", "idle"] {
+    for scene in ["rest", "working", "live", "jobs", "open", "detail", "closed", "idle"] {
         let mut marker = "main.stream-activity";
         match scene {
+            "rest" => marker = "dock.line",
+            "working" => {
+                (app.agents[3].status, app.agents[3].since) = (Status::Working, Some(now - Duration::from_secs(16)));
+                app.hub.check_start(41, "fixture");
+                app.hub.check_progress(41, "fixture", Some(crate::nextest::Progress { done: 23, total: 30, failed: 0 }));
+            }
+            "live" => app.agent_event(3, AgentEvent::Jobs(vec![("watch".into(), "Watch the export checks".into())])),
             "jobs" => {
                 app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into()), ("watch".into(), "Watch the export checks".into())]));
                 for (id, failed) in [("watch", 0), ("audit", 2)] {
@@ -1301,6 +1307,34 @@ fn tern_browser_frame_cost() {
     }
     let elapsed = start.elapsed();
     println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
+}
+
+/// Build the Web frame for one working member and one shell, with the job card closed.
+#[test]
+#[ignore = "measure on a quiet core"]
+fn web_background_frame_cost() {
+    use crate::tui::AgentEvent;
+    use std::sync::atomic::Ordering::Relaxed;
+    use tern_sdk::reconcile::Doc;
+
+    let mut app = App::offline(&["alice"]);
+    let now = Instant::now();
+    app.agents[0].harness = crate::harness::Kind::Claude;
+    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].since = Some(now);
+    app.entry("alice", None, crate::tui::Kind::Text, "Check the export".into(), String::new());
+    app.agent_event(0, AgentEvent::Jobs(vec![("job".into(), "Run the export checks".into())]));
+    app.agents[0].jobs[0].show_progress = true;
+    let frame = || Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    std::hint::black_box(frame());
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(frame());
+    }
+    let elapsed = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
 }
 
 /// What a loop pays for the tab's status when it did not change: the
