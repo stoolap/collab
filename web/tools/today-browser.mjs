@@ -1262,6 +1262,25 @@ async function capturePanels(base, browser, corpus, shots) {
           if (narrow && row === plan) assert.ok(coords.cut, "the long name is cut first at minimum width");
         }
       };
+      // every row is as tall as a two-line preview, whatever its text fills
+      // at 320 px every preview of the scene wraps: one row gets a short text
+      const checkRows = async short => {
+        if (short) await panel.locator(".cb-inbox-item-preview").last().evaluate(el => { el.textContent = "Done."; });
+        const rows = await panel.locator(".cb-inbox-item").evaluateAll(items => items.map(item => {
+          const preview = item.querySelector(".cb-inbox-item-preview");
+          const range = document.createRange();
+          range.selectNodeContents(preview);
+          const lines = Math.round(range.getBoundingClientRect().height / 18);
+          return { height: item.getBoundingClientRect().height, lines, top: range.getBoundingClientRect().top - preview.getBoundingClientRect().top };
+        }));
+        const lines = new Set(rows.map(row => row.lines));
+        assert.ok(lines.has(1) && lines.has(2), `one-line and two-line previews: ${JSON.stringify(rows)}`);
+        const heights = rows.map(row => row.height);
+        assert.ok(Math.max(...heights) - Math.min(...heights) <= 1, `rows of one height: ${heights}`);
+        const tops = rows.map(row => row.top);
+        assert.ok(Math.max(...tops) - Math.min(...tops) < 1 && tops[0] < 18, `the preview text stays at the top: ${tops}`);
+      };
+      await checkRows();
       await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
       await capturePanelSeam(page, reader, panel, handle, shots, scheme);
 
@@ -1292,6 +1311,7 @@ async function capturePanels(base, browser, corpus, shots) {
       await dragPanel(page, handle, max - 300);
       await panelWidth(panel, 320);
       await checkHead(true);
+      await checkRows(true);
       assert.equal((await plan.locator(".cb-inbox-item-preview").boundingBox()).height, 36);
       await page.mouse.move(12, 108);
       await capture(page, shots, `paper-kite-inbox-minimum-${scheme}`);
