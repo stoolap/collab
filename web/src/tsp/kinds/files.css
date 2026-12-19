@@ -50,7 +50,7 @@
 .cb-file-conflict {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-6) var(--theme-space-8);
   padding: var(--theme-space-6) var(--theme-space-8) var(--theme-space-6) var(--theme-space-12);
-  border-bottom: 1px solid var(--theme-border); background: color-mix(in srgb, var(--theme-warning) 10%, var(--theme-page));
+  border-bottom: 1px solid var(--theme-line); background: color-mix(in srgb, var(--theme-warning) 10%, var(--theme-page));
 }
 .cb-file-conflict > .ico { color: var(--theme-warning-on-tint); }
 .cb-file-conflict > span:first-of-type { flex: 1 1 auto; min-width: 0; }

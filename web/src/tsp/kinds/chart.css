@@ -3,6 +3,8 @@
  * Fonts, palette and glyphs below are web defaults, not Tern assets. */
 .cb-chart {
   --chart-c: var(--cb-c-accent);
+  /* Grid and track strokes are part of the chart's scale, not neutral lines. */
+  --chart-grid: color-mix(in srgb, var(--t1) 9%, transparent);
   /* Five turns of the first color's hue, a sixth of the wheel apart, then four fixed hues. */
   --chart-2: oklch(from var(--chart-c) l max(c, .11) calc(h + 120));
   --chart-3: oklch(from var(--chart-c) l max(c, .11) calc(h + 240));
@@ -59,7 +61,7 @@
 .cb-chart .plot { position: relative; height: var(--ph); }
 .cb-chart :is(.gl, .ov) { position: absolute; inset: 0; }
 .cb-chart .gl { pointer-events: none; }
-.cb-chart .g { position: absolute; left: 0; right: 0; bottom: calc(var(--g) * 100%); border-top: 1px dashed var(--cb-l1); }
+.cb-chart .g { position: absolute; left: 0; right: 0; bottom: calc(var(--g) * 100%); border-top: 1px dashed var(--chart-grid); }
 .cb-chart .g:first-child { border-top: 1px solid var(--cb-track-2); }
 .cb-chart .sv { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .cb-chart .st { fill: none; stroke: var(--sc); stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
@@ -91,7 +93,7 @@
 .cb-chart .fig { flex: none; display: flex; flex-direction: column; align-items: center; gap: var(--theme-space-6); }
 .cb-chart .ring { position: relative; flex: none; width: var(--ring); height: var(--ring); }
 .cb-chart .dv { display: block; width: 100%; height: 100%; overflow: visible; }
-.cb-chart .tr { fill: none; stroke: var(--cb-l1); }
+.cb-chart .tr { fill: none; stroke: var(--chart-grid); }
 .cb-chart .sg { fill: none; stroke: var(--sc); transition: stroke-width var(--theme-motion-quick); }
 .cb-chart .sg:hover { stroke-width: 15; }
 .cb-chart[data-size="sm"] .sg:hover { stroke-width: 17; }

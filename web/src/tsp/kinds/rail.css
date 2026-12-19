@@ -1,7 +1,7 @@
 .cb-rail {
   position: absolute; inset: 0 auto 0 0; z-index: 2;
   width: var(--cb-rail-width);
-  background: linear-gradient(var(--theme-border), var(--theme-border)) right center /
+  background: linear-gradient(var(--theme-line), var(--theme-line)) right center /
     1px calc(100% - 2 * var(--theme-space-12)) no-repeat var(--theme-docked-panel);
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }

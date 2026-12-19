@@ -103,7 +103,7 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   position: absolute;
   inline-size: var(--theme-space-1);
   inset-inline-start: calc(var(--theme-space-4) + (var(--theme-fold-icon) - var(--theme-space-1)) / 2);
-  background: var(--outline);
+  background: var(--theme-line);
   pointer-events: none;
 }
 .cb-thought-step.links-before::before {

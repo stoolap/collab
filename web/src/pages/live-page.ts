@@ -10,6 +10,7 @@ import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { notifySwitch } from "./notify-switch";
+import programCss from "./program.css?inline";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
 const root = document.documentElement;
@@ -213,7 +214,7 @@ const link = new LiveLink(endpoint, saved, {
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
-    const term = mountTsp(surface, { position, reader: true, roles,
+    const term = mountTsp(surface, { position, reader: true, roles, css: programCss,
       rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail" },
       panelWidthKey: "collab-web.1 panel widths",
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,

@@ -1,9 +1,9 @@
 /* Structural hooks follow Tern 0.9.59 elements/text. Colors use web theme tokens. */
 .cb-output { --out-muted: var(--theme-muted); min-width: 0; font: var(--cb-fs, var(--theme-cell-size))/var(--cb-lh) var(--cb-mono); font-variant-ligatures: none; letter-spacing: var(--theme-tracking); tab-size: var(--cb-tab, 3); }
 .cb-reader .cb-output { --cb-lh: var(--theme-code-line); font-size: var(--cb-fs, var(--theme-code-size)); }
-.cb-code, .cb-diff { background: var(--bg-4, var(--card)); border: 1px solid var(--l1, var(--outline)); border-radius: var(--theme-radius-small); }
+.cb-code, .cb-diff { background: var(--bg-4, var(--card)); border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small); }
 .cb-card .cb-diff { border: 0; background: transparent; }
-.cb-code-head { display: flex; align-items: center; gap: var(--theme-space-5); padding: var(--theme-space-4) var(--theme-space-8); border-bottom: 1px solid var(--l1, var(--outline)); }
+.cb-code-head { display: flex; align-items: center; gap: var(--theme-space-5); padding: var(--theme-space-4) var(--theme-space-8); border-bottom: 1px solid var(--theme-line); }
 .cb-code-file { width: 9px; height: 11px; border: 1px solid currentColor; border-radius: var(--theme-file-mark-radius); opacity: .65; }
 .cb-code-path .dir, .cb-gut, .cb-dg, .cb-elided { color: var(--t3, var(--out-muted)); }
 .cb-code-body, .cb-diff-body { overflow-x: auto; }

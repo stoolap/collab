@@ -274,6 +274,70 @@ test("family and connection CSS use theme measures", () => {
   ]);
 });
 
+// Semih #34140: one neutral line colour, the composer's border (--theme-line). A border, an outline,
+// a ring or separator drawn as a shadow, and a 1 px line drawn as a background take it or an ink with
+// a meaning (accent, state, member); never a neutral ink of their own.
+const neutralInk = /var\(--(?:theme-border|theme-text|theme-muted|theme-faint|t[1-4]|cb-t3|outline|l\d|cb-l1|cb-ring|border)\)|#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/i;
+const lineNames = /--(?:outline|l[12]|cb-l1|cb-ring|border):/;
+// Kept on purpose, each with its reason.
+const keptLines = new Set([
+  "tsp/theme.css --theme-line", // the token itself
+  "tsp/theme.css --theme-avatar-edge", // part of the avatar's pixel art
+  "tsp/theme.css --theme-raised-surface-edge", // the shadow's darkest pixel, not a line
+  "tsp/theme.css --theme-picker-scope-edge", // marks the selected scope
+  "tsp/kinds/el.css :where(.cb-el[aria-checked])", // a control's boundary; darkens on hover
+  "tsp/kinds/el.css :where(.cb-el[aria-checked]:hover)",
+  "tsp/kinds/work.css .cb-ck-item:is(.st-pending, .st-active) .cb-ck-g", // a task's state glyph
+  "tsp/kinds/tape.css .cb-tape .cb-tape-mt", // the time scale's tick marks
+]);
+
+function shadowLines(value: string) {
+  // A layer with no blur that is offset by a pixel or spread is a line; a blurred layer is depth.
+  const layers = [""];
+  let depth = 0;
+  for (const char of value) {
+    depth += char === "(" ? 1 : char === ")" ? -1 : 0;
+    if (char === "," && depth === 0) layers.push("");
+    else layers[layers.length - 1] += char;
+  }
+  return layers.filter(layer => {
+    const lengths = (layer.replace(/var\([^)]*\)|color-mix\(.*\)|\b(?:rgba?|hsla?)\([^)]*\)/g, "")
+      .match(/-?(?:\d*\.)?\d+(?:px)?\b/g) ?? []).map(parseFloat);
+    return lengths.length >= 2 && !(lengths[2] > 0);
+  });
+}
+
+function lineViolations(css: string, file: string) {
+  const violations: string[] = [];
+  parse(css, { from: file }).walkDecls(decl => {
+    const { prop, value, source, parent } = decl;
+    const owner = parent?.type === "rule" ? (parent as { selector: string }).selector : "";
+    if (keptLines.has(`${file} ${prop.startsWith("--") ? prop : owner}`)) return;
+    const thin = parent?.type === "rule" && (parent as { nodes: { type: string; prop?: string; value?: string }[] }).nodes
+      .some(n => n.type === "decl" && /^(?:width|height|inline-size|block-size)$/.test(n.prop!) && /^(?:1px|var\(--theme-space-1\))$/.test(n.value!));
+    const border = /^(?:border|outline|column-rule)(?:-|$)/.test(prop) && !/(?:radius|width|style|offset|collapse|spacing|image)$/.test(prop);
+    const shadow = prop === "box-shadow" || /^--[\w-]*(?:shadow|edge|ring|divider|line)$/.test(prop) && /\dpx/.test(value);
+    const inks = border ? [value] : shadow ? shadowLines(value) : thin && /^background(?:-color)?$/.test(prop) ? [value] : [];
+    if (inks.some(ink => neutralInk.test(ink))) violations.push(`${file}:${source?.start?.line}: use var(--theme-line) (${prop})`);
+  });
+  if (lineNames.test(css)) violations.push(`${file}: a line colour of its own; use var(--theme-line)`);
+  return violations;
+}
+
+test("neutral lines use the one line colour", () => {
+  expect([...pageSources()].filter(([file]) => file.endsWith(".css"))
+    .flatMap(([file, css]) => lineViolations(css, file))).toEqual([]);
+  expect(lineViolations(`.a { border: 1px solid var(--theme-border); }
+.b { box-shadow: inset 0 -1px 0 color-mix(in srgb, var(--t1) 9%, transparent), 0 8px 20px var(--theme-shadow-raised); }
+.c { width: 1px; background: var(--theme-muted); }
+.d { border-top: 1px solid var(--theme-line); box-shadow: 0 4px 12px rgb(0 0 0 / 20%); }
+.e { border-left: 2px solid var(--theme-accent); outline: 2px solid var(--theme-accent); }
+.f { --l1: color-mix(in srgb, var(--t1) 10%, transparent); }`, "sample.css")).toEqual([
+    "sample.css:1: use var(--theme-line) (border)", "sample.css:2: use var(--theme-line) (box-shadow)",
+    "sample.css:3: use var(--theme-line) (background)", "sample.css: a line colour of its own; use var(--theme-line)",
+  ]);
+});
+
 test("physical and logical insets enforce the same theme rule", () => {
   expect(measureViolations(`.sample {
     inset: auto 10px 4px;

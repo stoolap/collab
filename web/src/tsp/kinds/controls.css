@@ -81,12 +81,12 @@
 
 .cb-buttons { flex: none; align-self: flex-start; display: inline-flex; align-items: stretch; border-radius: var(--theme-radius-small); }
 .cb-row > .cb-buttons { align-self: center; }
-.cb-buttons:not([data-variant="toolbar"]) { background: color-mix(in srgb, var(--t1) 6%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 8%, transparent); }
+.cb-buttons:not([data-variant="toolbar"]) { background: color-mix(in srgb, var(--t1) 6%, transparent); box-shadow: inset 0 0 0 1px var(--theme-line); }
 .cb-buttons > .cb-button { align-self: stretch; height: auto; }
 .cb-buttons:not([data-variant="toolbar"]) > .cb-button { border-radius: 0; box-shadow: none; }
 .cb-buttons:not([data-variant="toolbar"]) > .cb-button:not([data-variant="primary"], [data-variant="danger"], .on) { background: none; }
 .cb-buttons:not([data-variant="toolbar"]) > .cb-button:hover:where(:not([data-variant="primary"])) { background: var(--theme-hover-fill); }
-.cb-buttons:not([data-variant="toolbar"]) > .cb-button + .cb-button { box-shadow: -1px 0 0 color-mix(in srgb, var(--t1) 8%, transparent); }
+.cb-buttons:not([data-variant="toolbar"]) > .cb-button + .cb-button { box-shadow: -1px 0 0 var(--theme-line); }
 .cb-buttons > .cb-button:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
 .cb-buttons > .cb-button:last-child { border-start-end-radius: inherit; border-end-end-radius: inherit; }
 .cb-buttons > .cb-button.on { background: color-mix(in srgb, var(--cb-c-accent) 12%, transparent); }
@@ -143,7 +143,7 @@
 .cb-field[data-variant="row"] > .cb-field-note { grid-column: 1; }
 .cb-field[data-variant="row"] > .cb-field-ctl { grid-column: 2; grid-row: 1 / span 2; }
 .cb-field[data-variant="row"] > .cb-field-ctl > :is(.cb-input, .cb-editor) { flex: none; width: 180px; }
-.cb-field[data-variant="row"] + .cb-field[data-variant="row"] { border-top: 1px solid color-mix(in srgb, var(--t1) 7%, transparent); }
+.cb-field[data-variant="row"] + .cb-field[data-variant="row"] { border-top: 1px solid var(--theme-line); }
 .cb-field[data-variant="grid"] { display: grid; grid-template-columns: var(--cb-field-lw) 1fr; align-items: center; column-gap: var(--theme-space-14); row-gap: var(--theme-space-4); }
 .cb-field[data-variant="grid"] > .cb-field-lbl { justify-content: end; font-weight: var(--theme-regular); color: var(--t1); min-height: 28px; }
 .cb-field[data-variant="grid"].nolbl > .cb-field-lbl { visibility: hidden; }

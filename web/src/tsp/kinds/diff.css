@@ -1,6 +1,6 @@
 .cb-dr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .cb-diff.nowrap .cb-dr { grid-template-columns: repeat(2, minmax(max-content, 1fr)); }
-.cb-dl.half + .cb-dl.half { border-inline-start: 1px solid var(--l1, var(--outline)); }
+.cb-dl.half + .cb-dl.half { border-inline-start: 1px solid var(--theme-line); }
 .cb-dl.nil { background: color-mix(in srgb, currentColor 5%, transparent); }
 .cb-dl.add { --change: var(--ok, var(--cb-c-success, var(--theme-success))); }
 .cb-dl.del { --change: var(--bad, var(--cb-c-error, var(--theme-error))); }

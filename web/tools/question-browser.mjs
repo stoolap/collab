@@ -64,6 +64,15 @@ export async function verifyQuestionCard({ evaluate, send, shots, capture }) {
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       await evaluate(`window.drawRecording(${JSON.stringify(scene(items, step))}, null, ${dark}, true)`);
       const got = await evaluate(look), where = JSON.stringify(got);
+      // collab.css draws the action row's line in its own ink; the Web's rule gives it the one line colour.
+      const rowLine = await evaluate(`(() => {
+        const row = ${root}.querySelector("[data-role='collab.choice'] > .cb-row"), probe = row.appendChild(document.createElement('i'));
+        probe.style.color = 'var(--theme-line)';
+        const line = getComputedStyle(probe).color;
+        probe.remove();
+        return getComputedStyle(row).borderTopColor === line;
+      })()`);
+      assert.ok(rowLine, `${label}: the choice card's row line is the one line colour`);
       assert.equal(got.send, "whole", `${label}: Send answers shows whole without scrolling: ${where}`);
       assert.equal(got.dismiss, "whole", `${label}: Dismiss shows whole: ${where}`);
       assert.equal(got.back, step ? "whole" : "none", `${label}: Back shows whole after the first step: ${where}`);

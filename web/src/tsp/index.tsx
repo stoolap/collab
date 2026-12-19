@@ -94,6 +94,8 @@ interface Options {
   renderers?: Renderers;
   /** Drawing overrides for roles whose kinds are already supported. */
   roles?: Renderers;
+  /** The page's rules for its program's roles, added after the Web's own sheet. */
+  css?: string;
   term?: string;
   dark?: boolean;
   /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
@@ -211,7 +213,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       container.dataset.tspSurface = surface.id;
       const shadow = container.attachShadow({ mode: "open" });
       const style = doc.createElement("style");
-      style.textContent = css;
+      style.textContent = css + (options.css ?? "");
       const content = doc.createElement("div");
       content.className = "cb-host";
       shadow.append(style, content);

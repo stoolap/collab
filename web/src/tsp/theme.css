@@ -201,9 +201,10 @@
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);
-  --theme-panel-divider: 1px solid var(--theme-border);
-  /* The composer's border: tooltips and the scroll button share it. */
+  /* The one neutral line colour (the composer's border): every border, divider, separator and ring
+   * without a meaning uses it. --theme-border stays for fills (tracks, meters, placeholders). */
   --theme-line: color-mix(in srgb, var(--theme-border), var(--theme-page));
+  --theme-panel-divider: 1px solid var(--theme-line);
   --theme-picker-scope-fill: color-mix(in srgb, var(--theme-text) 3%, transparent);
   --theme-picker-scope-selected: light-dark(var(--theme-white), var(--theme-press-fill));
   --theme-picker-scope-edge: color-mix(in srgb, var(--theme-text) 10%, transparent);
@@ -269,6 +270,7 @@
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
   --theme-composer-tray: light-dark(var(--theme-floating), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
   --theme-composer-radius: var(--theme-radius-raised);
+  /* The darkest pixel of a raised surface's shadow, not a line: it darkens the page around it. */
   --theme-raised-surface-edge: light-dark(rgb(0 0 0 / 17%), rgb(0 0 0 / 60%));
   --theme-raised-surface-depth:
     0 1px 2px light-dark(rgb(0 0 0 / 1.5%), rgb(0 0 0 / 35%)),

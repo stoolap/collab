@@ -21,7 +21,7 @@
 }
 [data-role="omp.hotkeys.group"] > .cb-section-body {
   padding-inline-start: var(--omp-role-inset);
-  border-inline-start: 1px solid var(--outline);
+  border-inline-start: 1px solid var(--theme-line);
 }
 
 [data-role="omp.usage.section"], [data-role="omp.usage.activity.foot"] { flex-wrap: wrap; }

@@ -51,12 +51,12 @@
 
 .cb-tool, .cb-agent, .cb-checklist, .cb-block { position: relative; min-width: 0; }
 :is(.cb-tool, .cb-checklist, .cb-block) button:where(:not(.cb-button, .cb-el, .cb-more, .cb-tool-scope, .cb-icon-action, .cb-work-line)) {
-  font: inherit; font-weight: var(--theme-medium); color: inherit; cursor: pointer; background: var(--page); border: 1px solid var(--outline); border-radius: var(--theme-radius-small);
+  font: inherit; font-weight: var(--theme-medium); color: inherit; cursor: pointer; background: var(--page); border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small);
 }
 :is(.cb-tool, .cb-checklist, .cb-block) button:where(:not(.cb-button, .cb-el, .cb-icon-action)):focus-visible {
   outline: 2px solid var(--cb-c-accent);
 }
-.cb-tool.card { border: 1px solid var(--outline); border-radius: var(--theme-radius-card); background: var(--card); }
+.cb-tool.card { border: 1px solid var(--theme-line); border-radius: var(--theme-radius-card); background: var(--card); }
 .cb-tool.card:is(.st-running, .st-error, .ask-card) { border-inline-start: 3px solid var(--work-state, var(--cb-c-accent)); }
 .cb-tool.card.cb-work-now:not(.st-ask) { border: 0; background: transparent; }
 .cb-tool.st-error { --work-state: var(--work-bad); }
@@ -108,14 +108,14 @@
 .cb-tool-body[hidden], .cb-agent-kids[hidden] { display: none; }
 .cb-tool-body > :is(.cb-tool, .cb-card, .cb-code, .cb-diff) { border: 0; background: none; }
 .cb-tool-body > :is(.cb-card, .cb-code) :is(.cb-card-head .cb-chip, .cb-code-head) { display: none; }
-.cb-tool.inline > .cb-tool-body { border-inline-start: 1px solid var(--outline); margin-inline-start: var(--theme-space-6); }
+.cb-tool.inline > .cb-tool-body { border-inline-start: 1px solid var(--theme-line); margin-inline-start: var(--theme-space-6); }
 .cb-tool.clamped > .cb-tool-body { max-height: var(--cb-clamp); overflow: hidden; }
 /* Only a cut preview fades, at the side where its lines go on. */
 .cb-tool.clamped:has(> .cb-tool-more) > .cb-tool-body { mask-image: linear-gradient(black 70%, transparent); }
 .cb-tool.clamped.tail:has(> .cb-tool-more) > .cb-tool-body { mask-image: linear-gradient(transparent, black 30%); }
 .cb-tool-more { margin: 0 0 var(--theme-space-4) calc(var(--theme-space-10) - var(--theme-space-6)); }
 .cb-tool-ask { padding: var(--theme-space-6) var(--theme-space-9); }
-.cb-tool-ask.card { border-block-start: 1px solid var(--outline); }
+.cb-tool-ask.card { border-block-start: 1px solid var(--theme-line); }
 .cb-tool-ask.strip, .cb-tool-ask-foot { display: flex; align-items: center; gap: var(--theme-space-6); flex-wrap: wrap; }
 /* As in Tern's chat: no frame and no fill; a thin warning line under the head holds the buttons. */
 .cb-reader .cb-tool.card.ask-card { --work-warn: var(--theme-warning-on-tint); border: 0; border-radius: 0; background: none; }
@@ -192,7 +192,7 @@
 .cb-tool-scope:is(.on, :hover, :focus-visible) { color: var(--theme-text); }
 .cb-tool-scope:is(:hover, :focus-visible) { background: var(--theme-hover-fill); }
 .cb-tool-scope:active { background: var(--theme-press-fill); }
-.cb-tool-scope .radio { flex: none; width: var(--theme-space-16); height: var(--theme-space-16); border-radius: 50%; background: var(--page); box-shadow: inset 0 0 0 var(--theme-permission-scope-ring) var(--outline); }
+.cb-tool-scope .radio { flex: none; width: var(--theme-space-16); height: var(--theme-space-16); border-radius: 50%; background: var(--page); box-shadow: inset 0 0 0 var(--theme-permission-scope-ring) var(--theme-line); }
 .cb-tool-scope.on .radio {
   background: var(--cb-c-accent);
   box-shadow: inset 0 0 0 var(--theme-permission-scope-ring) var(--cb-c-accent), inset 0 0 0 var(--theme-space-4) var(--page);
@@ -217,7 +217,7 @@
 .cb-agent-summary:empty { display: none; }
 .cb-agent-stats .model { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
 .cb-agent-stats .dot { display: inline-block; width: .45em; height: .45em; border-radius: 50%; background: var(--cb-c-accent); margin-inline-end: var(--theme-space-4); }
-.cb-agent-meter { display: inline-block; width: 2.4em; height: 4px; background: var(--outline); border-radius: var(--theme-radius-round); overflow: hidden; }
+.cb-agent-meter { display: inline-block; width: 2.4em; height: 4px; background: var(--theme-border); border-radius: var(--theme-radius-round); overflow: hidden; }
 .cb-agent-meter .fill { display: block; height: 100%; background: var(--cb-c-accent); }
 .cb-agent-meter.warn .fill { background: var(--work-warn); }
 .cb-agent-meter.bad .fill { background: var(--work-bad); }
@@ -227,7 +227,7 @@
 /* As in Tern, the ring fills in the success color at any count. */
 .cb-checklist .cb-ring { width: var(--theme-task-ring-size); height: var(--theme-task-ring-size);
   rotate: -90deg; fill: none; stroke-width: 2px; color: var(--work-good); flex: none; }
-.cb-checklist .cb-ring .tr { stroke: var(--outline); }
+.cb-checklist .cb-ring .tr { stroke: var(--theme-border); }
 .cb-checklist .cb-ring .fl { stroke: currentColor; stroke-linecap: round; }
 .cb-ck-ph, .cb-ck-pill, .cb-ck-rh { display: flex; gap: var(--theme-space-6); align-items: center; text-align: start; padding: var(--theme-space-2) var(--theme-space-6); }
 .cb-checklist :is(.cb-ck-ph, .cb-ck-rh) { width: 100%; border-color: transparent; background: transparent; }
@@ -297,7 +297,7 @@
   &:is(:hover, [aria-expanded="true"]) { background: var(--theme-hover-fill); }
   &.failed { color: var(--theme-error); }
 }
-.cb-background-pop { z-index: 2; border: 1px solid var(--theme-border); overscroll-behavior: contain; }
+.cb-background-pop { z-index: 2; border: 1px solid var(--theme-line); overscroll-behavior: contain; }
 .cb-background-pop [data-role="omp.background.row"] {
   gap: var(--theme-space-6); padding: var(--theme-space-4); min-height: 28px; border-radius: var(--theme-radius-small);
   width: 100%; border: 0; background: none; cursor: pointer; text-align: start;
@@ -319,7 +319,7 @@
   > .cb-button { flex: none; }
 }
 .cb-background-pop [data-role="omp.tray.out"] { white-space: pre-wrap; overflow-wrap: anywhere; }
-.cb-block { border-inline-start: 2px solid var(--outline); padding-inline-start: var(--theme-space-8); }
+.cb-block { border-inline-start: 2px solid var(--theme-line); padding-inline-start: var(--theme-space-8); }
 .cb-block[data-state="running"] { border-color: var(--cb-c-accent); }
 .cb-block.failed { border-color: var(--work-bad); }
 .cb-block-bar { justify-content: end; flex-wrap: wrap; }

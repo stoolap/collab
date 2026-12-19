@@ -410,6 +410,8 @@ export async function installRecordingPage(evaluate) {
     const { memberBar } = await import('/src/tsp/kinds/member-bar.tsx');
     const { Surfaces } = await import('/src/engine/surfaces.ts');
     const { scopeSheet } = await import('/src/tsp/sheet.ts');
+    // Collab's recordings draw with the live page's rules for collab's roles.
+    const { default: programCss } = await import('/src/pages/program.css?inline');
     const host = document.createElement('main');
     // The first row of framework.html's grid belongs to the demo toolbar.
     host.style.gridRow = '2';
@@ -508,7 +510,7 @@ export async function installRecordingPage(evaluate) {
       let kinds;
       window.recordingSent = [];
       const roles = liveMemberBar ? { 'collab.member-bar': memberBar } : undefined;
-      window.recording = mountTsp(host, { dark, reader, roles, send: message => {
+      window.recording = mountTsp(host, { dark, reader, roles, css: programCss, send: message => {
         window.recordingSent.push(message);
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });

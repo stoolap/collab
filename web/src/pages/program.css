@@ -1,0 +1,4 @@
+/* The Web's rules for collab's roles, inside the reader after its own sheet. collab.css, which Tern
+ * gets too, draws the choice card's row line in its own ink; the Web uses its one line colour. The
+ * extra class outweighs the program sheet's selector. */
+.cb-host [data-role="collab.choice"] > .cb-row { border-top-color: var(--theme-line); }

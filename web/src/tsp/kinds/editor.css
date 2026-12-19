@@ -4,7 +4,6 @@
 .cb-surface {
   --cb-well: color-mix(in srgb, var(--t1) 7%, var(--page));
   --cb-faint: var(--theme-muted);
-  --cb-ring: color-mix(in srgb, var(--t1) 14%, transparent);
 }
 /* The text area that holds the keys: unseen, at the focused caret so the IME composes there. */
 .cb-ime {
@@ -72,7 +71,7 @@
 
 /* The field look: kit's framed text field. */
 .cb-input[data-variant="field"], .cb-editor[data-variant="field"] {
-  background: var(--cb-well); box-shadow: inset 0 0 0 1px var(--cb-ring); border-radius: var(--theme-radius-small);
+  background: var(--cb-well); box-shadow: inset 0 0 0 1px var(--theme-line); border-radius: var(--theme-radius-small);
 }
 .cb-input[data-variant="field"] { height: 30px; gap: var(--theme-space-6); padding: 0 0 0 var(--theme-space-10); }
 .cb-input[data-variant="field"].focused, .cb-editor[data-variant="field"].focused {
@@ -88,18 +87,18 @@
   flex: none; align-self: stretch; display: flex; align-items: center; padding: 0 var(--theme-space-8); color: var(--cb-faint);
   font: var(--theme-detail-size)/var(--theme-detail-line) var(--cb-sans); background: color-mix(in srgb, var(--t1) 5%, transparent);
 }
-.cb-in-pre { margin-left: calc(-1 * var(--theme-space-10)); border-radius: var(--theme-radius-small) 0 0 var(--theme-radius-small); box-shadow: inset -1px 0 0 var(--cb-ring); }
-.cb-in-suf { box-shadow: inset 1px 0 0 var(--cb-ring); }
+.cb-in-pre { margin-left: calc(-1 * var(--theme-space-10)); border-radius: var(--theme-radius-small) 0 0 var(--theme-radius-small); box-shadow: inset -1px 0 0 var(--theme-line); }
+.cb-in-suf { box-shadow: inset 1px 0 0 var(--theme-line); }
 .cb-in-end { flex: none; align-self: stretch; display: flex; align-items: center; margin-left: auto; }
 .cb-in-end:last-child, .cb-in-end > :last-child { border-radius: 0 var(--theme-radius-small) var(--theme-radius-small) 0; }
 .cb-in-act { font: inherit; color: var(--cb-faint); background: none; border: 0; padding: 0; cursor: pointer; }
 .cb-in-act:hover:not(.disabled) { color: var(--t1); }
 .cb-in-act.disabled { opacity: .45; cursor: default; }
 .cb-in-x { flex: none; display: grid; place-items: center; width: 18px; height: 18px; }
-.cb-in-seg { align-self: stretch; display: flex; align-items: center; gap: var(--theme-space-4); padding: 0 var(--theme-space-9); box-shadow: inset 1px 0 0 var(--cb-ring); }
+.cb-in-seg { align-self: stretch; display: flex; align-items: center; gap: var(--theme-space-4); padding: 0 var(--theme-space-9); box-shadow: inset 1px 0 0 var(--theme-line); }
 .cb-in-seg.on { color: var(--cb-c-accent); }
 .cb-in-btn { margin: 0 var(--theme-space-4); }
-.cb-in-step { align-self: stretch; display: flex; flex-direction: column; box-shadow: inset 1px 0 0 var(--cb-ring); }
+.cb-in-step { align-self: stretch; display: flex; flex-direction: column; box-shadow: inset 1px 0 0 var(--theme-line); }
 .cb-in-stepb { flex: 1; width: 22px; font-size: var(--theme-badge-size); line-height: var(--theme-lh-tight); }
 .cb-ed-btns { position: absolute; right: var(--theme-space-6); bottom: var(--theme-space-6); display: flex; gap: var(--theme-space-4); }
 .cb-editor:has(.cb-ed-btns) { padding-bottom: var(--theme-editor-actions-room); }

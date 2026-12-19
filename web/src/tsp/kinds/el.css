@@ -33,8 +33,8 @@
   font: var(--theme-medium) var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans);
   text-align: left;
   color: var(--theme-muted);
-  border-bottom: 1px solid color-mix(in srgb, var(--t1) 14%, transparent);
+  border-bottom: 1px solid var(--theme-line);
 }
-:where(td.cb-el) { padding: var(--theme-space-3) var(--theme-space-7); border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }
+:where(td.cb-el) { padding: var(--theme-space-3) var(--theme-space-7); border-bottom: 1px solid var(--theme-line); }
 :where(tr.cb-el:last-child > td.cb-el) { border-bottom: 0; }
 :where(tr.cb-el.cb-act:hover) { background: var(--theme-hover-fill); }
