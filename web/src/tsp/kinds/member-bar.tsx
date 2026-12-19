@@ -37,9 +37,9 @@ function DetailRow({ icon, label, children, value }: { icon: string; label?: str
   </div>;
 }
 
-function Gauge({ label, icon, share, children }: { label: string; icon: string; share?: number; children: ReactNode }) {
+function Gauge({ label, icon, share, cache, children }: { label: string; icon: string; share?: number; cache?: "warm" | "cold"; children: ReactNode }) {
   return <DetailRow label={label} icon={icon} value={children}>{share === undefined ? null :
-    <span className="sf-member-detail-meter" aria-hidden="true" style={{ "--sf-member-share": clamp01(share) } as CSSProperties}><i /></span>}
+    <span className="sf-member-detail-meter" aria-hidden="true" data-cache={cache} style={{ "--sf-member-share": clamp01(share) } as CSSProperties}><i /></span>}
   </DetailRow>;
 }
 
@@ -52,8 +52,13 @@ function CacheGauge({ cache }: { cache: Record<string, unknown> }) {
   });
   const left = expiresAt === undefined ? undefined : Math.max(0, expiresAt - now / 1000);
   const share = number(cache.share) ?? (left !== undefined && ttl ? left / ttl : undefined);
-  return <Gauge label="Cache" icon="clock" share={share}>{left === undefined ? <>{text(cache.state)} {share === undefined ? "" : percent(share)}</>
-    : left > 0 ? <>warm {Math.ceil(left / 60)}m left</> : "cold"}</Gauge>;
+  // A warm cache lives out its time or reads a share of the input; any other is cold and its track is empty.
+  const warm = left === undefined ? cache.state === "cached" && (share ?? 0) > 0 : left > 0;
+  const resend = number(cache.resend);
+  const cold = resend ? `cold · re-sends ~${Math.ceil(resend / 1000)}k` : "cold";
+  return <Gauge label="Cache" icon="clock" share={warm || cache.state === "cached" ? share : 0} cache={warm ? "warm" : "cold"}>
+    {cache.state === "cached" ? <>cached {share === undefined ? "" : percent(share)}</> : warm ? <>warm {Math.ceil((left ?? 0) / 60)}m left</> : cold}
+  </Gauge>;
 }
 
 const effortLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];

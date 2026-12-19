@@ -209,6 +209,9 @@
   --theme-picker-current-ink: light-dark(#007173, var(--theme-brand));
   --theme-picker-role-selected-ink: color-mix(in srgb, var(--theme-muted) 65%, var(--theme-text));
   --theme-member-cost-ink: light-dark(#974998, #dcbe73);
+  /* Cache temperature on the member card: orange apart from the waiting amber and the error red, blue apart from the accent. */
+  --theme-cache-warm: light-dark(#bc4c00, #fb9157);
+  --theme-cache-cold: light-dark(#0969da, #4493f8);
   --theme-brand: #00b4ff;
   --theme-accent: light-dark(#0073a3, var(--theme-brand));
   --theme-accent-fill: #0073a3;

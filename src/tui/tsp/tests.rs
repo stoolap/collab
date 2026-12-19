@@ -7198,6 +7198,27 @@ fn web_member_context_stays_unknown_until_the_next_measurement() {
 }
 
 #[test]
+fn web_member_cache_says_what_a_cold_wake_re_sends() {
+    let mut app = queued_tray();
+    let member = &mut app.agents[2];
+    member.harness = crate::harness::Kind::Claude;
+    member.context = 0;
+    member.cache = None;
+    app.surface.member_bar_peek = Some(("working".into(), false));
+    let cache = |app: &App| {
+        let bar = app.member_bar("").to_json();
+        bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == "omp.tray.peek").unwrap()["p"]["detail"]["cache"].clone()
+    };
+    // no context yet: nothing to re-send, no cache row
+    assert!(cache(&app).is_null());
+    app.agents[2].context = 96_000;
+    assert_eq!(cache(&app), serde_json::json!({"state": "cold", "resend": 96_000}));
+    app.agents[2].cache = Some((Instant::now(), Duration::from_secs(300)));
+    let warm = cache(&app);
+    assert_eq!((warm["state"].as_str(), warm["ttlSeconds"].as_u64(), warm["resend"].as_u64()), (Some("warm"), Some(300), Some(96_000)));
+}
+
+#[test]
 fn tern_queued_members_keep_group_order_behind_working_members() {
     let app = queued_tray();
     let cards = tray_cards(&app);

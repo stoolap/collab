@@ -347,6 +347,9 @@ fn paper_kite_member_bar_scenes() {
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].window = 200_000;
     app.agents[0].last_compact = true;
+    // cedar's last request read 98% from the cache; wren has context and no warm cache
+    (app.agents[0].last, app.agents[0].last_at) = ([100_000, 98_000, 0, 0], Some(crate::harness::now_ms()));
+    app.agents[6].harness = crate::harness::Kind::Claude;
     for (scene, name) in [("waiting", "cedar"), ("failed", "wren")] {
         let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
         browser.state.member_bar_peek = Some((name.into(), true));

@@ -180,6 +180,8 @@
 .sf-member-detail-meter, .sf-member-effort { display: inline-flex; max-inline-size: 100%; vertical-align: middle; margin-inline-start: var(--theme-space-4); }
 .sf-member-detail-meter { inline-size: calc(2 * var(--theme-space-24)); block-size: var(--theme-space-4); border-radius: var(--theme-radius-small); background: var(--theme-border); }
 .sf-member-detail-meter i { inline-size: calc(100% * var(--sf-member-share)); border-radius: inherit; background: var(--theme-accent); }
+.sf-member-detail-meter[data-cache="warm"] i { background: var(--theme-cache-warm); }
+.sf-member-detail-row:has([data-cache="cold"]) .sf-member-row-mark { color: var(--theme-cache-cold); }
 .sf-member-effort { gap: var(--theme-space-3); align-items: center; }
 .sf-member-effort i { inline-size: var(--theme-space-8); block-size: var(--theme-space-3); border-radius: var(--theme-radius-round); background: var(--theme-border); }
 .sf-member-effort i[data-lit] { background: var(--theme-accent); }

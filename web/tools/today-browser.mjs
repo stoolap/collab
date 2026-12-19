@@ -432,6 +432,23 @@ async function checkTreeHover(page, rail, files) {
   await page.emulateMedia({ reducedMotion: "reduce" });
 }
 
+// A theme token's colour as the member card computes it, in the card's colour scheme.
+const themeColor = (page, token) => page.locator(".sf-member-detail").evaluate((card, token) => {
+  const probe = card.appendChild(document.createElement("i"));
+  probe.style.color = `var(${token})`;
+  const color = getComputedStyle(probe).color;
+  probe.remove();
+  return color;
+}, token);
+
+// The cache gauge's temperature: a warm one's fill colour, a cold one's share and icon colour.
+const cacheLook = detail => detail.locator(".sf-member-detail-meter[data-cache]").evaluate(meter => {
+  const cache = meter.dataset.cache;
+  if (cache === "warm") return { cache, fill: getComputedStyle(meter.querySelector("i")).backgroundColor };
+  const icon = meter.closest(".sf-member-detail-row").querySelector(".sf-member-row-mark");
+  return { cache, share: meter.style.getPropertyValue("--sf-member-share"), icon: getComputedStyle(icon).color };
+});
+
 async function captureMemberBar(base, browser, corpus, shots) {
   const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "long", "unpeek", "panel", "unpanel", "overflow"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
@@ -556,6 +573,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.ok(await detail.locator(".sf-member-effort i[data-lit]").first().evaluate(el =>
         getComputedStyle(el).backgroundColor === getComputedStyle(el.closest(".sf-member-detail").querySelector(".sf-member-detail-meter i")).backgroundColor),
       "effort steps are lit in the context bar's colour");
+      assert.deepEqual(await cacheLook(detail), { cache: "warm", fill: await themeColor(page, "--theme-cache-warm") }, "a warm cache fills in the warm orange");
       for (const pattern of [/Compare the saved batches/g, /70%/g]) assert.equal(fields.match(pattern)?.length, 1, `${pattern} is drawn once`);
       assert.equal((await detail.locator(".sf-member-detail-avatar .av-face").boundingBox()).width, 40);
       assert.equal(await detail.getByRole("status", { name: "Loading tool history" }).count(), 0);
@@ -652,10 +670,28 @@ async function captureMemberBar(base, browser, corpus, shots) {
         if (scene === "waiting") {
           await fullyShown(detail.getByText("compacted", { exact: true }), "unknown context retains its compaction state");
           assert.doesNotMatch(await detail.innerText(), /0 of 200k/);
+          await fullyShown(detail.getByText("cached 98%", { exact: true }), "an OpenAI member shows its cache read");
+          assert.deepEqual(await cacheLook(detail), { cache: "warm", fill: await themeColor(page, "--theme-cache-warm") }, "a cache read is warm");
+        } else {
+          await fullyShown(detail.getByText("cold · re-sends ~95k", { exact: true }), "a cold cache says what the next wake re-sends");
+          assert.deepEqual(await cacheLook(detail), { cache: "cold", share: "0", icon: await themeColor(page, "--theme-cache-cold") },
+            "a cold cache has an empty track and a blue icon");
         }
         await capture(page, shots, `paper-kite-member-detail-${scene}-${scheme}`);
       }, scheme, 1);
     }
+    // A warm cache turns cold in the browser when its time runs out, with no new frame.
+    const clockPage = await browser.newPage({ viewport: desktop, colorScheme: scheme, reducedMotion: "reduce" });
+    await clockPage.clock.install();
+    await withScene(browser, base, frames.long, async (page, reader) => {
+      const detail = reader.getByRole("group", { name: "@pebble details" });
+      await fullyShown(detail.getByText("warm 60m left", { exact: true }), "the cache starts warm");
+      await page.clock.fastForward("01:00:30");
+      await fullyShown(detail.getByText("cold · re-sends ~70k", { exact: true }), "the expired cache says cold");
+      assert.deepEqual(await cacheLook(detail), { cache: "cold", share: "0", icon: await themeColor(page, "--theme-cache-cold") },
+        "the expired cache empties its track and turns its icon blue");
+      await capture(page, shots, `paper-kite-member-detail-cold-${scheme}`);
+    }, scheme, 1, { appPage: clockPage });
     await withScene(browser, base, frames.long, async (page, reader) => {
       const detail = reader.getByRole("group", { name: "@pebble details" });
       const body = detail.locator(".sf-member-detail-body"), header = detail.locator(".sf-member-detail-head");

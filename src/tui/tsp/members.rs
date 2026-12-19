@@ -347,11 +347,15 @@ impl App {
             let [input, cached, ..] = a.last;
             (a.last_at.is_some() && input > 0).then(|| serde_json::json!({"state": "cached", "share": cached.min(input) as f64 / input as f64}))
         } else {
-            a.cache.map(|(since, ttl)| {
-                let elapsed = since.elapsed();
-                let expires_at = crate::harness::now_ms().saturating_sub(elapsed.as_millis() as i64).saturating_add(ttl.as_millis() as i64);
-                serde_json::json!({"state": "warm", "expiresAt": expires_at / 1000, "ttlSeconds": ttl.as_secs()})
-            })
+            // The context is what the next wake re-sends once the cache is cold.
+            match a.cache {
+                Some((since, ttl)) => {
+                    let elapsed = since.elapsed();
+                    let expires_at = crate::harness::now_ms().saturating_sub(elapsed.as_millis() as i64).saturating_add(ttl.as_millis() as i64);
+                    Some(serde_json::json!({"state": "warm", "expiresAt": expires_at / 1000, "ttlSeconds": ttl.as_secs(), "resend": a.context}))
+                }
+                None => (a.context > 0).then(|| serde_json::json!({"state": "cold", "resend": a.context})),
+            }
         };
         let cost = self.member_usage(a).and_then(|usage| match usage {
             super::super::MemberUsage::Usd(usd) => Some(usd),
