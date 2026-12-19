@@ -91,7 +91,7 @@
 .cb-split-handle.cb-panel-resize[hidden], .cb-sheet-exit .cb-panel-resize { display: none; }
 .cb-overlay.at-side.side-bottom > .cb-ov-card { flex: 0 0 var(--ov-size); width: auto; min-height: 0; padding-top: var(--theme-space-10); border-radius: var(--theme-radius-card) var(--theme-radius-card) 0 0; }
 .cb-overlay.at-side.side-bottom > .cb-ov-card::before {
-  content: ""; position: absolute; top: var(--theme-space-6); left: 50%; width: 36px; height: 5px; margin-left: calc(-1 * var(--theme-space-18)); border-radius: var(--theme-radius-round); background: var(--theme-line);
+  content: ""; position: absolute; top: var(--theme-space-6); left: 50%; width: 36px; height: 5px; margin-left: calc(-1 * var(--theme-space-18)); border-radius: var(--theme-radius-round); background: color-mix(in srgb, var(--t1) 9%, transparent);
 }
 .cb-overlay.at-side.side-bottom .cb-ov-head { min-height: 44px; }
 .cb-overlay.at-side.inset > .cb-ov-card { border-radius: var(--theme-radius-card); }
