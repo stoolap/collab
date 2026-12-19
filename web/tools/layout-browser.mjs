@@ -644,7 +644,7 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
   const composer = dock.c.find(n => n.id === "dock.line");
   const bar = composer.c.find(n => n.id === "dock.line.bar");
   const chips = bar.c.find(n => n.k === "suggestions");
-  const items = chips.p.items;
+  const items = [chips.p.items[0], { ...chips.p.items[1], text: "@cedar Yes" }];
   const selector = '[data-composer-part="suggestions"] button';
   const draw = (dark, frames = records) => evaluate(`window.drawKind(${JSON.stringify(frames)}, ${dark}, 0, { reader: true, height: 900 })`);
   const inspect = fn => evaluate(`(${fn})(document.querySelector('.tsp-surface').shadowRoot, ${JSON.stringify(selector)})`);
@@ -655,10 +655,14 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
     const box = el => el.getBoundingClientRect();
     return {
       size: [box(composer).width, box(composer).height], dock: box(composer.parentElement).height,
-      sizes: buttons.map(b => [box(b).width, box(b.querySelector('svg')).width, getComputedStyle(b).fontSize]),
+      items: buttons.map(b => {
+        const icon = box(b.querySelector('svg')).width, label = b.querySelector('.cb-sug-text');
+        return { width: box(b).width, height: box(b).height, icon, font: getComputedStyle(b).fontSize,
+          content: icon + 6 + box(label).width, title: b.title, truncated: label.scrollWidth > label.clientWidth };
+      }),
+      share: buttons.length === 2 ? (box(buttons[0].parentElement.parentElement).width - 8) / 2 : null,
       row: buttons.every(b => b.parentElement.parentElement.parentElement === bar && box(b).right <= box(bar.lastElementChild).left),
       gap: buttons.length > 1 ? box(buttons[1]).left - box(buttons[0]).right : null,
-      title: buttons[0]?.title, truncated: buttons[0]?.querySelector('.cb-sug-text').scrollWidth > buttons[0]?.querySelector('.cb-sug-text').clientWidth,
       fill: buttons[0] && getComputedStyle(buttons[0]).backgroundColor,
     };
   });
@@ -669,9 +673,11 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
     await draw(dark);
     const full = await measure();
     assert.deepEqual(full.size, [768, 114], theme);
-    assert.equal(full.sizes.length, 2, JSON.stringify(full));
-    assert.ok(full.sizes.every(([w, icon, font]) => w >= 120 && icon === 14 && font === "13px"), JSON.stringify(full));
-    assert.ok(full.row && full.gap === 8 && full.truncated && full.title === items[0].text, JSON.stringify(full));
+    assert.equal(full.items.length, 2, JSON.stringify(full));
+    const [long, short] = full.items;
+    assert.ok(full.items.every(({ width, height, icon, font }) => width <= full.share + 1 && height === 24 && icon === 16 && font === "13px"), JSON.stringify(full));
+    assert.ok(full.row && full.gap === 8 && long.truncated && long.title === items[0].text, JSON.stringify(full));
+    assert.ok(!short.truncated && short.title === "" && Math.abs(short.width - short.content - 16) <= 1, JSON.stringify(short));
     assert.equal(full.fill, "rgba(0, 0, 0, 0)");
     const contrast = await evaluate(`(${visibleContrast})(document.querySelector('.tsp-surface').shadowRoot, '[data-composer-part="suggestions"] .cb-sug-text')`);
     assert.equal(contrast.checked, 2, theme);
@@ -682,11 +688,12 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
       await harness("key", "Tab");
       if (await inspect((root, selector) => root.activeElement?.matches(selector))) break;
     }
-    assert.equal(await inspect(root => root.activeElement?.title), items[0].text, "the page's Tab order reaches the first suggestion");
+    const focused = () => inspect(root => root.activeElement?.querySelector('.cb-sug-text')?.textContent);
+    assert.equal(await focused(), items[0].text, "the page's Tab order reaches the first suggestion");
     await evaluate("window.kindEvents.length = 0");
     if (shots) await capture(`composer-suggestions-focus-${theme}`);
     await harness("key", "Tab");
-    assert.equal(await inspect(root => root.activeElement?.title), items[1].text, "Tab reaches the second suggestion");
+    assert.equal(await focused(), items[1].text, "Tab reaches the second suggestion");
     await harness("key", "Enter");
     assert.deepEqual((await evaluate("window.kindEvents")).filter(e => e.k || e.ev === "activate"),
       [{ ev: "activate", id: chips.id, item: items[1].text, sf: "s1" }], "Enter sends only the suggestion action");
@@ -695,26 +702,35 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
     await harness("key", "Shift+Tab");
     const keys = (await evaluate("window.kindEvents")).filter(e => e.k).map(e => e.k);
     assert.deepEqual(keys, ["\t", "\x1b[9;2u"], "the editor sends Tab and Shift+Tab to the program");
-    chips.p.items = items.slice(0, 1);
+    chips.p.items = items.slice(1);
     await draw(dark);
-    if (shots) await capture(`composer-suggestions-one-${theme}`);
     const point = await evaluate(`window.centerOf(${JSON.stringify(selector)})`);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
-    assert.notEqual((await measure()).fill, "rgba(0, 0, 0, 0)");
+    const hovered = await measure();
+    assert.deepEqual(hovered.items, [short], "the short button stays the same width with no neighbor");
+    assert.notEqual(hovered.fill, "rgba(0, 0, 0, 0)");
     if (shots) await capture(`composer-suggestions-hover-${theme}`);
     await clickKind(selector);
-    assert.equal((await evaluate("window.kindEvents")).find(e => e.ev === "activate")?.item, items[0].text);
+    assert.equal((await evaluate("window.kindEvents")).find(e => e.ev === "activate")?.item, items[1].text);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 50 });
-    chips.p.items = items;
-    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+    const medium = { ...items[0], text: "@finch Check it" };
+    chips.p.items = [medium, items[1]];
     await draw(dark);
+    const desktop = await measure();
+    assert.equal(desktop.items[0].title, medium.text, "two suggestions share the available width on desktop");
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     const phone = await measure();
-    assert.ok(phone.row && phone.sizes.length === 1 && phone.sizes[0][0] >= 120, JSON.stringify(phone));
+    assert.ok(phone.row && phone.items.length === 1 && !phone.items[0].truncated, JSON.stringify(phone));
+    assert.equal(phone.items[0].title, "", "the tooltip goes away when the suggestion fits after resize");
+    chips.p.items = items;
+    await draw(dark);
+    assert.equal((await measure()).items.length, 1, "the phone hides the second suggestion");
     if (shots) await capture(`composer-suggestions-phone-${theme}`);
     await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await draw(dark, typedRecords);
     const typed = await measure();
-    assert.deepEqual([typed.size, typed.dock, typed.sizes], [full.size, full.dock, []]);
+    assert.deepEqual([typed.size, typed.dock, typed.items], [full.size, full.dock, []]);
     if (shots) await capture(`composer-suggestions-typed-${theme}`);
   }
   console.log("Chromium: composer suggestions fit, meet contrast, take keyboard and pointer activation, and leave the editor size unchanged");
