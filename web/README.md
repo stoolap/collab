@@ -392,6 +392,17 @@ is missing, run `npx -y playwright@1.66.1 install webkit firefox` once. Use
 Pass `. /path/to/shots` after `webkit` to save captures without a corpus.
 The default Chromium run does not include this family.
 
+To check Window Controls Overlay, run `xvfb-run -a -s '-screen 0 1440x900x24'
+sh web/today.sh /tmp/titlebar --titlebar` on Linux with `xdotool` and `ffmpeg`.
+The check installs the app in a temporary Chromium profile. It clicks Chromium's
+own title-bar toggle and captures both themes, including the native buttons.
+Set `TITLEBAR_TOGGLE_INSET` if your Chromium places the toggle at a different
+distance from the window's right edge. The 390 px left and right layouts use
+emulated geometry; they do not test macOS or Windows window managers. The
+check verifies the drag regions, not physical window movement. To compare the
+off state with a pre-overlay build, serve that build with Vite and set
+`TITLEBAR_BASELINE_URL` to its loopback address.
+
 On Linux, run `node tests/web-lifecycle.mjs /path/to/collab` with the same
 `CHROMIUM` setting to check process and workspace cleanup after `SIGKILL`.
 

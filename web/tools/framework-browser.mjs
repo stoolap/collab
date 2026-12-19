@@ -3,7 +3,8 @@
 // PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
 // Without an address, start Vite in this process. No live account is needed.
 import assert from "node:assert/strict";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { verifyBranchSplit } from "./branch-browser.mjs";
@@ -47,11 +48,14 @@ const corpus = corpusArg && resolve(caller, corpusArg);
 const shots = shotsArg && resolve(caller, shotsArg);
 const ownWork = ownedCwd(7, "..");
 const requests = [], faults = [];
-let vite, browser, closing;
+let vite, browser, closing, appProfile;
 function close() {
   return closing ??= (async () => {
     try { await Promise.all([browser?.close(), vite?.close()]); }
-    finally { ownWork?.remove(); }
+    finally {
+      if (appProfile) rmSync(appProfile, { recursive: true, force: true });
+      ownWork?.remove();
+    }
   })();
 }
 const offInterrupt = onInterrupt(close);
@@ -78,9 +82,18 @@ async function runChecks() {
   }
   if (family === "today") {
     assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar"].includes(kinds[0]),
-      "The today capture accepts only --rail, --panels, --avatars or --member-bar after the screenshot directory.");
+    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar"].includes(kinds[0]),
+      "The today capture accepts only --rail, --panels, --avatars, --member-bar or --titlebar after the screenshot directory.");
     const { chromium } = await import("playwright-core");
+    if (kinds[0] === "--titlebar") {
+      assert.ok(process.platform === "linux" && process.env.DISPLAY, "--titlebar needs Linux Chromium on an X11 display (use Xvfb for an isolated display)");
+      const { verifyTitlebar } = await import("./titlebar-browser.mjs");
+      appProfile = mkdtempSync(join(tmpdir(), "collab-titlebar-"));
+      browser = await chromium.launchPersistentContext(join(appProfile, "profile"), { executablePath: process.env.CHROMIUM, headless: false,
+        env: { ...process.env, XDG_DATA_HOME: join(appProfile, "data") },
+        viewport: null, reducedMotion: "reduce", args: ["--window-size=960,720", "--force-device-scale-factor=1"] });
+      return verifyTitlebar(base, browser, corpus, shots);
+    }
     const { captureToday } = await import("./today-browser.mjs");
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
     return captureToday(base, browser, corpus, shots, kinds[0]);

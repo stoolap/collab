@@ -951,8 +951,9 @@ async function dragPanel(page, handle, delta) {
   await page.mouse.move(380, 12);
 }
 
-async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1, { hasTouch = false, onAction, onConnect } = {}) {
-  const page = await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce", hasTouch });
+export async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1,
+  { hasTouch = false, onAction, onConnect, appPage } = {}) {
+  const page = appPage ?? await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce", hasTouch });
   try {
     page.setDefaultTimeout(5000);
     const faults = [];
@@ -985,7 +986,7 @@ async function withScene(browser, base, recording, run, colorScheme = "light", d
     await run(page, reader);
     assert.deepEqual(faults, []);
   } finally {
-    await page.close();
+    if (!appPage) await page.close();
   }
 }
 

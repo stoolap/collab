@@ -1,0 +1,210 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { withScene } from "./today-browser.mjs";
+
+const exec = promisify(execFile);
+const overlay = "(display-mode: window-controls-overlay)";
+// Match platformOverlayDimensions in DevTools' front_end/core/sdk/OverlayModel.ts.
+const mac = { x: 85, y: 0, reserved: 185, height: 40 };
+const windows = { x: 0, y: 0, reserved: 238, height: 33 };
+// On X11 the DevTools graphic begins one classic scrollbar gutter earlier.
+const captionGutter = 17;
+const capture = async (page, shots, name) => {
+  const path = join(shots, `paper-kite-titlebar-${name}.png`);
+  await page.screenshot({ path });
+  console.log(`Chromium: ${path}`);
+};
+
+async function captureWindow(page, shots, name) {
+  // Playwright screenshots omit the native caption buttons.
+  const [width, height, x, y] = await page.evaluate(() => [outerWidth, outerHeight, screenX, screenY]);
+  const path = join(shots, `paper-kite-titlebar-native-${name}.png`);
+  await exec("ffmpeg", ["-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-video_size", `${width}x${height}`,
+    "-i", `${process.env.DISPLAY}+${x},${y}`, "-frames:v", "1", path], { timeout: 5000 });
+  console.log(`Chromium window: ${path}`);
+}
+
+async function installApp(base, context, withOverlay) {
+  assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+  const manifestId = `${base}/`, url = `${base}/live.html`;
+  const tab = context.pages()[0];
+  await tab.goto(url);
+  const manifest = await tab.evaluate(() => fetch(document.querySelector('link[rel="manifest"]').href).then(res => res.json()));
+  assert.equal(manifest.display, "standalone");
+  assert.deepEqual(manifest.display_override ?? [], withOverlay ? ["window-controls-overlay"] : []);
+  const cdp = await context.browser().newBrowserCDPSession();
+  await cdp.send("PWA.install", { manifestId, installUrlOrBundleUrl: url });
+  await cdp.send("PWA.changeAppUserSettings", { manifestId, displayMode: "standalone" });
+  const [appPage] = await Promise.all([context.waitForEvent("page"), cdp.send("PWA.launch", { manifestId, url })]);
+  return appPage;
+}
+
+export async function verifyTitlebar(base, context, corpus, shots) {
+  await mkdir(shots, { recursive: true });
+  const [closed, detail, unpeek, panel] = await Promise.all(["closed", "detail", "unpeek", "panel"].map(scene =>
+    readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))));
+  const appPage = await installApp(base, context, true);
+  const off = new Map();
+  const baseline = process.env.TITLEBAR_BASELINE_URL;
+  const reference = new Map(), desktop = { width: 960, height: 720 };
+  let socket, peek = false;
+  await withScene(context, base, closed, async (page, reader) => {
+    const bar = reader.locator(".sf-member-bar");
+    const task = bar.getByRole("button", { name: /^Tasks,/ });
+    const worker = bar.locator('[data-member="pebble"]');
+    const state = () => page.evaluate(query => ({ active: matchMedia(query).matches,
+      visible: navigator.windowControlsOverlay.visible, rect: navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON() }), overlay);
+    const toggle = async active => {
+      // Click the Linux Chromium control outside the web contents. The inset is
+      // for the test window at scale 1; set TITLEBAR_TOGGLE_INSET for other Chrome builds.
+      const inset = Number(process.env.TITLEBAR_TOGGLE_INSET ?? 168);
+      const [x, y] = await page.evaluate(inset => [screenX + outerWidth - inset, screenY + 14], inset);
+      await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y}`, "click", "1"], { timeout: 5000 });
+      await page.waitForFunction(([query, active]) => matchMedia(query).matches === active && navigator.windowControlsOverlay.visible === active,
+        [overlay, active]);
+      await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y + 440}`], { timeout: 5000 });
+    };
+    const bounds = async rect => {
+      const box = await bar.boundingBox();
+      assert.equal(box.height, 44);
+      assert.ok(box.x >= rect.x && box.x + box.width <= rect.x + rect.width + 1, JSON.stringify({ box, rect }));
+      assert.equal(box.y, rect.y);
+      for (const [locator, region] of [[bar, "drag"], [bar.locator(".sf-member-strip-wrap"), "no-drag"], [task, "no-drag"]]) {
+        assert.equal(await locator.evaluate(el => getComputedStyle(el).getPropertyValue("app-region")), region);
+      }
+      return box;
+    };
+    const theme = async scheme => {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
+    };
+    await page.waitForFunction(() => matchMedia("(display-mode: standalone)").matches);
+    assert.equal((await state()).visible, false);
+    const documentId = await page.evaluate(() => performance.timeOrigin);
+    for (const scheme of ["light", "dark"]) {
+      await theme(scheme);
+      off.set(scheme, await bar.screenshot());
+      await captureWindow(page, shots, `off-${scheme}`);
+    }
+    await toggle(true);
+    await page.waitForFunction(bar => {
+      const rect = navigator.windowControlsOverlay.getTitlebarAreaRect();
+      return bar.getBoundingClientRect().right <= rect.right + 1;
+    }, await bar.elementHandle());
+    const { rect } = await state();
+    assert.equal(rect.x, 0, "Linux leaves the controls on the right");
+    assert.ok(rect.width < await page.evaluate(() => innerWidth) && rect.height > 0);
+    await bounds(rect);
+    for (const scheme of ["light", "dark"]) {
+      await theme(scheme);
+      const matchingTheme = await page.evaluate(() => Array.from(document.querySelectorAll('meta[name="theme-color"]'))
+        .find(meta => !meta.media || matchMedia(meta.media).matches)?.content);
+      const background = await bar.evaluate(el => getComputedStyle(el).backgroundColor);
+      const rgb = matchingTheme.match(/[0-9a-f]{2}/gi).map(byte => parseInt(byte, 16));
+      assert.equal(background, `rgb(${rgb.join(", ")})`);
+      await captureWindow(page, shots, `on-${scheme}`);
+    }
+    await task.click();
+    await bar.locator(".sf-member-checklist").waitFor();
+    await page.mouse.click(700, 175);
+    await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
+    await toggle(false);
+    assert.equal(await page.evaluate(() => performance.timeOrigin), documentId, "the Chromium button does not reload Paper Kite");
+    for (const scheme of ["light", "dark"]) {
+      await theme(scheme);
+      assert.ok((await bar.screenshot()).equals(off.get(scheme)), "the native-off member bar returns to the same pixels");
+    }
+    if (baseline) {
+      await page.setViewportSize(desktop);
+      for (const scheme of ["light", "dark"]) {
+        await theme(scheme);
+        reference.set(scheme, await bar.screenshot());
+      }
+    }
+
+    // DevTools draws the simulated caption. It does not activate the display
+    // mode. Enable that same production rule with a left or right safe rectangle.
+    const pageCdp = await context.newCDPSession(page);
+    await pageCdp.send("DOM.enable");
+    await pageCdp.send("Overlay.enable");
+    for (const [platform, controls] of [["Windows", windows], ["Mac", mac]]) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      const rect = { ...controls, width: 390 - controls.reserved - captionGutter };
+      await pageCdp.send("Overlay.setShowWindowControlsOverlay", {
+        windowControlsOverlayConfig: { showCSS: true, selectedPlatform: platform, themeColor: "#111111" },
+      });
+      await reader.evaluate((el, { query, rect }) => {
+        const root = el.getRootNode();
+        const styles = [...root.styleSheets, ...root.adoptedStyleSheets];
+        const rule = styles.flatMap(sheet => [...sheet.cssRules]).find(rule =>
+          (rule.conditionText === query || rule.conditionText === "all") && rule.cssText.includes("--sf-title-width"));
+        if (!rule) throw new Error("Expected the product's titlebar media rule");
+        rule.media.mediaText = "all";
+        for (const [name, size] of Object.entries({ x: rect.x, y: rect.y, width: rect.width, bottom: rect.y + rect.height })) {
+          el.style.setProperty(`--sf-title-${name}`, `${size}px`);
+        }
+      }, { query: overlay, rect });
+      await bounds(rect);
+      await task.click();
+      await bar.locator(".sf-member-checklist").waitFor();
+      await page.keyboard.press("Escape");
+      await capture(page, shots, `emulated-${platform.toLowerCase()}-narrow`);
+    }
+    await page.setViewportSize(desktop);
+    const macWidth = desktop.width - mac.reserved - captionGutter;
+    await reader.evaluate((el, width) => el.style.setProperty("--sf-title-width", `${width}px`), macWidth);
+    const folder = reader.locator('[data-id="dock.line.bar.extras.folder"]');
+    await folder.click();
+    const files = reader.locator(".sf-file-sheet[data-beside]");
+    await files.locator('.sf-file-row[title="fixtures"]').waitFor();
+    assert.ok((await files.boundingBox()).y >= mac.height);
+    await bounds({ ...mac, width: macWidth });
+    await folder.click();
+    await files.waitFor({ state: "hidden" });
+    await worker.hover();
+    const card = bar.getByRole("group", { name: "@pebble details" });
+    await card.getByText("headers.csv", { exact: false }).waitFor();
+    assert.equal(await card.evaluate(el => getComputedStyle(el).getPropertyValue("app-region")), "no-drag");
+    await worker.focus();
+    await page.keyboard.press("Escape");
+    await card.waitFor({ state: "hidden" });
+    socket.send(panel);
+    const right = reader.locator('[data-id="layer.board"] .sf-ov-card');
+    await right.waitFor();
+    const header = await bar.boundingBox();
+    assert.ok((await right.boundingBox()).y >= header.y + header.height);
+    await capture(page, shots, "emulated-mac-panel");
+
+    await page.setViewportSize({ width: 960, height: 165 });
+    const rail = reader.locator(".sf-rail-scroll");
+    const top = (await rail.boundingBox()).y;
+    assert.ok(top >= mac.height, "the rail's clipping edge starts below the left caption controls");
+    const scrolled = await rail.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
+    assert.ok(scrolled > 0, "the short window must actually scroll its rail");
+    assert.equal((await rail.boundingBox()).y, top, "scrolling the rail cannot expose content behind the caption controls");
+  }, "light", 1, { appPage, onConnect(value) { socket = value; }, onAction(action, socket) {
+    if (action.act !== "tray.peek") return;
+    if (action.value === "pebble" && !peek) {
+      socket.send(detail);
+      peek = true;
+    } else if (!action.value && peek) socket.send(unpeek);
+  } });
+  await appPage.close();
+  if (baseline) {
+    const appPage = await installApp(baseline, context, false);
+    await appPage.setViewportSize(desktop);
+    await withScene(context, baseline, closed, async (page, reader) => {
+      await page.waitForFunction(() => matchMedia("(display-mode: standalone)").matches);
+      for (const scheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+        await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
+        assert.ok((await reader.locator(".sf-member-bar").screenshot()).equals(reference.get(scheme)),
+          `the overlay-off member bar matches the previous build in ${scheme}`);
+      }
+    }, "light", 1, { appPage });
+    console.log("Standalone member bar matches the baseline in both themes.");
+  }
+}
