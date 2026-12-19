@@ -64,6 +64,17 @@ function DetailAction({ icon, label, onClick, stop }: { icon: string; label: str
   </button>;
 }
 
+function HistoryRow({ id, child, useNodeValue }: Pick<NodeView, "child" | "useNodeValue"> & { id: string }) {
+  const state = useNodeValue(id, node => text(node?.props.state));
+  const argument = useNodeValue(`${id}.text`, node => plain(node?.props.text));
+  const lineEnd = argument.search(/[\r\n]/);
+  return <div data-role="omp.tray.ev" data-state={state} title={argument || undefined}>
+    {child(`${id}.tool`)}
+    <span data-role="omp.tray.ev.text">{lineEnd < 0 ? argument : `${argument.slice(0, lineEnd)}…`}</span>
+    {child(`${id}.time`)}
+  </div>;
+}
+
 function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeView, "child" | "useNodeValue"> &
   { card: Card; peek?: string; actions: ReactNode }) {
   const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "omp.tray.role"));
@@ -80,7 +91,7 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
   const plan = useNodeValue(part(card, "plan.plan"), node => node?.id);
   const failure = useNodeValue(part(card, "why"), node => node?.id);
   const detail = useNodeValue(peek ?? "", node => object(node?.props.detail) ? node.props.detail : undefined);
-  const tail = useNodeValue(peek ? `${peek}.tail` : "", node => node?.id);
+  const history = useNodeValue(peek ? `${peek}.tail` : "", node => node?.children);
   const task = object(detail?.task) ? detail.task : undefined;
   const branch = object(detail?.branch) ? detail.branch : undefined;
   const usage = object(detail?.context) ? detail.context : undefined;
@@ -114,7 +125,9 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
       {doing && doing !== title && doing.toLowerCase() !== status && !(card.waiting && doing === "asks you") && <DetailRow icon="activity">{doing}</DetailRow>}
       {plan && <DetailRow icon="plan">{child(plan)}</DetailRow>}
       {failure && <DetailRow icon="warn">{child(failure)}</DetailRow>}
-      {tail ? <div className="sf-member-history">{child(tail)}</div> : !peek && <div className="sf-member-history" aria-label="Loading tool history" role="status">
+      {history?.length ? <div className="sf-member-history" data-role="omp.tray.tail">
+        {history.map(id => <HistoryRow key={id} id={id} child={child} useNodeValue={useNodeValue} />)}
+      </div> : !peek && <div className="sf-member-history" aria-label="Loading tool history" role="status">
         {[0, 1, 2].map(row => <div className="sf-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}
       </div>}
       {(!!calls || cost !== undefined || branch) && <div className="sf-member-footer-facts">

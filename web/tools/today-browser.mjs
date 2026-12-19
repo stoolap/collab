@@ -616,14 +616,28 @@ async function captureMemberBar(base, browser, corpus, shots) {
     await withScene(browser, base, frames.long, async (page, reader) => {
       const detail = reader.getByRole("group", { name: "@pebble details" });
       const body = detail.locator(".sf-member-detail-body"), header = detail.locator(".sf-member-detail-head");
-      await detail.locator('[data-role="omp.tray.ev"]').first().waitFor();
+      const rows = detail.locator('[data-role="omp.tray.ev"]');
+      await rows.first().waitFor();
       assert.ok((await detail.boundingBox()).height <= 480, "long history stays inside the desktop height limit");
+      const argument = rows.first().locator('[data-role="omp.tray.ev.text"]');
+      assert.match(await rows.first().getAttribute("title"), /fixtures\/7\/.*headers\.csv$/);
+      assert.ok(await argument.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"),
+        "a long argument has an ellipsis");
+      const area = await body.boundingBox();
+      assert.equal(await rows.count(), 8);
+      for (const row of await rows.all()) {
+        const box = await row.boundingBox();
+        assert.equal(box.height, 24, "each tool call takes one row");
+        assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height, "all eight calls fit without scrolling");
+        const duration = await row.locator('[data-role="omp.tray.time"]').boundingBox();
+        assert.ok(duration.width > 0 && duration.x + duration.width <= box.x + box.width + 1, "duration stays inside the row");
+      }
+      await capture(page, shots, `paper-kite-member-detail-long-${scheme}`);
+      await page.setViewportSize({ width: 390, height: 360 });
       assert.ok(await body.evaluate(el => el.scrollHeight > el.clientHeight), "long history scrolls inside the card");
       const top = await header.boundingBox();
       await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
       assert.deepEqual(await header.boundingBox(), top, "scrolling the body leaves header actions in place");
-      await capture(page, shots, `paper-kite-member-detail-long-${scheme}`);
-      await page.setViewportSize({ width: 390, height: 360 });
       const narrow = await detail.boundingBox();
       assert.ok(narrow.y + narrow.height <= 360 - 16, `long history leaves 16 px beneath the card: ${JSON.stringify(narrow)}`);
       assert.ok(narrow.x + narrow.width <= 390, `the entire card stays inside the narrow window: ${JSON.stringify(narrow)}`);

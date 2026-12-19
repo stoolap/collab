@@ -104,6 +104,27 @@ test("only a reply for the selected member resolves its history placeholder", as
   expect(activity.getByRole("group", { name: "@cedar details" }).querySelector(".sf-member-history")).toBeNull();
 });
 
+test("the member history shows the first argument line with the full argument in the row title", async () => {
+  const { frame, activity, cedar, bar } = activityFixture();
+  await userEvent.setup().click(cedar);
+  const peek = `${bar}.peek`, tail = `${peek}.tail`, row = `${tail}.1`, arg = `${row}.text`;
+  const argument = "comparison/first.csv\ncomparison/second.csv";
+  frame(4, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "omp.tray.peek", ref: "cedar" }, c: [
+    { id: tail, k: "col", p: { role: "omp.tray.tail" }, c: [
+      { id: row, k: "row", p: { role: "omp.tray.ev", state: "run" }, c: [
+        { id: `${row}.tool`, k: "text", p: { role: "omp.tray.ev.tool", text: "Read", wrap: "none" } },
+        { id: arg, k: "text", p: { role: "omp.tray.ev.text", text: argument, wrap: "none" } },
+        { id: `${row}.time`, k: "elapsed", p: { role: "omp.tray.time", stopped: 120 } },
+      ] },
+    ] },
+  ] }]]);
+  const firstLine = activity.getByText("comparison/first.csv…");
+  expect(firstLine.parentElement?.getAttribute("title")).toBe(argument);
+  expect(activity.queryByText(/second\.csv/)).toBeNull();
+  frame(5, [["set", arg, { text: "comparison/updated.csv" }]]);
+  expect(activity.getByText("comparison/updated.csv").parentElement?.getAttribute("title")).toBe("comparison/updated.csv");
+});
+
 test("the open member card shows compaction until the next context measurement", async () => {
   const { frame, activity, cedar, bar } = activityFixture();
   await userEvent.setup().click(cedar);
