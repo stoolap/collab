@@ -45,9 +45,10 @@ const holdInput = ["wheel", "keydown", "pointerdown", "touchstart"];
 /**
  * Puts the row at its offset. The first frame can still grow after the row is drawn, and a row near the end
  * cannot reach its offset yet: the clamped viewport would then follow the end. So the row keeps its offset
- * while the layout grows, until the person scrolls, presses a key or a pointer, or a second passes.
+ * while the layout grows, until the person scrolls, presses a key or a pointer, or a second passes. The root
+ * hears the input, so the jump to the end and the composer, both outside the pane, also end the hold.
  */
-function holdAnchor(pane: HTMLElement, row: HTMLElement, offset: number) {
+function holdAnchor(root: ShadowRoot, pane: HTMLElement, row: HTMLElement, offset: number) {
   const place = () => placed(pane, pane.scrollTop + row.getBoundingClientRect().top - pane.getBoundingClientRect().top - offset);
   place();
   if (typeof ResizeObserver === "undefined") return;
@@ -56,11 +57,11 @@ function holdAnchor(pane: HTMLElement, row: HTMLElement, offset: number) {
   function stop() {
     observer.disconnect();
     clearTimeout(timer);
-    for (const type of holdInput) pane.removeEventListener(type, stop, true);
+    for (const type of holdInput) root.removeEventListener(type, stop, true);
   }
   observer.observe(pane);
   if (pane.firstElementChild) observer.observe(pane.firstElementChild);
-  for (const type of holdInput) pane.addEventListener(type, stop, { capture: true, passive: true });
+  for (const type of holdInput) root.addEventListener(type, stop, { capture: true, passive: true });
 }
 
 export function restorePosition(root: ShadowRoot, store: ViewStore, position: Position) {
@@ -68,7 +69,7 @@ export function restorePosition(root: ShadowRoot, store: ViewStore, position: Po
   if (!pane) return;
   const anchor = position.anchor;
   const row = anchor && byData(pane, "id", anchor.node);
-  if (row && row.getClientRects().length) holdAnchor(pane, row, anchor.offset);
+  if (row && row.getClientRects().length) holdAnchor(root, pane, row, anchor.offset);
   const focus = position.focus;
   if (focus && store.focus === focus) {
     store.keys?.();

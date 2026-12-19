@@ -29,7 +29,8 @@ function reloaded() {
   });
   const host = document.createElement("div");
   const root = host.attachShadow({ mode: "open" });
-  root.innerHTML = '<div class="cb-main-viewport" data-following=""><div class="cb-main-content"><div data-id="main.20"></div></div></div>';
+  root.innerHTML = '<div class="cb-main-viewport" data-following=""><div class="cb-main-content"><div data-id="main.20"></div></div></div>'
+    + '<button class="cb-main-jump"></button>';
   document.body.append(host);
   const pane = root.querySelector<HTMLElement>(".cb-main-viewport")!;
   const row = root.querySelector<HTMLElement>('[data-id="main.20"]')!;
@@ -66,4 +67,14 @@ test("the hold ends when the person scrolls or after a second", () => {
   restorePosition(second.root, {} as ViewStore, { surface: "s1", anchor: { node: "main.20", offset: -71 } });
   vi.advanceTimersByTime(1000);
   expect(second.observers).toHaveLength(0);
+});
+
+test("a press on the jump to the end, outside the pane, ends the hold", () => {
+  vi.useFakeTimers();
+  const { root, pane, layout, grow } = reloaded();
+  restorePosition(root, {} as ViewStore, { surface: "s1", anchor: { node: "main.20", offset: -71 } });
+  root.querySelector(".cb-main-jump")!.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+  pane.scrollTop = 1600;
+  grow(2800);
+  expect(layout.top).toBe(1600);
 });
