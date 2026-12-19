@@ -134,6 +134,7 @@
   --theme-motion-indeterminate: 1.3s;
   --theme-motion-effort: 1.4s;
   --theme-motion-breathe: 2.4s;
+  --theme-motion-brand-turn: 60s;
   --theme-chart-cell-delay: 8ms;
   --theme-chart-bar-delay: 20ms;
   --theme-chart-line-delay: 90ms;

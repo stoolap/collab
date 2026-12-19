@@ -168,6 +168,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   });
   if (!withRail) return;
 
+  await checkRailLogo(base, browser, recording, shots);
   const older = (await readFile(join(corpus, "paper-kite-rail-unnamed.tsp"), "utf8")).replace(/,"ver":"[^"]+"/, "");
   const longName = "paper-kite-export-comparison-workspace-x";
   assert.equal(longName.length, 40);
@@ -255,6 +256,47 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await fullyShown(segment(dock, "filter").filter({ hasText: "group only" }), "conversation filter stays in composer");
     await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-stress");
+  });
+}
+
+async function checkRailLogo(base, browser, recording, shots) {
+  await withScene(browser, base, recording, async (page, reader) => {
+    const rail = reader.locator(".sf-rail"), brand = rail.locator(".sf-rail-brand"), logo = brand.locator("i");
+    const worker = reader.locator('.sf-dock [data-id="dock.tray.pebble"][data-item="agent"][data-status="running"]');
+    const card = await worker.elementHandle();
+    const motion = () => logo.evaluate(async el => {
+      const [turn] = el.getAnimations();
+      if (!turn) return;
+      await turn.ready;
+      return { duration: turn.effect.getTiming().duration, state: turn.playState, time: turn.currentTime };
+    });
+    for (const [width, state, scheme] of [[48, "closed", "light"], [232, "open", "dark"]]) {
+      await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+      if (width === 232) await rail.getByRole("button", { name: "Expand toolbar" }).click();
+      await page.mouse.move(380, 12);
+      await railWidth(rail, width);
+      assert.equal(await motion(), undefined, "the logo never turns with reduced motion");
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const start = await motion();
+      assert.equal(start.state, "running");
+      assert.equal(start.duration, 60_000);
+      await settle(page);
+      assert.ok((await motion()).time > start.time, "the turn advances while a member works");
+      await logo.evaluate(el => { el.getAnimations()[0].currentTime = 7500; });
+      // Cedar really waits for permission in this scene. Vary Pebble's rendered status to isolate each case.
+      for (const props of [{ status: "done" }, { status: "running", item: "job" }, { item: "agent", waiting: "" }]) {
+        await card.evaluate((el, props) => Object.assign(el.dataset, props), props);
+        const stopped = await motion();
+        assert.equal(stopped.state, "paused", "idle, jobs and members waiting for input do not turn the logo");
+        await settle(page);
+        assert.deepEqual(await motion(), stopped, "the logo stops at its current angle");
+      }
+      await brand.screenshot({ path: join(shots, `paper-kite-rail-logo-paused-${state}.png`) });
+      await card.evaluate(el => delete el.dataset.waiting);
+      assert.equal((await motion()).state, "running", "the turn resumes when a member works again");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await brand.screenshot({ path: join(shots, `paper-kite-rail-logo-still-${state}.png`) });
+    }
   });
 }
 

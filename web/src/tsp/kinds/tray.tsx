@@ -499,7 +499,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     </div>;
   } else if (cards.length) {
     body = <div className="sf-deco sf-tray-dots">
-      {cards.map(card => <span key={card.id} className="sf-tray-pip sf-act" data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
+      {cards.map(card => <span key={card.id} className="sf-tray-pip sf-act" data-item={card.item} data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
         onClick={() => dot(card)}><i className="sf-fg" data-g={card.status} /></span>)}
     </div>;
   }

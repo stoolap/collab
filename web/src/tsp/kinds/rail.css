@@ -28,6 +28,14 @@
 .sf-rail-brand { display: flex; align-items: center; gap: var(--theme-space-9); min-height: 44px; padding-inline: var(--theme-space-5) var(--theme-space-8); margin-bottom: var(--theme-space-4); }
 .sf-rail:not([data-expanded], [data-peek], [data-moving]) .sf-rail-brand { padding-inline-end: var(--theme-space-6); }
 .sf-rail-brand i { width: 24px; height: 24px; flex: none; background: var(--theme-brand); mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
+/* Match the welcome logo's pace. Pause in place when only jobs or members waiting for input remain. */
+@media (prefers-reduced-motion: no-preference) {
+  .sf-rail-brand i { animation: sf-rail-turn var(--theme-motion-brand-turn) steps(600) infinite paused; }
+  .sf-reader:has(> .sf-dock .sf-tray :is(.sf-tray-card, .sf-tray-pip)[data-item="agent"][data-status="running"]:not([data-waiting])) > .sf-rail .sf-rail-brand i {
+    animation-play-state: running;
+  }
+}
+@keyframes sf-rail-turn { to { transform: rotate(360deg); } }
 .sf-rail-brand b { color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
 .sf-rail-brand-line { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: var(--theme-space-4); white-space: nowrap; }
 .sf-rail-version { color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); }
