@@ -2,6 +2,7 @@
 // binary cannot exercise installation and updates of packages from source.
 // env -u COLLAB_MEMBER CHROMIUM=chromium node tests/web-live.mjs target/debug/collab [shot-directory]
 // Set COLLAB_WEB_TEST_AUTO=1 to test updates in the binary's own source repo.
+// Also set COLLAB_WEB_TEST_COMPAT=1 to build both binaries and test a coupled Rust/Web update.
 // Set COLLAB_WEB_TEST_ATTACHMENTS=1 to test image attachments on the packaged page.
 // Set COLLAB_WEB_TEST_THOUGHT=1 to test thought streaming on the packaged page.
 // Set COLLAB_WEB_TEST_NOTIFY=1 to test system notifications with a fake browser Notification.
@@ -20,8 +21,9 @@ import { fakeNotifications, verifyNotifications } from "./web-notify.mjs";
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "collab-live-e2e-")));
-const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
 const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
+const compatibility = automatic && process.env.COLLAB_WEB_TEST_COMPAT === "1";
+const source = join(dir, "source"), profile = compatibility ? "release" : "debug", collab = join(source, "target", profile, "collab");
 const attachments = process.env.COLLAB_WEB_TEST_ATTACHMENTS === "1";
 const thoughtOnly = process.env.COLLAB_WEB_TEST_THOUGHT === "1";
 const notify = process.env.COLLAB_WEB_TEST_NOTIFY === "1";
@@ -35,6 +37,10 @@ const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "r
   COLLAB_WEB_TEST_OWNER: dir };
 for (const name of ["TERN_TSP_RECORD", "COLLAB_TSP", "DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
   "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL", "COLLAB_WEB_BUILD_WORK"]) delete env[name];
+if (compatibility) {
+  env.CARGO_TARGET_DIR = join(source, "target");
+  env.CARGO_PROFILE_RELEASE_OPT_LEVEL = "0";
+}
 function startGuard() {
   const fd = openSync(dir, "r");
   try {
@@ -218,10 +224,11 @@ function killChildren() {
     try { process.kill(-proc.pid, "SIGKILL"); } catch { /* already exited */ }
   }
 }
+const timeoutSeconds = compatibility ? 480 : 180;
 const bound = setTimeout(async () => {
-  console.error("Live web test exceeded 180 seconds");
+  console.error(`Live web test exceeded ${timeoutSeconds} seconds`);
   try { await close(); } finally { process.exit(1); }
-}, 180000);
+}, timeoutSeconds * 1000);
 let closing;
 function close() {
   return closing ??= (async () => {
@@ -241,8 +248,9 @@ const offInterrupt = onInterrupt(close);
 
 async function automaticUpdates() {
   const meta = name => `document.querySelector('meta[name=fixture-update]')?.content === ${JSON.stringify(name)}`;
-  const viewport = `${root}?.querySelector('.sf-main-viewport')`;
+  const viewport = `${root}?.querySelector('.cb-main-viewport')`;
   const atEnd = () => dom(`(() => { const pane = ${viewport}; return pane?.hasAttribute('data-following') && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2; })()`);
+  const composerBox = role => dom(`Boolean(${root}?.querySelector('[data-composer-part="composer"][data-role="collab.view.${role}"]')?.getBoundingClientRect().height)`);
   const member = () => sourceGit("worktree", "list", "--porcelain").split("\n\n")
     .find(tree => tree.includes("\nbranch refs/heads/collab/ann"))?.split("\n")[0].slice("worktree ".length);
   const commit = (path, contents) => {
@@ -288,7 +296,8 @@ async function automaticUpdates() {
   await until("conversation before updating", () => has("Web smoke: worked without a tab."));
   // Real transcript rows, with enough older content to read above the live end.
   for (let i = 1; i <= 16; i++) request(collab, ["say", `History row ${i} for the reload test`]);
-  await until("history fills the viewport", () => has("History row 16 for the reload test"));
+  await until("history fills the viewport", async () => await has("History row 16 for the reload test") &&
+    await dom(`${viewport}.scrollHeight - ${viewport}.clientHeight > 12`));
   const good = await dom("performance.timeOrigin");
   const unrelated = commit("fixture-not-web", "No web change");
   ternSend("/merge @ann");
@@ -316,7 +325,7 @@ ${build}`);
   commit("web/build.sh", build);
   // Shift every row so restoring just scrollTop differs from restoring the anchor.
   const css = "web/src/tsp/kinds/layout.css";
-  commit(css, `${readFileSync(join(source, css), "utf8")}\n.sf-main-content { padding-block-start: 48px; }\n`);
+  commit(css, `${readFileSync(join(source, css), "utf8")}\n.cb-main-content { padding-block-start: 48px; }\n`);
   const updated = page("tern-refresh");
   ternSend("/merge @ann");
   await merged(updated);
@@ -325,39 +334,39 @@ ${build}`);
   await click(composer);
   await send("Input.insertText", { text: draft });
   await until("Tern shares the draft before reload", () => nodes('[data-id="dock.line.ed"]').some(node => node.text.includes(draft)));
-  assert(await dom(`Boolean(${root}?.activeElement?.matches('.sf-ime'))`));
+  assert(await dom(`Boolean(${root}?.activeElement?.matches('.cb-ime'))`));
   await until("transcript follows the live end", atEnd);
-  await dom(`${viewport}.focus({ preventScroll: true })`);
-  // The queue can make the conversation shorter than its usual input coordinates.
-  const point = await dom(`(() => {
-    const box = ${viewport}.getBoundingClientRect();
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
-  })()`);
-  await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY: -610 });
-  const position = await until("reading an older row", () => dom(`(() => {
-    const pane = ${viewport};
-    if (!pane || pane.hasAttribute('data-following')) return null;
-    const bounds = pane.getBoundingClientRect();
-    const row = [...pane.querySelectorAll('[data-id]')].find(node => {
-      const box = node.getBoundingClientRect();
-      return box.height > 0 && box.bottom > bounds.top && box.top < bounds.bottom;
-    });
-    return row && { id: row.dataset.id, offset: row.getBoundingClientRect().top - bounds.top };
-  })()`));
-  await shot("web-reading-before-update");
+  let position;
+  if (!compatibility) {
+    await dom(`${viewport}.focus({ preventScroll: true })`);
+    await key("PageUp", 33);
+    position = await until("reading an older row", () => dom(`(() => {
+      const pane = ${viewport};
+      if (!pane || pane.hasAttribute('data-following')) return null;
+      const bounds = pane.getBoundingClientRect();
+      const row = [...pane.querySelectorAll('[data-id]')].find(node => {
+        const box = node.getBoundingClientRect();
+        return box.height > 0 && box.bottom > bounds.top && box.top < bounds.bottom;
+      });
+      return row && { id: row.dataset.id, offset: row.getBoundingClientRect().top - bounds.top };
+    })()`));
+    await shot("web-reading-before-update");
+  }
   let start = performance.now();
   writeFileSync(release, "");
   await until("Tern-driven automatic reload", () => dom(meta("tern-refresh")), 60000);
   await until("conversation after reload", () => has("Web smoke: worked without a tab."));
   await favicon(url);
   await until("draft after reload", () => dom(`${composer}?.textContent.includes(${JSON.stringify(draft)})`));
-  await until("same reading position under the new stylesheet", () => dom(`(() => {
-    const pane = ${viewport};
-    if (!pane || pane.hasAttribute('data-following')) return false;
-    const row = [...pane.querySelectorAll('[data-id]')].find(node => node.dataset.id === ${JSON.stringify(position.id)});
-    return row && Math.abs(row.getBoundingClientRect().top - pane.getBoundingClientRect().top - ${position.offset}) <= 2;
-  })()`));
-  assert(await dom(`${root}?.activeElement === ${viewport}`), "The reading pane, not the composer, still has focus");
+  if (position) {
+    await until("same reading position under the new stylesheet", () => dom(`(() => {
+      const pane = ${viewport};
+      if (!pane || pane.hasAttribute('data-following')) return false;
+      const row = [...pane.querySelectorAll('[data-id]')].find(node => node.dataset.id === ${JSON.stringify(position.id)});
+      return row && Math.abs(row.getBoundingClientRect().top - pane.getBoundingClientRect().top - ${position.offset}) <= 2;
+    })()`));
+    assert(await dom(`${root}?.activeElement === ${viewport}`), "The reading pane, not the composer, still has focus");
+  } else await until("reload still follows the live end", atEnd);
   assert.equal(await dom("sessionStorage.getItem('collab-web.1 position')"), null, "The new page consumes the position once");
   console.log(`Tern merge to loaded browser scene: ${(performance.now() - start).toFixed(1)} ms`);
   assert(!nodes('[data-role="collab.web.code"]').length);
@@ -366,14 +375,67 @@ ${build}`);
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
   await key("Backspace", 8);
   await until("Tern sees the cleared draft", () => nodes('[data-id="dock.line.ed"]').every(node => !node.text.includes(draft)));
+
+  if (compatibility) {
+    const rust = "src/tui/tsp/view.rs", web = "web/src/tsp/parts.ts";
+    const replace = (path, from, to) => {
+      const text = readFileSync(join(source, path), "utf8");
+      assert(text.includes(from), `The coupling fixture must change ${path}`);
+      return commit(path, text.replace(from, to));
+    };
+    replace(rust, 'screen_role!(self.surface.browser || folder.is_some(), "editor")',
+      'if self.surface.browser { "collab.view.editor-compat" } else { screen_role!(folder.is_some(), "editor") }');
+    replace(web, '"collab.view.editor":', '"collab.view.editor-compat":');
+    const coupled = page("coupled-update");
+    const before = await dom("performance.timeOrigin");
+    const connections = disconnects;
+    ternSend("/merge @ann");
+    await merged(coupled);
+    const later = page("web-after-rust");
+    ternSend("/merge @ann");
+    await merged(later);
+
+    // A manual request waits for the same selector to finish. The old server
+    // issues an invite instead of installing either incompatible revision.
+    ternSend("/web");
+    await until("the compatible server still issues a code", () => nodes('[data-role="collab.web.code"]').length);
+    ctl("key", "Escape");
+    assert(!readdirSync(join(group, "web")).some(sha => sha === coupled || sha === later));
+    assert.equal(await dom("performance.timeOrigin"), before);
+    assert.equal(disconnects, connections);
+    assert((await (await fetch(url)).text()).includes('content="tern-refresh"'));
+    assert(await composerBox("editor"));
+    await enter("Sent while the newer package waits for restart.");
+    await until("message sent through the retained page", () => has("Sent while the newer package waits for restart."));
+    await shot("web-compatible-before-restart");
+    await dom("sessionStorage.clear()");
+    await send("Page.navigate", { url: "about:blank" });
+    await until("browser leaves the Tern group", () => dom("location.href === 'about:blank'"));
+  }
+
   ternSend("/quit");
   await until("Tern group ended", offline);
   ctl("quit");
   await tern.exited;
 
+  if (compatibility) rmSync(join(group, "web"), { recursive: true });
+  const cold = performance.now();
   const headless = child(collab, ["web", "serve", repo]);
   const ready = await until("headless address and code", () => headless.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s), 60000);
+  if (compatibility) console.log(`Cold historical package to listening: ${(performance.now() - cold).toFixed(1)} ms`);
   await pair(ready[1], ready[2].replace(" ", ""));
+  if (compatibility) {
+    await until("stale binary starts cold with the last compatible package", async () => await dom(meta("tern-refresh")) && await composerBox("editor"));
+    assert.deepEqual(readdirSync(join(group, "web")), [updated]);
+    const beforeRestart = disconnects;
+    await enter("/restart");
+    await until("restart uses the new binary and package on the same port", async () => await dom(meta("web-after-rust")) && await composerBox("editor-compat"), 240000);
+    assert(disconnects > beforeRestart, "Restart closes and reopens the browser connection");
+    assert.equal(await dom("location.origin"), new URL(ready[1]).origin);
+    await enter("Sent after the composer role changed.");
+    await until("message sent through the new composer", () => has("Sent after the composer role changed."));
+    await shot("web-compatible-after-restart");
+  }
   const nextPage = page("headless-refresh");
   await enter("/merge @ann");
   await merged(nextPage);
@@ -382,7 +444,15 @@ ${build}`);
   await until("same headless conversation", () => has("Web smoke: worked without a tab."));
   await until("headless reload still follows the live end", atEnd);
   console.log(`Headless merge to loaded browser scene: ${(performance.now() - start).toFixed(1)} ms`);
-  assert.equal([...headless.out.matchAll(/Pairing code:/g)].length, 1);
+  assert.equal([...headless.out.matchAll(/Pairing code:/g)].length, compatibility ? 2 : 1);
+  if (compatibility) {
+    const build = request("cargo", ["build", "--release", "--locked", "--message-format=json"], 60000);
+    const artifact = build.trim().split("\n").map(line => JSON.parse(line)).find(event => event.reason === "compiler-artifact" && event.executable === collab);
+    assert(artifact?.fresh, "A Web-only merge does not rebuild the Rust binary");
+    console.log("The next compatible Web merge reloads Chromium without rebuilding the Rust binary.");
+    await send("Page.navigate", { url: "about:blank" });
+    await until("browser leaves the headless group", () => dom("location.href === 'about:blank'"));
+  }
   assert.equal(headless.proc.exitCode, null);
   headless.proc.kill("SIGINT");
   assert.deepEqual(await headless.exited, { code: 0, signal: null });
@@ -847,8 +917,13 @@ try {
   // Isolate the binary's source branch. The test never changes the real main.
   const sourceRepo = process.env.COLLAB_WEB_TEST_REPO ?? resolve(import.meta.dirname, "..");
   request("git", ["clone", "--quiet", "--shared", "--branch", "main", "--single-branch", sourceRepo, source]);
-  mkdirSync(join(source, "target", "debug"), { recursive: true });
-  copyFileSync(resolve(exe), collab);
+  if (compatibility) {
+    const build = child("cargo", ["build", "--release", "--locked"]);
+    assert.deepEqual(await build.exited, { code: 0, signal: null }, build.err);
+  } else {
+    mkdirSync(join(source, "target", profile), { recursive: true });
+    copyFileSync(resolve(exe), collab);
+  }
   const baseline = sourceGit("rev-parse", "main");
   const live = join(source, "web", "live.html");
   if (!automatic) {
