@@ -16,6 +16,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const footer = reader.locator('[data-role="collab.view.stream.activity"]');
       const button = footer.locator(".cb-background-mark");
       const popup = reader.getByRole("group", { name: "Background jobs" });
+      const stream = reader.locator(".cb-main-viewport");
       const dock = reader.locator(".cb-dock"), composer = reader.locator('[data-composer-part="composer"]');
       const geometry = async () => ({ dock: (await dock.boundingBox()).height, composer: await composer.boundingBox() });
       const spaces = () => reader.evaluate(el => {
@@ -33,7 +34,8 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await footer.locator('[data-role="collab.checks"]').waitFor();
       assert.deepEqual(await geometry(), rest, "starting work leaves the dock and composer in place");
       send(frames.live);
-      await button.filter({ hasText: "1 background" }).waitFor();
+      const oneJob = footer.getByRole("button", { name: "1 background", exact: true });
+      await oneJob.waitFor();
       const live = await geometry();
       assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
       console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
@@ -70,7 +72,10 @@ export async function verifyActivity(base, browser, corpus, shots) {
         await page.screenshot({ path: join(shots, `paper-kite-activity-panel-${suffix}.png`) });
       }
       send(frames.jobs);
-      await button.filter({ hasText: "2 background" }).waitFor();
+      const failedMark = footer.getByRole("button", { name: "2 background · 1 failed", exact: true });
+      await failedMark.waitFor();
+      // The two-line mark can grow the stream before the reader follows its new end.
+      await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, await stream.elementHandle());
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
       const checkSpaces = async at => {
@@ -126,7 +131,6 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await page.screenshot({ path: join(shots, `paper-kite-activity-closed-${suffix}.png`) });
       assert.deepEqual(await geometry(), rest, "another job does not move the composer");
       assert.equal(await popup.count(), 0, "no popup opens by itself");
-      assert.equal(await button.locator('i[data-state="failed"]').count(), 1);
       if (width > 390) {
         const rail = reader.locator(".cb-rail");
         await rail.getByRole("button", { name: "Expand toolbar" }).click();
@@ -141,7 +145,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
         await page.setViewportSize({ width, height: 900 });
       }
 
-      const stream = reader.locator(".cb-main-viewport"), jump = reader.getByRole("button", { name: "Jump to end" });
+      const jump = reader.getByRole("button", { name: "Jump to end" });
       const footerInView = () => footer.evaluate(el => {
         const box = el.getBoundingClientRect(), view = el.closest(".cb-main-viewport").getBoundingClientRect();
         return box.top >= view.top && box.bottom <= view.bottom;
@@ -169,6 +173,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const failed = popup.getByRole("button", { name: /Audit the headers/ });
       await failed.waitFor();
       assert.match(await failed.textContent(), /12\/40 · 2 failed/);
+      await failedMark.waitFor();
       const popupBox = await popup.boundingBox(), buttonBox = await button.boundingBox();
       assert.ok(popupBox.y + popupBox.height < buttonBox.y, "the card opens above its mark");
       assert.ok(popupBox.x >= 0 && popupBox.x + popupBox.width <= width, "the popup stays within the window");
@@ -177,7 +182,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await popup.getByText("Audit failed: missing header").waitFor();
       await page.keyboard.press("Escape");
       await popup.waitFor({ state: "hidden" });
-      await button.filter({ hasText: "1 background" }).waitFor();
+      await oneJob.waitFor();
       await checkShortStream(width);
       if (width === 1440) {
         await page.setViewportSize({ width: 1024, height: 900 });

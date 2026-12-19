@@ -11,7 +11,7 @@ const ci = { id: `${detail}.native`, k: "col", p: { key: "native" }, c: Array.fr
 function scene(body) {
   const records = readKind("background-jobs").map(record => structuredClone(record));
   const card = records.at(-1).body.ops[0][4].c[0].c[0];
-  card.p = { ...card.p, open: true, states: "rf" };
+  card.p = { ...card.p, open: true, states: "prrrrrf" };
   card.c = [{ id: detail, k: "background-detail", p: { key: "peek", label: "@pebble · audit", command: "cargo nextest run --workspace --no-fail-fast",
     ...body.log === undefined ? { status: "done" } : { status: "running", log: body.log } },
   c: [{ id: `${detail}.time`, k: "elapsed", p: { key: "time", age: 61000, format: "short" } }, ...body.ci ? [body.ci] : []] }];
@@ -28,6 +28,18 @@ export async function verifyBackgroundDetail({ evaluate, send, shots, capture },
       atEnd: body.scrollHeight - body.scrollTop - body.clientHeight < 2, bodyBottom: rect(body).bottom, lastBottom: rect(last).bottom,
       headFits: head.scrollWidth <= head.clientWidth, command: command.clientHeight >= Math.min(command.scrollHeight, 2 * parseFloat(getComputedStyle(command).lineHeight)) - 1 };
   })()`);
+  const mark = () => evaluate(`(() => {
+    const el = ${root}.querySelector('.cb-background-mark'), label = el.lastElementChild;
+    const probe = el.appendChild(document.createElement('span'));
+    const colors = Object.fromEntries(['muted', 'error', 'accent', 'success'].map(tone => {
+      probe.style.color = 'var(--theme-' + tone + ')';
+      return [getComputedStyle(probe).color, tone];
+    }));
+    probe.remove();
+    const ink = node => node && colors[getComputedStyle(node).color];
+    return { text: label.textContent, icon: ink(el.querySelector('svg')), label: ink(label), failed: ink(label.querySelector('.cb-background-failures')),
+      segments: Array.from(el.querySelectorAll('.cb-member-task-bars i'), i => colors[getComputedStyle(i).backgroundColor]) };
+  })()`);
   const scrollBody = to => evaluate(`${root}.querySelector('.cb-background-body').scrollTop = ${to}`);
   const viewport = (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   // The mark sits at the window's foot, as the stream's last row does; then its card opens above it.
@@ -43,6 +55,8 @@ export async function verifyBackgroundDetail({ evaluate, send, shots, capture },
       await viewport(width, height);
       for (const [name, body] of [["log", { log }], ["ci", { ci }]]) {
         await draw(scene(body), dark, height);
+        assert.deepEqual(await mark(), { text: "7 background · 1 failed", icon: "muted", label: "muted", failed: "error",
+          segments: ["success", ...Array(5).fill("accent"), "error"] }, `background mark uses one color per state (${where})`);
         const open = await look();
         assert.ok(open.pop.top >= 0 && open.pop.left >= 0 && open.pop.right <= width && open.pop.bottom <= height,
           `the card stays in the window (${name}, ${where}): ${JSON.stringify(open.pop)}`);

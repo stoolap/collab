@@ -290,6 +290,7 @@
     [data-role="collab.view.working.sep"] { display: none; }
     /* The bars and the count name the jobs; the list icon gives its room to the working count. */
     .cb-background-mark { gap: var(--theme-space-4); padding-inline: var(--theme-space-4); > svg { display: none; } }
+    .cb-background-failure-label { display: block; text-align: end; }
     > :has(> [data-role="collab.view.hud.progress"]) { max-width: 22%; }
     .cb-progress { width: 26px; min-width: 0; }
     .cb-progress .track { min-width: 0; }
@@ -303,7 +304,7 @@
   .cb-member-task-bars i { min-width: 2px; }
   .cb-member-task-bars i[data-state="failed"] { background: var(--theme-error); }
   &:is(:hover, [aria-expanded="true"]) { background: var(--theme-hover-fill); }
-  &.failed { color: var(--theme-error); }
+  .cb-background-failures { color: var(--theme-error); }
 }
 .cb-background-pop { z-index: 2; border: 1px solid var(--theme-line); box-shadow: var(--theme-elevation-low); overscroll-behavior: contain; }
 .cb-background-pop [data-role="collab.view.background.row"] {

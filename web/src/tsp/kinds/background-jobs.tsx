@@ -53,7 +53,6 @@ export function BackgroundDetail({ node, attrs, children, canAct, emit }: NodeVi
 
 export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView) {
   const segments = text(node.props.states) ?? "";
-  const failed = segments.includes("f");
   const [open, setOpen] = useState<Open>(null);
   const mode = useRef<Open>(null);
   const leave = useRef<number>(undefined);
@@ -122,13 +121,18 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       doc.removeEventListener("pointerdown", outside, true);
     };
   }, [surface]);
+  let failed = 0;
+  const bars = Array.from(segments, (state, i) => {
+    if (state === "f") failed++;
+    return <i key={i} data-state={states[state as keyof typeof states]} />;
+  });
   return <div {...attrs}>
-    <button ref={button} className={classes("cb-background-mark", failed && "failed")} type="button"
+    <button ref={button} className="cb-background-mark" type="button"
       aria-expanded={!!open} aria-controls={open ? popupId : undefined}
       onPointerEnter={event => { enter(); if (event.pointerType === "mouse" && !mode.current) change("hover"); }}
       onPointerLeave={depart} {...localButton(() => change(mode.current === "pinned" ? null : "pinned"))}>
-      <Icon name="list-checks" /><span className="cb-member-task-bars" aria-hidden="true">{Array.from(segments, (state, i) =>
-        <i key={i} data-state={states[state as keyof typeof states]} />)}</span><span>{segments.length} background</span>
+      <Icon name="list-checks" /><span className="cb-member-task-bars" aria-hidden="true">{bars}</span>
+      <span>{segments.length} background{failed > 0 && <span className="cb-background-failure-label"> · <span className="cb-background-failures">{failed} failed</span></span>}</span>
     </button>
     {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label="Background jobs"
       onPointerEnter={enter} onPointerLeave={depart}>
