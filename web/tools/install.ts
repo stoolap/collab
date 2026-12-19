@@ -31,9 +31,13 @@ export function installColors(theme = readFileSync(new URL("../src/tsp/theme.css
 }
 
 export function installThemeMeta(theme?: string) {
-  return Object.entries(installColors(theme).dockedPanel).map(([scheme, color]) =>
-    `<meta name="theme-color" content="${color}" media="(prefers-color-scheme: ${scheme})">`,
-  ).join("\n");
+  const { page, dockedPanel } = installColors(theme);
+  const meta = ([scheme, color]: [string, string], mode = "") =>
+    `<meta name="theme-color" content="${color}" media="${mode}(prefers-color-scheme: ${scheme})">`;
+  return [
+    ...Object.entries(page).map(entry => meta(entry, "(display-mode: window-controls-overlay) and ")),
+    ...Object.entries(dockedPanel).map(entry => meta(entry)),
+  ].join("\n");
 }
 
 export function installIcons(svg: string) {
@@ -50,6 +54,7 @@ export function installManifest(theme?: string) {
     start_url: "/",
     scope: "/",
     display: "standalone",
+    display_override: ["window-controls-overlay"],
     theme_color: dockedPanel.light,
     background_color: page.light,
     icons,

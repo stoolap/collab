@@ -34,7 +34,7 @@ test("install icons are deterministic PNGs and the maskable mark stays in the sa
   }
 });
 
-test("the title follows the docked panel in both themes and the splash keeps the page color", () => {
+test("the title matches the overlay bar or the docked panel, with a standalone fallback", () => {
   const theme = `
     --theme-page: light-dark(#ffffff, #111111);
     --theme-panel: light-dark(var(--theme-page), #222222);
@@ -42,10 +42,13 @@ test("the title follows the docked panel in both themes and the splash keeps the
     --theme-brand: #123456;
   `;
   expect(installThemeMeta(theme)).toBe([
+    '<meta name="theme-color" content="#ffffff" media="(display-mode: window-controls-overlay) and (prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#111111" media="(display-mode: window-controls-overlay) and (prefers-color-scheme: dark)">',
     '<meta name="theme-color" content="#eeeeee" media="(prefers-color-scheme: light)">',
     '<meta name="theme-color" content="#222222" media="(prefers-color-scheme: dark)">',
   ].join("\n"));
   expect(installManifest(theme)).toMatchObject({
-    id: "/", start_url: "/", scope: "/", display: "standalone", theme_color: "#eeeeee", background_color: "#ffffff",
+    id: "/", start_url: "/", scope: "/", display: "standalone", display_override: ["window-controls-overlay"],
+    theme_color: "#eeeeee", background_color: "#ffffff",
   });
 });

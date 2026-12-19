@@ -15,6 +15,35 @@
 .sf-member-bar::before {
   content: var(--sf-reader-window-trim, none); position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
 }
+@media (display-mode: window-controls-overlay) {
+  .sf-reader:has(> .sf-layer > .sf-member-bar) {
+    --sf-title-x: env(titlebar-area-x, 0px);
+    --sf-title-y: env(titlebar-area-y, 0px);
+    --sf-title-width: env(titlebar-area-width, 100vw);
+    --sf-title-bottom: calc(var(--sf-title-y) + env(titlebar-area-height, 0px));
+    --sf-member-bar-height: calc(var(--sf-title-y) + var(--theme-member-bar-height));
+    /* Only the left-hand controls can reach the rail or tree. */
+    & > .sf-rail {
+      top: calc(sign(var(--sf-title-x)) * var(--sf-title-bottom));
+    }
+    & > .sf-layer > .sf-file-sheet {
+      top: calc(sign(max(0px, var(--sf-title-x) - var(--sf-rail-width, 0px))) * var(--sf-title-bottom));
+    }
+  }
+  .sf-member-bar {
+    top: var(--sf-title-y);
+    left: max(var(--sf-reader-left, 0px), var(--sf-title-x) - var(--sf-rail-width, 0px));
+    /* The layer already starts after the rail; the native rectangle uses viewport coordinates. */
+    right: max(0px, 100% + var(--sf-rail-width, 0px) - var(--sf-title-x) - var(--sf-title-width));
+    grid-template-columns: minmax(0, 7fr) minmax(var(--theme-space-16), 1fr) minmax(var(--theme-member-task-overlay-min), 2fr);
+    -webkit-app-region: drag;
+    app-region: drag;
+  }
+  .sf-member-bar > :is(.sf-member-strip-wrap, .sf-member-task, .sf-checklist, .sf-member-detail) {
+    -webkit-app-region: no-drag;
+    app-region: no-drag;
+  }
+}
 .sf-member-strip-wrap { position: relative; min-inline-size: 0; }
 .sf-member-strip { overflow-x: auto; overscroll-behavior-inline: contain; scrollbar-width: none; }
 .sf-member-row { position: relative; display: flex; width: max-content; max-width: none; gap: var(--theme-space-4); padding: var(--theme-space-2); }
@@ -87,7 +116,7 @@
 .sf-member-detail {
   position: absolute; z-index: 1; top: var(--theme-member-bar-height); width: min(100%, var(--theme-member-detail-width));
   left: clamp(0px, var(--sf-member-detail-anchor, 0px), max(0px, 100% - var(--theme-member-detail-width)));
-  max-height: min(var(--theme-member-detail-height), calc(100dvh - var(--theme-member-bar-height) - var(--theme-space-16)));
+  max-height: min(var(--theme-member-detail-height), calc(100dvh - var(--sf-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-16)));
   display: flex; flex-direction: column; border-radius: var(--theme-radius-card); background: var(--theme-floating);
   box-shadow: var(--theme-raised-surface-shadow); overflow-wrap: anywhere;
 }
