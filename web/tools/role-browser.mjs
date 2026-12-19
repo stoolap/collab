@@ -12,7 +12,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
       const checks = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
         const root = document.querySelector('main .tsp-surface').shadowRoot;
-        const role = suffix => root.querySelector('[data-role="omp.' + suffix + '"]');
+        const role = suffix => root.querySelector('[data-role="collab.view.' + suffix + '"]');
         const box = node => node.getBoundingClientRect();
         const visible = node => !!node && box(node).width > 0 && box(node).height > 0;
         const checked = {};
@@ -29,7 +29,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const name = box(role('composer.to.name')), state = box(role('composer.to.doing'));
           checked.address = name.right < state.left && state.right < button.left && button.right < box(chip).right;
         } else if (${JSON.stringify(scene)} === 'help') {
-          const sections = root.querySelectorAll('[data-role="omp.hotkeys.group"]');
+          const sections = root.querySelectorAll('[data-role="collab.view.hotkeys.group"]');
           const [a, b] = [...sections].map(box);
           checked.helpSections = ${width} > 700 ? a.top === b.top && a.right < b.left : a.bottom < b.top && a.left === b.left;
         } else if (${JSON.stringify(scene)} === 'member-work') {

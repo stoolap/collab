@@ -82,10 +82,10 @@ export class TrayKeys {
 
   #rows(view: TrayView) {
     const peek = view.peek && this.store.node(view.peek.id);
-    const list = peek?.children.map(this.store.node).find(node => node?.props.role === "omp.tray.done");
+    const list = peek?.children.map(this.store.node).find(node => node?.props.role === "collab.view.tray.done");
     return list?.children.flatMap(id => {
       const node = this.store.node(id);
-      const ref = node?.props.role === "omp.tray.done.item" ? text(node.props.ref) : undefined;
+      const ref = node?.props.role === "collab.view.tray.done.item" ? text(node.props.ref) : undefined;
       return ref ? [{ id, ref }] : [];
     }) ?? [];
   }

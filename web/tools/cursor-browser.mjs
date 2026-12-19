@@ -39,14 +39,14 @@ export async function verifyCursors({ evaluate, send, capture, shots }) {
   ] }] }, { id: "dock", k: "col", c: [
     { id: "dock.editor", k: "editor", p: { variant: "field", placeholder: "Write a message" } },
     { id: "dock.button", k: "button", p: { text: "Unavailable", disabled: true } },
-    { id: "dock.viewing", k: "col", p: { role: "omp.editor" }, c: [
-      { id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
-        { id: "dock.focus.agent", k: "text", p: { role: "omp.composer.agent", text: "@ann" } },
-        { id: "dock.focus.exit", k: "text", p: { role: "omp.composer.exit", text: "Back" } },
+    { id: "dock.viewing", k: "col", p: { role: "collab.view.editor" }, c: [
+      { id: "dock.focus", k: "row", p: { role: "collab.view.composer.focus" }, c: [
+        { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "@ann" } },
+        { id: "dock.focus.exit", k: "text", p: { role: "collab.view.composer.exit", text: "Back" } },
       ] },
     ] },
-    { id: "dock.tray", k: "col", p: { role: "omp.tray" }, c: [
-      { id: "dock.tray.ann", k: "col", p: { role: "omp.tray.card", ref: "@ann", item: "agent", status: "running" }, c: [
+    { id: "dock.tray", k: "col", p: { role: "collab.view.tray" }, c: [
+      { id: "dock.tray.ann", k: "col", p: { role: "collab.view.tray.card", ref: "@ann", item: "agent", status: "running" }, c: [
         { id: "dock.tray.ann.name", k: "text", p: { text: "@ann" } },
       ] },
     ] },

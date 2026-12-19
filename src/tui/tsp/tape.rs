@@ -209,7 +209,8 @@ impl App {
         let (start, now, lanes) = self.tape_lanes();
         let lanes = lanes.into_iter().map(|l| -> Node<Msg> {
             let spans = l.spans.into_iter().map(|s| -> Node<Msg> {
-                let mut span = ui::row().key(s.key).role("omp.tape.span").prop("t0", s.t0).prop("state", s.state).prop("label", s.label);
+                let mut span =
+                    ui::row().key(s.key).role(screen_role!(self.surface.browser, "tape.span")).prop("t0", s.t0).prop("state", s.state).prop("label", s.label);
                 // the tool colors its category; a file it read or edited is a door
                 if let Some(tool) = s.tool {
                     span = span.prop("tool", tool);
@@ -224,7 +225,7 @@ impl App {
             });
             let mut lane = ui::col()
                 .key(l.key.clone())
-                .role("omp.tape.lane")
+                .role(screen_role!(self.surface.browser, "tape.lane"))
                 .prop("ref", l.key)
                 .prop("name", l.name)
                 .prop("kind", if l.member { "agent" } else { "job" })
@@ -237,7 +238,7 @@ impl App {
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let tape = ui::col()
             .key("tape")
-            .role("omp.tape")
+            .role(screen_role!(self.surface.browser, "tape"))
             .prop("start", start)
             .prop("now", now)
             .prop("follow", true)
@@ -245,7 +246,7 @@ impl App {
             .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
             .on_action_with("tray.thread", move |a| Msg::Thread(value(a)))
             .on_action_with("tray.retry", move |a| Msg::TrayAction(TrayAction::Retry, value(a)));
-        ui::overlay().key("tape").role("omp.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
+        ui::overlay().key("tape").role(screen_role!(self.surface.browser, "overlay.tape")).size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
     }
 
     /// The Work Tape's lanes, from its start to now (ms since the epoch):

@@ -6,6 +6,7 @@ import { expect, test, vi } from "vitest";
 import { Surfaces } from "../engine/surfaces";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
+import { webReplayRoles } from "../tsp/role-names";
 
 const recording = () => parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8"));
 
@@ -56,7 +57,7 @@ test("Paper Kite plays its conversation and decisions through the TSP view", asy
   const records = [...recording()];
   let at = 0;
   const play = (to: number) => act(() => {
-    while (at < records.length && records[at].t <= to) tsp.accept(records[at++]);
+    while (at < records.length && records[at].t <= to) tsp.accept(webReplayRoles(records[at++]));
   });
   const node = (id: string) => host.firstElementChild?.shadowRoot?.querySelector<HTMLElement>(`[data-id="${id}"]`);
   const workHeads = () => [...host.firstElementChild!.shadowRoot!.querySelectorAll(".cb-work-head")].map(row => row.textContent);

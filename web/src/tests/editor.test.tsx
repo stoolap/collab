@@ -4,6 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
+import { webReplayRoles } from "../tsp/role-names";
 import type { FieldFiles, FileTarget } from "../tsp/input/fields";
 import { encode, paste } from "../tsp/input/keys";
 import { aheadMs } from "../tsp/store";
@@ -73,7 +74,7 @@ test("editor and input draw Tern's DOM and state classes from the fixtures", () 
     const host = document.createElement("main");
     document.body.append(host);
     const tsp = mountTsp(host, { send: () => undefined });
-    act(() => { for (const m of parseRecording(readFileSync(`fixtures/kinds/${kind}.jsonl`, "utf8"))) if (m.dir === "out") tsp.accept(m); });
+    act(() => { for (const m of parseRecording(readFileSync(`fixtures/kinds/${kind}.jsonl`, "utf8"))) if (m.dir === "out") tsp.accept(webReplayRoles(m)); });
     const shadow = host.firstElementChild!.shadowRoot!;
     const el = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
     if (kind === "editor") {

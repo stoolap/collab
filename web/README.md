@@ -291,9 +291,9 @@ action, as every kind without its own handler does. `dblclick`, `menu`,
 
 ### Tray
 
-`tray.tsx` draws a `col` with role `omp.tray` as `tern docs protocol/surfaces`
+`tray.tsx` draws a `col` with role `collab.view.tray` as `tern docs protocol/surfaces`
 describes the tray, with `tray.css` adapted from Tern's own sheet. Its
-`trayRoles` table lists the props of each tray role. Every action goes on the `omp.tray` node, as Tern sends it:
+`trayRoles` table lists the props of each tray role. Every action goes on the tray node, as in Tern:
 
 - A click peeks a card, or closes the peek it shows; a click on a
   `look:false` card, or with no room for the peek, opens it. A double-click
@@ -306,7 +306,7 @@ describes the tray, with `tray.css` adapted from Tern's own sheet. Its
 - A short pane steps from cards to one row to dots, so the transcript keeps
   200 px. Tern 0.9.59 keeps an open peek and drops the cards there; the web
   follows the doc.
-- While `omp.composer.focus` views a card's member, that card is marked,
+- While `collab.view.composer.focus` views a card's member, that card is marked,
   the header hides unless it has a crumb, and MAIN sends the header's exit
   action.
 
@@ -324,7 +324,7 @@ Not done yet, with the reason:
 
 ### Work Tape
 
-`tape.tsx` draws a `col` with role `omp.tape` as the Tape section of
+`tape.tsx` draws a `col` with role `collab.view.tape` as the Tape section of
 `tern docs protocol/surfaces` describes it, laid out like Tern's, with
 `tape.css` adapted from Tern's sheet. Its lanes, spans and commands are data:
 the view reads them and redraws when any of them changes. The hello reply
@@ -336,7 +336,7 @@ lists the `tray` feature, so collab sends the web its tray and its Tape.
   does: `fields.ts` asks it first (`store.tape`).
 - The inspector shows the selected lane's span at the cursor, else the last
   one that ended before it, with its door.
-- What the user does arrives on the `omp.tape` node, as Tern sends it: ⏎,
+- What the user does arrives on the tape node, as in Tern: ⏎,
   a double click on a lane's name, Open and an agent's or job's door send
   `tray.thread` then `fleet.tape=off`; Esc and Back send `fleet.tape=off`;
   Retry on a failed lane sends `tray.retry`.

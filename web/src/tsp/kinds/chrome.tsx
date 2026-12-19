@@ -85,7 +85,7 @@ export function Segment({ attrs, node, children, useNodeValue, canAct, emit, ele
   const cols = text(min)?.match(/^(\d+(?:\.\d+)?)ch$/)?.[1];
   const priority = typeof p.priority === "number" && Number.isFinite(p.priority) ? p.priority : undefined;
   const double = object(p.actions) ? text(p.actions.dblclick) : undefined;
-  const roleIcon = text(p.role)?.match(/^omp\.status\.([\w-]+)$/)?.[1];
+  const roleIcon = text(p.role)?.match(/^collab\.view\.status\.([\w-]+)$/)?.[1];
   return <div {...attrs} ref={element} className={classes(attrs.className, !!double && !attrs.onClick && "cb-act")}
     style={inStatus ? { ...attrs.style, minWidth: undefined } : attrs.style}
     data-priority={priority} data-min-columns={cols} data-min-fraction={number(min)}

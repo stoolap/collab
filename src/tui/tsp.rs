@@ -28,6 +28,14 @@ use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::Event, 
 use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, screen_activity, setup, stale};
 use crate::runtime::agents::{Agent, Job, Status, ToolStyle};
 
+/// The builder gets a static name in the target screen's vocabulary.
+macro_rules! screen_role {
+    ($browser:expr, $suffix:literal) => {
+        if $browser { concat!(env!("COLLAB_WEB_ROLE_PREFIX"), $suffix) } else { concat!(env!("COLLAB_TERN_ROLE_PREFIX"), $suffix) }
+    };
+}
+pub(super) use screen_role;
+
 mod board;
 mod branch_preview;
 mod cards;

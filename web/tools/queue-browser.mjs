@@ -20,7 +20,7 @@ export async function verifyQueue(base, browser, corpus, shots) {
   for (const scheme of ["light", "dark"]) {
     const actions = [], input = new EventEmitter();
     await withScene(browser, base, recording, async (page, reader) => {
-      const rows = reader.locator('[data-role="omp.queue.item"]');
+      const rows = reader.locator('[data-role="collab.view.queue.item"]');
       const older = rows.first(), latest = rows.last();
       await latest.waitFor();
       assert.equal(await rows.count(), 2);
@@ -72,7 +72,7 @@ export async function verifyQueue(base, browser, corpus, shots) {
   const crowd = await readFile(join(corpus, "paper-kite-queued-crowd.tsp"));
   await withScene(browser, base, crowd, async (page, reader) => {
     await narrow(page);
-    const row = reader.locator('[data-role="omp.queue.item"]').last();
+    const row = reader.locator('[data-role="collab.view.queue.item"]').last();
     const steer = row.getByRole("button", { name: "Steer" });
     const edit = row.getByRole("button", { name: "Edit" });
     await steer.waitFor();
@@ -83,7 +83,7 @@ export async function verifyQueue(base, browser, corpus, shots) {
       assert.ok(box.x + box.width <= edge, "an unusually long wait list cannot push either action past the row");
       await button.click({ trial: true });
     }
-    const label = row.locator('[data-role="omp.queue.count"]');
+    const label = row.locator('[data-role="collab.view.queue.count"]');
     assert.ok(await label.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
     assert.ok((await row.locator('.cb-text').first().boundingBox()).width > 0, "the message keeps a visible prefix");
     await page.screenshot({ path: join(shots, "paper-kite-queue-long-wait-narrow.png") });

@@ -174,20 +174,20 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     scene[1].body.ops[0][4].c[295] = { id: "fade-button", k: "button", p: { text: "Open this step" } };
     const dockRows = scene[1].body.ops.find(op => op[1] === "dock")[4].c;
     dockRows.unshift(
-      { id: "check", k: "row", p: { role: "omp.hud.progress", align: "center" }, c: [
+      { id: "check", k: "row", p: { role: "collab.view.hud.progress", align: "center" }, c: [
         { id: "check.label", k: "text", p: { spans: [{ t: "check · task 2080", s: "dim" }] } },
         { id: "check.bar", k: "progress", p: { value: 0.35, max: { w: "18ch" } } },
         { id: "check.time", k: "elapsed", p: { age: 13_400, format: "short" } },
       ] },
-      { id: "activity", k: "row", p: { role: "omp.hud.activity" }, c: [
-        { id: "status", k: "row", p: { role: "omp.working" }, c: [
+      { id: "activity", k: "row", p: { role: "collab.view.hud.activity" }, c: [
+        { id: "status", k: "row", p: { role: "collab.view.working" }, c: [
           { id: "status.label", k: "text", p: { text: "4 working" } },
         ] },
-        { id: "todo", k: "checklist", p: { role: "omp.hud.todo", mode: "hud", phases: [
+        { id: "todo", k: "checklist", p: { role: "collab.view.hud.todo", mode: "hud", phases: [
           { id: "tasks", items: [{ id: "2080", text: "Task in progress", status: "active" }] },
         ] } },
       ] },
-      { id: "queue.item", k: "row", p: { role: "omp.queue.item" }, c: [
+      { id: "queue.item", k: "row", p: { role: "collab.view.queue.item" }, c: [
         { id: "queue.item.label", k: "text", p: { text: "The next message waits here" } },
       ] },
     );
@@ -323,7 +323,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await evaluate(`${view}.scrollTop = ${view}.scrollHeight; ${view}.dispatchEvent(new Event('scroll'))`);
     await end();
     const grown = { text: "The draft grows\n".repeat(4) + "and ends here" };
-    const queued = add("queue", "dock", { k: "text", p: { text: "Next message", role: "omp.queue" } });
+    const queued = add("queue", "dock", { k: "text", p: { text: "Next message", role: "collab.view.queue" } });
     const approval = add("decision", "dock", { k: "tool", p: { status: "ask", title: "Approval", confirm: "card" }, c: [
       { id: "decision.body", k: "text", p: { text: "A command to review\n".repeat(30) } },
     ] });
@@ -383,7 +383,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
 async function verifySteps({ evaluate, send, shots, capture }) {
   // The approval is synthetic; clicks only collect local TSP events.
   const frame = (s, ops) => ({ dir: "out", verb: "f", body: { sf: "steps", s, ops } });
-  const open = { dir: "out", verb: "o", body: { id: "steps", mode: "inline", role: "omp.session" } };
+  const open = { dir: "out", verb: "o", body: { id: "steps", mode: "inline", role: "collab.view.session" } };
   const message = (id, text, prompt = false) => ({ id, k: "message", p: {
     author: "@member", time: "20:15 · review", chatPart: prompt ? "prompt" : "reply", side: prompt ? "end" : "start",
     actions: [{ act: "copy" }], ...(!prompt && { variant: "bubble", avatar: `${id}.avatar` }),
@@ -527,7 +527,7 @@ async function verifyPlainThoughtSteps(evaluate) {
     const out = (verb, body) => tsp.accept({ dir: 'out', verb, body });
     const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     const thought = (id, text, author) => ({ id, k: 'col', p: { chatPart: 'reply', at: 4000 }, c: [
-      { id: id + '.section', k: 'section', p: { role: 'omp.thinking', chatPart: 'thought', head: 'Thinking', collapsible: true, collapsed: true, took: 900,
+      { id: id + '.section', k: 'section', p: { role: 'collab.view.thinking', chatPart: 'thought', head: 'Thinking', collapsible: true, collapsed: true, took: 900,
         ...(author && { author }) }, c: [
         { id: id + '.body', k: 'md', p: { text } },
       ] },
@@ -834,7 +834,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
         for (const [interval, count] of [[0, 180], [5, 200], [100, 30]]) {
           let s = 0;
           const frame = ops => out("f", { sf: "follow", s: ++s, ops });
-          out("o", { id: "follow", mode: "inline", role: "omp.session" });
+          out("o", { id: "follow", mode: "inline", role: "collab.view.session" });
           frame([["add", "main", "follow", null, { id: "main", k: "col", c: [
             { id: "log", k: "scroll", p: { stick: "end", max: { h: "6lines" } }, c: [] },
             { id: "ansi", k: "ansi", p: { follow: true, max: { h: "6lines" }, text: "Start of output" } },
@@ -1122,7 +1122,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
   {
     const out = (verb, body) => ({ dir: "out", verb, body });
     const rows = Array.from({ length: 30 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
-    const tool = (id, title, target) => ({ id, k: "tool", p: { role: "omp.tool.bash", name: "bash", frame: "inline", status: "done", title, at: 750, took: 1,
+    const tool = (id, title, target) => ({ id, k: "tool", p: { role: "collab.view.tool.bash", name: "bash", frame: "inline", status: "done", title, at: 750, took: 1,
       target, targetKind: "command", access: "execute", collapsible: true, collapsed: true, preview: "children" } });
     const command = `set -eu; d=/tmp/collab/web3/2065; ffmpeg -hide_banner -loglevel error -y -i "$d/tern/hud-open.png" -i "$d/deferred/task-hud-1000.png" ${"-i /tmp/x.png ".repeat(8)}`;
     await evaluate(`window.drawKind(${JSON.stringify([

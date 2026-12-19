@@ -25,7 +25,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
         await fullyShown(transcript.locator(".cb-message .cb-md").filter({ hasText: text }), text);
       }
       await fullyShown(transcript.locator(".cb-work-head").filter({ hasText: /Work(?:ed|ing)/ }), "work notice group");
-      await fullyShown(reader.locator('[data-role="omp.working.label"]').filter({ hasText: /1 working.*waits for you/ }), "member activity");
+      await fullyShown(reader.locator('[data-role="collab.view.working.label"]').filter({ hasText: /1 working.*waits for you/ }), "member activity");
       await fullyShown(reader.locator('.cb-member-capsule[data-member="pebble"][data-status="running"], [data-id="dock.tray.pebble"][data-status="running"]'),
         "working member");
       await fullyShown(reader.locator(".cb-dock .ask-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
@@ -660,8 +660,8 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await page.emulateMedia({ reducedMotion: "reduce" });
 
       const dock = reader.locator(".cb-dock");
-      const activity = reader.locator('[data-role="omp.stream.activity"]');
-      await fullyShown(activity.locator('[data-role="omp.working.label"]'), "working row ends the stream");
+      const activity = reader.locator('[data-role="collab.view.stream.activity"]');
+      await fullyShown(activity.locator('[data-role="collab.view.working.label"]'), "working row ends the stream");
       await fullyShown(dock.locator(".ask-card"), "decision stays in the dock");
       await fullyShown(activity.getByRole("button", { name: "1 background" }), "jobs have a mark at the stream end");
       assert.equal(await dock.locator('[data-item="agent"], [data-item="job"], .cb-ck-pill').count(), 0);
@@ -727,7 +727,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       for (const pattern of [/Compare the saved batches/g, /70%/g]) assert.equal(fields.match(pattern)?.length, 1, `${pattern} is drawn once`);
       assert.equal((await detail.locator(".cb-member-detail-avatar .av-face").boundingBox()).width, 40);
       assert.equal(await detail.getByRole("status", { name: "Loading tool history" }).count(), 0);
-      await fullyShown(detail.locator('[data-role="omp.tray.tail"] .cb-elapsed'), "completed tool step has a duration");
+      await fullyShown(detail.locator('[data-role="collab.view.tray.tail"] .cb-elapsed'), "completed tool step has a duration");
       await capture(page, shots, `paper-kite-member-detail-${scheme}`);
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await detail.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth), "detail fits at 390 px");
@@ -846,10 +846,10 @@ async function captureMemberBar(base, browser, corpus, shots) {
     await withScene(browser, base, frames.long, async (page, reader) => {
       const detail = reader.getByRole("group", { name: "@pebble details" });
       const body = detail.locator(".cb-member-detail-body"), header = detail.locator(".cb-member-detail-head");
-      const rows = detail.locator('[data-role="omp.tray.ev"]');
+      const rows = detail.locator('[data-role="collab.view.tray.ev"]');
       await rows.first().waitFor();
       assert.ok((await detail.boundingBox()).height <= 480, "long history stays inside the desktop height limit");
-      const argument = rows.first().locator('[data-role="omp.tray.ev.text"]');
+      const argument = rows.first().locator('[data-role="collab.view.tray.ev.text"]');
       assert.match(await rows.first().getAttribute("title"), /fixtures\/7\/.*headers\.csv$/);
       assert.ok(await argument.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"),
         "a long argument has an ellipsis");
@@ -859,13 +859,13 @@ async function captureMemberBar(base, browser, corpus, shots) {
         const box = await row.boundingBox();
         assert.equal(box.height, 24, `each tool call takes one row: ${await row.textContent()}`);
         assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height, "all eight calls fit without scrolling");
-        const duration = await row.locator('[data-role="omp.tray.time"]').boundingBox();
+        const duration = await row.locator('[data-role="collab.view.tray.time"]').boundingBox();
         assert.ok(duration.width > 0 && duration.x + duration.width <= box.x + box.width + 1, "duration stays inside the row");
       }
-      const multiEdit = rows.locator('[data-role="omp.tray.ev.tool"]', { hasText: "MultiEdit" }).first();
+      const multiEdit = rows.locator('[data-role="collab.view.tray.ev.tool"]', { hasText: "MultiEdit" }).first();
       assert.ok(await multiEdit.evaluate(el => el.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth
         && el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1), "MultiEdit stays on one line");
-      assert.equal(new Set(await rows.locator('[data-role="omp.tray.ev.text"]').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().x)))).size, 1,
+      assert.equal(new Set(await rows.locator('[data-role="collab.view.tray.ev.text"]').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().x)))).size, 1,
         "the arguments start in one column after the longest tool name");
       await capture(page, shots, `paper-kite-member-detail-long-${scheme}`);
       await page.setViewportSize({ width: 390, height: 360 });
@@ -879,12 +879,12 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.ok(narrow.y + narrow.height <= 360 - 16, `long history leaves 16 px beneath the card: ${JSON.stringify(narrow)}`);
       assert.ok(narrow.x + narrow.width <= 390, `the entire card stays inside the narrow window: ${JSON.stringify(narrow)}`);
       assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth), "no row overflows horizontally in the narrow card");
-      const longTool = rows.locator('[data-role="omp.tray.ev.tool"]', { hasText: "browser_take" });
+      const longTool = rows.locator('[data-role="collab.view.tray.ev.tool"]', { hasText: "browser_take" });
       assert.ok(await longTool.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"),
         "a tool name longer than its column ends in an ellipsis");
       assert.ok(await multiEdit.evaluate(el => el.scrollWidth <= el.clientWidth), "MultiEdit stays whole in the narrow card");
       const card = await body.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right }; });
-      for (const time of await rows.locator('[data-role="omp.tray.time"]').all()) {
+      for (const time of await rows.locator('[data-role="collab.view.tray.time"]').all()) {
         const box = await time.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; });
         assert.ok(box.width > 0 && box.left >= card.left && box.right <= card.right + 1, `the duration stays inside the narrow card: ${JSON.stringify(box)}`);
       }

@@ -1,3 +1,5 @@
+import { webRoleSelectors } from "./role-names";
+
 // Tern names its class hooks `.sf` and `.sf-<kind>`, the picker's parts `.pk-<part>` and its
 // variables `--sf-<name>`. The Web names its own `cb`. A program sheet, which Tern gets too, and
 // the selectors in Tern's recordings map here once, as they arrive. Quoted strings stay as written.
@@ -6,6 +8,9 @@ const tern = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\.sf(?![\w])|\.pk-|(
 
 /** A selector, or a declaration list's text, written with Tern's names, with the Web's. */
 export const webNames = (text: string) => text.replace(tern, name => web[name] ?? name);
+
+/** A selector from a shared stylesheet or Tern's recorded gestures. */
+export const webSelector = (selector: string) => webRoleSelectors(webNames(selector));
 
 export interface SheetReport {
   css: string;
@@ -58,7 +63,7 @@ export function scopeSheet(css: string, scope: string, identity: number): SheetR
     if (typeof CSSContainerRule !== "undefined" && rule instanceof CSSContainerRule) return `@container ${rule.conditionText}`;
     if (typeof CSSLayerBlockRule !== "undefined" && rule instanceof CSSLayerBlockRule) return `@layer ${rule.name}`;
     if (typeof CSSStartingStyleRule !== "undefined" && rule instanceof CSSStartingStyleRule) return "@starting-style";
-    if (typeof CSSScopeRule !== "undefined" && rule instanceof CSSScopeRule) return webNames(`@scope ${rule.start ?? ""}${rule.end ? ` to ${rule.end}` : ""}`);
+    if (typeof CSSScopeRule !== "undefined" && rule instanceof CSSScopeRule) return webSelector(`@scope ${rule.start ?? ""}${rule.end ? ` to ${rule.end}` : ""}`);
   };
   const collect = (rules: CSSRuleList) => {
     for (const rule of rules) {
@@ -87,7 +92,7 @@ export function scopeSheet(css: string, scope: string, identity: number): SheetR
 
   const render = (rules: CSSRuleList, nested = false): string => Array.from(rules, rule => {
     if (rule instanceof CSSStyleRule) {
-      const text = webNames(rule.selectorText);
+      const text = webSelector(rule.selectorText);
       const selector = nested ? text : split(text, ",").map(item => prefix(scope) + item).join(", ");
       const content = declarations(rule.style) + render(rule.cssRules, true);
       if (content) selectors.push(selector);

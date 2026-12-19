@@ -135,7 +135,7 @@ impl FileRow<'_> {
         target(self.path, self.ranges.iter().copied())
     }
 
-    fn row(&self, target: String) -> Node<Msg> {
+    fn row(&self, target: String, browser: bool) -> Node<Msg> {
         let (icon, tone, note) = match self.state {
             ToolState::Ok => ("file", "muted", ""),
             ToolState::Running => ("clock", "warning", ""),
@@ -144,7 +144,7 @@ impl FileRow<'_> {
         };
         let mut row = ui::row()
             .key(self.serial)
-            .role("omp.tool.file")
+            .role(screen_role!(browser, "tool.file"))
             .gap(ui::Gap::Sm)
             .child(ui::icon(icon).key("icon").prop("tone", tone))
             .child(ui::text(target).key("path").prop("lines", 1).prop("truncate", "middle").prop("shrink", 1));
@@ -215,8 +215,12 @@ impl ReadGroup {
             end = end.max(e.since + e.took.unwrap_or_default());
         }
         let mut title = if rows.len() == 1 { "Read".to_owned() } else { format!("Read ({})", rows.len()) };
-        let mut card =
-            ui::node("tool").key(anchor.serial).role("omp.tool.read").prop("name", "read").prop("frame", "inline").prop("status", cards::tool_status(state));
+        let mut card = ui::node("tool")
+            .key(anchor.serial)
+            .role(screen_role!(app.surface.browser, "tool.read"))
+            .prop("name", "read")
+            .prop("frame", "inline")
+            .prop("status", cards::tool_status(state));
         let mut meta = Vec::new();
         if self.named {
             title = format!("@{} · {title}", anchor.who);
@@ -245,7 +249,7 @@ impl ReadGroup {
             let mut files = ui::col().key("files");
             for row in &mut rows {
                 let target = row.target();
-                files = files.child(row.row(target));
+                files = files.child(row.row(target, app.surface.browser));
             }
             card = card.child(files);
         }

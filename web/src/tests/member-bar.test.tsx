@@ -11,7 +11,7 @@ test("member details open before history arrives and preserve the member action 
   const bar = "layer.member-bar", member = `${bar}.cedar`;
   frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
     { id: bar, k: "col", p: { role: "collab.member-bar" }, c: [
-      { id: member, k: "col", p: { role: "omp.tray.card", ref: "cedar", item: "agent", status: "running", waiting: true }, c: [
+      { id: member, k: "col", p: { role: "collab.view.tray.card", ref: "cedar", item: "agent", status: "running", waiting: true }, c: [
         { id: `${member}.avatar`, k: "avatar", p: { variant: "pixel", text: "cedar", seed: "cedar", palette: 2 } },
         { id: `${member}.meta`, k: "row", c: [{ id: `${member}.meta.stats`, k: "meter", p: { value: .71 } }] },
       ] },
@@ -43,7 +43,7 @@ function activityFixture() {
   const bar = "layer.member-bar";
   view.frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
     { id: bar, k: "col", p: { role: "collab.member-bar" }, c: ["cedar", "maple"].map(ref => ({
-      id: `${bar}.${ref}`, k: "col", p: { role: "omp.tray.card", ref, item: "agent", status: "running" },
+      id: `${bar}.${ref}`, k: "col", p: { role: "collab.view.tray.card", ref, item: "agent", status: "running" },
     })) },
   ] }], ["move", "dock.hud", bar, null], ["set", "dock.hud", { mode: "topbar" }]]);
   const section = view.shadow.querySelector<HTMLElement>(".cb-member-bar")!;
@@ -78,14 +78,14 @@ test("the member card says what the member does in its head and parts the rest i
     ] }],
   ]);
   await userEvent.setup().click(cedar);
-  const row = (n: number, tool: string, text: string) => ({ id: `${tail}.${n}`, k: "row", p: { role: "omp.tray.ev", state: "ok" }, c: [
-    { id: `${tail}.${n}.tool`, k: "text", p: { role: "omp.tray.ev.tool", text: tool } },
-    { id: `${tail}.${n}.text`, k: "text", p: { role: "omp.tray.ev.text", text } },
-    { id: `${tail}.${n}.time`, k: "elapsed", p: { role: "omp.tray.time", stopped: 3000 } },
+  const row = (n: number, tool: string, text: string) => ({ id: `${tail}.${n}`, k: "row", p: { role: "collab.view.tray.ev", state: "ok" }, c: [
+    { id: `${tail}.${n}.tool`, k: "text", p: { role: "collab.view.tray.ev.tool", text: tool } },
+    { id: `${tail}.${n}.text`, k: "text", p: { role: "collab.view.tray.ev.text", text } },
+    { id: `${tail}.${n}.time`, k: "elapsed", p: { role: "collab.view.tray.time", stopped: 3000 } },
   ] });
-  frame(5, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "omp.tray.peek", ref: "cedar", detail: {
+  frame(5, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "collab.view.tray.peek", ref: "cedar", detail: {
     task: { id: 42, title: "Compare the saved batches" }, calls: 9, cost: 12.4, branch: { name: "collab/cedar", ahead: 2, behind: 1 },
-  } }, c: [{ id: tail, k: "col", p: { role: "omp.tray.tail" }, c: [row(1, "", ""), row(2, "MultiEdit", "web/tools/titlebar-browser.mjs")] }] }]]);
+  } }, c: [{ id: tail, k: "col", p: { role: "collab.view.tray.tail" }, c: [row(1, "", ""), row(2, "MultiEdit", "web/tools/titlebar-browser.mjs")] }] }]]);
   const card = activity.getByRole("group", { name: "@cedar details" });
   expect(card.querySelector(".cb-member-detail-status")?.textContent).toBe("Bash cargo test");
   expect(within(card).getAllByText("Bash cargo test")).toHaveLength(1);
@@ -142,7 +142,7 @@ test("only a reply for the selected member resolves its history placeholder", as
   const history = () => activity.queryByRole("status", { name: "Loading tool history" });
   await userEvent.setup().click(cedar);
   expect(history()?.children).toHaveLength(3);
-  const peek = { id: `${bar}.peek`, k: "col", p: { role: "omp.tray.peek", ref: "maple", detail: { calls: 0 } } };
+  const peek = { id: `${bar}.peek`, k: "col", p: { role: "collab.view.tray.peek", ref: "maple", detail: { calls: 0 } } };
   frame(4, [["add", peek.id, bar, null, peek]]);
   expect(history()).not.toBeNull();
   frame(5, [["set", peek.id, { ref: "cedar" }]]);
@@ -155,12 +155,12 @@ test("the member history shows the first argument line with the full argument in
   await userEvent.setup().click(cedar);
   const peek = `${bar}.peek`, tail = `${peek}.tail`, row = `${tail}.1`, arg = `${row}.text`;
   const argument = "comparison/first.csv\ncomparison/second.csv";
-  frame(4, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "omp.tray.peek", ref: "cedar" }, c: [
-    { id: tail, k: "col", p: { role: "omp.tray.tail" }, c: [
-      { id: row, k: "row", p: { role: "omp.tray.ev", state: "run" }, c: [
-        { id: `${row}.tool`, k: "text", p: { role: "omp.tray.ev.tool", text: "Read", wrap: "none" } },
-        { id: arg, k: "text", p: { role: "omp.tray.ev.text", text: argument, wrap: "none" } },
-        { id: `${row}.time`, k: "elapsed", p: { role: "omp.tray.time", stopped: 120 } },
+  frame(4, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "collab.view.tray.peek", ref: "cedar" }, c: [
+    { id: tail, k: "col", p: { role: "collab.view.tray.tail" }, c: [
+      { id: row, k: "row", p: { role: "collab.view.tray.ev", state: "run" }, c: [
+        { id: `${row}.tool`, k: "text", p: { role: "collab.view.tray.ev.tool", text: "Read", wrap: "none" } },
+        { id: arg, k: "text", p: { role: "collab.view.tray.ev.text", text: argument, wrap: "none" } },
+        { id: `${row}.time`, k: "elapsed", p: { role: "collab.view.tray.time", stopped: 120 } },
       ] },
     ] },
   ] }]]);
@@ -176,13 +176,13 @@ test("the open member card shows compaction until the next context measurement",
   await userEvent.setup().click(cedar);
   const card = within(activity.getByRole("group", { name: "@cedar details" }));
   const member = `${bar}.cedar`, meta = `${member}.meta`, stats = `${meta}.stats`, peek = `${bar}.peek`;
-  frame(4, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "omp.tray.peek", ref: "cedar", detail: { context: null } } }]]);
+  frame(4, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "collab.view.tray.peek", ref: "cedar", detail: { context: null } } }]]);
   expect(card.queryByText("Context")).toBeNull();
   frame(5, [["add", meta, member, null, { id: meta, k: "row" }],
-    ["add", stats, meta, null, { id: stats, k: "text", p: { role: "omp.tray.stats", text: "compacted" } }]]);
+    ["add", stats, meta, null, { id: stats, k: "text", p: { role: "collab.view.tray.stats", text: "compacted" } }]]);
   expect(card.getByText("compacted")).toBeTruthy();
   expect(card.queryByText(/of 200k/)).toBeNull();
-  frame(6, [["del", stats], ["add", stats, meta, null, { id: stats, k: "meter", p: { role: "omp.tray.stats", value: .2 } }],
+  frame(6, [["del", stats], ["add", stats, meta, null, { id: stats, k: "meter", p: { role: "collab.view.tray.stats", value: .2 } }],
     ["set", peek, { detail: { context: { used: 40_000, limit: 200_000 } } }]]);
   expect(card.queryByText("compacted")).toBeNull();
   expect(card.getByText("20% · 40k of 200k")).toBeTruthy();

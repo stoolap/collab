@@ -31,13 +31,13 @@ fn paper_kite_queued_scene() {
     let (mut app, now, _) = scene(MEMBERS);
     let root = tempfile::tempdir().unwrap();
     let stream = record_paper_kite(&mut app, now, root.path());
-    assert!(String::from_utf8_lossy(&stream).contains("omp.queue.item"));
+    assert!(String::from_utf8_lossy(&stream).contains(screen_role!(true, "queue.item")));
     save_paper_kite("paper-kite-queued", &stream);
 
     if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
         let (mut browser, tab, _) = paper_kite_tab(&mut app, root.path());
         browser.state.member_bar_peek = Some(("pebble".into(), true));
-        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.peek");
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, screen_role!(true, "tray.peek"));
         save_paper_kite("paper-kite-queued-member", &stream);
         let (mut crowd, now, _) = scene(&["cedar", "pebble", "juniper", "longleaf", "cottonwood", "ponderosa", "silver-maple"]);
         save_paper_kite("paper-kite-queued-crowd", &record_paper_kite(&mut crowd, now, root.path()));
@@ -56,10 +56,16 @@ fn paper_kite_queued_scene() {
 #[test]
 fn web_queue_has_one_take_back_per_editable_post_and_keeps_the_shortcut() {
     let (mut app, now, [older, _]) = scene(MEMBERS);
-    let queue = |view: View<Msg>| {
-        view.regions()[1].unwrap().child_nodes().iter().find(|node| node.props().get("role").is_some_and(|role| role == "omp.queue")).unwrap().to_json()
+    let queue = |view: View<Msg>, browser| {
+        view.regions()[1]
+            .unwrap()
+            .child_nodes()
+            .iter()
+            .find(|node| node.props().get("role").is_some_and(|role| role == screen_role!(browser, "queue")))
+            .unwrap()
+            .to_json()
     };
-    let web = |app: &App| queue(app.view_for_web(None, now, &[]));
+    let web = |app: &App| queue(app.view_for_web(None, now, &[]), true);
     let items = web(&app);
     for (i, row) in items["c"].as_array().unwrap().iter().enumerate() {
         let row = row["c"].as_array().unwrap();
@@ -70,7 +76,7 @@ fn web_queue_has_one_take_back_per_editable_post_and_keeps_the_shortcut() {
         assert_eq!(row[3]["p"]["title"], ["Edit: take it back to the composer", "Edit: take it back to the composer (Alt+Up)"][i]);
         assert_eq!(row[4]["p"]["icon"], "steering");
     }
-    let tern = queue(app.view_for_tern(None, now));
+    let tern = queue(app.view_for_tern(None, now), false);
     assert_eq!(tern["c"][0]["c"][0]["p"]["name"], "corner-down-right");
     assert_eq!(tern["c"][0]["c"][3]["p"]["icon"], "send");
     assert_eq!(tern["c"][0]["c"][4]["p"]["icon"], "x");

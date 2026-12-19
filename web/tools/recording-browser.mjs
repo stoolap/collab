@@ -368,8 +368,8 @@ export async function verifyContent(evaluate) {
         id: "main", k: "col", c: [
           { id: "probe", k: "button", p: { text: "Visible button" } },
           { id: "hidden", k: "button", p: { text: "Intentionally hidden", hidden: true } },
-          { id: "receipt", k: "row", p: { role: "omp.fleet.receipt", status: "done" }, c: [
-            { id: "acts", k: "row", p: { role: "omp.fleet.receipt.acts" }, c: [
+          { id: "receipt", k: "row", p: { role: "collab.view.fleet.receipt", status: "done" }, c: [
+            { id: "acts", k: "row", p: { role: "collab.view.fleet.receipt.acts" }, c: [
               { id: "show", k: "button", p: { text: "Show", actions: { click: "click" } } },
             ] },
           ] },
@@ -409,6 +409,7 @@ export async function installRecordingPage(evaluate) {
     const { mountTsp } = await import('/src/tsp/index.tsx');
     const { memberBar } = await import('/src/tsp/kinds/member-bar.tsx');
     const { Surfaces } = await import('/src/engine/surfaces.ts');
+    const { webReplayRoles } = await import('/src/tsp/role-names.ts');
     const { scopeSheet } = await import('/src/tsp/sheet.ts');
     // Collab's recordings draw with the live page's rules for collab's roles.
     const { default: programCss } = await import('/src/pages/program.css?inline');
@@ -452,8 +453,8 @@ export async function installRecordingPage(evaluate) {
         const acts = element.parentElement;
         const reveal = kind === 'button' && tidy(label) === 'Show' && element.matches('button')
           && !element.checkVisibility(visibility) && matchMedia('(hover: hover)').matches
-          && acts?.matches('[data-role="omp.fleet.receipt.acts"]')
-          && acts.closest('[data-role="omp.fleet.receipt"]:not(:hover, :focus-within, [data-status="failed"])')
+          && acts?.matches('[data-role="collab.view.fleet.receipt.acts"]')
+          && acts.closest('[data-role="collab.view.fleet.receipt"]:not(:hover, :focus-within, [data-status="failed"])')
           && getComputedStyle(acts).opacity === '0';
         const focused = root.activeElement ?? document.activeElement;
         // Check the real button and its label after focus, then restore the resting shot.
@@ -479,9 +480,9 @@ export async function installRecordingPage(evaluate) {
         // These wrappers deliberately hide content without removing it from the tree.
         if (element?.closest('.cb-folded, .cb-tool-body[hidden], .cb-agent-kids[hidden], .cb-toast')) return;
         // The compact tray omits its preview, other cards or extra card detail.
-        if (element?.closest('.cb-tray.tier-dots .cb-tray-peek, .cb-tray.tier-row :is(.cb-tray-card:not(.line), [data-role="omp.tray.meta"])')) return;
+        if (element?.closest('.cb-tray.tier-dots .cb-tray-peek, .cb-tray.tier-row :is(.cb-tray-card:not(.line), [data-role="collab.view.tray.meta"])')) return;
         // The composer shows its viewing label only when the tray cannot show it.
-        if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.cb-tray.viewing:not(.crumb, .tier-dots) .cb-tray-card.viewed')) return;
+        if (element?.closest('[data-role="collab.view.composer.focus"]') && root.querySelector('.cb-tray.viewing:not(.crumb, .tier-dots) .cb-tray-card.viewed')) return;
         const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
         // The closing log uses this hidden text to size its column. Keep checking its child order.
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
@@ -494,7 +495,7 @@ export async function installRecordingPage(evaluate) {
         let previous = -1;
         for (const child of order) {
           // A compact tray replaces its full cards with status dots.
-          if (element?.matches('.cb-tray.tier-dots') && surface.node(child)?.props.role === 'omp.tray.card') continue;
+          if (element?.matches('.cb-tray.tier-dots') && surface.node(child)?.props.role === 'collab.view.tray.card') continue;
           const current = visit(child);
           if (current === undefined) continue;
           if (current < previous) errors.push({ id, outOfOrder: child });
@@ -514,7 +515,7 @@ export async function installRecordingPage(evaluate) {
         window.recordingSent.push(message);
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });
-      for (const record of records) window.recording.accept(record);
+      for (const record of records) window.recording.accept(webReplayRoles(record));
       await tick();
       const root = host.querySelector('.tsp-surface')?.shadowRoot;
       if (!root) return null;

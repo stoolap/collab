@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { imagesReady } from "./image-browser.mjs";
-import { readJsonl, readKind } from "./kind-browser.mjs";
+import { readJsonl, readKind, ternRole } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
@@ -149,15 +149,15 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
   const draw = (p, dark) => evaluate(`window.drawKind(${JSON.stringify([
     { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
     { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "dock", "s1", null, node("dock", "col", {}, [
-      node("dock.activity", "row", { role: "omp.hud.activity" }, [
-        node("dock.activity.status", "col", { role: "omp.hud.status" }, [node("dock.activity.status.working", "row", { role: "omp.working" }, [
+      node("dock.activity", "row", { role: "collab.view.hud.activity" }, [
+        node("dock.activity.status", "col", { role: "collab.view.hud.status" }, [node("dock.activity.status.working", "row", { role: "collab.view.working" }, [
           node("dock.spin", "spinner", { style: "orbit" }), node("dock.time", "elapsed", { stopped: 72000 }),
-          node("dock.sep", "text", { text: "|", role: "omp.working.sep" }), node("dock.label", "shimmer", { text: status, role: "omp.working.label",
+          node("dock.sep", "text", { text: "|", role: "collab.view.working.sep" }), node("dock.label", "shimmer", { text: status, role: "collab.view.working.label",
             palette: { low: "dim", mid: "muted", high: "accent" } }),
-        ])]), node("dock.hud", "checklist", { role: "omp.hud.todo", mode: "hud", phases: [{ id: "tasks", items: [
+        ])]), node("dock.hud", "checklist", { role: "collab.view.hud.todo", mode: "hud", phases: [{ id: "tasks", items: [
           { id: "task-2165", text: "2165 · A long title for the remaining notification task", status: "active" },
         ] }] }),
-      ]), node("dock.composer", "col", { role: "omp.editor", composerPart: "composer" },
+      ]), node("dock.composer", "col", { role: "collab.view.editor", composerPart: "composer" },
         [node("dock.composer.ed", "editor", { text: "Keep this draft", cursor: 15, sendable: true })]), toast(p),
     ])]] } },
   ])}, ${dark}, 0, { height: 700, reader: true })`);
@@ -166,7 +166,7 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const get = s => root.querySelector(s);
     const box = el => el.getBoundingClientRect();
     const notice = get('.toast'), icon = get('.toast > svg'), head = get('.toast-head'), sub = get('.toast-sub'), action = get('.toast > button');
-    const dock = get('.cb-dock'), row = get('[data-role="omp.hud.activity"]'), label = get('[data-role="omp.working.label"]');
+    const dock = get('.cb-dock'), row = get('[data-role="collab.view.hud.activity"]'), label = get('[data-role="collab.view.working.label"]');
     const pill = get('.cb-ck-pill'), count = pill.querySelector('.n');
     // The band's light is the palette's high color, as collab sends it ("accent"), not the default text color.
     const probe = label.appendChild(document.createElement('span'));
@@ -320,9 +320,9 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
       ["add", "dock", "s1", null, { id: "dock", k: "col", c: [
         ...(width === 360 && draft.length > 100 ? [{ id: "dock.permission", k: "tool", p: { title: "Run", status: "ask",
           ask: { text: "A long permission prompt\n".repeat(80) } } }] : []),
-        { id: "dock.line", k: "col", p: { role: "omp.editor" }, c: [
+        { id: "dock.line", k: "col", p: { role: "collab.view.editor" }, c: [
           { id: "dock.line.ed", k: "editor", p: { text: draft, cursor: draft.length, maxLines: 12, sendable: true } },
-          { id: "dock.line.bar", k: "row", p: { role: "omp.composer.bar" }, c: [
+          { id: "dock.line.bar", k: "row", p: { role: "collab.view.composer.bar" }, c: [
             { id: "dock.line.bar.status", k: "text", p: { text: "Status · Ready" } },
             { id: "dock.line.bar.send", k: "button", p: { text: "Send", actions: { click: "send" } } },
           ] },
@@ -647,7 +647,7 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     turns.push(turn);
   }
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
-  const cards = `${root}.querySelectorAll('[data-role="omp.fleet.receipt"]')`;
+  const cards = `${root}.querySelectorAll('[data-role="collab.view.fleet.receipt"]')`;
   const shown = () => evaluate(`[...${cards}].map(card =>
     card.querySelector('button').checkVisibility({ opacityProperty: true }))`);
   const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -666,8 +666,8 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
       const tone = token => { probe.style.color = 'var(--theme-' + token + ')'; return getComputedStyle(probe).color; };
       const color = ['success', 'error', 'muted'].map(tone);
       probe.remove();
-      return [...root.querySelectorAll('[data-role="omp.fleet.receipt"]')].map((card, i) => {
-        const part = suffix => card.querySelector('[data-role="omp.fleet.receipt.' + suffix + '"]');
+      return [...root.querySelectorAll('[data-role="collab.view.fleet.receipt"]')].map((card, i) => {
+        const part = suffix => card.querySelector('[data-role="collab.view.fleet.receipt.' + suffix + '"]');
         const rect = element => element.getBoundingClientRect();
         const [head, name, verb, meta, line] = ['head', 'name', 'verb', 'meta', 'line'].map(part);
         const show = part('acts').querySelector('button');
@@ -781,7 +781,7 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
       ["add", "main", "fence", null, { id: "main", k: "col", c: [
         { id: "reply", k: "md", p: { text: "The preview kept its header only when there was a row.\n\n```ts\n" + source + "\n```\n\nAll five tests pass.\n\n```sh\ncargo nextest run\n```" } }] }],
       ["add", "dock", "fence", null, { id: "dock", k: "col", c: [
-        { id: "composer", k: "col", p: { role: "omp.editor" }, c: [{ id: "entry", k: "editor", p: { text: "Draft" } }] }] }],
+        { id: "composer", k: "col", p: { role: "collab.view.editor" }, c: [{ id: "entry", k: "editor", p: { text: "Draft" } }] }] }],
       ["focus", "entry"],
     ] } },
   ];
@@ -903,14 +903,14 @@ function rhythmScenes() {
   };
   const tool = (name, target) => id => n(id, "tool", { key: id, name: name.toLowerCase(), title: `@cedar · ${name}`, target, targetKind: "path", meta: [],
     status: "done", at: 4000, took: 900, collapsible: true, collapsed: true }, [n(`${id}.out`, "ansi", { text: "ok", key: "out" })]);
-  const receipt = who => id => n(id, "col", { key: id }, [n(`${id}.r`, "col", { key: "receipt", role: "omp.fleet.receipt", ref: who, status: "done" }, [
-    n(`${id}.r.head`, "row", { key: "head", role: "omp.fleet.receipt.head" }, [["name", `@${who}`], ["verb", "· turn ended"], ["meta", "12s"]]
-      .map(([key, text]) => n(`${id}.r.head.${key}`, "text", { text, key, role: `omp.fleet.receipt.${key}` }))),
-    n(`${id}.r.line`, "text", { text: "", key: "line", role: "omp.fleet.receipt.line" }),
-    n(`${id}.r.acts`, "row", { key: "acts", role: "omp.fleet.receipt.acts" }, [n(`${id}.r.acts.show`, "button", { text: "Show", key: "show", actions: { click: "peek" } })])])]);
+  const receipt = who => id => n(id, "col", { key: id }, [n(`${id}.r`, "col", { key: "receipt", role: "collab.view.fleet.receipt", ref: who, status: "done" }, [
+    n(`${id}.r.head`, "row", { key: "head", role: "collab.view.fleet.receipt.head" }, [["name", `@${who}`], ["verb", "· turn ended"], ["meta", "12s"]]
+      .map(([key, text]) => n(`${id}.r.head.${key}`, "text", { text, key, role: `collab.view.fleet.receipt.${key}` }))),
+    n(`${id}.r.line`, "text", { text: "", key: "line", role: "collab.view.fleet.receipt.line" }),
+    n(`${id}.r.acts`, "row", { key: "acts", role: "collab.view.fleet.receipt.acts" }, [n(`${id}.r.acts.show`, "button", { text: "Show", key: "show", actions: { click: "peek" } })])])]);
   const notice = text => id => n(id, "text", { spans: [{ t: text, s: "dim" }], key: id, chatPart: "notice" });
   const rule = label => id => n(id, "rule", { key: id, label, time: "09:05", chatPart: "notice" });
-  const recap = text => id => n(id, "row", { key: id, role: "omp.recap", title: "Closing note", gap: "sm", align: "start", chatPart: "notice" },
+  const recap = text => id => n(id, "row", { key: id, role: "collab.view.recap", title: "Closing note", gap: "sm", align: "start", chatPart: "notice" },
     [n(`${id}.icon`, "icon", { name: "note", key: "icon" }), n(`${id}.t`, "md", { text, key: "t" })]);
   const note = text => id => n(id, "message", { key: id, author: "@web4", time: "09:05:00", chatPart: "reply", continued: false, actions: [{ act: "copy" }],
     side: "start", avatar: `${id}.avatar` }, [n(`${id}.fold`, "card", { key: "fold", head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } },
@@ -1139,7 +1139,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
         more: button?.textContent ?? '', weight: getComputedStyle(title).fontWeight,
         arrowAtEnd: box(head).right - box(chev).right <= px(head, 'paddingRight') + 8, aligned: Math.abs(box(title).left - box(first).left) <= 1 };
     });
-    const recaps = [...main.querySelectorAll('[data-role="omp.recap"]')].map(row => {
+    const recaps = [...main.querySelectorAll('[data-role="collab.view.recap"]')].map(row => {
       const icon = box(row.querySelector(':scope > .cb-icon')), range = document.createRange();
       range.selectNodeContents(row.querySelector('p').firstChild);
       const glyph = range.getClientRects()[0];
@@ -1695,7 +1695,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
             { id: 'source', k: 'code', p: { text: 'fn main() {}' } }]),
           region('dock', [
             { id: 'permission', k: 'tool', p: { title: 'Run', status: 'ask', ask: { text: 'A long permission\\n'.repeat(80), always: 'Always allow, every member' } } },
-            { id: 'composer', k: 'col', p: { role: 'omp.editor' }, c: [
+            { id: 'composer', k: 'col', p: { role: 'collab.view.editor' }, c: [
               { id: 'entry', k: 'editor', p: { text: 'A long draft\\n'.repeat(40), maxLines: 8 } }, text('bar', 'Status bar')] },
           ]),
         ] } },
@@ -1813,24 +1813,24 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   const project = { id: "dock.project", k: "col", c: [
     { id: "dock.project.close", k: "button", p: { text: "Close project check" } },
   ] };
-  const queue = { id: "dock.queue", k: "col", p: { role: "omp.queue" }, c: [
-    { id: "dock.queue.item", k: "row", p: { role: "omp.queue.item", gap: "sm" }, c: [
+  const queue = { id: "dock.queue", k: "col", p: { role: "collab.view.queue" }, c: [
+    { id: "dock.queue.item", k: "row", p: { role: "collab.view.queue.item", gap: "sm" }, c: [
       { id: "dock.queue.icon", k: "icon", p: { name: "corner-down-right" } },
       { id: "dock.queue.text", k: "text", p: { text: "A long queued message waiting on two busy members. ".repeat(10) } },
-      { id: "dock.queue.count", k: "text", p: { role: "omp.queue.count", text: "waits for @luna @opus" } },
+      { id: "dock.queue.count", k: "text", p: { role: "collab.view.queue.count", text: "waits for @luna @opus" } },
       { id: "dock.queue.steer", k: "button", p: { icon: "send", variant: "quiet", size: "sm", title: "Steer" } },
     ] },
   ] };
-  dockNode.c.splice(dockNode.c.findIndex(node => node.p?.role === "omp.editor"), 0, suggestion, project);
+  dockNode.c.splice(dockNode.c.findIndex(node => node.p?.role === ternRole("editor")), 0, suggestion, project);
   const composerFocus = `(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const composer = root.querySelector('[data-composer-part="composer"]');
     return [root.activeElement?.matches('textarea.cb-ime'), getComputedStyle(composer).outlineStyle];
   })()`;
   const viewing = (s, on) => JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops: [on
-    ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
-      { id: "dock.focus.agent", k: "text", p: { role: "omp.composer.agent", text: "@luna" } },
-      { id: "dock.focus.exit", k: "text", p: { role: "omp.composer.exit", text: "Back" } }] }]
+    ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "collab.view.composer.focus" }, c: [
+      { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "@luna" } },
+      { id: "dock.focus.exit", k: "text", p: { role: "collab.view.composer.exit", text: "Back" } }] }]
     : ["del", "dock.focus"]] } });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -1867,7 +1867,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     }
     const largeLabel = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const pill = root.querySelector('[data-role="omp.hud.todo"] .cb-ck-pill');
+      const pill = root.querySelector('[data-role="collab.view.hud.todo"] .cb-ck-pill');
       const before = pill.getBoundingClientRect().height;
       const style = getComputedStyle(pill);
       const detail = [style.fontSize, style.lineHeight];
@@ -1912,7 +1912,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     // The open task list stands in the window, above its label.
     const openList = () => evaluate(`(async () => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const pill = root.querySelector('[data-role="omp.hud.todo"] .cb-ck-pill');
+      const pill = root.querySelector('[data-role="collab.view.hud.todo"] .cb-ck-pill');
       pill.click();
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const card = root.querySelector('.cb-ck-pop');
@@ -1977,7 +1977,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
           p: { text: 'Code is newer', icon: 'repeat', tone: 'success', side: 'right' } }],
         ['set', 'dock.tray.fable', { status: 'failed' }],
         ['add', 'dock.tray.fable.why', 'dock.tray.fable', null, { id: 'dock.tray.fable.why', k: 'text',
-          p: { text: 'The check was interrupted', role: 'omp.tray.why', tone: 'danger' } }],
+          p: { text: 'The check was interrupted', role: 'collab.view.tray.why', tone: 'danger' } }],
       ] } });
       await new Promise(r => requestAnimationFrame(r));
       const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -1988,7 +1988,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const mark = getComputedStyle(failed.querySelector('.cb-fg'));
       return { neutral: ['.cb-seg-t', '.cb-seg-ic'].every(part => color('.restart', part) === gray),
         semantic: color('.unread', '.cb-seg-ic') === gray && color('.unread', '.cb-run') !== gray,
-        failedText: ['.cb-tray-word', '[data-role="omp.tray.why"]'].every(part => ink(part) === gray),
+        failedText: ['.cb-tray-word', '[data-role="collab.view.tray.why"]'].every(part => ink(part) === gray),
         failedMark: parseFloat(mark.borderBottomWidth) > 0 && mark.borderBottomColor !== gray && mark.borderBottomColor !== 'rgba(0, 0, 0, 0)' };
     })()`);
     assert.deepEqual(colors, { neutral: true, semantic: true, failedText: true, failedMark: true }, `composer and tray in ${dark ? "dark" : "light"} mode`);
@@ -2057,7 +2057,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   console.log("Chromium: thin themed scrollbars with a clear track in light and dark, browser bars under forced colors");
   const insetRecords = structuredClone(suggestionRecords);
   const insetDock = insetRecords.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === "dock")[4];
-  insetDock.c.splice(insetDock.c.findIndex(node => node.p?.role === "omp.editor"), 0, queue);
+  insetDock.c.splice(insetDock.c.findIndex(node => node.p?.role === ternRole("editor")), 0, queue);
   const insetResults = [];
   for (const width of [360, 1100]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -2073,8 +2073,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const get = s => root.querySelector(s), box = el => el.getBoundingClientRect();
         const pill = get('.cb-ck-pill'), fill = box(pill), tray = box(get('.cb-tray'));
-        const orbit = get('[data-role="omp.working"]').firstElementChild;
-        const queue = get('[data-role="omp.queue.item"]');
+        const orbit = get('[data-role="collab.view.working"]').firstElementChild;
+        const queue = get('[data-role="collab.view.queue.item"]');
         const suggestions = get('.cb-suggestions');
         const chips = [...suggestions.querySelectorAll('button')];
         const left = box(pill.firstElementChild).left - fill.left;
@@ -2082,7 +2082,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const queueBox = box(queue);
         const edges = [box(orbit).left - tray.left, box(queue.firstElementChild).left - queueBox.left,
           queueBox.right - box(queue.lastElementChild).right, right,
-          ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => tray.right - box(row.lastElementChild).right),
+          ...[...root.querySelectorAll('[data-role="collab.view.hud.progress"]')].map(row => tray.right - box(row.lastElementChild).right),
           ...chips.flatMap(chip => [getComputedStyle(chip).paddingLeft, getComputedStyle(chip).paddingRight].map(parseFloat))];
         const dock = get('.cb-dock');
         return { left, right, edges, hover: pill.matches(':hover') && getComputedStyle(pill).backgroundColor !== 'rgba(0, 0, 0, 0)',
@@ -2129,11 +2129,11 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       if (s > 1) await script(`window.recording.accept(${viewing(s, member)}); await frame();`);
       const layout = await script(`
         const tray = box(get('dock.tray')), check = box(get('dock.project')), [a, b] = chips().map(box);
-        const orbit = box(root.querySelector('[data-role="omp.working"]').firstElementChild);
+        const orbit = box(root.querySelector('[data-role="collab.view.working"]').firstElementChild);
         const pill = root.querySelector('.cb-ck-pill'), count = box(pill.lastElementChild);
         const inset = box(pill.firstElementChild).left - box(pill).left;
         const edges = [a.left - tray.left, orbit.left - tray.left - inset, count.right - tray.right + inset,
-          ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => box(row.lastElementChild).right - tray.right + inset)];
+          ...[...root.querySelectorAll('[data-role="collab.view.hud.progress"]')].map(row => box(row.lastElementChild).right - tray.right + inset)];
         return { clear: Math.max(a.bottom, b.bottom) <= check.top && check.bottom <= tray.top,
           aligned: edges.every(offset => Math.abs(offset) <= 2), stacked: a.bottom <= b.top, height: a.height };`);
       assert.ok(layout.clear && layout.aligned && layout.height === 28 && (width !== 360 || layout.stacked),
@@ -2203,19 +2203,19 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         await new Promise(r => setTimeout(r, 100));
         const composer = box(root.querySelector('[data-composer-part="composer"]'));
         const editor = box(root.querySelector('.cb-editor'));
-        const bar = box(role('omp.composer.bar'));
+        const bar = box(role('collab.view.composer.bar'));
         const tray = root.querySelector('.cb-tray'), trayBox = box(tray);
         const edges = [...root.querySelector('.cb-dock').children].filter(el => box(el).width > 0 && !el.matches('[data-composer-part="composer"]'))
           .map(el => [el.dataset.role, Math.round(box(el).left - trayBox.left), Math.round(box(el).right - trayBox.right)])
           .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
-        const activity = role('omp.hud.activity');
+        const activity = role('collab.view.hud.activity');
         const row = box(activity);
-        const spaced = [...role('omp.working').children].map(box);
+        const spaced = [...role('collab.view.working').children].map(box);
         const gaps = spaced.slice(1).map((b, i) => Math.round(b.left - spaced[i].right));
         const pill = activity.querySelector('.cb-ck-pill');
-        const shown = [activity.querySelector('.cb-elapsed'), role('omp.working.label'), pill.querySelector('.n')]
+        const shown = [activity.querySelector('.cb-elapsed'), role('collab.view.working.label'), pill.querySelector('.n')]
           .every(el => box(el).width > 0 && inside(row, box(el)));
-        const checks = [...root.querySelectorAll('[data-role="omp.hud.progress"]')];
+        const checks = [...root.querySelectorAll('[data-role="collab.view.hud.progress"]')];
         const bars = checks.map(check => box(check.children[1]));
         const times = checks.map(check => check.lastElementChild).map(el => el.scrollWidth > el.clientWidth ? 'cut ' + el.textContent : el.textContent);
         const lane = box(strip);
@@ -2227,7 +2227,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const padded = whole.flatMap(([card, b]) => {
           const pad = getComputedStyle(card);
           const room = { left: b.left + parseFloat(pad.paddingLeft), right: b.right - parseFloat(pad.paddingRight) };
-          return [...card.querySelectorAll('[data-role^="omp.tray."], .cb-mt-lbl')].filter(el => box(el).width > 0 && !inside(room, box(el)))
+          return [...card.querySelectorAll('[data-role^="collab.view.tray."], .cb-mt-lbl')].filter(el => box(el).width > 0 && !inside(room, box(el)))
             .map(el => el.dataset.role ?? el.textContent);
         });
         const segments = [...tray.querySelectorAll('.cb-tray-segs > i')];
@@ -2254,12 +2254,12 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         // Tern's task label: frameless, at most 320px or half the row, clear of the status at its left; its name
         // is cut, never hidden, and its count stays whole.
         const label = box(pill), look = getComputedStyle(pill), title = pill.querySelector('.t'), count = pill.querySelector('.n');
-        const task = { wide: label.width <= Math.min(320, row.width / 2) + 0.5, clear: label.left >= box(role('omp.hud.status')).right,
+        const task = { wide: label.width <= Math.min(320, row.width / 2) + 0.5, clear: label.left >= box(role('collab.view.hud.status')).right,
           frame: look.borderTopWidth + ' ' + look.backgroundColor, name: box(title).width > 0, count: count.scrollWidth <= count.clientWidth };
         const caret = root.querySelector('.cb-caret'), hint = root.querySelector('.cb-ed-ph');
         const view = root.querySelector('.cb-main-viewport'), dockEl = root.querySelector('.cb-dock');
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
-          inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .cb-ck-pill, .cb-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
+          inRow: [...activity.querySelectorAll('[data-role="collab.view.working"] > *, .cb-ck-pill, .cb-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
           times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, task,
           // each check's time ends where the task label's count ends
@@ -2273,7 +2273,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
           barGap: Math.round(bar.top - editor.bottom),
           barInset: Math.round(composer.bottom - bar.bottom),
           bottom: Math.round(box(root.querySelector('.cb-surface')).bottom - composer.bottom),
-          stop: getComputedStyle(role('omp.composer.stop')).borderRadius,
+          stop: getComputedStyle(role('collab.view.composer.stop')).borderRadius,
           well: getComputedStyle(root.querySelector('.cb-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
           spill: view.scrollWidth > view.clientWidth || dockEl.scrollWidth > dockEl.clientWidth || document.documentElement.scrollWidth > innerWidth };
       })()`);
@@ -2298,12 +2298,12 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
     const dock = records.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === 'dock')[4];
     dock.c = dock.c.filter(node => node.id !== 'dock.checks' && (scene !== 'no-pips' || node.id !== 'dock.tray'));
     const activity = dock.c.find(node => node.id === 'dock.activity');
-    if (scene !== 'working') activity.c = activity.c.filter(node => node.p.role === 'omp.hud.todo');
+    if (scene !== 'working') activity.c = activity.c.filter(node => node.p.role === ternRole('hud.todo'));
     if (scene === 'no-label') activity.c = [];
     const tray = dock.c.find(node => node.id === 'dock.tray');
     if (tray && scene !== 'open') {
       tray.p.quiet = true;
-      const cards = tray.c.filter(node => node.p.role === 'omp.tray.card');
+      const cards = tray.c.filter(node => node.p.role === ternRole('tray.card'));
       tray.c = scene === 'working' ? cards : cards.slice(0, 4);
       tray.c.forEach((node, i) => { node.p.status = i % 3 === 0 ? 'done' : 'queued'; });
     }
@@ -2317,7 +2317,7 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const get = s => root.querySelector(s), box = s => get(s)?.getBoundingClientRect();
         const dock = get('.cb-dock'), composer = box('[data-composer-part="composer"]');
-        const tray = box('.cb-tray'), dots = box('.cb-tray-dots'), label = box('.cb-ck-pill'), working = box('[data-role="omp.hud.status"]');
+        const tray = box('.cb-tray'), dots = box('.cb-tray-dots'), label = box('.cb-ck-pill'), working = box('[data-role="collab.view.hud.status"]');
         const style = getComputedStyle(dock);
         const center = box => (box.top + box.bottom) / 2;
         return { folded: !!dots, tray: !!tray, label: !!label, working: !!working,
@@ -2347,8 +2347,8 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
 
 async function verifyWorkingClock({ evaluate, send }, records) {
   const dock = records.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === 'dock')[4];
-  const activity = dock.c.find(node => node.p.role === 'omp.hud.activity');
-  const time = activity.c.find(node => node.p.role === 'omp.hud.status').c[0].c.find(node => node.k === 'elapsed');
+  const activity = dock.c.find(node => node.p.role === ternRole('hud.activity'));
+  const time = activity.c.find(node => node.p.role === ternRole('hud.status')).c[0].c.find(node => node.k === 'elapsed');
   time.p.age = 839_000;
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   try {
@@ -2358,7 +2358,7 @@ async function verifyWorkingClock({ evaluate, send }, records) {
         const start = realNow();
         Date.now = () => start;
         await window.drawRecording(${JSON.stringify(records)}, null, false, true);
-        const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="omp.working"] [role="timer"]');
+        const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="collab.view.working"] [role="timer"]');
         const width = clock.getBoundingClientRect().width;
         Date.now = () => start + 1000;
         document.dispatchEvent(new Event('visibilitychange'));
@@ -2370,7 +2370,7 @@ async function verifyWorkingClock({ evaluate, send }, records) {
           animation.currentTime = 150;
         }
         if (!digit) return { text: clock.textContent };
-        const activity = clock.closest('[data-role="omp.hud.activity"]');
+        const activity = clock.closest('[data-role="collab.view.hud.activity"]');
         return { text: clock.textContent, width, now: clock.getBoundingClientRect().width,
           overflow: activity.scrollHeight - activity.clientHeight,
           durations: animations.map(animation => animation.effect.getTiming().duration),
@@ -2385,7 +2385,7 @@ async function verifyWorkingClock({ evaluate, send }, records) {
     assert.ok(motion.overflow <= 1, 'moving digits do not add a scrollbar to the activity row');
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     const reduced = await evaluate(`(() => {
-      const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="omp.working"] [role="timer"]');
+      const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="collab.view.working"] [role="timer"]');
       return [clock.textContent, clock.getAnimations({ subtree: true }).length, getComputedStyle(clock.querySelector('.cb-elapsed-roll[data-phase]'), '::before').content];
     })()`);
     assert.deepEqual(reduced, ['14m 00s', 0, 'none']);

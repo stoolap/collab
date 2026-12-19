@@ -87,7 +87,7 @@ export class ViewStore {
    */
   composition?: { id: string | null; secret: boolean };
 
-  /** `roles` draw a node of a known kind by its `role` instead: `omp.tray` on a `col`. */
+  /** `roles` draw a node of a known kind by its `role` instead: `collab.view.tray` on a `col`. */
   constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void, readonly program: Program,
     readonly roles: Roles = {}, readonly files?: FieldFiles) {}
 

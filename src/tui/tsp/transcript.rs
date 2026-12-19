@@ -215,7 +215,7 @@ impl App {
         let mut thought = ui::section()
             .key("thought")
             // Use Tern's native brain icon and thought typography.
-            .role("omp.thinking")
+            .role(screen_role!(self.surface.browser, "thinking"))
             .prop("chatPart", "thought")
             .head(if named { format!("@{} · {title}", e.who) } else { title.to_owned() })
             .prop("collapsible", true)
@@ -298,7 +298,7 @@ impl App {
         let recap_row = |title: &str, icon: &str| {
             ui::row()
                 .key(e.serial)
-                .role("omp.recap")
+                .role(screen_role!(self.surface.browser, "recap"))
                 .prop("title", title)
                 .gap(ui::Gap::Sm)
                 .prop("align", "start")
@@ -562,19 +562,24 @@ impl App {
                 let (numbers, changed) = e.detail.split_once('\n').unwrap_or((&e.detail, ""));
                 let head = ui::row()
                     .key("head")
-                    .role("omp.fleet.receipt.head")
-                    .child(ui::text(format!("@{}", e.who)).key("name").role("omp.fleet.receipt.name"))
-                    .child(ui::text(verb).key("verb").role("omp.fleet.receipt.verb"))
-                    .child(ui::text(numbers.to_owned()).key("meta").role("omp.fleet.receipt.meta"));
+                    .role(screen_role!(self.surface.browser, "fleet.receipt.head"))
+                    .child(ui::text(format!("@{}", e.who)).key("name").role(screen_role!(self.surface.browser, "fleet.receipt.name")))
+                    .child(ui::text(verb).key("verb").role(screen_role!(self.surface.browser, "fleet.receipt.verb")))
+                    .child(ui::text(numbers.to_owned()).key("meta").role(screen_role!(self.surface.browser, "fleet.receipt.meta")));
                 let show = if self.surface.browser { Msg::MemberBarPeek { name: e.who.clone(), show: true } } else { Msg::Peek(e.who.clone()) };
                 let receipt = ui::col()
                     .key("receipt")
-                    .role("omp.fleet.receipt")
+                    .role(screen_role!(self.surface.browser, "fleet.receipt"))
                     .prop("ref", e.who.clone())
                     .prop("status", status)
                     .child(head)
-                    .child(ui::text(changed.to_owned()).key("line").role("omp.fleet.receipt.line"))
-                    .child(ui::row().key("acts").role("omp.fleet.receipt.acts").child(ui::button("Show").key("show").on_click(show)));
+                    .child(ui::text(changed.to_owned()).key("line").role(screen_role!(self.surface.browser, "fleet.receipt.line")))
+                    .child(
+                        ui::row()
+                            .key("acts")
+                            .role(screen_role!(self.surface.browser, "fleet.receipt.acts"))
+                            .child(ui::button("Show").key("show").on_click(show)),
+                    );
                 // Tern folds a top-level omp receipt into the previous
                 // work, even without chatPart. Keep the full receipt out.
                 ui::col().key(e.serial).child(receipt).into()
@@ -598,7 +603,7 @@ impl App {
                 let icon = if e.topic == "update" { "download" } else { "sparkle" };
                 ui::row()
                     .key(e.serial)
-                    .role("omp.notice.info")
+                    .role(screen_role!(self.surface.browser, "notice.info"))
                     .prop("tone", "info")
                     .gap(ui::Gap::Sm)
                     .prop("align", "start")

@@ -28,7 +28,7 @@ export type Run = { steps: Step[]; working: boolean; took: number; added: number
 export type FoldLayout = { runs: Run[]; chains: string[][] };
 
 export function isTool(node: Node) {
-  return node.kind === "tool" || node.kind === "card" && text(node.props.role)?.startsWith("omp.tool.") === true && node.props.role !== "omp.tool.spotlight";
+  return node.kind === "tool" || node.kind === "card" && text(node.props.role)?.startsWith("collab.view.tool.") === true && node.props.role !== "collab.view.tool.spotlight";
 }
 
 const isReply = (node: Node) => (node.kind === "col" || node.kind === "message") && chatPart(node.props) === "reply";

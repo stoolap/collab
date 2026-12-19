@@ -11,10 +11,10 @@ import {
   narrowest, type Category, type Zoom,
 } from "./tape-view";
 
-// The Work Tape as Tern draws `omp.tape` (protocol/surfaces, Tape): a lane per tray item, its
+// The Work Tape as Tern draws it (protocol/surfaces, Tape): a lane per tray item, its
 // spans along a time axis, a time cursor, the steps of the selected lane and a moment inspector
 // for its span at the cursor. Its children are data, none is mounted. While it shows it takes
-// every key, as Tern does. What the user does arrives on the `omp.tape` node, field by field as
+// every key, as Tern does. What the user does arrives on the tape node, field by field as
 // Tern sends it; zoom, pan and the overview stay in the page, as Tern keeps them in the pane.
 
 /** ←/→ move the cursor this far. */
@@ -159,7 +159,7 @@ function Tape({ node, attrs, emit }: NodeView) {
   const lanes: Lane[] = useMemo(() => {
     const lookup = (id: string) => store.node(id);
     const by = new Map<string, { nodes: Node[]; now: number; live: boolean; lane: Lane }>();
-    const next = children(node, "omp.tape.lane", lookup).map(lane => {
+    const next = children(node, "collab.view.tape.lane", lookup).map(lane => {
       const nodes = [lane];
       for (const id of lane.children) {
         const span = lookup(id);
@@ -174,8 +174,8 @@ function Tape({ node, attrs, emit }: NodeView) {
       }
       const live = nodes.some(n => n !== lane && (n.props.t1 === undefined || (number(n.props.t0) ?? 0) > now));
       const kind = text(lane.props.kind) ?? "agent";
-      const spans = timed(lane, "omp.tape.span", now, lookup).sort((a, b) => a.from - b.from)
-        .map(s => ({ ...s, cat: category(text(s.node.props.tool), kind), cmds: timed(s.node, "omp.tape.cmd", now, lookup) }));
+      const spans = timed(lane, "collab.view.tape.span", now, lookup).sort((a, b) => a.from - b.from)
+        .map(s => ({ ...s, cat: category(text(s.node.props.tool), kind), cmds: timed(s.node, "collab.view.tape.cmd", now, lookup) }));
       const made: Lane = {
         node: lane, ref: text(lane.props.ref) ?? lane.id, name: text(lane.props.name) ?? text(lane.props.ref) ?? lane.id,
         kind, status: text(lane.props.status) ?? "stopped", meta: text(lane.props.meta) || undefined, spans,
@@ -565,8 +565,8 @@ function Door({ target, thread }: { target: Door; thread(ref: string): void }) {
 
 /** Tape's roles and the props each takes on top of its kind's; Tape reads its lanes, spans and commands as data. */
 export const tapeRoles = {
-  "omp.tape": { View: Tape, props: ["start", "now", "follow"] },
-  "omp.tape.lane": { props: ["ref", "name", "kind", "status", "meta"] },
-  "omp.tape.span": { props: ["t0", "t1", "state", "label", "target", "tool"] },
-  "omp.tape.cmd": { props: ["t0", "t1", "state", "label", "runs"] },
+  "collab.view.tape": { View: Tape, props: ["start", "now", "follow"] },
+  "collab.view.tape.lane": { props: ["ref", "name", "kind", "status", "meta"] },
+  "collab.view.tape.span": { props: ["t0", "t1", "state", "label", "target", "tool"] },
+  "collab.view.tape.cmd": { props: ["t0", "t1", "state", "label", "runs"] },
 } satisfies Roles;

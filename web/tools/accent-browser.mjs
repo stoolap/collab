@@ -20,8 +20,8 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
   frame(buttons)[0][4].c = [node("group", "buttons", {}, [
     button("Approve", { icon: "check", keys: ["enter", "a"] }), button("Working", { busy: true }), button("Disabled", { disabled: true }),
   ]), node("composer", "row", {}, [
-    button("Send", { role: "omp.composer.send", actions: { click: "send" } }),
-    button("Stop", { role: "omp.composer.stop", actions: { click: "stop" } }),
+    button("Send", { role: "collab.view.composer.send", actions: { click: "send" } }),
+    button("Stop", { role: "collab.view.composer.stop", actions: { click: "stop" } }),
   ])];
   const forms = readKind("el");
   frame(forms)[0][4].c.splice(2, Infinity, node("form-button", "el", { tag: "button", class: "primary", text: "Save" }));

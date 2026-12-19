@@ -7,7 +7,8 @@ import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { isPaneReport } from "./tsp-fixture";
 import { hits } from "../tsp/kinds/controls";
-import { webNames } from "../tsp/sheet";
+import { webReplayRoles } from "../tsp/role-names";
+import { webSelector } from "../tsp/sheet";
 
 const kinds = "fixtures/kinds/";
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
@@ -26,12 +27,12 @@ function mount() {
 
 test.each(["button", "buttons", "list", "item", "el", "tray"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
-  act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(message); });
+  act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(webReplayRoles(message)); });
   const user = userEvent.setup();
   for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
     const [gesture, id] = line.split(/ (.*)/s);
     // A target that starts with `.` or `[` is a CSS selector: a menu row the view draws itself.
-    const target = /^[.[]/.test(id) ? view.shadow().querySelector<HTMLElement>(webNames(id))! : view.node(id);
+    const target = /^[.[]/.test(id) ? view.shadow().querySelector<HTMLElement>(webSelector(id))! : view.node(id);
     if (gesture === "menu") await user.pointer({ keys: "[MouseRight]", target });
     else await user[gesture === "dblclick" ? "dblClick" : "click"](target);
   }

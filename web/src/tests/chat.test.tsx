@@ -140,10 +140,10 @@ test("suggestions, toast controls and segments emit their own actions", async ()
 
 test("explicit and fallback protocol parts need no program identity", () => {
   const { frame, node } = fixture(message);
-  frame(2, [["set", "main.a1", { role: "omp.assistant", chatPart: "unsupported" }],
-    ["set", "main.a2", { role: "omp.assistant" }],
+  frame(2, [["set", "main.a1", { role: "collab.view.assistant", chatPart: "unsupported" }],
+    ["set", "main.a2", { role: "collab.view.assistant" }],
     ["set", "main.a3", { role: "other.user", chatPart: "prompt" }],
-    ["add", "composer", "s1", null, { id: "composer", k: "row", p: { role: "omp.editor", ask: true, folded: true } }]]);
+    ["add", "composer", "s1", null, { id: "composer", k: "row", p: { role: "collab.view.editor", ask: true, folded: true } }]]);
   expect(node("main.a1").dataset.chatPart).toBeUndefined();
   expect(node("main.a2").dataset.chatPart).toBe("reply");
   expect(node("main.a3").dataset.chatPart).toBe("prompt");

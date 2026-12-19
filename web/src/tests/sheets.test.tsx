@@ -5,7 +5,8 @@ import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
-import { webNames } from "../tsp/sheet";
+import { webReplayRoles } from "../tsp/role-names";
+import { webNames, webSelector } from "../tsp/sheet";
 import { isPaneReport } from "./tsp-fixture";
 
 const kinds = "fixtures/kinds/";
@@ -27,7 +28,7 @@ function mount() {
   const $ = (selector: string) => shadow().querySelector<HTMLElement>(selector)!;
   const node = (id: string) => $(`[data-id="${id}"]`);
   const play = (kind: string) => act(() => {
-    for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") tsp.accept(message);
+    for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") tsp.accept(webReplayRoles(message));
   });
   const done = () => { act(() => tsp.dispose()); host.remove(); };
   return { tsp, sent, shadow, $, node, play, done };
@@ -36,8 +37,8 @@ function mount() {
 test("a selector written for Tern names the Web's classes, and other names stay", () => {
   expect(webNames(".sf-row > .sf-text:first-child, .sf, .pk-dim, .foo.sf-tray, .sf.sf-tray")).toBe(
     ".cb-row > .cb-text:first-child, .cb, .cb-picker-dim, .foo.cb-tray, .cb.cb-tray");
-  expect(webNames(".sfx, .my-sf-row, [data-role='omp.sf-x'], [title=\".sf-y\"], .cb-row")).toBe(
-    ".sfx, .my-sf-row, [data-role='omp.sf-x'], [title=\".sf-y\"], .cb-row");
+  expect(webNames(".sfx, .my-sf-row, [data-role='collab.view.sf-x'], [title=\".sf-y\"], .cb-row")).toBe(
+    ".sfx, .my-sf-row, [data-role='collab.view.sf-x'], [title=\".sf-y\"], .cb-row");
 });
 
 test("a declaration list written for Tern keeps its order and strings, with the Web's variables", () => {
@@ -54,7 +55,7 @@ test.each(["overlay", "picker", "side"])("%s sends the events Tern recorded for 
     const target = rest.join(" ");
     // Key commands and their bytes are checked in Chromium (framework-browser.mjs).
     if (gesture !== "click" && gesture !== "dblclick") continue;
-    const el = /^\d/.test(target) ? view.$(points[`${kind} ${target}`]) : /^[.[]/.test(target) ? view.$(webNames(target)) : view.node(target);
+    const el = /^\d/.test(target) ? view.$(points[`${kind} ${target}`]) : /^[.[]/.test(target) ? view.$(webSelector(target)) : view.node(target);
     await user[gesture === "dblclick" ? "dblClick" : "click"](el);
   }
   const tern = readFileSync(`${kinds}events/${kind}.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));

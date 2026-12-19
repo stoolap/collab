@@ -30,9 +30,10 @@ const KIND_LAYOUT: &[&str] = &[
 const DOCK_LAYOUT: &[&str] =
     &["omp.hud.activity", "omp.hud.progress", "omp.hud.status", "omp.hud.todo", "omp.queue.count", "omp.working.label", "omp.working.sep"];
 
-fn is_role(text: &str) -> bool {
-    text.strip_prefix("omp.")
-        .is_some_and(|tail| tail.split('.').all(|part| !part.is_empty() && part.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"_-".contains(&ch))))
+fn role_suffix(text: &str) -> Option<&str> {
+    text.strip_prefix(env!("COLLAB_TERN_ROLE_PREFIX"))
+        .or_else(|| text.strip_prefix(env!("COLLAB_WEB_ROLE_PREFIX")))
+        .filter(|tail| tail.split('.').all(|part| !part.is_empty() && part.bytes().all(|ch| ch.is_ascii_alphanumeric() || b"_-".contains(&ch))))
 }
 
 fn each_file(dir: &Path, ext: &str, visit: &mut impl FnMut(&Path, &str)) {
@@ -54,7 +55,7 @@ fn record_roles(record: &Value, visit: &mut impl FnMut(&str)) {
             record_roles(value, visit);
         }
     } else if let Some(props) = record.as_object() {
-        if let Some(role) = props.get("role").and_then(Value::as_str).filter(|role| is_role(role)) {
+        if let Some(role) = props.get("role").and_then(Value::as_str).and_then(role_suffix) {
             visit(role);
         }
         for value in props.values() {
@@ -68,7 +69,7 @@ fn css_roles(sheet: &str) -> impl Iterator<Item = &str> {
         let (selector, _) = suffix.split_once(']')?;
         let (_, value) = selector.split_once('=')?;
         let role = value.trim().trim_matches(['\'', '"']);
-        is_role(role).then_some(role)
+        role_suffix(role)
     })
 }
 
@@ -76,8 +77,12 @@ fn css_roles(sheet: &str) -> impl Iterator<Item = &str> {
 fn collab_protocol_roles_have_web_layout_or_an_explicit_exception() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut sent = BTreeMap::new();
+    let registry = root.join("web/registry.json");
+    for role in fs::read_to_string(&registry).unwrap().split('"').filter_map(role_suffix) {
+        sent.insert(role.to_owned(), registry.clone());
+    }
     each_file(&root.join("src/tui"), "rs", &mut |path, source| {
-        for role in source.split('"').filter(|text| is_role(text)) {
+        for role in source.split('"').filter_map(role_suffix) {
             sent.entry(role.to_owned()).or_insert_with(|| path.to_owned());
         }
     });
@@ -89,14 +94,16 @@ fn collab_protocol_roles_have_web_layout_or_an_explicit_exception() {
             });
         }
     });
-    let mut covered: BTreeSet<String> = KIND_LAYOUT.iter().chain(DOCK_LAYOUT).map(|role| (*role).to_owned()).collect();
+    let mut covered: BTreeSet<String> = KIND_LAYOUT.iter().chain(DOCK_LAYOUT).filter_map(|role| role_suffix(role)).map(str::to_owned).collect();
     let tsp = root.join("web/src/tsp");
     each_file(&tsp, "css", &mut |_, sheet| covered.extend(css_roles(sheet).map(str::to_owned)));
     for name in ["parts.ts", "kinds/controls.tsx", "kinds/tape.tsx", "kinds/tray.tsx"] {
         let source = fs::read_to_string(tsp.join(name)).unwrap();
         let mut strings = source.split('"');
         while let Some(role) = strings.nth(1) {
-            if strings.clone().next().is_some_and(|after| after.starts_with(':')) && is_role(role) {
+            if strings.clone().next().is_some_and(|after| after.starts_with(':'))
+                && let Some(role) = role_suffix(role)
+            {
                 covered.insert(role.to_owned());
             }
         }

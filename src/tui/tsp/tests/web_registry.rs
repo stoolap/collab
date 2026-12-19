@@ -1,6 +1,7 @@
 //! Check the node vocabulary emitted by the existing Tern view tests.
 
 use super::*;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 use tern_sdk::reconcile::{Doc, Tree};
@@ -14,8 +15,15 @@ struct Registry {
 
 static REGISTRY: LazyLock<Registry> = LazyLock::new(|| serde_json::from_str(include_str!("../../../../web/registry.json")).unwrap());
 
-pub(super) fn check(view: &View<Msg>) {
-    fn visit(node: &Tree, missing: &mut BTreeSet<String>) {
+fn web_role(role: &str) -> Cow<'_, str> {
+    match role.strip_prefix(env!("COLLAB_TERN_ROLE_PREFIX")) {
+        Some(suffix) => format!("{}{suffix}", env!("COLLAB_WEB_ROLE_PREFIX")).into(),
+        None => role.into(),
+    }
+}
+
+pub(super) fn check(view: &View<Msg>, browser: Option<bool>) {
+    fn visit(node: &Tree, browser: Option<bool>, missing: &mut BTreeSet<String>) {
         let kind = node.kind();
         match REGISTRY.kinds.get(kind) {
             None => {
@@ -23,20 +31,24 @@ pub(super) fn check(view: &View<Msg>) {
             }
             Some(known) => missing.extend(node.props().keys().filter(|key| !known.contains(*key)).map(|key| format!("prop {kind}.{key}"))),
         }
-        if let Some(role) = node.props().get("role").and_then(|value| value.as_str())
-            && !REGISTRY.roles.contains(role)
-        {
-            missing.insert(format!("role {role}"));
+        if let Some(role) = node.props().get("role").and_then(|value| value.as_str()) {
+            if let Some(browser) = browser {
+                let other_prefix = screen_role!(!browser, "");
+                assert!(!role.starts_with(other_prefix), "foreign screen role {role}");
+            }
+            if !REGISTRY.roles.contains(web_role(role).as_ref()) {
+                missing.insert(format!("role {role}"));
+            }
         }
         for child in node.children() {
-            visit(child, missing);
+            visit(child, browser, missing);
         }
     }
 
     let mut missing = BTreeSet::new();
     let doc = Doc::from_view(view.clone()).unwrap();
     for node in doc.regions().iter().flatten() {
-        visit(node, &mut missing);
+        visit(node, browser, &mut missing);
     }
     assert!(missing.is_empty(), "Missing from web/registry.json: {missing:?}");
 }
@@ -45,6 +57,7 @@ pub(super) fn check(view: &View<Msg>) {
 pub(super) fn check_corpus(kinds: &BTreeMap<String, u64>, props: &BTreeMap<String, BTreeMap<String, u64>>, roles: &BTreeMap<String, u64>) -> serde_json::Value {
     let known_kinds = &REGISTRY.kinds;
     let known_roles = &REGISTRY.roles;
+    let roles: BTreeSet<_> = roles.keys().map(|role| web_role(role)).collect();
     let mut unknown = BTreeSet::new();
     for kind in kinds.keys() {
         if let Some(known) = known_kinds.get(kind) {
@@ -53,7 +66,7 @@ pub(super) fn check_corpus(kinds: &BTreeMap<String, u64>, props: &BTreeMap<Strin
             unknown.insert(kind.clone());
         }
     }
-    unknown.extend(roles.keys().filter(|role| !known_roles.contains(*role)).map(|role| format!("role {role}")));
+    unknown.extend(roles.iter().filter(|role| !known_roles.contains(role.as_ref())).map(|role| format!("role {role}")));
     assert!(unknown.is_empty(), "SDK output missing from web/registry.json: {unknown:?}");
 
     let absent_kinds: Vec<_> = known_kinds.keys().filter(|kind| !kinds.contains_key(*kind)).collect();
@@ -76,6 +89,6 @@ pub(super) fn check_corpus(kinds: &BTreeMap<String, u64>, props: &BTreeMap<Strin
     serde_json::json!({
         "kinds": absent_kinds,
         "props": exceptions,
-        "roles": known_roles.iter().filter(|role| !roles.contains_key(*role)).collect::<Vec<_>>(),
+        "roles": known_roles.iter().filter(|role| !roles.contains(role.as_str())).collect::<Vec<_>>(),
     })
 }

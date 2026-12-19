@@ -12,7 +12,7 @@ does not compose a second view of a program's messages or answer forms.
   action, warning or error. Replay of several frames in one browser commit
   can show only the last notice that wins that commit.
 - The renderer accepts explicit `composerPart` and `chatPart` before
-  documented `omp.*` aliases. The composer bar keeps its `hostChips`
+  documented `collab.view.*` aliases. The composer bar keeps its `hostChips`
   selection, but the browser has no trusted host directory, branch or PR
   to show. The tray is in `tray.tsx` and `../input/tray-keys.ts`, the Work Tape in
   `tape.tsx`, and transcript folding in `fold.tsx`.

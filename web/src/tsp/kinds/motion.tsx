@@ -28,7 +28,7 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
   const colors = { "--sh-lo": ink(palette.low), "--sh-mid": ink(palette.mid), "--sh-hi": ink(palette.high) };
   const label = attrs["aria-label"] ?? plain(value);
   return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={label}
-    title={attrs.title ?? (p.role === "omp.working.label" ? label : undefined)}
+    title={attrs.title ?? (p.role === "collab.view.working.label" ? label : undefined)}
     style={{ ...attrs.style, ...colors } as CSSProperties}>
     <span className="cb-fx-shimmer">{spans(value)}</span>
   </span>;
@@ -112,12 +112,12 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
 }
 
 function SurfaceElapsed(view: NodeView) {
-  const roll = view.useNodeValue(view.node.parent, parent => parent?.props.role === "omp.working");
+  const roll = view.useNodeValue(view.node.parent, parent => parent?.props.role === "collab.view.working");
   return <Elapsed {...view} roll={roll} />;
 }
 
 export function TrayElapsed(view: NodeView) {
-  const compact = view.useNodeValue(view.node.parent, (head, node) => head?.props.role === "omp.tray.head" && node(head.parent)?.props.item === "agent");
+  const compact = view.useNodeValue(view.node.parent, (head, node) => head?.props.role === "collab.view.tray.head" && node(head.parent)?.props.item === "agent");
   return <Elapsed {...view} compact={compact} />;
 }
 

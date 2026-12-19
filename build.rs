@@ -5,6 +5,13 @@ use std::{env, fs, io};
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=web/src/tsp/role-prefixes.txt");
+    let mut prefixes = include_str!("web/src/tsp/role-prefixes.txt").lines();
+    let (Some(tern), Some(web), None) = (prefixes.next(), prefixes.next(), prefixes.next()) else {
+        return Err(io::Error::other("Expected one Tern role prefix and one Web role prefix.").into());
+    };
+    println!("cargo:rustc-env=COLLAB_TERN_ROLE_PREFIX={tern}");
+    println!("cargo:rustc-env=COLLAB_WEB_ROLE_PREFIX={web}");
     if env::var_os("CARGO_FEATURE_EMBEDDED_WEB").is_none() {
         return Ok(());
     }

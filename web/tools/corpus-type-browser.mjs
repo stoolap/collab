@@ -55,7 +55,7 @@ function typeErrors(root) {
     if (within('.cb-member-task')) return within('button') ? weight(detail, 500) : detail;
     // The background mark keeps the working row's dock type in the stream footer (task 2572).
     if (within('.cb-background-mark')) return weight(ui, 500);
-    if (within('.cb-msg-author, .cb-ov-title, .cb-agent-name, .cb-ck-item.st-active .cb-ck-t, .cb-ck-ph .t, .cb-empty-title, .cb-picker-title .t, .cb-tape-insp-title, .cb-tape-nm, .cb-section-head .cb-head, [data-role="omp.tray.name"], [data-role="omp.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
+    if (within('.cb-msg-author, .cb-ov-title, .cb-agent-name, .cb-ck-item.st-active .cb-ck-t, .cb-ck-ph .t, .cb-empty-title, .cb-picker-title .t, .cb-tape-insp-title, .cb-tape-nm, .cb-section-head .cb-head, [data-role="collab.view.tray.name"], [data-role="collab.view.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
     if (within('.cb-stat-label, .cb-ck-pill, .cb-ck-ph .n, .cb-tray-word, .cb-seg.cb-act .cb-seg-t, .cb-picker-scope .meta, .cb-picker-tab .n, .cb-picker-schip, .cb-picker-lv-step')) return weight(detail, 500);
     if (within('.cb-tape-time, .cb-tape-eyebrow, .cb-tape-axis-h, .cb-picker-gl, .cb-picker-sgh')) return weight(detail, 600);
     if (within('.cb-picker-fh')) return weight(badge, 600);
@@ -64,7 +64,7 @@ function typeErrors(root) {
       .cb-mt-lbl, .cb-mt-total, .cb-picker-count, .cb-picker-title .sub, .cb-in-well, .cb-ov-meta, .cb-agent-summary .time,
       .cb-stat-sub, .cb-ck-note, .cb-field-note, .cb-chart .sum, .cb-seg-t, .cb-tape-key, .cb-picker-fact,
       .cb-tape :is(.cb-tape-meta, .cb-tape-log-n, .cb-tape-n, .cb-tape-mode, .cb-tape-el, .cb-tape-call-d, .cb-tape-insp-meta),
-      :is([data-role="omp.tray.doing"], [data-role="omp.tray.model"], [data-role="omp.tray.runs"], [data-role="omp.tray.id"]),
+      :is([data-role="collab.view.tray.doing"], [data-role="collab.view.tray.model"], [data-role="collab.view.tray.runs"], [data-role="collab.view.tray.id"]),
       [data-role="collab.setup.note"], .cb-msg-body > .cb-row[data-id$=".plan"] > .cb-text`)) return detail;
     // The day label shares the width and height of one calendar cell.
     if (within('.cb-chart .rl')) return [12, within('.cb-chart[data-size="sm"]') ? 8 : within('.cb-chart[data-size="lg"]') ? 13 : 11, 400];
@@ -99,11 +99,11 @@ async function verifyDockTypography(evaluate, send) {
   const records = readJsonl(new URL('../fixtures/dock.jsonl', import.meta.url))
     .filter(record => record.verb !== 'x');
   const roles = [
-    ['[data-role="omp.hud.todo"] .t', '13px/18px/500'],
-    ['[data-role="omp.hud.todo"] .n', '13px/18px/500'],
-    ['[data-role="omp.working.label"]', '14px/20px/400'],
-    ['[data-role="omp.hud.progress"] .cb-text', '14px/20px/400'],
-    ['[data-role="omp.hud.progress"] .cb-elapsed', '13px/18px/400'],
+    ['[data-role="collab.view.hud.todo"] .t', '13px/18px/500'],
+    ['[data-role="collab.view.hud.todo"] .n', '13px/18px/500'],
+    ['[data-role="collab.view.working.label"]', '14px/20px/400'],
+    ['[data-role="collab.view.hud.progress"] .cb-text', '14px/20px/400'],
+    ['[data-role="collab.view.hud.progress"] .cb-elapsed', '13px/18px/400'],
     ['.cb-dock .cb-ed-ph', '16px/24px/400'],
   ];
   for (const width of [360, 1100]) for (const dark of [false, true]) {

@@ -22,14 +22,14 @@ export function typographyRecording(panel) {
     ])]),
   ]);
   const editor = "dock.line.editor";
-  const dock = node("dock", "col", {}, [ask("dock.permission", "Allow", "Deny"), node("dock.line", "col", { role: "omp.editor" }, [
+  const dock = node("dock", "col", {}, [ask("dock.permission", "Allow", "Deny"), node("dock.line", "col", { role: "collab.view.editor" }, [
     node(editor, "editor", { text: draft, cursor: draft.length }),
-    node("dock.line.bar", "row", { role: "omp.composer.bar", align: "center", gap: "sm" }, [
-      node("dock.line.bar.extras", "status", { role: "omp.composer.extras", transparent: true, grow: 1 }, [
+    node("dock.line.bar", "row", { role: "collab.view.composer.bar", align: "center", gap: "sm" }, [
+      node("dock.line.bar.extras", "status", { role: "collab.view.composer.extras", transparent: true, grow: 1 }, [
         node("dock.line.bar.extras.messages", "seg", { text: "messages", icon: "inbox" }),
         node("dock.line.bar.extras.help", "seg", { text: "Help", icon: "keyboard" }),
       ]),
-      node("dock.line.bar.stop", "text", { text: "", role: "omp.composer.stop", actions: { click: "click" } }),
+      node("dock.line.bar.stop", "text", { text: "", role: "collab.view.composer.stop", actions: { click: "click" } }),
     ]),
   ])]);
   const layer = node("layer", "col", {}, [node("layer.inbox", "overlay", { head: "@claude", side: "right", role: "collab.inbox",
@@ -157,7 +157,7 @@ export async function verifyTypography({ evaluate, send }) {
   } finally {
     await viewport(1000);
   }
-  for (const [kind, selector, weight] of [["tray", '[data-role="omp.tray.name"]', "600"], ["picker", ".cb-picker-scopebtn", "500"]]) {
+  for (const [kind, selector, weight] of [["tray", '[data-role="collab.view.tray.name"]', "600"], ["picker", ".cb-picker-scopebtn", "500"]]) {
     await evaluate(`window.drawKind(${JSON.stringify(readKind(kind))}, false)`);
     assert.equal(await inspect(`return css(root.querySelector(${JSON.stringify(selector)})).fontWeight;`), weight, `${kind} keeps its weight`);
   }

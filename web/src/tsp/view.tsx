@@ -101,7 +101,7 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
 
 // Seat the tray against the composer in DOM order, not just in paint order. Keep item keys and wire order intact.
 function readerDockChildren(children: readonly string[], lookup: ViewStore["node"]) {
-  const tray = children.findIndex(id => lookup(id)?.props.role === "omp.tray");
+  const tray = children.findIndex(id => lookup(id)?.props.role === "collab.view.tray");
   if (tray < 0) return children;
   const composer = children.findIndex((id, i) => {
     const node = i > tray && lookup(id);

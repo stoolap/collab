@@ -12,7 +12,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
     let send;
     await withScene(browser, base, frames.rest, async (page, reader) => {
       if (width === 390) await page.setViewportSize({ width, height: 844 });
-      const footer = reader.locator('[data-role="omp.stream.activity"]');
+      const footer = reader.locator('[data-role="collab.view.stream.activity"]');
       const button = footer.locator(".cb-background-mark");
       const popup = reader.getByRole("group", { name: "Background jobs" });
       const dock = reader.locator(".cb-dock"), composer = reader.locator('[data-composer-part="composer"]');
@@ -21,7 +21,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const rest = await geometry();
       assert.equal(await footer.count(), 0);
       send(frames.working);
-      await footer.locator('[data-role="omp.working"]').waitFor();
+      await footer.locator('[data-role="collab.view.working"]').waitFor();
       await footer.locator('[data-role="collab.checks"]').waitFor();
       assert.deepEqual(await geometry(), rest, "starting work leaves the dock and composer in place");
       send(frames.live);
@@ -37,8 +37,8 @@ export async function verifyActivity(base, browser, corpus, shots) {
           const head = el.previousElementSibling.querySelector(".cb-tool-head"), box = head.getBoundingClientRect();
           const row = [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
           const spin = el.querySelector('[data-role="collab.spin"]');
-          const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="omp.working"]');
-          const label = type.querySelector('[data-role="omp.working.label"]'), { fontSize, lineHeight } = getComputedStyle(type);
+          const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="collab.view.working"]');
+          const label = type.querySelector('[data-role="collab.view.working.label"]'), { fontSize, lineHeight } = getComputedStyle(type);
           return { row, spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
             end: last.right, fits: label.clientWidth === label.scrollWidth, fontSize, lineHeight, label: getComputedStyle(label).fontSize,
             time: getComputedStyle(type.querySelector(".cb-elapsed")).fontSize, mark: getComputedStyle(el.querySelector(".cb-background-mark")).fontSize };
@@ -65,7 +65,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       assert.ok(checkBar.width > 0 && checkBar.x + checkBar.width <= width, "check progress fits on the right");
       assert.ok(await footer.evaluate(el => el === el.parentElement.lastElementChild && el.parentElement.classList.contains("cb-main")),
         "the footer is the last stream row");
-      assert.equal(await dock.locator('[data-role="omp.working"], [data-role="collab.checks"], [data-item="job"]').count(), 0);
+      assert.equal(await dock.locator('[data-role="collab.view.working"], [data-role="collab.checks"], [data-item="job"]').count(), 0);
       await page.screenshot({ path: join(shots, `paper-kite-activity-closed-${suffix}.png`) });
       assert.deepEqual(await geometry(), rest, "another job does not move the composer");
       assert.equal(await popup.count(), 0, "no popup opens by itself");

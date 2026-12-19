@@ -7,13 +7,14 @@ import { Surfaces } from "../engine/surfaces";
 import { parseRecording } from "../link/recording";
 import { rendererFamilies, roleFamilies, type Renderers } from "../tsp";
 import { commonProps, type Roles } from "../tsp/common";
+import { webReplayRoles, webRole, webRoleSelectors } from "../tsp/role-names";
 
 const root = new URL("../../fixtures/", import.meta.url);
 const dir = new URL("kinds/", root);
 const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(name => name.slice(0, -".jsonl".length));
 
-// A fixture of a documented role that Tern draws over a kind: the tray is `omp.tray` on a `col`.
-const roleFixtures: Readonly<Record<string, string>> = { tray: "omp.tray", tape: "omp.tape", "tray-keyboard": "omp.tray" };
+// A fixture of a documented role that Tern draws over a kind: the tray is a `col`.
+const roleFixtures: Readonly<Record<string, string>> = { tray: "collab.view.tray", tape: "collab.view.tape", "tray-keyboard": "collab.view.tray" };
 // `side` records a non-modal sheet. `work-fold` is the web's synthetic folding scene.
 const kindFixtures: Readonly<Record<string, string>> = { side: "overlay", "work-fold": "tool" };
 // Every kind collab sends.
@@ -69,6 +70,7 @@ for (const entry of readdirSync(root, { recursive: true, withFileTypes: true }))
   if (!entry.name.endsWith(".jsonl") || entry.name === "keys.jsonl") continue;
   for (const message of parseRecording(readFileSync(join(entry.parentPath, entry.name), "utf8"))) {
     if (message.verb !== "f") continue;
+    webReplayRoles(message);
     for (const op of (message.body as { ops: unknown[][] }).ops) if (op[0] === "add") carried(op[4] as Node);
   }
 }
@@ -93,11 +95,12 @@ test("the library takes every kind and prop collab sends", () => {
 // A role names its node for a role view, a style or code that reads it, or a row of role-inventory.md:
 // a row's prefix, or a prefix with a role that ends in one of the row's named suffixes.
 const inventory = readFileSync(new URL("role-inventory.md", root), "utf8").split("\n").filter(line => line.startsWith("| `"))
-  .map(line => line.split(" | ").map(cell => [...cell.matchAll(/`([^`]+)`/g)].map(match => match[1])));
+  .map(line => line.split(" | ").map((cell, index) => [...cell.matchAll(/`([^`]+)`/g)]
+    .map(match => index === 0 ? webRole(`${match[1]}.`).slice(0, -1) : match[1])));
 const readers = [...readdirSync(new URL("../", import.meta.url), { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && !entry.parentPath.includes(`${sep}tests`) && /\.(tsx?|css)$/.test(entry.name))
   .map(entry => join(entry.parentPath, entry.name)), join(process.env.COLLAB_WEB_RUST_SRC ?? "../src", "tui/collab.css")]
-  .map(path => readFileSync(path, "utf8")).join("\n");
+  .map(path => webRoleSelectors(readFileSync(path, "utf8"))).join("\n");
 function unexplained(roles: readonly string[]) {
   return roles.filter(role => !Object.hasOwn(roleTables, role) && !readers.includes(`"${role}"`) && !readers.includes(`'${role}'`)
     && !inventory.some(([prefixes, suffixes = []]) => prefixes.some(prefix => role === prefix
@@ -106,7 +109,7 @@ function unexplained(roles: readonly string[]) {
 
 test("every role collab sends has a role view, a style, code that reads it or an inventory row", () => {
   expect(unexplained(registry.roles)).toEqual([]);
-  expect(unexplained(["omp.tray", "omp.tray.call", "omp.tray.nothing", "collab.nothing"])).toEqual(["omp.tray.nothing", "collab.nothing"]);
+  expect(unexplained(["collab.view.tray", "collab.view.tray.call", "collab.view.tray.nothing", "collab.nothing"])).toEqual(["collab.view.tray.nothing", "collab.nothing"]);
 });
 
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
@@ -117,7 +120,7 @@ test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error 
     close: () => {},
     warn: message => { throw new Error(message); },
   });
-  const messages = [...parseRecording(readFileSync(new URL(`${name}.jsonl`, dir), "utf8"))];
+  const messages = Array.from(parseRecording(readFileSync(new URL(`${name}.jsonl`, dir), "utf8")), webReplayRoles);
   expect(messages[0]).toMatchObject({ dir: "out", verb: "q", body: { q: "hello", app: "kinds" } });
   if (name === "image") expect(messages.find(message => message.verb === "b")?.params).toEqual({ mime: "image/png" });
   for (const message of messages) {

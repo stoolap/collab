@@ -991,7 +991,7 @@ impl App {
             ui::split().key("branch-split").dir(dir).sizes(vec![0.4, 0.6]).min(ui::PaneMin::Each(min.map(Some).to_vec())).grow(1.0).child(picker).child(detail);
         ui::overlay()
             .key("branch-screen")
-            .role("omp.app.screen")
+            .role(screen_role!(self.surface.browser, "app.screen"))
             .size(ui::OverlaySize::Full)
             .modal(true)
             .head(name.to_owned())
@@ -1087,7 +1087,7 @@ impl App {
                         );
                     }
                 }
-                let mut lines = ui::list().key("lines").role("omp.review.diff").prop("grow", 1).children(items);
+                let mut lines = ui::list().key("lines").role(screen_role!(self.surface.browser, "review.diff")).prop("grow", 1).children(items);
                 if let Some((row, _)) = self.noting {
                     lines = lines.selected(format!("layer.diff.body.split.lines.l{row}"));
                 }

@@ -358,7 +358,7 @@ fn paper_kite_member_bar_scenes() {
     let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
     for (scene, panel, peek, marker) in [
         ("closed", None, "", "layer.member-bar"),
-        ("detail", None, "pebble", "omp.tray.peek"),
+        ("detail", None, "pebble", screen_role!(true, "tray.peek")),
         ("unpeek", None, "", "peek"),
         ("panel", Some((Panel::Tasks, 0)), "", "layer.board"),
         ("unpanel", None, "", "layer.board"),
@@ -383,7 +383,7 @@ fn paper_kite_member_bar_scenes() {
     for (scene, name) in [("waiting", "cedar"), ("failed", "wren")] {
         let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
         browser.state.member_bar_peek = Some((name.into(), true));
-        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.peek");
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, screen_role!(true, "tray.peek"));
         save_paper_kite(&format!("paper-kite-member-bar-{scene}"), &stream);
     }
     for i in 0..super::super::PEEK_CALLS {
@@ -400,7 +400,7 @@ fn paper_kite_member_bar_scenes() {
     }
     let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
     browser.state.member_bar_peek = Some(("pebble".into(), true));
-    let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.tail");
+    let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, screen_role!(true, "tray.tail"));
     save_paper_kite("paper-kite-member-bar-long", &stream);
 
     // Give Usage a chart so its card must scroll in the short titlebar window.
@@ -448,11 +448,11 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
     let view = regions(app.view_for_web(None, now, &[]));
     let last = |regions: &[Option<Value>]| regions[0].as_ref().unwrap()["c"].as_array().unwrap().last().unwrap().clone();
     let footer = last(&view);
-    assert_eq!(footer["p"]["role"], "omp.stream.activity");
+    assert_eq!(footer["p"]["role"], screen_role!(true, "stream.activity"));
     assert_eq!(footer["c"][1]["p"]["states"], "rf");
     assert!(!footer.to_string().contains("Audit the headers"), "closed frames omit job rows");
     let dock = view[1].as_ref().unwrap().to_string();
-    assert!(!dock.contains("omp.working") && !dock.contains("omp.hud.jobs") && !dock.contains("omp.tray\""), "{dock}");
+    assert!([screen_role!(true, "working"), screen_role!(true, "hud.jobs"), screen_role!(true, "tray")].iter().all(|role| !dock.contains(role)), "{dock}");
 
     // A new browser state has not acknowledged the failure. Only showing the row does.
     app.surface.screen = super::super::ScreenState::default();
@@ -472,7 +472,7 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
     assert_eq!(last(&regions(app.view_for_web(None, now, &[])))["c"][1]["p"]["states"], "r");
     app.agent_event(3, AgentEvent::Jobs(Vec::new()));
     app.agents.iter_mut().for_each(|a| (a.status, a.since) = (Status::Idle, None));
-    assert_ne!(last(&regions(app.view_for_web(None, now, &[])))["p"]["role"], "omp.stream.activity");
+    assert_ne!(last(&regions(app.view_for_web(None, now, &[])))["p"]["role"], screen_role!(true, "stream.activity"));
 }
 
 #[test]
@@ -617,6 +617,41 @@ fn paper_kite_stream_activity_scenes() {
 }
 
 fn save_paper_kite(name: &str, stream: &[u8]) {
+    fn check_role(name: &str, props: &Value) {
+        if let Some(role) = props["role"].as_str() {
+            assert!(!role.starts_with(env!("COLLAB_TERN_ROLE_PREFIX")), "{name} sends the Tern role {role}");
+        }
+    }
+
+    fn check_node(name: &str, node: &Value) {
+        check_role(name, &node["p"]);
+        if let Some(children) = node["c"].as_array() {
+            for child in children {
+                check_node(name, child);
+            }
+        }
+    }
+
+    let wire = String::from_utf8_lossy(stream);
+    for packet in wire.split("\x1b_tsp;").skip(1) {
+        let (verb, payload) = packet.split_once(';').unwrap();
+        if !matches!(verb, "f" | "o") {
+            continue;
+        }
+        let body: Value = serde_json::from_str(payload.split_once("\x1b\\").unwrap().0).unwrap();
+        if verb == "o" {
+            check_role(name, &body);
+        }
+        if let Some(ops) = body["ops"].as_array() {
+            for op in ops {
+                match op[0].as_str() {
+                    Some("add") => check_node(name, &op[4]),
+                    Some("set") => check_role(name, &op[2]),
+                    _ => {}
+                }
+            }
+        }
+    }
     if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
         let dir = Path::new(&dir).canonicalize().unwrap();
         let temp = std::env::temp_dir().canonicalize().unwrap();
@@ -837,7 +872,8 @@ fn the_notifications_switch_is_only_in_web_help_and_does_not_send_an_action() {
     let switch = groups.remove(0);
     assert_eq!(switch["p"]["role"], "collab.notify");
     assert!(switch["p"].get("actions").is_none());
-    assert_eq!(web_help.to_string(), help.to_string());
+    let expected = help.to_string().replace(concat!("\"role\":\"", env!("COLLAB_TERN_ROLE_PREFIX")), concat!("\"role\":\"", env!("COLLAB_WEB_ROLE_PREFIX")));
+    assert_eq!(web_help.to_string(), expected);
     assert_eq!(app.local_tern_view(None, now).regions()[2].unwrap().to_json().to_string(), help.to_string());
 }
 

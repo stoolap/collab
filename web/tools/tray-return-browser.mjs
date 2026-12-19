@@ -91,9 +91,9 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
 
   const member = structuredClone(records);
   const dock = member.find(record => record.verb === "f").body.ops.find(op => op[1] === "dock")[4];
-  dock.c.find(node => node.id === "dock.line").c.unshift({ id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
-    { id: "dock.focus.agent", k: "text", p: { role: "omp.composer.agent", text: "luna" } },
-    { id: "dock.focus.exit", k: "text", p: { role: "omp.composer.exit", text: "Back" } },
+  dock.c.find(node => node.id === "dock.line").c.unshift({ id: "dock.focus", k: "row", p: { role: "collab.view.composer.focus" }, c: [
+    { id: "dock.focus.agent", k: "text", p: { role: "collab.view.composer.agent", text: "luna" } },
+    { id: "dock.focus.exit", k: "text", p: { role: "collab.view.composer.exit", text: "Back" } },
   ] });
   await start(member);
   const viewed = () => evaluate(`${root}.querySelector('.cb-tray-card.viewed')?.dataset.id`);

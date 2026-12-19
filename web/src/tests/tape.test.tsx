@@ -6,11 +6,12 @@ import { expect, test } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { axisStep, clock, duration } from "../tsp/kinds/tape";
-import { webNames } from "../tsp/sheet";
+import { webReplayRoles } from "../tsp/role-names";
+import { webSelector } from "../tsp/sheet";
 import { isPaneReport } from "./tsp-fixture";
 
 const kinds = "fixtures/kinds/";
-const fixture = [...parseRecording(readFileSync(`${kinds}tape.jsonl`, "utf8"))].filter(message => message.dir === "out");
+const fixture = Array.from(parseRecording(readFileSync(`${kinds}tape.jsonl`, "utf8")), webReplayRoles).filter(message => message.dir === "out");
 const start = 1765965600000, minute = 60_000;
 
 function mount() {
@@ -42,7 +43,7 @@ test("the Tape sends the events Tern recorded for the same gestures", async () =
     const [gesture, arg] = line.split(/ (.*)/s);
     if (gesture === "key") view.key(arg);
     else if (gesture === "type") for (const ch of arg) view.key(ch);
-    else await user[gesture === "dblclick" ? "dblClick" : "click"](view.$(webNames(arg))!);
+    else await user[gesture === "dblclick" ? "dblClick" : "click"](view.$(webSelector(arg))!);
   }
   const tern = readFileSync(`${kinds}events/tape.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
   expect(view.sent).toEqual(tern);
@@ -117,7 +118,7 @@ test("the inspector shows the selected lane's step at the cursor, else the last 
 test("a new frame redraws the lanes; the cursor stays where the user put it, or rides the new live edge", () => {
   const view = mount();
   view.frame(["set", "layer.tape.t", { now: start + 25 * minute }],
-    ["add", "tape.moss.0", "tape.moss", null, { id: "tape.moss.0", k: "row", p: { role: "omp.tape.span", t0: start + 21 * minute, state: "run", label: "Read the plan" } }]);
+    ["add", "tape.moss.0", "tape.moss", null, { id: "tape.moss.0", k: "row", p: { role: "collab.view.tape.span", t0: start + 21 * minute, state: "run", label: "Read the plan" } }]);
   expect(view.text(".cb-tape-el")).toBe("25m 00s elapsed");
   expect(view.$('[data-lane="moss"] .cb-tape-sl')?.textContent).toBe("Read the plan");
   expect(view.text(".cb-tape-time")).toBe("Time cursor · 25:00");

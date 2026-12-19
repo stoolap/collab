@@ -1,6 +1,7 @@
 import { object } from "../engine";
 import { parseRecording, type RecordedMessage } from "../link/recording";
 import { mountTsp, type Message } from "../tsp";
+import { webReplayRoles } from "../tsp/role-names";
 import programCss from "./program.css?inline";
 
 const host = document.querySelector<HTMLElement>("#surface")!;
@@ -51,7 +52,7 @@ function showFrame() {
 async function load(source: () => Promise<string>) {
   const id = ++loadId;
   try {
-    const next = [...parseRecording(await source())];
+    const next = Array.from(parseRecording(await source()), webReplayRoles);
     if (id !== loadId) return;
     const stops: Frame[] = [];
     let stop: Frame | undefined;

@@ -119,7 +119,7 @@ impl App {
                     }
                 }
             });
-            let heading: Node<Msg> = ui::text(company).key("heading").role("omp.usage.stat.label").into();
+            let heading: Node<Msg> = ui::text(company).key("heading").role(screen_role!(self.surface.browser, "usage.stat.label")).into();
             rows.push(ui::col().key(format!("limits-{company}")).gap("sm").child(heading).children(children).into());
         }
         if merges.len() > 1 {
@@ -148,7 +148,7 @@ impl App {
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
         self.context_chart(&mut rows);
-        rows.extend(self.spend.activity.tern(self.surface.cols));
+        rows.extend(self.spend.activity.tern(self.surface.cols, self.surface.browser));
         let listed = self.spend_members();
         let targets: Vec<_> = listed.iter().map(|&(i, a)| (i, a.name.clone())).collect();
         let mut list = ui::list().key("members").on_select(move |id| {

@@ -5,9 +5,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { killMs } from "../tsp/kinds/tray";
+import { webReplayRoles } from "../tsp/role-names";
 import { isPaneReport } from "./tsp-fixture";
 
-const fixture = [...parseRecording(readFileSync("fixtures/kinds/tray.jsonl", "utf8"))].filter(message => message.dir === "out");
+const fixture = Array.from(parseRecording(readFileSync("fixtures/kinds/tray.jsonl", "utf8")), webReplayRoles).filter(message => message.dir === "out");
 /** The room the transcript keeps, in px. */
 const transcript = 200;
 

@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp, type Message } from "../tsp";
+import { webReplayRoles } from "../tsp/role-names";
 
 const out = (verb: string, body: unknown): Message => ({ dir: "out", verb, body });
 const frame = (s: number, ops: unknown, sf = "s") => out("f", { sf, s, ops });
@@ -52,7 +53,7 @@ afterEach(() => vi.restoreAllMocks());
 
 test("the recorded day streams through two credits; a batch acknowledges only its final drawn frame", async () => {
   const view = client();
-  const recording = [...parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8"))];
+  const recording = Array.from(parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8")), webReplayRoles);
   act(() => {
     for (const record of recording) if (record.dir === "out" && (record.verb === "q" || record.verb === "o")) view.tsp.accept(record);
   });

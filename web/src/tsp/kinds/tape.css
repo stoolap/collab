@@ -1,8 +1,8 @@
-/* The Work Tape (`omp.tape`): layout adapted from Tern 0.9.59 (121fc3e), omp-tape.css.
+/* The Work Tape: layout adapted from Tern 0.9.59 (121fc3e), omp-tape.css.
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * The palette and the state glyphs come from tray.css; the tokens below map the rest of Tern's. */
-.cb-overlay[data-role="omp.overlay.tape"] > .cb-ov-card { overflow: hidden; }
-.cb-overlay[data-role="omp.overlay.tape"] .cb-ov-body { padding: 0; gap: 0; overflow: hidden; user-select: none; }
+.cb-overlay[data-role="collab.view.overlay.tape"] > .cb-ov-card { overflow: hidden; }
+.cb-overlay[data-role="collab.view.overlay.tape"] .cb-ov-body { padding: 0; gap: 0; overflow: hidden; user-select: none; }
 
 .cb-col.cb-tape {
   --tape-lbl: 176px;

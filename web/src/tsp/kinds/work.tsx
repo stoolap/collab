@@ -462,6 +462,6 @@ export const work = {
 } satisfies Renderers;
 /** A fleet receipt is a `col` that work.css colours by its status. */
 export const workRoles = {
-  "omp.background.row": { View: BackgroundRow, props: [] },
-  "omp.fleet.receipt": { props: ["ref", "status"] },
+  "collab.view.background.row": { View: BackgroundRow, props: [] },
+  "collab.view.fleet.receipt": { props: ["ref", "status"] },
 } satisfies Roles;

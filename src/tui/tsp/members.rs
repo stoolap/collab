@@ -83,7 +83,7 @@ impl App {
         }
         let footer = view.regions()[0]
             .and_then(|main| main.child_nodes().last())
-            .filter(|row| row.props().get("role").is_some_and(|role| role == "omp.stream.activity"));
+            .filter(|row| row.props().get("role").is_some_and(|role| role == screen_role!(true, "stream.activity")));
         let Some(card) = footer.and_then(|row| row.child_nodes().iter().find(|node| node.kind() == "background-jobs")) else {
             // A vanished mark cannot send the close action.
             self.set_background_open(false);
@@ -159,7 +159,7 @@ impl App {
             let extra = rows.len().saturating_sub(BACKGROUND_ROWS);
             node = node.children(rows.into_iter().take(BACKGROUND_ROWS).map(|row| self.background_row(row)));
             if extra > 0 {
-                node = node.child(ui::text(format!("+{extra} more")).key("more").role("omp.background.more"));
+                node = node.child(ui::text(format!("+{extra} more")).key("more").role(screen_role!(true, "background.more")));
             }
         }
         Some(node)
@@ -187,7 +187,7 @@ impl App {
         let label = format!("{} · @{} · {state}", row.name, row.owner.name);
         ui::row()
             .key(row.key.clone())
-            .role("omp.background.row")
+            .role(screen_role!(true, "background.row"))
             .prop("status", state)
             .prop("title", label)
             .child(self.member_avatar(&row.owner.name).key("face"))
@@ -299,7 +299,7 @@ impl App {
             .role("omp.tray")
             .hidden(members.is_empty())
             .prop("quiet", quiet)
-            .children(members.into_iter().map(|(_, a, failure)| tray_card(a, self.hub.role(&a.name), board, failure)))
+            .children(members.into_iter().map(|(_, a, failure)| tray_card(a, self.hub.role(&a.name), board, failure, false)))
             .children(jobs.into_iter().map(|(a, j)| {
                 let key = job_ref(a, j);
                 let run = self.job_ci(&key);
@@ -349,7 +349,7 @@ impl App {
             .role("collab.member-bar")
             .prop("peek", chosen.and_then(|(_, a, show)| show.then_some(&a.name)))
             .children(members.map(|(i, a)| {
-                let card = tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a));
+                let card = tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a), true);
                 let card = if waits.contains(&a.name.as_str()) { card.prop("waiting", true) } else { card };
                 card.child(self.member_avatar(&a.name).key("avatar"))
             }))
@@ -530,7 +530,7 @@ impl App {
         let (calls, tail) = self.member_tool_tail(a);
         ui::col()
             .key("peek")
-            .role("omp.tray.peek")
+            .role(screen_role!(true, "tray.peek"))
             .prop("ref", &a.name)
             .prop(
                 "detail",
@@ -558,7 +558,7 @@ impl App {
                 let e = &self.entries[n];
                 let Kind::Tool(state) = e.kind else { unreachable!() };
                 let line = tool_line(&e.text);
-                let time = ui::node("elapsed").key("time").role("omp.tray.time");
+                let time = ui::node("elapsed").key("time").role(screen_role!(self.surface.browser, "tray.time"));
                 let (state, time) = match (state, e.took) {
                     (ToolState::Running, _) => ("run", time.prop("age", e.since.elapsed().as_millis() as u64)),
                     (ToolState::Failed, took) => ("err", time.prop("stopped", took.unwrap_or_default().as_millis() as u64)),
@@ -567,20 +567,20 @@ impl App {
                 };
                 ui::row()
                     .key(n)
-                    .role("omp.tray.ev")
+                    .role(screen_role!(self.surface.browser, "tray.ev"))
                     .prop("state", state)
-                    .child(ui::text(line.name.to_owned()).key("tool").role("omp.tray.ev.tool").prop("wrap", "none"))
+                    .child(ui::text(line.name.to_owned()).key("tool").role(screen_role!(self.surface.browser, "tray.ev.tool")).prop("wrap", "none"))
                     .child(
                         ui::text(line.target.replace('\n', " "))
                             .key("text")
-                            .role("omp.tray.ev.text")
+                            .role(screen_role!(self.surface.browser, "tray.ev.text"))
                             .prop("wrap", "none")
                             .prop("truncate", "end")
                             .prop("grow", 1),
                     )
                     .child(time)
             });
-            ui::col().key("tail").role("omp.tray.tail").children(rows).into()
+            ui::col().key("tail").role(screen_role!(self.surface.browser, "tray.tail")).children(rows).into()
         });
         (count, tail)
     }

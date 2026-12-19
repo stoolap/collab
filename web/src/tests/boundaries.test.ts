@@ -28,7 +28,8 @@ function canImport(layer: Layer, file: string, name: string) {
   return layer === "tsp" && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name);
 }
 
-const hasAppIdentity = (source: string) => /\b(?:collab|dock\.(?:line|tray))\b/i.test(source);
+// The Web's reserved view roles are renderer vocabulary, not app IDs or action names.
+const hasAppIdentity = (source: string) => /\b(?:collab\b(?!\.view\.|\\\.view\\\.)|dock\.(?:line|tray)\b)/i.test(source);
 
 test("the engine and link are independent of the TSP view", () => {
   const violations: string[] = [];
@@ -58,6 +59,8 @@ test("the TSP identity guard rejects app IDs and roles, not protocol regions", (
   expect(hasAppIdentity(`child("dock.line.ed")`)).toBe(true);
   expect(hasAppIdentity(`[data-id="dock.tray"]{}`)).toBe(true);
   expect(hasAppIdentity(`[data-role="collab.task"]{}`)).toBe(true);
+  expect(hasAppIdentity(`[data-role="collab.view.tray"]{}`)).toBe(false);
+  expect(hasAppIdentity(String.raw`/^collab\.view\.status\./`)).toBe(false);
   expect(hasAppIdentity(`"main", "dock", "layer", ".cb-main"`)).toBe(false);
 });
 
@@ -80,6 +83,7 @@ function misplacedFiles(files: string[]): string[] {
   const support = new Set([
     "tsp/index.tsx", "tsp/view.tsx", "tsp/store.ts", "tsp/common.tsx", "tsp/parts.ts", "tsp/effects.ts",
     "tsp/terminal.ts", "tsp/sheet.ts", "tsp/theme.css", "tsp/TERN-LICENSE.txt",
+    "tsp/role-names.ts", "tsp/role-prefixes.txt",
     "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/scroll-intent.ts", "tsp/input/tray-keys.ts",
     "tsp/content/blobs.ts", "tsp/content/highlight.tsx", "tsp/content/markdown-tokens.ts", "tsp/content/svg.ts",
     "tsp/content/line-lexer.ts", "tsp/content/source-color-worker.ts", "tsp/content/source-colors.ts",

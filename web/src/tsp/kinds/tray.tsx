@@ -8,7 +8,7 @@ import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { useStore } from "../view";
 
-// The tray as Tern draws `omp.tray` (protocol/surfaces, Tray): the cards in the order sent, a
+// The tray as Tern draws it (protocol/surfaces, Tray): the cards in the order sent, a
 // lane of their states, a closer look above them, and a menu per card. Every action goes on the
 // tray node as Tern sends it, field by field: `{"ev":"action","id":tray,"act","value"}`.
 
@@ -47,8 +47,8 @@ export function useTrayChildren(store: ViewStore, ids: readonly string[]) {
     let peek: { id: string; ref: string } | undefined;
     for (const line of snapshot ? snapshot.split("\n") : []) {
       const [id, role, ref, state, item, look, count, waiting] = line.split("\t");
-      if (role === "omp.tray.peek") peek ??= { id, ref };
-      else if (role === "omp.tray.card" && ref) cards.push({ id, ref, status: status(state), item, look: look === "1", count: Number(count), waiting: waiting === "1" });
+      if (role === "collab.view.tray.peek") peek ??= { id, ref };
+      else if (role === "collab.view.tray.card" && ref) cards.push({ id, ref, status: status(state), item, look: look === "1", count: Number(count), waiting: waiting === "1" });
     }
     return { cards, peek };
   }, [snapshot]);
@@ -61,17 +61,17 @@ function viewing(store: ViewStore, parent: string) {
   let name = "", exit = "", crumb = "";
   for (const editorId of store.node(parent)?.children ?? []) {
     const editor = store.node(editorId);
-    if (!text(editor?.props.role)?.startsWith("omp.editor")) continue;
+    if (!text(editor?.props.role)?.startsWith("collab.view.editor")) continue;
     ids.push(editorId);
     for (const focusId of editor!.children) {
       const focus = store.node(focusId);
-      if (focus?.props.role !== "omp.composer.focus") continue;
+      if (focus?.props.role !== "collab.view.composer.focus") continue;
       ids.push(focusId, ...focus.children);
       for (const id of focus.children) {
         const node = store.node(id);
-        if (node?.props.role === "omp.composer.agent") name = plain(node.props.text);
-        else if (node?.props.role === "omp.composer.exit") exit = id;
-        else if (node?.props.role === "omp.composer.crumb") crumb = "1";
+        if (node?.props.role === "collab.view.composer.agent") name = plain(node.props.text);
+        else if (node?.props.role === "collab.view.composer.exit") exit = id;
+        else if (node?.props.role === "collab.view.composer.crumb") crumb = "1";
       }
     }
   }
@@ -138,7 +138,7 @@ function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entr
 
 function Head({ id, state, viewed, useNodeValue, child }: { id: string; state: Status; viewed: boolean } & Pick<NodeView, "useNodeValue" | "child">) {
   const ids = useNodeValue(id, node => node?.children);
-  return <div data-id={id} className="cb cb-row gap-none" data-role="omp.tray.head">
+  return <div data-id={id} className="cb cb-row gap-none" data-role="collab.view.tray.head">
     <i className="cb-fg cb-deco cb-tray-g" data-g={state} />
     {viewed && <span className="cb-tray-eye"><Icon name="eye" /></span>}
     {ids?.map(child)}
@@ -202,10 +202,10 @@ interface CardProps extends Pick<NodeView, "useNodeValue" | "child"> {
 
 function TrayCard({ card, selected, viewed, line, kill, onClick, onOpen, onMenu, onKill, useNodeValue, child }: CardProps) {
   const node = useNodeValue(card.id, (node: Node | undefined) => node);
-  const head = useNodeValue(card.id, (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "omp.tray.head"));
+  const head = useNodeValue(card.id, (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "collab.view.tray.head"));
   if (!node) return null;
   const p = node.props;
-  return <div data-id={card.id} data-role="omp.tray.card" data-status={card.status} data-item={card.item} data-tone={text(p.tone)}
+  return <div data-id={card.id} data-role="collab.view.tray.card" data-status={card.status} data-item={card.item} data-tone={text(p.tone)}
     data-look={card.look ? undefined : "false"} data-waiting={card.waiting ? "" : undefined} aria-selected={selected} aria-label={text(p.aria)}
     title={text(p.title)} className={classes("cb cb-col gap-none cb-tray-card cb-act", line && "line", kill && "kill", viewed && "viewed")}
     onClick={() => onClick(card)} onDoubleClick={() => onOpen(card)} onContextMenu={e => onMenu(card, e)}>
@@ -529,12 +529,12 @@ function DoneRow({ attrs, ...view }: NodeView) {
 
 /** The tray's roles and the props each takes on top of its kind's; the tray reads its cards, dots and peek as data. */
 export const trayRoles = {
-  "omp.tray": { View: Tray, props: ["main", "quiet", "focus", "peek", "readonly"] },
-  "omp.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting"] },
-  "omp.tray.dot": { props: ["status"] },
-  "omp.tray.peek": { props: ["ref", "detail"] },
-  "omp.tray.time": { View: TrayElapsed, props: [] },
-  "omp.tray.runs": { View: ModelName, props: [] },
-  "omp.tray.ev": { View: Stated, props: ["state"] },
-  "omp.tray.done.item": { View: DoneRow, props: ["ref", "status"] },
+  "collab.view.tray": { View: Tray, props: ["main", "quiet", "focus", "peek", "readonly"] },
+  "collab.view.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting"] },
+  "collab.view.tray.dot": { props: ["status"] },
+  "collab.view.tray.peek": { props: ["ref", "detail"] },
+  "collab.view.tray.time": { View: TrayElapsed, props: [] },
+  "collab.view.tray.runs": { View: ModelName, props: [] },
+  "collab.view.tray.ev": { View: Stated, props: ["state"] },
+  "collab.view.tray.done.item": { View: DoneRow, props: ["ref", "status"] },
 } satisfies Roles;

@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use chrono::{Datelike, Days, Local, NaiveDate};
 use tern_sdk::ui::{self, Node};
 
-use super::tsp::Msg;
+use super::tsp::{Msg, screen_role};
 use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
@@ -64,7 +64,7 @@ struct Calendar {
     cells: [[Option<u8>; WEEKS]; 7],
     active: usize,
     longest: usize,
-    tern: Option<Node<Msg>>,
+    tern: [Option<Node<Msg>>; 2],
 }
 
 fn first_day(today: NaiveDate, weeks: usize) -> NaiveDate {
@@ -119,16 +119,17 @@ impl Activity {
         }
     }
 
-    pub(super) fn tern(&self, cols: u32) -> Option<Node<Msg>> {
+    pub(super) fn tern(&self, cols: u32, browser: bool) -> Option<Node<Msg>> {
         self.render(
             Local::now().date_naive(),
             tern_weeks(cols),
             |calendar, counts| {
-                if let Some(node) = &calendar.tern {
+                let index = usize::from(browser);
+                if let Some(node) = &calendar.tern[index] {
                     return node.clone();
                 }
-                let node = calendar.tern_node(counts);
-                calendar.tern = Some(node.clone());
+                let node = calendar.tern_node(counts, browser);
+                calendar.tern[index] = Some(node.clone());
                 node
             },
             |reason| ui::text(reason.to_owned()).key("activity-calendar").into(),
@@ -186,7 +187,7 @@ impl Calendar {
                 ((count as f64 / max as f64).sqrt() * 4.0).ceil() as u8
             });
         }
-        Self { first, today, weeks, cells, active, longest, tern: None }
+        Self { first, today, weeks, cells, active, longest, tern: [None, None] }
     }
 
     fn dates(&self) -> String {
@@ -208,7 +209,7 @@ impl Calendar {
         })
     }
 
-    fn tern_node(&self, counts: &Counts) -> Node<Msg> {
+    fn tern_node(&self, counts: &Counts, browser: bool) -> Node<Msg> {
         let months: Vec<_> = self.months().collect();
         let cols: Vec<_> = months
             .iter()
@@ -248,18 +249,19 @@ impl Calendar {
             .gap("sm")
             .child(
                 ui::row()
-                    .role("omp.usage.section")
+                    .role(screen_role!(browser, "usage.section"))
                     .gap("sm")
                     .align("center")
-                    .child(ui::text("Activity").role("omp.usage.section.title"))
+                    .child(ui::text("Activity").role(screen_role!(browser, "usage.section.title")))
                     .child(ui::spacer().grow(1.0))
-                    .child(ui::text(self.dates()).role("omp.usage.section.meta")),
+                    .child(ui::text(self.dates()).role(screen_role!(browser, "usage.section.meta"))),
             )
             .child(chart);
         let legend =
             ui::chart(ui::ChartKind::Heatmap).key("scale").size(ui::Size::Md).cells(vec![vec![Some(0.0), Some(0.25), Some(0.5), Some(0.75), Some(1.0)]]);
-        let scale = ui::row().role("omp.usage.legend").gap("sm").align("center").child(ui::text("Less")).child(legend).child(ui::text("More"));
-        let footer = ui::row().role("omp.usage.activity.foot").gap("sm").align("center").child(ui::text(self.summary()));
+        let scale =
+            ui::row().role(screen_role!(browser, "usage.legend")).gap("sm").align("center").child(ui::text("Less")).child(legend).child(ui::text("More"));
+        let footer = ui::row().role(screen_role!(browser, "usage.activity.foot")).gap("sm").align("center").child(ui::text(self.summary()));
         // the scale goes beside the summary only in a full-width panel
         if self.weeks < tern_weeks(0) {
             section.child(footer).child(scale).into()
@@ -319,6 +321,15 @@ mod tests {
     }
 
     #[test]
+    fn activity_cache_keeps_the_role_vocabulary_of_each_screen() {
+        let activity = Activity::from_counts(Counts::new());
+        for browser in [true, false, true, false] {
+            let node = activity.tern(0, browser).unwrap();
+            assert_eq!(node.child_nodes()[0].props()["role"], screen_role!(browser, "usage.section"));
+        }
+    }
+
+    #[test]
     fn activity_calendar_counts_streaks_and_distinguishes_future_days() {
         let today = date(16); // Wednesday
         let empty = Calendar::new(today, WEEKS, &Counts::new());
@@ -328,7 +339,7 @@ mod tests {
         let c = Calendar::new(today, WEEKS, &counts);
         assert_eq!([c.cells[0][52], c.cells[1][52], c.cells[2][52], c.cells[3][52]], [Some(4), Some(2), Some(1), None]);
         assert_eq!(c.summary(), "5 active days · longest streak 3 days");
-        let node = c.tern_node(&counts);
+        let node = c.tern_node(&counts, false);
         let head = &node.child_nodes()[0];
         let footer = &node.child_nodes()[2];
         assert_eq!(head.props()["role"], "omp.usage.section");
@@ -340,7 +351,7 @@ mod tests {
         assert_eq!(chart.props()["tips"][0][52], "14 Dec · 494 turns");
         assert!(chart.props()["tips"][3][52].is_null());
         let one_week = Calendar::new(today, 1, &counts);
-        let phone = one_week.tern_node(&counts);
+        let phone = one_week.tern_node(&counts, false);
         let chart = &phone.child_nodes()[1];
         assert_eq!(chart.props()["tips"][0], serde_json::json!(["14 Dec · 494 turns"]));
         assert_eq!(one_week.summary(), "3 active days · longest streak 3 days");
@@ -376,7 +387,7 @@ mod tests {
         let today = date(16);
         let counts = Counts::from([(date(14), 5), (first_day(today, full), 2), (first_day(today, WEEKS), 9)]);
         let wide = Calendar::new(today, full, &counts);
-        let node = wide.tern_node(&counts);
+        let node = wide.tern_node(&counts, false);
         let chart = &node.child_nodes()[1];
         assert_eq!(chart.props()["size"], "md");
         assert_eq!(chart.props()["cells"][0].as_array().unwrap().len(), full);
@@ -387,7 +398,7 @@ mod tests {
         let footer = &node.child_nodes()[2];
         assert_eq!(footer.child_nodes()[2].child_nodes()[1].props()["size"], "md");
         // a phone: the same cells, the scale under the summary
-        let phone = Calendar::new(today, 22, &counts).tern_node(&counts);
+        let phone = Calendar::new(today, 22, &counts).tern_node(&counts, false);
         assert_eq!(phone.child_nodes()[1].props()["size"], "md");
         assert_eq!(phone.child_nodes()[3].child_nodes()[1].props()["size"], "md");
 
@@ -460,7 +471,7 @@ mod tests {
             assert!(!app.tick_spend_history());
             release.send(()).expect("Spend must open before the store lock is released");
         });
-        let draw = |app: &super::super::App| app.spend.activity.tern(0).unwrap();
+        let draw = |app: &super::super::App| app.spend.activity.tern(0, false).unwrap();
         assert!(draw(&app).to_json().to_string().contains(LOADING));
         let mut lines = Vec::new();
         app.spend.activity.terminal(80, &mut lines);
@@ -482,12 +493,12 @@ mod tests {
         let mut activity = Activity::default();
         activity.request_history();
         activity.load(&store);
-        assert!(activity.tern(0).unwrap().to_json().to_string().contains(UNAVAILABLE));
+        assert!(activity.tern(0, false).unwrap().to_json().to_string().contains(UNAVAILABLE));
         crate::store::init_schema(&db).unwrap();
         activity.load(&store);
-        assert!(activity.tern(0).unwrap().to_json().to_string().contains(UNAVAILABLE));
+        assert!(activity.tern(0, false).unwrap().to_json().to_string().contains(UNAVAILABLE));
         activity.request_history();
         activity.load(&store);
-        assert_eq!(activity.tern(0).unwrap().child_nodes()[1].kind(), "chart");
+        assert_eq!(activity.tern(0, false).unwrap().child_nodes()[1].kind(), "chart");
     }
 }

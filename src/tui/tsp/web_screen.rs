@@ -312,7 +312,7 @@ impl Drive {
         let Some(mut session) = Session::with_terminal(frames::Counted::new(terminal, frames.clone()), super::options().record(None))? else {
             return Ok(());
         };
-        let sf = session.open(SurfaceOptions::inline().title(title).role("omp.session"))?;
+        let sf = session.open(SurfaceOptions::inline().title(title).role(screen_role!(true, "session")))?;
         session.stylesheet(sf, "collab", Some(super::SHEET))?;
         let logo = super::logo_blob(&mut session);
         let spin = session.blob(super::SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();

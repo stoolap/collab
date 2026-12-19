@@ -40,7 +40,8 @@ function gestures(evaluate, send) {
 export async function installKindPage({ evaluate, send }) {
   await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
-    const { webNames } = await import('/src/tsp/sheet.ts');
+    const { webReplayRoles } = await import('/src/tsp/role-names.ts');
+    const { webSelector } = await import('/src/tsp/sheet.ts');
     const host = document.createElement('main');
     host.style.height = '700px';
     document.body.replaceChildren(host);
@@ -54,7 +55,7 @@ export async function installKindPage({ evaluate, send }) {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
       } });
-      for (const record of records) window.kind.accept(record);
+      for (const record of records) window.kind.accept(webReplayRoles(record));
       await tick();
       // Entry fades (a field's note) end before a shot.
       if (settle) await new Promise(r => setTimeout(r, settle));
@@ -67,7 +68,7 @@ export async function installKindPage({ evaluate, send }) {
       const point = target.match(/^(\\d+) (\\d+)$/);
       const layer = root().querySelector('.cb-layer').getBoundingClientRect();
       if (point) return { x: layer.x + Number(point[1]) - 11, y: layer.y + Number(point[2]) - 50 };
-      const el = /^[.[]/.test(target) ? root().querySelector(webNames(target)) : element(target);
+      const el = /^[.[]/.test(target) ? root().querySelector(webSelector(target)) : element(target);
       if (!el) throw new Error("No element " + target);
       // As Tern's harness does, a target out of its scroller's view (a tray card) comes into view first.
       el.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -89,3 +90,7 @@ export const fixtures = new URL("../fixtures/kinds/", import.meta.url);
 export const readLines = path => readFileSync(path, "utf8").trim().split("\n");
 export const readJsonl = path => readLines(path).map(JSON.parse);
 export const readKind = kind => readJsonl(new URL(`${kind}.jsonl`, fixtures)).filter(record => record.dir === "out");
+
+// Tests may inspect a Tern record before the browser maps its roles for replay.
+const [ternRolePrefix] = readLines(new URL("../src/tsp/role-prefixes.txt", import.meta.url)).map(line => line.trim());
+export const ternRole = name => ternRolePrefix + name;

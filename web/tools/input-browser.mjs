@@ -219,15 +219,15 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
       const records = [
         { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
         { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "dock", "s1", null,
-          { id: "dock", k: "col", c: [{ id: "dock.line", k: "col", p: { role: "omp.editor" }, c: [
+          { id: "dock", k: "col", c: [{ id: "dock.line", k: "col", p: { role: "collab.view.editor" }, c: [
             { id: "dock.ed", k: "editor", p: { text: "A draft" } },
-            { id: "dock.bar", k: "row", p: { role: "omp.composer.bar", align: "center" }, c: [
-              { id: "dock.bar.extras", k: "status", p: { role: "omp.composer.extras", grow: 1, transparent: true }, c: [
+            { id: "dock.bar", k: "row", p: { role: "collab.view.composer.bar", align: "center" }, c: [
+              { id: "dock.bar.extras", k: "status", p: { role: "collab.view.composer.extras", grow: 1, transparent: true }, c: [
                 { id: "folder", k: "seg", p: { text: "project", icon: "folder" } },
                 { id: "messages", k: "seg", p: { text: "messages", icon: "inbox" } },
                 { id: "help", k: "seg", p: { text: "Help", side: "right", icon: "keyboard" } },
               ] },
-              { id, k: kind, p: { ...face, role: `omp.composer.${name.toLowerCase()}`, actions: { click: "click" } } },
+              { id, k: kind, p: { ...face, role: `collab.view.composer.${name.toLowerCase()}`, actions: { click: "click" } } },
             ] }] }] }]] } },
       ];
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });

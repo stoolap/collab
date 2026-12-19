@@ -62,19 +62,19 @@
 /* An unknown icon name draws nothing and keeps no slot. */
 .cb-btn-ic:empty, .cb-item-ic:empty { display: none; }
 .cb-button[data-variant="primary"] .cb-kbd { color: var(--theme-on-accent-key); }
-.cb-reader .cb-button:is([data-role="omp.composer.stop"], [data-role="omp.composer.send"]) {
+.cb-reader .cb-button:is([data-role="collab.view.composer.stop"], [data-role="collab.view.composer.send"]) {
   --cb-composer-action-fill: var(--cb-c-accent-fill);
   width: var(--theme-composer-action-size); height: var(--theme-composer-action-size);
   border-radius: 50%; background: var(--cb-composer-action-fill);
 }
-.cb-reader .cb-button[data-role="omp.composer.stop"] { --cb-composer-action-fill: var(--theme-composer-stop-fill); color: var(--theme-page); }
-.cb-reader .cb-button:is([data-role="omp.composer.stop"], [data-role="omp.composer.send"]):hover:not(:disabled) {
+.cb-reader .cb-button[data-role="collab.view.composer.stop"] { --cb-composer-action-fill: var(--theme-composer-stop-fill); color: var(--theme-page); }
+.cb-reader .cb-button:is([data-role="collab.view.composer.stop"], [data-role="collab.view.composer.send"]):hover:not(:disabled) {
   background: color-mix(in srgb, var(--cb-composer-action-fill) 96%, currentColor);
 }
-.cb-reader .cb-button:is([data-role="omp.composer.stop"], [data-role="omp.composer.send"]):disabled { opacity: .45; scale: none; }
-.cb-reader .cb-button[data-role="omp.composer.send"] :is(.cb-btn-ic, .ico) { width: var(--theme-composer-send-size); height: var(--theme-composer-send-size); }
-.cb-reader .cb-button[data-role="omp.composer.stop"] .ico { display: none; }
-.cb-reader .cb-button[data-role="omp.composer.stop"] .cb-btn-ic::before {
+.cb-reader .cb-button:is([data-role="collab.view.composer.stop"], [data-role="collab.view.composer.send"]):disabled { opacity: .45; scale: none; }
+.cb-reader .cb-button[data-role="collab.view.composer.send"] :is(.cb-btn-ic, .ico) { width: var(--theme-composer-send-size); height: var(--theme-composer-send-size); }
+.cb-reader .cb-button[data-role="collab.view.composer.stop"] .ico { display: none; }
+.cb-reader .cb-button[data-role="collab.view.composer.stop"] .cb-btn-ic::before {
   content: ""; width: var(--theme-composer-stop-size); height: var(--theme-composer-stop-size);
   border-radius: var(--theme-composer-stop-radius); background: currentColor;
 }

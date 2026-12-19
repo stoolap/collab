@@ -193,6 +193,9 @@ impl App {
     }
 
     fn screen(&self, frame: DecisionFrame, link: Option<&super::super::browser_link::Link>, folder: Option<&[Node<Msg>]>) -> View<Msg> {
+        #[cfg(test)]
+        // Some test scenes mix browser details with a Tern layout.
+        let role_target = (folder.is_some() == self.surface.browser).then_some(self.surface.browser);
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
@@ -200,7 +203,7 @@ impl App {
             self.record_decisions([None; 3], frame);
             let view = self.close_prompt();
             #[cfg(test)]
-            super::web_registry::check(&view);
+            super::web_registry::check(&view, role_target);
             return view;
         }
         let mut main = self.transcript();
@@ -258,7 +261,7 @@ impl App {
         let view = if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) };
         #[cfg(test)]
         if invite.is_none() {
-            super::web_registry::check(&view);
+            super::web_registry::check(&view, role_target);
         }
         view
     }
@@ -758,10 +761,10 @@ impl App {
             layer.push(
                 ui::overlay()
                     .key("ac")
-                    .role("omp.autocomplete")
+                    .role(screen_role!(self.surface.browser, "autocomplete"))
                     .prop("anchor", serde_json::json!({"caret": EDITOR}))
                     .prop("size", "md")
-                    .child(ui::col().key("sel").role("omp.select").child(list))
+                    .child(ui::col().key("sel").role(screen_role!(self.surface.browser, "select")).child(list))
                     .into(),
             );
         }
@@ -775,7 +778,12 @@ impl App {
         // right (the task in work and how many are done; a click opens the
         // whole list)
         let web = stream_end.is_some();
-        let mut activity = if web { ui::row().key("stream-activity").role("omp.stream.activity") } else { ui::row().key("activity").role("omp.hud.activity") };
+        let browser = self.surface.browser || web;
+        let mut activity = if web {
+            ui::row().key("stream-activity").role(screen_role!(true, "stream.activity"))
+        } else {
+            ui::row().key("activity").role(screen_role!(browser, "hud.activity"))
+        };
         let busy: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).collect();
         let working_since = busy.iter().filter_map(|a| a.since).min();
         if let Some(since) = working_since {
@@ -797,22 +805,24 @@ impl App {
             };
             let working = ui::row()
                 .key("working")
-                .role("omp.working")
+                .role(screen_role!(browser, "working"))
                 .child(spin)
                 .child(ui::node("elapsed").key("time").prop("age", since.elapsed().as_millis() as u64))
-                .child(ui::text("|").key("sep").role("omp.working.sep"))
-                .child(ui::shimmer(label).key("label").role("omp.working.label").mode(ui::ShimmerMode::Classic).palette(ui::ShimmerPalette {
-                    low: Some("dim".into()),
-                    mid: Some("muted".into()),
-                    high: Some("accent".into()),
-                }));
-            activity = activity.child(ui::col().key("status").role("omp.hud.status").child(working));
+                .child(ui::text("|").key("sep").role(screen_role!(browser, "working.sep")))
+                .child(
+                    ui::shimmer(label).key("label").role(screen_role!(browser, "working.label")).mode(ui::ShimmerMode::Classic).palette(ui::ShimmerPalette {
+                        low: Some("dim".into()),
+                        mid: Some("muted".into()),
+                        high: Some("accent".into()),
+                    }),
+                );
+            activity = activity.child(ui::col().key("status").role(screen_role!(browser, "hud.status")).child(working));
         }
         // only while a task waits on the board (open, held, in review or
         // scheduled): with all done, it would say "All done" for good
         let waits = || board.lines().any(|l| board_item(l).is_some());
         if !web && let Some(hud) = self.checklist(board, "hud").filter(|_| self.panel.is_none() && waits()) {
-            activity = activity.child(hud.role("omp.hud.todo"));
+            activity = activity.child(hud.role(screen_role!(browser, "hud.todo")));
         }
         // omp's progress rows over the activity: each check collab runs, and
         // for how long, where it was silent until it passed or failed; its
@@ -831,7 +841,7 @@ impl App {
                 }
                 ui::row()
                     .key(format!("c{id}"))
-                    .role("omp.hud.progress")
+                    .role(screen_role!(browser, "hud.progress"))
                     .prop("justify", "end")
                     .prop("gap", "sm")
                     .prop("align", "center")
@@ -865,12 +875,12 @@ impl App {
             let items = queued.into_iter().map(|(id, body, who)| -> Node<Msg> {
                 let row = ui::row()
                     .key(format!("q{id}"))
-                    .role("omp.queue.item")
+                    .role(screen_role!(self.surface.browser || web, "queue.item"))
                     .prop("align", "center")
                     .prop("gap", "sm")
                     .child(ui::icon(if web { "clock" } else { "corner-down-right" }).key("icon"))
                     .child(ui::text(body.lines().next().unwrap_or_default().to_owned()).key("text"))
-                    .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role("omp.queue.count"));
+                    .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role(screen_role!(self.surface.browser || web, "queue.count")));
                 let steer = ui::button("")
                     .icon(if web { "steering" } else { "send" })
                     .variant(ui::ButtonVariant::Quiet)
@@ -922,12 +932,12 @@ impl App {
                     .children(edit)
                     .into()
             });
-            dock.push(ui::col().key("queue").role("omp.queue").children(items).into());
+            dock.push(ui::col().key("queue").role(screen_role!(self.surface.browser || web, "queue")).children(items).into());
         }
     }
 
     fn dock_composer(&self, dock: &mut Vec<Node<Msg>>, board: &str, why_shown: bool, suggestion_width: usize, folder: Option<&[Node<Msg>]>) -> bool {
-        let mut composer = ui::col().key("line").role("omp.editor");
+        let mut composer = ui::col().key("line").role(screen_role!(self.surface.browser || folder.is_some(), "editor"));
         // nothing said yet: collab's welcome in place of its intro; any
         // other line, as /help's answer, ends it. It names the members, so
         // their tray waits.
@@ -995,17 +1005,19 @@ impl App {
             composer = composer.child(
                 ui::row()
                     .key("focus")
-                    .role("omp.composer.focus")
+                    .role(screen_role!(self.surface.browser || folder.is_some(), "composer.focus"))
                     .prop("align", "center")
                     .prop("gap", "xs")
                     .prop("title", format!("Viewing @{name}: what you send goes to it"))
                     .child(ui::icon("eye").key("icon"))
                     .child(ui::text("Viewing").key("label").prop("wrap", "none"))
-                    .child(ui::text(name.clone()).key("agent").role("omp.composer.agent").prop("wrap", "none"))
+                    .child(
+                        ui::text(name.clone()).key("agent").role(screen_role!(self.surface.browser || folder.is_some(), "composer.agent")).prop("wrap", "none"),
+                    )
                     .child(
                         ui::row()
                             .key("exit")
-                            .role("omp.composer.exit")
+                            .role(screen_role!(self.surface.browser || folder.is_some(), "composer.exit"))
                             .prop("align", "center")
                             .prop("gap", "xs")
                             .prop("title", "Back to the group")
@@ -1022,7 +1034,7 @@ impl App {
             composer = composer.child(ui::text(ui::span(hint).style(ui::Token::Muted)).key("review-hint"));
         }
         if let Some((name, member, _)) = address {
-            composer = composer.child(Self::address_chip(name, member));
+            composer = composer.child(Self::address_chip(name, member, self.surface.browser || folder.is_some()));
         } else if !secret_window {
             // Tern 0.9.54 adds a blank lead when the editor is the first child of omp.editor.
             composer = composer.child(ui::col().key("lead").hidden(true));
@@ -1189,14 +1201,14 @@ impl App {
     /// The composer's bar, as omp's: where the group works at the left
     /// (Tern inserts its folder; Collab supplies the browser's); at the right Stop
     /// while a member works, else the send key.
-    fn address_chip(name: &str, member: Option<&Agent>) -> Node<Msg> {
+    fn address_chip(name: &str, member: Option<&Agent>, browser: bool) -> Node<Msg> {
         let mut row = ui::row()
             .key("address")
-            .role("omp.composer.to")
+            .role(screen_role!(browser, "composer.to"))
             .prop("ref", name)
             .prop("align", "center")
             .prop("gap", "xs")
-            .child(ui::text(format!("@{name}")).key("name").role("omp.composer.to.name").prop("wrap", "none"));
+            .child(ui::text(format!("@{name}")).key("name").role(screen_role!(browser, "composer.to.name")).prop("wrap", "none"));
         if let Some(member) = member {
             let (status, text) = match member.status {
                 Status::Idle => ("done", "Idle"),
@@ -1204,7 +1216,9 @@ impl App {
                 Status::Asking => ("running", "Waiting for approval"),
                 Status::NotStarted | Status::Exited => ("stopped", "Off"),
             };
-            row = row.prop("status", status).child(ui::text(text).key("state").role("omp.composer.to.doing").prop("wrap", "none").prop("truncate", "end"));
+            row = row
+                .prop("status", status)
+                .child(ui::text(text).key("state").role(screen_role!(browser, "composer.to.doing")).prop("wrap", "none").prop("truncate", "end"));
         }
         row.child(
             ui::button("Clear address")
@@ -1220,8 +1234,12 @@ impl App {
     }
 
     pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>, folder: Option<&[Node<Msg>]>) -> Node<Msg> {
-        let mut place =
-            ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1).children(folder.into_iter().flatten().cloned());
+        let mut place = ui::status()
+            .key("extras")
+            .role(screen_role!(self.surface.browser || folder.is_some(), "composer.extras"))
+            .prop("transparent", true)
+            .prop("grow", 1)
+            .children(folder.into_iter().flatten().cloned());
         // the person's inbox follows the folder, as the ratatui rule
         // has it: what is unread in the warning tone (it shows on the
         // text, as its span's color; tern 0.9.55 leaves the icon gray in
@@ -1321,12 +1339,19 @@ impl App {
             place = place.child(ui::seg("Tape").key("tape").prop("icon", "activity").title("Tape").on_click(Msg::Tape(true)));
         }
         let end: Option<Node<Msg>> = if self.stop_button_visible() {
-            Some(ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into())
+            Some(
+                ui::text("")
+                    .key("stop")
+                    .role(screen_role!(self.surface.browser || folder.is_some(), "composer.stop"))
+                    .prop("title", "Stop every member at work")
+                    .on_click(Msg::StopAll)
+                    .into(),
+            )
         } else if self.replying().is_none() {
             Some(
                 ui::node("kbd")
                     .key("send")
-                    .role("omp.composer.send")
+                    .role(screen_role!(self.surface.browser || folder.is_some(), "composer.send"))
                     .prop("keys", serde_json::json!(["enter"]))
                     .prop("title", "Send  ⏎")
                     .on_click(Msg::Submit(self.watched().map(str::to_owned))),
@@ -1334,7 +1359,14 @@ impl App {
         } else {
             None
         };
-        ui::row().key("bar").role("omp.composer.bar").prop("align", "center").prop("gap", "sm").child(place).children(end).into()
+        ui::row()
+            .key("bar")
+            .role(screen_role!(self.surface.browser || folder.is_some(), "composer.bar"))
+            .prop("align", "center")
+            .prop("gap", "sm")
+            .child(place)
+            .children(end)
+            .into()
     }
 
     pub(super) fn stop_button_visible(&self) -> bool {

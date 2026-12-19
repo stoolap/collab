@@ -85,16 +85,16 @@ function HistoryRow({ id, child, useNodeValue }: Pick<NodeView, "child" | "useNo
   const tool = useNodeValue(`${id}.tool`, node => plain(node?.props.text));
   const argument = useNodeValue(`${id}.text`, node => plain(node?.props.text));
   const lineEnd = argument.search(/[\r\n]/);
-  return <div data-role="omp.tray.ev" data-state={state} title={argument || undefined}>
-    {tool ? child(`${id}.tool`) : <span data-role="omp.tray.ev.tool" data-thinking="">Thinking</span>}
-    <span data-role="omp.tray.ev.text">{lineEnd < 0 ? argument : `${argument.slice(0, lineEnd)}…`}</span>
+  return <div data-role="collab.view.tray.ev" data-state={state} title={argument || undefined}>
+    {tool ? child(`${id}.tool`) : <span data-role="collab.view.tray.ev.tool" data-thinking="">Thinking</span>}
+    <span data-role="collab.view.tray.ev.text">{lineEnd < 0 ? argument : `${argument.slice(0, lineEnd)}…`}</span>
     {child(`${id}.time`)}
   </div>;
 }
 
 function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeView, "child" | "useNodeValue"> &
   { card: Card; peek?: string; actions: ReactNode }) {
-  const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "omp.tray.role"));
+  const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "collab.view.tray.role"));
   const elapsed = useNodeValue(part(card, "head.time"), node => node?.id);
   const model = useNodeValue(part(card, "meta.runs"), node => text(node?.props.title));
   const stats = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value) ?? plain(node?.props.text));
@@ -157,7 +157,7 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
       </div>}
       {(history?.length || !peek) && <div className="cb-member-detail-section">
         <div className="cb-member-detail-heading"><span>Recent activity</span>{!!calls && <span>{calls} {calls === 1 ? "call" : "calls"}</span>}</div>
-        {history?.length ? <div className="cb-member-history" data-role="omp.tray.tail">
+        {history?.length ? <div className="cb-member-history" data-role="collab.view.tray.tail">
           {history.map(id => <HistoryRow key={id} id={id} child={child} useNodeValue={useNodeValue} />)}
         </div> : <div className="cb-member-history" aria-label="Loading tool history" role="status">
           {[0, 1, 2].map(row => <div className="cb-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}

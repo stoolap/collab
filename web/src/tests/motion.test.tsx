@@ -4,6 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
+import { webReplayRoles } from "../tsp/role-names";
 import { short, withUnit } from "../tsp/kinds/chart";
 import { formatElapsed } from "../tsp/kinds/motion";
 
@@ -21,7 +22,7 @@ function mount() {
   const $$ = (selector: string) => Array.from(host.firstElementChild!.shadowRoot!.querySelectorAll<HTMLElement>(selector));
   const node = (id: string) => $(`[data-id="${id}"]`);
   const play = (kind: string) => act(() => {
-    for (const message of parseRecording(readFileSync(`fixtures/kinds/${kind}.jsonl`, "utf8"))) if (message.dir === "out") tsp.accept(message);
+    for (const message of parseRecording(readFileSync(`fixtures/kinds/${kind}.jsonl`, "utf8"))) if (message.dir === "out") tsp.accept(webReplayRoles(message));
   });
   const draw = (nodes: unknown[]) => act(() => {
     tsp.accept(out("o", { id: "s" }));
@@ -42,7 +43,7 @@ test("elapsed reads as Tern's short and clock formats", () => {
 test("only changed whole-second digits roll in the working row", () => {
   vi.useFakeTimers();
   const v = mount();
-  v.draw([{ ...node("working", "row", { role: "omp.working" }), c: [
+  v.draw([{ ...node("working", "row", { role: "collab.view.working" }), c: [
     node("time", "elapsed", { age: 839_000 }), node("tenths", "elapsed", { age: 1000 }),
     node("stopped", "elapsed", { stopped: 839_000 }),
   ] }, node("other", "elapsed", { age: 839_000 })]);
@@ -64,12 +65,12 @@ test("only changed whole-second digits roll in the working row", () => {
 test("only the member card timer drops seconds at the minute boundary", () => {
   vi.useFakeTimers();
   const v = mount();
-  const time = (id: string) => node(id, "elapsed", { role: "omp.tray.time", age: 59_900 });
+  const time = (id: string) => node(id, "elapsed", { role: "collab.view.tray.time", age: 59_900 });
   const card = (id: string, item: string) => ({ ...node(id, "col", { item }), c: [
-    { ...node(`${id}.head`, "row", { role: "omp.tray.head" }), c: [time(`${id}.time`)] },
+    { ...node(`${id}.head`, "row", { role: "collab.view.tray.head" }), c: [time(`${id}.time`)] },
   ] });
   v.draw([card("member", "agent"), card("job", "job"),
-    { ...node("peek", "row", { role: "omp.tray.peek.head" }), c: [time("peek.time")] }]);
+    { ...node("peek", "row", { role: "collab.view.tray.peek.head" }), c: [time("peek.time")] }]);
   const times = () => ["member.time", "job.time", "peek.time"].map(id => v.node(id).textContent);
   expect(times()).toEqual(["59.9s", "59.9s", "59.9s"]);
   tick(100);

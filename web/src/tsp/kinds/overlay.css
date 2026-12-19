@@ -46,9 +46,9 @@
 .cb-ov-body > .cb-growing:has(> .cb-viewport) { min-height: 0; }
 .cb-overlay:is(.at-node, .at-caret) .cb-ov-body { padding: var(--theme-space-4); }
 /* A centered, top, bottom, full or docked overlay is a sheet; omp's own overlays keep their looks. */
-:where(.cb-overlay:not([data-role^="omp."], .at-caret, .at-node)) .cb-ov-head { min-height: calc(var(--theme-ui-line) + 2 * var(--theme-space-16)); padding: 0 var(--theme-space-18); }
-:where(.cb-overlay:not([data-role^="omp."], .at-caret, .at-node)) .cb-ov-body { gap: var(--theme-space-16); padding: var(--theme-space-16) var(--theme-space-18); }
-:where(.cb-overlay:not([data-role^="omp."], .at-caret, .at-node)) .cb-ov-card { border-radius: var(--theme-radius-card); font: var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans); }
+:where(.cb-overlay:not([data-role^="collab.view."], .at-caret, .at-node)) .cb-ov-head { min-height: calc(var(--theme-ui-line) + 2 * var(--theme-space-16)); padding: 0 var(--theme-space-18); }
+:where(.cb-overlay:not([data-role^="collab.view."], .at-caret, .at-node)) .cb-ov-body { gap: var(--theme-space-16); padding: var(--theme-space-16) var(--theme-space-18); }
+:where(.cb-overlay:not([data-role^="collab.view."], .at-caret, .at-node)) .cb-ov-card { border-radius: var(--theme-radius-card); font: var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans); }
 .cb-ov-ic { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--cb-t3); }
 .cb-ov-ic .ico { width: 16px; height: 16px; }
 .cb-ov-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

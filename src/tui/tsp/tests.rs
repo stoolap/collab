@@ -29,7 +29,7 @@ fn pairing_code_is_only_in_the_local_tern_view() {
 }
 
 fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) -> Node<Msg> {
-    super::cards::tray_card(a, role, board, None)
+    super::cards::tray_card(a, role, board, None, false)
 }
 
 /// A model on one of the user's endpoints is marked by the endpoint's
@@ -520,14 +520,15 @@ fn keyed<'a>(node: &'a Value, key: &str) -> &'a Value {
 /// The composer bar's facts (`omp.composer.extras`) in the view's dock:
 /// the group's segs are there, as omp's status line is.
 fn extras(app: &App) -> Value {
-    fn find(v: &Value) -> Option<&Value> {
-        if v["p"]["role"] == "omp.composer.extras" {
+    fn find<'a>(v: &'a Value, role: &str) -> Option<&'a Value> {
+        if v["p"]["role"] == role {
             return Some(v);
         }
-        v["c"].as_array()?.iter().find_map(find)
+        v["c"].as_array()?.iter().find_map(|v| find(v, role))
     }
+    let role = screen_role!(app.surface.browser, "composer.extras");
     let dock = app.view().regions()[1].unwrap().to_json();
-    dock.as_array().into_iter().flatten().find_map(find).or_else(|| find(&dock)).expect("the composer bar's facts").clone()
+    dock.as_array().into_iter().flatten().find_map(|v| find(v, role)).or_else(|| find(&dock, role)).expect("the composer bar's facts").clone()
 }
 
 #[test]
@@ -7111,14 +7112,14 @@ fn web_member_bar_keeps_the_members_and_board_above_the_stream() {
     assert_eq!(phase["taskStatus"], "pending");
     assert_eq!(phase["items"][0]["id"], "2");
     let bar = bar.to_json().to_string();
-    assert!(bar.contains("omp.tray.stats") && bar.contains("Compare the export"));
-    assert!(!bar.contains("omp.tray.peek"));
+    assert!(bar.contains(screen_role!(true, "tray.stats")) && bar.contains("Compare the export"));
+    assert!(!bar.contains(screen_role!(true, "tray.peek")));
     let footer = view.regions()[0].unwrap().child_nodes().last().unwrap();
-    assert_eq!(footer.props()["role"], "omp.stream.activity");
+    assert_eq!(footer.props()["role"], screen_role!(true, "stream.activity"));
     assert!(footer.child_nodes().iter().any(|node| node.kind() == "background-jobs"));
     let dock = view.regions()[1].unwrap().to_json().to_string();
     assert!(dock.contains("\"key\":\"tape\""), "{dock}");
-    assert!(!dock.contains("\"item\":\"job\"") && !dock.contains("\"item\":\"agent\"") && !dock.contains("omp.hud.todo"));
+    assert!(!dock.contains("\"item\":\"job\"") && !dock.contains("\"item\":\"agent\"") && !dock.contains(screen_role!(true, "hud.todo")));
 }
 
 #[test]
@@ -7159,13 +7160,13 @@ fn web_member_peek_does_not_change_the_tern_frame() {
     app.on_msg(Msg::MemberBarPeek { name: "working".into(), show: false });
     let view = app.view_for_web(None, now, &[]);
     let bar = view.regions()[2].unwrap().child_nodes().iter().find(|node| node.props().get("role") == Some(&json!("collab.member-bar"))).unwrap();
-    let peek = bar.child_nodes().iter().find(|node| node.props().get("role") == Some(&json!("omp.tray.peek"))).unwrap();
+    let peek = bar.child_nodes().iter().find(|node| node.props().get("role") == Some(&json!(screen_role!(true, "tray.peek")))).unwrap();
     assert_eq!(peek.props()["ref"], "working");
     assert_eq!(peek.props()["detail"]["context"], json!({"limit": 100_000, "used": 40_000}));
     assert_eq!(peek.props()["detail"]["task"], json!({"id": "1", "overBudget": 0.25, "title": "Read the export"}));
     assert!(peek.child_nodes().is_empty());
     let dock = view.regions()[1].unwrap().to_json().to_string();
-    assert!(!dock.contains("\"role\":\"omp.tray\""), "A Web dock without jobs has no tray: {dock}");
+    assert!(!dock.contains(&format!("\"role\":\"{}\"", screen_role!(true, "tray"))), "A Web dock without jobs has no tray: {dock}");
     let web = std::mem::replace(&mut app.surface.screen, tern);
     assert_eq!(bytes(&app.view_for_tern(None, now)), before);
     let tern = std::mem::replace(&mut app.surface.screen, web);
@@ -7176,7 +7177,7 @@ fn web_member_peek_does_not_change_the_tern_frame() {
     assert!(app.member_bar("").props().get("peek").is_none());
     app.agents[2].removed = false;
     app.on_msg(Msg::MemberBarPeek { name: String::new(), show: false });
-    assert!(!app.view_for_web(None, now, &[]).regions()[2].unwrap().to_json().to_string().contains("omp.tray.peek"));
+    assert!(!app.view_for_web(None, now, &[]).regions()[2].unwrap().to_json().to_string().contains(screen_role!(true, "tray.peek")));
     app.surface.screen = tern;
     assert_eq!(bytes(&app.view_for_tern(None, now)), before);
 }
@@ -7193,7 +7194,7 @@ fn web_member_context_stays_unknown_until_the_next_measurement() {
     let bar = app.member_bar("").to_json();
     assert!(bar.to_string().contains("compacted"));
     let context = |bar: serde_json::Value| {
-        bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == "omp.tray.peek").unwrap()["p"]["detail"]["context"].clone()
+        bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == screen_role!(true, "tray.peek")).unwrap()["p"]["detail"]["context"].clone()
     };
     assert!(context(bar).is_null());
     app.agents[2].context = 40_000;
@@ -7212,7 +7213,7 @@ fn web_member_cache_says_what_a_cold_wake_re_sends() {
     app.surface.member_bar_peek = Some(("working".into(), false));
     let cache = |app: &App| {
         let bar = app.member_bar("").to_json();
-        bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == "omp.tray.peek").unwrap()["p"]["detail"]["cache"].clone()
+        bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == screen_role!(true, "tray.peek")).unwrap()["p"]["detail"]["cache"].clone()
     };
     // no context yet: nothing to re-send, no cache row
     assert!(cache(&app).is_null());

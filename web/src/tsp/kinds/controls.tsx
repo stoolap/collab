@@ -36,7 +36,7 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
 }
 
 function ComposerAction({ node, attrs, press, emit }: NodeView) {
-  const stop = node.props.role === "omp.composer.stop";
+  const stop = node.props.role === "collab.view.composer.stop";
   const click = action(node, "click");
   const handlers = ownClick(press(current => action(current, "click"), act => emit({ ev: "action", act })));
   return <button type="button" {...attrs} {...handlers}
@@ -49,8 +49,8 @@ function ComposerAction({ node, attrs, press, emit }: NodeView) {
 
 const composerAction = { props: [], View: ComposerAction, ownClick: true };
 export const composerRoles = {
-  "omp.composer.stop": composerAction,
-  "omp.composer.send": composerAction,
+  "collab.view.composer.stop": composerAction,
+  "collab.view.composer.send": composerAction,
 } satisfies Renderers;
 
 function Buttons({ node: { props: p }, attrs, children }: NodeView) {

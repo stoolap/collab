@@ -594,7 +594,7 @@ fn sdk_web_screen_corpus() {
     web.agent_event(0, AgentEvent::Jobs((0..11).map(|i| (i.to_string(), format!("Watch check {i}"))).collect()));
     web.set_background_open(true);
     let view = web.view_for_web(None, Instant::now(), &[]);
-    save("browser-background", record_view(&temp.path().join("browser-background"), SurfaceOptions::inline(), view), "omp.background.more");
+    save("browser-background", record_view(&temp.path().join("browser-background"), SurfaceOptions::inline(), view), screen_role!(true, "background.more"));
 
     let patch = "diff --git a/demo.txt b/demo.txt\n--- a/demo.txt\n+++ b/demo.txt\n@@ -1 +1 @@\n-old\n+new\n";
     let i = app.entry("cedar", Some(0), Kind::Tool(ToolState::Ok), "Bash git diff".into(), format!("{{}}\n\n── result ──\n{patch}"));

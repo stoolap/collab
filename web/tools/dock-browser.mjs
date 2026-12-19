@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { installKindPage } from "./kind-browser.mjs";
+import { installKindPage, ternRole } from "./kind-browser.mjs";
 
 export async function verifyDockMotion(base, shots, engine, browser) {
   const page = await browser.newPage({ viewport: { width: 1470, height: 850 }, colorScheme: "light", deviceScaleFactor: 2 });
@@ -14,10 +14,10 @@ export async function verifyDockMotion(base, shots, engine, browser) {
   const dock = ops.find(op => op[4]?.id === "dock")[4];
   dock.c = dock.c.filter(node => node.id !== "dock.checks");
   const activity = dock.c.find(node => node.id === "dock.activity");
-  activity.c = activity.c.filter(node => node.p.role === "omp.hud.todo");
+  activity.c = activity.c.filter(node => node.p.role === ternRole("hud.todo"));
   const tray = dock.c.find(node => node.id === "dock.tray");
   tray.p.quiet = true;
-  tray.c = tray.c.filter(node => node.p.role === "omp.tray.card").slice(0, 4);
+  tray.c = tray.c.filter(node => node.p.role === ternRole("tray.card")).slice(0, 4);
   tray.c.forEach(node => { node.p.status = "done"; });
   const main = ops.find(op => op[4]?.id === "main")[4];
   main.c = Array.from({ length: 100 }, (_, i) => ({ id: `line.${i}`, k: "text", p: { text: `Conversation message ${i + 1}` } }));

@@ -78,7 +78,7 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
     };
     let keys = KEYS.iter().map(|(head, keys)| {
         let keys = keys.iter().map(|(ks, what)| (ks.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), *what)).collect();
-        ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(rows(keys).role("collab.keys")).into()
+        ui::section().key(head.to_lowercase()).head(*head).role(screen_role!(web, "hotkeys.group")).child(rows(keys).role("collab.keys")).into()
     });
     // The browser draws this row and handles its action. Tern does not get it.
     let mut groups: Vec<Node<Msg>> = web.then(|| ui::row().key("notify").role("collab.notify").into()).into_iter().chain(keys).collect();
@@ -94,15 +94,16 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
         .child(ui::text(example).key("eg"))
         .child(files.key("files"))
         .child(ui::text("Ctrl+A adds to always allowed; delete a line to take it back.").key("ctrl-a"));
-    groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(rule).into());
+    groups.push(ui::section().key("rules").head("Rules").role(screen_role!(web, "hotkeys.group")).child(rule).into());
     // the commands in two halves side by side, so the long list takes the sheet's width, not one column
     let commands = |c: &[(&str, &'static str)]| c.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
     let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));
-    groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(rows(commands(first)).role("collab.keys")).into());
-    groups.push(ui::section().key("commands2").head("").role("omp.hotkeys.group").child(rows(commands(second)).role("collab.keys")).into());
+    groups
+        .push(ui::section().key("commands").head("Commands").role(screen_role!(web, "hotkeys.group")).child(rows(commands(first)).role("collab.keys")).into());
+    groups.push(ui::section().key("commands2").head("").role(screen_role!(web, "hotkeys.group")).child(rows(commands(second)).role("collab.keys")).into());
     ui::overlay()
         .key("keys")
-        .role("omp.overlay.hotkeys")
+        .role(screen_role!(web, "overlay.hotkeys"))
         .head("Help")
         .size(ui::OverlaySize::Lg)
         .prop("actions", serde_json::json!({"outside": "close"}))
@@ -250,7 +251,7 @@ pub(super) fn tray_status(a: &Agent, failed: bool) -> (&'static str, &'static st
 /// A member's card in the tray: its state as tern's shape, its name, the
 /// turn's time, what it does now, the task it holds and its context; Stop
 /// turn in its menu while it works.
-pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Option<&str>) -> Node<Msg> {
+pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Option<&str>, browser: bool) -> Node<Msg> {
     let (status, tone) = tray_status(a, failure.is_some());
     let working = matches!(a.status, Status::Working | Status::Asking);
     let me = format!("@{}", a.name);
@@ -258,16 +259,16 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
     let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
     let mut head = ui::row()
         .key("head")
-        .role("omp.tray.head")
-        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
-        .child(ui::text(me).key("name").role("omp.tray.name").prop("wrap", "none"));
+        .role(screen_role!(browser, "tray.head"))
+        .child(ui::text("").key("dot").role(screen_role!(browser, "tray.dot")).prop("status", status))
+        .child(ui::text(me).key("name").role(screen_role!(browser, "tray.name")).prop("wrap", "none"));
     // Tern fits these labels to the card it lays out, not a share of the pane.
     if let Some(r) = role.map(Role::name) {
-        head = head.child(ui::text(r).role("omp.tray.role"));
+        head = head.child(ui::text(r).role(screen_role!(browser, "tray.role")));
     }
     // a compaction before its turn's first request is timed while idle too
     if let Some(t) = a.doing_for().filter(|_| working || a.doing_since.is_some()) {
-        head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
+        head = head.child(ui::node("elapsed").key("time").role(screen_role!(browser, "tray.time")).prop("age", t.elapsed().as_millis() as u64));
     }
     // one line each, cut at the card's edge: a long command would run into the next
     let line = |t: String, key: &str, role: &str| ui::text(t).key(key.to_owned()).role(role.to_owned()).prop("wrap", "none").prop("truncate", "end");
@@ -280,12 +281,12 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
                 Some((text, cold)) => ui::text(vec![ui::span(call), ui::span(text).style(if cold { ui::Token::Warning } else { ui::Token::Dim })]),
                 None => ui::text(call),
             });
-            let call = call.key("call").role("omp.tray.call").prop("wrap", "none").prop("truncate", "end");
-            (Some(ui::row().key("doing").role("omp.tray.doing").child(call)), tone)
+            let call = call.key("call").role(screen_role!(browser, "tray.call")).prop("wrap", "none").prop("truncate", "end");
+            (Some(ui::row().key("doing").role(screen_role!(browser, "tray.doing")).child(call)), tone)
         },
         |_| (None, tone),
     );
-    let mut meta = ui::row().key("meta").role("omp.tray.meta");
+    let mut meta = ui::row().key("meta").role(screen_role!(browser, "tray.meta"));
     if let Some((id, _, title)) = owned {
         // a task over its budget says what it cost so far
         let over = a.over.iter().find(|(t, _)| t.to_string() == id).map_or(String::new(), |(_, cost)| format!(" · ${cost:.2} over budget"));
@@ -294,7 +295,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
         }
         // its number alone, never cut, its title on hover: a title cut to
         // the card's room took the model's too
-        let task = ui::text(format!("#{id}{over}")).key("model").role("omp.tray.model").prop("wrap", "none").prop("shrink", 0);
+        let task = ui::text(format!("#{id}{over}")).key("model").role(screen_role!(browser, "tray.model")).prop("wrap", "none").prop("shrink", 0);
         meta = meta.child(task.title(part_of(title).1.to_owned()));
     }
     // the model it runs on, by its name with its version and without its
@@ -307,8 +308,14 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
         // Tern knows the width of this card. The pane's column count does
         // not: the tray can scroll, and an absent meter takes no space.
         // The row clips the name; its title gives the whole name on hover.
-        meta = meta
-            .child(ui::row().key("runs").role("omp.tray.runs").title(runs.to_owned()).prop("shrink", 1).child(ui::text(runs.to_owned()).prop("wrap", "none")));
+        meta = meta.child(
+            ui::row()
+                .key("runs")
+                .role(screen_role!(browser, "tray.runs"))
+                .title(runs.to_owned())
+                .prop("shrink", 1)
+                .child(ui::text(runs.to_owned()).prop("wrap", "none")),
+        );
     }
     if let Some(effort) = a.effort.as_deref() {
         // the glyph alone is no word: a hover names it
@@ -321,7 +328,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
         let stats: Node<Msg> = if a.window > 0 {
             ui::meter()
                 .key("stats")
-                .role("omp.tray.stats")
+                .role(screen_role!(browser, "tray.stats"))
                 .value(a.context as f64 / a.window as f64)
                 .thresholds(ui::Thresholds { warn: Some(0.7), bad: Some(0.9) })
                 .style(ui::MeterStyle::Bar)
@@ -330,16 +337,16 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
                 .prop("shrink", 0)
                 .into()
         } else {
-            line(share, "stats", "omp.tray.stats").prop("shrink", 0).into()
+            line(share, "stats", screen_role!(browser, "tray.stats")).prop("shrink", 0).into()
         };
         meta = meta.child(stats);
     } else if crate::tui::compacted(a) {
         // its size comes with its next request: a word, not an empty bar
-        meta = meta.child(line("compacted".to_owned(), "stats", "omp.tray.stats"));
+        meta = meta.child(line("compacted".to_owned(), "stats", screen_role!(browser, "tray.stats")));
     }
     let mut card = ui::col()
         .key(a.name.clone())
-        .role("omp.tray.card")
+        .role(screen_role!(browser, "tray.card"))
         .prop("item", "agent")
         .prop("ref", &a.name)
         .prop("status", status)
@@ -349,11 +356,12 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
     // where it is in its plan, as omp's todo HUD: "2/5 · Running the tests";
     // only while it works, as a turn often ends with its plan left open
     if let Some(plan) = a.plan.as_ref().filter(|_| matches!(a.status, Status::Working | Status::Asking)) {
-        card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
+        card =
+            card.child(ui::row().key("plan").role(screen_role!(browser, "tray.doing")).child(line(plan.clone(), "plan", screen_role!(browser, "tray.call"))));
     }
     let mut card = card.child(meta);
     if let Some(why) = failure {
-        card = card.child(line(why.to_owned(), "why", "omp.tray.why").tone(ui::Tone::Error));
+        card = card.child(line(why.to_owned(), "why", screen_role!(browser, "tray.why")).tone(ui::Tone::Error));
     }
     if a.status == Status::Asking {
         card = card.prop("waiting", true);
@@ -457,20 +465,20 @@ pub(super) fn job_look(
         Some(crate::runtime::agents::JobOutcome::Passed) => "done",
         None => "running",
     };
-    let elapsed = ui::node("elapsed").key("time").role("omp.tray.time");
+    let elapsed = ui::node("elapsed").key("time").role(screen_role!(web, "tray.time"));
     let elapsed = match completed {
         Some(c) => elapsed.prop("stopped", c.2.as_millis() as u64),
         None => elapsed.prop("age", j.since.elapsed().as_millis() as u64),
     };
     let head = ui::row()
         .key("head")
-        .role("omp.tray.peek.head")
-        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", dot))
-        .child(ui::text(j.what.clone()).key("name").role("omp.tray.name").prop("wrap", "none"))
+        .role(screen_role!(web, "tray.peek.head"))
+        .child(ui::text("").key("dot").role(screen_role!(web, "tray.dot")).prop("status", dot))
+        .child(ui::text(j.what.clone()).key("name").role(screen_role!(web, "tray.name")).prop("wrap", "none"))
         .child(
             ui::text(format!("@{} · {}", a.name, j.id))
                 .key("meta")
-                .role("omp.tray.peek.meta")
+                .role(screen_role!(web, "tray.peek.meta"))
                 .prop("wrap", "none")
                 .prop("truncate", "end")
                 .prop("grow", 1)
@@ -484,12 +492,12 @@ pub(super) fn job_look(
             Msg::Peek(String::new())
         }));
     let report = completed.and_then(|c| c.4.as_deref());
-    let mut body = ui::col().key("tail").role("omp.tray.tail").children(run.map(ci_view));
+    let mut body = ui::col().key("tail").role(screen_role!(web, "tray.tail")).children(run.map(ci_view));
     if run.is_none() || report.is_some() {
         let out = report.map(str::to_owned).unwrap_or_else(|| if tail.is_empty() { "no output yet".to_owned() } else { tail.join("\n") });
-        body = body.child(ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"));
+        body = body.child(ui::text(out).key("out").role(screen_role!(web, "tray.out")).prop("wrap", "none").prop("truncate", "end"));
     }
-    ui::col().key("peek").role("omp.tray.peek").prop("ref", job_ref(a, j)).child(head).child(body).into()
+    ui::col().key("peek").role(screen_role!(web, "tray.peek")).prop("ref", job_ref(a, j)).child(head).child(body).into()
 }
 
 /// A subagent a member sent to the background, as a `job` card in the tray
