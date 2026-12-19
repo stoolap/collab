@@ -156,6 +156,12 @@ function usePeek(expanded: boolean) {
     }, delay);
   };
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  // A pinned rail, by the toggle or by a wider window, ends the peek and its timer.
+  useEffect(() => {
+    if (!expanded) return;
+    window.clearTimeout(timer.current);
+    setPeek(false);
+  }, [expanded]);
   useLayoutEffect(() => {
     const rail = nav.current, start = from.current;
     from.current = undefined;
@@ -172,9 +178,6 @@ function usePeek(expanded: boolean) {
     },
     onPointerLeave() { later(shown ? leaveDelay : undefined, false); },
     onPointerDown() { if (!shown) later(); },
-  }, pin() {
-    later();
-    setPeek(false);
   } };
 }
 
@@ -189,7 +192,7 @@ export function Rail({ options, ids, item, version, project, expanded, canExpand
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
   const name = expanded ? "Collapse toolbar" : "Expand toolbar";
-  const { nav, peek, events, pin } = usePeek(expanded);
+  const { nav, peek, events } = usePeek(expanded);
   return <nav className="sf-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
     style={{ "--sf-rail-open": `${open}px` } as CSSProperties} {...events}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
@@ -205,7 +208,7 @@ export function Rail({ options, ids, item, version, project, expanded, canExpand
     <div className="sf-rail-doors">{grouped("doors")}</div>
     <div className="sf-rail-status">{grouped("status")}</div>
     <div className="sf-rail-bottom">{grouped("bottom")}
-      <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(() => { pin(); toggle(); })}>
+      <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(toggle)}>
         <Icon name="columns" /><span className="sf-rail-label" aria-hidden="true">{name}</span>
         <span id={tip} className="sf-rail-tip" role="tooltip">{name}</span>
       </button>

@@ -112,6 +112,20 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await railWidth(rail, 232, false);
     await page.mouse.move(380, 12);
     await railWidth(rail, 48);
+    // A stored open rail, narrowed, peeks; a wider window pins it and ends the peek, so narrowing again shows it closed.
+    await page.setViewportSize(desktop);
+    await rail.getByRole("button", { name: "Expand toolbar" }).click();
+    await railWidth(rail, 232);
+    await page.mouse.move(380, 12);
+    await page.setViewportSize({ width: 900, height: 900 });
+    await railWidth(rail, 48);
+    await segment(rail, "crew").hover();
+    await railWidth(rail, 232, false);
+    await page.setViewportSize(desktop);
+    await railWidth(rail, 232);
+    await page.mouse.move(380, 12);
+    await page.setViewportSize({ width: 900, height: 900 });
+    await railWidth(rail, 48);
     await page.setViewportSize({ width: 680, height: 900 });
     await rail.waitFor({ state: "hidden" });
     for (const key of ["folder", "unread", "head", "crew"]) {
