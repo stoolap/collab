@@ -114,6 +114,7 @@ impl App {
             watched: HashMap::new(),
             job_reader: None,
             job_readouts: HashMap::new(),
+            completed_jobs: HashMap::new(),
             reading: None,
             ghosts: Vec::new(),
             titles: HashMap::new(),

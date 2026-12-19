@@ -123,7 +123,8 @@ fn a_job_returns_at_once_and_its_end_is_read_once() {
     // the screen lists it as it starts, and not once it ended
     let seen = f.ended();
     assert!(matches!(&seen[0], AgentEvent::Jobs(l) if *l == [(id.clone(), command.to_owned())]));
-    assert!(matches!(seen.last(), Some(AgentEvent::Jobs(l)) if l.is_empty()));
+    assert!(matches!(seen.last(), Some(AgentEvent::JobFinished { id: ended, result: Some((JobOutcome::Failed, report)), jobs })
+        if *ended == id && jobs.is_empty() && report.ends_with("one\ntwo")));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
     let ended = f.one();
     assert_eq!(
@@ -223,7 +224,7 @@ fn a_member_s_end_keeps_each_job_stopped_before_its_group_ends() {
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
         if let Ok((_, e)) = f.rx.recv_timeout(Duration::from_millis(100)) {
-            assert!(matches!(e, AgentEvent::Jobs(_)), "the screen was told of an end");
+            assert!(matches!(e, AgentEvent::Jobs(_) | AgentEvent::JobFinished { result: None, .. }), "the member must not wake");
         }
     }
     assert!(f.jobs.take().is_empty());

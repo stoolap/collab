@@ -1,6 +1,94 @@
 use super::*;
 
 #[test]
+fn background_outcomes_survive_only_as_long_as_needed() {
+    use agents::JobOutcome::{Failed, Passed};
+    use job_output::Readout;
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].harness = harness::Kind::Claude;
+    let job = |id: &str| (id.to_owned(), format!("run {id}"));
+    let ongoing = vec![job("server"), job("failed"), job("stopped"), job("unknown"), job("tests")];
+    let mut initial = ongoing.clone();
+    initial.push(job("passed"));
+    app.agent_event(0, AgentEvent::Jobs(initial));
+    let since = app.agents[0].jobs[0].since;
+    app.agent_event(0, AgentEvent::JobFinished { id: "passed".into(), result: Some((Passed, "done".into())), jobs: ongoing });
+    assert_eq!(app.completed_jobs["alice/passed"].0, Passed);
+    assert_eq!(app.agents[0].jobs[0].since, since);
+
+    let failed = Readout::Tests(crate::nextest::Progress { done: 2, total: 40, failed: 1 }, vec!["assertion failed".into()]);
+    app.job_readouts.insert("alice/tests".into(), Some(failed.clone()));
+    app.job_readouts.insert("alice/stopped".into(), Some(failed.clone()));
+    app.job_readouts.insert("alice/failed".into(), Some(Readout::Tail(vec!["running".into()])));
+    app.job_readouts.insert("alice/unknown".into(), Some(Readout::Tests(crate::nextest::Progress { done: 2, total: 40, failed: 0 }, Vec::new())));
+    app.agent_event(
+        0,
+        AgentEvent::JobFinished { id: "failed".into(), result: Some((Failed, "exit code 1".into())), jobs: vec![job("server"), job("stopped")] },
+    );
+    let native = &app.completed_jobs["alice/failed"];
+    assert_eq!((native.0, native.1.what.as_str(), &native.3, native.4.as_deref()), (Failed, "run failed", &None, Some("exit code 1")));
+    assert_eq!(app.completed_jobs["alice/tests"].3, Some(failed));
+    assert!(!app.completed_jobs.contains_key("alice/unknown"));
+
+    app.agent_event(0, AgentEvent::JobFinished { id: "stopped".into(), result: None, jobs: vec![job("server")] });
+    assert!(!app.completed_jobs.contains_key("alice/stopped"));
+    app.agent_event(0, AgentEvent::JobFinished { id: "server".into(), result: Some((Passed, "done".into())), jobs: Vec::new() });
+    assert!(app.agents[0].jobs.is_empty());
+    assert_eq!(app.completed_jobs.len(), 2);
+    assert!(app.completed_jobs.values().all(|(outcome, ..)| *outcome == Failed));
+    assert!(app.job_readouts.is_empty());
+}
+
+#[test]
+fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() {
+    use agents::JobOutcome::{Failed, Passed};
+    use job_output::Readout;
+    for remove in [false, true] {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents.iter_mut().for_each(|a| a.harness = harness::Kind::Claude);
+        let job = |id: &str| (id.to_owned(), format!("run {id}"));
+        app.agent_event(0, AgentEvent::Jobs(vec![job("pass"), job("fail")]));
+        app.agent_event(1, AgentEvent::Jobs(vec![job("server")]));
+        app.agent_event(0, AgentEvent::JobFinished { id: "pass".into(), result: Some((Passed, "done".into())), jobs: vec![job("fail")] });
+        let structured = Readout::Tests(crate::nextest::Progress { done: 2, total: 8, failed: 0 }, vec!["still running".into()]);
+        app.job_readouts.insert("alice/fail".into(), Some(structured.clone()));
+        app.agent_event(0, AgentEvent::JobFinished { id: "fail".into(), result: Some((Failed, "assertion failed".into())), jobs: Vec::new() });
+        assert_eq!(app.completed_jobs.len(), 2);
+
+        if remove {
+            app.remove("bob");
+        } else {
+            app.agent_event(1, AgentEvent::Exited);
+        }
+        assert!(app.agents[1].jobs.is_empty());
+        assert_eq!(app.completed_jobs.len(), 1);
+        let (outcome, _, _, readout, report) = &app.completed_jobs["alice/fail"];
+        assert_eq!((*outcome, readout.as_ref(), report.as_deref()), (Failed, Some(&structured), Some("assertion failed")));
+    }
+}
+
+#[test]
+fn completed_ci_watch_keeps_its_known_result_without_requiring_a_shell_exit() {
+    use agents::JobOutcome::{Failed, Passed};
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].harness = harness::Kind::Claude;
+    let job = |id: &str| (id.to_owned(), format!("watch {id}"));
+    let ci = |state| ci::Job { state, name: "check".into(), took: String::new(), link: String::new(), why: String::new() };
+    app.agent_event(0, AgentEvent::Jobs(vec![job("pass"), job("fail"), job("running"), job("other")]));
+    for (id, states) in
+        [("pass", vec![ci::State::Pass, ci::State::Skipped]), ("fail", vec![ci::State::Pass, ci::State::Fail]), ("running", vec![ci::State::Queued])]
+    {
+        app.watched.insert(format!("alice/{id}"), Some(states.into_iter().map(ci).collect()));
+    }
+    app.agent_event(0, AgentEvent::Jobs(vec![job("other")]));
+    assert_eq!(app.completed_jobs.len(), 2);
+    assert_eq!(app.completed_jobs["alice/pass"].0, Passed);
+    let (outcome, _, _, retained, _) = &app.completed_jobs["alice/fail"];
+    assert_eq!(*outcome, Failed);
+    assert!(matches!(retained, Some(job_output::Readout::Ci(rows)) if rows[1].state == ci::State::Fail));
+}
+
+#[test]
 fn guarded_member_events_do_not_take_the_general_path() {
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Claude;

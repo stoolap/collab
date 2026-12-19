@@ -869,6 +869,7 @@ struct App {
     watched: HashMap<String, Option<Vec<ci::Job>>>,
     job_reader: Option<mpsc::Sender<job_output::Request>>,
     job_readouts: HashMap<String, Option<job_output::Readout>>,
+    completed_jobs: HashMap<String, job_output::Completed>,
     /// The post My messages shows whole (tern only), else its list.
     reading: Option<usize>,
     /// One next-message suggestion per member, in receipt order. The

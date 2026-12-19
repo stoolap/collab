@@ -583,6 +583,7 @@ impl App {
         // its process runs as the old name, in the old worktree: ended
         // before that moves, as Windows moves no directory a process is
         // in; a rename that fails leaves it to start on its next message
+        self.member_jobs_exited(i);
         let a = &mut self.agents[i];
         a.kill();
         a.on_exit();

@@ -8,6 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::{App, Ev, ci};
 use crate::nextest::{Nextest, Progress};
 use crate::rules::{Word, shell_words};
+use crate::runtime::agents::{Job, JobOutcome};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runner {
@@ -66,6 +67,30 @@ pub(super) enum Readout {
     Tests(Progress, Vec<String>),
     Tail(Vec<String>),
 }
+
+impl Readout {
+    fn outcome(&self) -> Option<JobOutcome> {
+        match self {
+            Self::Ci(jobs) => ci_outcome(jobs),
+            Self::Tests(progress, _) if progress.failed > 0 => Some(JobOutcome::Failed),
+            Self::Tests(progress, _) if progress.total > 0 && progress.done == progress.total => Some(JobOutcome::Passed),
+            _ => None,
+        }
+    }
+}
+
+fn ci_outcome(jobs: &[ci::Job]) -> Option<JobOutcome> {
+    if jobs.iter().any(|j| j.state == ci::State::Fail) {
+        Some(JobOutcome::Failed)
+    } else if !jobs.is_empty() && jobs.iter().all(|j| matches!(j.state, ci::State::Pass | ci::State::Skipped)) {
+        Some(JobOutcome::Passed)
+    } else {
+        None
+    }
+}
+
+pub(super) type Completed = (JobOutcome, Job, Duration, Option<Readout>, Option<String>);
+type JobEnd = (String, Option<(JobOutcome, String)>);
 
 const LINES: usize = 200;
 
@@ -201,6 +226,57 @@ fn log_id(path: &Path) -> LogId {
 }
 
 impl App {
+    /// Keep starts for jobs that stay live. Only a known result survives removal.
+    pub(super) fn update_live_jobs(&mut self, i: usize, now: Vec<(String, String)>, mut finished: Option<JobEnd>) {
+        if !self.agents[i].harness.features().jobs {
+            return;
+        }
+        let a = &mut self.agents[i];
+        let mut before = std::mem::take(&mut a.jobs);
+        a.jobs = now
+            .into_iter()
+            .map(|(id, what)| match before.iter().position(|j| j.id == id) {
+                Some(k) => Job { what, ..before.swap_remove(k) },
+                None => Job { id, what, since: Instant::now(), show_progress: false },
+            })
+            .collect();
+        if before.is_empty() {
+            return;
+        }
+        let active = self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty());
+        for job in before {
+            let key = super::tsp::job_ref(&self.agents[i], &job);
+            let readout = self.finish_job_output(key.clone());
+            let ci = self.watched.get(&key).and_then(Option::as_ref);
+            let (outcome, report) = if finished.as_ref().is_some_and(|(id, _)| *id == job.id) {
+                finished.take().and_then(|(_, result)| result).map_or((None, None), |(outcome, report)| (Some(outcome), Some(report)))
+            } else {
+                (ci.and_then(|jobs| ci_outcome(jobs)).or_else(|| readout.as_ref().and_then(Readout::outcome)), None)
+            };
+            if let Some(outcome) = outcome.filter(|outcome| active || *outcome == JobOutcome::Failed) {
+                let elapsed = job.since.elapsed();
+                // A native report has the final lines. Keep only structured evidence alongside it.
+                let readout = ci.cloned().map(Readout::Ci).or(readout).filter(|value| report.is_none() || !matches!(value, Readout::Tail(_)));
+                self.completed_jobs.insert(key, (outcome, job, elapsed, readout, report));
+            }
+        }
+        if !active {
+            self.clear_passed_jobs();
+        }
+    }
+
+    fn clear_passed_jobs(&mut self) {
+        self.completed_jobs.retain(|_, (outcome, ..)| *outcome == JobOutcome::Failed);
+    }
+
+    pub(super) fn member_jobs_exited(&mut self, i: usize) {
+        self.finish_member_job_outputs(i);
+        self.agents[i].jobs.clear();
+        if !self.completed_jobs.is_empty() && !self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty()) {
+            self.clear_passed_jobs();
+        }
+    }
+
     pub(super) fn watch_job_output(&mut self, key: String, begun: Instant, since: SystemTime, source: Source) {
         if self.job_reader.is_none() {
             self.job_reader = self.tx.clone().and_then(start);
@@ -212,19 +288,21 @@ impl App {
         }
     }
 
-    pub(super) fn finish_job_output(&mut self, key: String) {
-        if self.job_readouts.remove(&key).is_some()
+    fn finish_job_output(&mut self, key: String) -> Option<Readout> {
+        let readout = self.job_readouts.remove(&key);
+        if readout.is_some()
             && let Some(tx) = &self.job_reader
         {
             let _ = tx.send(Request::End(key));
         }
+        readout.flatten()
     }
 
     pub(super) fn finish_member_job_outputs(&mut self, i: usize) {
         let a = &self.agents[i];
         let keys: Vec<_> = a.jobs.iter().map(|j| super::tsp::job_ref(a, j)).collect();
         for key in keys {
-            self.finish_job_output(key);
+            let _ = self.finish_job_output(key);
         }
     }
 

@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use super::shell::Held;
 use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
 use crate::platform::proc;
-use crate::runtime::agents::AgentEvent;
+use crate::runtime::agents::{AgentEvent, JobOutcome};
 use crate::store::Session;
 
 /// The most jobs a member runs at once: a test run, a CI watch and two
@@ -323,9 +323,8 @@ impl Jobs {
         let job = Running { id: id.to_owned(), command: command.to_owned(), path: path.to_owned(), since, pid, stop: Arc::default(), sink: capture.sink() };
         let stop = job.stop.clone();
         running.push(job);
-        let list = listed(&running);
+        let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(listed(&running))));
         drop(running);
-        let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(list)));
         let inner = self.0.clone();
         let watched = id.to_owned();
         let spawned = std::thread::Builder::new().name(format!("job-{id}")).spawn(move || watch(&inner, &watched, child, since, limit, &stop, capture));
@@ -335,9 +334,7 @@ impl Jobs {
             proc::ended(pid);
             let mut running = lock(&self.0.running);
             running.retain(|r| r.id != id);
-            let list = listed(&running);
-            drop(running);
-            let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(list)));
+            let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(listed(&running))));
             return Err(format!("collab cannot watch it: {e}"));
         }
         Ok(())
@@ -537,15 +534,20 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
     let mut running = lock(&inner.running);
     let Some(at) = running.iter().position(|r| r.id == id) else { return };
     let job = running.remove(at);
-    let list = listed(&running);
-    drop(running);
-    let _ = inner.tx.send((inner.ix, AgentEvent::Jobs(list)));
     // stop_all kept its end: the member is ending
     if end == End::Stopped(Why::Closed) {
+        let _ = inner.tx.send((inner.ix, AgentEvent::JobFinished { id: id.to_owned(), result: None, jobs: listed(&running) }));
         return;
     }
     let text = ended(&job, end, start.elapsed());
     let is_error = end != End::Exited(Some(0));
+    let result = (!matches!(end, End::Stopped(_))).then(|| {
+        let outcome = if is_error { JobOutcome::Failed } else { JobOutcome::Passed };
+        (outcome, text.clone())
+    });
+    let event = AgentEvent::JobFinished { id: id.to_owned(), result, jobs: listed(&running) };
+    let _ = inner.tx.send((inner.ix, event));
+    drop(running);
     // one the store cannot keep done is still read: its row is told from
     // started, and a restart before that says its end is unknown
     {

@@ -417,6 +417,12 @@ pub enum AgentEvent {
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.
     Jobs(Vec<(String, String)>),
+    /// A native shell's end and the remaining shells, in one update.
+    JobFinished {
+        id: String,
+        result: Option<(JobOutcome, String)>,
+        jobs: Vec<(String, String)>,
+    },
     /// A native member's background job ended: its end waits in the
     /// member's inbox until a turn takes it.
     JobEnded,
@@ -509,6 +515,12 @@ pub struct Job {
     pub since: Instant,
     /// A test run or CI watch can appear before it reports a count.
     pub show_progress: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobOutcome {
+    Passed,
+    Failed,
 }
 
 /// How many side questions (/btw) a member's next one carries.

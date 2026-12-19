@@ -550,7 +550,7 @@ impl App {
             self.api_attempt(i, agents::ApiAttempt::Discard(None));
         }
         if matches!(e, AgentEvent::Exited | AgentEvent::LaunchFailed(_)) {
-            self.finish_member_job_outputs(i);
+            self.member_jobs_exited(i);
         }
         // a status is its turn's alone: an end that shows none drops it
         if matches!(e, AgentEvent::Exited | AgentEvent::LaunchFailed(_)) || (matches!(e, AgentEvent::TurnEnd { .. }) && self.agents[i].resuming) {
@@ -888,23 +888,8 @@ impl App {
                 }
             }
             AgentEvent::Compacted { auto, before, after, summary } => self.member_compacted(i, name, auto, before, after, summary),
-            // The shells it runs in the background now. A known shell keeps its start.
-            AgentEvent::Jobs(now) => {
-                if !self.agents[i].harness.features().jobs {
-                    return;
-                }
-                let mut before = std::mem::take(&mut self.agents[i].jobs);
-                self.agents[i].jobs = now
-                    .into_iter()
-                    .map(|(id, what)| match before.iter().position(|j| j.id == id) {
-                        Some(k) => agents::Job { what, ..before.swap_remove(k) },
-                        None => agents::Job { id, what, since: std::time::Instant::now(), show_progress: false },
-                    })
-                    .collect();
-                for j in before {
-                    self.finish_job_output(format!("{name}/{}", j.id));
-                }
-            }
+            AgentEvent::Jobs(now) => self.update_live_jobs(i, now, None),
+            AgentEvent::JobFinished { id, result, jobs } => self.update_live_jobs(i, jobs, Some((id, result))),
             // a native member's job ended: idle, collab starts its turn for
             // it; working, its next request or its turn's end takes it
             AgentEvent::JobEnded => {
