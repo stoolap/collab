@@ -115,9 +115,20 @@
 .cb-reader .cb-dock > [data-role="omp.queue"] { overflow-x: hidden; }
 .cb-reader .cb-dock [data-role="omp.queue.item"] { padding-inline: var(--theme-dock-row-inset); }
 .cb-reader .cb-dock [data-role="omp.queue.item"] > .cb-text {
-  flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.cb-reader .cb-dock [data-role="omp.queue.item"] > :is(.cb-row, .cb-button) { flex-shrink: 0; }
+/* Give the message the room left by the wait list, but keep a short prefix. */
+.cb-reader .cb-dock [data-role="omp.queue.item"] > .cb-text:not([data-role="omp.queue.count"]) { flex: 1 1 0; min-width: 4ch; }
+.cb-reader .cb-dock [data-role="omp.queue.item"] > [data-role="omp.queue.count"] { flex: 0 1 auto; min-width: 0; }
+.cb-reader .cb-dock [data-role="omp.queue.item"] > :not(.cb-text) { flex: none; }
+.cb-reader .cb-dock [data-role="omp.queue.item"] > :is(.cb-icon, .cb-button) { color: var(--theme-muted); }
+.cb-reader .cb-dock [data-role="omp.queue.item"] > .cb-button {
+  width: 24px; height: 24px; min-height: 24px;
+}
+.cb-reader .cb-dock [data-role="omp.queue.item"] > .cb-button:focus-visible {
+  outline: 2px solid var(--theme-accent); outline-offset: -2px;
+}
+.cb-reader .cb-dock [data-role="omp.queue.item"] :is(.cb-btn-ic, .ico) { width: 16px; height: 16px; }
 
 .cb-surface { --omp-jobs-dot: .45em; }
 [data-role="omp.hud.jobs"] { gap: calc(var(--omp-role-gap) / 2); }

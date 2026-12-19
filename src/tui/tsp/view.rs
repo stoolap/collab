@@ -860,10 +860,44 @@ impl App {
         // or held for a restart), and whom each waits on
         let queued = self.queued();
         if !queued.is_empty() {
-            // the one Alt+↑ takes back says so, as omp's queue does
+            // The newest message that no member has is the one Alt+↑ takes back.
             let editable = queued.iter().rev().map(|q| q.0).find(|&id| self.cancellable(id));
             let items = queued.into_iter().map(|(id, body, who)| -> Node<Msg> {
-                let cancel = self.cancellable(id) && Some(id) != editable;
+                let row = ui::row()
+                    .key(format!("q{id}"))
+                    .role("omp.queue.item")
+                    .prop("align", "center")
+                    .prop("gap", "sm")
+                    .child(ui::icon(if web { "clock" } else { "corner-down-right" }).key("icon"))
+                    .child(ui::text(body.lines().next().unwrap_or_default().to_owned()).key("text"))
+                    .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role("omp.queue.count"));
+                let steer = ui::button("")
+                    .icon(if web { "steering" } else { "send" })
+                    .variant(ui::ButtonVariant::Quiet)
+                    .key("steer")
+                    .size(ui::ButtonSize::Sm)
+                    .prop("title", self.steer_title(&who))
+                    .on_click(Msg::SteerQueued(id, who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect()));
+                let cancellable = self.cancellable(id);
+                if web {
+                    return row
+                        .children(cancellable.then(|| {
+                            ui::button("")
+                                .icon("pencil-edit")
+                                .variant(ui::ButtonVariant::Quiet)
+                                .key("edit")
+                                .size(ui::ButtonSize::Sm)
+                                .prop("aria", "Edit")
+                                .prop(
+                                    "title",
+                                    if Some(id) == editable { "Edit: take it back to the composer (Alt+Up)" } else { "Edit: take it back to the composer" },
+                                )
+                                .on_click(Msg::CancelQueued(id))
+                        }))
+                        .child(steer.prop("aria", "Steer"))
+                        .into();
+                }
+                let cancel = cancellable && Some(id) != editable;
                 let edit = (Some(id) == editable).then(|| {
                     ui::row().key("edit").prop("align", "center").prop("gap", "xs").child(ui::kbd(["alt", "up"]).key("keys")).child(
                         ui::button("Edit")
@@ -874,25 +908,7 @@ impl App {
                             .on_click(Msg::CancelQueued(id)),
                     )
                 });
-                ui::row()
-                    .key(format!("q{id}"))
-                    .role("omp.queue.item")
-                    .prop("align", "center")
-                    .prop("gap", "sm")
-                    .child(ui::icon("corner-down-right").key("icon"))
-                    .child(ui::text(body.lines().next().unwrap_or_default().to_owned()).key("text"))
-                    .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role("omp.queue.count"))
-                    // quiet icons, their names as tooltips: buttons were too
-                    // loud on the row
-                    .child(
-                        ui::button("")
-                            .icon("send")
-                            .variant(ui::ButtonVariant::Quiet)
-                            .key("steer")
-                            .size(ui::ButtonSize::Sm)
-                            .prop("title", self.steer_title(&who))
-                            .on_click(Msg::SteerQueued(id, who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect())),
-                    )
+                row.child(steer)
                     // only while no member has it
                     .children(cancel.then(|| {
                         ui::button("")

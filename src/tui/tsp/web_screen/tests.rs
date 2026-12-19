@@ -2,6 +2,8 @@ use super::*;
 use crate::tui::{Ev, tests::app, tsp::EDITOR};
 use serde_json::{Value, json};
 
+mod queued;
+
 const WAIT: Duration = Duration::from_secs(3);
 const PROJECT: &str = "/home/example/projects/collab";
 

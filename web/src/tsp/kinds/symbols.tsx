@@ -6,9 +6,9 @@ import {
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
   FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterRemoveIcon, Folder01Icon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
   GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
-  LeftToRightListBulletIcon, Link04Icon, MinusSignIcon, Note01Icon, Notification03Icon, PauseIcon, PencilEdit01Icon, Plug01Icon,
+  LeftToRightListBulletIcon, Link04Icon, MinusSignIcon, Note01Icon, Notification03Icon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SlidersHorizontalIcon, SourceCodeIcon,
-  SparklesIcon, SquareLock02Icon, StopIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
+  SparklesIcon, SquareLock02Icon, SteeringIcon, StopIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
 } from "@hugeicons/core-free-icons";
 import { useBlob } from "../content/blobs";
@@ -28,9 +28,9 @@ const icons: Record<string, typeof Activity03Icon> = {
   help: HelpCircleIcon, history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon,
   lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
   lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
-  pause: PauseIcon, pen: PencilEdit01Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
+  pause: PauseIcon, pen: PencilEdit01Icon, "pencil-edit": PencilEdit02Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
   send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon,
-  square: StopIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
+  square: StopIcon, steering: SteeringIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
   success: Tick02Icon, done: Tick02Icon, error: Cancel01Icon, failed: Cancel01Icon, warning: Alert02Icon, pending: Clock01Icon, time: Clock01Icon,
   git: GitBranchIcon, host: ServerIcon, agent: UserIcon, agents: UserIcon, session: HistoryIcon, bash: TerminalIcon, shell: TerminalIcon,
   interaction: KeyboardIcon, memory: Brain02Icon, thinking: SparklesIcon, model: SparklesIcon, advisor: SparklesIcon,
