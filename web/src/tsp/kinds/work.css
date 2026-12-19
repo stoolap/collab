@@ -274,6 +274,7 @@
   .cb-progress { max-inline-size: min(18ch, 12vw); }
   [data-role="collab.view.hud.progress"] > :last-child { width: auto; }
   @media (width > 480px) {
+    margin-block-end: var(--theme-space-12);
     :is([data-role="collab.view.working.label"], [data-role="collab.view.working.sep"], [data-role="collab.view.hud.progress"] > .cb-text, .cb-background-mark) {
       font-size: var(--theme-stream-activity-size); line-height: var(--theme-stream-activity-line);
     }

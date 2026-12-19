@@ -18,9 +18,16 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const popup = reader.getByRole("group", { name: "Background jobs" });
       const dock = reader.locator(".cb-dock"), composer = reader.locator('[data-composer-part="composer"]');
       const geometry = async () => ({ dock: (await dock.boundingBox()).height, composer: await composer.boundingBox() });
+      const spaces = () => reader.evaluate(el => {
+        const composer = el.querySelector('[data-composer-part="composer"]').getBoundingClientRect();
+        const row = el.querySelector('.cb-main').lastElementChild;
+        const box = row.getBoundingClientRect();
+        return { above: box.top - row.previousElementSibling.getBoundingClientRect().bottom, below: composer.top - box.bottom };
+      });
       await composer.waitFor();
       const rest = await geometry();
       assert.equal(await footer.count(), 0);
+      assert.equal((await spaces()).below, 20, "the idle transcript keeps its original space above the composer");
       send(frames.working);
       await footer.locator('[data-role="collab.view.working"]').waitFor();
       await footer.locator('[data-role="collab.checks"]').waitFor();
@@ -66,6 +73,45 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await button.filter({ hasText: "2 background" }).waitFor();
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
+      const checkSpaces = async at => {
+        const measured = await spaces();
+        assert.deepEqual(measured, { above: 20, below: at > 480 ? 32 : 20 }, `activity spacing at ${at}px (${scheme})`);
+        console.log(`Chromium: ${at}px activity space above/below: ${measured.above}/${measured.below}px`);
+      };
+      const checkShortStream = async at => {
+        const [before, after] = await footer.evaluate(row => {
+          const previous = row.previousElementSibling;
+          const earlier = Array.from(row.parentElement.children).slice(0, -2);
+          const viewport = row.closest('.cb-main-viewport');
+          const composer = row.closest('.cb-reader').querySelector('[data-composer-part="composer"]');
+          const measure = () => {
+            const box = row.getBoundingClientRect();
+            const last = previous.getBoundingClientRect();
+            return { above: box.top - last.bottom, below: composer.getBoundingClientRect().top - box.bottom,
+              lastTop: last.top, scroll: viewport.scrollHeight - viewport.clientHeight };
+          };
+          const displays = earlier.map(el => el.style.display);
+          const margin = row.style.marginBlockEnd;
+          try {
+            earlier.forEach(el => { el.style.display = 'none'; });
+            row.style.marginBlockEnd = '0px';
+            const before = measure();
+            row.style.marginBlockEnd = margin;
+            return [before, measure()];
+          } finally {
+            row.style.marginBlockEnd = margin;
+            earlier.forEach((el, i) => { el.style.display = displays[i]; });
+          }
+        });
+        const added = at > 480 ? 12 : 0;
+        assert.equal(before.below, 20);
+        assert.ok(after.above >= 20);
+        assert.deepEqual(after, { above: before.above - added, below: 20 + added, lastTop: before.lastTop, scroll: 0 },
+          `the short stream gives up only flexible space at ${at}px (${scheme})`);
+        assert.equal(before.scroll, 0);
+        console.log(`Chromium: ${at}px short stream above/below: ${before.above}/${before.below}px → ${after.above}/${after.below}px`);
+      };
+      await checkSpaces(width);
       const checks = footer.locator('[data-role="collab.checks"]');
       assert.match(await checks.textContent(), /2 failed/);
       if (width === 1440) {
@@ -90,6 +136,8 @@ export async function verifyActivity(base, browser, corpus, shots) {
         await rail.getByRole("button", { name: "Expand toolbar" }).waitFor();
         await page.setViewportSize({ width: 1024, height: 900 });
         await linesUp("at 1024px");
+        await checkSpaces(1024);
+        await page.screenshot({ path: join(shots, `paper-kite-activity-1024-${suffix}.png`) });
         await page.setViewportSize({ width, height: 900 });
       }
 
@@ -130,6 +178,12 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await page.keyboard.press("Escape");
       await popup.waitFor({ state: "hidden" });
       await button.filter({ hasText: "1 background" }).waitFor();
+      await checkShortStream(width);
+      if (width === 1440) {
+        await page.setViewportSize({ width: 1024, height: 900 });
+        await checkShortStream(1024);
+        await page.setViewportSize({ width, height: 900 });
+      }
       send(frames.idle);
       await footer.waitFor({ state: "detached" });
       assert.deepEqual(await geometry(), rest, "going idle leaves the dock and composer in place");
