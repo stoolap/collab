@@ -110,6 +110,8 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     };
     await page.waitForFunction(() => matchMedia("(display-mode: standalone)").matches);
     assert.equal((await state()).visible, false);
+    const railBox = () => reader.locator(".sf-rail").boundingBox();
+    const offRail = await railBox();
     const documentId = await page.evaluate(() => performance.timeOrigin);
     for (const scheme of ["light", "dark"]) {
       await theme(scheme);
@@ -124,7 +126,8 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     const { rect } = await state();
     assert.equal(rect.x, 0, "Linux leaves the controls on the right");
     assert.ok(rect.width < await page.evaluate(() => innerWidth) && rect.height > 0);
-    await bounds(rect);
+    const nativeBar = await bounds(rect);
+    assert.equal((await railBox()).y, nativeBar.y + nativeBar.height, "the rail starts below the member bar divider");
     for (const scheme of ["light", "dark"]) {
       await theme(scheme);
       const matchingTheme = await page.evaluate(() => Array.from(document.querySelectorAll('meta[name="theme-color"]'))
@@ -141,6 +144,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
     await toggle(false);
     assert.equal(await page.evaluate(() => performance.timeOrigin), documentId, "the Chromium button does not reload Paper Kite");
+    assert.deepEqual(await railBox(), offRail, "the off-mode rail returns to its original bounds");
     for (const scheme of ["light", "dark"]) {
       await theme(scheme);
       assert.ok((await bar.screenshot()).equals(off.get(scheme)), "the native-off member bar returns to the same pixels");
@@ -165,7 +169,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
           (rule.conditionText === query || rule.conditionText === "all") && rule.cssText.includes("--sf-title-width"));
         if (!rule) throw new Error("Expected the product's titlebar media rule");
         rule.media.mediaText = "all";
-        for (const [name, size] of Object.entries({ x: rect.x, y: rect.y, width: rect.width, bottom: rect.y + rect.height })) {
+        for (const [name, size] of Object.entries({ x: rect.x, y: rect.y, width: rect.width })) {
           el.style.setProperty(`--sf-title-${name}`, `${size}px`);
         }
       }, { query: overlay, rect });
@@ -183,8 +187,11 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await folder.click();
     const files = reader.locator(".sf-file-sheet[data-beside]");
     await files.locator('.sf-file-row[title="fixtures"]').waitFor();
-    assert.ok((await files.boundingBox()).y >= mac.height);
-    await bounds({ ...mac, width: macWidth });
+    const barWithFiles = await bounds({ ...mac, width: macWidth });
+    const dividerBottom = barWithFiles.y + barWithFiles.height;
+    assert.equal((await railBox()).y, dividerBottom, "the rail starts below the divider with left caption controls");
+    assert.equal((await files.boundingBox()).y, dividerBottom,
+      "the project tree starts below the member bar divider");
     await divider();
     await capture(page, shots, "emulated-mac-files");
     await folder.click();
