@@ -130,12 +130,12 @@ test("existing, emitted, and recorded icon names have a drawing", () => {
     "file-music", "file-play", "file-terminal", "plug", "python", "square-terminal", "zap", "chevron-down", "chevron-left",
     "chevron-right", "chevron-up", "columns", "diff", "funnel-x", "git-commit", "git-pull-request", "lines", "minus", "pause", "pen", "plus",
     "bell", "bold", "brain", "branch", "check", "chev", "clock", "copy", "cpu", "corner-down-right", "eye", "file", "folder", "gauge",
-    "history", "inbox", "info", "italic", "keyboard", "link", "list", "list-checks", "message", "open", "repeat", "search", "send", "server",
+    "history", "inbox", "info", "italic", "link", "list", "list-checks", "message", "open", "repeat", "search", "send", "server",
     "sliders", "sparkle", "square", "terminal", "user", "users", "warn", "x", "x-circle", "success", "done", "error", "failed", "warning",
     "pending", "time", "git-branch", "git", "host", "agent", "agents", "session", "bash", "shell", "settings", "interaction", "memory",
     "sparkles", "thinking", "model", "advisor", "tasks", "plan", "path", "providers",
     // Extra names from computed Rust values: copy rows, reference chips, and notices.
-    "code", "commit", "circle-dot", "reply", "note", "download",
+    "code", "commit", "circle-dot", "help", "reply", "note", "download",
     // Local controls and the placeholder for an image that has not arrived.
     "lock", "image",
     // The model providers' marks that harness.rs, claude.rs and antigravity.rs name.

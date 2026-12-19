@@ -3102,7 +3102,7 @@ fn help_opens_the_keys_panel() {
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     // a seg in the bar opens it too
     let bar = extras(&app);
-    assert!(bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys" && s["p"]["text"] == "Help" && s["p"]["icon"] == "keyboard"));
+    assert!(bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys" && s["p"]["text"] == "Help" && s["p"]["icon"] == "help"));
     // in the composer's bar, as omp's status line: no status row of its
     // own in the dock, which collab's sheet would place
     assert!(!app.view().regions()[1].unwrap().child_nodes().iter().any(|n| n.kind() == "status"));

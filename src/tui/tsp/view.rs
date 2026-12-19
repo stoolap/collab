@@ -1063,7 +1063,7 @@ impl App {
         }
         if !fresh && (restart.is_none() || self.surface.browser) {
             // the keys and commands, a click away, so none has to be known first
-            facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys).into());
+            facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "help").on_click(Msg::Keys).into());
         }
         facts
     }
