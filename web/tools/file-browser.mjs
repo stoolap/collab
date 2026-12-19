@@ -226,11 +226,12 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   const messageCard = node('[data-id="messages"] .sf-ov-card');
   // Headless Chromium cannot change display-mode through CDP. Enable the actual installed-app
   // media rule in the fixture's shadow sheet and leave the real browser mode untouched until then.
+  // Only standalone rules turn on: a rule for window-controls-overlay alone needs the native titlebar.
   const emulateInstalled = async () => assert.deepEqual(await evaluate(`(() => {
     const conditions = [];
     const visit = rules => {
       for (const rule of rules) {
-        if (rule instanceof CSSMediaRule && rule.conditionText.includes('display-mode:')) {
+        if (rule instanceof CSSMediaRule && rule.conditionText.includes('display-mode: standalone')) {
           conditions.push(rule.conditionText);
           rule.media.mediaText = 'all';
         } else if (rule.cssRules) visit(rule.cssRules);
