@@ -894,6 +894,7 @@ async function capturePanels(base, browser, corpus, shots) {
       await panelWidth(panel, 320);
       await capture(page, shots, `paper-kite-inbox-minimum-${scheme}`);
     }, scheme);
+    if (scheme === "light") await verifyInboxKeys(base, browser, corpus);
 
     await withScene(browser, base, tasks, async (page, reader) => {
       const panel = reader.locator('[data-id="layer.board"]');
@@ -904,6 +905,34 @@ async function capturePanels(base, browser, corpus, shots) {
       await capture(page, shots, `paper-kite-tasks-wide-${scheme}`);
     }, scheme);
   }
+}
+
+// The keys go from the focused composer to collab, which answers each with the frame it drew for that key.
+async function verifyInboxKeys(base, browser, corpus) {
+  const frames = Object.fromEntries(await Promise.all(["", "-down", "-read", "-back"].map(async scene =>
+    [scene, await readFile(join(corpus, `paper-kite-inbox-keys${scene}.tsp`))])));
+  const replies = { "\x1b[B": frames["-down"], "\r": frames["-read"], "\x1b[27u": frames["-back"] };
+  const keys = [];
+  await withScene(browser, base, frames[""], async (page, reader) => {
+    const panel = reader.locator('[data-id="layer.inbox"]');
+    const rows = panel.getByRole("option");
+    await rows.nth(1).waitFor();
+    const second = await rows.nth(1).getAttribute("data-id");
+    assert.equal(await rows.first().getAttribute("aria-selected"), "true", "the list opens on its first row");
+    await reader.locator('[data-id="dock.line.ed"]').click();
+    await page.keyboard.press("ArrowDown");
+    await panel.locator(`[data-id="${second}"][aria-selected="true"]`).waitFor();
+    await page.keyboard.press("Enter");
+    await panel.locator('[data-id="layer.inbox.thread"]').waitFor();
+    assert.equal(await panel.getByRole("option").count(), 0, "Enter opens the picked message in place of the list");
+    await page.keyboard.press("Escape");
+    await panel.locator(`[data-id="${second}"][aria-selected="true"]`).waitFor();
+    assert.deepEqual(keys, Object.keys(replies), "the composer sends ↓, Enter and Esc to collab");
+  }, "light", 1, { onInput(packet, socket) {
+    if (packet.startsWith("\x1b_tsp;")) return;
+    keys.push(packet);
+    if (replies[packet]) socket.send(replies[packet]);
+  } });
 }
 
 async function captureAvatars(base, browser, corpus, shots) {
@@ -1144,7 +1173,7 @@ async function dragPanel(page, handle, delta) {
 }
 
 export async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1,
-  { hasTouch = false, onAction, onConnect, appPage } = {}) {
+  { hasTouch = false, onAction, onConnect, onInput, appPage } = {}) {
   const page = appPage ?? await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce", hasTouch });
   try {
     page.setDefaultTimeout(5000);
@@ -1161,12 +1190,12 @@ export async function withScene(browser, base, recording, run, colorScheme = "li
           socket.send(JSON.stringify({ t: "open", key, files: { token: key, max_bytes: 4096 } }));
           socket.send(recording);
           onConnect?.(socket);
-        } else if (onAction && Buffer.isBuffer(message)) {
+        } else if (Buffer.isBuffer(message)) {
           const packet = message.toString();
           if (packet.startsWith("\x1b_tsp;e;") && packet.endsWith("\x1b\\")) {
             const event = JSON.parse(packet.slice("\x1b_tsp;e;".length, -2));
-            if (event.ev === "action") onAction(event, socket);
-          }
+            if (event.ev === "action") onAction?.(event, socket);
+          } else onInput?.(packet, socket);
         }
       });
       socket.send(JSON.stringify({ t: "hello", page: key, files: true }));

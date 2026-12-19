@@ -222,6 +222,34 @@ fn paper_kite_live_scene() {
         }
         save_paper_kite(name, &stream);
     }
+
+    // My messages by keys from an empty composer: ↓ picks the second row, Enter opens it, Esc goes back to the list.
+    use crossterm::event::{KeyCode, KeyEvent};
+    let (mut app, now) = paper_kite_scene(true);
+    app.input.set(String::new());
+    app.panel = Some((Panel::Inbox, 0));
+    assert!(app.inbox().len() >= 2, "My messages needs two rows");
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new("/projects/paper-kite"));
+    for (scene, code, marker) in [
+        ("", None, "layer.inbox.posts"),
+        ("-down", Some(KeyCode::Down), r#""selected":"layer.inbox.posts."#),
+        ("-read", Some(KeyCode::Enter), "layer.inbox.thread"),
+        ("-back", Some(KeyCode::Esc), "layer.inbox.posts"),
+    ] {
+        if let Some(code) = code {
+            app.key(KeyEvent::from(code));
+        }
+        assert_eq!(app.reading.is_some(), scene == "-read", "{scene}: {:?}", app.reading);
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, marker);
+        let wire = String::from_utf8_lossy(&stream);
+        let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+        let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = frame["s"].as_u64().unwrap();
+        tab.ack(&frame);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+        save_paper_kite(&format!("paper-kite-inbox-keys{scene}"), &stream);
+    }
+    assert!(app.reading.is_none(), "Esc goes back to the list");
 }
 
 #[test]

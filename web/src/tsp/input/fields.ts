@@ -338,9 +338,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
     if (isBox(target) && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
       if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
+      // An empty composer's Enter goes to the program as a key: it opens the row picked in a side panel.
       const { text } = model(store, node);
-      if (!text.trim()) return e.preventDefault();
-      if (send(store, node.id, text)) {
+      if (text.trim() && send(store, node.id, text)) {
         expect(store, node, { text: "", cursor: 0 });
         e.preventDefault();
         if (returnsToEnd(store, node)) followEnd();
