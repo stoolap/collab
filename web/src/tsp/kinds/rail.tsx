@@ -228,7 +228,9 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const name = count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
   const title = attrs.title ?? text(p.title);
   const description = title && title !== name ? `${name} · ${title}` : name;
-  const state = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
+  const given = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
+  // Tern's bar keeps a quiet seg pale; in the rail every door draws in the same ink.
+  const state = entry.group === "doors" && given === "muted" ? undefined : given;
   return <div {...attrs} className={`${attrs.className} sf-rail-item`} ref={element} tabIndex={0} aria-label={name}
     role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state}
     onPointerUp={event => event.stopPropagation()}>

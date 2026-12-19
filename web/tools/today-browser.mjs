@@ -30,6 +30,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       for (const chip of ["folder", "unread", "head", "crew"]) {
         await fullyShown(segment(withRail ? rail : reader, chip), `${chip} chip`);
       }
+      if (withRail) await sameDoorInk(rail, `in the closed ${scheme} rail`);
       await capture(page, shots, `paper-kite-today-${scheme}`);
     }
     if (!withRail) return;
@@ -80,10 +81,12 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await fullyShown(project, "short project name");
     assert.equal(await project.textContent(), "paper-kite");
     assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
+    await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
     const expandedDoor = await checkRailEdge(rail, 0);
     await page.emulateMedia({ colorScheme: "dark" });
     await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+    await sameDoorInk(rail, "in the open dark rail");
     await capture(page, shots, "paper-kite-rail-expanded-dark");
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
@@ -257,9 +260,11 @@ async function checkPeek(page, reader, shots) {
   await railWidth(rail, 232, false);
   assert.equal(await door.getByRole("tooltip").isVisible(), false, "the labels show, so the tooltip goes");
   assert.equal(await mainLeft(), left, "the conversation keeps its place under a peek");
+  await sameDoorInk(rail, "in the light peek");
   await capture(page, shots, "paper-kite-rail-peek");
   await page.emulateMedia({ colorScheme: "dark" });
   await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+  await sameDoorInk(rail, "in the dark peek");
   await capture(page, shots, "paper-kite-rail-peek-dark");
   await page.emulateMedia({ colorScheme: "light" });
   await reader.and(page.locator('[data-theme="light"]')).waitFor();
@@ -492,6 +497,12 @@ async function railAt(reader, part) {
     const rail = el.querySelector(".sf-rail"), clip = /^inset\(\S+ ([\d.]+)px/.exec(getComputedStyle(rail).clipPath);
     return { count: moving.length, box: rail.getBoundingClientRect().width, rail: rail.getBoundingClientRect().width - (clip ? parseFloat(clip[1]) : 0) };
   }, part);
+}
+
+// Usage is a quiet seg in Tern's bar; in the rail it draws in the same ink as the other doors.
+async function sameDoorInk(rail, where) {
+  const ink = key => segment(rail, key).evaluate(el => [el, el.querySelector(".ico"), el.querySelector(".sf-rail-label")].map(part => getComputedStyle(part).color));
+  assert.deepEqual(await ink("spend"), await ink("folder"), `Usage must draw in the ink of Project files ${where}`);
 }
 
 async function railWidth(rail, width, pinned = width === 232) {
