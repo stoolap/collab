@@ -8,6 +8,7 @@ const segment = (root, key) => root.locator(`[data-id="dock.line.bar.extras.${ke
 export async function captureToday(base, browser, corpus, shots, mode) {
   await mkdir(shots, { recursive: true });
   if (mode === "--panels") return capturePanels(base, browser, corpus, shots);
+  if (mode === "--avatars") return captureAvatars(base, browser, corpus, shots);
   const withRail = mode === "--rail";
   const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
@@ -363,6 +364,123 @@ async function capturePanels(base, browser, corpus, shots) {
   }
 }
 
+async function captureAvatars(base, browser, corpus, shots) {
+  const identities = new Map();
+  for (const scene of ["conversation", "thread", "members", "mention"]) {
+    const name = `paper-kite-avatars-${scene}`;
+    const recording = await readFile(join(corpus, `${name}.tsp`));
+    for (const scheme of ["light", "dark"]) {
+      await withScene(browser, base, recording, async (page, reader) => {
+        await page.setViewportSize({ ...desktop, height: 1000 });
+        await settle(page);
+        let cedar;
+        if (scene === "conversation") {
+          const transcript = reader.locator(".sf-main-viewport");
+          for (const member of ["cedar", "finch", "moss", "pebble", "juniper", "reed"]) {
+            const avatar = transcript.locator(`.sf-avatar[aria-label="${member}"]`);
+            await fullyShown(avatar.locator(".av-pixel-grid"), member);
+            assert.equal(await avatar.getAttribute("title"), member);
+            if (member === "cedar") cedar = avatar;
+          }
+        } else if (scene === "thread") {
+          cedar = reader.locator('[data-id="layer.inbox"] .sf-ov-head .sf-avatar[aria-label="cedar"]');
+        } else if (scene === "members") {
+          const scopes = reader.locator('[data-id="layer.members"] .pk-scopes');
+          await pixelPalette(scopes.locator(".av-pixel[data-avatar-palette]"));
+          cedar = scopes.locator('.pk-scope[data-v="cedar"]');
+          const finch = scopes.locator('.pk-scope[data-v="finch"]');
+          assert.notEqual(await cedar.locator(".av-pixel-grid path").getAttribute("d"),
+            await finch.locator(".av-pixel-grid path").getAttribute("d"), "two distinct 16 px faces");
+        } else {
+          cedar = reader.locator('[data-id="layer.ac"] .sf-item').filter({ has: page.getByText("@cedar", { exact: true }) });
+        }
+        const face = cedar.locator(".av-pixel[data-avatar-palette]");
+        await fullyShown(face, `${scene} cedar face`);
+        const identity = [await face.getAttribute("data-avatar-palette"), await face.locator(".av-pixel-grid path").getAttribute("d")];
+        if (scene === "conversation") identities.set(scheme, identity);
+        else assert.deepEqual(identity, identities.get(scheme), `cedar has one identity: ${scene} ${scheme}`);
+        await capture(page, shots, `${name}-${scheme}`);
+      }, scheme);
+      if (scene === "conversation") {
+        for (const scale of [1, 2]) await pixelSharpness(base, browser, recording, shots, scheme, scale);
+      }
+    }
+  }
+}
+
+async function pixelPalette(faces) {
+  const tones = await faces.evaluateAll(faces => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const light = color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const weights = [.2126, .7152, .0722];
+      return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3).reduce((sum, byte, i) => {
+        const s = byte / 255;
+        return sum + weights[i] * (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4);
+      }, 0) + .05;
+    };
+    return faces.map(face => {
+      const style = getComputedStyle(face);
+      const ink = light(style.color), fill = light(style.backgroundColor);
+      return [Number(face.dataset.avatarPalette), Math.max(ink, fill) / Math.min(ink, fill)];
+    });
+  });
+  assert.deepEqual(tones.map(([slot]) => slot).sort((a, b) => a - b), Array.from({ length: 10 }, (_, i) => i));
+  for (const [slot, contrast] of tones) assert.ok(contrast >= 3, `palette ${slot}: ${contrast.toFixed(2)}:1`);
+}
+
+async function pixelSharpness(base, browser, recording, shots, scheme, scale) {
+  await withScene(browser, base, recording, async (page, reader) => {
+    const avatar = reader.locator('.sf-main-viewport .sf-avatar[aria-label="cedar"]');
+    await avatar.locator(".av-pixel-grid").waitFor();
+    const sizeStrip = await avatar.evaluate((avatar, sizes) => {
+      const strip = document.createElement("div");
+      strip.style.cssText = "position:fixed;top:0;left:0;z-index:100;display:flex;align-items:center;gap:8px;padding:8px;background:var(--page)";
+      for (const size of sizes) {
+        const clone = avatar.cloneNode(true);
+        clone.classList.remove("s-xs", "s-sm", "s-md", "s-lg");
+        clone.classList.add(`s-${size}`);
+        strip.append(clone);
+      }
+      avatar.closest(".sf-reader").append(strip);
+      const { x, y, width, height } = strip.getBoundingClientRect();
+      const grids = [...strip.children].map(face => {
+        const svg = face.querySelector(".av-pixel-grid");
+        const rect = svg.getBoundingClientRect();
+        return { face: face.getBoundingClientRect().width, x: rect.x - x, y: rect.y - y, edge: rect.width };
+      });
+      return { clip: { x, y, width, height }, grids };
+    }, ["xs", "sm", "md", "lg"]);
+    const { clip, grids } = sizeStrip;
+    assert.deepEqual(grids.map(grid => grid.face), [16, 20, 28, 36]);
+    const png = await page.screenshot({ clip, path: join(shots, `paper-kite-avatars-pixels-${scheme}-${scale}x.png`) });
+    const paints = await page.evaluate(async ({ png, grids, scale }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = image.width;
+      canvas.height = image.height;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(image, 0, 0);
+      return grids.map(({ x, y, edge }) => {
+        const side = edge * scale;
+        const bytes = ctx.getImageData(Math.round(x * scale), Math.round(y * scale), side, side).data;
+        const colors = new Set();
+        for (let i = 0; i < bytes.length; i += 4) colors.add((bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]);
+        return { cell: side / 5, colors: colors.size };
+      });
+    }, { png: png.toString("base64"), grids, scale });
+    for (const { cell, colors } of paints) {
+      assert.ok(Number.isInteger(cell) && cell >= scale, `whole device pixels per cell at ${scale}×`);
+      assert.equal(colors, 2, `only cell and face colors inside the grid at ${scale}×`);
+    }
+  }, scheme, scale);
+}
+
 async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
   const card = panel.locator(".sf-ov-card");
   const { x, y } = await card.boundingBox();
@@ -445,8 +563,8 @@ async function dragPanel(page, handle, delta) {
   await page.mouse.move(380, 12);
 }
 
-async function withScene(browser, base, recording, run, colorScheme = "light") {
-  const page = await browser.newPage({ viewport: desktop, colorScheme, reducedMotion: "reduce" });
+async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1) {
+  const page = await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce" });
   try {
     page.setDefaultTimeout(5000);
     const faults = [];

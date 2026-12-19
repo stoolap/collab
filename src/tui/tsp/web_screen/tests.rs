@@ -213,12 +213,72 @@ fn paper_kite_live_scene() {
         if let Some((_, id)) = panel {
             assert!(wire.contains(&format!(r#""id":"{id}""#)), "Missing {id} in {name}");
         }
-        if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
-            let dir = Path::new(&dir).canonicalize().unwrap();
-            let temp = std::env::temp_dir().canonicalize().unwrap();
-            assert!(dir.starts_with(&temp) && dir != temp);
-            std::fs::write(dir.join(format!("{name}.tsp")), stream).unwrap();
+        save_paper_kite(name, &stream);
+    }
+}
+
+#[test]
+fn paper_kite_avatar_scenes() {
+    use super::super::{Msg, Panel};
+    use crate::runtime::{agents::Status, hub::Posted};
+
+    let names = ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren", "lichen", "fern", "lark"];
+    let text = [
+        "The queue report is ready for review.",
+        "The two saved batches use the same headers.",
+        "I checked the export totals against the report.",
+        "The sample includes the delayed entries.",
+        "The filters match the original comparison.",
+        "The notes are ready to share.",
+    ];
+    for (scene, marker) in [("conversation", text[5]), ("thread", "layer.inbox"), ("members", "layer.members"), ("mention", "layer.ac.sel.list")] {
+        let mut app = App::offline(&names);
+        let now = Instant::now();
+        for agent in &mut app.agents {
+            agent.status = Status::Idle;
         }
+        app.agents[3].status = Status::Working;
+        app.agents[3].since = Some(now);
+        for (i, (name, body)) in names.into_iter().zip(text).enumerate() {
+            app.posted(Posted {
+                id: (i + 1) as i64,
+                author: name.into(),
+                kind: "say".into(),
+                body: body.into(),
+                mentions: Vec::new(),
+                about: Default::default(),
+            });
+            app.entries.last_mut().unwrap().at = format!("09:{:02}:00", 10 + i);
+        }
+        match scene {
+            "thread" => {
+                app.posted(Posted {
+                    id: 7,
+                    author: "cedar".into(),
+                    kind: "say".into(),
+                    body: "@robin Can you check the totals before we share the report?".into(),
+                    mentions: vec!["robin".into()],
+                    about: Default::default(),
+                });
+                app.on_msg(Msg::Inbox);
+                app.on_msg(Msg::Read(Some(app.inbox()[0].0)));
+            }
+            "members" => app.panel = Some((Panel::Members, 0)),
+            "mention" => app.input.set("@".into()),
+            _ => (),
+        }
+        let stream = record_paper_kite(&mut app, now, Path::new("/projects/paper-kite"));
+        assert!(String::from_utf8_lossy(&stream).contains(marker), "Missing {marker} in {scene}");
+        save_paper_kite(&format!("paper-kite-avatars-{scene}"), &stream);
+    }
+}
+
+fn save_paper_kite(name: &str, stream: &[u8]) {
+    if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
+        let dir = Path::new(&dir).canonicalize().unwrap();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(dir.starts_with(&temp) && dir != temp);
+        std::fs::write(dir.join(format!("{name}.tsp")), stream).unwrap();
     }
 }
 
