@@ -9,11 +9,16 @@ type Answer = string | string[];
 type Choice = { value: string; label: string; detail?: string };
 type Question = { id: string; prompt: string; description?: string; choices: Choice[]; multi: boolean; required: boolean; other: boolean };
 const questionDecision = createContext<{ actions: HTMLElement | null; other?: string } | null>(null);
+const pollDecision = { actions: null };
+
+function useDecisionMember({ node, useNodeValue }: NodeView) {
+  return useNodeValue(node.children[0] ?? "", avatar => avatar?.kind === "avatar" ? text(avatar.props.text) : undefined) ?? "";
+}
 
 function AskCard(view: NodeView) {
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
   const { node, useNodeValue, child } = view;
-  const member = useNodeValue(node.children[0] ?? "", avatar => avatar?.kind === "avatar" ? text(avatar.props.text) : undefined);
+  const member = useDecisionMember(view);
   const body = useNodeValue(`${node.id}.body`, n => n?.children);
   const options = body?.find(id => id.startsWith(`${node.id}.body.options`));
   const more = useNodeValue(options ?? "", n => {
@@ -22,11 +27,24 @@ function AskCard(view: NodeView) {
   });
   const other = body?.find(id => id === `${node.id}.body.other`);
   const foot = node.children.find(id => id === `${node.id}.foot`);
-  return <DecisionCard view={view} member={member ?? ""} request="asks you" more={more} status="Needs your answer" tone="blue"
+  return <DecisionCard view={view} member={member} request="asks you" more={more} status="Needs your answer" tone="blue"
     actionHost={setActions} actions={foot && child(foot)}>
     <questionDecision.Provider value={{ actions, other }}>
       {body?.map(id => id !== other && child(id))}
     </questionDecision.Provider>
+  </DecisionCard>;
+}
+
+function PollCard(view: NodeView) {
+  const { node, child } = view;
+  const [, options, why, foot] = node.children;
+  const member = useDecisionMember(view);
+  const poll = object(node.props.poll) ? node.props.poll : {};
+  return <DecisionCard view={view} member={member} request={`opened poll ${number(poll.id) ?? ""}`}
+    more={`${number(poll.voted) ?? 0} of ${number(poll.total) ?? 0} voted`} status="Needs your vote" tone="blue"
+    actions={foot && child(foot)}>
+    <questionDecision.Provider value={pollDecision}>{options && child(options)}</questionDecision.Provider>
+    {why && child(why)}
   </DecisionCard>;
 }
 
@@ -80,6 +98,8 @@ export function Questions(view: NodeView) {
   const decision = useContext(questionDecision);
   const items = useMemo(() => questions(p.items), [p.items]);
   const variant = pick(p.variant, ["inline", "list"]) ?? "steps";
+  const inlineDecision = variant === "inline" && decision !== null;
+  const optionRows = variant === "steps" || inlineDecision;
   const initial = stepOf(p.step, items.length);
   const sent = object(p.answers) ? p.answers : undefined;
   const [local, setLocal] = useState(() => ({ sent, initial, step: initial, edits: new Map<string, Answer>() }));
@@ -130,18 +150,18 @@ export function Questions(view: NodeView) {
         if (!decision || value !== "other") setLocal({ ...state, edits: new Map(state.edits).set(current.id, next) });
         emit({ ev: "change", item: current.id, value: next });
       });
-      return <button key={value} type="button" className={classes("q-choice", variant !== "steps" && "q-chip", on && "on")}
+      return <button key={value} type="button" className={classes("q-choice", !optionRows && "q-chip", on && "on")}
         role={current.multi ? "checkbox" : "radio"} aria-checked={on} disabled={!!decision?.other} {...pressChoice}>
-        {variant === "steps" && <span className={classes("q-mark", current.multi ? "q-box" : "q-dot")} aria-hidden="true">
+        {optionRows && <span className={classes("q-mark", current.multi ? "q-box" : "q-dot")} aria-hidden="true">
           {on && (current.multi ? <Icon name="check" /> : <i className="q-pip" />)}</span>}
-        <span className="q-text"><span className="q-label">{label}</span>{variant === "steps" && detail && <span className="q-detail">{detail}</span>}</span>
-        {on && current.multi && variant !== "steps" && <span className="q-tick" aria-hidden="true"><Icon name="check" /></span>}
-        {i < 9 && <span className="q-key" aria-hidden="true"><Keys keys={[String(i + 1)]} /></span>}
+        <span className="q-text"><span className="q-label">{label}</span>{optionRows && detail && <span className="q-detail">{detail}</span>}</span>
+        {on && current.multi && !optionRows && <span className="q-tick" aria-hidden="true"><Icon name="check" /></span>}
+        {!inlineDecision && i < 9 && <span className="q-key" aria-hidden="true"><Keys keys={[String(i + 1)]} /></span>}
       </button>;
     })}
   </div>;
   const heading = (item: Question) => <div className="q-head"><span className="q-prompt">
-    {variant === "inline" && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && !decision && <span className="q-req" aria-label="required">*</span>}
+    {variant === "inline" && !inlineDecision && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && !decision && <span className="q-req" aria-label="required">*</span>}
     {variant === "inline" && items.length > 1 && <span className="q-count">{step + 1}/{items.length}</span>}</span>
     {item.description && <span className="q-desc">{item.description}</span>}</div>;
   const footButton = (act: string, label: string, allowed: boolean, primary: boolean, run: () => void) => <button type="button" className="cb-button"
@@ -162,7 +182,7 @@ export function Questions(view: NodeView) {
   const stepActions = () => <>{step > 0 && stepButton("back", "Back")}{!decision && <span className="q-fill" />}
     {!current.required && step < items.length - 1 && stepButton("skip", "Skip")}
     {step === items.length - 1 ? submit() : stepButton("next", "Next", !current.required || has(selected))}</>;
-  if (decision) return <div {...attrs} role="form" data-variant={variant}>
+  if (decision) return <div {...attrs} role="form" data-variant={optionRows ? "steps" : variant}>
     <div className="q-body">{heading(current)}{choiceControls}{decision.other && view.child(decision.other)}</div>
     {!decision.other && decision.actions && createPortal(stepActions(), decision.actions)}
   </div>;
@@ -194,4 +214,5 @@ export const questionKinds = {
 
 export const questionRoles = {
   "collab.view.ask": { View: AskCard, props: [] },
+  "collab.view.poll": { View: PollCard, props: ["poll"] },
 } satisfies Roles;

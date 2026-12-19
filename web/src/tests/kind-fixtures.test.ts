@@ -13,8 +13,8 @@ const root = new URL("../../fixtures/", import.meta.url);
 const dir = new URL("kinds/", root);
 const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(name => name.slice(0, -".jsonl".length));
 
-// A fixture of a documented role that Tern draws over a kind: the tray is a `col`.
-const roleFixtures: Readonly<Record<string, string>> = { tray: "collab.view.tray", tape: "collab.view.tape", "tray-keyboard": "collab.view.tray" };
+// A fixture of a documented role drawn over a kind: the tray is a `col`.
+const roleFixtures: Readonly<Record<string, string>> = { tray: "collab.view.tray", tape: "collab.view.tape", "tray-keyboard": "collab.view.tray", poll: "collab.view.poll" };
 // `side` records a non-modal sheet. `work-fold` is the web's synthetic folding scene.
 const kindFixtures: Readonly<Record<string, string>> = { side: "overlay", "work-fold": "tool" };
 // Every kind collab sends.

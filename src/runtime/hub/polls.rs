@@ -44,7 +44,7 @@ impl Hub {
         options.push(NONE);
         let lines = options.join("\n");
         st.session.add_poll(id, author, question, &lines)?;
-        st.open_polls.push(OpenPoll { id, question: question.to_owned(), options: lines, voters: Vec::new() });
+        st.open_polls.push(OpenPoll { id, author: author.to_owned(), question: question.to_owned(), options: lines, voters: Vec::new() });
         st.next_poll += 1;
         body.clear();
         let _ = write!(body, "@all poll {id}: {question}");
@@ -67,6 +67,10 @@ impl Hub {
         }
         out.extend(poll.options.lines().map(str::to_owned));
         Ok(true)
+    }
+
+    pub(crate) fn open_poll_author(&self, id: i64) -> Option<String> {
+        self.lock().open_polls.iter().find(|p| p.id == id).map(|p| p.author.clone())
     }
 
     /// `voter`'s vote on poll `id`: `choice` is an option's number or its

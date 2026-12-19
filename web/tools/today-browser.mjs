@@ -9,6 +9,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   await mkdir(shots, { recursive: true });
   if (mode === "--panels") return capturePanels(base, browser, corpus, shots);
   if (mode === "--avatars") return captureAvatars(base, browser, corpus, shots);
+  if (mode === "--poll") return capturePoll(base, browser, corpus, shots);
   if (mode === "--member-bar") {
     await captureStreamFilter(base, browser, corpus, shots);
     return captureMemberBar(base, browser, corpus, shots);
@@ -1494,6 +1495,67 @@ async function captureAvatars(base, browser, corpus, shots) {
       }
     }
   }
+}
+
+async function capturePoll(base, browser, corpus, shots) {
+  for (const [scene, selected, enabled] of [["empty", null, false], ["picked", "Every open task, parents too", true],
+    ["none", "None of these", false], ["reason", "None of these", true]]) {
+    const recording = await readFile(join(corpus, `paper-kite-poll-${scene}.tsp`));
+    for (const scheme of ["light", "dark"]) {
+      await withScene(browser, base, recording, async (page, reader) => {
+        const card = reader.locator('[data-role="collab.view.poll"]');
+        const vote = card.getByRole("button", { name: "Vote", exact: true });
+        const band = card.locator(".cb-decision-band");
+        await card.getByText("1 of 4 voted").waitFor();
+        assert.equal(await vote.isEnabled(), enabled, scene);
+        assert.deepEqual(await card.getByRole("radio", { checked: true }).locator(".q-label").allTextContents(), selected ? [selected] : []);
+        assert.equal(await card.getByRole("radio").last().locator(".q-label").textContent(), "None of these");
+        for (const viewport of [desktop, { width: 390, height: 844 }]) {
+          await page.setViewportSize(viewport);
+          await settle(page);
+          await fullyShown(card, `${scene} poll at ${viewport.width} px`);
+          const layout = await card.evaluate(el => {
+            const status = el.querySelector(".cb-decision-status").getBoundingClientRect();
+            const actions = el.querySelector(".cb-decision-actions").getBoundingClientRect();
+            return { avatar: el.querySelector(".cb-avatar").getBoundingClientRect().width,
+              overflow: [el, ...el.querySelectorAll(".cb-decision-head, .cb-decision-body, .cb-decision-band")].some(n => n.scrollWidth > n.clientWidth),
+              wrapped: actions.top >= status.bottom };
+          });
+          assert.deepEqual(layout, { avatar: 20, overflow: false, wrapped: viewport.width === 390 });
+          await pollContrast(band);
+          if (scene !== "reason") await capture(page, shots, `paper-kite-poll-${scene}-${scheme}-${viewport.width}`);
+        }
+      }, scheme);
+    }
+  }
+}
+
+async function pollContrast(band) {
+  const results = await band.evaluate(el => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const light = (ink, ...fills) => {
+      ctx.clearRect(0, 0, 1, 1);
+      for (const color of [...fills, ink]) {
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, 1, 1);
+      }
+      const rgb = ctx.getImageData(0, 0, 1, 1).data;
+      return [.2126, .7152, .0722].reduce((sum, weight, i) => {
+        const s = rgb[i] / 255;
+        return sum + weight * (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4);
+      }, .05);
+    };
+    const background = getComputedStyle(el).backgroundColor;
+    return [...el.querySelectorAll(".cb-decision-status, .cb-button")].map(part => {
+      const style = getComputedStyle(part);
+      const fills = [background, style.backgroundColor];
+      const ink = light(style.color, ...fills), fill = light("transparent", ...fills);
+      return [part.textContent, Math.max(ink, fill) / Math.min(ink, fill)];
+    });
+  });
+  for (const [text, contrast] of results) assert.ok(contrast >= 4.5, `${text} band contrast: ${contrast.toFixed(2)}:1`);
 }
 
 async function pixelPalette(faces) {

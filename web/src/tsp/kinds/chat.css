@@ -243,8 +243,10 @@
 .q-hint:empty, .q-other:empty { display: none; }
 .q-foot [aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 
-.cb-decision-card[data-role="collab.view.ask"] .cb-questions { padding: 0; border: 0; background: none; }
+.cb-decision-card .cb-questions { padding: 0; border: 0; background: none; }
 .cb-decision-card[data-role="collab.view.ask"] .cb-decision-body:has(.cb-editor) { max-height: min(42vh, 320px); }
+.cb-decision-card[data-role="collab.view.poll"] .cb-editor { margin-block-start: var(--theme-space-8); }
+.cb-decision-card[data-role="collab.view.poll"] .q-mark { border-width: 2px; }
 .cb-decision-card .q-choice { border-color: transparent; }
 .cb-decision-card .q-choice:not(.on, :hover) { background: transparent; }
 .cb-decision-card .q-choice.on { color: var(--theme-text); background: color-mix(in srgb, var(--theme-accent) 10%, var(--theme-panel)); }

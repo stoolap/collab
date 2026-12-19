@@ -2,6 +2,7 @@ use super::*;
 use crate::tui::{Ev, tests::app, tsp::EDITOR};
 use serde_json::{Value, json};
 
+mod poll;
 mod queued;
 mod usage;
 

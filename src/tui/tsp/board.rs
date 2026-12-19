@@ -285,11 +285,9 @@ impl App {
         Some((id, "/vote ".len() + n.len() + pick.len() + 2))
     }
 
-    /// A card for each open poll the person has not voted on, with its id:
-    /// a box as omp's ask, its options a list, the one picked
-    /// in the composer marked, and whether that is None of these; Vote
-    /// votes it.
-    pub(super) fn ballots(&self) -> Vec<(i64, Node<Msg>, bool)> {
+    /// Each open poll the person has not voted on: its id, options with the
+    /// current pick marked, whether that is None of these, and vote progress.
+    pub(super) fn ballots(&self) -> Vec<(i64, Node<Msg>, bool, String)> {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let mut cards = Vec::new();
@@ -304,10 +302,9 @@ impl App {
                 options.iter().enumerate().map(|(n, o)| serde_json::json!({ "value": (n + 1).to_string(), "label": o })).collect();
             let prefix = format!("/vote {id} ");
             let picked = self.input.text().strip_prefix(&prefix).and_then(|r| r.split(' ').next()).filter(|n| !n.is_empty());
-            let mut card = ui::questions()
-                .key(format!("poll{id}"))
-                .variant(ui::QuestionsVariant::Inline)
-                .hint(format!("poll {id} · {voted} voted"))
+            let card = ui::questions().key(format!("poll{id}")).variant(ui::QuestionsVariant::Inline);
+            let card = if self.surface.browser { card } else { card.hint(format!("poll {id} · {voted} voted")) };
+            let mut card = card
                 .prop(
                     "items",
                     serde_json::json!([{
@@ -320,7 +317,7 @@ impl App {
             }
             let none =
                 picked.and_then(|n| n.parse::<usize>().ok()).and_then(|n| options.get(n.wrapping_sub(1))).is_some_and(|o| o == crate::runtime::hub::NONE);
-            cards.push((id, card.into(), none));
+            cards.push((id, card.into(), none, voted));
         }
         cards
     }

@@ -6247,6 +6247,53 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
 }
 
 #[test]
+fn web_poll_card_keeps_its_opener_count_and_vote_state() {
+    use crate::store::{Session, init_schema};
+    use serde_json::json;
+
+    let db = stoolap::Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let hub = || {
+        let hub = crate::runtime::hub::Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        hub.set_person("robin");
+        hub.set_roster(vec!["alice".into()]);
+        std::sync::Arc::new(hub)
+    };
+    let mut app = app();
+    app.hub = hub();
+    app.surface.browser = true;
+    let mut out = String::new();
+    app.hub.open_poll("alice", "Ship it?", &["yes", "no"], i64::MAX, &mut out).unwrap();
+    let card = |app: &App, voted| {
+        let view = app.view_for_web(None, Instant::now(), &[]);
+        let ball = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props()["key"] == "ballot").unwrap();
+        let ball = ball.to_json();
+        assert_eq!(ball["p"]["role"], "collab.view.poll");
+        assert_eq!(ball["p"]["poll"], json!({ "id": 1, "voted": voted, "total": 2 }));
+        assert_eq!(ball["c"][0]["k"], "avatar");
+        assert_eq!(ball["c"][0]["p"]["text"], "alice");
+        assert_eq!(ball["c"][1]["p"]["items"][0]["choices"][2]["label"], "None of these");
+        assert!(ball["c"][1]["p"].get("hint").is_none());
+        ball
+    };
+    card(&app, 0);
+    app.hub.vote(1, "alice", "1", "", &mut out).unwrap();
+    card(&app, 1);
+    app.hub = hub();
+    for (input, placeholder, disabled) in [
+        ("", "Pick an option first", true),
+        ("/vote 1 1 ", "Why (optional)", false),
+        ("/vote 1 3  ", "Why none fits (needed)", true),
+        ("/vote 1 3 Later is better", "Why none fits (needed)", false),
+    ] {
+        app.input.set(input.into());
+        let ball = card(&app, 1);
+        assert_eq!(ball["c"][2]["p"]["placeholder"], placeholder);
+        assert_eq!(ball["c"][3]["c"][1]["p"]["disabled"], disabled);
+    }
+}
+
+#[test]
 fn a_tasks_way_to_master_is_one_kind_of_step() {
     let mut app = app();
     for (post, (topic, text)) in [

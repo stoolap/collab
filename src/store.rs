@@ -509,6 +509,7 @@ pub struct Poll {
 
 pub(crate) struct OpenPoll {
     pub id: i64,
+    pub author: String,
     pub question: String,
     pub options: String,
     pub voters: Vec<String>,
@@ -557,7 +558,7 @@ impl Session {
             poll_get: db.prepare("SELECT author, question, options, status FROM polls WHERE id = $1")?,
             poll_close: db.prepare("UPDATE polls SET status = 'closed' WHERE id = $1 AND status = 'open'")?,
             poll_cards: db.prepare(
-                "SELECT p.id, p.question, p.options, v.voter FROM polls p LEFT JOIN votes v ON v.poll = p.id WHERE p.status = 'open' ORDER BY p.id",
+                "SELECT p.id, p.author, p.question, p.options, v.voter FROM polls p LEFT JOIN votes v ON v.poll = p.id WHERE p.status = 'open' ORDER BY p.id",
             )?,
             vote_add: db.prepare("INSERT INTO votes (poll, voter, choice, reason) VALUES ($1, $2, $3, $4)")?,
             votes: db.prepare("SELECT voter, choice, reason FROM votes WHERE poll = $1 ORDER BY id")?,
@@ -1065,9 +1066,9 @@ impl Session {
             let r = rows.current_row();
             let id = int(r, 0);
             if open.last().is_none_or(|p: &OpenPoll| p.id != id) {
-                open.push(OpenPoll { id, question: text(r, 1).to_owned(), options: text(r, 2).to_owned(), voters: Vec::new() });
+                open.push(OpenPoll { id, author: text(r, 1).to_owned(), question: text(r, 2).to_owned(), options: text(r, 3).to_owned(), voters: Vec::new() });
             }
-            if let Some(voter) = r.get(3).and_then(Value::as_str)
+            if let Some(voter) = r.get(4).and_then(Value::as_str)
                 && let Some(p) = open.last_mut()
             {
                 p.voters.push(voter.to_owned());

@@ -148,6 +148,9 @@
   --decision-primary-fill: var(--theme-accent); --decision-primary-ink: var(--theme-decision-blue-button-ink);
 }
 .cb-decision-actions { display: flex; }
+.cb-decision-card[data-role="collab.view.poll"] .cb-decision-actions .cb-button[aria-disabled="true"] {
+  opacity: 1; color: var(--decision-ink); background: var(--decision-fill); box-shadow: inset 0 0 0 1px var(--theme-line);
+}
 @container (width <= 390px) {
   .cb-decision-status { flex-basis: 100%; }
 }

@@ -477,17 +477,27 @@ impl App {
         } else if let Some(card) = self.question_card() {
             dock.push(card);
         }
-        // a poll the person has not voted on is over the composer, as
-        // omp's ask, so the stream does not lose it; one at
-        // a time, the oldest first, the rest in the footer bar; as wide as
-        // the stream; a popup as omp's ask: one
-        // raised box, its "Poll" tag, the options, the why, then Later and
-        // Vote under a hairline
+        // Keep the oldest pending poll above the composer. The other polls
+        // stay in the footer bar.
         let mut why_shown = false;
         let mut shown_poll = None;
-        if let Some((id, card, none)) = self.ballots().into_iter().find(|(id, ..)| !self.put_off.contains(id)) {
+        if let Some((id, card, none, progress)) = self.ballots().into_iter().find(|(id, ..)| !self.put_off.contains(id)) {
+            let web = self.surface.browser;
+            let shell = if web {
+                let counts = progress.split_once('/').and_then(|(v, t)| Some((v.parse::<usize>().ok()?, t.parse::<usize>().ok()?)));
+                // A member can close the poll after the board snapshot.
+                let (Some((voted, total)), Some(author)) = (counts, self.hub.open_poll_author(id)) else { return (false, None) };
+                ui::col()
+                    .key("ballot")
+                    .role("collab.view.poll")
+                    .prop("poll", serde_json::json!({ "id": id, "voted": voted, "total": total }))
+                    .child(self.member_avatar(&author).key("avatar"))
+            } else {
+                choice_card("ballot", "Poll")
+            };
             shown_poll = Some(Decision::Poll(id));
             let later = ui::button("Later").key("later").prop("title", "Put it off: its seg in the bar brings it back").on_click(Msg::Later(id));
+            let later = if web { later.variant(ui::ButtonVariant::Quiet) } else { later };
             // under the options the why, in a field of its own, and Vote:
             // the composer's text after "/vote N n ", as the
             // reply's is (tern sends the keys, not which field has them)
@@ -520,11 +530,12 @@ impl App {
             let vote = ui::button("Vote")
                 .key(format!("vote{id}"))
                 .variant(ui::ButtonVariant::Primary)
-                .disabled(picked.is_none())
+                .disabled(picked.is_none() || web && none && why.trim().is_empty())
                 .keys(["enter"])
                 .on_click(Msg::Cast(id));
+            let vote = if web { vote.prop("aria", "Vote") } else { vote };
             let foot = choice_footer().child(later).child(vote);
-            dock.push(choice_card("ballot", "Poll").child(card).child(field).child(foot).into());
+            dock.push(shell.child(card).child(field).child(foot).into());
         }
         (why_shown, shown_poll)
     }

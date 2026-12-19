@@ -1303,7 +1303,10 @@ impl Hub {
                 new.clone_into(n);
             }
         };
-        st.open_polls.iter_mut().flat_map(|p| &mut p.voters).for_each(to);
+        for poll in &mut st.open_polls {
+            to(&mut poll.author);
+            poll.voters.iter_mut().for_each(to);
+        }
         st.ready.iter_mut().for_each(|(n, _)| to(n));
         st.approved.iter_mut().for_each(|(n, _)| to(n));
         st.changes.iter_mut().for_each(|c| to(&mut c.1));
