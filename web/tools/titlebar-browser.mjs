@@ -77,6 +77,33 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       }
       return box;
     };
+    const divider = async () => {
+      const { x, y, width, color, topRule } = await reader.evaluate(el => {
+        const area = el.getBoundingClientRect();
+        const bar = el.querySelector(".sf-member-bar");
+        return { x: area.x, y: bar.getBoundingClientRect().bottom - 1, width: area.width,
+          color: getComputedStyle(el, "::after").borderBottomColor, topRule: getComputedStyle(bar, "::before").content };
+      });
+      assert.equal(topRule, "none", "the app does not add a rule at the top of the caption");
+      const line = await page.screenshot({ clip: { x, y, width, height: 1 }, scale: "css" });
+      const mismatch = await page.evaluate(async ({ png, color }) => {
+        const image = new Image();
+        image.src = `data:image/png;base64,${png}`;
+        await image.decode();
+        const canvas = document.createElement("canvas");
+        canvas.width = image.width;
+        canvas.height = 2;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(image, 0, 0);
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 1, canvas.width, 1);
+        const expected = ctx.getImageData(0, 1, 1, 1).data;
+        const data = ctx.getImageData(0, 0, canvas.width, 1).data;
+        const i = data.findIndex((value, i) => value !== expected[i % 4]);
+        return i === -1 ? null : { x: Math.floor(i / 4), actual: [...data.slice(i - i % 4, i - i % 4 + 4)], expected: [...expected] };
+      }, { png: line.toString("base64"), color });
+      assert.equal(mismatch, null, `the bottom rule spans the window: ${JSON.stringify(mismatch)}`);
+    };
     const theme = async scheme => {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
       await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
@@ -105,6 +132,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       const background = await bar.evaluate(el => getComputedStyle(el).backgroundColor);
       const rgb = matchingTheme.match(/[0-9a-f]{2}/gi).map(byte => parseInt(byte, 16));
       assert.equal(background, `rgb(${rgb.join(", ")})`);
+      await divider();
       await captureWindow(page, shots, `on-${scheme}`);
     }
     await task.click();
@@ -125,17 +153,11 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       }
     }
 
-    // DevTools draws the simulated caption. It does not activate the display
-    // mode. Enable that same production rule with a left or right safe rectangle.
-    const pageCdp = await context.newCDPSession(page);
-    await pageCdp.send("DOM.enable");
-    await pageCdp.send("Overlay.enable");
+    // Enable the same production rule with a left or right safe rectangle.
+    // Omit DevTools' caption graphic so it cannot cover the app's rule.
     for (const [platform, controls] of [["Windows", windows], ["Mac", mac]]) {
       await page.setViewportSize({ width: 390, height: 844 });
       const rect = { ...controls, width: 390 - controls.reserved - captionGutter };
-      await pageCdp.send("Overlay.setShowWindowControlsOverlay", {
-        windowControlsOverlayConfig: { showCSS: true, selectedPlatform: platform, themeColor: "#111111" },
-      });
       await reader.evaluate((el, { query, rect }) => {
         const root = el.getRootNode();
         const styles = [...root.styleSheets, ...root.adoptedStyleSheets];
@@ -151,6 +173,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       await task.click();
       await bar.locator(".sf-member-checklist").waitFor();
       await page.keyboard.press("Escape");
+      await divider();
       await capture(page, shots, `emulated-${platform.toLowerCase()}-narrow`);
     }
     await page.setViewportSize(desktop);
@@ -162,6 +185,8 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await files.locator('.sf-file-row[title="fixtures"]').waitFor();
     assert.ok((await files.boundingBox()).y >= mac.height);
     await bounds({ ...mac, width: macWidth });
+    await divider();
+    await capture(page, shots, "emulated-mac-files");
     await folder.click();
     await files.waitFor({ state: "hidden" });
     await worker.hover();
@@ -176,6 +201,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await right.waitFor();
     const header = await bar.boundingBox();
     assert.ok((await right.boundingBox()).y >= header.y + header.height);
+    await divider();
     await capture(page, shots, "emulated-mac-panel");
 
     await page.setViewportSize({ width: 960, height: 165 });

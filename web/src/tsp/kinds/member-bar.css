@@ -22,6 +22,11 @@
     --sf-title-width: env(titlebar-area-width, 100vw);
     --sf-title-bottom: calc(var(--sf-title-y) + env(titlebar-area-height, 0px));
     --sf-member-bar-height: calc(var(--sf-title-y) + var(--theme-member-bar-height));
+    /* The line spans the window, not just the safe area used by the bar. */
+    &::after {
+      content: ""; position: absolute; inset: 0 0 auto; box-sizing: border-box; height: var(--sf-member-bar-height);
+      z-index: 4; border-bottom: var(--theme-panel-divider); pointer-events: none;
+    }
     /* Only the left-hand controls can reach the rail or tree. */
     & > .sf-rail {
       top: calc(sign(var(--sf-title-x)) * var(--sf-title-bottom));
@@ -36,9 +41,11 @@
     /* The layer already starts after the rail; the native rectangle uses viewport coordinates. */
     right: max(0px, 100% + var(--sf-rail-width, 0px) - var(--sf-title-x) - var(--sf-title-width));
     grid-template-columns: minmax(0, 7fr) minmax(var(--theme-space-16), 1fr) minmax(var(--theme-member-task-overlay-min), 2fr);
+    border-block-end-color: transparent;
     -webkit-app-region: drag;
     app-region: drag;
   }
+  .sf-member-bar::before { content: none; }
   .sf-member-bar > :is(.sf-member-strip-wrap, .sf-member-task, .sf-checklist, .sf-member-detail) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
