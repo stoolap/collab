@@ -670,7 +670,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.equal(await rows.count(), 8);
       for (const row of await rows.all()) {
         const box = await row.boundingBox();
-        assert.equal(box.height, 24, "each tool call takes one row");
+        assert.equal(box.height, 24, `each tool call takes one row: ${await row.textContent()}`);
         assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height, "all eight calls fit without scrolling");
         const duration = await row.locator('[data-role="omp.tray.time"]').boundingBox();
         assert.ok(duration.width > 0 && duration.x + duration.width <= box.x + box.width + 1, "duration stays inside the row");
@@ -692,6 +692,16 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.ok(narrow.y + narrow.height <= 360 - 16, `long history leaves 16 px beneath the card: ${JSON.stringify(narrow)}`);
       assert.ok(narrow.x + narrow.width <= 390, `the entire card stays inside the narrow window: ${JSON.stringify(narrow)}`);
       assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth), "no row overflows horizontally in the narrow card");
+      const longTool = rows.locator('[data-role="omp.tray.ev.tool"]', { hasText: "browser_take" });
+      assert.ok(await longTool.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"),
+        "a tool name longer than its column ends in an ellipsis");
+      assert.ok(await multiEdit.evaluate(el => el.scrollWidth <= el.clientWidth), "MultiEdit stays whole in the narrow card");
+      const card = await body.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right }; });
+      for (const time of await rows.locator('[data-role="omp.tray.time"]').all()) {
+        const box = await time.evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; });
+        assert.ok(box.width > 0 && box.left >= card.left && box.right <= card.right + 1, `the duration stays inside the narrow card: ${JSON.stringify(box)}`);
+      }
+      await capture(page, shots, `paper-kite-member-detail-long-narrow-${scheme}`);
     }, scheme, 1);
     await withScene(browser, base, frames.overflow, async (page, reader) => {
       const bar = reader.locator(".sf-member-bar");

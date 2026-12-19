@@ -180,15 +180,15 @@
 .sf-member-effort i { inline-size: var(--theme-space-8); block-size: var(--theme-space-3); border-radius: var(--theme-radius-round); background: var(--theme-border); }
 .sf-member-effort i[data-lit] { background: var(--theme-accent); }
 .sf-member-detail .sf-text.nowrap { white-space: pre-wrap; overflow-wrap: anywhere; }
-/* The rows share one grid, so the tool column is as wide as the longest name and no name wraps. */
+/* The rows share one grid, so the tool column is as wide as the longest name, up to 40% of the card; a longer name ends in an ellipsis. */
 .sf-member-history {
-  display: grid; grid-template-columns: var(--theme-task-ring-size) max-content minmax(0, 1fr) auto; column-gap: var(--theme-task-label-gap);
+  display: grid; grid-template-columns: var(--theme-task-ring-size) fit-content(40%) minmax(0, 1fr) auto; column-gap: var(--theme-task-label-gap);
   font-family: var(--sf-mono); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line);
 }
 .sf-member-history :is([data-role="omp.tray.ev"], .sf-member-history-placeholder) {
   display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-block-size: var(--theme-task-row-height);
 }
-.sf-member-history [data-role="omp.tray.ev.tool"] { white-space: nowrap; }
+.sf-member-history [data-role="omp.tray.ev"] > [data-role="omp.tray.ev.tool"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-member-history [data-role="omp.tray.ev.tool"][data-thinking] { color: var(--theme-muted); }
 .sf-member-history [data-role="omp.tray.ev.text"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-member-history [data-role="omp.tray.time"] { white-space: nowrap; }
