@@ -25,9 +25,9 @@
     &::before, &::after { transition: transform var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing); }
   }
 }
-.sf-rail-brand { display: flex; align-items: center; gap: var(--theme-space-9); min-height: 44px; padding-inline: var(--theme-space-5) var(--theme-space-8); margin-bottom: var(--theme-space-4); }
-.sf-rail:not([data-expanded], [data-peek], [data-moving]) .sf-rail-brand { padding-inline-end: var(--theme-space-6); }
-.sf-rail-brand i { width: 24px; height: 24px; flex: none; background: var(--theme-brand); mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
+.sf-rail-brand { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: var(--theme-space-9); min-height: 44px; padding-inline: var(--theme-space-5) var(--theme-space-8); margin-bottom: var(--theme-space-4); }
+.sf-rail:not([data-expanded], [data-peek], [data-moving]) .sf-rail-brand { grid-template-columns: 24px; padding-inline-end: var(--theme-space-6); }
+.sf-rail-brand i { grid-area: 1 / 1; width: 24px; height: 24px; background: var(--theme-brand); mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
 /* Match the welcome logo's pace. Pause in place when only jobs or members waiting for input remain. */
 @media (prefers-reduced-motion: no-preference) {
   .sf-rail-brand i { animation: sf-rail-turn var(--theme-motion-brand-turn) steps(600) infinite paused; }
@@ -38,8 +38,7 @@
 }
 @keyframes sf-rail-turn { to { transform: rotate(360deg); } }
 .sf-rail-brand b { color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
-.sf-rail-brand-line { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: var(--theme-space-4); white-space: nowrap; }
-.sf-rail-version { color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); }
+.sf-rail-brand-line { grid-area: 1 / 2; min-width: 0; white-space: nowrap; }
 .sf-rail-scroll > * { flex: none; }
 /* The open rail lays out at its full width while it grows; the rail's edge clips it, so no label wraps mid-way. */
 .sf-rail:is([data-expanded], [data-peek], [data-moving="close"]) .sf-rail-scroll > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
@@ -53,12 +52,18 @@
 }
 .sf-rail-item > .ico { width: 16px; height: 16px; }
 .sf-rail-item:is(button:not(:disabled), [role="button"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
-.sf-rail :is(.sf-rail-item, .sf-rail-brand):focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.sf-rail .sf-rail-item:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .sf-rail-item:disabled { opacity: .48; }
+.sf-rail .sf-rail-toggle { grid-area: 1 / 3; justify-content: center; width: 28px; min-height: 28px; padding: 0; }
+.sf-rail:not([data-expanded], [data-peek]) .sf-rail-toggle { grid-area: 1 / 1; justify-self: center; }
+.sf-rail:not([data-expanded], [data-peek]) .sf-rail-toggle:not(:is(:enabled:hover, :focus-visible)) > .ico { opacity: 0; }
+.sf-rail:not([data-expanded], [data-peek]) .sf-rail-brand:has(.sf-rail-toggle:is(:enabled:hover, :focus-visible)) > i { opacity: 0; }
 .sf-rail-label { min-width: 0; max-height: calc(2 * var(--theme-detail-line)); overflow: hidden; overflow-wrap: anywhere; }
 .sf-rail-item[data-project-door] > .sf-rail-label { color: var(--t1); font-weight: var(--theme-semibold); text-overflow: ellipsis; white-space: nowrap; }
+.sf-rail-item:has(> .sf-rail-value) > .sf-rail-label { flex: none; }
 .sf-rail-count { margin-inline-start: auto; font-weight: var(--theme-semibold); }
-.sf-rail:not([data-expanded], [data-peek]) :is(.sf-rail-label, .sf-rail-brand-line) { display: none; }
+.sf-rail-value { min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); }
+.sf-rail:not([data-expanded], [data-peek]) :is(.sf-rail-label, .sf-rail-brand-line, .sf-rail-value) { display: none; }
 .sf-rail:not([data-expanded], [data-peek]) .sf-rail-count { display: none; }
 .sf-rail:not([data-expanded], [data-peek]) [data-id$=".unread"] .sf-rail-count {
   display: block; position: absolute; inset: 0 0 auto auto; min-width: 14px; padding-inline: var(--theme-space-3);
@@ -72,22 +77,23 @@
   background: var(--card); color: var(--t1); box-shadow: var(--theme-elevation-raised); overflow-wrap: anywhere; pointer-events: none;
 }
 .sf-rail-bottom .sf-rail-tip { align-self: end; }
-.sf-rail-brand .sf-rail-tip { align-self: start; }
+/* Put the brand tooltip below the member bar, not behind it. */
+.sf-rail-toggle > .sf-rail-tip { translate: 0 var(--theme-member-bar-height); }
 .sf-rail-tip strong { font-weight: var(--theme-semibold); }
+.sf-rail-tip kbd { margin-inline-start: var(--theme-space-8); color: var(--theme-muted); }
 .sf-rail-tip-detail { display: block; color: var(--theme-muted); }
-:is(.sf-rail-item, .sf-rail-brand):is(:hover, :focus-visible) > .sf-rail-tip { display: block; }
+.sf-rail-item:is(:hover, :focus-visible) > .sf-rail-tip { display: block; }
 /* While the rail moves (rail.tsx useRailWidth), it keeps its open width under a moving clip, the words fade in or out
    and no tooltip shows. */
 .sf-rail[data-moving] { width: var(--sf-rail-open); }
 .sf-rail[data-moving] .sf-rail-tip { display: none; }
-.sf-rail[data-moving="close"] .sf-rail-label { display: initial; }
-.sf-rail[data-moving="close"] .sf-rail-brand-line { display: flex; }
-.sf-rail[data-moving] :is(.sf-rail-label, .sf-rail-brand-line) { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
+.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-line, .sf-rail-value) { display: initial; }
+.sf-rail[data-moving] :is(.sf-rail-label, .sf-rail-brand-line, .sf-rail-value) { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
 .sf-rail[data-moving="open"] .sf-rail-count { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
-.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-line) { animation-direction: reverse; }
+.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-line, .sf-rail-value) { animation-direction: reverse; }
 @keyframes sf-rail-fade { from { opacity: 0; } }
-/* A peek opens over the conversation and its panels. Only the project name can need a tooltip when labels show. */
+/* A peek opens over the conversation and its panels. Show tips only for the project name and the pin control. */
 .sf-rail[data-peek] { width: var(--sf-rail-open); box-shadow: var(--theme-elevation-raised); }
 .sf-rail:is([data-peek], [data-moving]) { z-index: 4; }
-.sf-rail[data-peek] :not([data-project-door]) > .sf-rail-tip { display: none; }
-.sf-rail[data-peek] [data-project-door] > .sf-rail-tip { inset-inline-start: calc(var(--sf-rail-open) + var(--theme-space-8)); }
+.sf-rail[data-peek] :not([data-project-door], .sf-rail-toggle) > .sf-rail-tip { display: none; }
+.sf-rail[data-peek] :is([data-project-door], .sf-rail-toggle) > .sf-rail-tip { inset-inline-start: calc(var(--sf-rail-open) + var(--theme-space-8)); }

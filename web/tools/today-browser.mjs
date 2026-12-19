@@ -75,13 +75,28 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
     const brand = rail.locator(".sf-rail-brand");
-    const closedTip = brand.getByRole("tooltip");
-    await brand.hover();
-    await fullyShown(closedTip, "closed logo tooltip");
-    assert.match(await closedTip.textContent(), /^collab v\S+$/);
+    const expand = brand.getByRole("button", { name: "Expand toolbar" });
+    const closedTip = expand.getByRole("tooltip");
+    const logoOpacity = () => brand.locator("i").evaluate(el => getComputedStyle(el).opacity);
+    const iconOpacity = () => expand.locator(".ico").evaluate(el => getComputedStyle(el).opacity);
+    for (const scheme of ["dark", "light"]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
+      assert.equal(await logoOpacity(), "1");
+      assert.equal(await iconOpacity(), "0");
+      await expand.hover();
+      await fullyShown(closedTip, "the expand tooltip appears over the closed logo");
+      assert.equal(await closedTip.textContent(), "Expand toolbar");
+      const tipBox = await closedTip.boundingBox();
+      const barBox = await reader.locator(".sf-member-bar").boundingBox();
+      assert.ok(tipBox.y >= barBox.y + barBox.height, "the member bar must not cover the expand tooltip");
+      assert.equal(await logoOpacity(), "0");
+      assert.equal(await iconOpacity(), "1");
+      await capture(page, shots, `paper-kite-rail-brand-hover-${scheme}`);
+      await page.mouse.move(380, 60);
+    }
     assert.equal(await brand.locator(".sf-rail-brand-line").isVisible(), false);
-    await page.mouse.move(380, 12);
-    await brand.focus();
+    await expand.focus();
     await page.keyboard.press("Tab");
     assert.equal(await closedTip.isVisible(), false);
     await page.keyboard.press("Shift+Tab");
@@ -89,6 +104,11 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await capture(page, shots, "paper-kite-rail-brand-tooltip");
     await page.waitForTimeout(1200);
     assert.equal(await rail.getAttribute("data-peek"), null, "keyboard focus opens no peek");
+    await page.keyboard.press("Enter");
+    await railWidth(rail, 232);
+    await rail.locator(".sf-rail-brand").getByRole("button", { name: "Collapse toolbar" }).press("Space");
+    await railWidth(rail, 48);
+    await expand.blur();
     await checkPeek(page, reader, shots);
     // The opening, stopped at a tenth and at half its time (the easing does most of the move early): the rail grows,
     // the words fade in, and the conversation and the dock slide along.
@@ -116,6 +136,9 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await railWidth(rail, 232);
     await page.mouse.move(380, 12);
     await checkRailBrand(rail, "paper-kite");
+    assert.deepEqual(await rail.locator(".sf-rail-doors > .sf-rail-item, .sf-rail-bottom > .sf-rail-item").evaluateAll(items =>
+      items.map(item => item.querySelector(".sf-rail-label").textContent)),
+    ["paper-kite", "Messages", "Tasks", "Members", "Branches", "Tape", "Usage", "Help"], "work doors come before Usage and Help");
     await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
     const expandedDoor = await checkRailEdge(rail, 0);
@@ -202,15 +225,20 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       await fullyShown(segment(reader.locator(".sf-dock"), key), `${key} fallback chip`);
     }
     await capture(page, shots, "paper-kite-rail-narrow");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await rail.waitFor({ state: "hidden" });
+    await capture(page, shots, "paper-kite-rail-390");
   });
   if (!withRail) return;
 
+  await checkRailTasks(base, browser, corpus, recording);
   await checkRailLogo(base, browser, recording, shots);
   const older = (await readFile(join(corpus, "paper-kite-rail-unnamed.tsp"), "utf8")).replace(/,"ver":"[^"]+"/, "");
   const longName = "paper-kite-export-comparison-workspace-x";
   assert.equal(longName.length, 40);
   for (const [name, scene] of [["collab", "collab"], ["paper-kite", "short"], [longName, "long"]]) {
-    const named = recording.toString().replaceAll('"project":"paper-kite"', `"project":"${name}"`);
+    let named = recording.toString().replaceAll('"project":"paper-kite"', `"project":"${name}"`);
+    if (scene === "long") named = named.replace('"text":"main"', `"text":"${longName}-branch"`);
     await withScene(browser, base, Buffer.from(named), async (page, reader) => {
       const rail = reader.locator(".sf-rail"), door = segment(rail, "folder");
       const tip = door.getByRole("tooltip"), label = door.locator(".sf-rail-label");
@@ -233,6 +261,12 @@ export async function captureToday(base, browser, corpus, shots, mode) {
         assert.deepEqual(await geometry(), closed, "the logo and the doors keep their positions");
         await checkRailBrand(rail, name);
         assert.equal(await label.evaluate(el => el.scrollWidth > el.clientWidth), name === longName);
+        if (scene === "long") {
+          const branch = segment(rail, "head");
+          assert.equal(await branch.locator(".sf-rail-label").textContent(), "Branches");
+          assert.equal(await branch.locator(".sf-rail-value").textContent(), `${longName}-branch`);
+          assert.ok(await branch.locator(".sf-rail-value").evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
+        }
         await page.mouse.move(380, 12);
         await capture(page, shots, `paper-kite-rail-project-open-${scene}-${scheme}`);
         if (name === longName) {
@@ -262,11 +296,11 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     const brand = rail.locator(".sf-rail-brand");
     const door = segment(rail, "folder");
     const folderTop = (await door.boundingBox()).y;
-    await brand.hover();
-    assert.equal(await brand.getByRole("tooltip").textContent(), "collab");
+    await brand.getByRole("button", { name: "Expand toolbar" }).hover();
+    assert.equal(await brand.getByRole("tooltip").textContent(), "Expand toolbar");
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
     await railWidth(rail, 232);
-    assert.equal(await brand.locator(".sf-rail-version").count(), 0);
+    assert.equal(await segment(rail, "keys").locator(".sf-rail-value").count(), 0);
     assert.equal(await door.locator(".sf-rail-label").textContent(), "Project files");
     assert.equal(await door.getAttribute("aria-label"), "Project files");
     assert.equal((await door.boundingBox()).y, folderTop, "missing name must not move the doors");
@@ -370,13 +404,60 @@ async function checkRailEdge(rail, inset) {
   }, inset);
 }
 
+async function checkRailTasks(base, browser, corpus, recording) {
+  const firstFrame = bytes => JSON.parse(bytes.toString().split("\x1b_tsp;f;")[1].split("\x1b\\")[0]);
+  const { s, sf } = firstFrame(recording);
+  const panel = firstFrame(await readFile(join(corpus, "paper-kite-tasks.tsp"))).ops
+    .find(op => op[0] === "add" && op[1] === "layer")?.[4].c.find(node => node.id === "layer.board");
+  assert.ok(panel, "the recorded Tasks panel is in the layer");
+  let seq = s, opened = false, clicks = 0, shortcuts = 0;
+  const toggle = socket => {
+    opened = !opened;
+    const op = opened ? ["add", panel.id, "layer", null, panel] : ["del", panel.id];
+    socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf, s: ++seq, ops: [op] })}\x1b\\`));
+  };
+  await withScene(browser, base, recording, async (page, reader) => {
+    const rail = reader.locator(".sf-rail");
+    const tasks = segment(rail, "tasks");
+    const sheet = reader.locator('[data-id="layer.board"] .sf-ov-card');
+    for (const [key, shortcut] of [["unread", "Ctrl+P"], ["tasks", "Ctrl+T"], ["crew", "Ctrl+O"]]) {
+      const door = segment(rail, key);
+      await door.hover();
+      const badge = door.getByRole("tooltip").locator("kbd");
+      await fullyShown(badge, `${key} shortcut tooltip`);
+      assert.equal(await badge.textContent(), shortcut);
+    }
+    const branches = segment(rail, "head");
+    await branches.hover();
+    await fullyShown(branches.getByRole("tooltip"), "branch tooltip");
+    assert.match(await branches.getByRole("tooltip").textContent(), /^Branches · main$/);
+    await tasks.click();
+    await fullyShown(sheet.getByText("Keep the export headers stable", { exact: false }).first(), "the Tasks door opens the Tasks panel");
+    await tasks.click();
+    await sheet.waitFor({ state: "hidden" });
+    await reader.locator('[data-id="dock.line.ed"]').click();
+    await page.keyboard.press("Control+t");
+    await fullyShown(sheet, "Ctrl+T opens the same panel");
+    assert.equal(clicks, 2);
+    assert.equal(shortcuts, 1);
+  }, "light", 1, { onAction(action, socket) {
+    if (action.id !== "dock.line.bar.extras.tasks" || action.act !== "click") return;
+    clicks++;
+    toggle(socket);
+  }, onInput(packet, socket) {
+    if (packet !== "\x1b[116;5u" && packet !== "\x14") return;
+    shortcuts++;
+    toggle(socket);
+  } });
+}
+
 // The closed rail opens for a moment under a resting pointer, over the conversation, and closes when it leaves.
 async function checkPeek(page, reader, shots) {
   const rail = reader.locator(".sf-rail"), door = segment(rail, "crew"), away = () => page.mouse.move(380, 12);
   const mainLeft = () => reader.locator(".sf-main").evaluate(el => el.getBoundingClientRect().left);
   const peeking = async () => await rail.getAttribute("data-peek") !== null;
   const left = await mainLeft();
-  await rail.locator(".sf-rail-brand").blur();
+  await rail.locator(".sf-rail-toggle").blur();
   await away();
   await door.hover();
   await page.waitForTimeout(300);
@@ -411,12 +492,12 @@ async function checkPeek(page, reader, shots) {
   await away();
   await railWidth(rail, 48);
   // A press before the delay, or a held button, opens nothing.
-  await rail.locator(".sf-rail-brand").hover();
+  await door.hover();
   await page.mouse.down();
-  await page.mouse.up();
   await page.waitForTimeout(1200);
   assert.equal(await peeking(), false, "a press before the delay cancels the peek");
   await away();
+  await page.mouse.up();
   await page.mouse.down();
   await door.hover();
   await page.waitForTimeout(1200);
@@ -430,7 +511,7 @@ async function checkPeek(page, reader, shots) {
   assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".sf-rail, .sf-main-area, .sf-dock"), part => part.getAnimations().length)), [1, 0, 0],
     "a peek moves only the rail");
   await railWidth(rail, 232, false);
-  await rail.getByRole("button", { name: "Expand toolbar" }).click();
+  await rail.getByRole("button", { name: "Keep toolbar open" }).click();
   await railWidth(rail, 232);
   assert.equal(await peeking(), false);
   await reader.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity).map(motion => motion.finished)));
@@ -1259,19 +1340,21 @@ async function sameDoorInk(rail, where) {
 
 async function checkRailBrand(rail, project) {
   const brand = rail.locator(".sf-rail-brand"), door = segment(rail, "folder"), label = door.locator(".sf-rail-label");
-  const parts = await brand.evaluate(el => Array.from(el.querySelectorAll("i, b, .sf-rail-version"), part => {
+  const parts = await brand.evaluate(el => Array.from(el.querySelectorAll("i, b, .sf-rail-toggle"), part => {
     const { x, y, width, height } = part.getBoundingClientRect();
     return { x, center: y + height / 2, width, height };
   }));
   assert.equal(parts.length, 3);
-  const [logo, wordmark, version] = parts;
+  const [logo, wordmark, control] = parts;
   assert.equal(logo.width, 24);
   assert.equal(logo.height, 24);
-  assert.ok(logo.x < wordmark.x && wordmark.x < version.x && parts.every(part => Math.abs(part.center - logo.center) <= 1),
-    "logo, wordmark and version sit on the same line");
-  assert.equal(await brand.locator(".sf-rail-version").evaluate(el => getComputedStyle(el).fontSize), "12px");
-  assert.equal(await brand.getAttribute("tabindex"), null);
-  assert.equal(await brand.getByRole("tooltip", { includeHidden: true }).count(), 0);
+  assert.ok(logo.x < wordmark.x && wordmark.x < control.x && parts.every(part => Math.abs(part.center - logo.center) <= 1),
+    "logo, wordmark and control sit on the same line");
+  assert.equal((await brand.boundingBox()).height, 44);
+  const version = segment(rail, "keys").locator(".sf-rail-value");
+  await fullyShown(version, "the version is at the right of Help");
+  assert.match(await version.textContent(), /^v\S+$/);
+  assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
   await fullyShown(label, "project door label");
   assert.equal(await label.textContent(), project);
   assert.equal(await door.getAttribute("aria-label"), `Project files: ${project}`);

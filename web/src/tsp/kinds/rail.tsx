@@ -1,4 +1,4 @@
-import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
   type RefObject } from "react";
 import { object } from "../../engine";
 import { localButton, number, plain, text, tone, type NodeView } from "../common";
@@ -7,19 +7,20 @@ import { Icon } from "./symbols";
 
 export type RailOptions = { extras: string; name: string; logo: string; storageKey: string };
 export const RailExtras = createContext<string | undefined>(undefined);
+const RailVersion = createContext<string | undefined>(undefined);
 type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; icon?: string; count?: boolean };
 const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
   { key: "unread", group: "doors", label: "Messages", count: true },
   { key: "tasks", group: "doors", label: "Tasks", count: true },
   { key: "crew", group: "doors", label: "Members", count: true },
-  { key: "spend", group: "doors", label: "Usage" },
+  { key: "head", group: "doors", label: "Branches" },
+  { key: "tape", group: "doors", label: "Tape" },
   { key: /^poll\d+$/, group: "status" },
   { key: "paused", group: "status" },
   { key: /^context\..+$/, group: "status", icon: "brain" },
   { key: "restart", group: "status" },
-  { key: "tape", group: "bottom", label: "Tape" },
-  { key: "head", group: "bottom" },
+  { key: "spend", group: "bottom", label: "Usage" },
   { key: "keys", group: "bottom" },
 ];
 const keyOf = (parent: string, id: string) => id.slice(parent.length + 1);
@@ -186,7 +187,7 @@ function usePeek(expanded: boolean) {
     onPointerOut(event: ReactPointerEvent) {
       if (crossesRail(event)) later(shown ? leaveDelay : undefined, false);
     },
-    onPointerDown() { if (!shown) later(); },
+    onPointerDownCapture() { if (!shown) later(); },
   } };
 }
 
@@ -195,37 +196,34 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
   version?: string;
 }) {
   const tip = useId();
-  const brandTip = `${tip}-brand`;
-  const release = version ? `v${version}` : undefined;
   const { nav, peek, events } = usePeek(expanded);
-  const brandDetail = !expanded && !peek ? `${options.name}${release ? ` ${release}` : ""}` : undefined;
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
-  const name = expanded ? "Collapse toolbar" : "Expand toolbar";
+  const name = expanded ? "Collapse toolbar" : peek && canExpand ? "Keep toolbar open" : "Expand toolbar";
   return <nav className="sf-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
     style={{ "--sf-rail-open": `${open}px` } as CSSProperties} {...events}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
     <div className="sf-rail-scroll">
-      <div className="sf-rail-brand" role="group" aria-label={options.name} tabIndex={brandDetail ? 0 : undefined}
-        aria-describedby={brandDetail ? brandTip : undefined}>
+      <div className="sf-rail-brand">
         <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
-        <div className="sf-rail-brand-line"><b>{options.name}</b>{release && <span className="sf-rail-version">{release}</span>}</div>
-        {brandDetail && <span id={brandTip} className="sf-rail-tip" role="tooltip">{brandDetail}</span>}
-      </div>
-      <div className="sf-rail-doors">{grouped("doors")}</div>
-      <div className="sf-rail-status">{grouped("status")}</div>
-      <div className="sf-rail-bottom">{grouped("bottom")}
-        <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(toggle)}>
-          <Icon name="columns" /><span className="sf-rail-label" aria-hidden="true">{name}</span>
+        <b className="sf-rail-brand-line">{options.name}</b>
+        <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded || peek} disabled={!canExpand} {...localButton(toggle)}>
+          <Icon name="columns" />
           <span id={tip} className="sf-rail-tip" role="tooltip">{name}</span>
         </button>
       </div>
+      <RailVersion.Provider value={version ? `v${version}` : undefined}>
+        <div className="sf-rail-doors">{grouped("doors")}</div>
+        <div className="sf-rail-status">{grouped("status")}</div>
+        <div className="sf-rail-bottom">{grouped("bottom")}</div>
+      </RailVersion.Provider>
     </div>
   </nav>;
 }
 
 export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "node"> & { element?: Ref<HTMLDivElement> }) {
   const tip = useId();
+  const version = useContext(RailVersion);
   const entry = entryFor(keyOf(node.parent, node.id))!;
   const p = node.props;
   const value = p.spans ?? p.text;
@@ -233,21 +231,25 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const label = project || entry.label || plain(value);
   const explicitCount = number(p.count);
   const count = entry.count ? explicitCount || railCount(value) : undefined;
-  const name = project ? `Project files: ${project}` : count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
-  const title = attrs.title ?? text(p.title);
-  const description = project ? `Project files · ${project}` : title && title !== name ? `${name} · ${title}` : name;
+  const branch = entry.key === "head" ? plain(value) : undefined;
+  const end = branch || (entry.key === "keys" ? version : undefined);
+  const heading = project ? `Project files · ${project}` : end ? `${label} · ${end}` : count ? `${label} · ${count}` : label;
+  const name = project ? `Project files: ${project}` : branch ? heading : count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
+  const [title, shortcut] = (attrs.title ?? text(p.title) ?? "").split(/ {2,}/, 2);
+  const detail = !project && !branch && title !== label && title !== name ? title : undefined;
   const given = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
-  // Tern's bar keeps a quiet seg pale; in the rail every door draws in the same ink.
-  const state = entry.group === "doors" && given === "muted" ? undefined : given;
+  // Tern keeps a quiet segment pale. In the rail, use the same ink for all doors.
+  const state = entry.group !== "status" && given === "muted" ? undefined : given;
   return <div {...attrs} className={`${attrs.className} sf-rail-item`} ref={element} tabIndex={0} aria-label={name}
     role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state} data-project-door={project ? "" : undefined}
     onPointerUp={event => event.stopPropagation()}>
     <Icon name={p.icon ?? entry.icon} />
     <span className="sf-rail-label" aria-hidden="true">{label}</span>
     {count && <span className="sf-rail-count" aria-hidden="true">{count}</span>}
-    <span id={tip} className="sf-rail-tip" role="tooltip" aria-label={description}>
-      <strong>{project ? description : label}{count ? ` · ${count}` : ""}</strong>
-      {!project && title && title !== label && title !== name ? <span className="sf-rail-tip-detail">{title}</span> : null}
+    {end && <span className="sf-rail-value" aria-hidden="true">{end}</span>}
+    <span id={tip} className="sf-rail-tip" role="tooltip">
+      <strong>{heading}</strong>{shortcut && <kbd>{shortcut}</kbd>}
+      {detail && <span className="sf-rail-tip-detail">{detail}</span>}
     </span>
   </div>;
 }
