@@ -24,10 +24,13 @@
 .sf-member-bar [data-status="running"] { --member-ink: var(--theme-accent); }
 .sf-member-bar :is([data-waiting], [data-severity="waiting"]) { --member-ink: var(--theme-warning); }
 .sf-member-bar :is([data-status="failed"], [data-severity="failed"]) { --member-ink: var(--theme-error); }
+.sf-member-bar :is(.sf-member-capsule, .sf-member-task) {
+  min-height: calc(var(--theme-space-20) + var(--theme-space-8)); border-radius: var(--theme-radius-round);
+}
 .sf-member-bar .sf-member-capsule {
   position: relative; isolation: isolate; display: flex; flex: none; align-items: center; gap: var(--theme-space-6);
-  min-height: calc(var(--theme-space-20) + var(--theme-space-8)); max-width: var(--theme-member-capsule-width); padding: var(--theme-space-4) var(--theme-space-8);
-  border-radius: var(--theme-radius-round); font-weight: var(--theme-semibold); white-space: nowrap;
+  max-width: var(--theme-member-capsule-width); padding: var(--theme-space-4) var(--theme-space-8);
+  font-weight: var(--theme-semibold); white-space: nowrap;
 }
 .sf-member-capsule::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
@@ -64,11 +67,11 @@
 .sf-member-overflow[data-direction="right"] { inset-inline-end: 0; }
 .sf-member-overflow[data-direction="left"] .ico { transform: rotate(90deg); }
 .sf-member-overflow[data-direction="right"] .ico { transform: rotate(-90deg); }
-.sf-member-bar > :is(.sf-checklist, .sf-member-task) { grid-column: 3; align-self: stretch; }
+.sf-member-bar > :is(.sf-checklist, .sf-member-task) { grid-column: 3; }
 .sf-member-bar > .sf-checklist { position: static; }
 .sf-member-bar .sf-member-task {
   display: flex; align-items: center; gap: var(--theme-space-6); inline-size: 100%; min-inline-size: 0;
-  block-size: 100%; padding: var(--theme-space-4) var(--theme-space-8); white-space: nowrap; color: var(--theme-muted);
+  padding: var(--theme-space-4) var(--theme-space-8); white-space: nowrap; color: var(--theme-muted);
 }
 .sf-member-task .n { flex: none; font-variant-numeric: var(--theme-numbers); }
 .sf-member-task-bars { display: flex; flex: 1; min-width: 0; gap: var(--theme-space-2); overflow: hidden; }

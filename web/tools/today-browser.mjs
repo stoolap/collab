@@ -509,10 +509,16 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await page.keyboard.press("Escape");
       await detail.waitFor({ state: "hidden" });
       const checkTaskList = async size => {
+        const [anchor, frame, capsule] = await Promise.all([task.boundingBox(), bar.boundingBox(), waiting.boundingBox()]);
+        assert.equal(anchor.height, capsule.height, "task hover is as tall as a member capsule");
+        assert.ok(anchor.y > frame.y && anchor.y + anchor.height < frame.y + frame.height);
+        const x = anchor.x + anchor.width / 2;
+        await page.mouse.move(x, frame.y + 1);
+        assert.equal(await task.getAttribute("aria-expanded"), "false", "space above the pill does not open the checklist");
         await task.hover();
         const list = bar.locator(".sf-member-checklist");
         await fullyShown(list.getByText("Compare the headers", { exact: false }), "checklist opens on hover");
-        const [popup, anchor, frame] = await Promise.all([list.boundingBox(), task.boundingBox(), bar.boundingBox()]);
+        const popup = await list.boundingBox();
         assert.ok(Math.abs(popup.x + popup.width - anchor.x - anchor.width) <= 1, "checklist ends at the right edge of the task area");
         assert.ok(Math.abs(popup.y - frame.y - frame.height) <= 1, "checklist starts at the bottom of the bar");
         assert.ok(popup.x >= 0 && popup.x + popup.width <= page.viewportSize().width, "checklist fits the viewport");
@@ -521,6 +527,10 @@ async function captureMemberBar(base, browser, corpus, shots) {
           return [style.paddingInlineStart, style.paddingInlineEnd, style.whiteSpace];
         }), ["8px", "8px", "nowrap"]);
         await capture(page, shots, `paper-kite-member-checklist${size}-${scheme}`);
+        await page.mouse.move(x, anchor.y + anchor.height + 2);
+        await page.mouse.move(x, popup.y + 16);
+        await page.waitForTimeout(180);
+        assert.equal(await task.getAttribute("aria-expanded"), "true", "the checklist stays open when the pointer crosses the gap into it");
       };
       await checkTaskList("");
       await page.mouse.move(400, 180);
