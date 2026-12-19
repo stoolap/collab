@@ -275,7 +275,8 @@ impl App {
                 self.read_run(r, args, RUN_EVERY);
             }
             Ev::JobOutput(r, begun, got) => {
-                if self.job_output_is_live(&r, begun) {
+                if let Some((member, job)) = self.job_output_indices(&r, begun) {
+                    self.agents[member].jobs[job].web_log = got.as_ref().map_or_else(String::new, job_output::Readout::web_log);
                     self.job_readouts.insert(r, got);
                 }
             }
@@ -373,10 +374,15 @@ impl App {
     }
 
     fn job_output_is_live(&self, key: &str, begun: Instant) -> bool {
-        self.job_readouts.contains_key(key)
-            && key
-                .split_once('/')
-                .is_some_and(|(name, id)| self.agents.iter().any(|a| !a.removed && a.name == name && a.jobs.iter().any(|j| j.id == id && j.since == begun)))
+        self.job_output_indices(key, begun).is_some()
+    }
+
+    fn job_output_indices(&self, key: &str, begun: Instant) -> Option<(usize, usize)> {
+        self.job_readouts.get(key)?;
+        let (name, id) = key.split_once('/')?;
+        let member = self.agents.iter().position(|a| !a.removed && a.name == name)?;
+        let job = self.agents[member].jobs.iter().position(|j| j.id == id && j.since == begun)?;
+        Some((member, job))
     }
 
     pub(super) fn tick_api_waits(&mut self) {
@@ -888,8 +894,9 @@ impl App {
                 }
             }
             AgentEvent::Compacted { auto, before, after, summary } => self.member_compacted(i, name, auto, before, after, summary),
-            AgentEvent::Jobs(now) => self.update_live_jobs(i, now, None),
-            AgentEvent::JobFinished { id, result, jobs } => self.update_live_jobs(i, jobs, Some((id, result))),
+            AgentEvent::Jobs(now) => self.update_live_jobs(i, now.into_iter().map(|(id, label)| (id, label, None)), None),
+            AgentEvent::NativeJobs(now) => self.update_native_jobs(i, now, None),
+            AgentEvent::JobFinished { id, result, jobs } => self.update_native_jobs(i, jobs, Some((id, result))),
             // a native member's job ended: idle, collab starts its turn for
             // it; working, its next request or its turn's end takes it
             AgentEvent::JobEnded => {

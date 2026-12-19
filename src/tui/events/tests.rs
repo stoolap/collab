@@ -1,5 +1,13 @@
 use super::*;
 
+fn finish(app: &mut App, id: &str, result: agents::JobResult, jobs: Vec<(String, String)>) {
+    app.update_live_jobs(0, jobs.into_iter().map(|(id, label)| (id, label, None)), Some((id.into(), result)));
+}
+
+fn completed(outcome: agents::JobOutcome, exit_code: i32, log: &str) -> agents::JobResult {
+    agents::JobResult::Finished { outcome, exit_code: Some(exit_code), log: log.into() }
+}
+
 #[test]
 fn background_outcomes_survive_only_as_long_as_needed() {
     use agents::JobOutcome::{Failed, Passed};
@@ -12,7 +20,7 @@ fn background_outcomes_survive_only_as_long_as_needed() {
     initial.push(job("passed"));
     app.agent_event(0, AgentEvent::Jobs(initial));
     let since = app.agents[0].jobs[0].since;
-    app.agent_event(0, AgentEvent::JobFinished { id: "passed".into(), result: Some((Passed, "done".into())), jobs: ongoing });
+    finish(&mut app, "passed", completed(Passed, 0, "done"), ongoing);
     assert_eq!(app.completed_jobs["alice/passed"].0, Passed);
     assert_eq!(app.agents[0].jobs[0].since, since);
 
@@ -21,18 +29,15 @@ fn background_outcomes_survive_only_as_long_as_needed() {
     app.job_readouts.insert("alice/stopped".into(), Some(failed.clone()));
     app.job_readouts.insert("alice/failed".into(), Some(Readout::Tail(vec!["running".into()])));
     app.job_readouts.insert("alice/unknown".into(), Some(Readout::Tests(crate::nextest::Progress { done: 2, total: 40, failed: 0 }, Vec::new())));
-    app.agent_event(
-        0,
-        AgentEvent::JobFinished { id: "failed".into(), result: Some((Failed, "exit code 1".into())), jobs: vec![job("server"), job("stopped")] },
-    );
+    finish(&mut app, "failed", completed(Failed, 1, "failed output"), vec![job("server"), job("stopped")]);
     let native = &app.completed_jobs["alice/failed"];
-    assert_eq!((native.0, native.1.what.as_str(), &native.3, native.4.as_deref()), (Failed, "run failed", &None, Some("exit code 1")));
+    assert_eq!((native.0, native.1.what.as_str(), &native.3, native.4, native.1.web_log.as_str()), (Failed, "run failed", &None, Some(1), "failed output"));
     assert_eq!(app.completed_jobs["alice/tests"].3, Some(failed));
     assert!(!app.completed_jobs.contains_key("alice/unknown"));
 
-    app.agent_event(0, AgentEvent::JobFinished { id: "stopped".into(), result: None, jobs: vec![job("server")] });
+    finish(&mut app, "stopped", agents::JobResult::Stopped, vec![job("server")]);
     assert!(!app.completed_jobs.contains_key("alice/stopped"));
-    app.agent_event(0, AgentEvent::JobFinished { id: "server".into(), result: Some((Passed, "done".into())), jobs: Vec::new() });
+    finish(&mut app, "server", completed(Passed, 0, "done"), Vec::new());
     assert!(app.agents[0].jobs.is_empty());
     assert_eq!(app.completed_jobs.len(), 2);
     assert!(app.completed_jobs.values().all(|(outcome, ..)| *outcome == Failed));
@@ -49,10 +54,10 @@ fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() 
         let job = |id: &str| (id.to_owned(), format!("run {id}"));
         app.agent_event(0, AgentEvent::Jobs(vec![job("pass"), job("fail")]));
         app.agent_event(1, AgentEvent::Jobs(vec![job("server")]));
-        app.agent_event(0, AgentEvent::JobFinished { id: "pass".into(), result: Some((Passed, "done".into())), jobs: vec![job("fail")] });
+        finish(&mut app, "pass", completed(Passed, 0, "done"), vec![job("fail")]);
         let structured = Readout::Tests(crate::nextest::Progress { done: 2, total: 8, failed: 0 }, vec!["still running".into()]);
         app.job_readouts.insert("alice/fail".into(), Some(structured.clone()));
-        app.agent_event(0, AgentEvent::JobFinished { id: "fail".into(), result: Some((Failed, "assertion failed".into())), jobs: Vec::new() });
+        finish(&mut app, "fail", completed(Failed, 1, "assertion failed"), Vec::new());
         assert_eq!(app.completed_jobs.len(), 2);
 
         if remove {
@@ -62,8 +67,8 @@ fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() 
         }
         assert!(app.agents[1].jobs.is_empty());
         assert_eq!(app.completed_jobs.len(), 1);
-        let (outcome, _, _, readout, report, _) = &app.completed_jobs["alice/fail"];
-        assert_eq!((*outcome, readout.as_ref(), report.as_deref()), (Failed, Some(&structured), Some("assertion failed")));
+        let (outcome, job, _, readout, _, _) = &app.completed_jobs["alice/fail"];
+        assert_eq!((*outcome, readout.as_ref(), job.web_log.as_str()), (Failed, Some(&structured), "assertion failed"));
     }
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { withScene } from "./today-browser.mjs";
@@ -139,4 +140,60 @@ export async function verifyActivity(base, browser, corpus, shots) {
     } });
     console.log(`Chromium: stream activity and background popup (${suffix})`);
   }
+  await verifyBackgroundFrames(base, browser, corpus, shots);
+}
+
+async function verifyBackgroundFrames(base, browser, corpus, shots) {
+  const names = ["running", "failed", "passed", "ci"];
+  for (const name of names) {
+    const frame = await readFile(join(corpus, `paper-kite-job-${name}.tsp`));
+    for (const [theme, width] of [["light", 1440], ["dark", 1440], ["dark", 390]]) {
+      const actions = [];
+      const events = new EventEmitter();
+      await withScene(browser, base, frame, async (page, reader) => {
+        if (width === 390) await page.setViewportSize({ width, height: 844 });
+        const mark = reader.locator(".cb-background-mark");
+        await mark.click();
+        const popup = reader.getByRole("group", { name: "Background jobs" });
+        const head = popup.locator(".cb-background-head");
+        const body = popup.getByRole("region", { name: "Job output" });
+        await head.waitFor();
+        assert.equal(await head.locator(".cb-background-label").getAttribute("title"), "/logs/check.log");
+        const command = popup.locator(".cb-background-command");
+        assert.match(await command.getAttribute("title"), /--features report,export,verify,fixture$/);
+        assert.ok(await command.evaluate(el => Math.abs(el.getBoundingClientRect().height - 2 * parseFloat(getComputedStyle(el).lineHeight)) < 1),
+          "the long command keeps two visible lines even when the log scrolls");
+        const back = head.getByRole("button", { name: "Back to jobs" });
+        assert.deepEqual(await back.evaluate(el => {
+          const style = getComputedStyle(el);
+          return [style.borderTopWidth, style.backgroundColor];
+        }), ["0px", "rgba(0, 0, 0, 0)"], "icon actions have no resting border or fill");
+        assert.ok(await head.evaluate(el => el.scrollWidth <= el.clientWidth), "the head fits on one line");
+        const box = await popup.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= width && box.y >= 16, "the popup stays within the viewport");
+        const stop = head.getByRole("button", { name: "Stop job" });
+        assert.equal(await stop.count(), name === "running" || name === "ci" ? 1 : 0);
+        assert.equal(await head.getByText("exit 3", { exact: true }).count(), name === "failed" ? 1 : 0);
+        const atEnd = () => body.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2);
+        if (name === "ci") {
+          await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+          await body.getByText(/Build job 40/).waitFor();
+        } else {
+          assert.match(await body.textContent(), /Step 100: checked/);
+        }
+        assert.ok(await atEnd(), "the final output is visible");
+        const y = (await head.boundingBox()).y;
+        await page.screenshot({ path: join(shots, `paper-kite-job-${name}-${width}-${theme}.png`) });
+        await body.evaluate(el => { el.scrollTop = 0; });
+        assert.equal((await head.boundingBox()).y, y, "the head stays put while the output scrolls");
+        if (name === "running") await stop.press("Enter");
+        await Promise.all([
+          once(events, "background.back", { signal: AbortSignal.timeout(5000) }),
+          back.click(),
+        ]);
+        assert.deepEqual(actions.filter(act => act !== "background.open"), name === "running" ? ["background.stop", "background.back"] : ["background.back"]);
+      }, theme, 1, { onAction(event) { actions.push(event.act); events.emit(event.act); } });
+    }
+  }
+  console.log("Chromium: actual Rust background details fit, scroll and emit actions in both themes and at 390px");
 }

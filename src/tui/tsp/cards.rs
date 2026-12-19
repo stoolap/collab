@@ -449,55 +449,65 @@ pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, t
 /// The closer look at a background shell: its head, then the CI run it
 /// waits on, each job and its state, or else the last cached lines it wrote.
 pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tail: &[String]) -> Node<Msg> {
-    job_look(a, j, run, tail, None, false)
-}
-
-pub(super) fn job_look(
-    a: &Agent,
-    j: &Job,
-    run: Option<&[ci::Job]>,
-    tail: &[String],
-    completed: Option<&crate::tui::job_output::Completed>,
-    web: bool,
-) -> Node<Msg> {
-    let dot = match completed.map(|c| c.0) {
-        Some(crate::runtime::agents::JobOutcome::Failed) => "failed",
-        Some(crate::runtime::agents::JobOutcome::Passed) => "done",
-        None => "running",
-    };
-    let elapsed = ui::node("elapsed").key("time").role(screen_role!(web, "tray.time"));
-    let elapsed = match completed {
-        Some(c) => elapsed.prop("stopped", c.2.as_millis() as u64),
-        None => elapsed.prop("age", j.since.elapsed().as_millis() as u64),
-    };
     let head = ui::row()
         .key("head")
-        .role(screen_role!(web, "tray.peek.head"))
-        .child(ui::text("").key("dot").role(screen_role!(web, "tray.dot")).prop("status", dot))
-        .child(ui::text(j.what.clone()).key("name").role(screen_role!(web, "tray.name")).prop("wrap", "none"))
+        .role("omp.tray.peek.head")
+        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", "running"))
+        .child(ui::text(j.what.clone()).key("name").role("omp.tray.name").prop("wrap", "none"))
         .child(
             ui::text(format!("@{} · {}", a.name, j.id))
                 .key("meta")
-                .role(screen_role!(web, "tray.peek.meta"))
+                .role("omp.tray.peek.meta")
                 .prop("wrap", "none")
                 .prop("truncate", "end")
                 .prop("grow", 1)
                 .prop("shrink", 1),
         )
-        .child(elapsed)
-        .children(completed.is_none().then(|| ui::button("Stop").key("stop").on_click(Msg::Stop(job_ref(a, j)))))
-        .child(ui::button(if web { "Back" } else { "×" }).key("close").on_click(if web {
-            Msg::BackgroundPeek(String::new())
-        } else {
-            Msg::Peek(String::new())
-        }));
-    let report = completed.and_then(|c| c.4.as_deref());
-    let mut body = ui::col().key("tail").role(screen_role!(web, "tray.tail")).children(run.map(ci_view));
-    if run.is_none() || report.is_some() {
-        let out = report.map(str::to_owned).unwrap_or_else(|| if tail.is_empty() { "no output yet".to_owned() } else { tail.join("\n") });
-        body = body.child(ui::text(out).key("out").role(screen_role!(web, "tray.out")).prop("wrap", "none").prop("truncate", "end"));
+        .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64))
+        .child(ui::button("Stop").key("stop").on_click(Msg::Stop(job_ref(a, j))))
+        .child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
+    let mut body = ui::col().key("tail").role("omp.tray.tail").children(run.map(ci_view));
+    if run.is_none() {
+        let out = if tail.is_empty() { "no output yet".to_owned() } else { tail.join("\n") };
+        body = body.child(ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"));
     }
-    ui::col().key("peek").role(screen_role!(web, "tray.peek")).prop("ref", job_ref(a, j)).child(head).child(body).into()
+    ui::col().key("peek").role("omp.tray.peek").prop("ref", job_ref(a, j)).child(head).child(body).into()
+}
+
+pub(super) fn web_job_detail(a: &Agent, j: &Job, run: Option<&[ci::Job]>, completed: Option<&crate::tui::job_output::Completed>) -> Node<Msg> {
+    let status = match completed.map(|c| c.0) {
+        Some(crate::runtime::agents::JobOutcome::Failed) => "failed",
+        Some(crate::runtime::agents::JobOutcome::Passed) => "done",
+        None => "running",
+    };
+    let elapsed = ui::node("elapsed").key("time").role(screen_role!(true, "tray.time"));
+    let elapsed = match completed {
+        Some(c) => elapsed.prop("stopped", c.2.as_millis() as u64),
+        None => elapsed.prop("age", j.since.elapsed().as_millis() as u64),
+    };
+    let command = j.source.as_ref().map_or(j.what.as_str(), |source| source.command.as_str());
+    let mut node = ui::node("background-detail")
+        .key("peek")
+        .prop("label", format!("@{} · {}", a.name, j.id))
+        .prop("command", command)
+        .prop("status", status)
+        .child(elapsed)
+        .on_action("background.back", Msg::BackgroundPeek(String::new()));
+    if let Some(source) = &j.source {
+        node = node.prop("path", source.path.to_string_lossy().as_ref());
+    }
+    if completed.is_none() {
+        node = node.on_action("background.stop", Msg::Stop(job_ref(a, j)));
+    }
+    if let Some(code) = completed.and_then(|end| end.4) {
+        node = node.prop("exitCode", code);
+    }
+    if let Some(run) = run {
+        node = node.child(ci_view(run));
+    } else {
+        node = node.prop("log", j.web_log.as_str());
+    }
+    node
 }
 
 /// A subagent a member sent to the background, as a `job` card in the tray

@@ -417,11 +417,13 @@ pub enum AgentEvent {
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.
     Jobs(Vec<(String, String)>),
+    /// Native shells include their full command and output path.
+    NativeJobs(Vec<NativeJob>),
     /// A native shell's end and the remaining shells, in one update.
     JobFinished {
         id: String,
-        result: Option<(JobOutcome, String)>,
-        jobs: Vec<(String, String)>,
+        result: JobResult,
+        jobs: Vec<NativeJob>,
     },
     /// A native member's background job ended: its end waits in the
     /// member's inbox until a turn takes it.
@@ -512,9 +514,28 @@ pub struct Job {
     pub id: String,
     /// What it does, as the member described it.
     pub what: String,
+    pub source: Option<JobSource>,
+    /// Plain output for the Web detail, prepared when the reader updates it.
+    pub web_log: String,
     pub since: Instant,
     /// A test run or CI watch can appear before it reports a count.
     pub show_progress: bool,
+}
+
+pub struct NativeJob {
+    pub id: String,
+    pub label: String,
+    pub source: JobSource,
+}
+
+pub struct JobSource {
+    pub command: String,
+    pub path: PathBuf,
+}
+
+pub enum JobResult {
+    Stopped,
+    Finished { outcome: JobOutcome, exit_code: Option<i32>, log: String },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

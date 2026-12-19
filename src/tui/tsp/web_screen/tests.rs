@@ -349,7 +349,14 @@ fn paper_kite_member_bar_scenes() {
     worker.cache = Some((now, Duration::from_secs(3600)));
     worker.reported_usd = Some(12.40);
     worker.over.push((42, 0.25));
-    worker.jobs.push(Job { id: "fixture".into(), what: "Watch the export check".into(), since: now, show_progress: false });
+    worker.jobs.push(Job {
+        id: "fixture".into(),
+        what: "Watch the export check".into(),
+        source: None,
+        web_log: String::new(),
+        since: now,
+        show_progress: false,
+    });
     app.hub.write(|store| {
         assert!(store.review(41, true, "Headers match.").unwrap());
         store.add_task(42, "Compare the saved batches", "robin", None, None).unwrap();
@@ -432,6 +439,15 @@ fn paper_kite_member_bar_scenes() {
     save_paper_kite("paper-kite-member-bar-overflow", &stream);
 }
 
+fn finish_background_job(app: &mut App, id: String, outcome: crate::runtime::agents::JobOutcome, log: &str, jobs: Vec<(String, String)>) {
+    use crate::runtime::agents::JobResult;
+    app.update_live_jobs(
+        3,
+        jobs.into_iter().map(|(id, label)| (id, label, None)),
+        Some((id, JobResult::Finished { outcome, exit_code: None, log: log.into() })),
+    );
+}
+
 #[test]
 fn web_stream_activity_acknowledges_failures_without_changing_tern() {
     use crate::runtime::agents::{JobOutcome, Status};
@@ -443,17 +459,12 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
         a.since = a.since.map(|_| now + Duration::from_secs(30));
     }
     app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into()), ("watch".into(), "Watch CI".into())]));
-    app.agent_event(
-        3,
-        AgentEvent::JobFinished {
-            id: "audit".into(),
-            result: Some((JobOutcome::Failed, "Audit failed: missing header".into())),
-            jobs: vec![("watch".into(), "Watch CI".into())],
-        },
-    );
+    finish_background_job(&mut app, "audit".into(), JobOutcome::Failed, "Audit failed: missing header", vec![("watch".into(), "Watch CI".into())]);
     app.agents[3].jobs[0].since = now + Duration::from_secs(30);
+    app.peek = Some("pebble/watch".into());
     let regions = |view: tern_sdk::View<Msg>| view.regions().iter().map(|node| node.map(tern_sdk::Node::to_json)).collect::<Vec<_>>();
     let tern_before = serde_json::to_vec(&regions(app.view_for_tern(None, now))).unwrap();
+    assert!(String::from_utf8_lossy(&tern_before).contains("omp.tray.peek.head"), "the Tern frame contains the open job detail");
     let view = regions(app.view_for_web(None, now, &[]));
     let last = |regions: &[Option<Value>]| regions[0].as_ref().unwrap()["c"].as_array().unwrap().last().unwrap().clone();
     let footer = last(&view);
@@ -485,6 +496,56 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
 }
 
 #[test]
+fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_with_age() {
+    use crate::runtime::agents::{JobResult, JobSource, NativeJob};
+    use crate::tui::{AgentEvent, job_output::Readout};
+    use tern_sdk::reconcile::Doc;
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    let job = || NativeJob {
+        id: "check".into(),
+        label: "Run export checks".into(),
+        source: JobSource { command: "Run export checks\nwith distinct fixture arguments".into(), path: "/logs/check.log".into() },
+    };
+    app.agent_event(3, AgentEvent::NativeJobs(vec![job()]));
+    app.agents[3].jobs[0].since = now;
+    let key = "pebble/check";
+    app.job_readouts.insert(key.into(), None);
+    app.handle(Ev::JobOutput(key.into(), now, Some(Readout::Tail(vec!["\x1b[32mtime-only fixture output\x1b[0m".into()]))));
+    let serialized = |app: &App| app.web_background_jobs().unwrap().to_json().to_string();
+    let closed = serialized(&app);
+    app.set_background_open(true);
+    let list = serialized(&app);
+    for forbidden in ["/logs/check.log", "time-only fixture output", "distinct fixture arguments"] {
+        assert!(!closed.contains(forbidden) && !list.contains(forbidden), "{forbidden}");
+    }
+    app.surface.background.peek = Some(key.into());
+    let node = app.web_background_jobs().unwrap().to_json();
+    let detail = &node["c"][0];
+    assert_eq!(detail["k"], "background-detail");
+    assert_eq!(detail["p"]["status"], "running");
+    assert_eq!(detail["p"]["command"], "Run export checks\nwith distinct fixture arguments");
+    assert_eq!(detail["p"]["path"], "/logs/check.log");
+    assert_eq!(detail["p"]["log"], "time-only fixture output");
+    let doc = |app: &App| Doc::from_json(&json!({"main": app.web_background_jobs().unwrap().to_json()})).unwrap();
+    let before = doc(&app);
+    app.agents[3].jobs[0].since = now - Duration::from_secs(2);
+    let ops = serde_json::to_string(&before.ops(&doc(&app), "s1")).unwrap();
+    assert!(ops.contains("age") && !ops.contains("log") && !ops.contains("fixture output"), "{ops}");
+
+    app.agent_event(3, AgentEvent::Jobs(vec![("check".into(), "Run export checks".into()), ("keep".into(), "Watch CI".into())]));
+    finish_background_job(&mut app, "check".into(), crate::runtime::agents::JobOutcome::Passed, "Checks complete", vec![("keep".into(), "Watch CI".into())]);
+    let node = app.web_background_jobs().unwrap().to_json();
+    assert_eq!(node["c"][0]["p"]["status"], "done");
+    assert!(node["c"][0]["p"]["exitCode"].is_null());
+    assert!(!node.to_string().contains("background.stop"));
+    app.agent_event(3, AgentEvent::NativeJobs(vec![job()]));
+    app.agent_event(3, AgentEvent::JobFinished { id: "check".into(), result: JobResult::Stopped, jobs: Vec::new() });
+    assert!(app.web_background_jobs().is_none(), "stopped jobs do not show as failures");
+}
+
+#[test]
 fn background_rows_keep_running_jobs_first_and_acknowledge_only_shown_failures() {
     use crate::runtime::agents::JobOutcome::{Failed, Passed};
     use crate::tui::AgentEvent;
@@ -497,7 +558,7 @@ fn background_rows_keep_running_jobs_first_and_acknowledge_only_shown_failures()
     while jobs.len() > 1 {
         let (id, _) = jobs.pop().unwrap();
         let outcome = if jobs.len() > 11 { Passed } else { Failed };
-        app.agent_event(3, AgentEvent::JobFinished { id, result: Some((outcome, "Audit report".into())), jobs: jobs.clone() });
+        finish_background_job(&mut app, id, outcome, "Audit report", jobs.clone());
     }
     let view_rows = |app: &App| app.web_background_jobs().unwrap().to_json();
     app.set_background_open(true);
@@ -526,7 +587,7 @@ fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
     let (mut app, now) = paper_kite_scene(false);
     app.agents[3].harness = crate::harness::Kind::Claude;
     app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into())]));
-    app.agent_event(3, AgentEvent::JobFinished { id: "audit".into(), result: Some((Failed, "Missing header".into())), jobs: Vec::new() });
+    finish_background_job(&mut app, "audit".into(), Failed, "Missing header", Vec::new());
     app.agents[3].name = "jasper".into();
     app.set_background_open(true);
     let node = app.web_background_jobs().unwrap().to_json();
@@ -584,13 +645,12 @@ fn paper_kite_stream_activity_scenes() {
                     let progress = crate::nextest::Progress { done: 12, total: 40, failed };
                     app.job_readouts.insert(key, Some(Readout::Tests(progress, vec!["Checking headers…".into()])));
                 }
-                app.agent_event(
-                    3,
-                    AgentEvent::JobFinished {
-                        id: "audit".into(),
-                        result: Some((JobOutcome::Failed, "Audit failed: missing header".into())),
-                        jobs: vec![("watch".into(), "Watch the export checks".into())],
-                    },
+                finish_background_job(
+                    &mut app,
+                    "audit".into(),
+                    JobOutcome::Failed,
+                    "Audit failed: missing header",
+                    vec![("watch".into(), "Watch the export checks".into())],
                 );
             }
             "open" | "closed" => {
@@ -622,6 +682,67 @@ fn paper_kite_stream_activity_scenes() {
         tab.ack(&frame);
         wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
         save_paper_kite(&format!("paper-kite-stream-{scene}"), &stream);
+    }
+}
+
+#[test]
+fn paper_kite_background_detail_scenes() {
+    use crate::runtime::agents::{JobOutcome, JobResult, JobSource, NativeJob};
+    use crate::tui::{AgentEvent, Kind, ci, job_output::Readout};
+
+    for scene in ["running", "failed", "passed", "ci"] {
+        let (mut app, now) = paper_kite_scene(false);
+        app.asks.clear();
+        app.agents[3].harness = crate::harness::Kind::Claude;
+        app.entry("robin", None, Kind::Mine, "Check the exported headers.".into(), String::new());
+        let job = |id: &str, command: &str| NativeJob {
+            id: id.into(),
+            label: "Check the export".into(),
+            source: JobSource { command: command.into(), path: format!("/logs/{id}.log").into() },
+        };
+        let command = "cargo nextest run --workspace --no-fail-fast --locked --all-targets --test integration --features report,export,verify,fixture";
+        app.agent_event(3, AgentEvent::NativeJobs(vec![job("check", command), job("keep", "Watch another check")]));
+        let key = "pebble/check";
+        let begun = now - Duration::from_secs(78);
+        app.agents[3].jobs[0].since = begun;
+        let lines: Vec<_> = (1..=100).map(|n| format!("Step {n}: checked the headers and compared the exported report")).collect();
+        match scene {
+            "failed" | "passed" => {
+                let (outcome, code) = if scene == "failed" { (JobOutcome::Failed, 3) } else { (JobOutcome::Passed, 0) };
+                app.agent_event(
+                    3,
+                    AgentEvent::JobFinished {
+                        id: "check".into(),
+                        result: JobResult::Finished { outcome, exit_code: Some(code), log: lines.join("\n") },
+                        jobs: vec![job("keep", "Watch another check")],
+                    },
+                );
+            }
+            _ => {
+                let readout = if scene == "ci" {
+                    Readout::Ci(
+                        (1..=40)
+                            .map(|n| ci::Job {
+                                name: format!("Build job {n}"),
+                                state: ci::State::Pass,
+                                took: "21s".into(),
+                                link: String::new(),
+                                why: String::new(),
+                            })
+                            .collect(),
+                    )
+                } else {
+                    Readout::Tail(lines)
+                };
+                app.job_readouts.insert(key.into(), None);
+                app.handle(Ev::JobOutput(key.into(), begun, Some(readout)));
+            }
+        }
+        let (mut browser, tab, _) = paper_kite_tab(&mut app, Path::new("/projects/paper-kite"));
+        browser.state.background.open = true;
+        browser.state.background.peek = Some(key.into());
+        let frame = paper_kite_frame(&mut browser, &tab, &mut app, now, "background-detail");
+        save_paper_kite(&format!("paper-kite-job-{scene}"), &frame);
     }
 }
 

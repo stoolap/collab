@@ -3,6 +3,7 @@
     "agent": ["agent","badges","key","name","stats","status","task","tool"],
     "ansi": ["key","text"],
     "avatar": ["key","palette","seed","size","text","variant"],
+    "background-detail": ["command","exitCode","key","label","log","path","status"],
     "background-jobs": ["key","open","states"],
     "badge": ["key","shrink","text","tone"],
     "block": ["cmd","key","lens","line"],

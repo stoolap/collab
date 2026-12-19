@@ -1,0 +1,4 @@
+{"t":0,"dir":"out","verb":"q","params":{},"body":{"q":"hello","v":[1],"app":"kinds","ver":"fixture","features":[]}}
+{"t":0,"dir":"in","verb":"r","params":{},"body":{"r":"hello","v":1,"term":"tern","apc":65536,"cols":100}}
+{"t":0,"dir":"out","verb":"o","params":{},"body":{"id":"s1","mode":"inline","title":"Background job detail"}}
+{"t":0,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":1,"ops":[["add","main","s1",null,{"id":"main","k":"background-detail","p":{"key":"main","command":"check export.json","exitCode":3,"label":"@finch · check","log":"Checking export.json\nMissing header","path":"/logs/check.log","status":"failed"},"c":[{"id":"main.time","k":"elapsed","p":{"key":"time","stopped":3500}}]}]]}}

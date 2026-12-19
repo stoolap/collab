@@ -122,9 +122,11 @@ fn a_job_returns_at_once_and_its_end_is_read_once() {
     assert_eq!(path, f.out.path().join(format!("{id}.log")));
     // the screen lists it as it starts, and not once it ended
     let seen = f.ended();
-    assert!(matches!(&seen[0], AgentEvent::Jobs(l) if *l == [(id.clone(), command.to_owned())]));
-    assert!(matches!(seen.last(), Some(AgentEvent::JobFinished { id: ended, result: Some((JobOutcome::Failed, report)), jobs })
-        if *ended == id && jobs.is_empty() && report.ends_with("one\ntwo")));
+    assert!(matches!(&seen[0], AgentEvent::NativeJobs(l) if matches!(&l[..], [job]
+        if job.id == id && job.label == command && job.source.command == command && job.source.path == path)));
+    assert!(matches!(seen.last(), Some(AgentEvent::JobFinished {
+        id: ended, result: JobResult::Finished { outcome: JobOutcome::Failed, exit_code: Some(3), log }, jobs
+    }) if *ended == id && jobs.is_empty() && log == "one\ntwo\n"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "one\ntwo\n");
     let ended = f.one();
     assert_eq!(
@@ -224,7 +226,7 @@ fn a_member_s_end_keeps_each_job_stopped_before_its_group_ends() {
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
         if let Ok((_, e)) = f.rx.recv_timeout(Duration::from_millis(100)) {
-            assert!(matches!(e, AgentEvent::Jobs(_) | AgentEvent::JobFinished { result: None, .. }), "the member must not wake");
+            assert!(matches!(e, AgentEvent::NativeJobs(_) | AgentEvent::JobFinished { result: JobResult::Stopped, .. }), "the member must not wake");
         }
     }
     assert!(f.jobs.take().is_empty());
@@ -453,7 +455,7 @@ fn a_line_longer_than_the_kept_end_shows_its_end_marked_cut() {
     for end in ["", "\n"] {
         let mut tail = Tail { total: 10_000, ..Tail::default() };
         tail.last.extend(std::iter::repeat_n(b'a', TAIL - end.len()).chain(end.bytes()));
-        let text = said("b1", "gen", path, End::Exited(Some(0)), Duration::ZERO, &tail);
+        let (text, _) = said("b1", "gen", path, End::Exited(Some(0)), Duration::ZERO, &tail);
         assert!(text.ends_with(&format!(":\n…{}", "a".repeat(TAIL - end.len()))), "{end:?}: {}", &text[..200]);
     }
     let f = fixture();

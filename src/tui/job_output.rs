@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::{App, Ev, ci};
 use crate::nextest::{Nextest, Progress};
 use crate::rules::{Word, shell_words};
-use crate::runtime::agents::{Job, JobOutcome};
+use crate::runtime::agents::{Job, JobOutcome, JobResult, JobSource, NativeJob};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runner {
@@ -85,6 +85,13 @@ impl Readout {
             _ => None,
         }
     }
+
+    pub(super) fn web_log(&self) -> String {
+        match self {
+            Self::Tail(lines) | Self::Tests(_, lines) => web_log(&lines.join("\n")),
+            Self::Ci(_) => String::new(),
+        }
+    }
 }
 
 fn ci_progress(jobs: &[ci::Job]) -> Option<Progress> {
@@ -110,10 +117,54 @@ fn ci_outcome(jobs: &[ci::Job]) -> Option<JobOutcome> {
 }
 
 // The agent's session index stays the same when the member is renamed.
-pub(super) type Completed = (JobOutcome, Job, Duration, Option<Readout>, Option<String>, usize);
-type JobEnd = (String, Option<(JobOutcome, String)>);
+pub(super) type Completed = (JobOutcome, Job, Duration, Option<Readout>, Option<i32>, usize);
+type JobEnd = (String, JobResult);
 
 const LINES: usize = 200;
+const WEB_LOG_BYTES: usize = 16 << 10;
+
+/// Keep terminal controls out of the Web log without changing the member's notice.
+pub(super) fn web_log(log: &str) -> String {
+    let mut plain = String::with_capacity(log.len());
+    let mut chars = log.chars().peekable();
+    while let Some(c) = chars.next() {
+        let escape = match c {
+            '\x1b' => match chars.next() {
+                Some('[') => '\u{9b}',
+                Some(']') => '\u{9d}',
+                Some('P' | 'X' | '^' | '_') => '\u{90}',
+                Some(' '..='/') => {
+                    while chars.next_if(|c| (' '..='/').contains(c)).is_some() {}
+                    chars.next_if(|c| ('0'..='~').contains(c));
+                    continue;
+                }
+                _ => continue,
+            },
+            _ => c,
+        };
+        match escape {
+            '\u{9b}' => {
+                while chars.next_if(|c| (' '..='?').contains(c)).is_some() {}
+                chars.next_if(|c| ('@'..='~').contains(c));
+            }
+            '\u{90}' | '\u{98}' | '\u{9d}' | '\u{9e}' | '\u{9f}' => {
+                while let Some(c) = chars.next() {
+                    if c == '\u{9c}' || (escape == '\u{9d}' && c == '\x07') || (c == '\x1b' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            '\n' | '\t' => plain.push(c),
+            _ if !c.is_control() => plain.push(c),
+            _ => {}
+        }
+    }
+    plain.truncate(plain.trim_end_matches('\n').len());
+    let line_start = plain.rmatch_indices('\n').nth(LINES - 1).map_or(0, |(at, _)| at + 1);
+    let byte_start = plain.ceil_char_boundary(plain.len().saturating_sub(WEB_LOG_BYTES));
+    plain.drain(..line_start.max(byte_start));
+    plain
+}
 
 fn tail_lines(bytes: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(bytes);
@@ -247,8 +298,12 @@ fn log_id(path: &Path) -> LogId {
 }
 
 impl App {
+    pub(super) fn update_native_jobs(&mut self, i: usize, now: Vec<NativeJob>, finished: Option<JobEnd>) {
+        self.update_live_jobs(i, now.into_iter().map(|job| (job.id, job.label, Some(job.source))), finished);
+    }
+
     /// Keep starts for jobs that stay live. Only a known result survives removal.
-    pub(super) fn update_live_jobs(&mut self, i: usize, now: Vec<(String, String)>, mut finished: Option<JobEnd>) {
+    pub(super) fn update_live_jobs(&mut self, i: usize, now: impl IntoIterator<Item = (String, String, Option<JobSource>)>, mut finished: Option<JobEnd>) {
         if !self.agents[i].harness.features().jobs {
             return;
         }
@@ -256,29 +311,42 @@ impl App {
         let mut before = std::mem::take(&mut a.jobs);
         a.jobs = now
             .into_iter()
-            .map(|(id, what)| match before.iter().position(|j| j.id == id) {
-                Some(k) => Job { what, ..before.swap_remove(k) },
-                None => Job { id, what, since: Instant::now(), show_progress: false },
+            .map(|(id, what, source)| match before.iter().position(|j| j.id == id) {
+                Some(k) => {
+                    let mut job = before.swap_remove(k);
+                    job.what = what;
+                    if source.is_some() {
+                        job.source = source;
+                    }
+                    job
+                }
+                None => Job { id, what, source, web_log: String::new(), since: Instant::now(), show_progress: false },
             })
             .collect();
         if before.is_empty() {
             return;
         }
         let active = self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty());
-        for job in before {
+        for mut job in before {
             let key = super::tsp::job_ref(&self.agents[i], &job);
             let readout = self.finish_job_output(key.clone());
             let ci = self.watched.get(&key).and_then(Option::as_ref);
-            let (outcome, report) = if finished.as_ref().is_some_and(|(id, _)| *id == job.id) {
-                finished.take().and_then(|(_, result)| result).map_or((None, None), |(outcome, report)| (Some(outcome), Some(report)))
+            let (outcome, exit_code, native) = if let Some((_, result)) = finished.take_if(|(id, _)| *id == job.id) {
+                match result {
+                    JobResult::Finished { outcome, exit_code, log } => {
+                        job.web_log = web_log(&log);
+                        (Some(outcome), exit_code, true)
+                    }
+                    JobResult::Stopped => (None, None, true),
+                }
             } else {
-                (ci.and_then(|jobs| ci_outcome(jobs)).or_else(|| readout.as_ref().and_then(Readout::outcome)), None)
+                (ci.and_then(|jobs| ci_outcome(jobs)).or_else(|| readout.as_ref().and_then(Readout::outcome)), None, false)
             };
             if let Some(outcome) = outcome.filter(|outcome| active || *outcome == JobOutcome::Failed) {
                 let elapsed = job.since.elapsed();
-                // A native report has the final lines. Keep only structured evidence alongside it.
-                let readout = ci.cloned().map(Readout::Ci).or(readout).filter(|value| report.is_none() || !matches!(value, Readout::Tail(_)));
-                self.completed_jobs.insert(key, (outcome, job, elapsed, readout, report, i));
+                // A native completion has the final lines. Keep only structured evidence alongside it.
+                let readout = ci.cloned().map(Readout::Ci).or(readout).filter(|value| !native || !matches!(value, Readout::Tail(_)));
+                self.completed_jobs.insert(key, (outcome, job, elapsed, readout, exit_code, i));
             }
         }
         if !active {
@@ -508,6 +576,22 @@ fn is_assignment(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_log_keeps_plain_utf8_and_caps_both_lines_and_bytes() {
+        let decorated = "\x1b[31mred\x1b[0m\t\x1b]8;;https://example.test\x07link\x1b]8;;\x1b\\\x00\r\n\x1bPprivate\x1b\\end\n";
+        assert_eq!(web_log(decorated), "red\tlink\nend");
+        let many = (0..260).map(|n| format!("L{n}\n")).collect::<String>();
+        let lines = web_log(&many);
+        assert_eq!(lines.lines().count(), LINES);
+        assert_eq!(lines.lines().next(), Some("L60"));
+        assert_eq!(lines.lines().last(), Some("L259"));
+        let long = "🐦".repeat(WEB_LOG_BYTES / 4 + 10) + "!";
+        let bytes = web_log(&long);
+        assert_eq!(bytes.len(), WEB_LOG_BYTES - 3);
+        assert_eq!(bytes.chars().next(), Some('🐦'));
+        assert!(bytes.ends_with('!'));
+    }
 
     fn read_tail(path: &Path, since: SystemTime) -> Option<Vec<u8>> {
         read_log(path, since, None).map(|(_, _, bytes)| bytes)

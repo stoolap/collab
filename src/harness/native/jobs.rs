@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use super::shell::Held;
 use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
 use crate::platform::proc;
-use crate::runtime::agents::{AgentEvent, JobOutcome};
+use crate::runtime::agents::{AgentEvent, JobOutcome, JobResult, JobSource, NativeJob};
 use crate::store::Session;
 
 /// The most jobs a member runs at once: a test run, a CI watch and two
@@ -323,7 +323,7 @@ impl Jobs {
         let job = Running { id: id.to_owned(), command: command.to_owned(), path: path.to_owned(), since, pid, stop: Arc::default(), sink: capture.sink() };
         let stop = job.stop.clone();
         running.push(job);
-        let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(listed(&running))));
+        let _ = self.0.tx.send((self.0.ix, AgentEvent::NativeJobs(listed(&running))));
         drop(running);
         let inner = self.0.clone();
         let watched = id.to_owned();
@@ -334,7 +334,7 @@ impl Jobs {
             proc::ended(pid);
             let mut running = lock(&self.0.running);
             running.retain(|r| r.id != id);
-            let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(listed(&running))));
+            let _ = self.0.tx.send((self.0.ix, AgentEvent::NativeJobs(listed(&running))));
             return Err(format!("collab cannot watch it: {e}"));
         }
         Ok(())
@@ -363,7 +363,7 @@ impl Jobs {
             .iter()
             .map(|job| {
                 lock(&job.stop).get_or_insert(Why::Closed);
-                ended(job, End::Stopped(Why::Closed), job.since.elapsed())
+                ended(job, End::Stopped(Why::Closed), job.since.elapsed()).0
             })
             .collect();
         let kept = lock(&self.0.store);
@@ -441,10 +441,11 @@ fn not_started(id: &str, why: &str) -> String {
     format!("[collab] Background job {id} did not start: {why}")
 }
 
-/// The jobs as the screen lists them: each its id and command's first
-/// line.
-fn listed(running: &[Running]) -> Vec<(String, String)> {
-    running.iter().map(|r| (r.id.clone(), first_line(&r.command, SHOWN))).collect()
+fn listed(running: &[Running]) -> Vec<NativeJob> {
+    running
+        .iter()
+        .map(|r| NativeJob { id: r.id.clone(), label: first_line(&r.command, SHOWN), source: JobSource { command: r.command.clone(), path: r.path.clone() } })
+        .collect()
 }
 
 fn first_line(s: &str, most: usize) -> String {
@@ -536,15 +537,18 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
     let job = running.remove(at);
     // stop_all kept its end: the member is ending
     if end == End::Stopped(Why::Closed) {
-        let _ = inner.tx.send((inner.ix, AgentEvent::JobFinished { id: id.to_owned(), result: None, jobs: listed(&running) }));
+        let _ = inner.tx.send((inner.ix, AgentEvent::JobFinished { id: id.to_owned(), result: JobResult::Stopped, jobs: listed(&running) }));
         return;
     }
-    let text = ended(&job, end, start.elapsed());
+    let (text, log) = ended(&job, end, start.elapsed());
     let is_error = end != End::Exited(Some(0));
-    let result = (!matches!(end, End::Stopped(_))).then(|| {
+    let result = if matches!(end, End::Stopped(_)) {
+        JobResult::Stopped
+    } else {
         let outcome = if is_error { JobOutcome::Failed } else { JobOutcome::Passed };
-        (outcome, text.clone())
-    });
+        let exit_code = if let End::Exited(code) = end { code } else { None };
+        JobResult::Finished { outcome, exit_code, log }
+    };
     let event = AgentEvent::JobFinished { id: id.to_owned(), result, jobs: listed(&running) };
     let _ = inner.tx.send((inner.ix, event));
     drop(running);
@@ -568,17 +572,17 @@ fn took(d: Duration) -> String {
 }
 
 /// What the member reads of `job`'s end, told if its file stopped short.
-fn ended(job: &Running, end: End, ran: Duration) -> String {
+fn ended(job: &Running, end: End, ran: Duration) -> (String, String) {
     let sink = capture::lock(&job.sink);
-    let mut text = said(&job.id, &job.command, &job.path, end, ran, sink.tail());
+    let (mut text, log) = said(&job.id, &job.command, &job.path, end, ran, sink.tail());
     if let Some(why) = sink.failed() {
         text.push_str(&format!("\n[The file misses the output after this error: {why}. The lines above are the command's last.]"));
     }
-    text
+    (text, log)
 }
 
 /// What the member reads of job `id`'s end.
-fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, tail: &Tail) -> String {
+fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, tail: &Tail) -> (String, String) {
     let ran = took(ran);
     let how = match end {
         End::Exited(Some(c)) => format!("ended with exit code {c} after {ran}."),
@@ -596,7 +600,7 @@ fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, tail: &Ta
     let lines: Vec<&str> = shown.trim_end().lines().collect();
     if lines.is_empty() {
         text.push_str(&format!(" It wrote no output to {}.", path.display()));
-        return text;
+        return (text, String::new());
     }
     text.push_str(&format!(" The last lines of {}:\n", path.display()));
     let from = lines.len().saturating_sub(LINES);
@@ -608,7 +612,7 @@ fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, tail: &Ta
     if tail.total > FILE_MAX {
         text.push_str(&format!("\n[The file stopped at {} MB; these lines are the command's last.]", FILE_MAX >> 20));
     }
-    text
+    (text, shown.into_owned())
 }
 
 /// Removes the files in `dir` but `keep` and the newest `KEPT` others:

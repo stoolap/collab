@@ -58,6 +58,28 @@ fn record(path: &Path, app: &mut App) -> String {
 }
 
 #[test]
+#[ignore = "export the Tern job detail recording for comparison"]
+fn tern_background_peek_fixture() {
+    use crate::tui::{AgentEvent, job_output::Readout};
+
+    let dir = Path::new(&std::env::var_os("COLLAB_WEB_TODAY_DIR").unwrap()).canonicalize().unwrap();
+    let tmp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(dir.starts_with(&tmp) && dir != tmp);
+    let mut app = App::offline(&["finch"]);
+    let entry = app.entry("robin", None, Kind::Mine, "Check the exported report.".into(), String::new());
+    app.entries[entry].at = "09:05".into();
+    app.agent_event(0, AgentEvent::Jobs(vec![("check".into(), "Check the exported report".into())]));
+    app.agents[0].jobs[0].since = Instant::now() + Duration::from_secs(30);
+    let key = "finch/check";
+    app.job_readouts.insert(key.into(), Some(Readout::Tail(vec!["Checking headers…".into(), "4 files checked".into()])));
+    app.peek = Some(key.into());
+    let scratch = tempfile::tempdir().unwrap();
+    let log = record(&scratch.path().join("tern-background.jsonl"), &mut app);
+    assert!(log.contains("omp.tray.peek.head"));
+    std::fs::write(dir.join("tern-background.jsonl"), log).unwrap();
+}
+
+#[test]
 #[ignore = "capture the My messages conversation in Tern or export browser frames"]
 fn inbox_head_fixture() {
     if let Some(dir) = std::env::var_os("COLLAB_INBOX_CAPTURES") {
@@ -615,6 +637,27 @@ fn sdk_web_screen_corpus() {
     web.set_background_open(true);
     let view = web.view_for_web(None, Instant::now(), &[]);
     save("browser-background", record_view(&temp.path().join("browser-background"), SurfaceOptions::inline(), view), screen_role!(true, "background.more"));
+
+    use crate::runtime::agents::{JobOutcome, JobResult, JobSource, NativeJob};
+    web.agent_event(
+        0,
+        AgentEvent::NativeJobs(vec![NativeJob {
+            id: "check".into(),
+            label: "Check export".into(),
+            source: JobSource { command: "check export.json".into(), path: "/logs/check.log".into() },
+        }]),
+    );
+    web.agent_event(
+        0,
+        AgentEvent::JobFinished {
+            id: "check".into(),
+            result: JobResult::Finished { outcome: JobOutcome::Failed, exit_code: Some(3), log: "Missing header".into() },
+            jobs: Vec::new(),
+        },
+    );
+    web.surface.background.peek = Some("finch/check".into());
+    let view = web.view_for_web(None, Instant::now(), &[]);
+    save("browser-background-detail", record_view(&temp.path().join("browser-background-detail"), SurfaceOptions::inline(), view), "background-detail");
 
     let patch = "diff --git a/demo.txt b/demo.txt\n--- a/demo.txt\n+++ b/demo.txt\n@@ -1 +1 @@\n-old\n+new\n";
     let i = app.entry("cedar", Some(0), Kind::Tool(ToolState::Ok), "Bash git diff".into(), format!("{{}}\n\n── result ──\n{patch}"));

@@ -146,13 +146,12 @@ impl App {
             if let Some(row) = background.peek.as_ref().and_then(|key| rows.iter().find(|row| row.shell && row.key == *key)) {
                 let detail = row.completed.map(|c| &c.1).or_else(|| row.owner.jobs.iter().find(|j| job_ref(row.owner, j) == row.key));
                 if let Some(job) = detail {
-                    let (run, tail) = match row.completed.and_then(|c| c.3.as_ref()) {
-                        Some(Readout::Ci(run)) => (Some(run.as_slice()), &[][..]),
-                        Some(Readout::Tests(_, tail) | Readout::Tail(tail)) => (None, tail.as_slice()),
-                        None if row.completed.is_none() => (self.job_ci(&row.key), self.job_tail(&row.key)),
-                        None => (None, &[][..]),
+                    let run = match row.completed.and_then(|c| c.3.as_ref()) {
+                        Some(Readout::Ci(run)) => Some(run.as_slice()),
+                        None if row.completed.is_none() => self.job_ci(&row.key),
+                        _ => None,
                     };
-                    return Some(node.child(job_look(row.owner, job, run, tail, row.completed, true)));
+                    return Some(node.child(web_job_detail(row.owner, job, run, row.completed)));
                 }
             }
             rows.sort_unstable_by(|a, b| (a.priority(), &a.key).cmp(&(b.priority(), &b.key)));
