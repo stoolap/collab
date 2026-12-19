@@ -105,6 +105,40 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
   view.done();
 });
 
+test("a headStart child draws in the head before the title and nowhere else; a list has no start", () => {
+  const view = mount();
+  const back = (id: string) => ({ id, k: "button", p: { text: "", title: "Back", aria: "Back", icon: "chevron-left", variant: "quiet", size: "sm", key: "back" } });
+  const x = (id: string) => ({ id, k: "button", p: { text: "", icon: "x", variant: "quiet", size: "sm", key: "x" } });
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("layer", "s", "col", {}, [
+      { id: "a", k: "overlay", p: { side: "right", head: "@bob", role: "collab.inbox.conversation", headStart: "head-start", end: "a.x" }, c: [
+        { id: "a.head-start", k: "row", p: { key: "head-start", gap: "sm" }, c: [back("a.head-start.back"),
+          { id: "a.head-start.portrait", k: "el", p: { key: "portrait", tag: "span", attrs: { "aria-hidden": "true" } }, c: [
+            { id: "a.head-start.portrait.avatar", k: "avatar", p: { text: "bob", seed: "bob", size: "sm", key: "avatar" } }] }] },
+        { id: "a.thread", k: "text", p: { text: "thread", key: "thread" } }, x("a.x")] },
+      // A failure detail: Back alone, and no title.
+      { id: "b", k: "overlay", p: { side: "right", head: "", headStart: "head-start" }, c: [
+        { id: "b.head-start", k: "row", p: { key: "head-start" }, c: [back("b.head-start.back")] }] },
+      // The list, and a prop that names no direct child.
+      { id: "c", k: "overlay", p: { side: "right", head: "My messages", role: "collab.inbox", headStart: "missing" }, c: [
+        { id: "c.list", k: "text", p: { text: "list", key: "list" } }] },
+    ])] }));
+  });
+  const head = view.$('[data-id="a"] .sf-ov-head');
+  expect([...head.children].map(n => n.className.split(" ")[0])).toEqual(["sf-ov-start", "sf-ov-ic", "sf-ov-title", "sf-ov-meta", "sf-ov-end"]);
+  expect([...head.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Back", null]);
+  expect(head.querySelector(".sf-ov-start .sf-avatar")).not.toBeNull();
+  expect(view.$('[data-id="a"] .sf-ov-body').textContent).toBe("thread");
+  expect(view.$('[data-id="a"] .sf-ov-body [data-id="a.head-start"]')).toBeNull();
+  expect(view.$('[data-id="b"] .sf-ov-card').className).toBe("sf-ov-card");
+  expect(view.$('[data-id="b"] .sf-ov-start .sf-avatar')).toBeNull();
+  expect(view.$('[data-id="b"] .sf-ov-start button')).not.toBeNull();
+  expect(view.$('[data-id="c"] .sf-ov-start')).toBeNull();
+  expect(view.$('[data-id="c"] .sf-ov-body').textContent).toBe("list");
+  view.done();
+});
+
 test("an outside press on a centered sheet without a modal takes the pointer, and a press in the card sends nothing", async () => {
   const view = mount();
   act(() => {

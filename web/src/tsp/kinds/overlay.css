@@ -53,6 +53,13 @@
 .sf-ov-ic { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--sf-t3); }
 .sf-ov-ic .ico { width: 16px; height: 16px; }
 .sf-ov-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sf-ov-start { flex: none; display: flex; align-items: center; }
+/* A head with an avatar names a person: the name is larger than the panel's text. */
+.sf-ov-card:has(> .sf-ov-head > .sf-ov-start .sf-avatar) {
+  & > .sf-ov-head .sf-ov-title { font-size: var(--theme-prose-size); }
+  /* The thread's avatars stand under the head's, past the small Back button and the start row's gap. */
+  & > .sf-ov-body { padding-inline-start: calc(var(--theme-space-18) + var(--theme-button-small-height) + var(--theme-space-6)); }
+}
 .sf-ov-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); color: var(--sf-t3); }
 .sf-ov-end { flex: none; display: flex; align-items: center; gap: var(--theme-space-6); margin-left: auto; }
 /* Leave room for the title in a side sheet with a footer and several compact header actions. */

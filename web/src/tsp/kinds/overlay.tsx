@@ -137,9 +137,13 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   }, [through, away]);
   const head = plain(p.head).trim() ? p.head : undefined;
   const endId = node.children.find(id => id === p.end);
+  // A browser-only slot before the title (a conversation's Back and avatar). Tern has no such slot, so the SDK
+  // does not make it an id: the prop names a direct child by its local key.
+  const startKey = text(p.headStart);
+  const startId = startKey ? node.children.find(id => id === `${node.id}.${startKey}` && id !== endId) : undefined;
   // As in Tern, an empty title still draws the head when it carries the meta or the end (a branch's row count and esc).
-  const headed = head !== undefined || !!plain(p.meta).trim() || !!endId;
-  const footId = node.children.find(id => id === p.foot && id !== endId);
+  const headed = head !== undefined || !!plain(p.meta).trim() || !!endId || !!startId;
+  const footId = node.children.find(id => id === p.foot && id !== endId && id !== startId);
   const icon = text(p.icon) ?? (text(p.role)?.startsWith("omp.overlay.") ? text(p.role) : undefined);
   // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
   const takes = !!away && !through;
@@ -154,17 +158,18 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     <div ref={card} className={classes("sf-ov-card", !headed && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>
       {headed && <div className="sf-ov-head">
+        {startId && <div className="sf-ov-start">{child(startId)}</div>}
         <span className={classes("sf-ov-ic", !icon && "sf-hidden")} aria-hidden="true"><Icon name={icon} /></span>
         <span className="sf-ov-title">{spans(head)}</span>
         <span className="sf-ov-meta">{spans(p.meta)}</span>
         {endId && <div className="sf-ov-end">{child(endId)}</div>}
       </div>}
-      <div className="sf-ov-body">{node.children.filter(id => id !== endId && id !== footId).map(child)}</div>
+      <div className="sf-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>
       {footId && <div className="sf-ov-foot">{child(footId)}</div>}
     </div>
   </div>;
 }
 
 export const overlay = {
-  overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "icon", "meta", "end", "foot"], View: Overlay },
+  overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "headStart", "icon", "meta", "end", "foot"], View: Overlay },
 } satisfies Renderers;
