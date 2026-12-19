@@ -421,6 +421,124 @@ fn paper_kite_member_bar_scenes() {
     save_paper_kite("paper-kite-member-bar-overflow", &stream);
 }
 
+#[test]
+fn web_stream_activity_acknowledges_failures_without_changing_tern() {
+    use crate::runtime::agents::{JobOutcome, Status};
+    use crate::tui::AgentEvent;
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    for a in &mut app.agents {
+        a.since = a.since.map(|_| now + Duration::from_secs(30));
+    }
+    app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into()), ("watch".into(), "Watch CI".into())]));
+    app.agent_event(
+        3,
+        AgentEvent::JobFinished {
+            id: "audit".into(),
+            result: Some((JobOutcome::Failed, "Audit failed: missing header".into())),
+            jobs: vec![("watch".into(), "Watch CI".into())],
+        },
+    );
+    app.agents[3].jobs[0].since = now + Duration::from_secs(30);
+    let regions = |view: tern_sdk::View<Msg>| view.regions().iter().map(|node| node.map(tern_sdk::Node::to_json)).collect::<Vec<_>>();
+    let tern_before = serde_json::to_vec(&regions(app.view_for_tern(None, now))).unwrap();
+    let view = regions(app.view_for_web(None, now, &[]));
+    let last = |regions: &[Option<Value>]| regions[0].as_ref().unwrap()["c"].as_array().unwrap().last().unwrap().clone();
+    let footer = last(&view);
+    assert_eq!(footer["p"]["role"], "omp.stream.activity");
+    assert_eq!(footer["c"][1]["p"]["states"], "rf");
+    assert!(!footer.to_string().contains("Audit the headers"), "closed frames omit job rows");
+    let dock = view[1].as_ref().unwrap().to_string();
+    assert!(!dock.contains("omp.working") && !dock.contains("omp.hud.jobs") && !dock.contains("omp.tray\""), "{dock}");
+
+    // A new browser state has not acknowledged the failure. Only the open action does.
+    app.surface.screen = super::super::ScreenState::default();
+    assert_eq!(last(&regions(app.view_for_web(None, now, &[])))["c"][1]["p"]["states"], "rf");
+    app.set_background_open(true);
+    let footer = last(&regions(app.view_for_web(None, now, &[])));
+    assert!(app.completed_jobs.is_empty());
+    assert!(footer.to_string().contains("Audit the headers"));
+    app.surface.background.peek = Some("pebble/audit".into());
+    let footer = last(&regions(app.view_for_web(None, now, &[])));
+    assert!(footer.to_string().contains("Audit failed: missing header"));
+    assert_eq!(serde_json::to_vec(&regions(app.view_for_tern(None, now))).unwrap(), tern_before, "Web-local card state does not change any Tern region bytes");
+
+    app.set_background_open(false);
+    assert_eq!(last(&regions(app.view_for_web(None, now, &[])))["c"][1]["p"]["states"], "r");
+    app.agent_event(3, AgentEvent::Jobs(Vec::new()));
+    app.agents.iter_mut().for_each(|a| (a.status, a.since) = (Status::Idle, None));
+    assert_ne!(last(&regions(app.view_for_web(None, now, &[])))["p"]["role"], "omp.stream.activity");
+}
+
+#[test]
+fn paper_kite_stream_activity_scenes() {
+    use crate::runtime::agents::{JobOutcome, Status};
+    use crate::tui::{AgentEvent, Kind, job_output::Readout};
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.asks.clear();
+    app.agents[0].status = Status::Idle;
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    for i in 0..12 {
+        let who = if i % 2 == 0 { "finch" } else { "pebble" };
+        app.entry(who, None, Kind::Text, format!("Compare saved batch {} with the exported list of headers.", i + 1), String::new());
+    }
+    app.hub.check_start(41, "fixture");
+    app.hub.check_progress(41, "fixture", Some(crate::nextest::Progress { done: 23, total: 30, failed: 0 }));
+    let root = Path::new("/projects/paper-kite");
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
+    for scene in ["working", "jobs", "open", "detail", "closed", "idle"] {
+        let mut marker = "main.stream-activity";
+        match scene {
+            "jobs" => {
+                app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into()), ("watch".into(), "Watch the export checks".into())]));
+                for (id, failed) in [("watch", 0), ("audit", 2)] {
+                    let key = format!("pebble/{id}");
+                    let progress = crate::nextest::Progress { done: 12, total: 40, failed };
+                    app.job_readouts.insert(key, Some(Readout::Tests(progress, vec!["Checking headers…".into()])));
+                }
+                app.agent_event(
+                    3,
+                    AgentEvent::JobFinished {
+                        id: "audit".into(),
+                        result: Some((JobOutcome::Failed, "Audit failed: missing header".into())),
+                        jobs: vec![("watch".into(), "Watch the export checks".into())],
+                    },
+                );
+            }
+            "open" | "closed" => {
+                let open = scene == "open";
+                tab.event(json!({"ev":"action","sf":"s1","id":"main.stream-activity.background","act":"background.open","value":open}));
+                wake_loop(&mut browser, &mut app, &events, |b, _| b.state.background.open == open);
+            }
+            "detail" => {
+                tab.event(json!({"ev":"action","sf":"s1","id":"main.stream-activity.background.pebble/audit","act":"click"}));
+                wake_loop(&mut browser, &mut app, &events, |b, _| b.state.background.peek.is_some());
+                marker = "Audit failed: missing header";
+            }
+            "idle" => {
+                browser.state.background.open = true;
+                app.agent_event(3, AgentEvent::Jobs(Vec::new()));
+                (app.agents[3].status, app.agents[3].since) = (Status::Idle, None);
+                app.hub.check_end(41, "fixture");
+            }
+            _ => {}
+        }
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, marker);
+        if scene == "idle" {
+            assert!(!browser.state.background.open, "the last job can disappear without a close action");
+        }
+        let wire = String::from_utf8_lossy(&stream);
+        let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+        let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = frame["s"].as_u64().unwrap();
+        tab.ack(&frame);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+        save_paper_kite(&format!("paper-kite-stream-{scene}"), &stream);
+    }
+}
+
 fn save_paper_kite(name: &str, stream: &[u8]) {
     if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
         let dir = Path::new(&dir).canonicalize().unwrap();

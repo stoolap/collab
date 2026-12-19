@@ -221,7 +221,8 @@ impl App {
         }
         self.panel_overlays(&mut layer, suggestion_width, &board, web);
         self.autocomplete_overlay(&mut layer);
-        self.dock_status(&mut dock, &board, web);
+        let mut stream_end = Vec::new();
+        self.dock_status(&mut dock, &board, web.then_some(&mut stream_end));
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width, folder);
         if self.tape {
             layer.push(self.tape());
@@ -245,6 +246,7 @@ impl App {
             }
             main = vec![welcome.into()];
         }
+        main.extend(stream_end);
         let shown = if self.secret_window() || self.tape || self.tern_question_editing() {
             [None; 3]
         } else {
@@ -765,14 +767,15 @@ impl App {
         }
     }
 
-    fn dock_status(&self, dock: &mut Vec<Node<Msg>>, board: &str, web: bool) {
+    fn dock_status(&self, dock: &mut Vec<Node<Msg>>, board: &str, stream_end: Option<&mut Vec<Node<Msg>>>) {
         // omp's activity row over the tray: while members work, a spinner,
         // the time since the first of them started, how many work and who
         // waits for the person, by name, as a card can be out of view (what
         // each does is on its card); the board's pill at its
         // right (the task in work and how many are done; a click opens the
         // whole list)
-        let mut activity = ui::row().key("activity").role("omp.hud.activity");
+        let web = stream_end.is_some();
+        let mut activity = if web { ui::row().key("stream-activity").role("omp.stream.activity") } else { ui::row().key("activity").role("omp.hud.activity") };
         let busy: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).collect();
         let working_since = busy.iter().filter_map(|a| a.since).min();
         if let Some(since) = working_since {
@@ -815,7 +818,7 @@ impl App {
         // for how long, where it was silent until it passed or failed; its
         // nextest run's place fills the bar
         let checks = self.hub.checks();
-        if !checks.is_empty() {
+        let checks = (!checks.is_empty()).then(|| {
             let rows = checks.into_iter().map(|(id, at, progress)| -> Node<Msg> {
                 let mut label = vec![ui::span(format!("check · task {id}")).style(ui::Token::Dim)];
                 let mut value = serde_json::Value::Null;
@@ -837,15 +840,22 @@ impl App {
                     .child(ui::node("elapsed").key("time").prop("age", at.elapsed().as_millis() as u64).prop("format", "short"))
                     .into()
             });
-            dock.push(ui::col().key("checks").role("collab.checks").children(rows).into());
+            ui::col().key("checks").role("collab.checks").children(rows).into()
+        });
+        let reviews = self.review_row(board);
+        if let Some(stream_end) = stream_end {
+            stream_end.extend(reviews);
+            let background = self.web_background_jobs();
+            if working_since.is_some() || background.is_some() || checks.is_some() {
+                stream_end.push(activity.children(background).children(checks).into());
+            }
+        } else {
+            dock.extend(checks);
+            dock.extend(reviews);
+            // The members as Tern's tray, under its status row.
+            dock.push(activity.into());
+            dock.extend(self.job_hud(working_since.is_some()));
         }
-        if let Some(reviews) = self.review_row(board) {
-            dock.push(reviews);
-        }
-        // the members as tern's tray joined to the composer, under its
-        // status row
-        dock.push(activity.into());
-        dock.extend(self.job_hud(working_since.is_some()));
         // omp's queue: the person's posts a member has not got yet (busy,
         // or held for a restart), and whom each waits on
         let queued = self.queued();
@@ -909,8 +919,8 @@ impl App {
         let secret_window = self.secret_window();
         let replying = self.replying().is_some();
         let suggest = !secret_window && self.input.is_empty() && !replying && !why_shown && self.searching.is_none();
-        if !fresh && !self.surface.no_tray {
-            dock.extend(self.dock_tray(board, folder.is_some()));
+        if !fresh && !self.surface.no_tray && folder.is_none() {
+            dock.push(self.dock_tray(board));
         }
         // a reply being written shows in its box only, not here too
         // and a vote's why in its card's field

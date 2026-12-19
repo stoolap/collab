@@ -7084,7 +7084,7 @@ fn queued_tray() -> App {
 }
 
 #[test]
-fn web_member_bar_moves_only_members_and_the_board_pill() {
+fn web_member_bar_keeps_the_members_and_board_above_the_stream() {
     let mut app = queued_tray();
     app.surface.browser = true;
     app.member_palette.insert("idle".into(), 3);
@@ -7111,9 +7111,12 @@ fn web_member_bar_moves_only_members_and_the_board_pill() {
     let bar = bar.to_json().to_string();
     assert!(bar.contains("omp.tray.stats") && bar.contains("Compare the export"));
     assert!(!bar.contains("omp.tray.peek"));
+    let footer = view.regions()[0].unwrap().child_nodes().last().unwrap();
+    assert_eq!(footer.props()["role"], "omp.stream.activity");
+    assert!(footer.child_nodes().iter().any(|node| node.kind() == "background-jobs"));
     let dock = view.regions()[1].unwrap().to_json().to_string();
-    assert!(dock.contains("Run tests") && dock.contains("\"item\":\"job\"") && dock.contains("\"key\":\"tape\""), "{dock}");
-    assert!(!dock.contains("\"item\":\"agent\"") && !dock.contains("omp.hud.todo"));
+    assert!(dock.contains("\"key\":\"tape\""), "{dock}");
+    assert!(!dock.contains("\"item\":\"job\"") && !dock.contains("\"item\":\"agent\"") && !dock.contains("omp.hud.todo"));
 }
 
 #[test]

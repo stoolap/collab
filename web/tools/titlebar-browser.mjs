@@ -349,20 +349,6 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
               if (!node) await folder.click();
             }
           }
-          if (active) {
-            await resize(1000, 260);
-            const job = reader.locator('.sf-tray-card[data-item="job"]');
-            await job.click({ button: "right", position: { x: 12, y: 5 } });
-            const menu = reader.locator(".sf-tray-menu");
-            const backdrop = reader.locator(".sf-tray-backdrop");
-            await menu.waitFor();
-            const title = await bar.boundingBox();
-            const edge = title.y + title.height;
-            assert.equal((await backdrop.boundingBox()).y, before ? 0 : edge, "the transparent tray backdrop leaves the caption free");
-            assert.ok((await menu.boundingBox()).y >= edge, "the tray menu starts below the titlebar");
-            await page.mouse.click(600, 100);
-            await menu.waitFor({ state: "hidden" });
-          }
         }
       }, "light", 1, { appPage, onConnect(value) { socket = value; }, onAction(action) {
         if (open && (action.id === `${open}.end` && action.act === "click" || action.id === open && action.act === "close")) {

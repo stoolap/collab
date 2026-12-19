@@ -645,12 +645,13 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await page.emulateMedia({ reducedMotion: "reduce" });
 
       const dock = reader.locator(".sf-dock");
-      await fullyShown(dock.locator('[data-role="omp.working.label"]'), "working row stays in the dock");
+      const activity = reader.locator('[data-role="omp.stream.activity"]');
+      await fullyShown(activity.locator('[data-role="omp.working.label"]'), "working row ends the stream");
       await fullyShown(dock.locator(".ask-card"), "decision stays in the dock");
-      await fullyShown(dock.locator('[data-item="job"]').filter({ hasText: "Watch the export check" }), "job stays in the dock");
-      assert.equal(await dock.locator('[data-item="agent"], .sf-ck-pill').count(), 0);
-      const tape = segment(reader.locator(".sf-rail-bottom"), "tape");
-      await fullyShown(tape, "Tape moved to the bottom of the rail");
+      await fullyShown(activity.getByRole("button", { name: "1 background" }), "jobs have a mark at the stream end");
+      assert.equal(await dock.locator('[data-item="agent"], [data-item="job"], .sf-ck-pill').count(), 0);
+      const tape = segment(reader.locator(".sf-rail"), "tape");
+      await fullyShown(tape, "Tape stays in the rail");
 
       await capture(page, shots, `paper-kite-member-bar-${scheme}`);
       await worker.hover();

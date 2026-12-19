@@ -16,6 +16,37 @@
 //! the model, effort, members and rewind pickers.
 
 use super::*;
+use crate::runtime::agents::JobOutcome;
+use crate::tui::job_output::{Completed, Readout};
+
+#[derive(Default)]
+pub(super) struct Background {
+    pub(super) peek: Option<String>,
+    pub(super) open: bool,
+    /// Failures this browser has seen. Keep the rows until it closes the card.
+    seen: std::collections::HashMap<String, Completed>,
+}
+
+const BACKGROUND_ROWS: usize = 10;
+
+struct BackgroundRow<'a> {
+    key: String,
+    owner: &'a Agent,
+    name: &'a str,
+    since: Instant,
+    completed: Option<&'a Completed>,
+    shell: bool,
+}
+
+impl BackgroundRow<'_> {
+    fn state(&self) -> &'static str {
+        match self.completed.map(|job| job.0) {
+            Some(JobOutcome::Failed) => "failed",
+            Some(JobOutcome::Passed) => "passed",
+            None => "running",
+        }
+    }
+}
 
 /// A model row's mark in the /model and Members pickers: the provider's
 /// logo, or for a model on one of the user's endpoints the endpoint
@@ -29,6 +60,118 @@ pub(super) fn model_mark(m: &str) -> serde_json::Value {
 }
 
 impl App {
+    pub(super) fn set_background_open(&mut self, open: bool) {
+        let background = &mut self.surface.background;
+        if open && !background.open {
+            background.seen.extend(self.completed_jobs.extract_if(|_, (outcome, ..)| *outcome == JobOutcome::Failed));
+        } else if !open {
+            background.peek = None;
+            background.seen.clear();
+        }
+        background.open = open;
+    }
+
+    pub(super) fn web_background_jobs(&self) -> Option<Node<Msg>> {
+        let background = &self.surface.background;
+        let shells = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |job| (a, job)));
+        let subs = self.subs();
+        let mut running = 0;
+        let mut passed = 0;
+        let mut failed = 0;
+        let mut rows = Vec::new();
+        for (a, job) in shells {
+            running += 1;
+            if background.open {
+                rows.push(BackgroundRow { key: job_ref(a, job), owner: a, name: &job.what, since: job.since, completed: None, shell: true });
+            }
+        }
+        for (id, entry) in subs {
+            running += 1;
+            if background.open {
+                let owner = &self.agents[entry.agent.unwrap_or_default()];
+                let key = format!("{}/{id}", owner.name);
+                rows.push(BackgroundRow { key, owner, name: tool_line(&entry.text).target, since: entry.since, completed: None, shell: false });
+            }
+        }
+        for (key, completed) in self.completed_jobs.iter().chain(&background.seen) {
+            match completed.0 {
+                JobOutcome::Failed => failed += 1,
+                JobOutcome::Passed if running > 0 => passed += 1,
+                JobOutcome::Passed => continue,
+            }
+            if background.open
+                && let Some((name, _)) = key.split_once('/')
+                && let Some(owner) = self.agents.iter().find(|a| a.name == name)
+            {
+                let (_, job, ..) = completed;
+                rows.push(BackgroundRow { key: key.clone(), owner, name: &job.what, since: job.since, completed: Some(completed), shell: true });
+            }
+        }
+        if running + passed + failed == 0 {
+            return None;
+        }
+        let states = "p".repeat(passed) + &"r".repeat(running) + &"f".repeat(failed);
+        let mut node = ui::node("background-jobs")
+            .key("background")
+            .prop("states", states)
+            .prop("open", background.open)
+            .on_action_with("background.open", |a| Msg::BackgroundOpen(a.value.as_ref().and_then(serde_json::Value::as_bool).unwrap_or(false)));
+        if background.open {
+            if let Some(row) = background.peek.as_ref().and_then(|key| rows.iter().find(|row| row.shell && row.key == *key)) {
+                let detail = row.completed.map(|c| &c.1).or_else(|| row.owner.jobs.iter().find(|j| job_ref(row.owner, j) == row.key));
+                if let Some(job) = detail {
+                    let (run, tail) = match row.completed.and_then(|c| c.3.as_ref()) {
+                        Some(Readout::Ci(run)) => (Some(run.as_slice()), &[][..]),
+                        Some(Readout::Tests(_, tail) | Readout::Tail(tail)) => (None, tail.as_slice()),
+                        None if row.completed.is_none() => (self.job_ci(&row.key), self.job_tail(&row.key)),
+                        None => (None, &[][..]),
+                    };
+                    return Some(node.child(job_look(row.owner, job, run, tail, row.completed, true)));
+                }
+            }
+            rows.sort_unstable_by(|a, b| (a.state(), &a.key).cmp(&(b.state(), &b.key)));
+            let extra = rows.len().saturating_sub(BACKGROUND_ROWS);
+            node = node.children(rows.into_iter().take(BACKGROUND_ROWS).map(|row| self.background_row(row)));
+            if extra > 0 {
+                node = node.child(ui::text(format!("+{extra} more")).key("more").role("omp.background.more"));
+            }
+        }
+        Some(node)
+    }
+
+    fn background_row(&self, row: BackgroundRow<'_>) -> Node<Msg> {
+        let elapsed = ui::node("elapsed").key("time").prop("format", "short");
+        let elapsed = match row.completed {
+            Some(completed) => elapsed.prop("stopped", completed.2.as_millis() as u64),
+            None => elapsed.prop("age", row.since.elapsed().as_millis() as u64),
+        };
+        let progress = match row.completed {
+            Some(completed) => completed.3.as_ref().and_then(Readout::progress),
+            None if row.shell => self.job_progress(&row.key),
+            None => None,
+        };
+        let counts = progress.map(|p| {
+            let mut spans = vec![ui::span(format!("{}/{}", p.done, p.total)).style(ui::Token::Dim)];
+            if p.failed > 0 {
+                spans.push(ui::span(format!(" · {} failed", p.failed)).style(ui::Token::Error));
+            }
+            ui::text(spans).key("progress").prop("wrap", "none")
+        });
+        let state = row.state();
+        let label = format!("{} · @{} · {state}", row.name, row.owner.name);
+        ui::row()
+            .key(row.key.clone())
+            .role("omp.background.row")
+            .prop("status", state)
+            .prop("title", label)
+            .child(self.member_avatar(&row.owner.name).key("face"))
+            .child(ui::text(row.name).key("name").prop("wrap", "none").prop("truncate", "end"))
+            .children(counts)
+            .child(elapsed)
+            .on_click(if row.shell { Msg::BackgroundPeek(row.key) } else { Msg::Watch(row.key) })
+            .into()
+    }
+
     pub(super) fn job_hud(&self, hangs: bool) -> Option<Node<Msg>> {
         let jobs = self.progress_jobs();
         if jobs.is_empty() {
@@ -112,16 +255,13 @@ impl App {
     /// subagents. Keep a failed member visible while it needs attention.
     #[cfg(test)]
     pub(super) fn tray(&self, board: &str) -> Node<Msg> {
-        self.dock_tray(board, false).unwrap()
+        self.dock_tray(board)
     }
 
-    pub(super) fn dock_tray(&self, board: &str, web: bool) -> Option<Node<Msg>> {
+    pub(super) fn dock_tray(&self, board: &str) -> Node<Msg> {
         let jobs: Vec<(&Agent, &Job)> = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |j| (a, j))).collect();
         let subs = self.subs();
-        if web && jobs.is_empty() && subs.len() == 0 {
-            return None;
-        }
-        let members = if web { Vec::new() } else { self.urgent_members() };
+        let members = self.urgent_members();
         let quiet = self.quiet();
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|(_, a, _)| a.name == n) {
@@ -131,7 +271,7 @@ impl App {
         let mut tray = ui::col()
             .key("tray")
             .role("omp.tray")
-            .hidden(!web && members.is_empty())
+            .hidden(members.is_empty())
             .prop("quiet", quiet)
             .children(members.into_iter().map(|(_, a, failure)| tray_card(a, self.hub.role(&a.name), board, failure)))
             .children(jobs.into_iter().map(|(a, j)| {
@@ -145,16 +285,14 @@ impl App {
         if let Some(peek) = peek {
             tray = tray.prop("peek", self.peek.clone()).child(peek);
         }
-        Some(
-            tray.on_action_with("tray.peek", move |a| Msg::Peek(value(a)))
-                .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
-                .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
-                .on_action_with("tray.kill", move |a| Msg::TrayAction(TrayAction::Kill, value(a)))
-                .on_action_with("tray.dismiss", move |a| Msg::TrayAction(TrayAction::Dismiss, value(a)))
-                .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
-                .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
-                .into(),
-        )
+        tray.on_action_with("tray.peek", move |a| Msg::Peek(value(a)))
+            .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
+            .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
+            .on_action_with("tray.kill", move |a| Msg::TrayAction(TrayAction::Kill, value(a)))
+            .on_action_with("tray.dismiss", move |a| Msg::TrayAction(TrayAction::Dismiss, value(a)))
+            .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
+            .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
+            .into()
     }
 
     /// The members that wait for the person's decision, as My messages

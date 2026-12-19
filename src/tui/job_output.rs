@@ -69,6 +69,14 @@ pub(super) enum Readout {
 }
 
 impl Readout {
+    pub(super) fn progress(&self) -> Option<Progress> {
+        match self {
+            Self::Ci(jobs) => ci_progress(jobs),
+            Self::Tests(progress, _) => Some(*progress),
+            Self::Tail(_) => None,
+        }
+    }
+
     fn outcome(&self) -> Option<JobOutcome> {
         match self {
             Self::Ci(jobs) => ci_outcome(jobs),
@@ -77,6 +85,18 @@ impl Readout {
             _ => None,
         }
     }
+}
+
+fn ci_progress(jobs: &[ci::Job]) -> Option<Progress> {
+    if jobs.is_empty() {
+        return None;
+    }
+    let (mut done, mut failed) = (0, 0);
+    for j in jobs {
+        done += u32::from(matches!(j.state, ci::State::Pass | ci::State::Fail | ci::State::Skipped));
+        failed += u32::from(j.state == ci::State::Fail);
+    }
+    Some(Progress { done, total: jobs.len() as u32, failed })
 }
 
 fn ci_outcome(jobs: &[ci::Job]) -> Option<JobOutcome> {
@@ -327,6 +347,10 @@ impl App {
         }
     }
 
+    pub(super) fn job_progress(&self, key: &str) -> Option<Progress> {
+        self.job_ci(key).and_then(ci_progress).or_else(|| self.job_tests(key))
+    }
+
     /// Oldest first, with ties ordered by job reference. The dock keeps
     /// the last two and opens the first hidden job from its overflow row.
     pub(super) fn progress_jobs(&self) -> Vec<ProgressJob<'_>> {
@@ -338,17 +362,7 @@ impl App {
                     continue;
                 }
                 let key = super::tsp::job_ref(a, job);
-                let progress = match self.job_ci(&key) {
-                    Some(jobs) if !jobs.is_empty() => {
-                        let (mut done, mut failed) = (0, 0);
-                        for j in jobs {
-                            done += u32::from(matches!(j.state, ci::State::Pass | ci::State::Fail | ci::State::Skipped));
-                            failed += u32::from(j.state == ci::State::Fail);
-                        }
-                        Some(Progress { done, total: jobs.len() as u32, failed })
-                    }
-                    _ => self.job_tests(&key),
-                };
+                let progress = self.job_progress(&key);
                 if progress.is_none() && !job.show_progress {
                     continue;
                 }

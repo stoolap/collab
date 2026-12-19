@@ -82,8 +82,8 @@ async function runChecks() {
   }
   if (family === "today") {
     assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar"].includes(kinds[0]),
-      "The today capture accepts only --rail, --panels, --avatars, --member-bar or --titlebar after the screenshot directory.");
+    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity"].includes(kinds[0]),
+      "The today capture accepts only --rail, --panels, --avatars, --member-bar, --titlebar or --activity after the screenshot directory.");
     const { chromium } = await import("playwright-core");
     if (kinds[0] === "--titlebar") {
       assert.ok(process.platform === "linux" && process.env.DISPLAY, "--titlebar needs Linux Chromium on an X11 display (use Xvfb for an isolated display)");
@@ -94,8 +94,12 @@ async function runChecks() {
         viewport: null, reducedMotion: "reduce", args: ["--window-size=960,720", "--force-device-scale-factor=1"] });
       return verifyTitlebar(base, browser, corpus, shots);
     }
-    const { captureToday } = await import("./today-browser.mjs");
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+    if (kinds[0] === "--activity") {
+      const { verifyActivity } = await import("./activity-browser.mjs");
+      return verifyActivity(base, browser, corpus, shots);
+    }
+    const { captureToday } = await import("./today-browser.mjs");
     return captureToday(base, browser, corpus, shots, kinds[0]);
   }
   if (!dock.length) return chromiumChecks();

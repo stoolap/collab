@@ -98,6 +98,7 @@ pub(super) struct ScreenState {
     no_tray: bool,
     /// The Web member whose details this screen requested, and whether the receipt opened them.
     member_bar_peek: Option<(String, bool)>,
+    background: members::Background,
     hour12: bool,
     pace: bool,
     /// Screen visibility, independent of the group's hidden interval.
@@ -391,6 +392,8 @@ pub(super) enum Msg {
     Tape(bool),
     /// A click on a tray card: its closer look in the tray; empty closes it.
     Peek(String),
+    BackgroundOpen(bool),
+    BackgroundPeek(String),
     /// The Web member bar requests details; empty closes them on this screen.
     MemberBarPeek {
         name: String,
@@ -563,6 +566,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Focus
             | Msg::FocusField(_)
             | Msg::MemberBarPeek { .. }
+            | Msg::BackgroundOpen(_)
             | Msg::Review(..)
             | Msg::Model(_)
             | Msg::Effort(_)
