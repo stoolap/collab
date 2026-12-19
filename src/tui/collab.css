@@ -30,6 +30,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.for-me'] { border-left: 2px solid var(--sf-c-accent); padding-left: 8px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
+/* #34244: Move the small corner beside the Tern avatar. Do not match the Web's .cb-message. */
+.sf-message:not(.cb-message)[data-variant='bubble'][data-side='start'].has-av:not(.continued) > .sf-msg-body { border-radius: 6px 18px 18px; }
 /* Joined buttons do not use the node's tone for their text. */
 [data-role='collab.effort-step'] { color: var(--tc) !important; }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
