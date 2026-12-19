@@ -41,6 +41,8 @@
   --theme-semibold: 600;
   --theme-tracking: 0;
   --theme-tracking-heading: -0.01em;
+  /* A small-caps section label, as the member card's "Task" and "Recent activity". */
+  --theme-tracking-label: 0.06em;
   --theme-numbers: tabular-nums;
   --theme-avatar-xs: 8px;
   --theme-avatar-sm: 9px;

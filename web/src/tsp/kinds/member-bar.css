@@ -142,14 +142,25 @@
 .sf-member-detail-title strong { color: var(--theme-text); }
 .sf-member-detail-avatar { flex: none; }
 .sf-member-detail-avatar > .sf-avatar { --av: var(--theme-member-detail-avatar); --av-grid-size: var(--theme-member-detail-avatar-grid); }
-.sf-member-detail-status { color: var(--member-ink); }
+.sf-member-detail-status { color: var(--member-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-member-detail-status::before, .sf-member-history [data-role="omp.tray.ev"]::before {
   content: ""; display: inline-block; inline-size: var(--theme-task-dot-size); block-size: var(--theme-task-dot-size);
   border-radius: var(--theme-radius-round); background: currentColor;
 }
 .sf-member-detail-status::before { margin-inline-end: var(--theme-space-6); vertical-align: middle; }
-.sf-member-detail-body { min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; padding: var(--theme-task-list-padding); border-block-start: var(--theme-panel-divider); }
+.sf-member-detail-body { min-block-size: 0; overflow: hidden auto; overscroll-behavior: contain; border-block-start: var(--theme-panel-divider); }
 .sf-member-detail-body:empty { display: none; }
+.sf-member-detail-section { padding: var(--theme-space-8) var(--theme-space-14); }
+.sf-member-detail-section + .sf-member-detail-section, .sf-member-detail-foot { border-block-start: var(--theme-panel-divider); }
+.sf-member-detail-heading {
+  display: flex; justify-content: space-between; gap: var(--theme-task-label-gap);
+  color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); font-weight: var(--theme-semibold);
+  letter-spacing: var(--theme-tracking-label); text-transform: uppercase;
+}
+.sf-member-detail-foot {
+  flex: none; display: flex; justify-content: space-between; gap: var(--theme-task-label-gap); padding: var(--theme-space-6) var(--theme-space-14);
+  color: var(--theme-faint); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line);
+}
 .sf-member-detail-row:has([data-tone="error"]) .sf-member-row-mark { color: var(--theme-error); }
 .sf-member-detail-row {
   display: grid; grid-template-columns: var(--theme-task-ring-size) minmax(0, 1fr) fit-content(45%);
@@ -165,15 +176,19 @@
 .sf-member-detail-meter i { inline-size: calc(100% * var(--sf-member-share)); border-radius: inherit; background: var(--theme-accent); }
 .sf-member-effort { gap: var(--theme-space-3); align-items: center; }
 .sf-member-effort i { inline-size: var(--theme-space-8); block-size: var(--theme-space-3); border-radius: var(--theme-radius-round); background: var(--theme-border); }
-.sf-member-effort i[data-lit] { background: var(--theme-muted); }
+.sf-member-effort i[data-lit] { background: var(--theme-accent); }
 .sf-member-detail .sf-text.nowrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The rows share one grid, so the tool column is as wide as the longest name and no name wraps. */
+.sf-member-history {
+  display: grid; grid-template-columns: var(--theme-task-ring-size) max-content minmax(0, 1fr) auto; column-gap: var(--theme-task-label-gap);
+  font-family: var(--sf-mono); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line);
+}
 .sf-member-history :is([data-role="omp.tray.ev"], .sf-member-history-placeholder) {
-  display: grid; grid-template-columns: var(--theme-task-ring-size) minmax(0, 2fr) minmax(0, 10fr) auto; align-items: center;
-  min-block-size: var(--theme-task-row-height); gap: var(--theme-task-label-gap); font-family: var(--sf-mono);
+  display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; min-block-size: var(--theme-task-row-height);
 }
-.sf-member-history :is([data-role="omp.tray.ev.tool"], [data-role="omp.tray.ev.text"]) {
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
+.sf-member-history [data-role="omp.tray.ev.tool"] { white-space: nowrap; }
+.sf-member-history [data-role="omp.tray.ev.tool"][data-thinking] { color: var(--theme-muted); }
+.sf-member-history [data-role="omp.tray.ev.text"] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-member-history [data-role="omp.tray.time"] { white-space: nowrap; }
 .sf-member-history [data-role="omp.tray.ev"]::before { justify-self: center; color: var(--theme-success); }
 .sf-member-history [data-role="omp.tray.ev"][data-state="run"]::before { color: var(--theme-accent); }
@@ -187,7 +202,12 @@
 .sf-member-detail [data-over-budget] { color: var(--theme-warning); }
 .sf-member-actions { flex: none; display: flex; gap: var(--theme-space-4); }
 .sf-member-actions button { display: grid; place-items: center; inline-size: var(--theme-task-head-height); block-size: var(--theme-task-head-height); border-radius: var(--theme-radius-small); color: var(--theme-muted); }
-.sf-member-actions button[data-stop] { color: var(--theme-error); }
-.sf-member-actions .sf-rail-tip { position: absolute; inset: 100% var(--theme-space-8) auto auto; max-width: calc(100% - var(--theme-space-16)); }
+.sf-member-actions button { position: relative; }
+.sf-member-actions button[data-stop] { color: var(--theme-error); margin-inline-start: var(--theme-space-4); }
+/* placeTip (member-bar.tsx) measures it as the hover or focus shows it. */
+.sf-member-actions .sf-rail-tip {
+  position: absolute; inset: calc(100% + var(--theme-space-6)) auto auto 50%; z-index: 2;
+  transform: translateX(calc(-50% + var(--sf-member-tip-shift, 0px))); border: 0; white-space: nowrap;
+}
 .sf-member-actions button:is(:hover, :focus-visible) > .sf-rail-tip { display: block; }
 .sf-member-actions button:hover, .sf-member-bar button.sf-member-task:hover { background: var(--theme-hover-fill); }

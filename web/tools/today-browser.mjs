@@ -444,7 +444,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const member = name => bar.locator(`.sf-member-capsule[data-member="${name}"]`);
       const worker = member("pebble"), waiting = member("cedar"), failed = member("wren");
       const detail = bar.locator(".sf-member-detail");
-      const actionsInHead = ["Steer @pebble's current turn", "Stop @pebble's current turn", "Open @pebble's conversation"];
+      const actionsInHead = ["Steer @pebble's current turn", "Open @pebble's conversation", "Stop @pebble's current turn"];
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       await bar.waitFor();
       assert.equal(await strip.evaluate(el => getComputedStyle(el).maskImage), "none", "a strip that fits does not fade");
@@ -523,13 +523,34 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const box = await detail.boundingBox(), frame = await bar.boundingBox();
       assert.ok(box.y >= frame.y + frame.height && box.x >= frame.x && box.x + box.width <= desktop.width);
       assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "detail text and actions do not overflow horizontally");
+      const heads = detail.locator(".sf-member-actions button");
+      assert.deepEqual(await heads.evaluateAll(buttons => buttons.map(el => el.getAttribute("aria-label"))), actionsInHead,
+        "Steer, Open, then Stop last");
+      const [, open, stop] = await Promise.all((await heads.all()).map(action => action.boundingBox()));
+      assert.equal(Math.round(stop.x - open.x - open.width), 8, "an 8 px gap stands before Stop");
       for (const label of actionsInHead) {
-        const action = await detail.locator(".sf-member-detail-head").getByRole("button", { name: label, exact: true }).boundingBox();
+        const button = detail.locator(".sf-member-detail-head").getByRole("button", { name: label, exact: true });
+        const action = await button.boundingBox();
         assert.ok(action.x >= box.x && action.x + action.width <= box.x + box.width, `${label} fits inside the detail card`);
+        // The tooltip opens 6 px under its icon, centred on it as far as the card's edge allows, with no border.
+        await button.hover();
+        const tip = button.getByRole("tooltip", { name: label });
+        await fullyShown(tip, `${label} tooltip`);
+        const at = await tip.boundingBox(), centred = action.x + action.width / 2 - at.width / 2;
+        assert.equal(Math.round(at.y - action.y - action.height), 6, `${label} tooltip opens 6 px under its icon`);
+        assert.ok(at.x >= box.x - 0.5 && at.x + at.width <= box.x + box.width + 0.5, `${label} tooltip stays inside the card`);
+        assert.ok(Math.abs(at.x - Math.max(box.x, Math.min(centred, box.x + box.width - at.width))) < 1, `${label} tooltip is centred on its icon`);
+        assert.equal(await tip.evaluate(el => getComputedStyle(el).borderTopWidth), "0px", `${label} tooltip has no border`);
+        if (label === actionsInHead[1]) await capture(page, shots, `paper-kite-member-detail-tooltip-${scheme}`);
       }
+      await page.mouse.move(box.x + 40, box.y + 40);
       const fields = await detail.innerText();
-      for (const text of ["writer", "working", "Compare the saved batches", "Compare the headers", "fixture-model", "$0.25 over budget",
-        "headers.csv", "1 tool call", "collab/pebble", "$12.40", "70k of 100k", "warm", "high"]) assert.ok(fields.includes(text), `detail shows ${text}`);
+      for (const text of ["writer", "· fixture-model", "Compare the saved batches", "Compare the headers", "$0.25 over budget", "STEP 2/3",
+        "RECENT ACTIVITY", "headers.csv", "1 CALL", "collab/pebble", "$12.40", "70% · 70k of 100k", "warm", "high"]) assert.ok(fields.includes(text), `detail shows ${text}`);
+      assert.equal(await detail.locator(".sf-member-detail-section").count(), 3, "gauges, task and recent activity each have a section");
+      assert.ok(await detail.locator(".sf-member-effort i[data-lit]").first().evaluate(el =>
+        getComputedStyle(el).backgroundColor === getComputedStyle(el.closest(".sf-member-detail").querySelector(".sf-member-detail-meter i")).backgroundColor),
+      "effort steps are lit in the context bar's colour");
       for (const pattern of [/Compare the saved batches/g, /70%/g]) assert.equal(fields.match(pattern)?.length, 1, `${pattern} is drawn once`);
       assert.equal((await detail.locator(".sf-member-detail-avatar .av-face").boundingBox()).width, 40);
       assert.equal(await detail.getByRole("status", { name: "Loading tool history" }).count(), 0);
@@ -649,8 +670,15 @@ async function captureMemberBar(base, browser, corpus, shots) {
         const duration = await row.locator('[data-role="omp.tray.time"]').boundingBox();
         assert.ok(duration.width > 0 && duration.x + duration.width <= box.x + box.width + 1, "duration stays inside the row");
       }
+      const multiEdit = rows.locator('[data-role="omp.tray.ev.tool"]', { hasText: "MultiEdit" }).first();
+      assert.ok(await multiEdit.evaluate(el => el.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth
+        && el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 1), "MultiEdit stays on one line");
+      assert.equal(new Set(await rows.locator('[data-role="omp.tray.ev.text"]').evaluateAll(els => els.map(el => Math.round(el.getBoundingClientRect().x)))).size, 1,
+        "the arguments start in one column after the longest tool name");
       await capture(page, shots, `paper-kite-member-detail-long-${scheme}`);
       await page.setViewportSize({ width: 390, height: 360 });
+      await reader.locator(".sf-rail").waitFor({ state: "hidden" });
+      await settle(page);
       assert.ok(await body.evaluate(el => el.scrollHeight > el.clientHeight), "long history scrolls inside the card");
       const top = await header.boundingBox();
       await body.evaluate(el => { el.scrollTop = el.scrollHeight; });

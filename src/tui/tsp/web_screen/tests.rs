@@ -356,7 +356,9 @@ fn paper_kite_member_bar_scenes() {
     for i in 0..super::super::PEEK_CALLS {
         let id = format!("read-export-{i}");
         let path = format!("fixtures/{i}/{}headers.csv", "saved-export-comparison/".repeat(12));
-        app.agent_event(3, AgentEvent::ToolUse { id: id.clone(), name: "Read".into(), input: json!({"file_path":path}) });
+        // MultiEdit, the longest tool name, sets the width of the card's tool column.
+        let name = if i % 2 == 1 { "MultiEdit" } else { "Read" };
+        app.agent_event(3, AgentEvent::ToolUse { id: id.clone(), name: name.into(), input: json!({"file_path":path}) });
         app.agent_event(3, AgentEvent::ToolResult { id, is_error: false, text: "id,total".into() });
     }
     let (mut browser, tab, _) = paper_kite_tab(&mut app, root);

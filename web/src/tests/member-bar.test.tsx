@@ -54,6 +54,39 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("the member card says what the member does in its head and parts the rest into sections", async () => {
+  const { frame, activity, cedar, bar } = activityFixture();
+  const member = `${bar}.cedar`, peek = `${bar}.peek`, tail = `${peek}.tail`;
+  frame(4, [
+    ["add", `${member}.doing`, member, null, { id: `${member}.doing`, k: "row", c: [{ id: `${member}.doing.call`, k: "text", p: { text: "Bash cargo test" } }] }],
+    ["add", `${member}.plan`, member, null, { id: `${member}.plan`, k: "row", c: [{ id: `${member}.plan.plan`, k: "text", p: { text: "2/3 · Compare the headers" } }] }],
+    ["add", `${member}.meta`, member, null, { id: `${member}.meta`, k: "row", c: [
+      { id: `${member}.meta.runs`, k: "row", p: { title: "gpt-6.2-cedar" } },
+      { id: `${member}.meta.effort`, k: "text", p: { level: "medium" } },
+    ] }],
+  ]);
+  await userEvent.setup().click(cedar);
+  const row = (n: number, tool: string, text: string) => ({ id: `${tail}.${n}`, k: "row", p: { role: "omp.tray.ev", state: "ok" }, c: [
+    { id: `${tail}.${n}.tool`, k: "text", p: { role: "omp.tray.ev.tool", text: tool } },
+    { id: `${tail}.${n}.text`, k: "text", p: { role: "omp.tray.ev.text", text } },
+    { id: `${tail}.${n}.time`, k: "elapsed", p: { role: "omp.tray.time", stopped: 3000 } },
+  ] });
+  frame(5, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "omp.tray.peek", ref: "cedar", detail: {
+    task: { id: 42, title: "Compare the saved batches" }, calls: 9, cost: 12.4, branch: { name: "collab/cedar", ahead: 2, behind: 1 },
+  } }, c: [{ id: tail, k: "col", p: { role: "omp.tray.tail" }, c: [row(1, "", ""), row(2, "MultiEdit", "web/tools/titlebar-browser.mjs")] }] }]]);
+  const card = activity.getByRole("group", { name: "@cedar details" });
+  expect(card.querySelector(".sf-member-detail-status")?.textContent).toBe("Bash cargo test");
+  expect(within(card).getAllByText("Bash cargo test")).toHaveLength(1);
+  expect(card.querySelector(".sf-member-detail-title")?.textContent).toContain("· gpt-6.2-cedar");
+  expect([...card.querySelectorAll(".sf-member-detail-heading")].map(el => el.textContent)).toEqual(["TaskStep 2/3", "Recent activity9 calls"]);
+  expect(within(card).getByText("Compare the headers")).toBeTruthy();
+  expect(card.querySelectorAll(".sf-member-effort i[data-lit]")).toHaveLength(3);
+  expect(within(card).getByText("Thinking").hasAttribute("data-thinking")).toBe(true);
+  expect(card.querySelector(".sf-member-detail-foot")?.textContent).toBe("collab/cedar · 2 ahead, 1 behind$12.40");
+  expect([...card.querySelectorAll(".sf-member-actions button")].map(el => el.getAttribute("aria-label")))
+    .toEqual(["Steer @cedar's current turn", "Open @cedar's conversation", "Stop @cedar's current turn"]);
+});
+
 test("hover details stay open over their card but close over the task count or the empty bar", async () => {
   const { section, activity, cedar, peek, sent } = activityFixture();
   const user = userEvent.setup();
@@ -139,7 +172,7 @@ test("the open member card shows compaction until the next context measurement",
   frame(6, [["del", stats], ["add", stats, meta, null, { id: stats, k: "meter", p: { role: "omp.tray.stats", value: .2 } }],
     ["set", peek, { detail: { context: { used: 40_000, limit: 200_000 } } }]]);
   expect(card.queryByText("compacted")).toBeNull();
-  expect(card.getByText("20% 40k of 200k")).toBeTruthy();
+  expect(card.getByText("20% · 40k of 200k")).toBeTruthy();
 });
 
 test("top task status counts parents and parts but not dropped tasks", async () => {

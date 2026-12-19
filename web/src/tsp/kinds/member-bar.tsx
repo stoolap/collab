@@ -58,18 +58,30 @@ function CacheGauge({ cache }: { cache: Record<string, unknown> }) {
 
 const effortLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
+// The tooltip opens under its icon, centred on it, and shifts only as far as keeps it inside the card.
+function placeTip(button: HTMLElement) {
+  const tip = button.querySelector<HTMLElement>(".sf-rail-tip"), card = button.closest(".sf-member-detail");
+  if (!tip || !card) return;
+  const edge = card.getBoundingClientRect(), own = button.getBoundingClientRect(), width = tip.offsetWidth;
+  const centred = own.left + own.width / 2 - width / 2;
+  const left = Math.max(edge.left, Math.min(centred, edge.right - width));
+  tip.style.setProperty("--sf-member-tip-shift", `${left - centred}px`);
+}
+
 function DetailAction({ icon, label, onClick, stop }: { icon: string; label: string; onClick: () => void; stop?: boolean }) {
-  return <button type="button" aria-label={label} data-stop={stop || undefined} onClick={onClick}>
+  return <button type="button" aria-label={label} data-stop={stop || undefined} onClick={onClick}
+    onPointerEnter={event => placeTip(event.currentTarget)} onFocus={event => placeTip(event.currentTarget)}>
     <Icon name={icon} /><span className="sf-rail-tip" role="tooltip">{label}</span>
   </button>;
 }
 
 function HistoryRow({ id, child, useNodeValue }: Pick<NodeView, "child" | "useNodeValue"> & { id: string }) {
   const state = useNodeValue(id, node => text(node?.props.state));
+  const tool = useNodeValue(`${id}.tool`, node => plain(node?.props.text));
   const argument = useNodeValue(`${id}.text`, node => plain(node?.props.text));
   const lineEnd = argument.search(/[\r\n]/);
   return <div data-role="omp.tray.ev" data-state={state} title={argument || undefined}>
-    {child(`${id}.tool`)}
+    {tool ? child(`${id}.tool`) : <span data-role="omp.tray.ev.tool" data-thinking="">Thinking</span>}
     <span data-role="omp.tray.ev.text">{lineEnd < 0 ? argument : `${argument.slice(0, lineEnd)}…`}</span>
     {child(`${id}.time`)}
   </div>;
@@ -99,43 +111,58 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
   const used = number(usage?.used), limit = number(usage?.limit);
   const cost = number(detail?.cost), overBudget = number(task?.overBudget), calls = number(detail?.calls);
   const title = text(task?.title);
-  const status = statusText(card);
+  // The plan reads "2/3 · Compare the headers": the step goes to the Task heading, its words under the task.
+  const planText = useNodeValue(part(card, "plan.plan"), node => plain(node?.props.text));
+  const [, step, stepName] = /^(\d+\/\d+)(?: · (.*))?$/s.exec(planText) ?? [];
+  // What the member does now, in one line: "thinking", "Bash cargo test", "waiting for you · plan approval".
+  // The task's title is drawn once, in the Task section.
+  const said = doing && doing !== title && !(card.waiting && doing === "asks you") ? doing : undefined;
+  const now = card.status === "failed" ? "failed" : card.waiting ? ["waiting for you", said].filter(Boolean).join(" · ")
+    : card.status === "running" ? said ?? "working" : statusText(card);
+  const gauges = context !== undefined || used !== undefined || !!stats || !!cache || !!effort;
+  const ahead = number(branch?.ahead) ?? 0, behind = number(branch?.behind) ?? 0;
   return <>
     <div className="sf-member-detail-head">
       <div className="sf-member-detail-member">
         <span className="sf-member-detail-avatar">{child(part(card, "avatar"))}</span>
         <div className="sf-member-detail-identity">
-          <div className="sf-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}</div>
-          {model && <div>{model}</div>}
-          <div className="sf-member-detail-status">{status}{elapsed && <> · {child(elapsed)}</>}</div>
+          <div className="sf-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}{model && <span>· {model}</span>}</div>
+          <div className="sf-member-detail-status">{now}{elapsed && <> · {child(elapsed)}</>}</div>
         </div>
       </div>
       {actions}
     </div>
     <div className="sf-member-detail-body">
-      {(context !== undefined || used !== undefined) && <Gauge label="Context" icon="gauge" share={context}>
-        {context === undefined ? "" : percent(context)}{used === undefined ? "" : ` ${shortCount(used)}${limit ? ` of ${shortCount(limit)}` : " tokens"}`}
-      </Gauge>}
-      {context === undefined && used === undefined && stats && <DetailRow label="Context" icon="gauge" value={stats} />}
-      {cache && <CacheGauge cache={cache} />}
-      {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="sf-member-effort" aria-hidden="true">
-        {effortLevels.map((level, i) => <i key={level} data-lit={i <= effortLevels.indexOf(effort) || effort === "persistent" || undefined} />)}
-      </span></DetailRow>}
-      {task && <DetailRow icon="tasks" label={`#${text(task.id)}`} value={overBudget === undefined ? undefined : <span data-over-budget>${overBudget.toFixed(2)} over budget</span>}>{title}</DetailRow>}
-      {doing && doing !== title && doing.toLowerCase() !== status && !(card.waiting && doing === "asks you") && <DetailRow icon="activity">{doing}</DetailRow>}
-      {plan && <DetailRow icon="plan">{child(plan)}</DetailRow>}
-      {failure && <DetailRow icon="warn">{child(failure)}</DetailRow>}
-      {history?.length ? <div className="sf-member-history" data-role="omp.tray.tail">
-        {history.map(id => <HistoryRow key={id} id={id} child={child} useNodeValue={useNodeValue} />)}
-      </div> : !peek && <div className="sf-member-history" aria-label="Loading tool history" role="status">
-        {[0, 1, 2].map(row => <div className="sf-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}
+      {failure && <div className="sf-member-detail-section"><DetailRow icon="warn">{child(failure)}</DetailRow></div>}
+      {gauges && <div className="sf-member-detail-section">
+        {(context !== undefined || used !== undefined) && <Gauge label="Context" icon="gauge" share={context}>
+          {[context === undefined ? "" : percent(context), used === undefined ? "" : `${shortCount(used)}${limit ? ` of ${shortCount(limit)}` : " tokens"}`]
+            .filter(Boolean).join(" · ")}
+        </Gauge>}
+        {context === undefined && used === undefined && stats && <DetailRow label="Context" icon="gauge" value={stats} />}
+        {cache && <CacheGauge cache={cache} />}
+        {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="sf-member-effort" aria-hidden="true">
+          {effortLevels.map((level, i) => <i key={level} data-lit={i <= effortLevels.indexOf(effort) || effort === "persistent" || undefined} />)}
+        </span></DetailRow>}
       </div>}
-      {(!!calls || cost !== undefined || branch) && <div className="sf-member-footer-facts">
-        {!!calls && <span>{calls} tool {calls === 1 ? "call" : "calls"}</span>}
-        {cost !== undefined && <span>${cost.toFixed(2)}</span>}
-        {branch && <span>{text(branch.name)}{branch.ahead || branch.behind ? ` +${number(branch.ahead) ?? 0}/−${number(branch.behind) ?? 0}` : " · up to date"}</span>}
+      {(task || plan) && <div className="sf-member-detail-section">
+        <div className="sf-member-detail-heading"><span>Task</span>{step && <span>Step {step}</span>}</div>
+        {task && <DetailRow icon="tasks" label={`#${text(task.id)}`} value={overBudget === undefined ? undefined : <span data-over-budget>${overBudget.toFixed(2)} over budget</span>}>{title}</DetailRow>}
+        {plan && (step ? stepName && <DetailRow icon="plan">{stepName}</DetailRow> : <DetailRow icon="plan">{child(plan)}</DetailRow>)}
+      </div>}
+      {(history?.length || !peek) && <div className="sf-member-detail-section">
+        <div className="sf-member-detail-heading"><span>Recent activity</span>{!!calls && <span>{calls} {calls === 1 ? "call" : "calls"}</span>}</div>
+        {history?.length ? <div className="sf-member-history" data-role="omp.tray.tail">
+          {history.map(id => <HistoryRow key={id} id={id} child={child} useNodeValue={useNodeValue} />)}
+        </div> : <div className="sf-member-history" aria-label="Loading tool history" role="status">
+          {[0, 1, 2].map(row => <div className="sf-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}
+        </div>}
       </div>}
     </div>
+    {(cost !== undefined || branch) && <div className="sf-member-detail-foot">
+      {branch && <span>{text(branch.name)}{ahead || behind ? ` · ${ahead} ahead, ${behind} behind` : " · up to date"}</span>}
+      {cost !== undefined && <span>${cost.toFixed(2)}</span>}
+    </div>}
   </>;
 }
 
@@ -325,11 +352,9 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
       <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="sf-member-actions">
-        {card.status === "running" && <>
-          <DetailAction icon="corner-down-right" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />
-          <DetailAction icon="square" label={`Stop @${card.ref}'s current turn`} onClick={() => command("tray.stop")} stop />
-        </>}
+        {card.status === "running" && <DetailAction icon="corner-down-right" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
         <DetailAction icon="message" label={`Open @${card.ref}'s conversation`} onClick={() => command("tray.open")} />
+        {card.status === "running" && <DetailAction icon="square" label={`Stop @${card.ref}'s current turn`} onClick={() => command("tray.stop")} stop />}
       </div>} />
     </div>}
   </section>;
