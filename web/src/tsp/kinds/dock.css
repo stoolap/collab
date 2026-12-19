@@ -7,6 +7,9 @@
 .cb-reader .cb-dock { --cb-dock-w: min(var(--cb-dock-column, var(--cb-reader-column)), 100%); }
 .cb-reader .cb-dock > * { width: calc(var(--cb-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }
 .cb-reader .cb-dock > :is([data-composer-part="composer"], .cb-editor) { width: var(--cb-dock-w); }
+.cb-dock > .cb-decision-card:has(~ :not(.cb-hidden, .cb-void, [hidden])) {
+  margin-block-end: calc(var(--theme-space-12) - var(--theme-space-4));
+}
 .cb-reader .cb-dock > :is(.cb-tray, .cb-editor, :has(> .cb-editor)) { flex-shrink: 0; }
 .cb-reader .cb-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--cb-pane-inset) + env(safe-area-inset-bottom, 0px));

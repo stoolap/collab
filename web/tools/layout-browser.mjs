@@ -1798,6 +1798,36 @@ async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture
   await evaluate(`window.recording.dispose()`);
 }
 
+async function verifyDecisionDockGap({ corpus, evaluate, send, shots, capture }) {
+  if (!corpus) return;
+  for (const width of [1440, 390]) for (const dark of [false, true]) for (const kind of ["permission", "ask", "stack", "tail"]) {
+    const name = `dock-gap-${kind}-${width}-${dark ? "dark" : "light"}`;
+    const records = corpusScene(corpus, kind === "ask" ? "browser-question-single" : "browser-permission-once");
+    const ops = records.find(record => record.verb === "f").body.ops;
+    const main = ops.find(op => op[1] === "main")[4], dock = ops.find(op => op[1] === "dock")[4];
+    main.c = Array.from({ length: 30 }, (_, i) => ({ id: `main.line.${i}`, k: "md", p: { text: `Transcript line ${i + 1}` } }));
+    const [card, , , composer] = dock.c;
+    const row = (id, text) => ({ id, k: "text", p: { text } });
+    dock.c = kind === "tail" ? [card, { id: "dock.empty", k: "row" }] : kind !== "stack" ? [card, composer]
+      : [card, { ...card, id: "dock.second", c: [] }, row("dock.queue", "Queued message"), row("dock.status", "Working"), composer];
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+    const got = await evaluate(`(() => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const dock = root.querySelector('.cb-dock'), rows = [...dock.children].filter(row => row.getClientRects().length);
+      const box = el => el.getBoundingClientRect();
+      return { gaps: rows.slice(1).map((row, i) => Math.round(box(row).top - box(rows[i]).bottom)),
+        tail: rows.length === 1 ? box(dock).bottom - box(rows[0]).bottom : null,
+        clear: box(root.querySelector('[data-id="main.line.29"]')).bottom <= box(dock).top + 0.5 };
+    })()`);
+    const gaps = kind === "stack" ? [12, 12, 4, 4] : kind === "tail" ? [] : [12];
+    assert.deepEqual(got, { gaps, tail: kind === "tail" ? 0 : null, clear: true }, name);
+    if (shots && ["permission", "ask"].includes(kind)) await capture(name);
+  }
+  await evaluate(`window.recording.dispose()`);
+  console.log("Chromium: decision cards leave 12 px to the next dock row; ordinary gaps stay 4 px and the transcript stays clear");
+}
+
 export async function verifyDockPermissionCommand({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features -- --test-threads 4 && cargo clippy --all-targets -- -D warnings && sh web/check.sh";
   const note = "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny";
@@ -1938,6 +1968,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   await verifyWorkDisclosure({ evaluate, send });
   await verifyApprovalCard({ evaluate, send, shots, capture });
   await verifyApprovalBubble({ corpus, evaluate, send, shots, capture });
+  await verifyDecisionDockGap({ corpus, evaluate, send, shots, capture });
   await verifyDecisionPermission({ corpus, evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
   await verifyDockPermissionInsets({ evaluate, send, shots, capture });
