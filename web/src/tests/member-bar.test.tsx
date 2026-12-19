@@ -17,11 +17,11 @@ test("member details open before history arrives and preserve the member action 
       ] },
     ] },
   ] }]]);
-  const activity = within(shadow.querySelector<HTMLElement>(".sf-member-bar")!);
+  const activity = within(shadow.querySelector<HTMLElement>(".cb-member-bar")!);
   const user = userEvent.setup();
   const capsule = activity.getByRole("button", { name: "@cedar, waiting for you, context 71%" });
   expect(capsule.textContent).toBe("cedar");
-  expect(capsule.querySelector(".sf-member-meter")?.getAttribute("data-warn")).toBe("true");
+  expect(capsule.querySelector(".cb-member-meter")?.getAttribute("data-warn")).toBe("true");
   expect(capsule.querySelector(".av-pixel")?.getAttribute("data-avatar-palette")).toBe("2");
   await user.click(capsule);
   expect(activity.getByRole("group", { name: "@cedar details" })).toBeTruthy();
@@ -46,7 +46,7 @@ function activityFixture() {
       id: `${bar}.${ref}`, k: "col", p: { role: "omp.tray.card", ref, item: "agent", status: "running" },
     })) },
   ] }], ["move", "dock.hud", bar, null], ["set", "dock.hud", { mode: "topbar" }]]);
-  const section = view.shadow.querySelector<HTMLElement>(".sf-member-bar")!;
+  const section = view.shadow.querySelector<HTMLElement>(".cb-member-bar")!;
   const activity = within(section);
   const cedar = activity.getByRole("button", { name: "@cedar, working" });
   const maple = activity.getByRole("button", { name: "@maple, working" });
@@ -59,11 +59,11 @@ test("the bar marks its Reader while it is shown, without a :has() selector", ()
   const { frame, shadow } = fixture(inline, undefined, { reader: true, roles: { "collab.member-bar": memberBar } });
   const bar = "layer.member-bar";
   frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [{ id: bar, k: "col", p: { role: "collab.member-bar" } }] }]]);
-  const reader = shadow.querySelector(".sf-reader")!;
+  const reader = shadow.querySelector(".cb-reader")!;
   expect(reader.hasAttribute("data-member-bar")).toBe(true);
   frame(4, [["del", bar]]);
   expect(reader.hasAttribute("data-member-bar")).toBe(false);
-  expect(shadow.querySelector("style")!.textContent).not.toContain(":has(> .sf-layer > .sf-member-bar)");
+  expect(shadow.querySelector("style")!.textContent).not.toContain(":has(> .cb-layer > .cb-member-bar)");
 });
 
 test("the member card says what the member does in its head and parts the rest into sections", async () => {
@@ -87,16 +87,16 @@ test("the member card says what the member does in its head and parts the rest i
     task: { id: 42, title: "Compare the saved batches" }, calls: 9, cost: 12.4, branch: { name: "collab/cedar", ahead: 2, behind: 1 },
   } }, c: [{ id: tail, k: "col", p: { role: "omp.tray.tail" }, c: [row(1, "", ""), row(2, "MultiEdit", "web/tools/titlebar-browser.mjs")] }] }]]);
   const card = activity.getByRole("group", { name: "@cedar details" });
-  expect(card.querySelector(".sf-member-detail-status")?.textContent).toBe("Bash cargo test");
+  expect(card.querySelector(".cb-member-detail-status")?.textContent).toBe("Bash cargo test");
   expect(within(card).getAllByText("Bash cargo test")).toHaveLength(1);
-  expect(card.querySelector(".sf-member-detail-title")?.textContent).toContain("· gpt-6.2-cedar");
-  expect([...card.querySelectorAll(".sf-member-detail-heading")].map(el => el.textContent)).toEqual(["TaskStep 2/3", "Recent activity9 calls"]);
+  expect(card.querySelector(".cb-member-detail-title")?.textContent).toContain("· gpt-6.2-cedar");
+  expect([...card.querySelectorAll(".cb-member-detail-heading")].map(el => el.textContent)).toEqual(["TaskStep 2/3", "Recent activity9 calls"]);
   expect(within(card).getByText("Compare the headers")).toBeTruthy();
-  expect(card.querySelectorAll(".sf-member-effort i[data-lit]")).toHaveLength(3);
+  expect(card.querySelectorAll(".cb-member-effort i[data-lit]")).toHaveLength(3);
   expect(within(card).getByText("Thinking").hasAttribute("data-thinking")).toBe(true);
-  expect(card.querySelector(".sf-member-detail-foot")?.textContent).toBe("collab/cedar · 2 ahead, 1 behind$12.40");
-  expect(card.querySelector(".sf-member-branch > [aria-hidden='true'] svg")).not.toBeNull();
-  expect([...card.querySelectorAll(".sf-member-actions button")].map(el => el.getAttribute("aria-label")))
+  expect(card.querySelector(".cb-member-detail-foot")?.textContent).toBe("collab/cedar · 2 ahead, 1 behind$12.40");
+  expect(card.querySelector(".cb-member-branch > [aria-hidden='true'] svg")).not.toBeNull();
+  expect([...card.querySelectorAll(".cb-member-actions button")].map(el => el.getAttribute("aria-label")))
     .toEqual(["Steer @cedar's current turn", "Open @cedar's conversation", "Stop @cedar's current turn"]);
 });
 
@@ -147,7 +147,7 @@ test("only a reply for the selected member resolves its history placeholder", as
   expect(history()).not.toBeNull();
   frame(5, [["set", peek.id, { ref: "cedar" }]]);
   expect(history()).toBeNull();
-  expect(activity.getByRole("group", { name: "@cedar details" }).querySelector(".sf-member-history")).toBeNull();
+  expect(activity.getByRole("group", { name: "@cedar details" }).querySelector(".cb-member-history")).toBeNull();
 });
 
 test("the member history shows the first argument line with the full argument in the row title", async () => {
@@ -195,8 +195,8 @@ test("top task status counts parents and parts but not dropped tasks", async () 
   ] }];
   frame(3, [["set", "dock.hud", { mode: "topbar", phases }]]);
   const tasks = node("dock.hud");
-  expect([...tasks.querySelectorAll<HTMLElement>(".sf-member-task-bars i")].map(el => el.dataset.state)).toEqual(["done", "active"]);
+  expect([...tasks.querySelectorAll<HTMLElement>(".cb-member-task-bars i")].map(el => el.dataset.state)).toEqual(["done", "active"]);
   const button = within(tasks).getByRole("button", { name: "Tasks, 1/2" });
   await userEvent.setup().click(button);
-  expect(within(tasks.querySelector<HTMLElement>(".sf-member-checklist")!).getByText("Done part")).toBeTruthy();
+  expect(within(tasks.querySelector<HTMLElement>(".cb-member-checklist")!).getByText("Done part")).toBeTruthy();
 });

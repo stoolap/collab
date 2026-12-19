@@ -8,8 +8,8 @@ import { useStore } from "../view";
 
 type Decor = { from: number; to: number; tokens: string[]; fx?: string };
 
-// Span tokens draw as Tern's stable `sf-t-<token>` classes.
-const tokenClasses = (s: unknown) => (text(s)?.split(/\s+/) ?? []).map(token).filter(Boolean).map(name => `sf-t-${name}`);
+// Span tokens draw as Tern's stable `cb-t-<token>` classes.
+const tokenClasses = (s: unknown) => (text(s)?.split(/\s+/) ?? []).map(token).filter(Boolean).map(name => `cb-t-${name}`);
 
 function runs(value: unknown): ReactNode {
   if (typeof value === "string") return value;
@@ -35,11 +35,11 @@ interface Draw {
 /** The text flow: prompt, then per line its gutter, its runs and its end-of-line text; the caret's parts at the caret. */
 function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, atCaret }: Draw) {
   const out: ReactNode[] = [];
-  if (prompt) out.push(<span key="prompt" className="sf-ed-prompt" data-o={0} data-pt="">{prompt}</span>);
+  if (prompt) out.push(<span key="prompt" className="cb-ed-prompt" data-o={0} data-pt="">{prompt}</span>);
   let start = 0;
   text.split("\n").forEach((line, i, lines) => {
     const end = start + line.length;
-    if (gutter.length) out.push(<span key={`g${i}`} className="sf-ed-gutter" aria-hidden="true" data-o={start} data-pt="">{runs(gutter[i])}</span>);
+    if (gutter.length) out.push(<span key={`g${i}`} className="cb-ed-gutter" aria-hidden="true" data-o={start} data-pt="">{runs(gutter[i])}</span>);
     const points = new Set([start, end]);
     for (const at of [cursor, ...(sel ?? []), ...decor.flatMap(d => [d.from, d.to])]) if (at > start && at < end) points.add(at);
     const sorted = [...points].sort((a, b) => a - b);
@@ -48,12 +48,12 @@ function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, atCaret }
       if (a === cursor) out.push(atCaret);
       if (b === undefined) break;
       const marks = decor.filter(d => d.from <= a && d.to >= b);
-      const cls = classes(sel && a >= sel[0] && b <= sel[1] && "sf-ed-sel", ...marks.flatMap(d => [...d.tokens, d.fx && `sf-fx-${d.fx}`]));
+      const cls = classes(sel && a >= sel[0] && b <= sel[1] && "cb-ed-sel", ...marks.flatMap(d => [...d.tokens, d.fx && `cb-fx-${d.fx}`]));
       out.push(<span key={a} className={cls || undefined} data-o={a}>{shown.slice(a, b)}</span>);
     }
-    if (virt[i] !== undefined && virt[i] !== "") out.push(<span key={`v${i}`} className="sf-ed-virt" aria-hidden="true" data-o={end} data-pt="">{runs(virt[i])}</span>);
+    if (virt[i] !== undefined && virt[i] !== "") out.push(<span key={`v${i}`} className="cb-ed-virt" aria-hidden="true" data-o={end} data-pt="">{runs(virt[i])}</span>);
     if (i < lines.length - 1) {
-      out.push(<span key={`n${i}`} className={sel && end >= sel[0] && end < sel[1] ? "sf-ed-sel" : undefined} data-o={end}>{"\n"}</span>);
+      out.push(<span key={`n${i}`} className={sel && end >= sel[0] && end < sel[1] ? "cb-ed-sel" : undefined} data-o={end}>{"\n"}</span>);
     }
     start = end + 1;
   });
@@ -102,7 +102,7 @@ function rectAt(box: HTMLElement, offset: number) {
   if (at && at.text !== "\n") return place(at.rect, "left");
   if (before && before.text !== "\n") return place(before.rect, "right");
   if (at) return place(at.rect, "left");
-  return place(box.querySelector(".sf-caret")?.getBoundingClientRect(), "left");
+  return place(box.querySelector(".cb-caret")?.getBoundingClientRect(), "left");
 }
 
 function dom(box: HTMLElement): FieldDom {
@@ -180,11 +180,11 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const live = canAct();
 
   const atCaret = <span key="caret" style={{ display: "contents" }}>
-    {ahead && <span className="sf-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
-    {preedit && <span className="sf-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
-    <span className="sf-caret" />
-    {!preedit && !ahead && (ghost && value ? <span className="sf-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
-      : !value && !ghost && placeholder ? <span className="sf-ed-ph" data-o={0} data-pt="" aria-hidden="true">{runs(placeholder)}</span> : null)}
+    {ahead && <span className="cb-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
+    {preedit && <span className="cb-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
+    <span className="cb-caret" />
+    {!preedit && !ahead && (ghost && value ? <span className="cb-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
+      : !value && !ghost && placeholder ? <span className="cb-ed-ph" data-o={0} data-pt="" aria-hidden="true">{runs(placeholder)}</span> : null)}
   </span>;
   const body = flow({
     text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: readDecor(p.decor, value.length),
@@ -200,7 +200,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
 
   // Keep the caret in view, or the program's `topline` at the top; the IME composes at the caret.
   useLayoutEffect(() => {
-    const view = scroller.current, caret = view?.querySelector<HTMLElement>(".sf-caret");
+    const view = scroller.current, caret = view?.querySelector<HTMLElement>(".cb-caret");
     if (!view || !caret) return;
     const line = caret.offsetHeight || 1;
     const topline = number(p.topline);
@@ -223,7 +223,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
 
   // A click asks for the keys when the field is not the focus; with native editing it places the caret, a drag selects.
   const down = (e: ReactPointerEvent<HTMLElement>) => {
-    if (e.button !== 0 || readonly || !live || (e.target as HTMLElement).closest(".sf-in-act")) return;
+    if (e.button !== 0 || readonly || !live || (e.target as HTMLElement).closest(".cb-in-act")) return;
     e.preventDefault();
     store.tray.select(undefined);
     const el = box.current!;
@@ -260,18 +260,18 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     emit({ ev: "action", act: name });
   };
   const part = (cls: string, name: string, label: string, content: ReactNode, inert = false) =>
-    <button type="button" className={classes(cls, "sf-in-act", inert && "disabled")} data-act={name} aria-label={label} title={label}
+    <button type="button" className={classes(cls, "cb-in-act", inert && "disabled")} data-act={name} aria-label={label} title={label}
       disabled={inert || undefined} {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(name); }}>{content}</button>;
   const attached = buttons.map((b, i) => {
     const inert = b.disabled || b.busy || !live;
     const label = b.title ?? (b.text || b.act);
-    const icon = b.busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : b.icon && <span className="sf-btn-ic"><Icon name={b.icon} /></span>;
+    const icon = b.busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : b.icon && <span className="cb-btn-ic"><Icon name={b.icon} /></span>;
     const inset = b.variant !== "default";
     return <button key={i} type="button" data-act={b.act} title={b.reason ?? label} aria-label={b.text ? undefined : label}
-      className={classes(inset ? "sf-button sf-in-btn" : "sf-in-seg", "sf-in-act", !b.text && "only-ic", b.disabled && "disabled", b.busy && "busy")}
+      className={classes(inset ? "cb-button cb-in-btn" : "cb-in-seg", "cb-in-act", !b.text && "only-ic", b.disabled && "disabled", b.busy && "busy")}
       data-variant={inset ? b.variant : undefined} data-size={inset ? "sm" : undefined} disabled={inert || undefined}
       {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(b.act); }}>
-      {icon}{b.text && <span className="sf-btn-label">{b.text}</span>}{inset && b.keys.length > 0 && <Keys keys={b.keys} attrs={{ className: "sf-kbd" }} />}
+      {icon}{b.text && <span className="cb-btn-label">{b.text}</span>}{inset && b.keys.length > 0 && <Keys keys={b.keys} attrs={{ className: "cb-kbd" }} />}
     </button>;
   });
 
@@ -290,26 +290,26 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     className={classes(attrs.className, focused && "focused", readonly && "readonly", !value && "empty", lang && "code", !!maxLines && "capped",
       (input || p.nowrap === true) && "nowrap", !!sel && "selecting", secret && "secret", secret && !hidden && "revealed", p.mono === true && "mono")}
     data-variant={variant === "field" ? "field" : undefined} data-mode={mode?.toLowerCase()} {...field}>
-    {input && text(p.prefix) && <span className="sf-in-pre sf-in-well">{text(p.prefix)}</span>}
-    {input && text(p.icon) && <span className="sf-in-ic" aria-hidden="true"><Icon name={p.icon} /></span>}
-    <div className="sf-ed-scroll" ref={scroller} style={maxLines ? { ["--sf-ed-lines" as string]: maxLines } : undefined}>
-      <div className="sf-ed-text" id={textId}>{body}</div>
+    {input && text(p.prefix) && <span className="cb-in-pre cb-in-well">{text(p.prefix)}</span>}
+    {input && text(p.icon) && <span className="cb-in-ic" aria-hidden="true"><Icon name={p.icon} /></span>}
+    <div className="cb-ed-scroll" ref={scroller} style={maxLines ? { ["--cb-ed-lines" as string]: maxLines } : undefined}>
+      <div className="cb-ed-text" id={textId}>{body}</div>
     </div>
-    {input && text(p.unit) && <span className="sf-in-unit">{text(p.unit)}</span>}
-    {input && p.clear === true && value && !readonly && part("sf-in-x", "clear", "Clear", <Icon name="x" />)}
-    {input && keys.length > 0 && !focused && !value && <Keys keys={keys} attrs={{ className: "sf-kbd sf-in-keys", "aria-hidden": "true" } as never} />}
-    {mode && <span className="sf-ed-mode on" data-mode={mode.toLowerCase()} title={`Mode: ${mode.toUpperCase()}`}>{mode.toUpperCase()}</span>}
-    {(input ? text(p.suffix) || secret || buttons.length || p.stepper === true : buttons.length) ? <span className={input ? "sf-in-end" : "sf-ed-btns"}>
-      {input && text(p.suffix) && <span className="sf-in-suf sf-in-well">{text(p.suffix)}</span>}
-      {secret && <button type="button" className={classes("sf-in-seg sf-in-act sf-in-eye only-ic", !hidden && "on")} aria-label={hidden ? "Show" : "Hide"}
+    {input && text(p.unit) && <span className="cb-in-unit">{text(p.unit)}</span>}
+    {input && p.clear === true && value && !readonly && part("cb-in-x", "clear", "Clear", <Icon name="x" />)}
+    {input && keys.length > 0 && !focused && !value && <Keys keys={keys} attrs={{ className: "cb-kbd cb-in-keys", "aria-hidden": "true" } as never} />}
+    {mode && <span className="cb-ed-mode on" data-mode={mode.toLowerCase()} title={`Mode: ${mode.toUpperCase()}`}>{mode.toUpperCase()}</span>}
+    {(input ? text(p.suffix) || secret || buttons.length || p.stepper === true : buttons.length) ? <span className={input ? "cb-in-end" : "cb-ed-btns"}>
+      {input && text(p.suffix) && <span className="cb-in-suf cb-in-well">{text(p.suffix)}</span>}
+      {secret && <button type="button" className={classes("cb-in-seg cb-in-act cb-in-eye only-ic", !hidden && "on")} aria-label={hidden ? "Show" : "Hide"}
         aria-pressed={!hidden} {...pointerOnly} onClick={e => {
           e.stopPropagation();
           if (live) store.setLocal(node.id, { ...store.local(node.id), revealed: { on: hidden, prop: p.reveal } });
         }}><Icon name="eye" /></button>}
       {attached}
-      {input && p.stepper === true && <span className="sf-in-step" role="group">
-        {part("sf-in-stepb", "inc", "Increment", "▴", readonly)}
-        {part("sf-in-stepb", "dec", "Decrement", "▾", readonly)}
+      {input && p.stepper === true && <span className="cb-in-step" role="group">
+        {part("cb-in-stepb", "inc", "Increment", "▴", readonly)}
+        {part("cb-in-stepb", "dec", "Decrement", "▾", readonly)}
       </span>}
     </span> : null}
   </div>;

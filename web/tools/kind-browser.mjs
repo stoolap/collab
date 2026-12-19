@@ -63,7 +63,7 @@ export async function installKindPage({ evaluate, send }) {
     // A gesture names a node id, a CSS selector, or a point in Tern's window, whose layer starts at 11,50.
     window.centerOf = target => {
       const point = target.match(/^(\\d+) (\\d+)$/);
-      const layer = root().querySelector('.sf-layer').getBoundingClientRect();
+      const layer = root().querySelector('.cb-layer').getBoundingClientRect();
       if (point) return { x: layer.x + Number(point[1]) - 11, y: layer.y + Number(point[2]) - 50 };
       const el = /^[.[]/.test(target) ? root().querySelector(target) : element(target);
       if (!el) throw new Error("No element " + target);

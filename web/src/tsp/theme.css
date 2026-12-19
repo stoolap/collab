@@ -46,7 +46,7 @@
   --theme-numbers: tabular-nums;
   --theme-avatar-xs: 8px;
   --theme-avatar-sm: 9px;
-  /* A message avatar's initials and status dot, as parts of its edge (Tern's .sf-msg-pic). */
+  /* A message avatar's initials and status dot, as parts of its edge (Tern's .cb-msg-pic). */
   --theme-avatar-letter-ratio: 0.39;
   --theme-avatar-dot-ratio: 0.3;
   --theme-avatar-tracking: 0.02em;
@@ -333,7 +333,7 @@
 
 /* Tern's avatar colors: the seed's hue (seedHue) in one bright two-hue gradient, the same in both themes.
    faceStyle shifts both stops (--av-l) and picks the ink (--av-ink) so the initials keep 4.5:1. */
-:host .av-face, :host .pk-mark {
+:host .av-face, :host .cb-picker-mark {
   --theme-avatar-fill: linear-gradient(135deg, hsl(var(--av-h, 210) 70% calc(62% + var(--av-l, 0%))), hsl(calc(var(--av-h, 210) + 28) 68% calc(48% + var(--av-l, 0%))));
   --theme-avatar-ink: var(--av-ink, var(--theme-white));
 }

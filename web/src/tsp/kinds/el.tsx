@@ -33,7 +33,7 @@ export function allowed(value: unknown, control: boolean) {
   return out;
 }
 
-const labelId = (store: ViewStore, id: string) => `sf-label-${store.surface.id}-${id}`;
+const labelId = (store: ViewStore, id: string) => `cb-label-${store.surface.id}-${id}`;
 const firstControl = (store: ViewStore, id: string): Node | undefined => {
   for (const child of store.node(id)?.children ?? []) {
     const node = store.node(child);
@@ -71,7 +71,7 @@ function El({ node, attrs, children }: NodeView) {
   const own = (text(p.class) ?? "").split(/\s+/).filter(name => name && !/^sf(-|$)/.test(name));
   const props: Record<string, unknown> = {
     ...allowed(p.attrs, control), ...attrs, ref,
-    className: classes("sf", "sf-el", ...own, p.hidden === true && "sf-hidden", attrs.style?.maxHeight !== undefined && "sf-clip", !!attrs.onClick && "sf-act"),
+    className: classes("sf", "cb-el", ...own, p.hidden === true && "cb-hidden", attrs.style?.maxHeight !== undefined && "cb-clip", !!attrs.onClick && "cb-act"),
   };
   if (control) {
     let label = store.node(node.parent);

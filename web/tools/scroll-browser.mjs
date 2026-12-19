@@ -5,7 +5,7 @@ import { scrollFrame, scrollScene } from "./scroll-scene.mjs";
 async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const get = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
-  const view = get(".sf-main-viewport"), dock = get(".sf-dock"), jump = get(".sf-main-jump:not([hidden])");
+  const view = get(".cb-main-viewport"), dock = get(".cb-dock"), jump = get(".cb-main-jump:not([hidden])");
   const ticks = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   const draw = (records, dark = false, reader = false) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: ${reader} })`);
@@ -52,7 +52,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const s = await state();
     assert.ok(s.gap <= 2 && s.follows && !s.button, JSON.stringify(s));
     assert.ok(await evaluate(`(() => {
-      const last = ${view}.querySelector('.sf-main > :last-child').getBoundingClientRect();
+      const last = ${view}.querySelector('.cb-main > :last-child').getBoundingClientRect();
       const pane = ${view}.getBoundingClientRect(); return last.bottom <= ${dock}.getBoundingClientRect().top + 2 && last.bottom >= pane.top;
     })()`), "the last row ends above the dock after layout settles");
     assert.deepEqual(await evaluate("kindEvents"), [], "the scroll control sends no event or key");
@@ -68,7 +68,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   await draw(scrollScene(1));
   await end();
   await draw(scrollScene());
-  assert.ok(await evaluate(`!${get(".sf-reader")}`), "test the independent surface, not Reader");
+  assert.ok(await evaluate(`!${get(".cb-reader")}`), "test the independent surface, not Reader");
   await end();
   await wheel(-640);
   const reading = await state();
@@ -86,11 +86,11 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   assert.equal(streamed.top, reading.top);
   assert.ok(streamed.button && Number.parseInt(streamed.name, 10) > Number.parseInt(hovered.name, 10));
   const draft = () => evaluate(`(() => {
-    const draft = ${get('[data-id="draft"]')}, caret = draft.querySelector('.sf-caret').getBoundingClientRect();
+    const draft = ${get('[data-id="draft"]')}, caret = draft.querySelector('.cb-caret').getBoundingClientRect();
     return { focus: ${root}.activeElement?.className, text: draft.textContent, cursor: caret.left - draft.getBoundingClientRect().left };
   })()`);
   const before = await draft();
-  assert.equal(before.focus, "sf-ime");
+  assert.equal(before.focus, "cb-ime");
   for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
   await end();
   assert.deepEqual(await draft(), before, "mouse activation keeps composer focus and draft");
@@ -105,13 +105,13 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   assert.equal(await evaluate(`${root}.activeElement === ${jump}`), true, "Tab reaches the jump after the viewport");
   await checkPaint(jump, "focus");
   assert.equal((await state()).name, "1 line below");
-  assert.equal(await evaluate(`getComputedStyle(${jump}.querySelector('.sf-jump-label')).transitionDuration`), "0s");
+  assert.equal(await evaluate(`getComputedStyle(${jump}.querySelector('.cb-jump-label')).transitionDuration`), "0s");
   await key("Enter", 13);
   await end();
   assert.equal(await evaluate(`${root}.activeElement === ${view}`), true, "keyboard returns focus to the viewport");
   await send("Emulation.setEmulatedMedia", { features: [] });
 
-  const more = get(".sf-scroll-more");
+  const more = get(".cb-scroll-more");
   for (const dark of [false, true]) {
     await move({ x: 10, y: 10 });
     await draw(readKind("scroll"), dark);
@@ -120,7 +120,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await ticks();
     await checkPaint(more, "hover");
     await move({ x: 10, y: 10 });
-    await evaluate(`${get('[data-id="main.fade"] .sf-scroll-view')}.focus({preventScroll:true})`);
+    await evaluate(`${get('[data-id="main.fade"] .cb-scroll-view')}.focus({preventScroll:true})`);
     await key("Tab", 9);
     await checkPaint(more, "focus");
   }
@@ -128,7 +128,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   await resize(360);
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   try {
-    await evaluate(`${get(".sf-ime")}.focus({preventScroll: true})`);
+    await evaluate(`${get(".cb-ime")}.focus({preventScroll: true})`);
     await wheel(-300);
     const touch = await point(jump);
     const before = await draft();
@@ -142,15 +142,15 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   screen[0].body.mode = "screen";
   screen[1].body.ops[0][4].c = [{ id: "stick", k: "scroll", p: { stick: "end", max: { h: "34lines" }, pinned: false }, c: scrollScene(50)[1].body.ops[0][4].c }];
   await draw(screen);
-  assert.ok(await evaluate(`!!${get(".sf-scroll-dock .sf-scroll-jump")} && !${jump}`), "a full-height stick scroll has only its own jump");
-  await checkPaint(get(".sf-scroll-dock .sf-scroll-jump"));
+  assert.ok(await evaluate(`!!${get(".cb-scroll-dock .cb-scroll-jump")} && !${jump}`), "a full-height stick scroll has only its own jump");
+  await checkPaint(get(".cb-scroll-dock .cb-scroll-jump"));
 
   const side = add("side", "layer", { k: "overlay", p: { head: "Messages", side: "right", end: "close", actions: { outside: "close" } }, c: [{ id: "close", k: "button", p: { label: "Close" } }] });
   const rect = selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })()`);
   const outside = async (upper, lower) => assert.ok((await rect(upper)).bottom <= (await rect(lower)).top, "vertical bounds do not overlap");
   const layouts = shots ? [[1100, false], [1100, true], [360, false], [360, true], [1440, false]] : [[360, false], [1440, true]];
   const fade = () => evaluate(`(() => {
-    const view = ${view}, band = view.querySelector('.sf-main-fade');
+    const view = ${view}, band = view.querySelector('.cb-main-fade');
     const r = band?.getBoundingClientRect(), blur = band && getComputedStyle(band, '::before');
     return { height: r?.height ?? 0, bottom: r?.bottom, pageEnd: view.scrollHeight - view.clientHeight,
       overlap: parseFloat(getComputedStyle(view).scrollPaddingBottom), viewHeight: view.clientHeight,
@@ -224,7 +224,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     assert.ok(gradient.overlap > 0 && Math.abs(gradient.overlap - (dockBox.bottom - dockBox.top)) < 1);
     assert.ok(Math.abs(gradient.height - 64 - gradient.overlap) < 1);
     // A new dock height restyles the parts that take it, not each node of the transcript (task 2324).
-    const reach = await evaluate(`[${view}, ${view}.querySelector('.sf-main > *')].map(el => getComputedStyle(el).getPropertyValue('--sf-dock-height'))`);
+    const reach = await evaluate(`[${view}, ${view}.querySelector('.cb-main > *')].map(el => getComputedStyle(el).getPropertyValue('--cb-dock-height'))`);
     assert.deepEqual([Math.abs(parseFloat(reach[0]) - gradient.overlap) < 1, reach[1]], [true, "0px"],
       `the dock height reaches the viewport and not the transcript inside it: ${reach}`);
     assert.ok(Math.abs(opaqueAt(gradient.background) - (64 + Math.min(dockFadeDepth, gradient.overlap))) <= 0.1,
@@ -296,7 +296,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await move(await point(jump));
     await ticks();
     await checkPaint(jump, "hover");
-    if (shots) await evaluate(`Promise.all(${jump}.querySelector('.sf-jump-label').getAnimations().map(a => a.finished))`);
+    if (shots) await evaluate(`Promise.all(${jump}.querySelector('.cb-jump-label').getAnimations().map(a => a.finished))`);
     if (shots) await capture(`${name}-expanded`);
     await outside(jump, dock);
     const readTop = (await state()).top;
@@ -304,12 +304,12 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await outside(jump, dock);
     assert.equal((await state()).top, readTop, "a taller dock keeps the reading position");
     await apply([add("notice", "dock", { k: "toast", p: { head: "Notice", text: "A notice next to the composer", ttl: 10000 } })]);
-    await outside(jump, get(".sf-toast-layer > .toast"));
+    await outside(jump, get(".cb-toast-layer > .toast"));
     await apply([["del", "notice"], ["del", "approval"], side]);
-    await evaluate(`Promise.all([...${root}.querySelectorAll('.sf-main-area, .sf-ov-card')].flatMap(el => el.getAnimations().map(a => a.finished)))`);
+    await evaluate(`Promise.all([...${root}.querySelectorAll('.cb-main-area, .cb-ov-card')].flatMap(el => el.getAnimations().map(a => a.finished)))`);
     await ticks();
     if (width >= 1440) {
-      assert.ok((await rect(jump)).right <= (await rect(get(".sf-ov-card"))).left, "beside panel leaves the jump on its left");
+      assert.ok((await rect(jump)).right <= (await rect(get(".cb-ov-card"))).left, "beside panel leaves the jump on its left");
       if (shots) await capture(`${name}-panel`);
       const xy = await point(jump);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
@@ -317,7 +317,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       assert.equal((await fade()).height, 0, "returning to the tail clears the fade");
     } else {
       const { x, y } = await point(jump);
-      assert.equal(await evaluate(`!!${root}.elementFromPoint(${x}, ${y})?.closest('.sf-ov-card')`), true, "covering panel owns the point");
+      assert.equal(await evaluate(`!!${root}.elementFromPoint(${x}, ${y})?.closest('.cb-ov-card')`), true, "covering panel owns the point");
       if (shots) await capture(`${name}-panel`);
     }
     await apply([["del", "side"]]);
@@ -344,7 +344,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await apply([approval]);
     const beforePaging = (await state()).top;
     const visible = (await rect(dock)).top - (await rect(view)).top;
-    await evaluate(`${get(".sf-ime")}.focus({preventScroll:true})`);
+    await evaluate(`${get(".cb-ime")}.focus({preventScroll:true})`);
     await key("PageUp", 33);
     const afterPaging = (await state()).top;
     assert.ok(beforePaging - afterPaging > 0 && beforePaging - afterPaging <= visible, "paging from the draft cannot skip rows behind the dock");
@@ -406,7 +406,7 @@ async function verifySteps({ evaluate, send, shots, capture }) {
   ] }]]);
   const measure = () => evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    const view = root.querySelector('[data-id="stream"] .sf-scroll-view');
+    const view = root.querySelector('[data-id="stream"] .cb-scroll-view');
     const card = root.querySelector('[data-id="mock"]');
     const button = card.querySelector('[data-variant="primary"]');
     const box = button.getBoundingClientRect(), rect = view.getBoundingClientRect();
@@ -484,7 +484,7 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         await draw();
         const root = host.querySelector('.tsp-surface').shadowRoot;
         const item = id => root.querySelector('[data-id="' + id + '"]');
-        const heads = () => [...item('titled').querySelectorAll('.sf-section-head .sf-head')].map(n => n.textContent);
+        const heads = () => [...item('titled').querySelectorAll('.cb-section-head .cb-head')].map(n => n.textContent);
         const titles = heads();
         const copies = item('plain').innerText.split(plain).length - 1;
         frame(2, Array.from({ length: 4 }, (_, i) => {
@@ -492,15 +492,15 @@ export async function verifyThoughtSteps({ evaluate, send }) {
           return ['add', node.id, 'main', 'answer', node];
         }));
         await draw();
-        const older = root.querySelector('.sf-fold-older')?.textContent;
-        root.querySelector('.sf-work-toggle').click();
+        const older = root.querySelector('.cb-fold-older')?.textContent;
+        root.querySelector('.cb-work-toggle').click();
         await draw();
-        const oldHead = item('titled').querySelector('.sf-section-head');
+        const oldHead = item('titled').querySelector('.cb-section-head');
         oldHead.click();
         await draw();
         oldHead.click();
         await draw();
-        root.querySelector('.sf-work-toggle').click();
+        root.querySelector('.cb-work-toggle').click();
         await draw();
         frame(3, [['add', 'tool.5', 'main', 'answer', tool(5)]]);
         await draw();
@@ -546,7 +546,7 @@ async function verifyPlainThoughtSteps(evaluate) {
         out('f', { sf, s: 1, ops: [['add', 'main', sf, null, { id: 'main', k: 'col', c: [node] }]] });
         await draw();
         const root = host.querySelector('.tsp-surface').shadowRoot;
-        got[name] = [...root.querySelectorAll('.sf-thought-step')].filter(el => el.checkVisibility()).map(el => el.innerText.replace(/\\s+/g, ' ').trim());
+        got[name] = [...root.querySelectorAll('.cb-thought-step')].filter(el => el.checkVisibility()).map(el => el.innerText.replace(/\\s+/g, ' ').trim());
         out('x', { id: sf, keep: false });
       }
       return got;
@@ -582,7 +582,7 @@ export async function verifyThoughtScrolling({ evaluate }) {
       ] }]]);
       await draw();
       const root = host.querySelector('.tsp-surface').shadowRoot;
-      const pane = root.querySelector('.sf-main-viewport');
+      const pane = root.querySelector('.cb-main-viewport');
       // The whole thought: each new paragraph is its own step (#2245).
       const height = () => root.querySelector('[data-id="thought"]').getBoundingClientRect().height;
       const first = height();
@@ -602,13 +602,13 @@ export async function verifyThoughtScrolling({ evaluate }) {
       frame(5, [['set', 'body', { text: '**Compare headers**\\n\\nKeep this text.' }]]);
       await draw();
       const section = root.querySelector('[data-id="thought"]');
-      const title = section.querySelector('.sf-section-head').textContent;
+      const title = section.querySelector('.cb-section-head').textContent;
       const once = section.textContent.split('Compare headers').length === 2;
       frame(6, [['set', 'thought', { live: true }], ['set', 'body', { text: '**Check**' }]]);
       await draw();
       frame(7, [['text', 'body', 'append', ' the parser']]);
       await draw();
-      const lead = section.querySelector('.sf-section-body .md:first-child');
+      const lead = section.querySelector('.cb-section-body .md:first-child');
       const visible = lead.getBoundingClientRect().height > 0 && lead.textContent === 'Check the parser';
       return { first, grew, gap, before, after, settled, title, once, visible };
     } finally {
@@ -635,7 +635,7 @@ async function verifyFollowNavigation({ evaluate, send, shots, capture }) {
   await tick();
   const point = await evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    window.navView = root.querySelector('.sf-main-viewport');
+    window.navView = root.querySelector('.cb-main-viewport');
     const link = root.querySelector('a[href="#destination"]').getBoundingClientRect();
     return { x: link.left + link.width / 2, y: link.top + link.height / 2 };
   })()`);
@@ -677,7 +677,7 @@ async function verifyNestedFollowing({ evaluate, send, shots, capture }) {
   ])])}, false)`);
   await evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    window.nestedViews = ['.sf-scroll-view', '[data-id=ansi]'].map(sel => root.querySelector(sel));
+    window.nestedViews = ['.cb-scroll-view', '[data-id=ansi]'].map(sel => root.querySelector(sel));
   })()`);
   const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
   const positions = () => evaluate(`nestedViews.map(v => ({ top: v.scrollTop, end: v.scrollHeight - v.clientHeight }))`);
@@ -717,7 +717,7 @@ async function verifyNestedFollowing({ evaluate, send, shots, capture }) {
   assert.ok(reading.every(({ top, end }) => end - top > 12), JSON.stringify(reading));
   await append(101);
   assert.deepEqual((await positions()).map(p => p.top), reading.map(p => p.top), "new output keeps both reading positions");
-  assert.equal(await evaluate(`nestedViews[0].parentElement.querySelector('.sf-scroll-jump')?.getAttribute('aria-label')`), "Jump to end, 1 new");
+  assert.equal(await evaluate(`nestedViews[0].parentElement.querySelector('.cb-scroll-jump')?.getAttribute('aria-label')`), "Jump to end, 1 new");
   if (shots) await capture("nested-follow-while-reading");
   for (const i of [0, 1]) await wheel(i, 1000);
   await append(102);
@@ -752,7 +752,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       const r = el.getBoundingClientRect();
       return [id, { top: r.top, bottom: r.bottom, left: r.left, cls: el.className, scroll: el.scrollTop }];
     })))`;
-    const card = id => `[data-id="${id}"] > .sf-ov-card`;
+    const card = id => `[data-id="${id}"] > .cb-ov-card`;
     // A popup sits 4 px under its node, 8 px inside the layer, follows the node, and flips over a node at the bottom.
     await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
       ["add", "main", "s1", null, { id: "main", k: "col", c: [text("main.target", "target")] }],
@@ -762,10 +762,10 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
         { id: "layer.up", k: "overlay", p: { anchor: { node: "dock.0" } }, c: lines("layer.up", 3) },
       ] }],
     ])])}, false)`);
-    let at = await evaluate(`${boxes}(["main.target", "dock.0", ".sf-layer", ${JSON.stringify(card("layer.down"))}, ${JSON.stringify(card("layer.up"))}])`);
+    let at = await evaluate(`${boxes}(["main.target", "dock.0", ".cb-layer", ${JSON.stringify(card("layer.down"))}, ${JSON.stringify(card("layer.up"))}])`);
     const down = at[card("layer.down")], up = at[card("layer.up")];
     assert.equal(down.top, at["main.target"].bottom + 4);
-    assert.equal(down.left, at[".sf-layer"].left + 8);
+    assert.equal(down.left, at[".cb-layer"].left + 8);
     assert.ok(!down.cls.includes("above"));
     assert.ok(up.cls.includes("above"));
     assert.equal(up.bottom, at["dock.0"].top - 4);
@@ -790,7 +790,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       ["add", "main", "s1", null, { id: "main", k: "col", c: lines("main", 120) }],
       ["add", "dock", "s1", null, { id: "dock", k: "col", c: [{ id: "dock.list", k: "list", p: { max: { lines: 3 } }, c: Array.from({ length: 20 }, (_, i) => ({ id: `dock.list.${i}`, k: "item", p: { label: `item ${i}` } })) }] }],
     ])])}, false)`);
-    const viewport = ".sf-main-viewport", list = ".sf-list-scroll";
+    const viewport = ".cb-main-viewport", list = ".cb-list-scroll";
     const before = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}])`);
     await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["reveal", "main.10", "start"]]))})`);
     at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
@@ -842,7 +842,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
           ] }]]);
           await draw();
           const root = host.querySelector(".tsp-surface").shadowRoot;
-          const views = [".sf-main-viewport", ".sf-scroll-view", "[data-id=ansi]"].map(sel => root.querySelector(sel));
+          const views = [".cb-main-viewport", ".cb-scroll-view", "[data-id=ansi]"].map(sel => root.querySelector(sel));
           const worst = [0, 0, 0];
           for (let i = 0; i < count; i++) {
             const line = `Message ${i} with some words in it.`;
@@ -887,7 +887,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
         ] }], ["focus", "draft"],
       ]),
     ])}, false, 300, { reader: true })`);
-    await evaluate(`void (window.followView = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport'))`);
+    await evaluate(`void (window.followView = document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-main-viewport'))`);
     const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     const settle = async () => { await new Promise(r => setTimeout(r, 300)); await tick(); };
     const apply = async ops => { await evaluate(`window.kind.accept(${JSON.stringify(frame(ops))})`); await tick(); };
@@ -903,7 +903,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, modifiers, windowsVirtualKeyCode,
         text: type === "keyDown" && key === " " ? key : undefined });
     };
-    const focus = async target => evaluate(`followView${target === "draft" ? ".getRootNode().querySelector('.sf-ime')" : ""}.focus({ preventScroll: true })`);
+    const focus = async target => evaluate(`followView${target === "draft" ? ".getRootNode().querySelector('.cb-ime')" : ""}.focus({ preventScroll: true })`);
     const wheel = async deltaY => {
       await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 400, deltaX: 0, deltaY });
       await settle();
@@ -968,7 +968,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     await apply([["del", "approval"]]);
     await end("a shrinking dock follows");
     const initialHeight = await evaluate("followView.scrollHeight");
-    await evaluate(`for (const el of followView.querySelectorAll('.sf-text')) { el.style.fontSize = '20px'; el.style.lineHeight = '30px'; }`);
+    await evaluate(`for (const el of followView.querySelectorAll('.cb-text')) { el.style.fontSize = '20px'; el.style.lineHeight = '30px'; }`);
     await tick();
     assert.ok(await evaluate("followView.scrollHeight") > initialHeight, "font metrics changed");
     await end("font metrics change follows");
@@ -1055,7 +1055,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     await tick();
     const selectionDrag = await evaluate(`(() => {
       const view = followView.getBoundingClientRect();
-      const line = [...followView.querySelectorAll('.sf-text')].find(el => {
+      const line = [...followView.querySelectorAll('.cb-text')].find(el => {
         const rect = el.getBoundingClientRect();
         return rect.top >= view.top + 30 && rect.bottom < view.bottom;
       }).getBoundingClientRect();
@@ -1138,7 +1138,7 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       ] }),
     ])}, false)`);
     const walk = await evaluate(`(async () => {
-      const view = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
+      const view = document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-main-viewport');
       const frame = () => new Promise(r => requestAnimationFrame(r));
       const spacer = view.firstElementChild.appendChild(document.createElement('div'));
       const worst = { gap: 0, moved: 0 };
@@ -1159,10 +1159,10 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
       const lines = await evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
-        const right = root.querySelector('.sf-main').getBoundingClientRect().right;
-        return [...root.querySelectorAll('.sf-work-line')].map(line => ({ text: line.textContent.slice(0, 24),
+        const right = root.querySelector('.cb-main').getBoundingClientRect().right;
+        return [...root.querySelectorAll('.cb-work-line')].map(line => ({ text: line.textContent.slice(0, 24),
           height: Math.round(line.getBoundingClientRect().height), over: Math.round(line.getBoundingClientRect().right - right),
-          name: Math.round(line.querySelector('.sf-fold-label').getBoundingClientRect().height) }));
+          name: Math.round(line.querySelector('.cb-fold-label').getBoundingClientRect().height) }));
       })`);
       assert.equal(lines.length, 3, "three work lines");
       for (const line of lines) {
@@ -1183,11 +1183,11 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       const drawn = await evaluate(`(() => {
         const root = document.querySelector('main .tsp-surface').shadowRoot;
         const tray = root.querySelector('[data-id="dock.tray"]');
-        const strip = tray.querySelector('.sf-tray-cards')?.getBoundingClientRect();
-        const back = tray.querySelector('.sf-tray-main.live');
-        const label = back?.querySelector('.sf-tray-main-label').getBoundingClientRect();
+        const strip = tray.querySelector('.cb-tray-cards')?.getBoundingClientRect();
+        const back = tray.querySelector('.cb-tray-main.live');
+        const label = back?.querySelector('.cb-tray-main-label').getBoundingClientRect();
         const mainVisible = !!(label?.height && label.top >= strip.top && label.bottom <= strip.bottom);
-        return { tier: tray.className.match(/tier-(\\w+)/)[1], transcript: root.querySelector('.sf-main-viewport').clientHeight, mainVisible };
+        return { tier: tray.className.match(/tier-(\\w+)/)[1], transcript: root.querySelector('.cb-main-viewport').clientHeight, mainVisible };
       })()`);
       assert.equal(drawn.tier, tier, `tray at ${height} px: ${JSON.stringify(drawn)}`);
       assert.ok(drawn.transcript >= room, `transcript ${drawn.transcript} px at ${height} px`);

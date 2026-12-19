@@ -55,8 +55,8 @@ test("prose renders only safe links and never loads an image or inserts supplied
     ] }]] } });
   });
   const shadow = host.firstElementChild!.shadowRoot!;
-  expect(shadow.querySelector(".sf-text.nowrap .sf-t-path .dir")?.textContent).toBe("src/");
-  expect(shadow.querySelector(".sf-text")?.textContent).not.toContain("ignored");
+  expect(shadow.querySelector(".cb-text.nowrap .cb-t-path .dir")?.textContent).toBe("src/");
+  expect(shadow.querySelector(".cb-text")?.textContent).not.toContain("ignored");
   expect(shadow.querySelector('[data-id="one"]')?.getAttribute("title")).toBe("Words src/ui.tsNoSafe");
   expect(shadow.querySelector('[data-id="end"]')?.getAttribute("title")).toBe("Full span");
   expect(shadow.querySelector('[data-id="named"]')?.getAttribute("title")).toBe("Explicit title");

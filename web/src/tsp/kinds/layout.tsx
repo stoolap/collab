@@ -13,7 +13,7 @@ function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
   const align = pick(p.align, ["start", "center", "end", "baseline", "stretch"]);
   const justify = pick(p.justify, ["between", "end"]);
   return <div {...attrs} data-status={text(p.status)} className={classes(attrs.className, gap(p.gap), align && `al-${align}`, justify && `js-${justify}`,
-    p.wrap === true && "wrap", kind === "col" && "sf-stack", number(p.grow) ? "sf-growing" : !children.length && "sf-void")}>{children}</div>;
+    p.wrap === true && "wrap", kind === "col" && "cb-stack", number(p.grow) ? "cb-growing" : !children.length && "cb-void")}>{children}</div>;
 }
 
 type Line = { top: number; bottom: number };
@@ -99,15 +99,15 @@ const ThoughtLine = memo(function ThoughtLine({ step, index, links, windowHidden
     emit({ ev: "toggle", collapsed: !hidden, ...(sectionKey !== undefined ? { key: sectionKey } : {}) });
   };
   const before = !!(links & thoughtBefore), after = !!(links & thoughtAfter);
-  return <div className={classes("sf-thought-step", !!step.title && "titled", before && "links-before", after && "links-after")}
+  return <div className={classes("cb-thought-step", !!step.title && "titled", before && "links-before", after && "links-after")}
     data-thought-step={index} hidden={windowHidden}>
-    <div className="sf-section-head" role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
+    <div className="cb-section-head" role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
       aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible && !step.title ? "Thought details" : undefined}
       {...(collapsible ? press(current => current.props.collapsible === true ? "toggle" : undefined, toggle) : {})}>
-      <span className="sf-thought-marker" aria-hidden="true">{before ? <i /> : <Icon name="brain" />}</span>
-      {step.title && <div className="sf-head">{author && `${author} · `}<MarkdownTitle title={step.title} /></div>}
+      <span className="cb-thought-marker" aria-hidden="true">{before ? <i /> : <Icon name="brain" />}</span>
+      {step.title && <div className="cb-head">{author && `${author} · `}<MarkdownTitle title={step.title} /></div>}
     </div>
-    <div className="sf-section-body sf-stack" hidden={hidden}>
+    <div className="cb-section-body cb-stack" hidden={hidden}>
       {!step.pending && markdownBlocks(step.parts, streaming, showHead, !step.title && author ? `${author} · ` : undefined)}
     </div>
   </div>;
@@ -145,7 +145,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
   const endId = card ? node.children.find(id => id === p.end && id !== headId) : undefined;
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled"]);
   const body = useRef<HTMLDivElement>(null);
-  // The preview ends at the bottom of its last whole line; until measured it falls back to lines of --sf-lh.
+  // The preview ends at the bottom of its last whole line; until measured it falls back to lines of --cb-lh.
   const [clip, setClip] = useState<Clip>();
   useLayoutEffect(() => {
     if (!closed || !lines || !body.current || typeof ResizeObserver === "undefined") return;
@@ -173,23 +173,23 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
   const bodyAction = ({ props }: typeof node) => props.collapsible === true && object(props.actions) && props.actions.click === "toggle" ? "toggle" : undefined;
   const bodyPress = card && bodyAction(node) ? press(bodyAction, toggle) : undefined;
   const isControl = (target: EventTarget) => target instanceof Element && target.closest("button, a, input, select, textarea, [role=button], [contenteditable]");
-  return <div {...attrs} style={{ ...attrs.style, ...(lines && (!clip || clip.height) ? { "--sf-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--sf-lh))` } : {}) } as CSSProperties}
+  return <div {...attrs} style={{ ...attrs.style, ...(lines && (!clip || clip.height) ? { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--cb-lh))` } : {}) } as CSSProperties}
     className={classes(attrs.className, collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
       card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected",
       card && !hasHead && "nohead", card && !icon && "noic")}>
     {hasHead && <div
-      className={classes(`sf-${kind}-head`, card && !!p.meta && "meta")}
+      className={classes(`cb-${kind}-head`, card && !!p.meta && "meta")}
       role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
       {...(collapsible ? handlers : {})}>
-      {legacyThought ? <Icon name="brain" /> : !card && collapsible && <span className="sf-chev" aria-hidden="true" />}
-      {icon && <span className="sf-card-ic" aria-hidden="true"><Icon name={icon} /></span>}
-      <div className="sf-head">{head}</div>
-      {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}
-      {endId && <div className="sf-card-end" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>{child(endId)}</div>}
-      {card && status && <span className={`sf-chip st-${status}`}>{({ pending: "Pending", running: "Running", done: "Done", error: "Failed", cancelled: "Cancelled" })[status]}</span>}
-      {card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+      {legacyThought ? <Icon name="brain" /> : !card && collapsible && <span className="cb-chev" aria-hidden="true" />}
+      {icon && <span className="cb-card-ic" aria-hidden="true"><Icon name={icon} /></span>}
+      <div className="cb-head">{head}</div>
+      {card && p.meta != null && <span className="cb-card-meta">{spans(p.meta)}</span>}
+      {endId && <div className="cb-card-end" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>{child(endId)}</div>}
+      {card && status && <span className={`cb-chip st-${status}`}>{({ pending: "Pending", running: "Running", done: "Done", error: "Failed", cancelled: "Cancelled" })[status]}</span>}
+      {card && collapsible && <span className="cb-chev" aria-hidden="true" />}
     </div>}
-    <div className={classes(`sf-${kind}-body sf-stack`, !!bodyPress && "sf-act")} ref={body}
+    <div className={classes(`cb-${kind}-body cb-stack`, !!bodyPress && "cb-act")} ref={body}
       onPointerDown={bodyPress && (e => {
         if (isControl(e.target)) return;
         e.stopPropagation();
@@ -201,7 +201,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
         e.stopPropagation();
         bodyPress.onClick(e);
       })}>{node.children.filter(id => id !== headId && id !== endId).map(child)}</div>
-    {closed && lines > 0 && !!clip?.hidden && <button type="button" className="sf-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>}
+    {closed && lines > 0 && !!clip?.hidden && <button type="button" className="cb-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>}
   </div>;
 }
 
@@ -209,13 +209,13 @@ function Rule({ node, attrs, child }: NodeView) {
   const { label, variant, end, time, icon } = node.props;
   const look = pick(variant, ["note", "pin"]);
   const endId = node.children.find(id => id === end);
-  const labelNode = <span className={`sf-rule-${look === "pin" ? "pill" : "label"}`}>
-    {typeof icon === "string" && icon && <span className="sf-rule-ic" aria-hidden="true"><Icon name={icon} /></span>}{spans(label)}
-    {look !== "note" && text(time) && <span className="sf-rule-time"> · {text(time)}</span>}
+  const labelNode = <span className={`cb-rule-${look === "pin" ? "pill" : "label"}`}>
+    {typeof icon === "string" && icon && <span className="cb-rule-ic" aria-hidden="true"><Icon name={icon} /></span>}{spans(label)}
+    {look !== "note" && text(time) && <span className="cb-rule-time"> · {text(time)}</span>}
   </span>;
   return <div {...attrs} role={endId ? "group" : "separator"} className={classes(attrs.className, look && `v-${look}`, look === "note" && !!endId && "framed")}>
-    {labelNode}{look === "note" && text(time) && <span className="sf-rule-time">{text(time)}</span>}
-    {endId && <span className="sf-rule-end">{child(endId)}</span>}
+    {labelNode}{look === "note" && text(time) && <span className="cb-rule-time">{text(time)}</span>}
+    {endId && <span className="cb-rule-end">{child(endId)}</span>}
   </div>;
 }
 
@@ -226,10 +226,10 @@ function Spacer({ node, attrs }: NodeView) {
 function Empty({ node: { props: p }, attrs, children }: NodeView) {
   const variant = pick(p.variant, ["inline", "drop"]) ?? "center";
   return <div {...attrs} role="status" data-variant={variant} className={classes(attrs.className, variant === "inline" && p.frame === true && "framed", variant === "drop" && p.over === true && "over")}>
-    <div className="sf-empty-in">
-      {p.icon !== "" && <span className="sf-empty-ic" aria-hidden="true">{typeof p.icon === "string" ? <Icon name={p.icon} /> : variant === "drop" ? "+" : "◇"}</span>}
-      <div className="sf-empty-copy"><div className="sf-empty-title">{spans(p.title)}</div><div className="sf-empty-text">{spans(p.text)}</div></div>
-      {children.length > 0 && <div className="sf-empty-acts">{children}</div>}
+    <div className="cb-empty-in">
+      {p.icon !== "" && <span className="cb-empty-ic" aria-hidden="true">{typeof p.icon === "string" ? <Icon name={p.icon} /> : variant === "drop" ? "+" : "◇"}</span>}
+      <div className="cb-empty-copy"><div className="cb-empty-title">{spans(p.title)}</div><div className="cb-empty-text">{spans(p.text)}</div></div>
+      {children.length > 0 && <div className="cb-empty-acts">{children}</div>}
     </div>
   </div>;
 }

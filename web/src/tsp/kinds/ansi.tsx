@@ -94,7 +94,7 @@ function runs(cells: Cell[]) {
     if (last?.paint === cell.paint) last.value += cell.char;
     else parts.push({ value: cell.char, paint: cell.paint });
   }
-  return parts.map(({ value, paint: p }, i) => <span key={i} title={p.href} data-href={p.href} className={p.href ? "sf-link" : undefined}
+  return parts.map(({ value, paint: p }, i) => <span key={i} title={p.href} data-href={p.href} className={p.href ? "cb-link" : undefined}
     style={{ color: p.inverse ? p.bg ?? "var(--page)" : p.fg, backgroundColor: p.inverse ? p.fg ?? "var(--t1)" : p.bg,
       fontWeight: p.bold ? "var(--theme-semibold)" : undefined, opacity: p.dim ? .65 : undefined, fontStyle: p.italic ? "italic" : undefined,
       textDecoration: [p.underline && "underline", p.strike && "line-through"].filter(Boolean).join(" ") || undefined }}>{value}</span>);
@@ -123,7 +123,7 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
   }, [scroll, follow, wrapped, open]);
   const button = more && <More count={wrapped.length - limit} open={open} tail={follow} kind="ansi"
     toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />;
-  return <div {...attrs} ref={scroller} className={classes(attrs.className, "sf-output", scroll && "scroll")} onScroll={e => {
+  return <div {...attrs} ref={scroller} className={classes(attrs.className, "cb-output", scroll && "scroll")} onScroll={e => {
     if (scroll && follow) updateScrollPin(e.currentTarget, pin.current, e.nativeEvent, userScroll.current);
     else {
       const { scrollHeight, clientHeight, scrollTop } = e.currentTarget;
@@ -131,7 +131,7 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
     }
   }}>
     {follow && button}
-    <div className={classes("sf-term-clip", clamped && "clamped", clamped && (follow ? "fade-top" : "fade-bottom"))}>
+    <div className={classes("cb-term-clip", clamped && "clamped", clamped && (follow ? "fade-top" : "fade-bottom"))}>
       <div className="tv-mini" style={{ maxWidth: cols >= 1 ? `${cols}ch` : undefined } as CSSProperties}>{visible.map((line, i) => <div key={i} className="tv-row">{runs(line)}</div>)}</div>
     </div>
     {!follow && button}

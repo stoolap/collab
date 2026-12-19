@@ -106,7 +106,7 @@ test("a model provider's id draws its filled mark, and an avatar without one kee
   });
   const shadow = host.firstElementChild!.shadowRoot!;
   const face = (id: string) => shadow.querySelector(`[data-id="${id}"] .av-face`)!;
-  const rows = [...shadow.querySelectorAll('[data-id="models"] .pk-mark')];
+  const rows = [...shadow.querySelectorAll('[data-id="models"] .cb-picker-mark')];
   // a provider with no mark of its own falls back to the name's initials, in an avatar and a picker row
   expect([face("claude"), face("local"), ...rows].map(el => [!!el.querySelector("svg.brand"), el.textContent]))
     .toEqual([[true, ""], [false, "LO"], [true, ""], [false, "lo"]]);
@@ -207,10 +207,10 @@ test("the framework registers symbols, preserves common attrs and keeps the avat
   const shadow = host.firstElementChild!.shadowRoot!;
   const node = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   expect(sent[0]).toMatchObject({ r: "hello", kinds: expect.arrayContaining(["badge", "kbd", "icon", "avatar"]) });
-  expect(node("badge").outerHTML).toBe('<span class="sf sf-badge" data-id="badge" data-tone="success">passed</span>');
+  expect(node("badge").outerHTML).toBe('<span class="sf cb-badge" data-id="badge" data-tone="success">passed</span>');
   expect(node("kbd").getAttribute("aria-label")).toBe("Replay");
   expect(node("kbd").hasAttribute("role")).toBe(false);
-  expect(node("icon").outerHTML).toBe('<span class="sf sf-icon" data-id="icon" aria-hidden="true"></span>');
+  expect(node("icon").outerHTML).toBe('<span class="sf cb-icon" data-id="icon" aria-hidden="true"></span>');
   const face = () => node("avatar").querySelector<HTMLElement>(".av-face")!;
   const hue = face().style.getPropertyValue("--av-h");
   expect(hue).not.toBe("");

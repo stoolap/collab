@@ -1,54 +1,54 @@
-.sf-dock { flex: none; gap: var(--theme-space-4); max-height: 45%; overflow: auto; }
-.sf-reader .sf-dock {
+.cb-dock { flex: none; gap: var(--theme-space-4); max-height: 45%; overflow: auto; }
+.cb-reader .cb-dock {
   position: relative; z-index: 1; align-self: end; min-height: 0;
   max-height: calc(100% - min(25%, 108px)); overflow: clip; pointer-events: none;
 }
 /* The composer extends past the shared edges of the dock rows and member tray. */
-.sf-reader .sf-dock { --sf-dock-w: min(var(--sf-dock-column, var(--sf-reader-column)), 100%); }
-.sf-reader .sf-dock > * { width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }
-.sf-reader .sf-dock > :is([data-composer-part="composer"], .sf-editor) { width: var(--sf-dock-w); }
-.sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
-.sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
-  padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
+.cb-reader .cb-dock { --cb-dock-w: min(var(--cb-dock-column, var(--cb-reader-column)), 100%); }
+.cb-reader .cb-dock > * { width: calc(var(--cb-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }
+.cb-reader .cb-dock > :is([data-composer-part="composer"], .cb-editor) { width: var(--cb-dock-w); }
+.cb-reader .cb-dock > :is(.cb-tray, .cb-editor, :has(> .cb-editor)) { flex-shrink: 0; }
+.cb-reader .cb-dock:has(> [data-composer-part="composer"]) {
+  padding-block-end: calc(var(--theme-composer-bottom) - var(--cb-pane-inset) + env(safe-area-inset-bottom, 0px));
 }
 @media (width >= 768px) and (height > 480px) {
   /* The dock can grow without changing the reader column or the side-panel fit threshold. */
-  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --sf-dock-column: 768px; }
-  .sf-reader .sf-dock > [data-composer-part="composer"] { min-height: 114px; }
-  .sf-reader .sf-dock > [data-composer-part="composer"] > .sf-editor { flex-grow: 1; }
+  .cb-reader .cb-dock:has(> [data-composer-part="composer"]) { --cb-dock-column: 768px; }
+  .cb-reader .cb-dock > [data-composer-part="composer"] { min-height: 114px; }
+  .cb-reader .cb-dock > [data-composer-part="composer"] > .cb-editor { flex-grow: 1; }
 }
 /* Let raised dock surfaces paint outside the clip without changing the dock's size. */
-.sf-reader .sf-dock:has(> :is([data-composer-part="composer"], .sf-tool.card.ask-card)) {
+.cb-reader .cb-dock:has(> :is([data-composer-part="composer"], .cb-tool.card.ask-card)) {
   overflow-clip-margin: var(--theme-space-24);
 }
 @media (max-width: 480px) {
-  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--theme-space-16); }
+  .cb-reader .cb-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--theme-space-16); }
 }
 @media (max-height: 480px) {
-  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--sf-pane-inset); }
+  .cb-reader .cb-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--cb-pane-inset); }
 }
 /* The status row: the time, '|' and the count evenly spaced at the left, in grey; the board's pill at the right, at
    most 320px or half the row, with no frame: its task's name cut first (whole in its tooltip), its ring and count
    always shown. */
-.sf-reader [data-role="omp.hud.activity"] { gap: var(--theme-space-8); }
-.sf-reader [data-role="omp.hud.status"] { min-width: 0; }
-.sf-reader [data-role="omp.working"] { padding-inline-start: var(--theme-dock-row-inset); gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted); }
-.sf-reader [data-role="omp.working.label"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sf-reader [data-role="omp.working.sep"] { color: var(--theme-faint); }
-.sf-reader [data-role="omp.hud.todo"] { flex: none; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
+.cb-reader [data-role="omp.hud.activity"] { gap: var(--theme-space-8); }
+.cb-reader [data-role="omp.hud.status"] { min-width: 0; }
+.cb-reader [data-role="omp.working"] { padding-inline-start: var(--theme-dock-row-inset); gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted); }
+.cb-reader [data-role="omp.working.label"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cb-reader [data-role="omp.working.sep"] { color: var(--theme-faint); }
+.cb-reader [data-role="omp.hud.todo"] { flex: none; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
+.cb-reader [data-role="omp.hud.todo"] > .cb-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
   padding: 0 var(--theme-dock-row-inset); gap: var(--theme-task-label-gap); border: 0;
   background: none; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-hover-fill); color: var(--t1); }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:active { background: var(--theme-press-fill); }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
+.cb-reader [data-role="omp.hud.todo"] > .cb-ck-pill:hover { background: var(--theme-hover-fill); color: var(--t1); }
+.cb-reader [data-role="omp.hud.todo"] > .cb-ck-pill:active { background: var(--theme-press-fill); }
+.cb-reader [data-role="omp.hud.todo"] > .cb-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cb-reader [data-role="omp.hud.todo"] > .cb-ck-pill > .n { flex: none; color: var(--theme-faint); }
 /* A folded tray fills the activity row's free columns when the rows are adjacent.
    Test the tray state directly: WebKit can keep the old dock layout if the state is between two sibling combinators. */
-.sf-reader .sf-dock:has(> .sf-tray.tier-dots:not(.sf-void)):has(> [data-role="omp.hud.activity"]:not(.sf-void) + :where(.sf-tray) + [data-composer-part="composer"]) {
+.cb-reader .cb-dock:has(> .cb-tray.tier-dots:not(.cb-void)):has(> [data-role="omp.hud.activity"]:not(.cb-void) + :where(.cb-tray) + [data-composer-part="composer"]) {
   display: grid; grid-auto-flow: row dense;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  width: var(--sf-dock-w); justify-self: center; padding-inline: var(--theme-composer-inset);
+  width: var(--cb-dock-w); justify-self: center; padding-inline: var(--theme-composer-inset);
 
   > * { grid-column: 1 / -1; width: 100%; justify-self: center; }
   > [data-composer-part="composer"] { width: calc(100% + 2 * var(--theme-composer-inset)); }
@@ -57,69 +57,69 @@
     > [data-role="omp.hud.status"] { grid-column: 1 / 3; align-self: center; }
     > [data-role="omp.hud.todo"] { grid-column: 4 / -1; align-self: center; justify-self: end; max-width: min(100%, var(--theme-task-label-width)); }
   }
-  > .sf-tray.tier-dots {
+  > .cb-tray.tier-dots {
     grid-column: 1 / 4; align-self: center; padding-block-end: 0;
-    .sf-tray-dots { flex-wrap: wrap; height: auto; }
+    .cb-tray-dots { flex-wrap: wrap; height: auto; }
   }
-  > [data-role="omp.hud.activity"]:has(> [data-role="omp.hud.status"]) + .sf-tray.tier-dots { grid-column: 3 / 4; }
-  > [data-role="omp.hud.activity"]:not(:has(> [data-role="omp.hud.todo"])) + .sf-tray.tier-dots { grid-column-end: -1; }
+  > [data-role="omp.hud.activity"]:has(> [data-role="omp.hud.status"]) + .cb-tray.tier-dots { grid-column: 3 / 4; }
+  > [data-role="omp.hud.activity"]:not(:has(> [data-role="omp.hud.todo"])) + .cb-tray.tier-dots { grid-column-end: -1; }
 }
 /* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
    the time column holds the longest short time, "59m 59s" or "23h 59m".
    Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame). */
-.sf-reader .sf-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: var(--theme-dock-row-inset); }
-.sf-reader [data-role="omp.hud.progress"] > :first-child {
+.cb-reader .cb-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: var(--theme-dock-row-inset); }
+.cb-reader [data-role="omp.hud.progress"] > :first-child {
   flex: 0 1 auto; min-width: 0; margin-inline-start: auto; text-align: end; overflow: hidden; text-overflow: ellipsis;
 }
-.sf-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
-.sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: var(--theme-numbers); }
+.cb-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
+.cb-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: var(--theme-numbers); }
 /* Separate check text from the transcript without painting a box behind it. */
-.sf-reader:has(> .sf-main-area > .sf-main-floats > .sf-main-jump:not([hidden])) .sf-dock
+.cb-reader:has(> .cb-main-area > .cb-main-floats > .cb-main-jump:not([hidden])) .cb-dock
   [data-role="omp.hud.progress"] > :is(:first-child, :last-child) {
   paint-order: stroke fill;
   -webkit-text-stroke: var(--theme-check-text-stroke) var(--page);
 }
 /* The editor and its controls share one surface. The tray sits behind its top edge. */
-.sf-reader [data-composer-part="composer"] {
+.cb-reader [data-composer-part="composer"] {
   /* Keep the edge inside the dock's clip when the folded grid is as wide as the composer. */
   border-color: color-mix(in srgb, var(--theme-border), var(--theme-page));
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill);
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
 }
-.sf-reader [data-composer-part="composer"] .sf-editor { background: none; }
-.sf-reader [data-composer-part="composer"] .sf-editor.focused { box-shadow: none; }
-.sf-reader[data-tab-focus] > .sf-ime:focus ~ .sf-dock > [data-composer-part="composer"]:has(.sf-editor.focused):not(.sf-tray[data-keyboard] ~ *) {
-  outline: 2px solid var(--sf-c-accent); outline-offset: -2px;
+.cb-reader [data-composer-part="composer"] .cb-editor { background: none; }
+.cb-reader [data-composer-part="composer"] .cb-editor.focused { box-shadow: none; }
+.cb-reader[data-tab-focus] > .cb-ime:focus ~ .cb-dock > [data-composer-part="composer"]:has(.cb-editor.focused):not(.cb-tray[data-keyboard] ~ *) {
+  outline: 2px solid var(--cb-c-accent); outline-offset: -2px;
 }
-.sf-reader .sf-caret ~ .sf-ed-ph {
+.cb-reader .cb-caret ~ .cb-ed-ph {
   display: inline-block; max-width: calc(100% - var(--theme-space-4)); margin-inline-start: var(--theme-space-4); vertical-align: top;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
+.cb-reader .cb-dock:has(> [data-composer-part="composer"]) > .cb-tray:not(.tier-dots) {
   background-color: var(--theme-composer-tray);
   border: 1px solid transparent; border-bottom: 0; box-shadow: var(--theme-raised-surface-shadow);
 }
 @media (height > 480px) {
-  .sf-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }
-  .sf-reader [data-composer-part="composer"] > .sf-editor + [data-composer-part="bar"] { margin-block-start: var(--theme-space-8); }
-  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
+  .cb-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }
+  .cb-reader [data-composer-part="composer"] > .cb-editor + [data-composer-part="bar"] { margin-block-start: var(--theme-space-8); }
+  .cb-reader .cb-dock:has(> [data-composer-part="composer"]) > .cb-tray:not(.tier-dots) {
     margin-block-end: calc(-1 * var(--theme-space-12));
   }
 }
-.sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
-.sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; background: var(--page); }
-.sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
-.sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
+.cb-reader .cb-dock > :not(.cb-tray, .cb-editor, :has(> .cb-editor)) { min-height: 0; overflow: auto; }
+.cb-reader .cb-dock > .cb-tool.st-ask { display: flex; flex-direction: column; background: var(--page); }
+.cb-reader .cb-dock > .cb-tool.st-ask > :is(.cb-tool-body, .cb-tool-ask.card) { min-height: 0; overflow: auto; }
+.cb-reader .cb-tool-ask.card > .cb-tool-ask-text { min-height: 0; overflow: auto; }
 /* Queued messages keep one row even when the dock is narrow. */
-.sf-reader .sf-dock > [data-role="omp.queue"] { overflow-x: hidden; }
-.sf-reader .sf-dock [data-role="omp.queue.item"] { padding-inline: var(--theme-dock-row-inset); }
-.sf-reader .sf-dock [data-role="omp.queue.item"] > .sf-text {
+.cb-reader .cb-dock > [data-role="omp.queue"] { overflow-x: hidden; }
+.cb-reader .cb-dock [data-role="omp.queue.item"] { padding-inline: var(--theme-dock-row-inset); }
+.cb-reader .cb-dock [data-role="omp.queue.item"] > .cb-text {
   flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.sf-reader .sf-dock [data-role="omp.queue.item"] > :is(.sf-row, .sf-button) { flex-shrink: 0; }
+.cb-reader .cb-dock [data-role="omp.queue.item"] > :is(.cb-row, .cb-button) { flex-shrink: 0; }
 
-.sf-surface { --omp-jobs-dot: .45em; }
+.cb-surface { --omp-jobs-dot: .45em; }
 [data-role="omp.hud.jobs"] { gap: calc(var(--omp-role-gap) / 2); }
 [data-role="omp.hud.job"], [data-role="omp.hud.job.more"] { gap: var(--omp-role-gap); }
 [data-role="omp.hud.job.hook"] { flex: 0 0 var(--omp-role-gap); }
@@ -140,5 +140,5 @@
   background: color-mix(in srgb, var(--theme-accent) 10%, var(--page));
 }
 [data-role="omp.composer.to.doing"] { color: var(--theme-muted); }
-[data-role="omp.composer.to"] > .sf-button { margin-inline-start: auto; }
-[data-role="omp.composer.bar"] > .sf-status { min-width: 0; }
+[data-role="omp.composer.to"] > .cb-button { margin-inline-start: auto; }
+[data-role="omp.composer.bar"] > .cb-status { min-width: 0; }

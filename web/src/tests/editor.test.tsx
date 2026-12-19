@@ -31,7 +31,7 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
   const shadow = () => host.firstElementChild!.shadowRoot!;
   const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   // The key box that holds the keys: the text area, or the password input while a secret is focused.
-  const ime = () => shadow().querySelector<HTMLTextAreaElement | HTMLInputElement>(".sf-ime:not([hidden])")!;
+  const ime = () => shadow().querySelector<HTMLTextAreaElement | HTMLInputElement>(".cb-ime:not([hidden])")!;
   const key = (key: string, init: Partial<KeyboardEventInit> = {}) => act(() => {
     fireEvent.keyDown(ime(), { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ...init });
   });
@@ -77,31 +77,31 @@ test("editor and input draw Tern's DOM and state classes from the fixtures", () 
     const shadow = host.firstElementChild!.shadowRoot!;
     const el = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
     if (kind === "editor") {
-      expect(el("main.empty").className).toBe("sf sf-editor empty");
-      expect(el("main.empty").querySelector(".sf-ed-ph")!.textContent).toBe("Empty: the placeholder shows");
-      expect(el("main.ghost").querySelector(".sf-ed-prompt")!.textContent).toBe("$ ");
-      expect(el("main.ghost").querySelector(".sf-ed-text")!.textContent).toBe("$ git status --short");
-      expect(el("main.ghost").querySelector(".sf-ed-ghost")!.textContent).toBe("tus --short");
-      expect(el("main.select").querySelector(".sf-ed-sel")!.textContent).toBe("word");
-      expect(el("main.code").className).toBe("sf sf-editor readonly code");
-      expect(el("main.capped").className).toBe("sf sf-editor capped");
-      expect(el("main.decor").querySelector(".sf-t-typo")!.textContent).toBe("typo");
-      expect(el("main.decor").querySelector(".sf-ed-virt")!.textContent).toBe("  1 problem");
-      expect(el("dock.composer").className).toBe("sf sf-editor focused capped");
+      expect(el("main.empty").className).toBe("sf cb-editor empty");
+      expect(el("main.empty").querySelector(".cb-ed-ph")!.textContent).toBe("Empty: the placeholder shows");
+      expect(el("main.ghost").querySelector(".cb-ed-prompt")!.textContent).toBe("$ ");
+      expect(el("main.ghost").querySelector(".cb-ed-text")!.textContent).toBe("$ git status --short");
+      expect(el("main.ghost").querySelector(".cb-ed-ghost")!.textContent).toBe("tus --short");
+      expect(el("main.select").querySelector(".cb-ed-sel")!.textContent).toBe("word");
+      expect(el("main.code").className).toBe("sf cb-editor readonly code");
+      expect(el("main.capped").className).toBe("sf cb-editor capped");
+      expect(el("main.decor").querySelector(".cb-t-typo")!.textContent).toBe("typo");
+      expect(el("main.decor").querySelector(".cb-ed-virt")!.textContent).toBe("  1 problem");
+      expect(el("dock.composer").className).toBe("sf cb-editor focused capped");
       expect(el("dock.composer").dataset.variant).toBe("field");
       // The focused composer is read from the text area that holds the keys, not a second time from its box.
       expect(el("dock.composer").getAttribute("role")).toBeNull();
       expect(el("main.empty").getAttribute("role")).toBe("textbox");
-      const ime = shadow.querySelector(".sf-ime:not([hidden])")!;
+      const ime = shadow.querySelector(".cb-ime:not([hidden])")!;
       expect(ime.getAttribute("aria-label")).toBe("Message");
       expect(shadow.getElementById(ime.getAttribute("aria-describedby")!)!.textContent).toBe("A draft in the dock, typed on");
       expect(el("dock.composer").textContent).toBe("A draft in the dock, typed on");
     } else {
       expect(el("main.empty").getAttribute("aria-label")).toBe("Search members");
       expect(el("main.empty").getAttribute("aria-multiline")).toBe("false");
-      expect(el("main.picked").querySelector(".sf-ed-sel")!.textContent).toBe("select all of this");
-      expect(el("main.mono").className).toBe("sf sf-input readonly nowrap mono");
-      expect(el("main.masked").querySelector(".sf-in-suf")!.textContent).toBe("10 characters");
+      expect(el("main.picked").querySelector(".cb-ed-sel")!.textContent).toBe("select all of this");
+      expect(el("main.mono").className).toBe("sf cb-input readonly nowrap mono");
+      expect(el("main.masked").querySelector(".cb-in-suf")!.textContent).toBe("10 characters");
     }
     act(() => tsp.dispose());
     host.remove();
@@ -112,9 +112,9 @@ test("a secret's text is never in the DOM, its attributes or the text area", () 
   const view = mount(["edit"], [{ id: "token", k: "input", p: { text: "hunter2🧪", secret: true, buttons: [{ act: "copy", icon: "copy" }] } }]);
   view.frame([["focus", "token"]]);
   const field = view.node("token");
-  const all = [...view.shadow().querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(".sf-ime")];
+  const all = [...view.shadow().querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(".cb-ime")];
   const everything = () => field.outerHTML + all.map(box => box.outerHTML + box.value).join("");
-  expect(field.querySelector(".sf-ed-text")!.textContent).toBe("•".repeat("hunter2🧪".length));
+  expect(field.querySelector(".cb-ed-text")!.textContent).toBe("•".repeat("hunter2🧪".length));
   expect(everything()).not.toContain("hunter2");
   // The keys go to a password input, which a screen reader reads as dots, also while an IME composes.
   expect(view.shadow().activeElement).toBe(view.ime());
@@ -124,12 +124,12 @@ test("a secret's text is never in the DOM, its attributes or the text area", () 
   expect(view.ime().getAttribute("aria-label")).toBe("Password");
   expect(view.ime().hasAttribute("aria-describedby")).toBe(false);
   view.type("abc");
-  expect(field.querySelector(".sf-ed-ahead")!.textContent).toBe("•••");
+  expect(field.querySelector(".cb-ed-ahead")!.textContent).toBe("•••");
   expect(everything()).not.toContain("abc");
   // The eye shows the text, locally; a change of `reveal` owns it again.
-  act(() => fireEvent.click(field.querySelector(".sf-in-eye")!));
+  act(() => fireEvent.click(field.querySelector(".cb-in-eye")!));
   expect(field.className).toContain("revealed");
-  expect(field.querySelector(".sf-ed-text")!.textContent).toContain("hunter2");
+  expect(field.querySelector(".cb-ed-text")!.textContent).toContain("hunter2");
   view.frame([["set", "token", { reveal: false }]]);
   expect(everything()).not.toContain("hunter2");
   expect(view.events()).toEqual([]);
@@ -202,7 +202,7 @@ test("typed text goes to the program and draws at the caret until a frame shows 
   view.key("Backspace");
   view.type("ğ🧪");
   expect(view.keys()).toBe("ab\x7fğ🧪");
-  const ahead = () => view.node("draft").querySelector(".sf-ed-ahead")?.textContent;
+  const ahead = () => view.node("draft").querySelector(".cb-ed-ahead")?.textContent;
   expect(ahead()).toBe("ağ🧪");
   // A frame that changes other text does not overwrite it; one that shows it ends it.
   view.frame([["set", "draft", { placeholder: "x" }]]);
@@ -225,7 +225,7 @@ test("typed-ahead text has a wait for each field and goes with its node, the nod
   vi.useFakeTimers();
   const field = (id: string, p = {}) => ({ id, k: "input", p: { text: "", ...p } });
   const view = mount(["edit"], [field("a", { secret: true }), field("b")]);
-  const ahead = (id: string) => view.node(id).querySelector(".sf-ed-ahead")?.textContent;
+  const ahead = (id: string) => view.node(id).querySelector(".cb-ed-ahead")?.textContent;
   // Keys typed into b do not end a's wait.
   view.frame([["focus", "a"]]);
   view.type("pw");
@@ -259,7 +259,7 @@ test("IME text belongs to the field and secret it started in: a change of either
     fireEvent.compositionUpdate(view.ime(), { data: text });
   });
   const commit = (text: string) => act(() => { fireEvent.compositionEnd(view.ime(), { data: text }); });
-  const preedit = (id: string) => view.node(id).querySelector(".sf-ed-preedit")?.textContent;
+  const preedit = (id: string) => view.node(id).querySelector(".cb-ed-preedit")?.textContent;
   const leaked = () => view.shadow().innerHTML.includes("gizli") || view.keys().includes("gizli") || JSON.stringify(view.events()).includes("gizli");
   view.frame([["focus", "t"]]);
   // The secret stops being one while it composes.
@@ -295,7 +295,7 @@ test("a readonly input's IME text is composed in the password box and drawn as d
     fireEvent.compositionStart(view.ime());
     fireEvent.compositionUpdate(view.ime(), { data: "sk-gizli" });
   });
-  expect(view.node("key").querySelector(".sf-ed-preedit")!.textContent).toBe("••••••••");
+  expect(view.node("key").querySelector(".cb-ed-preedit")!.textContent).toBe("••••••••");
   expect(view.shadow().innerHTML).not.toContain("gizli");
   act(() => { fireEvent.compositionEnd(view.ime(), { data: "sk-gizli" }); });
   expect(view.keys()).toBe("sk-gizli");
@@ -312,7 +312,7 @@ test("a frame that shows only the first typed keys keeps the rest ahead, at its 
   expect(drawn()).toBe("ab");
   view.frame([["set", "q", { text: "ab", cursor: 2 }]]);
   expect(drawn()).toBe("ab");
-  expect(view.node("q").querySelector(".sf-ed-ahead")).toBeNull();
+  expect(view.node("q").querySelector(".cb-ed-ahead")).toBeNull();
   view.done();
 });
 
@@ -346,7 +346,7 @@ test("native editing sends Tern's edit events, measured against the text after t
   // A frame with the program's text ends the model: ⇧← and → collapse to the end, Ctrl+X cuts.
   view.frame([["set", "draft", { text: "abc", cursor: 3 }]]);
   view.key("ArrowLeft", { shiftKey: true });
-  expect(view.node("draft").querySelector(".sf-ed-sel")!.textContent).toBe("c");
+  expect(view.node("draft").querySelector(".cb-ed-sel")!.textContent).toBe("c");
   expect(view.node("draft").className).toContain("selecting");
   view.key("ArrowRight");
   view.key("ArrowLeft", { shiftKey: true, ctrlKey: true });
@@ -390,9 +390,9 @@ test("a paste and IME text go as text, a paste cannot end itself, and a selectio
   expect(view.keys()).toBe("\x1b[200~x[201~_tsp;e;{}\\\x1b[201~");
   act(() => fireEvent.compositionStart(view.ime()));
   act(() => fireEvent.compositionUpdate(view.ime(), { data: "か" }));
-  expect(view.node("draft").querySelector(".sf-ed-preedit")!.textContent).toBe("か");
+  expect(view.node("draft").querySelector(".cb-ed-preedit")!.textContent).toBe("か");
   act(() => fireEvent.compositionEnd(view.ime(), { data: "か" }));
-  expect(view.node("draft").querySelector(".sf-ed-preedit")).toBeNull();
+  expect(view.node("draft").querySelector(".cb-ed-preedit")).toBeNull();
   expect(view.keys().endsWith("か")).toBe(true);
   view.key("ArrowLeft", { shiftKey: true });
   pasteText("ş");
@@ -411,7 +411,7 @@ test("the composer takes typed text as an edit only while the surface shows it b
   view.type("a");
   expect(view.keys()).toBe("a");
   expect(view.events()).toEqual([]);
-  view.shadow().querySelector<HTMLElement>(".sf-surface")!.dataset.sheet = "beside";
+  view.shadow().querySelector<HTMLElement>(".cb-surface")!.dataset.sheet = "beside";
   view.type("b");
   expect(view.keys()).toBe("a");
   expect(view.events()).toEqual([expect.objectContaining({ ev: "edit", id: "ed", text: "b" })]);
@@ -440,7 +440,7 @@ test("when the panel covers the focused draft, only its own reply editor accepts
       c: [{ id: "reply", k: "editor", p: { text: "hi" } }] }] }],
     ["focus", "ed"],
   ]);
-  const surface = view.shadow().querySelector<HTMLElement>(".sf-surface")!;
+  const surface = view.shadow().querySelector<HTMLElement>(".cb-surface")!;
   surface.dataset.sheet = "beside";
   view.pasteImage();
   const pending = view.add.mock.calls[0]![0];
@@ -467,7 +467,7 @@ test("an image does not send a stale edit while a typed key awaits its frame", (
   const pending = view.add.mock.calls[0]![0];
   view.type("!");
   expect(view.keys()).toBe("!");
-  expect(view.node("draft").querySelector(".sf-ed-ahead")?.textContent).toBe("!");
+  expect(view.node("draft").querySelector(".cb-ed-ahead")?.textContent).toBe("!");
   expect(pending.current()).toBe(true);
   expect(pending.insert("/attachment.png")).toBe(false);
   expect(view.events()).toEqual([]);
@@ -501,7 +501,7 @@ test("a selected composer draft under a side sheet edits nothing; the sheet's ow
       c: [{ id: "reply", k: "editor", p: { text: "hi" } }] }] }],
     ["focus", "ed"],
   ]);
-  const surface = view.shadow().querySelector<HTMLElement>(".sf-surface")!;
+  const surface = view.shadow().querySelector<HTMLElement>(".cb-surface")!;
   const pasteText = (text: string) => act(() => {
     const event = new Event("paste", { bubbles: true, cancelable: true, composed: true });
     Object.assign(event, { clipboardData: { getData: () => text } });

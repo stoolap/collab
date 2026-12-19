@@ -26,20 +26,20 @@ function ImageView({ node, attrs, children, press, emit, passive }: NodeView & {
   const events = custom ? ownClick(press(clickAction, act => emit(act === "select" || act === "activate"
     ? { ev: act, item: node.id } : { ev: "action", act }))) : undefined;
   const overChild = ({ target, currentTarget }: { target: EventTarget; currentTarget: HTMLElement }) =>
-    target instanceof Element && target.closest(".sf-img-over")?.parentElement === currentTarget;
-  return <div {...attrs} aria-label={undefined} className={classes(attrs.className, !blob && "missing", zoom && "sf-zoom", !!custom && "sf-act")} style={style}
+    target instanceof Element && target.closest(".cb-img-over")?.parentElement === currentTarget;
+  return <div {...attrs} aria-label={undefined} className={classes(attrs.className, !blob && "missing", zoom && "cb-zoom", !!custom && "cb-act")} style={style}
     onPointerDown={events && (e => { if (!overChild(e)) events.onPointerDown(e); })}
     onPointerCancel={events?.onPointerCancel}
     onClick={events && (e => { if (!overChild(e)) events.onClick(e); })}>
-    {blob ? zoom ? <button type="button" className="sf-img-open" aria-label={alt} onMouseDown={e => e.preventDefault()}
+    {blob ? zoom ? <button type="button" className="cb-img-open" aria-label={alt} onMouseDown={e => e.preventDefault()}
         onPointerUp={e => e.stopPropagation()} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
         {...ownClick({ onClick: e => open(node.id, e.currentTarget) })}><Picture blob={blob} alt={alt} /></button>
       : <Picture blob={blob} alt={alt} />
-      : <div className="sf-img-card" role="img" aria-label={alt} title={blob === null || p.builtin ? "Image unavailable" : "The image data has not arrived"}>
+      : <div className="cb-img-card" role="img" aria-label={alt} title={blob === null || p.builtin ? "Image unavailable" : "The image data has not arrived"}>
         <Icon name="image" />
-        <span className="sf-img-alt">{text(p.alt) ?? (blob === null || p.builtin ? "Image unavailable" : "Image loading")}</span>
+        <span className="cb-img-alt">{text(p.alt) ?? (blob === null || p.builtin ? "Image unavailable" : "Image loading")}</span>
       </div>}
-    {children.length > 0 && <div className="sf-img-over">{children}</div>}
+    {children.length > 0 && <div className="cb-img-over">{children}</div>}
   </div>;
 }
 

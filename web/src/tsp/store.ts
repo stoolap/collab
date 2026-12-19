@@ -191,7 +191,7 @@ export class ViewStore {
   }
 
   restoreComposer(surface: HTMLElement) {
-    const editor = Array.from(surface.querySelectorAll<HTMLElement>(".sf-dock .sf-editor[data-id]"))
+    const editor = Array.from(surface.querySelectorAll<HTMLElement>(".cb-dock .cb-editor[data-id]"))
       .find(el => this.canAct(el.dataset.id))?.dataset.id;
     this.#focus(editor ?? null);
     this.keys?.();

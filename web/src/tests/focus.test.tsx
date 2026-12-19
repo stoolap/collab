@@ -17,7 +17,7 @@ test.each(kinds)("%s: no element that takes the focus is hidden from a screen re
   const shadow = host.firstElementChild!.shadowRoot!;
   const hidden = [...shadow.querySelectorAll<HTMLElement>(focusable)].filter(el => el.closest('[aria-hidden="true"]')).map(el => el.outerHTML.slice(0, 120));
   expect(hidden).toEqual([]);
-  expect(shadow.querySelector(".sf-ime")).not.toBeNull();
+  expect(shadow.querySelector(".cb-ime")).not.toBeNull();
   act(() => tsp.dispose());
   host.remove();
 });

@@ -270,7 +270,7 @@ function Tape({ node, attrs, emit }: NodeView) {
   const body = useRef<HTMLDivElement>(null);
   const wheel = useRef<(e: WheelEvent) => void>(() => {});
   wheel.current = e => {
-    const track = (e.target as Element | null)?.closest?.(".sf-tape-track");
+    const track = (e.target as Element | null)?.closest?.(".cb-tape-track");
     if (!track) return;
     e.preventDefault();
     const box = track.getBoundingClientRect();
@@ -326,79 +326,79 @@ function Tape({ node, attrs, emit }: NodeView) {
   const edgeShows = view.to === now;
   for (let i = Math.ceil((view.from - start) / minor); start + i * minor < view.to; i++) {
     const t = i * minor, x = where(start + t);
-    if (i % per !== 0) { small.push(<i key={t} className="sf-tape-mt" style={{ left: `${x}%` }} />); continue; }
-    if (start + t > view.from) grid.push(<i key={t} className="sf-tape-gl" style={{ left: `${x}%` }} />);
+    if (i % per !== 0) { small.push(<i key={t} className="cb-tape-mt" style={{ left: `${x}%` }} />); continue; }
+    if (start + t > view.from) grid.push(<i key={t} className="cb-tape-gl" style={{ left: `${x}%` }} />);
     // A label too near the live edge's, or the cursor's while it is off the edge, gives way.
     const crowded = (edgeShows && view.to - (start + t) < major * 0.6) || (!following && Math.abs(start + t - at) < len * 0.06);
-    if (!crowded) ticks.push(<span key={t} className={classes("sf-tape-tick", t === 0 && "start")} style={{ left: `${x}%` }}>{clock(t)}</span>);
+    if (!crowded) ticks.push(<span key={t} className={classes("cb-tape-tick", t === 0 && "start")} style={{ left: `${x}%` }}>{clock(t)}</span>);
   }
   const nowShows = edgeShows && (following || now - at >= len * 0.08);
 
   const target = step && door(step.node.props.target);
   const stepState = step && text(step.node.props.state);
   const tool = step && text(step.node.props.tool);
-  return <div {...attrs} className={classes(attrs.className, "sf-tape sf-tape-palette", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
-    <div className="sf-tape-head">
-      <div className="sf-tape-top">
-        <h1 className="sf-tape-title">Work Tape</h1>
-        <span className="sf-tape-live"><i className="sf-fg sf-tape-glyph" data-g="running" />LIVE</span>
-        <span className="sf-tape-gap" />
-        <button type="button" className="sf-button only-ic sf-tape-back" data-variant="quiet" data-size="md"
-          aria-label="Close" title="Close" onClick={back}><span className="sf-btn-ic"><Icon name="x" /></span></button>
+  return <div {...attrs} className={classes(attrs.className, "cb-tape cb-tape-palette", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
+    <div className="cb-tape-head">
+      <div className="cb-tape-top">
+        <h1 className="cb-tape-title">Work Tape</h1>
+        <span className="cb-tape-live"><i className="cb-fg cb-tape-glyph" data-g="running" />LIVE</span>
+        <span className="cb-tape-gap" />
+        <button type="button" className="cb-button only-ic cb-tape-back" data-variant="quiet" data-size="md"
+          aria-label="Close" title="Close" onClick={back}><span className="cb-btn-ic"><Icon name="x" /></span></button>
       </div>
-      <div className="sf-tape-sub">
-        <span className="sf-tape-n">{lanes.length} {lanes.length === 1 ? "lane" : "lanes"}</span>
-        <span className="sf-tape-el">{duration(span)} elapsed</span>
-        {failed > 0 && <span className="sf-tape-failed">{failed} failed</span>}
-        <span className="sf-tape-gap" />
-        <div className="sf-tape-zoom">
-          <button type="button" className={classes("sf-tape-zout", !zoomed && "off")} aria-label="Zoom out" disabled={!zoomed} onClick={zoomOut}><span className="t">−</span></button>
-          <span className="sf-tape-zv">{zoomed ? duration(len) : "All"}</span>
-          <button type="button" className={classes("sf-tape-zin", len <= narrowest && "off")} aria-label="Zoom in" disabled={len <= narrowest} onClick={zoomIn}><span className="t">+</span></button>
+      <div className="cb-tape-sub">
+        <span className="cb-tape-n">{lanes.length} {lanes.length === 1 ? "lane" : "lanes"}</span>
+        <span className="cb-tape-el">{duration(span)} elapsed</span>
+        {failed > 0 && <span className="cb-tape-failed">{failed} failed</span>}
+        <span className="cb-tape-gap" />
+        <div className="cb-tape-zoom">
+          <button type="button" className={classes("cb-tape-zout", !zoomed && "off")} aria-label="Zoom out" disabled={!zoomed} onClick={zoomOut}><span className="t">−</span></button>
+          <span className="cb-tape-zv">{zoomed ? duration(len) : "All"}</span>
+          <button type="button" className={classes("cb-tape-zin", len <= narrowest && "off")} aria-label="Zoom in" disabled={len <= narrowest} onClick={zoomIn}><span className="t">+</span></button>
         </div>
-        {zoomed && <button type="button" className="sf-tape-fit" onClick={() => setZoom(undefined)}><span className="t">Fit</span></button>}
-        <button type="button" className="sf-tape-follow" onClick={toLive}><span className="t">Follow live</span></button>
+        {zoomed && <button type="button" className="cb-tape-fit" onClick={() => setZoom(undefined)}><span className="t">Fit</span></button>}
+        <button type="button" className="cb-tape-follow" onClick={toLive}><span className="t">Follow live</span></button>
       </div>
     </div>
     <Overview lanes={lanes} start={start} now={now} from={view.from} to={view.to} zoom={zoomed} setZoom={setWindow} />
-    <div className="sf-tape-axis">
-      <span className="sf-tape-axis-h">Thread / job</span>
-      <div className="sf-tape-ticks" onPointerDown={scrubAxis}>
-        <div className="sf-tape-strip">
+    <div className="cb-tape-axis">
+      <span className="cb-tape-axis-h">Thread / job</span>
+      <div className="cb-tape-ticks" onPointerDown={scrubAxis}>
+        <div className="cb-tape-strip">
           {ticks}
-          {nowShows && <span className="sf-tape-tick now" style={{ left: "100%" }}>{clock(span)} now</span>}
+          {nowShows && <span className="cb-tape-tick now" style={{ left: "100%" }}>{clock(span)} now</span>}
           {small}
-          {!following && inView(at) && <span className="sf-tape-ph" style={{ "--tape-pos": `${where(at)}%` } as CSSProperties}>{clock(at - start)}</span>}
+          {!following && inView(at) && <span className="cb-tape-ph" style={{ "--tape-pos": `${where(at)}%` } as CSSProperties}>{clock(at - start)}</span>}
         </div>
       </div>
     </div>
-    <div className="sf-tape-body" ref={body}>
-      <div className="sf-tape-grid">
-        <div className="sf-tape-curbox">
-          <div className="sf-tape-strip">
+    <div className="cb-tape-body" ref={body}>
+      <div className="cb-tape-grid">
+        <div className="cb-tape-curbox">
+          <div className="cb-tape-strip">
             {grid}
-            {edgeShows && <i className="sf-tape-edge" style={{ left: "100%" }} />}
-            {inView(at) && <i className="sf-tape-cur" style={{ left: `${where(at)}%` }} />}
+            {edgeShows && <i className="cb-tape-edge" style={{ left: "100%" }} />}
+            {inView(at) && <i className="cb-tape-cur" style={{ left: `${where(at)}%` }} />}
           </div>
         </div>
-        {lanes.map(lane => <div key={lane.node.id} className="sf-tape-lane" data-lane={lane.ref} data-status={lane.status}
+        {lanes.map(lane => <div key={lane.node.id} className="cb-tape-lane" data-lane={lane.ref} data-status={lane.status}
           aria-selected={lane === selected}>
-          <div className="sf-tape-label" onClick={() => setPick(lane.ref)} onDoubleClick={() => thread(lane.ref)}>
-            <div className="sf-tape-name"><i className="sf-fg sf-tape-glyph" data-g={lane.status} /><span className="sf-tape-nm">{lane.name}</span></div>
-            <div className="sf-tape-meta">{lane.meta ?? (lane.spans.length ? duration(Math.max(...lane.spans.map(s => s.to)) - Math.min(...lane.spans.map(s => s.from))) : "")}</div>
+          <div className="cb-tape-label" onClick={() => setPick(lane.ref)} onDoubleClick={() => thread(lane.ref)}>
+            <div className="cb-tape-name"><i className="cb-fg cb-tape-glyph" data-g={lane.status} /><span className="cb-tape-nm">{lane.name}</span></div>
+            <div className="cb-tape-meta">{lane.meta ?? (lane.spans.length ? duration(Math.max(...lane.spans.map(s => s.to)) - Math.min(...lane.spans.map(s => s.from))) : "")}</div>
           </div>
-          <div className="sf-tape-track" onPointerDown={e => press(lane, e)}>
-            <div className="sf-tape-strip">
+          <div className="cb-tape-track" onPointerDown={e => press(lane, e)}>
+            <div className="cb-tape-strip">
               {lane.spans.map(s => {
                 // A span outside the window is not drawn; one partly in it is cut at the track's edge.
                 if (s.to < view.from || s.from > view.to) return null;
                 const left = where(s.from), width = where(s.to) - left;
                 const ticks = s.cmds;
-                return <div key={s.node.id} className={classes("sf-tape-span", s.open && "open", lane === selected && s === step && "at")}
+                return <div key={s.node.id} className={classes("cb-tape-span", s.open && "open", lane === selected && s === step && "at")}
                   data-state={text(s.node.props.state)} data-cat={s.cat} title={text(s.node.props.label)} style={{ left: `${left}%`, width: `${width}%` }}>
-                  <i className="sf-fg sf-tape-glyph" data-g={glyphOf(s.node.props.state)} />
-                  <span className="sf-tape-sl">{text(s.node.props.label)}</span>
-                  {ticks.length >= 2 && ticks.map((cmd, i) => <i key={cmd.node.id} className={classes("sf-tape-cmdtick", i % 2 === 1 && "alt")}
+                  <i className="cb-fg cb-tape-glyph" data-g={glyphOf(s.node.props.state)} />
+                  <span className="cb-tape-sl">{text(s.node.props.label)}</span>
+                  {ticks.length >= 2 && ticks.map((cmd, i) => <i key={cmd.node.id} className={classes("cb-tape-cmdtick", i % 2 === 1 && "alt")}
                     data-state={text(cmd.node.props.state)} style={{
                       left: `${width ? 100 * (where(cmd.from) - left) / width : 0}%`, width: `${width ? 100 * (where(cmd.to) - where(cmd.from)) / width : 0}%`,
                     }} />)}
@@ -408,45 +408,45 @@ function Tape({ node, attrs, emit }: NodeView) {
           </div>
         </div>)}
       </div>
-      {!lanes.length && <div className="sf-tape-none">Nothing ran yet</div>}
+      {!lanes.length && <div className="cb-tape-none">Nothing ran yet</div>}
     </div>
-    <div className="sf-tape-lower">
+    <div className="cb-tape-lower">
       {selected && <Steps lane={selected} at={step} cmdAt={cmdAt} start={start} acts={stepActs} />}
-      <aside className="sf-tape-insp" aria-label="Moment inspector">
-        <div className="sf-tape-insp-body">
-          <span className="sf-tape-eyebrow">Moment</span>
-          {step ? <div className="sf-tape-moment">
-            <div className="sf-tape-chips">
-              <span className="sf-tape-badge" data-status={glyphOf(stepState)}><i className="sf-fg" data-g={glyphOf(stepState)} />{glyphOf(stepState)}</span>
-              <span className="sf-tape-cat" data-cat={step.cat}><i className="sf-tape-sw" />{categoryName[step.cat]}{tool ? ` · ${tool}` : ""}</span>
+      <aside className="cb-tape-insp" aria-label="Moment inspector">
+        <div className="cb-tape-insp-body">
+          <span className="cb-tape-eyebrow">Moment</span>
+          {step ? <div className="cb-tape-moment">
+            <div className="cb-tape-chips">
+              <span className="cb-tape-badge" data-status={glyphOf(stepState)}><i className="cb-fg" data-g={glyphOf(stepState)} />{glyphOf(stepState)}</span>
+              <span className="cb-tape-cat" data-cat={step.cat}><i className="cb-tape-sw" />{categoryName[step.cat]}{tool ? ` · ${tool}` : ""}</span>
             </div>
-            <h2 className="sf-tape-insp-title">{text(step.node.props.label)}</h2>
-            <div className="sf-tape-insp-meta">{selected!.name} · {clock(step.from - start)} → {step.open ? "now" : clock(step.to - start)} · {duration(step.to - step.from)}</div>
-          </div> : selected && <span className="sf-tape-insp-meta">No step at this time</span>}
+            <h2 className="cb-tape-insp-title">{text(step.node.props.label)}</h2>
+            <div className="cb-tape-insp-meta">{selected!.name} · {clock(step.from - start)} → {step.open ? "now" : clock(step.to - start)} · {duration(step.to - step.from)}</div>
+          </div> : selected && <span className="cb-tape-insp-meta">No step at this time</span>}
           {target && <Door target={target} thread={thread} />}
         </div>
-        {selected && <div className="sf-tape-acts">
-          {selected.status === "failed" && <button type="button" className="sf-tape-retry" onClick={() => act("tray.retry", selected.ref)}>
+        {selected && <div className="cb-tape-acts">
+          {selected.status === "failed" && <button type="button" className="cb-tape-retry" onClick={() => act("tray.retry", selected.ref)}>
             <span className="t">Retry {selected.name}</span></button>}
-          <button type="button" className="sf-tape-open" onClick={() => thread(selected.ref)}>
+          <button type="button" className="cb-tape-open" onClick={() => thread(selected.ref)}>
             <span className="t">{selected.kind === "job" ? "Open job output" : "Open agent thread"}</span><span className="kbd">↵</span></button>
         </div>}
       </aside>
     </div>
-    <div className="sf-tape-foot">
-      <strong className="sf-tape-time">Time cursor · {clock(at - start)}</strong>
-      <span className="sf-tape-mode">{following ? "Following live edge" : "Scrubbed into history"}</span>
-      <span className="sf-tape-gap" />
-      <span className="sf-tape-keys">
-        <span className="sf-tape-key"><span className="kbd">←</span><span className="kbd">→</span><span>scrub</span></span>
-        <span className="sf-tape-key"><span className="kbd">↑</span><span className="kbd">↓</span><span>lane</span></span>
-        <span className="sf-tape-key"><span className="kbd">,</span><span className="kbd">.</span><span>step to step</span></span>
-        <span className="sf-tape-key"><span className="kbd">W</span><span className="kbd">S</span><span>zoom</span></span>
-        <span className="sf-tape-key"><span className="kbd">A</span><span className="kbd">D</span><span>pan</span></span>
-        <span className="sf-tape-key"><span className="kbd">F</span><span>focus</span></span>
-        <span className="sf-tape-key"><span className="kbd">O</span><span>fit</span></span>
-        <span className="sf-tape-key"><span className="kbd">↵</span><span>open</span></span>
-        <span className="sf-tape-key"><span className="kbd">Esc</span><span>close</span></span>
+    <div className="cb-tape-foot">
+      <strong className="cb-tape-time">Time cursor · {clock(at - start)}</strong>
+      <span className="cb-tape-mode">{following ? "Following live edge" : "Scrubbed into history"}</span>
+      <span className="cb-tape-gap" />
+      <span className="cb-tape-keys">
+        <span className="cb-tape-key"><span className="kbd">←</span><span className="kbd">→</span><span>scrub</span></span>
+        <span className="cb-tape-key"><span className="kbd">↑</span><span className="kbd">↓</span><span>lane</span></span>
+        <span className="cb-tape-key"><span className="kbd">,</span><span className="kbd">.</span><span>step to step</span></span>
+        <span className="cb-tape-key"><span className="kbd">W</span><span className="kbd">S</span><span>zoom</span></span>
+        <span className="cb-tape-key"><span className="kbd">A</span><span className="kbd">D</span><span>pan</span></span>
+        <span className="cb-tape-key"><span className="kbd">F</span><span>focus</span></span>
+        <span className="cb-tape-key"><span className="kbd">O</span><span>fit</span></span>
+        <span className="cb-tape-key"><span className="kbd">↵</span><span>open</span></span>
+        <span className="cb-tape-key"><span className="kbd">Esc</span><span>close</span></span>
       </span>
     </div>
   </div>;
@@ -489,17 +489,17 @@ const Overview = memo(function Overview({ lanes, start, now, from, to, zoom, set
       setZoom(place(Math.min(t0, t), Math.abs(t - t0), start, now));
     }, () => { if (!drawn) setZoom(center(zoom, start, now, t0)); });
   };
-  return <div className="sf-tape-orow">
-    <div className="sf-tape-legend">
-      {categories.map(cat => <span key={cat} className="sf-tape-lg" data-cat={cat}><i className="sf-tape-sw" />{categoryName[cat]}</span>)}
+  return <div className="cb-tape-orow">
+    <div className="cb-tape-legend">
+      {categories.map(cat => <span key={cat} className="cb-tape-lg" data-cat={cat}><i className="cb-tape-sw" />{categoryName[cat]}</span>)}
     </div>
-    <div className="sf-tape-over" onPointerDown={press}>
-      {rows.cats.map(({ cat, runs }) => <div key={cat} className="sf-tape-ov-row" data-cat={cat}>{runs.map(bar)}</div>)}
-      <div className="sf-tape-ov-err">{rows.errs.map(bar)}</div>
+    <div className="cb-tape-over" onPointerDown={press}>
+      {rows.cats.map(({ cat, runs }) => <div key={cat} className="cb-tape-ov-row" data-cat={cat}>{runs.map(bar)}</div>)}
+      <div className="cb-tape-ov-err">{rows.errs.map(bar)}</div>
       {view && <>
-        <i className="sf-tape-dim" style={{ left: 0, width: `${at(view.from)}%` }} />
-        <i className="sf-tape-dim" style={{ left: `${at(view.to)}%`, right: 0 }} />
-        <i className="sf-tape-win" style={{ left: `${at(view.from)}%`, width: `${at(view.to) - at(view.from)}%` }} />
+        <i className="cb-tape-dim" style={{ left: 0, width: `${at(view.from)}%` }} />
+        <i className="cb-tape-dim" style={{ left: `${at(view.to)}%`, right: 0 }} />
+        <i className="cb-tape-win" style={{ left: `${at(view.from)}%`, width: `${at(view.to) - at(view.from)}%` }} />
       </>}
     </div>
   </div>;
@@ -512,33 +512,33 @@ const Steps = memo(function Steps({ lane, at, cmdAt, start, acts }: {
   lane: Lane; at?: Step; cmdAt?: Timed; start: number; acts: { cursor(t: number): void; focus(s: Timed): void };
 }) {
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => { list.current?.querySelector(".sf-tape-call.at")?.scrollIntoView?.({ block: "nearest" }); }, [at]);
+  useEffect(() => { list.current?.querySelector(".cb-tape-call.at")?.scrollIntoView?.({ block: "nearest" }); }, [at]);
   const n = lane.spans.length;
-  return <div className="sf-tape-log">
-    <div className="sf-tape-log-head">
-      <span className="sf-tape-eyebrow">Steps · {lane.name}</span>
-      <span className="sf-tape-log-n">{n} {n === 1 ? "step" : "steps"}</span>
+  return <div className="cb-tape-log">
+    <div className="cb-tape-log-head">
+      <span className="cb-tape-eyebrow">Steps · {lane.name}</span>
+      <span className="cb-tape-log-n">{n} {n === 1 ? "step" : "steps"}</span>
     </div>
-    <div className="sf-tape-calls" ref={list}>
+    <div className="cb-tape-calls" ref={list}>
       {lane.spans.map(s => <Fragment key={s.node.id}>
-        <div className={classes("sf-tape-call", s === at && "at")} data-cat={s.cat}
+        <div className={classes("cb-tape-call", s === at && "at")} data-cat={s.cat}
           onClick={() => acts.cursor(s.from)} onDoubleClick={() => { acts.cursor(s.from); acts.focus(s); }}>
-          <span className="sf-tape-call-t">{clock(s.from - start)}</span>
-          <i className="sf-tape-sw" />
-          <span className="sf-tape-call-l">{text(s.node.props.label)}</span>
-          <i className="sf-fg" data-g={glyphOf(s.node.props.state)} data-state={text(s.node.props.state)} />
-          <span className="sf-tape-call-d">{s.open ? "running" : duration(s.to - s.from)}</span>
+          <span className="cb-tape-call-t">{clock(s.from - start)}</span>
+          <i className="cb-tape-sw" />
+          <span className="cb-tape-call-l">{text(s.node.props.label)}</span>
+          <i className="cb-fg" data-g={glyphOf(s.node.props.state)} data-state={text(s.node.props.state)} />
+          <span className="cb-tape-call-d">{s.open ? "running" : duration(s.to - s.from)}</span>
         </div>
-        {s.cmds.length >= 2 && <div className="sf-tape-cmds">
+        {s.cmds.length >= 2 && <div className="cb-tape-cmds">
           {s.cmds.map(cmd => {
             const whole = s.to - s.from, runs = number(cmd.node.props.runs);
-            return <div key={cmd.node.id} className={classes("sf-tape-cmd", cmd === cmdAt && "at")} onClick={() => acts.cursor(cmd.from)}>
-              <i className="sf-fg" data-g={glyphOf(cmd.node.props.state)} data-state={text(cmd.node.props.state)} />
-              <span className="sf-tape-cmd-l">{text(cmd.node.props.label)}</span>
-              {runs !== undefined && runs > 1 && <span className="sf-tape-cmd-r">×{runs}</span>}
-              <span className="sf-tape-cmd-w"><i className="sf-tape-cmd-b" data-state={text(cmd.node.props.state)}
+            return <div key={cmd.node.id} className={classes("cb-tape-cmd", cmd === cmdAt && "at")} onClick={() => acts.cursor(cmd.from)}>
+              <i className="cb-fg" data-g={glyphOf(cmd.node.props.state)} data-state={text(cmd.node.props.state)} />
+              <span className="cb-tape-cmd-l">{text(cmd.node.props.label)}</span>
+              {runs !== undefined && runs > 1 && <span className="cb-tape-cmd-r">×{runs}</span>}
+              <span className="cb-tape-cmd-w"><i className="cb-tape-cmd-b" data-state={text(cmd.node.props.state)}
                 style={{ left: `${whole ? 100 * (cmd.from - s.from) / whole : 0}%`, width: `${whole ? 100 * (cmd.to - cmd.from) / whole : 100}%` }} /></span>
-              <span className="sf-tape-cmd-d">{cmd.open ? "running" : duration(cmd.to - cmd.from)}</span>
+              <span className="cb-tape-cmd-d">{cmd.open ? "running" : duration(cmd.to - cmd.from)}</span>
             </div>;
           })}
         </div>}
@@ -551,16 +551,16 @@ const Steps = memo(function Steps({ lane, at, cmdAt, start, acts }: {
 // browser; a file stays where it is, as the browser cannot open the pane's files.
 function Door({ target, thread }: { target: Door; thread(ref: string): void }) {
   const body = <>
-    <span className="sf-tape-door-ic"><Icon name={doorIcon[target.kind]} /></span>
-    <span className="sf-tape-door-w"><span className={classes("sf-tape-door-v", target.kind === "file" && "path")}>{target.value}</span>
-      <span className="sf-tape-door-s">{doorSub[target.kind]}</span></span>
-    <span className="sf-tape-door-go"><Icon name="open" /></span>
+    <span className="cb-tape-door-ic"><Icon name={doorIcon[target.kind]} /></span>
+    <span className="cb-tape-door-w"><span className={classes("cb-tape-door-v", target.kind === "file" && "path")}>{target.value}</span>
+      <span className="cb-tape-door-s">{doorSub[target.kind]}</span></span>
+    <span className="cb-tape-door-go"><Icon name="open" /></span>
   </>;
   if (target.kind === "url") return linkKind(target.value) === "web"
-    ? <a className="sf-tape-door" href={target.value} target="_blank" rel="noopener noreferrer">{body}</a>
-    : <div className="sf-tape-door">{body}</div>;
-  if (target.kind === "file") return <div className="sf-tape-door" title={target.line ? `${target.value}#L${target.line}` : target.value}>{body}</div>;
-  return <button type="button" className="sf-tape-door" onClick={() => thread(target.value)}>{body}</button>;
+    ? <a className="cb-tape-door" href={target.value} target="_blank" rel="noopener noreferrer">{body}</a>
+    : <div className="cb-tape-door">{body}</div>;
+  if (target.kind === "file") return <div className="cb-tape-door" title={target.line ? `${target.value}#L${target.line}` : target.value}>{body}</div>;
+  return <button type="button" className="cb-tape-door" onClick={() => thread(target.value)}>{body}</button>;
 }
 
 /** Tape's roles and the props each takes on top of its kind's; Tape reads its lanes, spans and commands as data. */

@@ -44,10 +44,10 @@ try {
 
 // The notice sits above the dock, the local scroll jump, an open panel's foot and collab's own toast.
 const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-surface")]
-  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".sf-dock, .sf-main-jump, .sf-ov-foot, .sf-toast-layer > *") ?? []]);
+  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".cb-dock, .cb-main-jump, .cb-ov-foot, .cb-toast-layer > *") ?? []]);
 // A panel without a foot can hold the focused field low on the screen. The keys go to a hidden 1 px box; this is the drawn field.
 const focusedField = () => surface.hidden ? undefined : [...surface.querySelectorAll(".tsp-surface")]
-  .map(host => host.shadowRoot?.querySelector(".sf-editor.focused, .sf-input.focused")).find(Boolean);
+  .map(host => host.shadowRoot?.querySelector(".cb-editor.focused, .cb-input.focused")).find(Boolean);
 // The notifications offer stacks above a notice shown with it.
 function liftNotice() {
   let stacked = 0;
@@ -105,8 +105,8 @@ function hideOffer() {
 // A side sheet or window over the dock hides a permission card there.
 const dockCovered = () => [...surface.querySelectorAll(".tsp-surface")].some(host => {
   const root = host.shadowRoot;
-  return !!root && (!!root.querySelector(".sf-dock.sf-covered") ||
-    !root.querySelector('[data-sheet="beside"]') && !!root.querySelector(".sf-layer > .sf-overlay:not(.sf-hidden)"));
+  return !!root && (!!root.querySelector(".cb-dock.cb-covered") ||
+    !root.querySelector('[data-sheet="beside"]') && !!root.querySelector(".cb-layer > .cb-overlay:not(.cb-hidden)"));
 });
 
 // The Collab logo for system notifications: a PNG, as some systems draw no SVG there.

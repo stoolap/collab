@@ -24,22 +24,22 @@ test("tool heads, approvals, agent rows and folded steps choose the icon from th
   const plug = bare.node("reference-plug").querySelector("svg")?.innerHTML;
   expect(plug).toBeTruthy();
   for (const [surface, glyph] of Object.entries({
-    tool: bare.node("main.read").querySelector(".sf-tool-ic svg"),
-    approval: bare.node("main.card").querySelector(".sf-tool-ic svg"),
-    member: bare.node("worker").querySelector(".sf-agent-now .ic svg"),
-    folded: foldedView.shadow.querySelector('.sf-fold-icon[data-access="write"] svg'),
+    tool: bare.node("main.read").querySelector(".cb-tool-ic svg"),
+    approval: bare.node("main.card").querySelector(".cb-tool-ic svg"),
+    member: bare.node("worker").querySelector(".cb-agent-now .ic svg"),
+    folded: foldedView.shadow.querySelector('.cb-fold-icon[data-access="write"] svg'),
   })) expect(glyph?.innerHTML, surface).toBe(plug);
 });
 
 test("tool heads, previews and the three approval looks use the reported labels", async () => {
   const { sent, node, shadow } = fixture(tool);
   expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["agent", "block", "checklist", "tool"]) } });
-  expect(node("main.read").querySelector(".sf-tool-target .ln")?.textContent).toBe(":13-36");
+  expect(node("main.read").querySelector(".cb-tool-target .ln")?.textContent).toBe(":13-36");
   expect(node("main.bash").matches(".clamped.collapsed")).toBe(true);
   expect(node("main.strip").textContent).toContain("Allow this push?");
   expect(node("main.card").textContent).toContain("Allow once");
   const user = userEvent.setup();
-  await user.click(node("main.bash").querySelector(".sf-work-line")!);
+  await user.click(node("main.bash").querySelector(".cb-work-line")!);
   expect(node("main.bash").matches(".collapsed")).toBe(false);
   await user.click(within(node("main.scopes")).getByRole("radio", { name: "Only this time" }));
   expect(sent.filter(message => (message as { verb: string }).verb === "e")).toEqual([
@@ -48,7 +48,7 @@ test("tool heads, previews and the three approval looks use the reported labels"
   await user.dblClick(within(node("main.scopes")).getByRole("button", { name: "Allow" }));
   expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id: "main.scopes", sf: "s1", act: "allow", value: "once" } });
   expect(sent.filter(message => (message as { verb: string }).verb === "e")).toHaveLength(2);
-  expect(shadow.querySelector(".sf-tool-askchip")?.textContent).toBe("Needs your approval");
+  expect(shadow.querySelector(".cb-tool-askchip")?.textContent).toBe("Needs your approval");
 });
 
 test("changing the permission scope during a press sends no decision", async () => {
@@ -69,16 +69,16 @@ test("agent collapse, checklist HUD and block tabs only send their documented ev
   const c = fixture(checklist);
   const b = fixture(block);
   const user = userEvent.setup();
-  expect(a.node("main.running").querySelector(".sf-agent-meter")?.getAttribute("aria-valuenow")).toBe("78");
-  await user.click(a.node("main.running").querySelector(".sf-agent-row")!);
-  expect(a.node("main.running").querySelector(".sf-agent-kids")?.hasAttribute("hidden")).toBe(true);
+  expect(a.node("main.running").querySelector(".cb-agent-meter")?.getAttribute("aria-valuenow")).toBe("78");
+  await user.click(a.node("main.running").querySelector(".cb-agent-row")!);
+  expect(a.node("main.running").querySelector(".cb-agent-kids")?.hasAttribute("hidden")).toBe(true);
   expect(a.sent.at(-1)).toEqual({ verb: "e", body: { ev: "toggle", sf: "s1", id: "main.running", collapsed: true } });
 
-  await user.click(c.node("dock.hud").querySelector(".sf-ck-pill")!);
+  await user.click(c.node("dock.hud").querySelector(".cb-ck-pill")!);
   expect(c.node("dock.hud").classList.contains("open")).toBe(true);
   expect(c.sent.at(-1)).toEqual({ verb: "e", body: { ev: "activate", sf: "s1", id: "dock.hud", item: "hud" } });
   const count = c.sent.length;
-  await user.click(c.node("main.reminder").querySelector(".sf-ck-rh")!);
+  await user.click(c.node("main.reminder").querySelector(".cb-ck-rh")!);
   expect(c.node("main.reminder").textContent).toContain("Write the README");
   expect(c.node("dock.hud").classList.contains("open")).toBe(false);
   expect(c.sent.slice(count)).toEqual([{ verb: "e", body: { ev: "activate", sf: "s1", id: "dock.hud", item: "hud" } }]);
@@ -108,14 +108,14 @@ test("work controls keep pointer and keyboard presses out of an actionable paren
   ] }]]);
   const user = userEvent.setup();
   const count = sent.length;
-  await user.click(node("fold-tool").querySelector(".sf-tool-head")!);
-  const head = node("fold-agent").querySelector<HTMLElement>(".sf-agent-row")!;
+  await user.click(node("fold-tool").querySelector(".cb-tool-head")!);
+  const head = node("fold-agent").querySelector<HTMLElement>(".cb-agent-row")!;
   head.focus();
   await user.keyboard("{Enter}");
-  await user.click(node("todo-hud").querySelector(".sf-ck-pill")!);
-  await user.click(node("todo-list").querySelector(".sf-ck-ph")!);
-  await user.click(node("remind").querySelector(".sf-ck-rh")!);
-  expect(node("todo-list").querySelector(".sf-ck-ph")?.getAttribute("aria-expanded")).toBe("false");
+  await user.click(node("todo-hud").querySelector(".cb-ck-pill")!);
+  await user.click(node("todo-list").querySelector(".cb-ck-ph")!);
+  await user.click(node("remind").querySelector(".cb-ck-rh")!);
+  expect(node("todo-list").querySelector(".cb-ck-ph")?.getAttribute("aria-expanded")).toBe("false");
   expect(node("remind").textContent).toContain("Test");
   expect(node("lens-view").textContent).toContain("Native output");
   await user.click(within(node("lens")).getByRole("button", { name: "Raw" }));
@@ -140,9 +140,9 @@ test("a checklist's one phase with a null title draws no header, as in Tern", ()
     { id: "untitled", k: "checklist", p: { phases: [{ id: "p", title: null, items }] } },
     { id: "titled", k: "checklist", p: { phases: [{ id: "p", title: "Ship", items }] } },
   ] }]]);
-  expect(node("untitled").querySelector(".sf-ck-ph")).toBeNull();
+  expect(node("untitled").querySelector(".cb-ck-ph")).toBeNull();
   expect(node("untitled").textContent).toContain("Test");
-  expect(node("titled").querySelector(".sf-ck-ph")?.textContent).toContain("Ship");
+  expect(node("titled").querySelector(".cb-ck-ph")?.textContent).toContain("Ship");
 });
 
 test("a tool's hover controls distinguish activation from an action with modifiers", () => {

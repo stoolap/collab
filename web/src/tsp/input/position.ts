@@ -18,7 +18,7 @@ export function asPosition(value: unknown): Position | undefined {
   };
 }
 
-const viewport = (root: ShadowRoot) => root.querySelector<HTMLElement>(".sf-main-viewport");
+const viewport = (root: ShadowRoot) => root.querySelector<HTMLElement>(".cb-main-viewport");
 
 export function capturePosition(root: ShadowRoot, store: ViewStore): Position | undefined {
   const pane = viewport(root);

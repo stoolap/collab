@@ -28,10 +28,10 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
     const box = selector => get(selector).getBoundingClientRect().toJSON();
     ${code}
   })()`);
-  const bounds = () => inspect(`return { list: box('.sf-picker'), detail: box('.sf-scroll-view'), split: box('.sf-split-box') };`);
+  const bounds = () => inspect(`return { list: box('.cb-picker'), detail: box('.cb-scroll-view'), split: box('.cb-split-box') };`);
   await resize(1400);
   await draw(list);
-  const alone = await inspect(`return { list: box('.sf-picker'), overlay: box('.sf-ov-card') };`);
+  const alone = await inspect(`return { list: box('.cb-picker'), overlay: box('.cb-ov-card') };`);
   assert.equal(alone.list.width, alone.overlay.width, "a standalone screen picker still fills the overlay");
 
   await draw(split);
@@ -40,42 +40,42 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
     `list and diff share the available width: ${JSON.stringify(wide)}`);
   // One close X, at the right end of the panel's head; one line under the head, one between the panes, no frame around them.
   const edges = () => inspect(`
-    const head = box('.sf-ov-head'), esc = [...root.querySelectorAll('.sf-ov-card button[aria-label="Close (Esc)"]')];
-    const edge = getComputedStyle(get('.sf-split-box'));
+    const head = box('.cb-ov-head'), esc = [...root.querySelectorAll('.cb-ov-card button[aria-label="Close (Esc)"]')];
+    const edge = getComputedStyle(get('.cb-split-box'));
     const x = esc[0].getBoundingClientRect();
-    return { escs: esc.length, inHead: !!esc[0]?.closest('.sf-ov-head'), gap: Math.round(head.right - x.right), size: [Math.round(x.width), Math.round(x.height)],
-      listHead: !!get('.pk-head'), frame: edge.borderTopWidth + ' ' + edge.borderLeftWidth, grips: root.querySelectorAll('.sf-split-grip').length };`);
+    return { escs: esc.length, inHead: !!esc[0]?.closest('.cb-ov-head'), gap: Math.round(head.right - x.right), size: [Math.round(x.width), Math.round(x.height)],
+      listHead: !!get('.cb-picker-head'), frame: edge.borderTopWidth + ' ' + edge.borderLeftWidth, grips: root.querySelectorAll('.cb-split-grip').length };`);
   // The query row: the caret sits between "ab" and "cd" with no gap; only the magnifier keeps its space.
   const queryRow = await inspect(`
-    const [ab, cd] = root.querySelectorAll('.pk-main > .pk-search .q'), caret = box('.pk-main > .pk-search .caret'), ic = box('.pk-main > .pk-search .pk-ic');
+    const [ab, cd] = root.querySelectorAll('.cb-picker-main > .cb-picker-search .q'), caret = box('.cb-picker-main > .cb-picker-search .caret'), ic = box('.cb-picker-main > .cb-picker-search .cb-picker-ic');
     const a = ab.getBoundingClientRect(), c = cd.getBoundingClientRect();
     return { text: ab.textContent + '|' + cd.textContent, before: Math.round(caret.left - a.right + caret.width / 2), after: Math.round(c.left - caret.right + caret.width / 2),
-      icon: Math.round(a.left - ic.right), height: Math.round(box('.pk-main > .pk-search').height) };`);
+      icon: Math.round(a.left - ic.right), height: Math.round(box('.cb-picker-main > .cb-picker-search').height) };`);
   assert.deepEqual(queryRow, { text: "ab|cd", before: 0, after: 0, icon: 10, height: 44 }, `query row: ${JSON.stringify(queryRow)}`);
   const wideEdges = await edges();
   // The X takes the normal button size, 28 px square, not the 22 px of a small icon button.
   assert.ok(wideEdges.escs === 1 && wideEdges.inHead && wideEdges.gap < 40 && wideEdges.size.join() === "28,28" && !wideEdges.listHead && wideEdges.frame === "0px 0px" && wideEdges.grips === 1,
     `one close X at the head's end and no frame or list head: ${JSON.stringify(wideEdges)}`);
-  const { x, y } = await evaluate("window.centerOf('.sf-split-handle')");
+  const { x, y } = await evaluate("window.centerOf('.cb-split-handle')");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x - 85, y, button: "left", buttons: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: x - 85, y, button: "left", clickCount: 1 });
   const dragged = (await bounds()).list.width;
   assert.ok(dragged < wide.list.width - 40, "drag makes the code wider");
-  await inspect(`get('.sf-scroll-view').scrollTop = 120;`);
+  await inspect(`get('.cb-scroll-view').scrollTop = 120;`);
   await apply(2, ["set", "branch.list", { selected: "r1" }], ["del", "branch.diff"], ["add", "branch.new", "branch.split", null, detail("branch.new")]);
   assert.equal((await bounds()).list.width, dragged, "new selection does not resize the split");
-  assert.equal(await inspect(`return get('.sf-scroll-view').scrollTop;`), 0, "new selection starts at the top");
-  await makeGesture("dblclick .sf-split-handle");
+  assert.equal(await inspect(`return get('.cb-scroll-view').scrollTop;`), 0, "new selection starts at the top");
+  await makeGesture("dblclick .cb-split-handle");
   assert.ok(Math.abs((await bounds()).list.width - wide.list.width) < 2, "double click restores 40/60");
 
   // Let the pointer release return the keys before setting keyboard focus.
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
-  const pickerState = () => inspect(`return { same: get('.pk-scroll') === window.branchRows, top: get('.pk-scroll').scrollTop,
+  const pickerState = () => inspect(`return { same: get('.cb-picker-scroll') === window.branchRows, top: get('.cb-picker-scroll').scrollTop,
     focus: root.activeElement?.className };`);
-  await inspect(`window.branchRows = get('.pk-scroll'); window.branchRows.scrollTop = 90; window.branchRows.tabIndex = -1; window.branchRows.focus({preventScroll:true});`);
+  await inspect(`window.branchRows = get('.cb-picker-scroll'); window.branchRows.scrollTop = 90; window.branchRows.tabIndex = -1; window.branchRows.focus({preventScroll:true});`);
   const beforeResize = await pickerState();
-  assert.ok(beforeResize.top > 0 && beforeResize.focus?.includes("pk-scroll"), JSON.stringify(beforeResize));
+  assert.ok(beforeResize.top > 0 && beforeResize.focus?.includes("cb-picker-scroll"), JSON.stringify(beforeResize));
   await resize(390);
   await apply(3, ["set", "branch.split", { dir: "col", min: ["5lines", "3lines"] }]);
   const narrow = await bounds();
@@ -84,17 +84,17 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   const narrowEdges = await edges();
   assert.ok(narrowEdges.escs === 1 && narrowEdges.inHead && narrowEdges.frame === "0px 0px" && narrowEdges.grips === 1,
     `stacked panes keep one esc and one divider: ${JSON.stringify(narrowEdges)}`);
-  assert.equal(await inspect(`return get('.pk-row.sel').textContent;`), "Commit 1");
+  assert.equal(await inspect(`return get('.cb-picker-row.sel').textContent;`), "Commit 1");
   assert.deepEqual(await pickerState(), beforeResize,
     "the same picker keeps its scroll and focus when the split changes direction");
   await inspect(`window.kindEvents.length = 0;`);
   await harness("key", "PageDown");
   assert.ok(await evaluate(`window.kindEvents.some(event => event.k)`), "Collab gets PageDown from the Branch panel");
   await apply(4, ["scroll", "branch.new.diff", "page-down"]);
-  assert.ok(await inspect(`return new Promise(resolve => setTimeout(() => resolve(get('.sf-scroll-view').scrollTop), 250));`),
+  assert.ok(await inspect(`return new Promise(resolve => setTimeout(() => resolve(get('.cb-scroll-view').scrollTop), 250));`),
     "the diff pages down from the keyboard");
-  await makeGesture("click .pk-row[data-v='r5']");
-  await makeGesture("click .sf-ov-end .sf-button");
+  await makeGesture("click .cb-picker-row[data-v='r5']");
+  await makeGesture("click .cb-ov-end .cb-button");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 2, y: 2, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 2, y: 2, button: "left", clickCount: 1 });
   const events = await evaluate("window.kindEvents");

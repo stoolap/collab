@@ -35,5 +35,5 @@ export function ToastLayer() {
       notice.remaining = Math.max(0, notice.remaining - (performance.now() - start));
     };
   }, [api, notice]);
-  return <div className="sf-toast-layer">{notice?.body}</div>;
+  return <div className="cb-toast-layer">{notice?.body}</div>;
 }

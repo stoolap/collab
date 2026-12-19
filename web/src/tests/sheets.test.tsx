@@ -12,9 +12,9 @@ const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body 
 const add = (id: string, parent: string, k: string, p = {}, c: unknown[] = []) => ["add", id, parent, null, { id, k, p, c }];
 // jsdom has no layout: each point a gesture file names is the part of the node Tern's point lands on.
 const points: Record<string, string> = {
-  "overlay 500 700": '[data-id="layer.dialog"] > .sf-ov-dim',
-  "overlay 30 120": '[data-id="layer.pop"] .sf-ov-card',
-  "picker 20 500": ".pk-dim",
+  "overlay 500 700": '[data-id="layer.dialog"] > .cb-ov-dim',
+  "overlay 30 120": '[data-id="layer.pop"] .cb-ov-card',
+  "picker 20 500": ".cb-picker-dim",
 };
 
 function mount() {
@@ -53,21 +53,21 @@ test("an overlay draws Tern's DOM and a modal one covers main and the dock until
   const view = mount();
   view.play("overlay");
   const pop = view.node("layer.pop"), dialog = view.node("layer.dialog");
-  expect(pop.className).toBe("sf sf-overlay sz-sm at-node");
-  expect(dialog.className).toBe("sf sf-overlay sz-md at-center modal");
-  const card = dialog.querySelector(".sf-ov-card")!;
-  expect(card.className).toBe("sf-ov-card foot");
+  expect(pop.className).toBe("sf cb-overlay sz-sm at-node");
+  expect(dialog.className).toBe("sf cb-overlay sz-md at-center modal");
+  const card = dialog.querySelector(".cb-ov-card")!;
+  expect(card.className).toBe("cb-ov-card foot");
   expect(card.getAttribute("aria-modal")).toBe("true");
   expect(card.getAttribute("aria-label")).toBe("Delete the branch?");
-  expect([...card.children].map(el => el.className)).toEqual(["sf-ov-head", "sf-ov-body", "sf-ov-foot"]);
-  expect([...card.querySelector(".sf-ov-head")!.children].map(el => el.className)).toEqual(["sf-ov-ic", "sf-ov-title", "sf-ov-meta", "sf-ov-end"]);
-  expect(card.querySelector(".sf-ov-end > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.close");
-  expect(card.querySelector(".sf-ov-body")!.children.length).toBe(1);
-  expect(card.querySelector(".sf-ov-foot > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.foot");
-  expect(pop.querySelector(".sf-ov-dim")).toBeNull();
-  expect(pop.querySelector(".sf-ov-card")!.getAttribute("aria-label")).toBe("Anchored popup");
-  const covered = () => [...view.shadow().querySelectorAll(".sf-region.sf-covered")].map(el => el.classList[1]);
-  expect(covered()).toEqual(["sf-main", "sf-dock"]);
+  expect([...card.children].map(el => el.className)).toEqual(["cb-ov-head", "cb-ov-body", "cb-ov-foot"]);
+  expect([...card.querySelector(".cb-ov-head")!.children].map(el => el.className)).toEqual(["cb-ov-ic", "cb-ov-title", "cb-ov-meta", "cb-ov-end"]);
+  expect(card.querySelector(".cb-ov-end > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.close");
+  expect(card.querySelector(".cb-ov-body")!.children.length).toBe(1);
+  expect(card.querySelector(".cb-ov-foot > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.foot");
+  expect(pop.querySelector(".cb-ov-dim")).toBeNull();
+  expect(pop.querySelector(".cb-ov-card")!.getAttribute("aria-label")).toBe("Anchored popup");
+  const covered = () => [...view.shadow().querySelectorAll(".cb-region.cb-covered")].map(el => el.classList[1]);
+  expect(covered()).toEqual(["cb-main", "cb-dock"]);
   act(() => view.tsp.accept(out("f", { sf: "s1", s: 2, ops: [["del", "layer.dialog"]] })));
   expect(covered()).toEqual([]);
   view.done();
@@ -88,20 +88,20 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
       { id: "h", k: "overlay", p: { head: "", meta: "3 rows", end: "h.end" }, c: [{ id: "h.end", k: "text", p: { text: "esc" } }] },
     ])] }));
   });
-  const cls = (id: string) => view.node(id).className.replace("sf sf-overlay ", "");
+  const cls = (id: string) => view.node(id).className.replace("sf cb-overlay ", "");
   expect(["a", "b", "c", "d", "e", "f", "g"].map(cls)).toEqual([
     "sz-md at-side side-right", "at-side side-bottom inset", "sz-md at-top", "sz-lg at-bottom", "sz-sm at-caret", "sz-md at-center", "sz-full at-center",
   ]);
-  expect((view.$('[data-id="b"] .sf-ov-card')).style.getPropertyValue("--ov-size")).toBe("55%");
-  expect(view.$('[data-id="c"] .sf-ov-card').className).toBe("sf-ov-card nohead");
-  expect(view.$('[data-id="c"] .sf-ov-head')).toBeNull();
+  expect((view.$('[data-id="b"] .cb-ov-card')).style.getPropertyValue("--ov-size")).toBe("55%");
+  expect(view.$('[data-id="c"] .cb-ov-card').className).toBe("cb-ov-card nohead");
+  expect(view.$('[data-id="c"] .cb-ov-head')).toBeNull();
   // As in Tern (a branch's row count and esc), an empty title keeps the head when it has a meta or an end.
-  expect(view.$('[data-id="h"] .sf-ov-card').className).toBe("sf-ov-card");
-  expect([view.$('[data-id="h"] .sf-ov-meta').textContent, view.$('[data-id="h"] .sf-ov-end').textContent]).toEqual(["3 rows", "esc"]);
+  expect(view.$('[data-id="h"] .cb-ov-card').className).toBe("cb-ov-card");
+  expect([view.$('[data-id="h"] .cb-ov-meta').textContent, view.$('[data-id="h"] .cb-ov-end').textContent]).toEqual(["3 rows", "esc"]);
   // A caret anchor without a drawn field hides the card.
-  expect(view.$('[data-id="e"] .sf-ov-card').classList.contains("lost")).toBe(true);
+  expect(view.$('[data-id="e"] .cb-ov-card').classList.contains("lost")).toBe(true);
   // Only a modal or full overlay covers the view.
-  expect(view.shadow().querySelectorAll(".sf-covered").length).toBe(2);
+  expect(view.shadow().querySelectorAll(".cb-covered").length).toBe(2);
   view.done();
 });
 
@@ -125,17 +125,17 @@ test("a headStart child draws in the head before the title and nowhere else; a l
         { id: "c.list", k: "text", p: { text: "list", key: "list" } }] },
     ])] }));
   });
-  const head = view.$('[data-id="a"] .sf-ov-head');
-  expect([...head.children].map(n => n.className.split(" ")[0])).toEqual(["sf-ov-start", "sf-ov-ic", "sf-ov-title", "sf-ov-meta", "sf-ov-end"]);
+  const head = view.$('[data-id="a"] .cb-ov-head');
+  expect([...head.children].map(n => n.className.split(" ")[0])).toEqual(["cb-ov-start", "cb-ov-ic", "cb-ov-title", "cb-ov-meta", "cb-ov-end"]);
   expect([...head.querySelectorAll("button")].map(b => [b.getAttribute("aria-label"), b.tabIndex])).toEqual([["Back", 0], [null, 0]]);
-  expect(head.querySelector(".sf-ov-start .sf-avatar")).not.toBeNull();
-  expect(view.$('[data-id="a"] .sf-ov-body').textContent).toBe("thread");
-  expect(view.$('[data-id="a"] .sf-ov-body [data-id="a.head-start"]')).toBeNull();
-  expect(view.$('[data-id="b"] .sf-ov-card').className).toBe("sf-ov-card");
-  expect(view.$('[data-id="b"] .sf-ov-start .sf-avatar')).toBeNull();
-  expect(view.$('[data-id="b"] .sf-ov-start button')).not.toBeNull();
-  expect(view.$('[data-id="c"] .sf-ov-start')).toBeNull();
-  expect(view.$('[data-id="c"] .sf-ov-body').textContent).toBe("list");
+  expect(head.querySelector(".cb-ov-start .cb-avatar")).not.toBeNull();
+  expect(view.$('[data-id="a"] .cb-ov-body').textContent).toBe("thread");
+  expect(view.$('[data-id="a"] .cb-ov-body [data-id="a.head-start"]')).toBeNull();
+  expect(view.$('[data-id="b"] .cb-ov-card').className).toBe("cb-ov-card");
+  expect(view.$('[data-id="b"] .cb-ov-start .cb-avatar')).toBeNull();
+  expect(view.$('[data-id="b"] .cb-ov-start button')).not.toBeNull();
+  expect(view.$('[data-id="c"] .cb-ov-start')).toBeNull();
+  expect(view.$('[data-id="c"] .cb-ov-body').textContent).toBe("list");
   view.done();
 });
 
@@ -158,7 +158,7 @@ test("an outside press on a centered sheet without a modal takes the pointer, an
 test("a press in an open dialog of the view, as an image preview over a side sheet, does not close the sheet", async () => {
   const view = mount();
   view.play("side");
-  const dialog = view.$(".sf-surface").appendChild(document.createElement("dialog"));
+  const dialog = view.$(".cb-surface").appendChild(document.createElement("dialog"));
   const zoom = dialog.appendChild(document.createElement("button"));
   dialog.open = true;
   const user = userEvent.setup();
@@ -174,37 +174,37 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   const view = mount();
   view.play("picker");
   const picker = view.node("layer.models");
-  expect(picker.className).toBe("sf sf-picker sz-lg lay-rows pv-side has-cur");
-  expect(view.$(".pk-title").textContent).toBe("Modelfor the next turn");
+  expect(picker.className).toBe("sf cb-picker sz-lg lay-rows pv-side has-cur");
+  expect(view.$(".cb-picker-title").textContent).toBe("Modelfor the next turn");
   expect(picker.hasAttribute("title")).toBe(false);
-  expect(view.$(".pk-sheet").getAttribute("aria-label")).toBe("Model");
-  expect(view.$(".pk-search").textContent).toBe("Search models…");
-  expect(view.$(".pk-count").textContent).toBe("4");
-  expect([...picker.querySelectorAll(".pk-scope")].map(el => `${el.className}:${el.textContent}`)).toEqual([
-    "pk-scope nav-row sf-act on:All4", "pk-scope nav-row sf-act:Fast2", "pk-scope nav-row sf-act:Deep2",
+  expect(view.$(".cb-picker-sheet").getAttribute("aria-label")).toBe("Model");
+  expect(view.$(".cb-picker-search").textContent).toBe("Search models…");
+  expect(view.$(".cb-picker-count").textContent).toBe("4");
+  expect([...picker.querySelectorAll(".cb-picker-scope")].map(el => `${el.className}:${el.textContent}`)).toEqual([
+    "cb-picker-scope nav-row cb-act on:All4", "cb-picker-scope nav-row cb-act:Fast2", "cb-picker-scope nav-row cb-act:Deep2",
   ]);
-  expect(picker.querySelector(".pk-sgh")!.textContent).toBe("Speed");
-  const rows = [...picker.querySelectorAll(".pk-rows > .pk-row")];
-  expect(rows.map(el => el.className)).toEqual(["pk-row grp", "pk-row sf-act cur", "pk-row sf-act sel", "pk-row grp", "pk-row sf-act", "pk-row off"]);
+  expect(picker.querySelector(".cb-picker-sgh")!.textContent).toBe("Speed");
+  const rows = [...picker.querySelectorAll(".cb-picker-rows > .cb-picker-row")];
+  expect(rows.map(el => el.className)).toEqual(["cb-picker-row grp", "cb-picker-row cb-act cur", "cb-picker-row cb-act sel", "cb-picker-row grp", "cb-picker-row cb-act", "cb-picker-row off"]);
   // Column heads ride on the first group header only.
-  expect(rows[0].querySelector(".pk-facts")!.textContent).toBe("ContextPriceLoad");
-  expect(rows[3].querySelector(".pk-facts")).toBeNull();
-  expect(rows[1].querySelector(".pk-mark")!.textContent).toBe("Ve");
-  expect([...rows[1].querySelectorAll(".pk-fact")].map(el => el.textContent)).toEqual(["200k", "$15", ""]);
-  expect((rows[1].querySelector(".pk-meter > i") as HTMLElement).style.width).toBe("70%");
-  expect([...rows[4].querySelectorAll(".pk-badge")].map(el => el.textContent)).toEqual(["new", "beta", "long", "+1"]);
-  expect(rows[4].querySelector(".pk-badge.more")!.getAttribute("title")).toBe("fourth");
-  expect(rows[4].querySelector(".pk-lead > .pk-dot")!.getAttribute("data-tone")).toBe("success");
+  expect(rows[0].querySelector(".cb-picker-facts")!.textContent).toBe("ContextPriceLoad");
+  expect(rows[3].querySelector(".cb-picker-facts")).toBeNull();
+  expect(rows[1].querySelector(".cb-picker-mark")!.textContent).toBe("Ve");
+  expect([...rows[1].querySelectorAll(".cb-picker-fact")].map(el => el.textContent)).toEqual(["200k", "$15", ""]);
+  expect((rows[1].querySelector(".cb-picker-meter > i") as HTMLElement).style.width).toBe("70%");
+  expect([...rows[4].querySelectorAll(".cb-picker-badge")].map(el => el.textContent)).toEqual(["new", "beta", "long", "+1"]);
+  expect(rows[4].querySelector(".cb-picker-badge.more")!.getAttribute("title")).toBe("fourth");
+  expect(rows[4].querySelector(".cb-picker-lead > .cb-picker-dot")!.getAttribute("data-tone")).toBe("success");
   // A provider's mark is its logo, not the initials.
-  expect([rows[4].querySelector(".pk-mark.logo svg.brand"), rows[4].querySelector(".pk-mark")!.textContent]).toEqual([expect.anything(), ""]);
+  expect([rows[4].querySelector(".cb-picker-mark.logo svg.brand"), rows[4].querySelector(".cb-picker-mark")!.textContent]).toEqual([expect.anything(), ""]);
   expect(rows[5].getAttribute("title")).toBe("Not on your plan");
-  expect(rows[5].querySelector(".pk-lead")!.className).toBe("pk-lead none");
-  expect(view.$(".pk-pv-empty").textContent).toBe("Nothing to preview");
+  expect(rows[5].querySelector(".cb-picker-lead")!.className).toBe("cb-picker-lead none");
+  expect(view.$(".cb-picker-pv-empty").textContent).toBe("Nothing to preview");
   // The head esc gives way to a bar action bound to Escape.
-  expect([view.$(".pk-esc").textContent, view.$(".pk-esc").title, !!view.$(".pk-esc svg.ico")]).toEqual(["", "Close (Esc)", true]);
-  expect([...picker.querySelectorAll(".pk-bar > *")].map(el => el.className)).toEqual(["pk-bar-fill", "pk-btn sf-act primary"]);
-  expect(view.$(".pk-btn.primary").title).toBe("Use  enter");
-  expect(view.shadow().querySelector(".sf-region.sf-main")!.classList.contains("sf-covered")).toBe(true);
+  expect([view.$(".cb-picker-esc").textContent, view.$(".cb-picker-esc").title, !!view.$(".cb-picker-esc svg.ico")]).toEqual(["", "Close (Esc)", true]);
+  expect([...picker.querySelectorAll(".cb-picker-bar > *")].map(el => el.className)).toEqual(["cb-picker-bar-fill", "cb-picker-btn cb-act primary"]);
+  expect(view.$(".cb-picker-btn.primary").title).toBe("Use  enter");
+  expect(view.shadow().querySelector(".cb-region.cb-main")!.classList.contains("cb-covered")).toBe(true);
   view.done();
 });
 
@@ -244,7 +244,7 @@ function picker(p: object) {
 test("a picker window mounts only the rows in sight and asks for a span once until an answer", () => {
   const items = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ id: `r${from + i}`, label: `row ${from + i}` }));
   const view = picker({ items: [], window: { at: 0, size: 1048576 } });
-  const scroller = view.$(".pk-scroll");
+  const scroller = view.$(".cb-picker-scroll");
   Object.defineProperty(scroller, "clientHeight", { value: 360 });
   const scrollTo = (top: number) => act(() => { scroller.scrollTop = top; scroller.dispatchEvent(new Event("scroll")); });
   let s = 1;
@@ -252,14 +252,14 @@ test("a picker window mounts only the rows in sight and asks for a span once unt
   const ranges = () => view.sent.filter(event => event.ev === "range").map(({ from, to }) => `${from}:${to}`);
   scrollTo(0);
   // 10 rows in sight and 20 past the edge: 30 rows mounted out of 1,048,576.
-  expect(view.shadow().querySelectorAll(".pk-row").length).toBe(30);
+  expect(view.shadow().querySelectorAll(".cb-picker-row").length).toBe(30);
   expect(ranges()).toEqual(["0:30"]);
   set({ title: "Rows" });
   expect(ranges()).toEqual(["0:30"]);
   set({ items: items(0, 30) });
   expect(view.$('[data-v="r29"]')).not.toBeNull();
   scrollTo(36000);
-  expect(view.shadow().querySelectorAll(".pk-row").length).toBe(50);
+  expect(view.shadow().querySelectorAll(".cb-picker-row").length).toBe(50);
   // A frame and a scroll that show only rows a waiting span holds ask for nothing new.
   set({ title: "Still rows" });
   scrollTo(36000);
@@ -280,14 +280,14 @@ test("a picker's empty state, tabs, strip, level and bar send Tern's actions", a
     level: { label: "Effort", steps: [{ id: "low", label: "low" }, { id: "high", label: "high" }], value: "low" },
     actions: [{ id: "close", label: "Cancel", keys: ["esc"] }, { id: "off", label: "Off", disabled: "Not now" }],
   });
-  expect(view.node("pk").className).toBe("sf sf-picker sz-md lay-rows pv-none");
-  expect(view.$(".pk-count").textContent).toBe("0 of 1,200");
-  expect(view.$(".pk-empty").textContent).toBe("No files match “zz”Clear search");
-  expect(view.$(".pk-esc")).toBeNull();
-  expect(view.$(".pk-tabs").className).toBe("pk-tabs seg");
+  expect(view.node("pk").className).toBe("sf cb-picker sz-md lay-rows pv-none");
+  expect(view.$(".cb-picker-count").textContent).toBe("0 of 1,200");
+  expect(view.$(".cb-picker-empty").textContent).toBe("No files match “zz”Clear search");
+  expect(view.$(".cb-picker-esc")).toBeNull();
+  expect(view.$(".cb-picker-tabs").className).toBe("cb-picker-tabs seg");
   const user = userEvent.setup();
-  for (const selector of ['[data-v="clear"]', '.pk-tab[data-v="b"]', '.pk-schip[data-v="y"]', '.pk-lv-step[data-v="low"]',
-    '.pk-lv-step[data-v="high"]', '.pk-btn[data-v="off"]', '.pk-btn[data-v="close"]']) await user.click(view.$(selector));
+  for (const selector of ['[data-v="clear"]', '.cb-picker-tab[data-v="b"]', '.cb-picker-schip[data-v="y"]', '.cb-picker-lv-step[data-v="low"]',
+    '.cb-picker-lv-step[data-v="high"]', '.cb-picker-btn[data-v="off"]', '.cb-picker-btn[data-v="close"]']) await user.click(view.$(selector));
   expect(view.sent.map(({ act, value }) => value === undefined ? act : `${act}=${value}`)).toEqual(["clear", "tab=b", "strip=y", "level=high", "close"]);
   view.done();
 });
@@ -295,14 +295,14 @@ test("a picker's empty state, tabs, strip, level and bar send Tern's actions", a
 test("a loading picker shows skeleton rows, and a confirm strip sends its act or cancel", async () => {
   const loading = picker({ state: "loading", noun: "rows", items: [{ id: "a", label: "a" }] });
   expect(loading.node("pk").className).toContain("st-loading");
-  expect(loading.$(".pk-count").textContent).toBe("…");
-  expect(loading.shadow().querySelectorAll(".pk-sk").length).toBe(8);
+  expect(loading.$(".cb-picker-count").textContent).toBe("…");
+  expect(loading.shadow().querySelectorAll(".cb-picker-sk").length).toBe(8);
   loading.done();
   const view = picker({ items: [{ id: "a", label: "a" }, { id: "b", label: "b" }], selected: "b", confirm: { text: "Delete b?", act: "drop" } });
   const user = userEvent.setup();
-  await user.click(view.$(".pk-confirm .danger"));
-  await user.click(view.$(".pk-confirm .pk-btn:not(.danger)"));
-  expect(view.$(".pk-rows").className).toBe("pk-rows confirming");
+  await user.click(view.$(".cb-picker-confirm .danger"));
+  await user.click(view.$(".cb-picker-confirm .cb-picker-btn:not(.danger)"));
+  expect(view.$(".cb-picker-rows").className).toBe("cb-picker-rows confirming");
   expect(view.sent.map(({ act }) => act)).toEqual(["drop", "cancel"]);
   view.done();
 });

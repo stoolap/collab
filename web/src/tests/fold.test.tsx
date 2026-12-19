@@ -6,40 +6,40 @@ import { fixture } from "./tsp-fixture";
 
 test("a work run times the answer, adds the lines and leaves its opening thoughts inside it", async () => {
   const { node, shadow, sent } = fixture(recording);
-  const heads = [...shadow.querySelectorAll(".sf-work-head")];
+  const heads = [...shadow.querySelectorAll(".cb-work-head")];
   expect(heads.map(head => head.textContent)).toEqual(["Worked for 4.4s+8 −2", "Worked for 0.7s"]);
   expect(heads.every(head => head.tagName === "DIV" && !head.hasAttribute("aria-expanded"))).toBe(true);
-  expect(shadow.querySelectorAll(".sf-work-line")).toHaveLength(3);
-  expect(node("note").classList.contains("sf-folded")).toBe(true);
+  expect(shadow.querySelectorAll(".cb-work-line")).toHaveLength(3);
+  expect(node("note").classList.contains("cb-folded")).toBe(true);
   const edit = node("edit"), body = node("result");
-  expect(edit.querySelector(".sf-tool-body")?.hasAttribute("hidden")).toBe(true);
+  expect(edit.querySelector(".cb-tool-body")?.hasAttribute("hidden")).toBe(true);
   expect(node("thought").parentElement).toBe(node("answer"));
-  const line = [...shadow.querySelectorAll(".sf-work-line")].find(line => line.textContent?.startsWith("Edit")) as HTMLElement;
+  const line = [...shadow.querySelectorAll(".cb-work-line")].find(line => line.textContent?.startsWith("Edit")) as HTMLElement;
   const user = userEvent.setup();
   const sentBefore = sent.length;
   await user.click(line);
-  expect(edit.classList.contains("sf-work-open")).toBe(true);
+  expect(edit.classList.contains("cb-work-open")).toBe(true);
   expect(node("result")).toBe(body);
   await user.keyboard("{Enter}");
   expect(node("edit")).toBe(edit);
-  expect(edit.querySelector(".sf-tool-body")?.hasAttribute("hidden")).toBe(true);
+  expect(edit.querySelector(".cb-tool-body")?.hasAttribute("hidden")).toBe(true);
   expect(sent).toHaveLength(sentBefore);
 });
 
 test("work off bypasses grouping and the optional thought fold chains finished sections", async () => {
   const bare = fixture(recording, undefined, { foldWork: false });
-  expect(bare.shadow.querySelector(".sf-work-head")).toBeNull();
-  expect(bare.node("read").classList.contains("sf-folded")).toBe(false);
+  expect(bare.shadow.querySelector(".cb-work-head")).toBeNull();
+  expect(bare.node("read").classList.contains("cb-folded")).toBe(false);
   const { node, shadow, frame } = fixture(recording, undefined, { foldThinking: true });
   const first = node("first-thought");
-  expect(node("second-thought").classList.contains("sf-folded")).toBe(true);
-  expect(node("follow").querySelectorAll(".sf-thinking-head")).toHaveLength(1);
-  await userEvent.setup().click(node("follow").querySelector(".sf-thinking-head")!);
+  expect(node("second-thought").classList.contains("cb-folded")).toBe(true);
+  expect(node("follow").querySelectorAll(".cb-thinking-head")).toHaveLength(1);
+  await userEvent.setup().click(node("follow").querySelector(".cb-thinking-head")!);
   expect(node("first-thought")).toBe(first);
-  expect(node("second-thought").classList.contains("sf-folded")).toBe(false);
+  expect(node("second-thought").classList.contains("cb-folded")).toBe(false);
   frame(2, [["set", "second-thought", { live: true }]]);
-  expect(node("second-thought").classList.contains("sf-thinking")).toBe(false);
-  expect(shadow.querySelectorAll(".sf-thinking-head")).toHaveLength(2);
+  expect(node("second-thought").classList.contains("cb-thinking")).toBe(false);
+  expect(shadow.querySelectorAll(".cb-thinking-head")).toHaveLength(2);
 });
 
 test("a run shows five lines, then all on request; a nested call is not a step", async () => {
@@ -48,17 +48,17 @@ test("a run shows five lines, then all on request; a nested call is not a step",
     ...Array.from({ length: 7 }, (_, i) => ["add", `extra-${i}`, "main", "answer", { id: `extra-${i}`, k: "tool", p: { title: `Call ${i}`, status: "done" } }]),
     ["add", "nested", "edit", null, { id: "nested", k: "tool", p: { title: "Nested", meta: ["+1 −3"] } }],
   ]);
-  const head = shadow.querySelector<HTMLElement>(".sf-work-head.sf-work-toggles")!;
-  const labels = () => [...shadow.querySelectorAll(".sf-work-line")].map(line => line.textContent);
-  expect(head.querySelector(".sf-work-head-line")?.textContent).toContain("+9 −5");
-  expect(head.querySelector(".sf-fold-older")?.textContent).toBe("+5");
+  const head = shadow.querySelector<HTMLElement>(".cb-work-head.cb-work-toggles")!;
+  const labels = () => [...shadow.querySelectorAll(".cb-work-line")].map(line => line.textContent);
+  expect(head.querySelector(".cb-work-head-line")?.textContent).toContain("+9 −5");
+  expect(head.querySelector(".cb-fold-older")?.textContent).toBe("+5");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
   const user = userEvent.setup();
-  await user.click(head.querySelector(".sf-work-toggle")!);
+  await user.click(head.querySelector(".cb-work-toggle")!);
   expect(labels()).toEqual(["Readsrc/parser.rs", "Edit+9 −5src/parser.rs", "Testcargo nextest run", ...Array.from({ length: 7 }, (_, i) => `Call ${i}`)]);
   await user.keyboard("{Enter}");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
-  expect(node("nested").classList.contains("sf-work")).toBe(false);
+  expect(node("nested").classList.contains("cb-work")).toBe(false);
 });
 
 test.each([false, true])("a live thought can close locally and settles according to foldThinking=%s", async foldThinking => {
@@ -68,7 +68,7 @@ test.each([false, true])("a live thought can close locally and settles according
       { id: `${id}-body`, k: "md", p: { text: "First chunk" } },
     ] },
   ] }];
-  const first = () => node("reason-thought").querySelector(".sf-section-head")!;
+  const first = () => node("reason-thought").querySelector(".cb-section-head")!;
   frame(2, [add("reason")]);
   expect(first().getAttribute("aria-expanded")).toBe("true");
   const user = userEvent.setup();
@@ -76,18 +76,18 @@ test.each([false, true])("a live thought can close locally and settles according
   frame(3, [["text", "reason-body", "append", " and more"]]);
   expect(first().getAttribute("aria-expanded")).toBe("false");
   frame(4, [["set", "reason-thought", { live: false }], add("next-reason")]);
-  expect(node("next-reason-thought").querySelector(".sf-section-head")?.getAttribute("aria-expanded")).toBe("true");
+  expect(node("next-reason-thought").querySelector(".cb-section-head")?.getAttribute("aria-expanded")).toBe("true");
   frame(5, [["set", "next-reason-thought", { live: false }],
     ["add", "command", "main", null, { id: "command", k: "tool", p: { title: "Command", status: "running" } }]]);
-  expect(node("reason-thought").classList.contains("sf-folded")).toBe(foldThinking);
-  expect(node("next-reason-thought").classList.contains("sf-folded")).toBe(foldThinking);
+  expect(node("reason-thought").classList.contains("cb-folded")).toBe(foldThinking);
+  expect(node("next-reason-thought").classList.contains("cb-folded")).toBe(foldThinking);
   expect(shadow.textContent?.includes("First chunk and more")).toBe(true);
   frame(6, [["add", "response", "main", null, { id: "response", k: "col", p: { chatPart: "reply" }, c: [
     { id: "response-md", k: "md", p: { text: "Answer" } },
   ] }]]);
   if (!foldThinking) {
     expect(first().getAttribute("aria-expanded")).toBe("false");
-    expect(node("next-reason-thought").querySelector(".sf-section-head")?.getAttribute("aria-expanded")).toBe("true");
+    expect(node("next-reason-thought").querySelector(".cb-section-head")?.getAttribute("aria-expanded")).toBe("true");
   }
 });
 
@@ -98,34 +98,34 @@ test("thoughts take work slots; a manually opened older thought stays visible af
       { id: "chunk", k: "md", p: { text: "**First**\n\nOne." } },
     ] },
   ] }]]);
-  const first = node("thoughts").querySelector<HTMLElement>(".sf-section-head")!;
+  const first = node("thoughts").querySelector<HTMLElement>(".cb-section-head")!;
   const user = userEvent.setup();
   await user.click(first);
   expect(first.getAttribute("aria-expanded")).toBe("false");
   frame(3, [["text", "chunk", "append", "\n\n**Second**\n\nTwo."]]);
   expect(first.getAttribute("aria-expanded")).toBe("false");
-  expect(node("thoughts").querySelectorAll(".sf-section-head")).toHaveLength(2);
+  expect(node("thoughts").querySelectorAll(".cb-section-head")).toHaveLength(2);
   await user.click(first);
   first.blur();
   frame(4, [
     ...Array.from({ length: 5 }, (_, i) => ["add", `last-${i}`, "main", null, { id: `last-${i}`, k: "tool", p: { title: `Work ${i}`, status: "done" } }]),
     ["add", "boundary", "main", null, { id: "boundary", k: "text", p: { text: "Answer" } }],
   ]);
-  const lines = () => [...shadow.querySelectorAll(".sf-work-line")].map(line => line.textContent).filter(label => label?.startsWith("Work "));
+  const lines = () => [...shadow.querySelectorAll(".cb-work-line")].map(line => line.textContent).filter(label => label?.startsWith("Work "));
   expect(lines()).toEqual(["Work 0", "Work 1", "Work 2", "Work 3", "Work 4"]);
   const steps = [...node("thoughts").querySelectorAll<HTMLElement>("[data-thought-step]")];
   expect(steps.map(step => step.hidden)).toEqual([false, false]);
   frame(5, [["set", "thoughts", { live: false }]]);
   expect(steps.map(step => step.hidden)).toEqual([false, true]);
-  const head = shadow.querySelector<HTMLElement>(".sf-work-head.sf-work-toggles")!;
-  expect(head.querySelector(".sf-fold-older")?.textContent).toBe("+1");
-  await user.click(head.querySelector(".sf-work-toggle")!);
+  const head = shadow.querySelector<HTMLElement>(".cb-work-head.cb-work-toggles")!;
+  expect(head.querySelector(".cb-fold-older")?.textContent).toBe("+1");
+  await user.click(head.querySelector(".cb-work-toggle")!);
   expect(steps.map(step => step.hidden)).toEqual([false, false]);
 });
 
 test("thought headings come from top-level bold paragraphs; legacy labels and plain body text draw once", async () => {
   const { node, frame } = fixture(recording);
-  const title = () => node("thought").querySelector<HTMLElement>(".sf-section-head")!;
+  const title = () => node("thought").querySelector<HTMLElement>(".cb-section-head")!;
   frame(2, [["set", "thought", { live: true, head: "@cedar · Thinking" }],
     ["set", "thought-body", { text: "First plain chunk." }]]);
   expect(title().textContent).toBe("");
@@ -143,7 +143,7 @@ test("thought headings come from top-level bold paragraphs; legacy labels and pl
   await user.keyboard("{Enter}");
   expect(title().getAttribute("aria-expanded")).toBe("true");
   expect(node("thought-body").textContent).toContain("Keep this paragraph.");
-  const heads = () => [...node("thought").querySelectorAll(".sf-section-head .sf-head")].map(head => head.textContent);
+  const heads = () => [...node("thought").querySelectorAll(".cb-section-head .cb-head")].map(head => head.textContent);
   expect(heads()).toEqual(["@cedar · Compare headers", "Then check the parser"]);
   for (const [i, source] of ["```text\n**code**\n```", "- **List item**"].entries()) {
     frame(5 + i, [["set", "thought-body", { text: source }]]);
@@ -174,10 +174,10 @@ test.each([false, true])("a legacy thought with a non-Markdown child keeps its h
     ] }],
     ...Array.from({ length: 4 }, (_, i) => ["add", `tool.${i}`, "main", null, { id: `tool.${i}`, k: "tool", p: { title: `Call ${i}` } }]),
   ]);
-  expect(shadow.querySelector(".sf-fold-older")).toBeNull();
+  expect(shadow.querySelector(".cb-fold-older")).toBeNull();
   expect(node("legacy.text")?.textContent).toBe("Keep this extra child.");
   if (hasMarkdown) expect(node("legacy.md")?.textContent).toBe("OneTwoThree");
-  const head = node("legacy.section").querySelector<HTMLElement>(".sf-section-head")!;
+  const head = node("legacy.section").querySelector<HTMLElement>(".cb-section-head")!;
   expect(head?.textContent).toBe("Legacy heading");
   expect(head.getAttribute("aria-expanded")).toBe("true");
   head.focus();
@@ -189,27 +189,27 @@ test.each([false, true])("a legacy thought with a non-Markdown child keeps its h
 
 test("toasts stay above the run and an unknown explicit part takes precedence over a reply role", () => {
   const { frame, node, shadow } = fixture(recording, undefined, { foldThinking: true });
-  expect(node("first-thought").classList.contains("sf-thinking")).toBe(true);
+  expect(node("first-thought").classList.contains("cb-thinking")).toBe(true);
   frame(2, [["add", "transient", "main", "edit", { id: "transient", k: "toast", p: { text: "A toast", ttl: 10000 } }]]);
-  expect(shadow.querySelectorAll(".sf-work-head")).toHaveLength(2);
-  expect(shadow.querySelector(".sf-toast-layer")?.textContent).toContain("A toast");
+  expect(shadow.querySelectorAll(".cb-work-head")).toHaveLength(2);
+  expect(shadow.querySelector(".cb-toast-layer")?.textContent).toContain("A toast");
   frame(3, [["set", "follow", { chatPart: "custom" }]]);
-  expect(shadow.querySelectorAll(".sf-work-head")).toHaveLength(1);
-  expect(node("first-thought").classList.contains("sf-thinking")).toBe(false);
+  expect(shadow.querySelectorAll(".cb-work-head")).toHaveLength(1);
+  expect(node("first-thought").classList.contains("cb-thinking")).toBe(false);
 });
 
 test("only the last reveal opens its step before measuring the nested target", () => {
   const { frame, node, shadow } = fixture(recording);
-  const viewport = shadow.querySelector<HTMLElement>(".sf-main-viewport")!;
+  const viewport = shadow.querySelector<HTMLElement>(".cb-main-viewport")!;
   viewport.style.overflowY = "auto";
   Object.defineProperties(viewport, { scrollHeight: { value: 900 }, clientHeight: { value: 200 } });
   const target = node("result");
   target.getBoundingClientRect = () => {
-    expect(node("edit").classList.contains("sf-work-open")).toBe(true);
+    expect(node("edit").classList.contains("cb-work-open")).toBe(true);
     return new DOMRect(0, 400, 100, 20);
   };
   frame(2, [["reveal", "read", "start"], ["reveal", "result", "start"]]);
-  expect(node("read").querySelector(".sf-work-line")?.getAttribute("aria-expanded")).toBe("false");
+  expect(node("read").querySelector(".cb-work-line")?.getAttribute("aria-expanded")).toBe("false");
   expect(node("result")).toBe(target);
   expect(viewport.scrollTop).toBe(400);
 });
@@ -224,7 +224,7 @@ test("a stream does not redraw an unchanged card, and settling preserves its par
     { id: "keep", k: "sample", p: { text: "Keep focus" } }, { id: "chunk", k: "md", p: { text: "Streaming" } },
   ] }]]);
   const keep = node("keep"), tool = node("live"), parent = tool.parentElement;
-  expect(tool.classList.contains("sf-work-now")).toBe(true);
+  expect(tool.classList.contains("cb-work-now")).toBe(true);
   keep.focus();
   draws.length = 0;
   frame(3, [["text", "chunk", "append", " more text"]]);
@@ -232,6 +232,6 @@ test("a stream does not redraw an unchanged card, and settling preserves its par
   frame(4, [["set", "live", { status: "done" }], ["add", "boundary", "main", null, { id: "boundary", k: "text", p: { text: "Done" } }]]);
   expect(node("live")).toBe(tool);
   expect(tool.parentElement).toBe(parent);
-  expect(tool.classList.contains("sf-folded")).toBe(false);
+  expect(tool.classList.contains("cb-folded")).toBe(false);
   expect((keep.getRootNode() as ShadowRoot).activeElement).toBe(keep);
 });

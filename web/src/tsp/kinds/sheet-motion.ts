@@ -2,14 +2,14 @@ import type { Delta } from "../../engine";
 import { byData } from "../common";
 import type { ViewStore } from "../store";
 
-const dimIn = (root: HTMLElement) => root.firstElementChild?.classList.contains("sf-ov-dim") ? root.firstElementChild as HTMLElement : null;
+const dimIn = (root: HTMLElement) => root.firstElementChild?.classList.contains("cb-ov-dim") ? root.firstElementChild as HTMLElement : null;
 const cardIn = (root: HTMLElement) => (dimIn(root)?.nextElementSibling ?? root.firstElementChild) as HTMLElement;
 const resting = { transform: "none", opacity: "1" };
 const visual = (el: HTMLElement) => {
   const { transform, opacity } = getComputedStyle(el);
   return { transform, opacity };
 };
-const edge = (el: HTMLElement) => ({ transform: getComputedStyle(el).getPropertyValue("--sf-sheet-offset").trim(), opacity: "0" });
+const edge = (el: HTMLElement) => ({ transform: getComputedStyle(el).getPropertyValue("--cb-sheet-offset").trim(), opacity: "0" });
 export const reduceSheetMotion = (el: Element) => el.ownerDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 export function sheetTiming(el: Element, kind: "enter" | "slide" | "dim" | "exit" | "fade") {
   const css = getComputedStyle(el);
@@ -18,14 +18,14 @@ export function sheetTiming(el: Element, kind: "enter" | "slide" | "dim" | "exit
     easing: css.getPropertyValue("--theme-motion-sheet-easing").trim() };
 }
 
-/** Slide the conversation and the dock from where `.sf-main` was to where it is now: a move only, not a resize. */
+/** Slide the conversation and the dock from where `.cb-main` was to where it is now: a move only, not a resize. */
 export function slideReader(surface: HTMLElement, before: DOMRect, timing: KeyframeAnimationOptions) {
-  const main = surface.querySelector<HTMLElement>(".sf-main");
+  const main = surface.querySelector<HTMLElement>(".cb-main");
   if (!main) return [];
   const after = main.getBoundingClientRect();
   const dx = before.left - after.left;
   if (Math.abs(dx) < 1 || Math.abs(before.width - after.width) > 1) return [];
-  const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.sf-main-area, .sf-dock)");
+  const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.cb-main-area, .cb-dock)");
   return Array.from(parts, part => part.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing));
 }
 
@@ -86,15 +86,15 @@ export class SheetMotion {
       if (visible && visible.props.hidden !== true) {
         // An ancestor can reappear without rendering the sheet again. A sheet that is itself
         // hidden will redraw when its own hidden property changes.
-        if (entry.leaving && !root.classList.contains("sf-hidden")) this.draw(id, root, true, store.sheetMotionReady);
+        if (entry.leaving && !root.classList.contains("cb-hidden")) this.draw(id, root, true, store.sheetMotionReady);
         continue;
       }
       if (entry.leaving) continue;
       const active = (root.getRootNode() as ShadowRoot).activeElement;
       const box = active === store.ime?.text || active === store.ime?.secret;
-      const ownsKeys = (box || !active || active.classList.contains("sf-surface")) && store.focus && byData(root, "id", store.focus);
+      const ownsKeys = (box || !active || active.classList.contains("cb-surface")) && store.focus && byData(root, "id", store.focus);
       if (!restore && (root.contains(active) || ownsKeys))
-        restore = root.closest<HTMLElement>(".sf-surface");
+        restore = root.closest<HTMLElement>(".cb-surface");
       this.#leave(id, root);
       entry.leaving = true;
       root.inert = true;
@@ -109,7 +109,7 @@ export class SheetMotion {
     const doc = root.ownerDocument;
     if (!root.parentElement || doc.hidden || reduceSheetMotion(root) || typeof card.animate !== "function") return;
     const copy = root.cloneNode(true) as HTMLElement;
-    copy.classList.add("sf-sheet-exit");
+    copy.classList.add("cb-sheet-exit");
     copy.inert = true;
     copy.setAttribute("aria-hidden", "true");
     copy.removeAttribute("data-id");
@@ -121,7 +121,7 @@ export class SheetMotion {
     }
     root.before(copy);
     // Cloning does not copy the position of an inner viewport.
-    const scrolls = ".sf-ov-body, .sf-scroll-view, .sf-list-scroll";
+    const scrolls = ".cb-ov-body, .cb-scroll-view, .cb-list-scroll";
     const from = root.querySelectorAll<HTMLElement>(scrolls), to = copy.querySelectorAll<HTMLElement>(scrolls);
     from.forEach((view, i) => { to[i].scrollTop = view.scrollTop; to[i].scrollLeft = view.scrollLeft; });
     const timing = sheetTiming(root, "exit"), copyCard = cardIn(copy), copyDim = dimIn(copy);

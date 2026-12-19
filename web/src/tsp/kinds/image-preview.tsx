@@ -24,17 +24,17 @@ function SvgPicture({ source, alt, w, h }: { source: Element; alt: string; w: nu
     svg.replaceChildren(...picture.childNodes);
     return () => {
       for (const attr of picture.attributes) svg.removeAttribute(attr.name);
-      svg.setAttribute("class", "sf-img-svg");
+      svg.setAttribute("class", "cb-img-svg");
       svg.removeAttribute("viewBox");
       svg.replaceChildren();
     };
   }, [source, id, w, h]);
-  return <svg className="sf-img-svg" ref={ref} role="img" aria-label={alt} />;
+  return <svg className="cb-img-svg" ref={ref} role="img" aria-label={alt} />;
 }
 
 export function Picture({ blob, alt }: { blob: Asset; alt: string }) {
   return blob.svg ? <SvgPicture source={blob.svg} alt={alt} w={blob.width} h={blob.height} />
-    : <img className="sf-img-frame" src={blob.src} alt={alt} draggable={false} />;
+    : <img className="cb-img-frame" src={blob.src} alt={alt} draggable={false} />;
 }
 
 export const OpenPreview = createContext<(id: string, trigger: HTMLElement) => void>(() => {});
@@ -163,21 +163,21 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
   };
   const toggleSize = () => setScale(scale === undefined ? 1 : undefined);
   return <OpenPreview.Provider value={open}><OpenLoadedImage.Provider value={openPath}><OpenPathPreview.Provider value={load ? openPath : undefined}>{children}
-    {(id || local) && <Modal store={store} className="sf-img-preview" labelledBy={titleId} close={close} returnTo={previous.current}
+    {(id || local) && <Modal store={store} className="cb-img-preview" labelledBy={titleId} close={close} returnTo={previous.current}
       outside={target => target === stage.current}
       onKey={e => {
         if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1); }
       }}>
-        <header className="sf-img-toolbar">
-          <span className="sf-img-title" id={titleId} title={title}>{title}</span>
-          {multi && <span className="sf-img-count">{index + 1} / {gallery.length}</span>}
+        <header className="cb-img-toolbar">
+          <span className="cb-img-title" id={titleId} title={title}>{title}</span>
+          {multi && <span className="cb-img-count">{index + 1} / {gallery.length}</span>}
           {blob && <><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(-1)}><Icon name="minus" /></button>
           <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(1)}><Icon name="plus" /></button>
           <button type="button" aria-label={scale === undefined ? "Actual size" : "Fit to window"} onClick={toggleSize}>{scale === undefined ? "1:1" : "Fit"}</button></>}
           <button type="button" data-autofocus aria-label="Close image" title="Close image (Esc)" onClick={close}><Icon name="x" /></button>
         </header>
-        {!blob && local && <p className="sf-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
-        {blob && <div ref={stage} className="sf-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}
+        {!blob && local && <p className="cb-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
+        {blob && <div ref={stage} className="cb-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}
           onPointerDown={e => {
             const el = e.currentTarget;
             if (e.button !== 0 || e.pointerType !== "mouse" || e.target === el ||
@@ -188,14 +188,14 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
             const from = drag.current;
             if (from?.id === e.pointerId) e.currentTarget.scrollTo(from.left + from.x - e.clientX, from.top + from.y - e.clientY);
           }} onLostPointerCapture={() => { drag.current = undefined; }}>
-          <div ref={photo} className="sf-img-photo" style={{ "--preview-w": `${blob.width * (scale ?? 1)}px`,
+          <div ref={photo} className="cb-img-photo" style={{ "--preview-w": `${blob.width * (scale ?? 1)}px`,
             "--preview-ratio": blob.width / blob.height } as CSSProperties} onDoubleClick={toggleSize}>
             <Picture blob={blob} alt={title} />
           </div>
         </div>}
         {multi && <>
-          <button type="button" className="sf-img-prev" aria-label="Previous image" onClick={() => step(-1)}><Icon name="chevron-left" /></button>
-          <button type="button" className="sf-img-next" aria-label="Next image" onClick={() => step(1)}><Icon name="chevron-right" /></button>
+          <button type="button" className="cb-img-prev" aria-label="Previous image" onClick={() => step(-1)}><Icon name="chevron-left" /></button>
+          <button type="button" className="cb-img-next" aria-label="Next image" onClick={() => step(1)}><Icon name="chevron-right" /></button>
         </>}
     </Modal>}
   </OpenPathPreview.Provider></OpenLoadedImage.Provider></OpenPreview.Provider>;

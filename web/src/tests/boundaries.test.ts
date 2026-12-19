@@ -58,7 +58,7 @@ test("the TSP identity guard rejects app IDs and roles, not protocol regions", (
   expect(hasAppIdentity(`child("dock.line.ed")`)).toBe(true);
   expect(hasAppIdentity(`[data-id="dock.tray"]{}`)).toBe(true);
   expect(hasAppIdentity(`[data-role="collab.task"]{}`)).toBe(true);
-  expect(hasAppIdentity(`"main", "dock", "layer", ".sf-main"`)).toBe(false);
+  expect(hasAppIdentity(`"main", "dock", "layer", ".cb-main"`)).toBe(false);
 });
 
 test("engine cannot import a view and TSP cannot import an app or transport", () => {
@@ -110,13 +110,13 @@ test("source files have a subdirectory and TSP renderers belong in kinds", () =>
   ]);
 });
 
-const disabledOpacity = /\b(?:aria-disabled|disabled)\b|\.sf-item\.off\b|\.pk-(?:hact|row|btn)\.off\b|\.pk-(?:scope|level)\.dis\b/;
+const disabledOpacity = /\b(?:aria-disabled|disabled)\b|\.cb-item\.off\b|\.cb-picker-(?:hact|row|btn)\.off\b|\.cb-picker-(?:scope|level)\.dis\b/;
 const shapeOpacity = new Set([
-  '.sf-chart[data-kind="spark"] .b', ".sf-chart .mk::before", ".sf-code-file", ".sf-tape .sf-tape-cur",
-  ".sf-tape .sf-tape-cmdtick", ".sf-tape .sf-tape-cmdtick.alt", ".sf-caret", ".sf-spindle > i:nth-child(2)",
-  ".sf-spindle > i:nth-child(3)", ".sf-progress.indeterminate .fill",
+  '.cb-chart[data-kind="spark"] .b', ".cb-chart .mk::before", ".cb-code-file", ".cb-tape .cb-tape-cur",
+  ".cb-tape .cb-tape-cmdtick", ".cb-tape .cb-tape-cmdtick.alt", ".cb-caret", ".cb-spindle > i:nth-child(2)",
+  ".cb-spindle > i:nth-child(3)", ".cb-progress.indeterminate .fill",
 ]);
-const shapeAnimations = new Set(["sf-dot", "sf-ember", "sf-tape-breathe", "sf-tray-breathe", "sf-member-pulse"]);
+const shapeAnimations = new Set(["cb-dot", "cb-ember", "cb-tape-breathe", "cb-tray-breathe", "cb-member-pulse"]);
 
 function interactionBackgroundViolations(css: string, file: string): string[] {
   const violations: string[] = [];
@@ -144,7 +144,7 @@ function colorViolations(css: string, file: string): string[] {
   parse(css, { from: file }).walkDecls(({ prop, value, parent, source }) => {
     const selectors = parent?.type === "rule" ? parent.selectors : [];
     if (/^(-webkit-)?mask(?:-|$)/.test(prop) ||
-        (file === "tsp/kinds/ansi.css" && selectors.length === 1 && selectors[0] === ".sf-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
+        (file === "tsp/kinds/ansi.css" && selectors.length === 1 && selectors[0] === ".cb-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
     const at = `${file}:${source?.start?.line}`;
     const values = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]+\)/g, "");
     const literal = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|color|light-dark)\(|\boklch\((?!from\s+var\()/i;
@@ -412,7 +412,7 @@ function duplicateCssSelectors(files: ReadonlyMap<string, string>): string[] {
       }
       for (const selector of rule.selectors) {
         // Families can supply their own variables on the shared page and surface roots.
-        if ((selector === ":root" || selector === ".sf-surface") &&
+        if ((selector === ":root" || selector === ".cb-surface") &&
             rule.nodes.every(node => node.type === "comment" || (node.type === "decl" && node.prop.startsWith("--")))) continue;
         const key = JSON.stringify([context, selector]);
         const owner = owners.get(key) ?? { selector, context, files: new Set<string>() };
@@ -432,23 +432,23 @@ test("a CSS selector has one owner in each context", () => {
 test("selector ownership checks lists, nested contexts and painted root rules", () => {
   const files = new Map([
     ["a.css", `
-      :root, .sf-surface { --a: 1; }
-      .sf-surface { color: red; }
+      :root, .cb-surface { --a: 1; }
+      .cb-surface { color: red; }
       .only-here { color: red; } .only-here { color: blue; }
       .different { color: red; }
       @media (width > 600px) { @supports (display: grid) { .one, .shared { display: grid; } } }
       @keyframes one { to { opacity: 0; } }
     `],
     ["b.css", `
-      :root, .sf-surface { --b: 2; }
-      .sf-surface { color: blue; }
+      :root, .cb-surface { --b: 2; }
+      .cb-surface { color: blue; }
       @media (width > 600px) { .different, .shared { color: blue; } }
       @media (width > 600px) { @supports (display: grid) { .shared { display: grid; } } }
       @keyframes two { to { opacity: 1; } }
     `],
   ]);
   expect(duplicateCssSelectors(files)).toEqual([
-    ".sf-surface: a.css, b.css",
+    ".cb-surface: a.css, b.css",
     "@media (width > 600px) > @supports (display: grid) > .shared: a.css, b.css",
   ]);
 });

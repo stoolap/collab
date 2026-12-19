@@ -51,7 +51,7 @@ export function pathRecording(panel) {
 export async function verifyPathPreview({ evaluate, send, harness, capture }) {
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const query = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
-  const attachment = id => `[data-id=${id}] .sf-path-image`;
+  const attachment = id => `[data-id=${id}] .cb-path-image`;
   const selector = id => `${attachment(id)} strong`;
   await evaluate(`(async () => {
     const { readImagePreview } = await import('/src/link/image-preview.ts');
@@ -85,14 +85,14 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
   const requestCount = () => evaluate("window.pathRequests.length");
   try {
     await draw(false, false, false);
-    assert.equal(await evaluate(`${root}.querySelectorAll('.sf-path-image').length`), 0);
+    assert.equal(await evaluate(`${root}.querySelectorAll('.cb-path-image').length`), 0);
     for (const [width, dark] of [[1100, false], [360, true], ...(capture ? [[360, false], [1100, true]] : [])]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 715, deviceScaleFactor: 1, mobile: false });
       const stem = `image-path-${width}-${dark ? "dark" : "light"}`;
       const requests = await requestCount();
       await draw(false, dark);
       assert.equal(await requestCount(), requests, "drawing the stream requests no image");
-      const links = await evaluate(`Array.from(${root}.querySelectorAll('[data-id=mine] .sf-path-image'), node => node.textContent)`);
+      const links = await evaluate(`Array.from(${root}.querySelectorAll('[data-id=mine] .cb-path-image'), node => node.textContent)`);
       assert.deepEqual(links, [attachedPath, notePath, missingPath, waitPath]);
       assert.equal(await evaluate(`${query("[data-id=member] a")}?.href`), "https://example.com/");
       const { x, y } = await evaluate(`(() => {
@@ -119,13 +119,13 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       assert.equal(await evaluate(`${root}.activeElement?.textContent`), attachedPath);
       const beforeReply = await requestCount();
       await draw(true, dark);
-      await imagesReady(evaluate, "[data-id=reply] .sf-path-image", 4);
+      await imagesReady(evaluate, "[data-id=reply] .cb-path-image", 4);
       assert.equal(await requestCount(), beforeReply, "drawing the reply panel requests no image");
-      const replyPoint = await evaluate(`window.centerOf(${JSON.stringify("[data-id=reply] code .sf-path-image")})`);
+      const replyPoint = await evaluate(`window.centerOf(${JSON.stringify("[data-id=reply] code .cb-path-image")})`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...replyPoint });
       assert.equal(await requestCount(), beforeReply, "hover in the reply panel requests no image");
       if (capture) await capture(`${stem}-reply`);
-      await evaluate(`${query("[data-id=reply] code .sf-path-image")}.focus()`);
+      await evaluate(`${query("[data-id=reply] code .cb-path-image")}.focus()`);
       await harness("key", "Enter");
       await imagesReady(evaluate, "dialog[open] img", 1);
       assert.equal(await evaluate("window.pathRequests.at(-1).path"), notePath);
@@ -137,12 +137,12 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
     await evaluate(`${query(`[title=${JSON.stringify(missingPath)}]`)}.focus()`);
     await harness("key", "Enter");
     await imagesReady(evaluate, 'dialog[open] [role="alert"]', 1);
-    assert.equal(await evaluate(`${query(".sf-img-status")}.textContent`), "Image not found or not readable.");
+    assert.equal(await evaluate(`${query(".cb-img-status")}.textContent`), "Image not found or not readable.");
     await harness("key", "Escape");
     await imagesReady(evaluate, "dialog[open]", 0);
     await evaluate(`${query(`[title=${JSON.stringify(waitPath)}]`)}.focus()`);
     await harness("key", "Enter");
-    await imagesReady(evaluate, "dialog[open] .sf-img-status", 1);
+    await imagesReady(evaluate, "dialog[open] .cb-img-status", 1);
     await harness("key", "Escape");
     await imagesReady(evaluate, "dialog[open]", 0);
     assert.equal(await evaluate("window.pathRequests.at(-1).aborted"), true);
@@ -186,37 +186,37 @@ export async function verifyImages(evaluate, capture, requests) {
     image("large", oversize), image("big-svg", tooBig), image("url", localUrl),
     { id: "label", k: "text", p: { text: "stable" } },
   ])]);
-  await imagesReady(evaluate, ".sf-img-frame,.sf-img-svg", 3);
+  await imagesReady(evaluate, ".cb-img-frame,.cb-img-svg", 3);
   await evaluate(`void (window.stableImageLabel = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id=label]'))`);
   await send([raster]);
-  await imagesReady(evaluate, ".sf-img-frame,.sf-img-svg", 4);
+  await imagesReady(evaluate, ".cb-img-frame,.cb-img-svg", 4);
   assert.deepEqual(await evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const a = root.querySelector('[data-id=early] .tile'), b = root.querySelector('[data-id=copy] .tile');
     const local = element => element.getAttribute('fill') === 'url(#' + element.closest('svg').querySelector('linearGradient').id + ')';
     return { local: local(a) && local(b) && a.getAttribute('fill') !== b.getAttribute('fill'),
-      bad: !!root.querySelector('.sf-img-svg :is(script,image,foreignObject,use[href],[stroke]),.sf-img-svg[onload]'),
+      bad: !!root.querySelector('.cb-img-svg :is(script,image,foreignObject,use[href],[stroke]),.cb-img-svg[onload]'),
       stable: root.querySelector('[data-id=label]') === window.stableImageLabel,
-      missing: [...root.querySelectorAll('.sf-image.missing')].map(node => node.dataset.id), ran: window.imageRan,
+      missing: [...root.querySelectorAll('.cb-image.missing')].map(node => node.dataset.id), ran: window.imageRan,
       raster: root.querySelector('[data-id=late] img').naturalWidth };
   })()`), { local: true, bad: false, stable: true, missing: ["large", "big-svg", "url"], ran: false, raster: 48 });
   await send([out("x", { id: "assets" }), open("again"), frame("again", [image("shared", checker)])]);
-  await imagesReady(evaluate, ".sf-img-frame", 1);
+  await imagesReady(evaluate, ".cb-img-frame", 1);
   await draw([open("isolated"), frame("isolated", [image("not-shared", checker)])]);
-  assert.equal(await evaluate("document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.sf-image.missing').length"), 1);
+  assert.equal(await evaluate("document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.cb-image.missing').length"), 1);
   await draw([vectorBytes, open("gallery"), frame("gallery", [image("first", live), image("second", checker)])]);
-  await imagesReady(evaluate, "[data-id=first] .sf-img-open", 1);
+  await imagesReady(evaluate, "[data-id=first] .cb-img-open", 1);
   const gallery = selector => `document.querySelector('.tsp-surface').shadowRoot.querySelector(${JSON.stringify(selector)})`;
-  await evaluate(`${gallery("[data-id=first] .sf-img-open")}.click()`);
-  await imagesReady(evaluate, "dialog[open] .sf-img-svg", 1);
-  assert.equal(await evaluate(`!!${gallery(".sf-img-next")}`), false, "the pending sibling is not yet in the gallery");
+  await evaluate(`${gallery("[data-id=first] .cb-img-open")}.click()`);
+  await imagesReady(evaluate, "dialog[open] .cb-img-svg", 1);
+  assert.equal(await evaluate(`!!${gallery(".cb-img-next")}`), false, "the pending sibling is not yet in the gallery");
   await send([raster]);
-  await imagesReady(evaluate, "[data-id=second] .sf-img-frame", 1);
-  await imagesReady(evaluate, "dialog[open] .sf-img-next", 1);
-  assert.equal(await evaluate(`${gallery(".sf-img-count")}.textContent`), "1 / 2");
-  await evaluate(`${gallery(".sf-img-next")}.click()`);
+  await imagesReady(evaluate, "[data-id=second] .cb-img-frame", 1);
+  await imagesReady(evaluate, "dialog[open] .cb-img-next", 1);
+  assert.equal(await evaluate(`${gallery(".cb-img-count")}.textContent`), "1 / 2");
+  await evaluate(`${gallery(".cb-img-next")}.click()`);
   await imagesReady(evaluate, "dialog[open] img", 1);
-  assert.equal(await evaluate(`${gallery(".sf-img-title")}.textContent`), "second");
+  assert.equal(await evaluate(`${gallery(".cb-img-title")}.textContent`), "second");
   await send([out("f", { sf: "gallery", s: 2, ops: [["set", "second", { blob: null, alt: "Image gone" }]] })]);
   await imagesReady(evaluate, "dialog", 0);
   assert.equal(await evaluate(`!!${gallery("[data-id=second].missing")}`), true, "removing the selected blob closes the viewer, not the node");
@@ -232,7 +232,7 @@ export async function verifyImages(evaluate, capture, requests) {
   const formats = [...encodings.map(src => src.split(",")[1]), "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"];
   const extra = formats.map(data => blob(Buffer.from(data, "base64"), "image/png"));
   await draw([...extra.map(([, msg]) => msg), open("formats"), frame("formats", extra.map(([id], i) => image(`format-${i}`, id)))]);
-  await imagesReady(evaluate, ".sf-img-frame", 3);
+  await imagesReady(evaluate, ".cb-img-frame", 3);
   // JPEG, WebP and GIF decode from blob: addresses under the live page's img-src.
   assert.deepEqual(await evaluate(`Array.from(document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('img'),
     img => [img.src.startsWith('blob:'), img.naturalWidth])`), [[true, 12], [true, 12], [true, 1]]);
@@ -240,7 +240,7 @@ export async function verifyImages(evaluate, capture, requests) {
   assert.ok(!requests.includes(localUrl), "Content images must not request same-origin resources");
   for (const dark of [false, true]) {
     await evaluate(`window.drawRecording(${JSON.stringify(brandRecording())}, null, ${dark})`);
-    await imagesReady(evaluate, ".sf-img-svg", 2);
+    await imagesReady(evaluate, ".cb-img-svg", 2);
     const animated = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
       const logo = root.querySelector('[data-role="collab.logo"] circle');
@@ -293,26 +293,26 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
   const focusedLabel = () => evaluate("document.querySelector('.tsp-surface').shadowRoot.activeElement?.getAttribute('aria-label')");
   const events = () => evaluate("window.kindEvents");
   const key = name => harness("key", name);
-  const trigger = id => `[data-id="${id}"] .sf-img-open`;
+  const trigger = id => `[data-id="${id}"] .cb-img-open`;
   const control = name => `[aria-label="${name}"]`;
   const openImage = async title => {
     await imagesReady(evaluate, "dialog[open] img", 1);
-    assert.equal(await evaluate(`${query(".sf-img-title")}.textContent`), title);
+    assert.equal(await evaluate(`${query(".cb-img-title")}.textContent`), title);
   };
   const closed = () => imagesReady(evaluate, "dialog[open]", 0);
-  const width = () => evaluate(`${query(".sf-img-photo")}.getBoundingClientRect().width`);
+  const width = () => evaluate(`${query(".cb-img-photo")}.getBoundingClientRect().width`);
   const setViewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 740, deviceScaleFactor: 1, mobile: false });
 
   await setViewport(1100);
   await draw(conversation);
-  await imagesReady(evaluate, ".sf-main img", 4);
+  await imagesReady(evaluate, ".cb-main img", 4);
   await send("Page.bringToFront");
   await send("Browser.grantPermissions", { origin: await evaluate("location.origin"),
     permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await evaluate("navigator.clipboard.writeText('clipboard text')");
   const photo = trigger("conversation-image");
   await evaluate(`(() => { ${query(photo)}.scrollIntoView({ block: 'center' }); ${query(photo)}.focus({ preventScroll: true }); })()`);
-  const readerState = () => evaluate(`[${query(".sf-main-viewport")}.scrollTop, ${query('[data-id="draft"]')}.textContent]`);
+  const readerState = () => evaluate(`[${query(".cb-main-viewport")}.scrollTop, ${query('[data-id="draft"]')}.textContent]`);
   const state = await readerState();
   assert.ok(state[0] > 0);
   assert.match(state[1], /unsent draft/);
@@ -355,7 +355,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
   for (const viewport of [1100, 360]) for (const dark of [false, true]) {
     await setViewport(viewport);
     await draw([add({ id: "main", k: "col", c: [review] })], dark);
-    await imagesReady(evaluate, ".sf-main img", 3);
+    await imagesReady(evaluate, ".cb-main img", 3);
     const tag = `${viewport}-${dark ? "dark" : "light"}`;
     await capture(`preview-closed-${tag}`);
     await click("child");
@@ -367,11 +367,11 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
     ], "the child and custom image actions do not also activate the review card");
     await click(trigger("second"));
     await openImage("second");
-    assert.equal(await evaluate(`getComputedStyle(${query(".sf-img-preview button")}).backgroundColor`),
+    assert.equal(await evaluate(`getComputedStyle(${query(".cb-img-preview button")}).backgroundColor`),
       dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)", "image controls use the floating surface fill");
-    await click(".sf-img-prev");
+    await click(".cb-img-prev");
     await openImage("first");
-    await click(".sf-img-next");
+    await click(".cb-img-next");
     await openImage("second");
     await key("ArrowLeft");
     await openImage("first");
@@ -384,7 +384,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
     for (const [type, x, y, buttons] of [["mousePressed", 150, 300, 1], ["mouseMoved", 70, 210, 1], ["mouseReleased", 70, 210, 0]]) {
       await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
     }
-    assert.deepEqual(await evaluate(`[${query(".sf-img-stage")}.scrollLeft, ${query(".sf-img-stage")}.scrollTop]`), [80, 90]);
+    assert.deepEqual(await evaluate(`[${query(".cb-img-stage")}.scrollLeft, ${query(".cb-img-stage")}.scrollTop]`), [80, 90]);
     await click(control("Fit to window"));
     assert.equal(await width(), fitted);
     await key("ArrowRight");
@@ -395,7 +395,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
     }
     await closed();
     assert.equal((await events()).length, 2, "preview controls and backdrop do not activate the review card");
-    await click(".sf-card-head");
+    await click(".cb-card-head");
     assert.equal((await events()).at(-1)?.ev, "toggle", "the review card itself can still fold");
   }
 
@@ -410,7 +410,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
     assert.ok(await width() > fitted);
     await click(control("Close image"));
     await closed();
-    assert.equal(await evaluate(`${query(".sf-ov-title")}.textContent`), "Messages");
+    assert.equal(await evaluate(`${query(".cb-ov-title")}.textContent`), "Messages");
     assert.deepEqual(await events(), [], `preview does not dismiss Messages at ${viewport}px`);
     await click(trigger("message-image"));
     await openImage("message-image");

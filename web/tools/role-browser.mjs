@@ -21,9 +21,9 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           checked.jobDot = visible(dot) && box(dot).right < box(name).left;
           checked.jobTime = box(name).right < box(time).left && box(time).right <= box(row).right + 1;
         } else if (${JSON.stringify(scene)} === 'commands') {
-          const popup = role('autocomplete').querySelector('.sf-ov-card');
+          const popup = role('autocomplete').querySelector('.cb-ov-card');
           checked.completionSize = visible(popup) && box(popup).right <= ${width} && (${width} < 700 || box(popup).width >= 650);
-          checked.completionSelection = visible(popup.querySelector('.sf-item.sel'));
+          checked.completionSelection = visible(popup.querySelector('.cb-item.sel'));
         } else if (${JSON.stringify(scene)} === 'group') {
           const chip = role('composer.to'), button = box(chip.querySelector('button'));
           const name = box(role('composer.to.name')), state = box(role('composer.to.doing'));
@@ -33,7 +33,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const [a, b] = [...sections].map(box);
           checked.helpSections = ${width} > 700 ? a.top === b.top && a.right < b.left : a.bottom < b.top && a.left === b.left;
         } else if (${JSON.stringify(scene)} === 'member-work') {
-          checked.read = visible(role('tool.read')) || [...root.querySelectorAll('.sf-fold-label')]
+          checked.read = visible(role('tool.read')) || [...root.querySelectorAll('.cb-fold-label')]
             .some(label => visible(label) && label.textContent.includes('Read'));
           checked.recap = visible(role('recap'));
         } else if (${JSON.stringify(scene)} === 'diff') {
@@ -80,12 +80,12 @@ async function verifyWarningPanel(records, { send, evaluate, capture }) {
       ] }]] });
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const root = host.querySelector('.tsp-surface').shadowRoot;
-      const scroll = root.querySelector('.sf-scroll-view');
+      const scroll = root.querySelector('.cb-scroll-view');
       const buttons = [...scroll.querySelectorAll('button')].map(button => {
         const { x, y, width, height } = button.getBoundingClientRect();
         return { x: x + width / 2, y: y + height / 2 };
       });
-      return { buttons, width: root.querySelector('.sf-ov-card').getBoundingClientRect().width,
+      return { buttons, width: root.querySelector('.cb-ov-card').getBoundingClientRect().width,
         overflow: scroll.scrollWidth - scroll.clientWidth };
     })()`);
     assert.equal(geometry.width, width);

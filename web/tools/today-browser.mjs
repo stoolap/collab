@@ -13,22 +13,22 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   const withRail = mode === "--rail";
   const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
-    const rail = reader.locator(".sf-rail");
+    const rail = reader.locator(".cb-rail");
     const composer = reader.locator('[data-composer-part="composer"]');
     for (const scheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: scheme });
       await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
       await settle(page);
-      const transcript = reader.locator(".sf-main-viewport");
+      const transcript = reader.locator(".cb-main-viewport");
       for (const text of ["Keep the queue comparison separate from deployment.", "I’ll compare the saved report", "The saved report is byte-for-byte unchanged.",
         "I’ll compare the two saved batches"]) {
-        await fullyShown(transcript.locator(".sf-message .sf-md").filter({ hasText: text }), text);
+        await fullyShown(transcript.locator(".cb-message .cb-md").filter({ hasText: text }), text);
       }
-      await fullyShown(transcript.locator(".sf-work-head").filter({ hasText: /Work(?:ed|ing)/ }), "work notice group");
+      await fullyShown(transcript.locator(".cb-work-head").filter({ hasText: /Work(?:ed|ing)/ }), "work notice group");
       await fullyShown(reader.locator('[data-role="omp.working.label"]').filter({ hasText: /1 working.*waits for you/ }), "member activity");
-      await fullyShown(reader.locator('.sf-member-capsule[data-member="pebble"][data-status="running"], [data-id="dock.tray.pebble"][data-status="running"]'),
+      await fullyShown(reader.locator('.cb-member-capsule[data-member="pebble"][data-status="running"], [data-id="dock.tray.pebble"][data-status="running"]'),
         "working member");
-      await fullyShown(reader.locator(".sf-dock .ask-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
+      await fullyShown(reader.locator(".cb-dock .ask-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
       await fullyShown(reader.locator('[data-id="dock.line.ed"]'), "composer");
       const chrome = await composer.evaluate(el => {
         const style = getComputedStyle(el);
@@ -39,7 +39,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       for (const chip of ["folder", "unread", "head", "crew"]) {
         await fullyShown(segment(withRail ? rail : reader, chip), `${chip} chip`);
       }
-      const input = reader.locator("textarea.sf-ime");
+      const input = reader.locator("textarea.cb-ime");
       if (!withRail) await input.blur();
       if (withRail) await sameDoorInk(rail, `in the closed ${scheme} rail`);
       await capture(page, shots, `paper-kite-today-${scheme}`);
@@ -47,8 +47,8 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       else {
         const rest = await composer.boundingBox();
         assert.deepEqual([rest.width, rest.height], [768, 114], `empty desktop composer in ${scheme}`);
-        await composer.locator(".sf-editor").click();
-        await reader.locator("textarea.sf-ime:focus").waitFor({ state: "attached" });
+        await composer.locator(".cb-editor").click();
+        await reader.locator("textarea.cb-ime:focus").waitFor({ state: "attached" });
         assert.deepEqual(await composer.boundingBox(), rest, "focus does not move or resize the composer");
         await capture(page, shots, `paper-kite-composer-focused-${scheme}`);
         await input.blur();
@@ -56,7 +56,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     }
     if (!withRail) {
       const multilineHeight = await composer.evaluate(el => {
-        const draft = el.querySelector(".sf-ed-text");
+        const draft = el.querySelector(".cb-ed-text");
         const lines = draft.appendChild(document.createTextNode("Draft line\n".repeat(6)));
         const height = el.getBoundingClientRect().height;
         lines.remove();
@@ -74,7 +74,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     }
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
-    const brand = rail.locator(".sf-rail-brand");
+    const brand = rail.locator(".cb-rail-brand");
     const expand = brand.getByRole("button", { name: "Expand toolbar" });
     const closedTip = expand.getByRole("tooltip");
     const logoOpacity = () => brand.locator("i").evaluate(el => getComputedStyle(el).opacity);
@@ -88,14 +88,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       await fullyShown(closedTip, "the expand tooltip appears over the closed logo");
       assert.equal(await closedTip.textContent(), "Expand toolbar");
       const tipBox = await closedTip.boundingBox();
-      const barBox = await reader.locator(".sf-member-bar").boundingBox();
+      const barBox = await reader.locator(".cb-member-bar").boundingBox();
       assert.ok(tipBox.y >= barBox.y + barBox.height, "the member bar must not cover the expand tooltip");
       assert.equal(await logoOpacity(), "0");
       assert.equal(await iconOpacity(), "1");
       await capture(page, shots, `paper-kite-rail-brand-hover-${scheme}`);
       await page.mouse.move(380, 60);
     }
-    assert.equal(await brand.locator(".sf-rail-brand-line").isVisible(), false);
+    assert.equal(await brand.locator(".cb-rail-brand-line").isVisible(), false);
     await expand.focus();
     await page.keyboard.press("Tab");
     assert.equal(await closedTip.isVisible(), false);
@@ -106,7 +106,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     assert.equal(await rail.getAttribute("data-peek"), null, "keyboard focus opens no peek");
     await page.keyboard.press("Enter");
     await railWidth(rail, 232);
-    await rail.locator(".sf-rail-brand").getByRole("button", { name: "Collapse toolbar" }).press("Space");
+    await rail.locator(".cb-rail-brand").getByRole("button", { name: "Collapse toolbar" }).press("Space");
     await railWidth(rail, 48);
     await expand.blur();
     await checkPeek(page, reader, shots);
@@ -131,13 +131,13 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await railWidth(rail, 48);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
-    assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".sf-rail, .sf-main-area, .sf-dock"), part => part.getAnimations().length)), [0, 0, 0],
+    assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".cb-rail, .cb-main-area, .cb-dock"), part => part.getAnimations().length)), [0, 0, 0],
       "reduced motion opens the rail at once");
     await railWidth(rail, 232);
     await page.mouse.move(380, 12);
     await checkRailBrand(rail, "paper-kite");
-    assert.deepEqual(await rail.locator(".sf-rail-doors > .sf-rail-item, .sf-rail-bottom > .sf-rail-item").evaluateAll(items =>
-      items.map(item => item.querySelector(".sf-rail-label").textContent)),
+    assert.deepEqual(await rail.locator(".cb-rail-doors > .cb-rail-item, .cb-rail-bottom > .cb-rail-item").evaluateAll(items =>
+      items.map(item => item.querySelector(".cb-rail-label").textContent)),
     ["paper-kite", "Messages", "Tasks", "Members", "Branches", "Work Tape", "Usage", "Help"], "work doors come before Usage and Help");
     await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
@@ -152,7 +152,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
 
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await segment(rail, "folder").click();
-    const files = reader.locator(".sf-file-sheet[data-beside]");
+    const files = reader.locator(".cb-file-sheet[data-beside]");
     await files.waitFor();
     const dividerTiming = await rail.evaluate(el => {
       const ends = el.getAnimations({ subtree: true }).filter(motion => motion.transitionProperty === "transform");
@@ -161,9 +161,9 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     });
     assert.deepEqual(dividerTiming.actual, [dividerTiming.expected, dividerTiming.expected], "both ends use the sheet slide duration");
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await files.locator(".sf-file-card").evaluate(el => Promise.all(el.getAnimations().map(motion => motion.finished)));
-    await fullyShown(files.locator('.sf-file-row[title="fixtures"]'), "project folder row");
-    const railBox = await rail.boundingBox(), fileBox = await files.locator(".sf-file-card").boundingBox();
+    await files.locator(".cb-file-card").evaluate(el => Promise.all(el.getAnimations().map(motion => motion.finished)));
+    await fullyShown(files.locator('.cb-file-row[title="fixtures"]'), "project folder row");
+    const railBox = await rail.boundingBox(), fileBox = await files.locator(".cb-file-card").boundingBox();
     assert.ok(fileBox.x >= railBox.x + railBox.width - 1, "file tree must sit beside the rail");
     assert.deepEqual(await checkRailEdge(rail, 12), expandedDoor, "opening the tree leaves the door in place");
     await page.mouse.move(380, 12);
@@ -175,7 +175,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     // The open file tree slides with the closing rail.
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await rail.getByRole("button", { name: "Collapse toolbar" }).click();
-    assert.ok(await reader.locator(".sf-file-sheet").evaluate(el => el.getAnimations().some(motion => motion.effect.getKeyframes()[0].transform?.startsWith("translateX"))),
+    assert.ok(await reader.locator(".cb-file-sheet").evaluate(el => el.getAnimations().some(motion => motion.effect.getKeyframes()[0].transform?.startsWith("translateX"))),
       "the file tree must slide with the rail");
     await page.mouse.move(380, 12);
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -185,18 +185,18 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     const closedDoor = await checkRailEdge(rail, 12);
     await checkTreeHover(page, rail, files);
     await capture(page, shots, "paper-kite-rail-files-closed-dark");
-    await captureRailJoin(page, reader, files.locator(".sf-file-card"), shots, "tree-dark");
+    await captureRailJoin(page, reader, files.locator(".cb-file-card"), shots, "tree-dark");
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
     await capture(page, shots, "paper-kite-rail-files-closed-light");
-    await captureRailJoin(page, reader, files.locator(".sf-file-card"), shots, "tree-light");
+    await captureRailJoin(page, reader, files.locator(".cb-file-card"), shots, "tree-light");
     await page.setViewportSize({ ...desktop, height: 260 });
-    assert.ok(await rail.locator(".sf-rail-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }), "the short rail scrolls");
+    assert.ok(await rail.locator(".cb-rail-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }), "the short rail scrolls");
     await checkRailEdge(rail, 12);
     await page.setViewportSize(desktop);
 
-    await files.locator(".sf-file-card").getByRole("button", { name: "Close project files" }).click();
-    await reader.locator(".sf-file-sheet").waitFor({ state: "hidden" });
+    await files.locator(".cb-file-card").getByRole("button", { name: "Close project files" }).click();
+    await reader.locator(".cb-file-sheet").waitFor({ state: "hidden" });
     assert.deepEqual(await checkRailEdge(rail, 0), closedDoor, "closing the tree leaves the door in place");
     // Too narrow to pin the open rail, still wide enough for the closed one: the peek still opens.
     await page.setViewportSize({ width: 900, height: 900 });
@@ -222,7 +222,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.setViewportSize({ width: 680, height: 900 });
     await rail.waitFor({ state: "hidden" });
     for (const key of ["folder", "unread", "head", "crew"]) {
-      await fullyShown(segment(reader.locator(".sf-dock"), key), `${key} fallback chip`);
+      await fullyShown(segment(reader.locator(".cb-dock"), key), `${key} fallback chip`);
     }
     await capture(page, shots, "paper-kite-rail-narrow");
     await page.setViewportSize({ width: 390, height: 844 });
@@ -240,11 +240,11 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     let named = recording.toString().replaceAll('"project":"paper-kite"', `"project":"${name}"`);
     if (scene === "long") named = named.replace('"text":"main"', `"text":"${longName}-branch"`);
     await withScene(browser, base, Buffer.from(named), async (page, reader) => {
-      const rail = reader.locator(".sf-rail"), door = segment(rail, "folder");
-      const tip = door.getByRole("tooltip"), label = door.locator(".sf-rail-label");
-      const geometry = () => rail.evaluate(el => [el.querySelector(".sf-rail-brand").offsetHeight,
-        el.querySelector(".sf-rail-brand i").getBoundingClientRect().x,
-        ...Array.from(el.querySelectorAll(".sf-rail-doors > .sf-rail-item"), door => door.getBoundingClientRect().y)]);
+      const rail = reader.locator(".cb-rail"), door = segment(rail, "folder");
+      const tip = door.getByRole("tooltip"), label = door.locator(".cb-rail-label");
+      const geometry = () => rail.evaluate(el => [el.querySelector(".cb-rail-brand").offsetHeight,
+        el.querySelector(".cb-rail-brand i").getBoundingClientRect().x,
+        ...Array.from(el.querySelectorAll(".cb-rail-doors > .cb-rail-item"), door => door.getBoundingClientRect().y)]);
       const closed = await geometry();
       for (const scheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme: scheme });
@@ -263,9 +263,9 @@ export async function captureToday(base, browser, corpus, shots, mode) {
         assert.equal(await label.evaluate(el => el.scrollWidth > el.clientWidth), name === longName);
         if (scene === "long") {
           const branch = segment(rail, "head");
-          assert.equal(await branch.locator(".sf-rail-label").textContent(), "Branches");
-          assert.equal(await branch.locator(".sf-rail-value").textContent(), `${longName}-branch`);
-          assert.ok(await branch.locator(".sf-rail-value").evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
+          assert.equal(await branch.locator(".cb-rail-label").textContent(), "Branches");
+          assert.equal(await branch.locator(".cb-rail-value").textContent(), `${longName}-branch`);
+          assert.ok(await branch.locator(".cb-rail-value").evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
         }
         await page.mouse.move(380, 12);
         await capture(page, shots, `paper-kite-rail-project-open-${scene}-${scheme}`);
@@ -292,34 +292,34 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     });
   }
   await withScene(browser, base, Buffer.from(older), async (page, reader) => {
-    const rail = reader.locator(".sf-rail");
-    const brand = rail.locator(".sf-rail-brand");
+    const rail = reader.locator(".cb-rail");
+    const brand = rail.locator(".cb-rail-brand");
     const door = segment(rail, "folder");
     const folderTop = (await door.boundingBox()).y;
     await brand.getByRole("button", { name: "Expand toolbar" }).hover();
     assert.equal(await brand.getByRole("tooltip").textContent(), "Expand toolbar");
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
     await railWidth(rail, 232);
-    assert.equal(await segment(rail, "keys").locator(".sf-rail-value").count(), 0);
-    assert.equal(await door.locator(".sf-rail-label").textContent(), "Project files");
+    assert.equal(await segment(rail, "keys").locator(".cb-rail-value").count(), 0);
+    assert.equal(await door.locator(".cb-rail-label").textContent(), "Project files");
     assert.equal(await door.getAttribute("aria-label"), "Project files");
     assert.equal((await door.boundingBox()).y, folderTop, "missing name must not move the doors");
   });
 
   const stress = await readFile(join(corpus, "paper-kite-rail-stress.tsp"));
   await withScene(browser, base, stress, async (page, reader) => {
-    const rail = reader.locator(".sf-rail");
+    const rail = reader.locator(".cb-rail");
     await railWidth(rail, 48);
-    await fullyShown(segment(rail, "unread").locator('.sf-rail-count').filter({ hasText: /^1$/ }), "one unread badge when closed");
+    await fullyShown(segment(rail, "unread").locator('.cb-rail-count').filter({ hasText: /^1$/ }), "one unread badge when closed");
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
     await railWidth(rail, 232);
-    await fullyShown(segment(rail, "crew").locator('.sf-rail-count').filter({ hasText: /^7$/ }), "seven members badge when expanded");
-    await fullyShown(segment(rail, "unread").locator('.sf-rail-count').filter({ hasText: /^1$/ }), "one unread badge when expanded");
+    await fullyShown(segment(rail, "crew").locator('.cb-rail-count').filter({ hasText: /^7$/ }), "seven members badge when expanded");
+    await fullyShown(segment(rail, "unread").locator('.cb-rail-count').filter({ hasText: /^1$/ }), "one unread badge when expanded");
     for (const label of [/^poll \d+ · vote/, /^Paused/, /^New build/]) {
       await fullyShown(rail.getByRole("button", { name: label }), `rail status ${label}`);
     }
     await fullyShown(segment(rail, "keys").filter({ hasText: "Help" }), "Help beside Restart");
-    const dock = reader.locator(".sf-dock");
+    const dock = reader.locator(".cb-dock");
     await fullyShown(dock.locator('[data-id="dock.ballot"]').filter({ hasText: "Which saved batch should we compare first?" }), "poll card");
     await fullyShown(dock.locator('[data-id="dock.line.address"]').filter({ hasText: "@pebble" }), "draft address");
     await fullyShown(dock.locator('[data-id="dock.line.ed"]').filter({ hasText: "compare the checked export" }), "draft editor");
@@ -332,19 +332,19 @@ export async function captureToday(base, browser, corpus, shots, mode) {
 
 async function checkRailLogo(base, browser, recording, shots) {
   await withScene(browser, base, recording, async (page, reader) => {
-    const rail = reader.locator(".sf-rail"), brand = rail.locator(".sf-rail-brand"), logo = brand.locator("i");
-    const worker = reader.locator('.sf-member-capsule[data-member="pebble"][data-status="running"], ' +
-      '.sf-dock [data-id="dock.tray.pebble"][data-item="agent"][data-status="running"]');
+    const rail = reader.locator(".cb-rail"), brand = rail.locator(".cb-rail-brand"), logo = brand.locator("i");
+    const worker = reader.locator('.cb-member-capsule[data-member="pebble"][data-status="running"], ' +
+      '.cb-dock [data-id="dock.tray.pebble"][data-item="agent"][data-status="running"]');
     const card = await worker.elementHandle();
     const legacy = await worker.getAttribute("data-item") === "agent";
     const job = legacy ? card : await card.evaluateHandle(el => {
       const tray = document.createElement("div");
-      tray.className = "sf-tray";
+      tray.className = "cb-tray";
       const job = document.createElement("div");
-      job.className = "sf-tray-card";
+      job.className = "cb-tray-card";
       Object.assign(job.dataset, { item: "job", status: "running" });
       tray.append(job);
-      el.closest(".sf-reader").querySelector(".sf-dock").append(tray);
+      el.closest(".cb-reader").querySelector(".cb-dock").append(tray);
       return job;
     });
     const motion = () => logo.evaluate(async el => {
@@ -386,9 +386,9 @@ async function checkRailLogo(base, browser, recording, shots) {
 
 async function checkRailEdge(rail, inset) {
   return rail.evaluate((el, inset) => {
-    const brand = el.querySelector(".sf-rail-brand");
+    const brand = el.querySelector(".cb-rail-brand");
     const box = brand.querySelector("i").getBoundingClientRect();
-    const icon = el.querySelector(".sf-rail-doors .ico").getBoundingClientRect();
+    const icon = el.querySelector(".cb-rail-doors .ico").getBoundingClientRect();
     const word = brand.querySelector("b").getBoundingClientRect();
     for (const pseudo of ["::before", "::after"]) {
       const css = getComputedStyle(el, pseudo);
@@ -417,9 +417,9 @@ async function checkRailTasks(base, browser, corpus, recording) {
     socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf, s: ++seq, ops: [op] })}\x1b\\`));
   };
   await withScene(browser, base, recording, async (page, reader) => {
-    const rail = reader.locator(".sf-rail");
+    const rail = reader.locator(".cb-rail");
     const tasks = segment(rail, "tasks");
-    const sheet = reader.locator('[data-id="layer.board"] .sf-ov-card');
+    const sheet = reader.locator('[data-id="layer.board"] .cb-ov-card');
     for (const [key, shortcut] of [["unread", "Ctrl+P"], ["tasks", "Ctrl+T"], ["crew", "Ctrl+O"]]) {
       const door = segment(rail, key);
       await door.hover();
@@ -457,11 +457,11 @@ async function checkRailTasks(base, browser, corpus, recording) {
 
 // The closed rail opens for a moment under a resting pointer, over the conversation, and closes when it leaves.
 async function checkPeek(page, reader, shots) {
-  const rail = reader.locator(".sf-rail"), door = segment(rail, "crew"), away = () => page.mouse.move(380, 12);
-  const mainLeft = () => reader.locator(".sf-main").evaluate(el => el.getBoundingClientRect().left);
+  const rail = reader.locator(".cb-rail"), door = segment(rail, "crew"), away = () => page.mouse.move(380, 12);
+  const mainLeft = () => reader.locator(".cb-main").evaluate(el => el.getBoundingClientRect().left);
   const peeking = async () => await rail.getAttribute("data-peek") !== null;
   const left = await mainLeft();
-  await rail.locator(".sf-rail-toggle").blur();
+  await rail.locator(".cb-rail-toggle").blur();
   await away();
   await door.hover();
   await page.waitForTimeout(300);
@@ -512,7 +512,7 @@ async function checkPeek(page, reader, shots) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await door.hover();
   await rail.and(page.locator("[data-peek][data-moving]")).waitFor();
-  assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".sf-rail, .sf-main-area, .sf-dock"), part => part.getAnimations().length)), [1, 0, 0],
+  assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".cb-rail, .cb-main-area, .cb-dock"), part => part.getAnimations().length)), [1, 0, 0],
     "a peek moves only the rail");
   await railWidth(rail, 232, false);
   await rail.getByRole("button", { name: "Keep toolbar open" }).click();
@@ -528,7 +528,7 @@ async function checkPeek(page, reader, shots) {
 
 async function checkTreeHover(page, rail, files) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  const row = files.locator('.sf-file-row[title="fixtures"]');
+  const row = files.locator('.cb-file-row[title="fixtures"]');
   const { x, y, width, height } = await row.boundingBox();
   const middle = y + height / 2;
   // Leave the rail for the tree before the 1 s delay expires. Cross the tree's narrow gutter on the way.
@@ -552,7 +552,7 @@ async function checkTreeHover(page, rail, files) {
 }
 
 // A theme token's colour as the member card computes it, in the card's colour scheme.
-const themeColor = (page, token) => page.locator(".sf-member-detail").evaluate((card, token) => {
+const themeColor = (page, token) => page.locator(".cb-member-detail").evaluate((card, token) => {
   const probe = card.appendChild(document.createElement("i"));
   probe.style.color = `var(${token})`;
   const color = getComputedStyle(probe).color;
@@ -561,11 +561,11 @@ const themeColor = (page, token) => page.locator(".sf-member-detail").evaluate((
 }, token);
 
 // The cache gauge's temperature: a warm one's fill colour, a cold one's share and icon colour.
-const cacheLook = detail => detail.locator(".sf-member-detail-meter[data-cache]").evaluate(meter => {
+const cacheLook = detail => detail.locator(".cb-member-detail-meter[data-cache]").evaluate(meter => {
   const cache = meter.dataset.cache;
   if (cache === "warm") return { cache, fill: getComputedStyle(meter.querySelector("i")).backgroundColor };
-  const icon = meter.closest(".sf-member-detail-row").querySelector(".sf-member-row-mark");
-  return { cache, share: meter.style.getPropertyValue("--sf-member-share"), icon: getComputedStyle(icon).color };
+  const icon = meter.closest(".cb-member-detail-row").querySelector(".cb-member-row-mark");
+  return { cache, share: meter.style.getPropertyValue("--cb-member-share"), icon: getComputedStyle(icon).color };
 });
 
 async function captureMemberBar(base, browser, corpus, shots) {
@@ -575,16 +575,16 @@ async function captureMemberBar(base, browser, corpus, shots) {
     const actions = [];
     let send, peek = 0;
     await withScene(browser, base, frames.closed, async (page, reader) => {
-      const bar = reader.locator(".sf-member-bar");
-      const strip = bar.locator(".sf-member-strip");
-      const member = name => bar.locator(`.sf-member-capsule[data-member="${name}"]`);
+      const bar = reader.locator(".cb-member-bar");
+      const strip = bar.locator(".cb-member-strip");
+      const member = name => bar.locator(`.cb-member-capsule[data-member="${name}"]`);
       const worker = member("pebble"), waiting = member("cedar"), failed = member("wren");
-      const detail = bar.locator(".sf-member-detail");
+      const detail = bar.locator(".cb-member-detail");
       const actionsInHead = ["Steer @pebble's current turn", "Open @pebble's conversation", "Stop @pebble's current turn"];
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       await bar.waitFor();
       assert.equal(await strip.evaluate(el => getComputedStyle(el).maskImage), "none", "a strip that fits does not fade");
-      assert.deepEqual(await bar.locator(".sf-member-capsule").evaluateAll(nodes => nodes.map(el => el.dataset.member)),
+      assert.deepEqual(await bar.locator(".cb-member-capsule").evaluateAll(nodes => nodes.map(el => el.dataset.member)),
         ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"], "keep roster order");
       for (const [name, status] of [["pebble", "running"], ["wren", "failed"], ["finch", "done"], ["moss", "queued"]]) {
         assert.equal(await member(name).getAttribute("data-status"), status);
@@ -595,9 +595,9 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.match(await waiting.getAttribute("aria-label"), /@cedar.*waiting/i);
       assert.match(await failed.getAttribute("aria-label"), /@wren.*failed/i);
       assert.match(await worker.getAttribute("aria-label"), /@pebble.*working.*70%/i);
-      assert.equal(await worker.locator(".sf-member-meter").getAttribute("data-warn"), "true", "warn at 70% context");
+      assert.equal(await worker.locator(".cb-member-meter").getAttribute("data-warn"), "true", "warn at 70% context");
       for (const [name, percent] of [["finch", 0], ["juniper", 40], ["reed", 75], ["wren", 95]]) {
-        const capsule = member(name), meter = capsule.locator(".sf-member-meter");
+        const capsule = member(name), meter = capsule.locator(".cb-member-meter");
         const { width, height } = await meter.boundingBox();
         assert.deepEqual([width, height], [36, 6]);
         assert.equal(await meter.getAttribute("data-warn"), percent >= 70 ? "true" : null);
@@ -621,14 +621,14 @@ async function captureMemberBar(base, browser, corpus, shots) {
       for (const urgent of [waiting, plan, failed]) {
         assert.equal(await pulse(urgent), "none");
         assert.ok(Math.abs(await tint(urgent) - .14) < .005, "with reduced motion the tint stays at 14%");
-        assert.notEqual(await urgent.locator(".sf-member-avatar").evaluate(el => getComputedStyle(el, "::after").content), "none");
+        assert.notEqual(await urgent.locator(".cb-member-avatar").evaluate(el => getComputedStyle(el, "::after").content), "none");
       }
       await page.emulateMedia({ reducedMotion: "no-preference" });
       for (const urgent of [waiting, plan, failed]) assert.notEqual(await pulse(urgent), "none");
       assert.equal(await pulse(worker), "none");
       // Hold the plan's pulse at its high and low points.
       const hold = at => plan.evaluate((el, at) => {
-        const [animation] = el.getAnimations({ subtree: true }).filter(a => a.animationName === "sf-member-pulse");
+        const [animation] = el.getAnimations({ subtree: true }).filter(a => a.animationName === "cb-member-pulse");
         const timing = animation.effect.getComputedTiming();
         animation.pause();
         animation.currentTime = at * timing.duration;
@@ -644,13 +644,13 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await capture(page, shots, `paper-kite-member-pulse-low-${scheme}`);
       await page.emulateMedia({ reducedMotion: "reduce" });
 
-      const dock = reader.locator(".sf-dock");
+      const dock = reader.locator(".cb-dock");
       const activity = reader.locator('[data-role="omp.stream.activity"]');
       await fullyShown(activity.locator('[data-role="omp.working.label"]'), "working row ends the stream");
       await fullyShown(dock.locator(".ask-card"), "decision stays in the dock");
       await fullyShown(activity.getByRole("button", { name: "1 background" }), "jobs have a mark at the stream end");
-      assert.equal(await dock.locator('[data-item="agent"], [data-item="job"], .sf-ck-pill').count(), 0);
-      const tape = segment(reader.locator(".sf-rail"), "tape");
+      assert.equal(await dock.locator('[data-item="agent"], [data-item="job"], .cb-ck-pill').count(), 0);
+      const tape = segment(reader.locator(".cb-rail"), "tape");
       await fullyShown(tape, "Tape stays in the rail");
 
       await capture(page, shots, `paper-kite-member-bar-${scheme}`);
@@ -660,13 +660,13 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const box = await detail.boundingBox(), frame = await bar.boundingBox();
       assert.ok(box.y >= frame.y + frame.height && box.x >= frame.x && box.x + box.width <= desktop.width);
       assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "detail text and actions do not overflow horizontally");
-      const heads = detail.locator(".sf-member-actions button");
+      const heads = detail.locator(".cb-member-actions button");
       assert.deepEqual(await heads.evaluateAll(buttons => buttons.map(el => el.getAttribute("aria-label"))), actionsInHead,
         "Steer, Open, then Stop last");
       const [, open, stop] = await Promise.all((await heads.all()).map(action => action.boundingBox()));
       assert.equal(Math.round(stop.x - open.x - open.width), 8, "an 8 px gap stands before Stop");
       for (const label of actionsInHead) {
-        const button = detail.locator(".sf-member-detail-head").getByRole("button", { name: label, exact: true });
+        const button = detail.locator(".cb-member-detail-head").getByRole("button", { name: label, exact: true });
         const action = await button.boundingBox();
         assert.ok(action.x >= box.x && action.x + action.width <= box.x + box.width, `${label} fits inside the detail card`);
         // The tooltip opens 6 px under its icon, centred on it as far as the card's edge allows, with no border.
@@ -684,20 +684,20 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const fields = await detail.innerText();
       for (const text of ["writer", "· fixture-model", "Compare the saved batches", "Compare the headers", "$0.25 over budget", "STEP 2/3",
         "RECENT ACTIVITY", "headers.csv", "1 CALL", "collab/pebble", "$12.40", "70% · 70k of 100k", "warm", "high"]) assert.ok(fields.includes(text), `detail shows ${text}`);
-      assert.equal(await detail.locator(".sf-member-detail-section").count(), 3, "gauges, task and recent activity each have a section");
-      assert.ok(await detail.locator(".sf-member-branch .ico").evaluate(icon => {
-        const foot = icon.closest(".sf-member-detail-foot"), size = parseFloat(getComputedStyle(foot).fontSize);
+      assert.equal(await detail.locator(".cb-member-detail-section").count(), 3, "gauges, task and recent activity each have a section");
+      assert.ok(await detail.locator(".cb-member-branch .ico").evaluate(icon => {
+        const foot = icon.closest(".cb-member-detail-foot"), size = parseFloat(getComputedStyle(foot).fontSize);
         return Math.abs(icon.getBoundingClientRect().height - size) < 1 && getComputedStyle(icon).color === getComputedStyle(foot).color
           && icon.closest("[aria-hidden='true']") !== null;
       }), "a git branch icon at the text's height and in the foot's colour stands before the branch, hidden from screen readers");
-      assert.ok(await detail.locator(".sf-member-effort i[data-lit]").first().evaluate(el =>
-        getComputedStyle(el).backgroundColor === getComputedStyle(el.closest(".sf-member-detail").querySelector(".sf-member-detail-meter i")).backgroundColor),
+      assert.ok(await detail.locator(".cb-member-effort i[data-lit]").first().evaluate(el =>
+        getComputedStyle(el).backgroundColor === getComputedStyle(el.closest(".cb-member-detail").querySelector(".cb-member-detail-meter i")).backgroundColor),
       "effort steps are lit in the context bar's colour");
       assert.deepEqual(await cacheLook(detail), { cache: "warm", fill: await themeColor(page, "--theme-cache-warm") }, "a warm cache fills in the warm orange");
       for (const pattern of [/Compare the saved batches/g, /70%/g]) assert.equal(fields.match(pattern)?.length, 1, `${pattern} is drawn once`);
-      assert.equal((await detail.locator(".sf-member-detail-avatar .av-face").boundingBox()).width, 40);
+      assert.equal((await detail.locator(".cb-member-detail-avatar .av-face").boundingBox()).width, 40);
       assert.equal(await detail.getByRole("status", { name: "Loading tool history" }).count(), 0);
-      await fullyShown(detail.locator('[data-role="omp.tray.tail"] .sf-elapsed'), "completed tool step has a duration");
+      await fullyShown(detail.locator('[data-role="omp.tray.tail"] .cb-elapsed'), "completed tool step has a duration");
       await capture(page, shots, `paper-kite-member-detail-${scheme}`);
       await page.setViewportSize({ width: 390, height: 844 });
       assert.ok(await detail.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth), "detail fits at 390 px");
@@ -714,7 +714,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
         await page.mouse.move(x, frame.y + 1);
         assert.equal(await task.getAttribute("aria-expanded"), "false", "space above the pill does not open the checklist");
         await task.hover();
-        const list = bar.locator(".sf-member-checklist");
+        const list = bar.locator(".cb-member-checklist");
         await fullyShown(list.getByText("Compare the headers", { exact: false }), "checklist opens on hover");
         const popup = await list.boundingBox();
         assert.ok(Math.abs(popup.x + popup.width - anchor.x - anchor.width) <= 1, "checklist ends at the right edge of the task area");
@@ -742,7 +742,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       send(frames.panel);
       const panel = reader.locator('[data-id="layer.board"]');
       await panelWidth(panel, 400);
-      assert.ok((await panel.locator(".sf-ov-card").boundingBox()).y >= before[0].y + before[0].height);
+      assert.ok((await panel.locator(".cb-ov-card").boundingBox()).y >= before[0].y + before[0].height);
       assert.deepEqual(await geometry(), before, "opening a panel does not move the bar or capsules");
       await dragPanel(page, panel.getByRole("separator", { name: "Resize panel" }), -120);
       await panelWidth(panel, 520);
@@ -769,7 +769,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await fullyShown(task, "task count fits at 390 px");
       await checkTaskList("-narrow");
       await page.mouse.move(200, 180);
-      await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
+      await bar.locator(".cb-member-checklist").waitFor({ state: "hidden" });
       for (const [act, value, id] of [["agent.steer", "pebble", "layer.member-bar"], ["tray.stop", "pebble", "layer.member-bar"],
         ["tray.open", "pebble", "layer.member-bar"]]) {
         assert.ok(actions.some(action => action.act === act && action.value === value && action.id === id), `${id} sends ${act} ${value}`);
@@ -785,7 +785,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await withScene(browser, base, frames[scene], async (page, reader) => {
         const detail = reader.getByRole("group", { name: `@${name} details` });
         await fullyShown(detail.getByText(status, { exact: false }), `${name} shows its state or failure`);
-        assert.equal(await detail.locator(".sf-member-history").count(), 0, "no tool history draws no band");
+        assert.equal(await detail.locator(".cb-member-history").count(), 0, "no tool history draws no band");
         assert.equal(await detail.getByRole("button").count(), scene === "failed" ? 1 : 3);
         if (scene === "waiting") {
           await fullyShown(detail.getByText("compacted", { exact: true }), "unknown context retains its compaction state");
@@ -815,7 +815,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
     }, scheme, 1, { appPage: clockPage }).finally(() => clockPage.close());
     await withScene(browser, base, frames.long, async (page, reader) => {
       const detail = reader.getByRole("group", { name: "@pebble details" });
-      const body = detail.locator(".sf-member-detail-body"), header = detail.locator(".sf-member-detail-head");
+      const body = detail.locator(".cb-member-detail-body"), header = detail.locator(".cb-member-detail-head");
       const rows = detail.locator('[data-role="omp.tray.ev"]');
       await rows.first().waitFor();
       assert.ok((await detail.boundingBox()).height <= 480, "long history stays inside the desktop height limit");
@@ -839,7 +839,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
         "the arguments start in one column after the longest tool name");
       await capture(page, shots, `paper-kite-member-detail-long-${scheme}`);
       await page.setViewportSize({ width: 390, height: 360 });
-      await reader.locator(".sf-rail").waitFor({ state: "hidden" });
+      await reader.locator(".cb-rail").waitFor({ state: "hidden" });
       await settle(page);
       assert.ok(await body.evaluate(el => el.scrollHeight > el.clientHeight), "long history scrolls inside the card");
       const top = await header.boundingBox();
@@ -861,13 +861,13 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await capture(page, shots, `paper-kite-member-detail-long-narrow-${scheme}`);
     }, scheme, 1);
     await withScene(browser, base, frames.overflow, async (page, reader) => {
-      const bar = reader.locator(".sf-member-bar");
-      const strip = bar.locator(".sf-member-strip");
+      const bar = reader.locator(".cb-member-bar");
+      const strip = bar.locator(".cb-member-strip");
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       const waiting = bar.getByRole("button", { name: "A hidden member waits for you" });
       const failed = bar.getByRole("button", { name: "A hidden member failed" });
       const position = async (left, right) => {
-        await bar.locator(`.sf-member-strip${left ? '[data-more-left="true"]' : ':not([data-more-left])'}${right ? '[data-more-right="true"]' : ':not([data-more-right])'}`).waitFor();
+        await bar.locator(`.cb-member-strip${left ? '[data-more-left="true"]' : ':not([data-more-left])'}${right ? '[data-more-right="true"]' : ':not([data-more-right])'}`).waitFor();
         const mask = await strip.evaluate(el => getComputedStyle(el).maskImage);
         assert.equal(mask.startsWith("linear-gradient(to right, rgba(0, 0, 0, 0),"), left);
         assert.equal(mask.endsWith(", rgba(0, 0, 0, 0))"), right);
@@ -883,17 +883,17 @@ async function captureMemberBar(base, browser, corpus, shots) {
         const [box, viewport] = await Promise.all([member.boundingBox(), strip.boundingBox()]);
         assert.ok(box.x >= viewport.x - 1 && box.x + box.width <= viewport.x + viewport.width + 1, message);
       };
-      assert.equal(await strip.locator(".sf-member-capsule").count(), 12);
-      assert.equal(await bar.locator(".sf-member-overflow").count(), 0);
+      assert.equal(await strip.locator(".cb-member-capsule").count(), 12);
+      assert.equal(await bar.locator(".cb-member-overflow").count(), 0);
       await position(false, true);
       await fullyShown(waiting.and(bar.locator('[data-edge="right"]')), "waiting member signals through the right fade");
       assert.deepEqual(await waiting.locator("i").evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el, "::before").animationName]), [6, 6, "none"]);
       await page.emulateMedia({ reducedMotion: "no-preference" });
-      assert.equal(await waiting.locator("i").evaluate(el => getComputedStyle(el, "::before").animationName), "sf-member-mark-pulse",
+      assert.equal(await waiting.locator("i").evaluate(el => getComputedStyle(el, "::before").animationName), "cb-member-mark-pulse",
         "the edge mark keeps its own fade, apart from the capsule's gentle pulse");
       await page.emulateMedia({ reducedMotion: "reduce" });
       await capture(page, shots, `paper-kite-member-overflow-start-${scheme}`);
-      const stream = reader.locator(".sf-main-viewport");
+      const stream = reader.locator(".cb-main-viewport");
       const streamScroll = await stream.evaluate(el => el.scrollTop);
       await scroll(0, 160);
       await position(true, true);
@@ -923,7 +923,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
     }, scheme, 1);
   }
   await withScene(browser, base, frames.closed, async (page, reader) => {
-    const cedar = reader.locator('.sf-member-capsule[data-member="cedar"]');
+    const cedar = reader.locator('.cb-member-capsule[data-member="cedar"]');
     await cedar.tap();
     assert.equal(await cedar.getAttribute("aria-expanded"), "true");
     await reader.getByRole("group", { name: "@cedar details" }).waitFor();
@@ -932,7 +932,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
   }, "light", 1, { hasTouch: true });
   await withScene(browser, base, frames.overflow, async (page, reader) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const strip = reader.locator(".sf-member-strip");
+    const strip = reader.locator(".cb-member-strip");
     const box = await strip.boundingBox();
     const session = await page.context().newCDPSession(page);
     const y = box.y + box.height / 2;
@@ -941,7 +941,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
     await touch("touchStart", start);
     for (let dx = 20; dx <= 160; dx += 20) await touch("touchMove", start - dx);
     await touch("touchEnd");
-    await reader.locator('.sf-member-strip[data-more-left="true"]').waitFor();
+    await reader.locator('.cb-member-strip[data-more-left="true"]').waitFor();
     assert.ok(await strip.evaluate(el => el.scrollLeft > 0), "touch drag scrolls the capsules");
   }, "light", 1, { hasTouch: true });
 }
@@ -951,9 +951,9 @@ async function capturePanels(base, browser, corpus, shots) {
   const tasks = await readFile(join(corpus, "paper-kite-tasks.tsp"));
   for (const scheme of ["light", "dark"]) {
     await withScene(browser, base, inbox, async (page, reader) => {
-      const rail = reader.locator(".sf-rail");
+      const rail = reader.locator(".cb-rail");
       const panel = reader.locator('[data-id="layer.inbox"]');
-      const card = panel.locator(".sf-ov-card");
+      const card = panel.locator(".cb-ov-card");
       const handle = card.getByRole("separator", { name: "Resize panel" });
       await railWidth(rail, 48);
       await panelWidth(panel, 400);
@@ -963,7 +963,7 @@ async function capturePanels(base, browser, corpus, shots) {
       assert.equal((await face.boundingBox()).width, 16);
       assert.equal(await face.getAttribute("data-avatar-palette"), "0");
       assert.equal(await face.getAttribute("aria-hidden"), "true");
-      assert.match(await cedar.locator(".sf-item-value").innerText(), /new · (09:16|9:16)/);
+      assert.match(await cedar.locator(".cb-item-value").innerText(), /new · (09:16|9:16)/);
       await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
       await capturePanelSeam(page, reader, panel, handle, shots, scheme);
 
@@ -1046,24 +1046,24 @@ async function captureAvatars(base, browser, corpus, shots) {
         await settle(page);
         let cedar;
         if (scene === "conversation") {
-          const transcript = reader.locator(".sf-main-viewport");
+          const transcript = reader.locator(".cb-main-viewport");
           for (const member of ["cedar", "finch", "moss", "pebble", "juniper", "reed"]) {
-            const avatar = transcript.locator(`.sf-avatar[aria-label="${member}"]`);
+            const avatar = transcript.locator(`.cb-avatar[aria-label="${member}"]`);
             await fullyShown(avatar.locator(".av-pixel-grid"), member);
             assert.equal(await avatar.getAttribute("title"), member);
             if (member === "cedar") cedar = avatar;
           }
         } else if (scene === "thread") {
-          cedar = reader.locator('[data-id="layer.inbox"] .sf-ov-head .sf-avatar[aria-label="cedar"]');
+          cedar = reader.locator('[data-id="layer.inbox"] .cb-ov-head .cb-avatar[aria-label="cedar"]');
         } else if (scene === "members") {
-          const scopes = reader.locator('[data-id="layer.members"] .pk-scopes');
+          const scopes = reader.locator('[data-id="layer.members"] .cb-picker-scopes');
           await pixelPalette(scopes.locator(".av-pixel[data-avatar-palette]"));
-          cedar = scopes.locator('.pk-scope[data-v="cedar"]');
-          const finch = scopes.locator('.pk-scope[data-v="finch"]');
+          cedar = scopes.locator('.cb-picker-scope[data-v="cedar"]');
+          const finch = scopes.locator('.cb-picker-scope[data-v="finch"]');
           assert.notEqual(await cedar.locator(".av-pixel-grid path").getAttribute("d"),
             await finch.locator(".av-pixel-grid path").getAttribute("d"), "two distinct 16 px faces");
         } else {
-          cedar = reader.locator('[data-id="layer.ac"] .sf-item').filter({ has: page.getByText("@cedar", { exact: true }) });
+          cedar = reader.locator('[data-id="layer.ac"] .cb-item').filter({ has: page.getByText("@cedar", { exact: true }) });
         }
         const face = cedar.locator(".av-pixel[data-avatar-palette]");
         await fullyShown(face, `${scene} cedar face`);
@@ -1105,7 +1105,7 @@ async function pixelPalette(faces) {
 
 async function pixelSharpness(base, browser, recording, shots, scheme, scale) {
   await withScene(browser, base, recording, async (page, reader) => {
-    const avatar = reader.locator('.sf-main-viewport .sf-avatar[aria-label="cedar"]');
+    const avatar = reader.locator('.cb-main-viewport .cb-avatar[aria-label="cedar"]');
     await avatar.locator(".av-pixel-grid").waitFor();
     const sizeStrip = await avatar.evaluate((avatar, sizes) => {
       const strip = document.createElement("div");
@@ -1116,7 +1116,7 @@ async function pixelSharpness(base, browser, recording, shots, scheme, scale) {
         clone.classList.add(`s-${size}`);
         strip.append(clone);
       }
-      avatar.closest(".sf-reader").append(strip);
+      avatar.closest(".cb-reader").append(strip);
       const { x, y, width, height } = strip.getBoundingClientRect();
       const grids = [...strip.children].map(face => {
         const svg = face.querySelector(".av-pixel-grid");
@@ -1153,7 +1153,7 @@ async function pixelSharpness(base, browser, recording, shots, scheme, scale) {
 }
 
 async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
-  const card = panel.locator(".sf-ov-card");
+  const card = panel.locator(".cb-ov-card");
   const { x, y } = await card.boundingBox();
   const edge = 24;
   const clip = { x: x - edge, y, width: 144, height: 96 };
@@ -1162,7 +1162,7 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
   const colors = await card.evaluate(el => {
     const style = getComputedStyle(el);
     const swatch = document.createElement("span");
-    swatch.style.color = "var(--sf-c-accent)";
+    swatch.style.color = "var(--cb-c-accent)";
     el.append(swatch);
     const accent = getComputedStyle(swatch).color;
     swatch.remove();
@@ -1187,8 +1187,8 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
   };
   for (const trim of [false, true]) {
     await reader.evaluate((el, trim) => {
-      if (trim) el.style.setProperty("--sf-reader-window-trim", '""');
-      else el.style.removeProperty("--sf-reader-window-trim");
+      if (trim) el.style.setProperty("--cb-reader-window-trim", '""');
+      else el.style.removeProperty("--cb-reader-window-trim");
     }, trim);
     await page.mouse.move(380, 12);
     const shot = state => trim ? join(shots, `paper-kite-inbox-seam-${scheme}-${state}.png`) : undefined;
@@ -1218,7 +1218,7 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
     await checkActive("focus");
     await handle.blur();
   }
-  await reader.evaluate(el => el.style.removeProperty("--sf-reader-window-trim"));
+  await reader.evaluate(el => el.style.removeProperty("--cb-reader-window-trim"));
   await handle.press("ArrowLeft");
   await panelWidth(panel, 408);
   await handle.press("ArrowRight");
@@ -1229,10 +1229,10 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
 async function captureRailJoin(page, reader, edge, shots, name) {
   const bounds = await edge.boundingBox();
   const divider = bounds.x + bounds.width - 1;
-  const geometry = () => reader.locator(":is(.sf-main-area, .sf-dock, .sf-rail-brand, .sf-ov-head, .sf-member-bar)").evaluateAll(nodes =>
+  const geometry = () => reader.locator(":is(.cb-main-area, .cb-dock, .cb-rail-brand, .cb-ov-head, .cb-member-bar)").evaluateAll(nodes =>
     nodes.map(el => el.getBoundingClientRect().toJSON()));
   const tab = await geometry();
-  await reader.evaluate(el => el.style.setProperty("--sf-reader-window-trim", '""'));
+  await reader.evaluate(el => el.style.setProperty("--cb-reader-window-trim", '""'));
   try {
     await settle(page);
     assert.deepEqual(await geometry(), tab, `${name}: the top line does not change layout`);
@@ -1253,14 +1253,14 @@ async function captureRailJoin(page, reader, edge, shots, name) {
     assert.notDeepEqual(line, body, `${name}: the line is visible against the conversation`);
     assert.deepEqual(top, [...panel, ...line, ...line], `${name}: the top line meets the 1 px seam`);
   } finally {
-    await reader.evaluate(el => el.style.removeProperty("--sf-reader-window-trim"));
+    await reader.evaluate(el => el.style.removeProperty("--cb-reader-window-trim"));
   }
 }
 
 async function panelWidth(panel, width) {
   const beside = panel.and(panel.page().locator("[data-beside]"));
-  await beside.locator(`.sf-panel-resize[aria-valuenow="${width}"]:not([hidden])`).waitFor();
-  assert.equal((await beside.locator(".sf-ov-card").boundingBox()).width, width);
+  await beside.locator(`.cb-panel-resize[aria-valuenow="${width}"]:not([hidden])`).waitFor();
+  assert.equal((await beside.locator(".cb-ov-card").boundingBox()).width, width);
 }
 
 async function dragPanel(page, handle, delta) {
@@ -1302,7 +1302,7 @@ export async function withScene(browser, base, recording, run, colorScheme = "li
     });
     await page.goto(`${base}/live.html`);
     await page.locator("#code").fill("123456");
-    const reader = page.locator('.sf-reader[data-mode="inline"]');
+    const reader = page.locator('.cb-reader[data-mode="inline"]');
     await reader.waitFor();
     await run(page, reader);
     assert.deepEqual(faults, []);
@@ -1332,20 +1332,20 @@ async function railAt(reader, part) {
       motion.currentTime = motion.effect.getTiming().duration / part;
     }
     // The rail keeps its open box and a clip shows the part the eye sees.
-    const rail = el.querySelector(".sf-rail"), clip = /^inset\(\S+ ([\d.]+)px/.exec(getComputedStyle(rail).clipPath);
+    const rail = el.querySelector(".cb-rail"), clip = /^inset\(\S+ ([\d.]+)px/.exec(getComputedStyle(rail).clipPath);
     return { count: moving.length, box: rail.getBoundingClientRect().width, rail: rail.getBoundingClientRect().width - (clip ? parseFloat(clip[1]) : 0) };
   }, part);
 }
 
 // Usage is a quiet seg in Tern's bar; in the rail it draws in the same ink as the other doors.
 async function sameDoorInk(rail, where) {
-  const ink = key => segment(rail, key).evaluate(el => [el, el.querySelector(".ico"), el.querySelector(".sf-rail-label")].map(part => getComputedStyle(part).color));
+  const ink = key => segment(rail, key).evaluate(el => [el, el.querySelector(".ico"), el.querySelector(".cb-rail-label")].map(part => getComputedStyle(part).color));
   assert.deepEqual(await ink("spend"), await ink("folder"), `Usage must draw in the ink of Project files ${where}`);
 }
 
 async function checkRailBrand(rail, project) {
-  const brand = rail.locator(".sf-rail-brand"), door = segment(rail, "folder"), label = door.locator(".sf-rail-label");
-  const parts = await brand.evaluate(el => Array.from(el.querySelectorAll("i, b, .sf-rail-toggle"), part => {
+  const brand = rail.locator(".cb-rail-brand"), door = segment(rail, "folder"), label = door.locator(".cb-rail-label");
+  const parts = await brand.evaluate(el => Array.from(el.querySelectorAll("i, b, .cb-rail-toggle"), part => {
     const { x, y, width, height } = part.getBoundingClientRect();
     return { x, center: y + height / 2, width, height };
   }));
@@ -1356,7 +1356,7 @@ async function checkRailBrand(rail, project) {
   assert.ok(logo.x < wordmark.x && wordmark.x < control.x && parts.every(part => Math.abs(part.center - logo.center) <= 1),
     "logo, wordmark and control sit on the same line");
   assert.equal((await brand.boundingBox()).height, 44);
-  const version = segment(rail, "keys").locator(".sf-rail-value");
+  const version = segment(rail, "keys").locator(".cb-rail-value");
   await fullyShown(version, "the version is at the right of Help");
   assert.match(await version.textContent(), /^v\S+$/);
   assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
@@ -1364,7 +1364,7 @@ async function checkRailBrand(rail, project) {
   assert.equal(await label.textContent(), project);
   assert.equal(await door.getAttribute("aria-label"), `Project files: ${project}`);
   assert.deepEqual(await label.evaluate(el => {
-    const style = getComputedStyle(el), wordmark = getComputedStyle(el.closest("nav").querySelector(".sf-rail-brand b"));
+    const style = getComputedStyle(el), wordmark = getComputedStyle(el.closest("nav").querySelector(".cb-rail-brand b"));
     return [style.whiteSpace, style.textOverflow, style.color === wordmark.color, style.fontWeight === wordmark.fontWeight];
   }), ["nowrap", "ellipsis", true, true]);
 }
@@ -1381,7 +1381,7 @@ async function fullyShown(locator, detail) {
   assert.equal(await locator.count(), 1, detail);
   const geometry = await locator.evaluate(node => {
     const box = node.getBoundingClientRect();
-    const viewport = node.closest(".sf-main-viewport")?.getBoundingClientRect();
+    const viewport = node.closest(".cb-main-viewport")?.getBoundingClientRect();
     return { box: box.toJSON(), bounds: [0, viewport?.top ?? 0, innerWidth, viewport?.bottom ?? innerHeight],
       shown: getComputedStyle(node).visibility === "visible" };
   });

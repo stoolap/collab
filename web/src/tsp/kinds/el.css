@@ -1,9 +1,9 @@
 /* el: the default look of labels, controls and tables, adapted from Tern 0.9.59 (121fc3e) elements/el.
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * Every rule has no more weight than a bare tag, so a program's sheet wins. Colors are web defaults. */
-:where(label.sf-el) { display: inline-flex; align-items: center; gap: var(--theme-space-6); cursor: pointer; }
-:where(label.sf-el:has(> [aria-disabled="true"]:first-child)) { cursor: default; }
-:where(.sf-el[aria-checked]) {
+:where(label.cb-el) { display: inline-flex; align-items: center; gap: var(--theme-space-6); cursor: pointer; }
+:where(label.cb-el:has(> [aria-disabled="true"]:first-child)) { cursor: default; }
+:where(.cb-el[aria-checked]) {
   position: relative;
   flex: none;
   display: inline-block;
@@ -15,26 +15,26 @@
   cursor: pointer;
   transition: background-color var(--theme-motion-quick), box-shadow var(--theme-motion-quick);
 }
-:where(.sf-el[role="radio"]) { border-radius: 50%; }
-:where(.sf-el[aria-checked]:hover) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 45%, transparent); }
-:where(.sf-el[aria-checked="true"]) { background: var(--sf-c-accent-fill); box-shadow: none; }
-:where(.sf-el[aria-checked="true"])::after { content: ""; position: absolute; animation: sf-el-in var(--theme-motion-quick) ease-out; }
-:where(.sf-el[role="checkbox"][aria-checked="true"])::after {
+:where(.cb-el[role="radio"]) { border-radius: 50%; }
+:where(.cb-el[aria-checked]:hover) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 45%, transparent); }
+:where(.cb-el[aria-checked="true"]) { background: var(--cb-c-accent-fill); box-shadow: none; }
+:where(.cb-el[aria-checked="true"])::after { content: ""; position: absolute; animation: cb-el-in var(--theme-motion-quick) ease-out; }
+:where(.cb-el[role="checkbox"][aria-checked="true"])::after {
   left: var(--theme-space-5); top: var(--theme-space-2); width: 4px; height: 8px;
   border: solid var(--theme-on-accent); border-width: 0 2px 2px 0; rotate: 45deg;
 }
-:where(.sf-el[role="radio"][aria-checked="true"])::after { inset: var(--theme-space-5); border-radius: 50%; background: var(--theme-on-accent); }
-:where(.sf-el[aria-disabled="true"]) { opacity: .45; cursor: default; }
-@keyframes sf-el-in { from { scale: .4; opacity: 0; } }
+:where(.cb-el[role="radio"][aria-checked="true"])::after { inset: var(--theme-space-5); border-radius: 50%; background: var(--theme-on-accent); }
+:where(.cb-el[aria-disabled="true"]) { opacity: .45; cursor: default; }
+@keyframes cb-el-in { from { scale: .4; opacity: 0; } }
 
-:where(table.sf-el) { border-collapse: collapse; font-variant-numeric: var(--theme-numbers); }
-:where(th.sf-el) {
+:where(table.cb-el) { border-collapse: collapse; font-variant-numeric: var(--theme-numbers); }
+:where(th.cb-el) {
   padding: 0 var(--theme-space-7);
-  font: var(--theme-medium) var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans);
+  font: var(--theme-medium) var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans);
   text-align: left;
   color: var(--theme-muted);
   border-bottom: 1px solid color-mix(in srgb, var(--t1) 14%, transparent);
 }
-:where(td.sf-el) { padding: var(--theme-space-3) var(--theme-space-7); border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }
-:where(tr.sf-el:last-child > td.sf-el) { border-bottom: 0; }
-:where(tr.sf-el.sf-act:hover) { background: var(--theme-hover-fill); }
+:where(td.cb-el) { padding: var(--theme-space-3) var(--theme-space-7); border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }
+:where(tr.cb-el:last-child > td.cb-el) { border-bottom: 0; }
+:where(tr.cb-el.cb-act:hover) { background: var(--theme-hover-fill); }

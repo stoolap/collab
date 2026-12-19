@@ -62,7 +62,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
   const reference = new Map(), desktop = { width: 960, height: 720 };
   let socket, peek = false;
   await withScene(context, base, closed, async (page, reader) => {
-    const bar = reader.locator(".sf-member-bar");
+    const bar = reader.locator(".cb-member-bar");
     const task = bar.getByRole("button", { name: /^Tasks,/ });
     const worker = bar.locator('[data-member="pebble"]');
     const state = () => page.evaluate(query => ({ active: matchMedia(query).matches,
@@ -72,7 +72,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       assert.equal(box.height, 44);
       assert.ok(box.x >= rect.x && box.x + box.width <= rect.x + rect.width + 1, JSON.stringify({ box, rect }));
       assert.equal(box.y, rect.y);
-      for (const [locator, region] of [[bar, "drag"], [bar.locator(".sf-member-strip-wrap"), "no-drag"], [task, "no-drag"]]) {
+      for (const [locator, region] of [[bar, "drag"], [bar.locator(".cb-member-strip-wrap"), "no-drag"], [task, "no-drag"]]) {
         assert.equal(await locator.evaluate(el => getComputedStyle(el).getPropertyValue("app-region")), region);
       }
       return box;
@@ -80,9 +80,9 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     const divider = async () => {
       const { x, y, width, color, topRules, panels } = await reader.evaluate(el => {
         const area = el.getBoundingClientRect();
-        const bar = el.querySelector(".sf-member-bar");
-        const tree = el.querySelector(".sf-file-sheet[data-beside]:not(.sf-hidden) .sf-file-card");
-        const panels = tree ? [el.querySelector(".sf-rail"), tree].filter(Boolean).map(panel => {
+        const bar = el.querySelector(".cb-member-bar");
+        const tree = el.querySelector(".cb-file-sheet[data-beside]:not(.cb-hidden) .cb-file-card");
+        const panels = tree ? [el.querySelector(".cb-rail"), tree].filter(Boolean).map(panel => {
           const { left, width } = panel.getBoundingClientRect();
           return { x: Math.floor(left - area.x + width / 2), fill: getComputedStyle(panel).backgroundColor };
         }) : [];
@@ -124,7 +124,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     };
     await page.waitForFunction(() => matchMedia("(display-mode: standalone)").matches);
     assert.equal((await state()).visible, false);
-    const railBox = () => reader.locator(".sf-rail").boundingBox();
+    const railBox = () => reader.locator(".cb-rail").boundingBox();
     const offRail = await railBox();
     const documentId = await page.evaluate(() => performance.timeOrigin);
     for (const scheme of ["light", "dark"]) {
@@ -153,9 +153,9 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       await captureWindow(page, shots, `on-${scheme}`);
     }
     await task.click();
-    await bar.locator(".sf-member-checklist").waitFor();
+    await bar.locator(".cb-member-checklist").waitFor();
     await page.mouse.click(700, 175);
-    await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
+    await bar.locator(".cb-member-checklist").waitFor({ state: "hidden" });
     await toggleOverlay(page, false);
     assert.equal(await page.evaluate(() => performance.timeOrigin), documentId, "the Chromium button does not reload Paper Kite");
     assert.deepEqual(await railBox(), offRail, "the off-mode rail returns to its original bounds");
@@ -180,16 +180,16 @@ export async function verifyTitlebar(base, context, corpus, shots) {
         const root = el.getRootNode();
         const styles = [...root.styleSheets, ...root.adoptedStyleSheets];
         const rule = styles.flatMap(sheet => [...sheet.cssRules]).find(rule =>
-          (rule.conditionText === query || rule.conditionText === "all") && rule.cssText.includes("--sf-title-width"));
+          (rule.conditionText === query || rule.conditionText === "all") && rule.cssText.includes("--cb-title-width"));
         if (!rule) throw new Error("Expected the product's titlebar media rule");
         rule.media.mediaText = "all";
         for (const [name, size] of Object.entries({ x: rect.x, y: rect.y, width: rect.width })) {
-          el.style.setProperty(`--sf-title-${name}`, `${size}px`);
+          el.style.setProperty(`--cb-title-${name}`, `${size}px`);
         }
       }, { query: overlay, rect });
       await bounds(rect);
       await task.click();
-      await bar.locator(".sf-member-checklist").waitFor();
+      await bar.locator(".cb-member-checklist").waitFor();
       await page.keyboard.press("Escape");
       await divider();
       await capture(page, shots, `emulated-${platform.toLowerCase()}-narrow`);
@@ -197,16 +197,16 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     const expandedDesktop = { ...desktop, width: 1280 };
     await page.setViewportSize(expandedDesktop);
     const macWidth = expandedDesktop.width - mac.reserved - captionGutter;
-    await reader.evaluate((el, width) => el.style.setProperty("--sf-title-width", `${width}px`), macWidth);
+    await reader.evaluate((el, width) => el.style.setProperty("--cb-title-width", `${width}px`), macWidth);
     const desktopMac = { ...mac, width: macWidth };
     const steadyBar = await bounds(desktopMac);
-    const toolbar = reader.locator(".sf-rail");
+    const toolbar = reader.locator(".cb-rail");
     await toolbar.getByRole("button", { name: "Expand toolbar" }).click();
     assert.deepEqual(await bounds(desktopMac), steadyBar, "expanding the toolbar does not move the titlebar");
     const folder = reader.locator('[data-id="dock.line.bar.extras.folder"]');
     await folder.click();
-    const files = reader.locator(".sf-file-sheet[data-beside]");
-    await files.locator('.sf-file-row[title="fixtures"]').waitFor();
+    const files = reader.locator(".cb-file-sheet[data-beside]");
+    await files.locator('.cb-file-row[title="fixtures"]').waitFor();
     const barWithFiles = await bounds(desktopMac);
     assert.deepEqual(barWithFiles, steadyBar, "opening the project tree does not move the titlebar");
     const dividerBottom = barWithFiles.y + barWithFiles.height;
@@ -230,7 +230,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await page.keyboard.press("Escape");
     await card.waitFor({ state: "hidden" });
     socket.send(panel);
-    const right = reader.locator('[data-id="layer.board"] .sf-ov-card');
+    const right = reader.locator('[data-id="layer.board"] .cb-ov-card');
     await right.waitFor();
     const header = await bar.boundingBox();
     assert.ok((await right.boundingBox()).y >= header.y + header.height);
@@ -238,7 +238,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await capture(page, shots, "emulated-mac-panel");
 
     await page.setViewportSize({ width: 960, height: 165 });
-    const rail = reader.locator(".sf-rail-scroll");
+    const rail = reader.locator(".cb-rail-scroll");
     const top = (await rail.boundingBox()).y;
     assert.ok(top >= mac.height, "the rail's clipping edge starts below the left caption controls");
     const scrolled = await rail.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
@@ -260,7 +260,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       for (const scheme of ["light", "dark"]) {
         await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
         await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
-        assert.ok((await reader.locator(".sf-member-bar").screenshot()).equals(reference.get(scheme)),
+        assert.ok((await reader.locator(".cb-member-bar").screenshot()).equals(reference.get(scheme)),
           `the overlay-off member bar matches the previous build in ${scheme}`);
       }
     }, "light", 1, { appPage });
@@ -298,9 +298,9 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
       let socket, open, seq = baseFrame.s;
       const send = (...ops) => socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: baseFrame.sf, s: ++seq, ops })}\x1b\\`));
       await withScene(context, base, closed, async (page, reader) => {
-        const bar = reader.locator(".sf-member-bar");
+        const bar = reader.locator(".cb-member-bar");
         const folder = reader.locator('[data-id="dock.line.bar.extras.folder"]');
-        const file = reader.locator('dialog.sf-file-viewer');
+        const file = reader.locator('dialog.cb-file-viewer');
         for (const mode of installed ? ["standalone", "overlay"] : ["tab"]) {
           const active = mode === "overlay";
           if (active) await toggleOverlay(page, true);
@@ -330,7 +330,7 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
                   `${name} fits below the titlebar in the ${size} window: ${JSON.stringify(box)}`);
                   assert.equal(await card.evaluate(el => getComputedStyle(el).getPropertyValue("app-region")), "no-drag");
                   if (size === "short" && name !== "picker") {
-                    const scrolled = await card.locator(name === "file" ? ".sf-file-content" : ".sf-ov-body")
+                    const scrolled = await card.locator(name === "file" ? ".cb-file-content" : ".cb-ov-body")
                       .evaluate(el => { el.scrollTop = el.scrollHeight; const bottom = el.scrollTop; el.scrollTop = 0; return bottom; });
                     assert.ok(scrolled > 0, `${name} scrolls inside its card`);
                   }

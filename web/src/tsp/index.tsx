@@ -213,7 +213,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const style = doc.createElement("style");
       style.textContent = css;
       const content = doc.createElement("div");
-      content.className = "sf-host";
+      content.className = "cb-host";
       shadow.append(style, content);
       const store = new ViewStore(surface, renderers, send, program, roles, options.files);
       view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map(), reveal: { current: null } };

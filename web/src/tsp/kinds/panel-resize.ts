@@ -22,7 +22,7 @@ export function panelWidths(storageKey: string) {
 
 export function resizePanel(card: HTMLElement, id: string, widths: ReturnType<typeof panelWidths>) {
   const handle = card.ownerDocument.createElement("div");
-  handle.className = "sf-split-handle sf-panel-resize";
+  handle.className = "cb-split-handle cb-panel-resize";
   handle.tabIndex = 0;
   handle.hidden = true;
   handle.setAttribute("role", "separator");
@@ -30,19 +30,19 @@ export function resizePanel(card: HTMLElement, id: string, widths: ReturnType<ty
   handle.setAttribute("aria-orientation", "vertical");
   handle.setAttribute("aria-valuemin", String(minPanelWidth));
   const grip = card.ownerDocument.createElement("span");
-  grip.className = "sf-split-grip";
+  grip.className = "cb-split-grip";
   grip.setAttribute("aria-hidden", "true");
   handle.append(grip);
   card.prepend(handle);
-  card.style.setProperty("--sf-panel-min", `${minPanelWidth}px`);
+  card.style.setProperty("--cb-panel-min", `${minPanelWidth}px`);
 
   let max = 0, drawn = 0, frame = 0;
   let preferred = widths.get(id);
   let drag: { pointer: number; x: number; width: number; next: number; ended: boolean } | undefined;
   const view = card.ownerDocument.defaultView!;
   const write = (width?: number) => {
-    if (width === undefined) card.style.removeProperty("--sf-panel-preferred");
-    else card.style.setProperty("--sf-panel-preferred", `${width}px`);
+    if (width === undefined) card.style.removeProperty("--cb-panel-preferred");
+    else card.style.setProperty("--cb-panel-preferred", `${width}px`);
   };
   const save = (width?: number) => {
     preferred = width;
@@ -115,7 +115,7 @@ export function resizePanel(card: HTMLElement, id: string, widths: ReturnType<ty
       card.toggleAttribute("data-panel-resize", !!max);
       handle.hidden = max <= minPanelWidth;
       if (max) {
-        card.style.setProperty("--sf-panel-max", `${max}px`);
+        card.style.setProperty("--cb-panel-max", `${max}px`);
         handle.setAttribute("aria-valuemax", String(max));
       }
     },
@@ -129,9 +129,9 @@ export function resizePanel(card: HTMLElement, id: string, widths: ReturnType<ty
       cancel();
       handle.remove();
       card.removeAttribute("data-panel-resize");
-      card.style.removeProperty("--sf-panel-min");
-      card.style.removeProperty("--sf-panel-max");
-      card.style.removeProperty("--sf-panel-preferred");
+      card.style.removeProperty("--cb-panel-min");
+      card.style.removeProperty("--cb-panel-max");
+      card.style.removeProperty("--cb-panel-preferred");
     },
   };
 }

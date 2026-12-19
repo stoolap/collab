@@ -84,7 +84,7 @@ function selected(root: HTMLElement) {
 }
 
 function reading(root: HTMLElement): Anchor | undefined {
-  const viewport = root.closest<HTMLElement>(".sf-main-viewport");
+  const viewport = root.closest<HTMLElement>(".cb-main-viewport");
   if (!viewport || viewport.hasAttribute("data-following") || !viewport.clientHeight) return;
   const range = selected(root);
   const focus = (root.getRootNode() as ShadowRoot).activeElement;
@@ -102,15 +102,15 @@ function reading(root: HTMLElement): Anchor | undefined {
 
 function Stat({ added, removed }: { added: number; removed: number }) {
   if (!added && !removed) return null;
-  return <span className="sf-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
+  return <span className="cb-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
 }
 
 function StepLine({ step, open, toggle }: { step: Step; open: boolean; toggle: () => void }) {
-  return <button type="button" className="sf-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
+  return <button type="button" className="cb-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
     {...localButton(toggle)}>
-    <span className="sf-fold-icon" data-access={step.access} data-status={step.status}><Icon name={step.icon} /></span>
-    <span className="sf-fold-label">{step.label}</span><Stat added={step.added} removed={step.removed} />
-    {step.detail && <span className={classes("sf-fold-detail", step.command && "command")}>{step.detail}</span>}
+    <span className="cb-fold-icon" data-access={step.access} data-status={step.status}><Icon name={step.icon} /></span>
+    <span className="cb-fold-label">{step.label}</span><Stat added={step.added} removed={step.removed} />
+    {step.detail && <span className={classes("cb-fold-detail", step.command && "command")}>{step.detail}</span>}
   </button>;
 }
 
@@ -120,7 +120,7 @@ function OlderSteps({ steps }: { steps: readonly Step[] }) {
     if (step.icon) icons.add(step.icon);
     if (icons.size === 4) break;
   }
-  return <span className="sf-fold-older">{[...icons].map(name => <Icon key={name} name={name} />)}+{steps.length}</span>;
+  return <span className="cb-fold-older">{[...icons].map(name => <Icon key={name} name={name} />)}+{steps.length}</span>;
 }
 
 export const FoldedMain = memo(function FoldedMain({ store, root, options, reveal, render }: {
@@ -164,7 +164,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const protectedThoughts = new Set<HTMLElement>();
   const focusedThought = focus?.closest<HTMLElement>("[data-thought-step]");
   if (focusedThought) protectedThoughts.add(focusedThought);
-  const focusedHead = focus?.closest(".sf-work-step > .sf-tool-head")?.parentElement;
+  const focusedHead = focus?.closest(".cb-work-step > .cb-tool-head")?.parentElement;
   for (let here = focus; here && here !== area; here = here.parentElement) {
     if (here !== focusedHead && here instanceof HTMLElement && here.dataset.id) protectedIds.add(here.dataset.id);
   }
@@ -176,7 +176,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   }
   const keepThought = (id: string, index: number) => {
     if (open.has(id) || pins.get(id)?.has(index)) return true;
-    for (const step of protectedThoughts) if (step.dataset.thoughtStep === String(index) && step.closest(".sf-section")?.getAttribute("data-id") === id) return true;
+    for (const step of protectedThoughts) if (step.dataset.thoughtStep === String(index) && step.closest(".cb-section")?.getAttribute("data-id") === id) return true;
     return false;
   };
   const protectedStep = (ids: readonly string[]) => ids.some(id => protectedIds.has(id));
@@ -201,11 +201,11 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const title = <span className={classes(run.working && "sf-fx-shimmer")}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>;
+    const title = <span className={classes(run.working && "cb-fx-shimmer")}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>;
     // The toggle covers the head; the count is its own button above it, never inside it.
-    mark(run.before, { before: <div className={classes("sf-work-head", earlier > 0 && "sf-work-toggles")}>
-      <span className="sf-work-head-line">
-        {earlier ? <button type="button" className="sf-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>{title}</button> : title}
+    mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")}>
+      <span className="cb-work-head-line">
+        {earlier ? <button type="button" className="cb-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>{title}</button> : title}
         <ChangesButton store={store} steps={run.steps} added={run.added} removed={run.removed} />
         {earlier > 0 && <span aria-hidden="true">{all ? "⌄" : "›"}</span>}
       </span>
@@ -230,7 +230,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
           prevIndex = index;
         }
         replies.set(step.id, shown || replies.get(step.id) === true);
-        for (const id of step.members) mark(id, { mark: shown ? "sf-work" : "sf-folded" });
+        for (const id of step.members) mark(id, { mark: shown ? "cb-work" : "cb-folded" });
         continue;
       }
       prevLinks = undefined;
@@ -245,13 +245,13 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
         else opening.set(id, step.members);
         const toolbar = integrated && id === step.id && (shown || inWindow || focusedHead?.dataset.id === id);
         mark(id, { work: toolbar ? { open: shown, added: step.added, removed: step.removed, setOpen: setWorkOpen } : undefined,
-          mark: classes("sf-work", now && "sf-work-now", toolbar && "sf-work-step", shown ? !now && "sf-work-open" : !toolbar && "sf-folded") });
+          mark: classes("cb-work", now && "cb-work-now", toolbar && "cb-work-step", shown ? !now && "cb-work-open" : !toolbar && "cb-folded") });
       }
     }
-    for (const [id, shown] of replies) mark(id, { mark: shown ? "sf-work sf-work-thought" : "sf-folded" });
+    for (const [id, shown] of replies) mark(id, { mark: shown ? "cb-work cb-work-thought" : "cb-folded" });
   }
   for (const [id, slot] of thoughtSlots) {
-    mark(id, { mark: slot.hidden.size === slot.count ? "sf-folded" : undefined,
+    mark(id, { mark: slot.hidden.size === slot.count ? "cb-folded" : undefined,
       thought: { hidden: slot.hidden, links: slot.links, pin: (index, show) => pin(id, [index], show) } }, slot.reply);
   }
   for (const chain of layout.chains) {
@@ -264,8 +264,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       const owner = store.node(id)?.parent;
       if (!owner) continue;
       opening.set(id, chain);
-      mark(id, { mark: classes("sf-thinking", !shown && "sf-folded"), before: first === id &&
-        <button type="button" className="sf-thinking-head" aria-expanded={shown} {...localButton(() => change(setOpen, chain, !shown))}>
+      mark(id, { mark: classes("cb-thinking", !shown && "cb-folded"), before: first === id &&
+        <button type="button" className="cb-thinking-head" aria-expanded={shown} {...localButton(() => change(setOpen, chain, !shown))}>
           <Icon name="brain" /> Thought{chain.length > 1 ? `s · ${chain.length}` : ""}
         </button> }, owner);
     }

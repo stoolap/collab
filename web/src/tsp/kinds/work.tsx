@@ -58,7 +58,7 @@ function useFold({ node, canAct, emit, press, work }: NodeView, open = false) {
 }
 
 function Badges({ value }: { value: unknown }) {
-  return records(value).map((badge, i) => <span className="sf-badge" key={i} data-tone={text(badge.tone)} title={text(badge.title)}>{spans(badge.text)}</span>);
+  return records(value).map((badge, i) => <span className="cb-badge" key={i} data-tone={text(badge.tone)} title={text(badge.title)}>{spans(badge.text)}</span>);
 }
 
 const scopesDefault = [
@@ -81,23 +81,23 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
       return JSON.stringify([act, current.scope, current.scopes, current[act], current.text, node.props.command, node.props.target]);
     };
     const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(sentScope !== undefined && { value: sentScope }) }));
-    return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : undefined}
+    return <button type="button" className="cb-button cb-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : undefined}
       data-size={look === "strip" ? "sm" : undefined}
       {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
-      <span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "sf-kbd" }} /></span>}</button>;
+      <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
   };
   const question = text(ask.text) ?? (look === "card" ? undefined : look === "strip" ? "Allow this command?" : "Allow this?");
-  return <div className={`sf-tool-ask ${look}`}>
-    {look === "strip" ? <div className="sf-tool-ask-text">
-      <span className="sf-tool-ask-ic" aria-hidden="true"><Icon name="warn" /></span><span>{question}</span>
-    </div> : question && <div className="sf-tool-ask-text">{question}</div>}
-    {scopes.length > 0 && <div className="sf-tool-scopes" role="radiogroup">{scopes.map(scope => {
+  return <div className={`cb-tool-ask ${look}`}>
+    {look === "strip" ? <div className="cb-tool-ask-text">
+      <span className="cb-tool-ask-ic" aria-hidden="true"><Icon name="warn" /></span><span>{question}</span>
+    </div> : question && <div className="cb-tool-ask-text">{question}</div>}
+    {scopes.length > 0 && <div className="cb-tool-scopes" role="radiogroup">{scopes.map(scope => {
       const id = text(scope.id);
-      return id !== undefined && <button type="button" key={id} className={classes("sf-tool-scope", sentScope === id && "on")} role="radio" aria-checked={sentScope === id}
+      return id !== undefined && <button type="button" key={id} className={classes("cb-tool-scope", sentScope === id && "on")} role="radio" aria-checked={sentScope === id}
         {...ownClick({ onPointerDown: e => e.preventDefault(), onClick: () => { if (view.canAct()) setSelection({ offered, value: id }); } })}>
         <i className="radio" /><span className="label">{text(scope.label) ?? id}</span></button>;
     })}</div>}
-    <div className="sf-tool-ask-foot">{control("deny", text(ask.deny) ?? "Deny")}<span className="sf-tool-sp" />
+    <div className="cb-tool-ask-foot">{control("deny", text(ask.deny) ?? "Deny")}<span className="cb-tool-sp" />
       {look === "card" && ask.always !== false && control("always", text(ask.always) ?? "Always")}{control("allow", text(ask.allow) ?? "Allow")}</div>
   </div>;
 }
@@ -132,11 +132,11 @@ const approvalLabel: Readonly<Record<string, string>> = { once: "Allowed once", 
 function CopyCommand({ command, canAct }: { command: string; canAct: NodeView["canAct"] }) {
   const { copy, label, write } = useClipboard();
   return <>
-    <button type="button" className="sf-tool-copy sf-icon-action" aria-label="Copy command" title="Copy command" data-result={copy}
+    <button type="button" className="cb-tool-copy cb-icon-action" aria-label="Copy command" title="Copy command" data-result={copy}
       {...ownClick({ onClick: () => { if (canAct()) write(command); } })}>
       <Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"} />
     </button>
-    <span className="sf-tool-copy-result" role="status">{label}</span>
+    <span className="cb-tool-copy-result" role="status">{label}</span>
   </>;
 }
 
@@ -162,15 +162,15 @@ function Tool(view: NodeView) {
   const tail = number(preview.tail);
   const limit = tail ?? number(preview.lines) ?? 0;
   // Opening a folded work row also opens its body, unless it has a line preview.
-  const showOutput = !limit && (p.preview !== "children" && attrs.className?.includes(" sf-work-open") ||
-    target === "command" && attrs.className?.includes(" sf-work-now") && (live || status === "error"));
+  const showOutput = !limit && (p.preview !== "children" && attrs.className?.includes(" cb-work-open") ||
+    target === "command" && attrs.className?.includes(" cb-work-now") && (live || status === "error"));
   const fold = useFold(view, showOutput);
   const body = useRef<HTMLDivElement>(null);
   const mods = useRef<string[]>([]);
   const readMods = (event: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) => {
     mods.current = [event.shiftKey && "shift", event.ctrlKey && "ctrl", event.altKey && "alt", event.metaKey && "meta"].filter(key => key !== false);
   };
-  // The preview ends at a whole line of the output, which draws its own line height; until measured it falls back to lines of --sf-lh.
+  // The preview ends at a whole line of the output, which draws its own line height; until measured it falls back to lines of --cb-lh.
   const [clip, setClip] = useState<Clip>();
   const extra = clip?.hidden ?? 0;
   const clamped = fold.closed && limit > 0;
@@ -190,41 +190,41 @@ function Tool(view: NodeView) {
   }, [clamped, tail, limit, node.children]);
   const hidden = fold.closed && !limit && (!!work || p.preview !== "children");
   const hideDiff = useContext(HiddenDiff) || hidden;
-  const more = fold.enabled && limit > 0 && extra > 0 && <button type="button" className={classes("sf-more", "sf-tool-more", tail !== undefined && "tail")}
+  const more = fold.enabled && limit > 0 && extra > 0 && <button type="button" className={classes("cb-more", "cb-tool-more", tail !== undefined && "tail")}
     aria-expanded={!clamped} {...work ? fold.local : fold.events}>
     {clamped ? <><span className="n">{extra} {tail === undefined ? "more" : "earlier"} {extra === 1 ? "line" : "lines"}</span> · Show all <Keys keys="ctrl+o" /></> : "Show less"}
     <Icon name={clamped === (tail === undefined) ? "chevron-down" : "chevron-up"} /></button>;
   const exit = typeof p.exit === "number" && Number.isInteger(p.exit) && p.exit !== 0 ? p.exit : undefined;
   const intent = work && text(p.intent);
-  const title = <span className={classes("sf-tool-title", !!work && "sf-fold-label")}>{intent || spans(p.title ?? (work ? text(p.name) ?? "Tool" : undefined))}</span>;
-  const detail = !intent && <span className={classes("sf-tool-target", target, repeatsCommand && "in-ask", !!work && "sf-fold-detail")}
+  const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")}>{intent || spans(p.title ?? (work ? text(p.name) ?? "Tool" : undefined))}</span>;
+  const detail = !intent && <span className={classes("cb-tool-target", target, repeatsCommand && "in-ask", !!work && "cb-fold-detail")}
     title={text(p.href)}><Target kind={target} value={targetValue} /></span>;
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`)}
-    style={{ ...attrs.style, ...(clamped && (!clip || clip.height) && { "--sf-clamp": clip?.height ? `${clip.height}px` : `calc(${Math.floor(limit)} * var(--sf-lh))` }) } as CSSProperties}>
-    <div className="sf-tool-head" {...!work && fold.head}>
-      {work ? <button type="button" className="sf-work-line" aria-expanded={work.open} {...fold.local}>
-        <span className="sf-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
-        {title}{(work.added !== 0 || work.removed !== 0) && <span className="sf-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>}{detail}
-      </button> : <><span className="sf-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>{title}{detail}</>}
+    style={{ ...attrs.style, ...(clamped && (!clip || clip.height) && { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${Math.floor(limit)} * var(--cb-lh))` }) } as CSSProperties}>
+    <div className="cb-tool-head" {...!work && fold.head}>
+      {work ? <button type="button" className="cb-work-line" aria-expanded={work.open} {...fold.local}>
+        <span className="cb-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
+        {title}{(work.added !== 0 || work.removed !== 0) && <span className="cb-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>}{detail}
+      </button> : <><span className="cb-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>{title}{detail}</>}
       {Array.isArray(p.meta) && p.meta.map((item, i) => {
         const count = changeCount(item, preparing);
         if (count && (work || !count[0] && !count[1])) return null;
-        return <span className="sf-tool-meta" key={i}>{count ? <ChangeCounts added={count[0]} removed={count[1]} /> : spans(item)}</span>;
+        return <span className="cb-tool-meta" key={i}>{count ? <ChangeCounts added={count[0]} removed={count[1]} /> : spans(item)}</span>;
       })}
       <Badges value={p.badges} />
-      {status === "ask" && confirm === "card" && <span className="sf-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
-      <span className="sf-tool-sp" />
-      {p.note !== undefined && <span className="sf-tool-note">{spans(p.note)}</span>}
-      {exit !== undefined && <span className="sf-chip st-error sf-tool-exit">exit {exit}</span>}
-      <Clock className={classes("sf-tool-time", !live && (number(p.took) ?? number(p.age) ?? 1000) < 1000 && "fast")} age={number(p.age)} took={number(p.took)} live={live} />
-      {approved && <span className="sf-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
-      {status === "error" && <span className="sf-tool-st" aria-label="Error">⊗</span>}
-      {status === "cancelled" && <span className="sf-tool-st" aria-label="Cancelled">⊘</span>}
-      {fold.enabled && !work && <span className="sf-chev" aria-hidden="true" />}
+      {status === "ask" && confirm === "card" && <span className="cb-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
+      <span className="cb-tool-sp" />
+      {p.note !== undefined && <span className="cb-tool-note">{spans(p.note)}</span>}
+      {exit !== undefined && <span className="cb-chip st-error cb-tool-exit">exit {exit}</span>}
+      <Clock className={classes("cb-tool-time", !live && (number(p.took) ?? number(p.age) ?? 1000) < 1000 && "fast")} age={number(p.age)} took={number(p.took)} live={live} />
+      {approved && <span className="cb-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
+      {status === "error" && <span className="cb-tool-st" aria-label="Error">⊗</span>}
+      {status === "cancelled" && <span className="cb-tool-st" aria-label="Cancelled">⊘</span>}
+      {fold.enabled && !work && <span className="cb-chev" aria-hidden="true" />}
       {command && !hasActions && <CopyCommand command={command} canAct={canAct} />}
-      {hasActions && <span className="sf-tool-acts">{actions.map(button => {
+      {hasActions && <span className="cb-tool-acts">{actions.map(button => {
         const id = showAction(button) ? text(button.id) : undefined;
         if (id === undefined) return null;
         const handlers = id === "toggle" ? fold.events : press(current => records(current.props.tools).some(action => action.id === id) ? id : undefined, act => {
@@ -234,13 +234,13 @@ function Tool(view: NodeView) {
           } else if (act === "select" || act === "activate") emit({ ev: act, item: node.id });
           else if (act !== "open" && act !== "zoom") emit({ ev: "action", act, ...(mods.current.length && { mods: mods.current }) });
         });
-        return <button type="button" key={id} className="sf-tool-act" {...ownClick({ ...handlers,
+        return <button type="button" key={id} className="cb-tool-act" {...ownClick({ ...handlers,
           onKeyUp: e => { readMods(e); handlers.onKeyUp(e); }, onClick: e => { readMods(e); handlers.onClick(e); } })}>
           {text(button.label) ?? id}{button.keys !== undefined && <Keys keys={button.keys} />}</button>;
       })}</span>}
     </div>
     {status === "ask" && <ToolApproval view={view} look={confirm} />}
-    {tail !== undefined && more}<div className="sf-tool-body" ref={body} hidden={hidden}><HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
+    {tail !== undefined && more}<div className="cb-tool-body" ref={body} hidden={hidden}><HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
   </div>;
 }
 
@@ -259,21 +259,21 @@ function Agent(view: NodeView) {
   const retry = object(p.retry) ? p.retry : undefined;
   const tool = running && object(p.tool) ? p.tool : undefined;
   return <div {...attrs} className={classes(attrs.className, `st-${status}`, fold.enabled && "collapsible", fold.closed && "collapsed", p.open === true && "open")}
-    style={{ ...attrs.style, "--sf-depth": Math.floor(Math.min(number(p.depth) ?? 0, 6)) } as CSSProperties}>
-    <div className="sf-agent-row" {...fold.head}>
-      <span className="sf-agent-g" aria-label={status}>{agentGlyph[status] ?? "○"}</span>
-      <span className="sf-agent-name">{text(p.name)}</span>
-      {typeof p.agent === "string" && <span className="sf-badge sf-agent-role">{p.agent}</span>}
+    style={{ ...attrs.style, "--cb-depth": Math.floor(Math.min(number(p.depth) ?? 0, 6)) } as CSSProperties}>
+    <div className="cb-agent-row" {...fold.head}>
+      <span className="cb-agent-g" aria-label={status}>{agentGlyph[status] ?? "○"}</span>
+      <span className="cb-agent-name">{text(p.name)}</span>
+      {typeof p.agent === "string" && <span className="cb-badge cb-agent-role">{p.agent}</span>}
       <Badges value={p.badges} />
-      <span className="sf-agent-task" title={text(p.task)}>{spans(p.task)}</span>
-      <span className="sf-agent-stats">
+      <span className="cb-agent-task" title={text(p.task)}>{spans(p.task)}</span>
+      <span className="cb-agent-stats">
         {model && <span className="model" title={model}>{typeof p.thinking === "string" && <i className="dot" data-span={p.thinking} />}{model.split("/").at(-1)}</span>}
         {!!number(stats.tools) && <span className="tools">{number(stats.tools)} tools</span>}
         {!!number(stats.requests) && <span className="req">{number(stats.requests)} req</span>}
         {cost > 0 && <span className="cost">{cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`}</span>}
-        <span className="sf-agent-summary">
+        <span className="cb-agent-summary">
           {running && number(stats.done) !== undefined && <span className="done">{Math.round((number(stats.done) ?? 0) * 100)}%</span>}
-          {percent !== undefined ? <span className={classes("sf-agent-meter", percent >= 90 ? "bad" : percent >= 75 && "warn")}
+          {percent !== undefined ? <span className={classes("cb-agent-meter", percent >= 90 ? "bad" : percent >= 75 && "warn")}
             title={text(stats.contextLabel) ?? `${percent}% context`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, percent)}>
             <i className="fill" style={{ width: `${Math.min(100, percent)}%` }} />
           </span> : tokens !== undefined && <span className="tok">{compact.format(tokens)}</span>}
@@ -281,10 +281,10 @@ function Agent(view: NodeView) {
         </span>
       </span>
     </div>
-    {retry ? <div className="sf-agent-now" title={text(retry.error)}>↻ retry {number(retry.attempt)}/{number(retry.max)} in <Clock className="time" age={number(retry.age) ?? 0} countdown={number(retry.delay) ?? 0} live /></div>
-      : tool && <div className="sf-agent-now"><span className="ic" aria-hidden="true"><Icon name={toolIcon(tool.name)} /></span><span className="tn">{text(tool.name)}</span>
+    {retry ? <div className="cb-agent-now" title={text(retry.error)}>↻ retry {number(retry.attempt)}/{number(retry.max)} in <Clock className="time" age={number(retry.age) ?? 0} countdown={number(retry.delay) ?? 0} live /></div>
+      : tool && <div className="cb-agent-now"><span className="ic" aria-hidden="true"><Icon name={toolIcon(tool.name)} /></span><span className="tn">{text(tool.name)}</span>
         <span className="intent">{spans(tool.intent)}</span><Clock className="time" age={number(tool.age)} live /></div>}
-    {children.length > 0 && <div className="sf-agent-kids" hidden={fold.closed}>{children}</div>}
+    {children.length > 0 && <div className="cb-agent-kids" hidden={fold.closed}>{children}</div>}
   </div>;
 }
 
@@ -293,16 +293,16 @@ const settled = (item: Record<string, unknown>) => item.status === "done" || ite
 const itemsOf = (value: unknown) => records(value).filter(item => typeof item.id === "string");
 
 function Items({ items }: { items: Record<string, unknown>[] }) {
-  return <div className="sf-ck-items">{items.map(item => {
+  return <div className="cb-ck-items">{items.map(item => {
     const state = pick(item.status, itemStates) ?? "pending";
-    return <div className={`sf-ck-item st-${state}`} key={text(item.id)}><span className="sf-ck-g" role="img" aria-label={state}>
+    return <div className={`cb-ck-item st-${state}`} key={text(item.id)}><span className="cb-ck-g" role="img" aria-label={state}>
       {state === "active" ? <i className="dot" /> : <Icon name={itemIcon[state]} />}</span>
-      <span className="sf-ck-t">{spans(item.text)}</span>{item.note !== undefined && <div className="sf-ck-note">{spans(item.note)}</div>}</div>;
+      <span className="cb-ck-t">{spans(item.text)}</span>{item.note !== undefined && <div className="cb-ck-note">{spans(item.note)}</div>}</div>;
   })}</div>;
 }
 
 function Ring({ done, total }: { done: number; total: number }) {
-  return <svg className="sf-ring" viewBox="0 0 16 16" aria-hidden="true">
+  return <svg className="cb-ring" viewBox="0 0 16 16" aria-hidden="true">
     <circle className="tr" cx="8" cy="8" r="6" /><circle className="fl" cx="8" cy="8" r="6" pathLength="1" strokeDasharray={`${total ? done / total : 0} 1`} />
   </svg>;
 }
@@ -332,7 +332,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
   const activate = () => {
-    const target = pill.current?.closest<HTMLElement>(".sf-surface") ?? null;
+    const target = pill.current?.closest<HTMLElement>(".cb-surface") ?? null;
     setHoverTarget(null);
     setHudTarget(value => value ? null : target);
     emit({ ev: "activate", item: "hud" });
@@ -351,7 +351,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       card.style.right = `${frame.right - anchor.right}px`;
     };
     if (!top) place();
-    const dock = button.closest(".sf-dock");
+    const dock = button.closest(".cb-dock");
     const sizes = top || typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
     for (const el of [surface, dock, button]) if (el) sizes?.observe(el);
     const dismiss = () => {
@@ -388,8 +388,8 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     // A lone phase whose title is null draws no header, as in Tern.
     const titled = phases.length !== 1 || (phase.title !== null && phase.title !== undefined);
     const closed = titled && (folds.get(id) ?? (typeof phase.collapsed === "boolean" ? phase.collapsed : complete));
-    return <div className={classes("sf-ck-phase", complete && "done", closed && "folded")} key={`${id}:${i}`}>
-      {titled && <button className="sf-ck-ph" type="button" aria-expanded={!closed} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>
+    return <div className={classes("cb-ck-phase", complete && "done", closed && "folded")} key={`${id}:${i}`}>
+      {titled && <button className="cb-ck-ph" type="button" aria-expanded={!closed} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>
         <Ring done={count} total={group.length} /><span className="t">{spans(phase.title)}</span><span className="n">{count}/{group.length}</span></button>}
       {!closed && <Items items={group} />}
     </div>;
@@ -397,20 +397,20 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}
     onPointerEnter={top ? event => {
       window.clearTimeout(hoverEnd.current);
-      if (event.pointerType === "mouse" && !hudTarget) setHoverTarget(event.currentTarget.closest<HTMLElement>(".sf-surface"));
+      if (event.pointerType === "mouse" && !hudTarget) setHoverTarget(event.currentTarget.closest<HTMLElement>(".cb-surface"));
     } : undefined}
     onPointerLeave={top ? () => { hoverEnd.current = window.setTimeout(() => setHoverTarget(null), 160); } : undefined}>
-    {anchored ? <><button ref={pill} className={top ? "sf-member-task" : "sf-ck-pill"} type="button" aria-expanded={open}
+    {anchored ? <><button ref={pill} className={top ? "cb-member-task" : "cb-ck-pill"} type="button" aria-expanded={open}
       aria-label={top ? `Tasks, ${completed}/${tasks.length}` : undefined} {...hud}>
-      {top ? <><Icon name="list-checks" /><span className="sf-member-task-bars" aria-hidden="true">{tasks.map(item =>
+      {top ? <><Icon name="list-checks" /><span className="cb-member-task-bars" aria-hidden="true">{tasks.map(item =>
         <i key={text(item.id)} data-state={text(item.status)} />)}</span></> : <><Ring done={done} total={items.length} />
         <span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span></>}
       <span className="n">{completed}/{top ? tasks.length : items.length}</span></button>
       {/* Paint the list outside the dock's clip. */}
-      {surface && <>{top ? <div ref={popup} className="sf-checklist sf-ck-pop sf-member-checklist">{list()}</div> :
-        createPortal(<div ref={popup} className="sf-checklist sf-ck-pop">{list()}</div>, surface)}</>}</> : mode === "reminder" ? <>
-      <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setReminderOpen(!open); } })}>
-        <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
+      {surface && <>{top ? <div ref={popup} className="cb-checklist cb-ck-pop cb-member-checklist">{list()}</div> :
+        createPortal(<div ref={popup} className="cb-checklist cb-ck-pop">{list()}</div>, surface)}</>}</> : mode === "reminder" ? <>
+      <button className="cb-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setReminderOpen(!open); } })}>
+        <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="cb-chev" /></button>
       {open && <Items items={items.filter(item => !settled(item))} />}</> : list()}
   </div>;
 }
@@ -438,17 +438,17 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
   const label = text(p.line) ?? text(p.cmd);
   return <div {...attrs} className={classes(attrs.className, !running && exit !== undefined && "failed")}
     data-role={attrs["data-role"] ?? (lens ? `lens.${lens}` : undefined)} data-state={running ? "running" : "done"} data-view={isRaw ? "raw" : "native"}>
-    <div className="sf-block-bar"><span className="sf-block-lens" title={text(p.cmd)}><span className="sf-block-ic" aria-hidden="true"><Icon name={lensIcon} /></span><span className="lbl">{label}</span></span>
-      {native && raw && <div className="sf-block-seg" role="group" aria-label="Output">
-        <button type="button" className={classes("sf-block-opt", !isRaw && "on")} aria-pressed={!isRaw} {...ownClick({ onClick: () => setShowRaw(false) })}>Native</button>
-        <button type="button" className={classes("sf-block-opt", isRaw && "on")} aria-pressed={isRaw} {...ownClick({ onClick: () => setShowRaw(true) })}>Raw</button></div>}
-      {rawText && <button type="button" className="sf-block-copy" aria-label="Copy output" {...ownClick({ onClick: () => {
+    <div className="cb-block-bar"><span className="cb-block-lens" title={text(p.cmd)}><span className="cb-block-ic" aria-hidden="true"><Icon name={lensIcon} /></span><span className="lbl">{label}</span></span>
+      {native && raw && <div className="cb-block-seg" role="group" aria-label="Output">
+        <button type="button" className={classes("cb-block-opt", !isRaw && "on")} aria-pressed={!isRaw} {...ownClick({ onClick: () => setShowRaw(false) })}>Native</button>
+        <button type="button" className={classes("cb-block-opt", isRaw && "on")} aria-pressed={isRaw} {...ownClick({ onClick: () => setShowRaw(true) })}>Raw</button></div>}
+      {rawText && <button type="button" className="cb-block-copy" aria-label="Copy output" {...ownClick({ onClick: () => {
         navigator.clipboard?.writeText(rawText.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")).catch(() => {});
       } })}>Copy</button>}
     </div>
-    <div className="sf-block-body">{selected && child(selected)}</div>
-    {!running && (exit !== undefined || took > 1000) && <div className="sf-block-foot">
-      {exit !== undefined && <span className="sf-badge" data-tone="error">exit {exit}</span>}{took > 1000 && <span className="sf-block-took">{formatTime(took)}</span>}</div>}
+    <div className="cb-block-body">{selected && child(selected)}</div>
+    {!running && (exit !== undefined || took > 1000) && <div className="cb-block-foot">
+      {exit !== undefined && <span className="cb-badge" data-tone="error">exit {exit}</span>}{took > 1000 && <span className="cb-block-took">{formatTime(took)}</span>}</div>}
   </div>;
 }
 

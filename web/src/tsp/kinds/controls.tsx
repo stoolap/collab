@@ -25,13 +25,13 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   // The page draws no esc key cap on a button: the title still names the key.
   const caps = keys.filter(key => !/^esc(ape)?$/i.test(key!));
   return <button type="button" {...attrs} {...handlers} aria-label={close ? "Close (Esc)" : attrs["aria-label"]}
-    className={classes(attrs.className, !disabled && !busy && "sf-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
+    className={classes(attrs.className, !disabled && !busy && "cb-act", p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
     data-variant={close ? "quiet" : pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={close ? "md" : groupSize ?? pick(p.size, sizes) ?? "md"}
     title={reason ?? (close ? "Close (Esc)" : attrs.title) ?? (label && keys.length ? `${label}  ${keys.join(" ")}` : undefined)}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
-    {busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : icon && <span className="sf-btn-ic"><Icon name={icon} /></span>}
-    {label && <span className="sf-btn-label">{label}</span>}
-    {caps.length > 0 && <Keys keys={caps} attrs={{ className: "sf-kbd" }} />}
+    {busy ? <span className="cb-btn-ic"><span className="cb-orbit"><i /></span></span> : icon && <span className="cb-btn-ic"><Icon name={icon} /></span>}
+    {label && <span className="cb-btn-label">{label}</span>}
+    {caps.length > 0 && <Keys keys={caps} attrs={{ className: "cb-kbd" }} />}
   </button>;
 }
 
@@ -40,10 +40,10 @@ function ComposerAction({ node, attrs, press, emit }: NodeView) {
   const click = action(node, "click");
   const handlers = ownClick(press(current => action(current, "click"), act => emit({ ev: "action", act })));
   return <button type="button" {...attrs} {...handlers}
-    className={classes(attrs.className, "sf-button only-ic", !!click && "sf-act")}
+    className={classes(attrs.className, "cb-button only-ic", !!click && "cb-act")}
     data-variant={stop ? "danger" : "primary"}
     aria-label={attrs["aria-label"] ?? (stop ? "Stop" : "Send")} disabled={!click}>
-    <span aria-hidden="true" className="sf-btn-ic"><Icon name={stop ? "square" : "corner-down-right"} /></span>
+    <span aria-hidden="true" className="cb-btn-ic"><Icon name={stop ? "square" : "corner-down-right"} /></span>
   </button>;
 }
 
@@ -55,7 +55,7 @@ export const composerRoles = {
 
 function Buttons({ node: { props: p }, attrs, children }: NodeView) {
   const variant = pick(p.variant, ["split", "toolbar"]) ?? "joined";
-  return <div {...attrs} className={classes(attrs.className, "sf-tint")} data-variant={variant} data-size={pick(p.size, sizes) ?? "md"}
+  return <div {...attrs} className={classes(attrs.className, "cb-tint")} data-variant={variant} data-size={pick(p.size, sizes) ?? "md"}
     role={variant === "toolbar" ? "toolbar" : "group"} aria-label={text(p.label) ?? attrs["aria-label"]}>{children}</div>;
 }
 
@@ -70,7 +70,7 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   const scroller = useRef<HTMLDivElement>(null);
   const lines = object(p.max) ? number(p.max.lines) : undefined;
   const share = typeof p.max === "number" && p.max > 0 ? p.max : undefined;
-  const max = lines ? `calc(${lines} * var(--sf-row))` : share ? `${share * 100}vh` : undefined;
+  const max = lines ? `calc(${lines} * var(--cb-row))` : share ? `${share * 100}vh` : undefined;
   const viewport = !!max || !!attrs.style?.maxHeight || !!number(p.grow) || p.grow === true;
   const selected = text(p.selected);
   // SDK handlers are not on the wire. A list that reports a selection looks interactive;
@@ -87,11 +87,11 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
     else if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
   }, [selected, max, viewport]);
   const empty = !node.children.length;
-  return <div {...attrs} role="listbox" className={classes(attrs.className, viewport && "sf-viewport")}>
-    <div ref={scroller} className={classes("sf-list-scroll", empty && "sf-hidden")} style={{ maxHeight: max }}>
-      <div className="sf-list-slot"><ListMode.Provider value={mode}>{children}</ListMode.Provider></div>
+  return <div {...attrs} role="listbox" className={classes(attrs.className, viewport && "cb-viewport")}>
+    <div ref={scroller} className={classes("cb-list-scroll", empty && "cb-hidden")} style={{ maxHeight: max }}>
+      <div className="cb-list-slot"><ListMode.Provider value={mode}>{children}</ListMode.Provider></div>
     </div>
-    <div className={classes("sf-list-empty", (!empty || p.empty == null) && "sf-hidden")}>{spans(p.empty)}</div>
+    <div className={classes("cb-list-empty", (!empty || p.empty == null) && "cb-hidden")}>{spans(p.empty)}</div>
   </div>;
 }
 
@@ -136,7 +136,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
   return <div {...attrs} {...click} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off",
-      !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "sf-act")}
+      !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "cb-act")}
     // As Tern does: each click of a double click selects, but an item's own action runs once.
     onClick={e => {
       if (e.detail <= 1) return click.onClick(e);
@@ -144,12 +144,12 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
       if (!itemAction(node, "click") && !disabled && canAct()) send(undefined, "select");
     }}
     onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
-    <span className={classes("sf-item-ic", !icon && !mark && "sf-hidden")}>{mark ?? <Icon name={icon} />}</span>
-    {children.length ? <span className="sf-item-field">{children}</span>
-      : <span className="sf-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}
-    <span className={classes("sf-item-detail", p.detail == null && "sf-hidden")}>{spans(p.detail)}</span>
-    <span className={classes("sf-item-value", !plain(p.value) && "sf-hidden")}>{spans(p.value)}</span>
-    {Array.isArray(p.hint) && p.hint.length > 0 && <Keys keys={p.hint} attrs={{ className: "sf-item-hint" }} />}
+    <span className={classes("cb-item-ic", !icon && !mark && "cb-hidden")}>{mark ?? <Icon name={icon} />}</span>
+    {children.length ? <span className="cb-item-field">{children}</span>
+      : <span className="cb-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}
+    <span className={classes("cb-item-detail", p.detail == null && "cb-hidden")}>{spans(p.detail)}</span>
+    <span className={classes("cb-item-value", !plain(p.value) && "cb-hidden")}>{spans(p.value)}</span>
+    {Array.isArray(p.hint) && p.hint.length > 0 && <Keys keys={p.hint} attrs={{ className: "cb-item-hint" }} />}
   </div>;
 }
 
@@ -163,18 +163,18 @@ function Field({ node: { props: p }, attrs, children }: NodeView) {
   const hasLabel = p.label != null && plain(p.label) !== "";
   const width = variant === "grid" ? extent(p.labelWidth) ?? extent("12ch") : undefined;
   return <div {...attrs} role="group" data-variant={variant}
-    style={{ ...attrs.style, ...(width ? { "--sf-field-lw": width } : {}) } as CSSProperties}
+    style={{ ...attrs.style, ...(width ? { "--cb-field-lw": width } : {}) } as CSSProperties}
     aria-labelledby={hasLabel ? `${id}-label` : undefined} aria-describedby={hasNote ? `${id}-note` : undefined}
     className={classes(attrs.className, error && "bad", warning && "warn", p.required === true && "req", !hasLabel && "nolbl", !hasNote && "nonote")}>
-    <div className="sf-field-lbl" id={`${id}-label`}>
-      {variant === "row" && (error || warning) && <span className="sf-field-ic"><Icon name="warn" /></span>}
-      <span className="sf-field-t">{spans(p.label)}</span>
-      <span className={classes("sf-field-req", p.required !== true && "sf-hidden")} title="Required">*</span>
+    <div className="cb-field-lbl" id={`${id}-label`}>
+      {variant === "row" && (error || warning) && <span className="cb-field-ic"><Icon name="warn" /></span>}
+      <span className="cb-field-t">{spans(p.label)}</span>
+      <span className={classes("cb-field-req", p.required !== true && "cb-hidden")} title="Required">*</span>
     </div>
-    <div className="sf-field-ctl">{children}</div>
-    <div className="sf-field-note" id={`${id}-note`} role={error || warning ? "alert" : undefined}>
-      {(error || warning) && <span className="sf-field-ic"><Icon name="warn" /></span>}
-      <span className="sf-field-msg">{hasNote ? spans(note) : null}</span>
+    <div className="cb-field-ctl">{children}</div>
+    <div className="cb-field-note" id={`${id}-note`} role={error || warning ? "alert" : undefined}>
+      {(error || warning) && <span className="cb-field-ic"><Icon name="warn" /></span>}
+      <span className="cb-field-msg">{hasNote ? spans(note) : null}</span>
     </div>
   </div>;
 }

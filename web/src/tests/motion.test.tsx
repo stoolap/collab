@@ -46,8 +46,8 @@ test("only changed whole-second digits roll in the working row", () => {
     node("time", "elapsed", { age: 839_000 }), node("tenths", "elapsed", { age: 1000 }),
     node("stopped", "elapsed", { stopped: 839_000 }),
   ] }, node("other", "elapsed", { age: 839_000 })]);
-  const slots = v.$$(".sf-elapsed-roll");
-  const rolls = () => v.$$(".sf-elapsed-roll[data-phase]").map(digit => [digit.dataset.from, digit.textContent, digit.dataset.phase]);
+  const slots = v.$$(".cb-elapsed-roll");
+  const rolls = () => v.$$(".cb-elapsed-roll[data-phase]").map(digit => [digit.dataset.from, digit.textContent, digit.dataset.phase]);
   expect(slots).toHaveLength(4);
   expect(rolls()).toEqual([]);
   tick(1000);
@@ -58,7 +58,7 @@ test("only changed whole-second digits roll in the working row", () => {
   expect(v.node("tenths").textContent).toBe("2.0s");
   tick(1000);
   expect(rolls()).toEqual([["3", "4", "1"], ["5", "0", "1"], ["0", "1", "0"]]);
-  v.$$(".sf-elapsed-roll").forEach((digit, index) => expect(digit).toBe(slots[index]));
+  v.$$(".cb-elapsed-roll").forEach((digit, index) => expect(digit).toBe(slots[index]));
 });
 
 test("only the member card timer drops seconds at the minute boundary", () => {
@@ -164,7 +164,7 @@ test("progress clamps and rounds its value and is indeterminate without one", ()
   expect(["main.zero", "main.part", "main.full", "main.over", "main.error", "main.bare"].map(now)).toEqual(["10", "43", "100", "100", "60", "25"]);
   expect(v.node("main.indeterminate").className).toContain("indeterminate");
   expect(now("main.indeterminate")).toBeNull();
-  expect(v.node("main.bare").querySelector(".lbl")!.className).toContain("sf-hidden");
+  expect(v.node("main.bare").querySelector(".lbl")!.className).toContain("cb-hidden");
   expect(v.node("main.part").getAttribute("role")).toBe("progressbar");
 });
 
@@ -174,29 +174,29 @@ test("meter shapes, levels, parts, blocks and marks follow Tern", () => {
   const m = (id: string) => v.node(id);
   expect([m("main.bars.sm.m"), m("main.bars.md.m"), m("main.bars.lg.m")].map(el => [el.dataset.size, el.dataset.level ?? "", el.getAttribute("aria-valuenow")]))
     .toEqual([["sm", "", "30"], ["md", "warn", "72"], ["lg", "bad", "95"]]);
-  expect(m("main.bars.sm.m").querySelector(".sf-mt-total")!.textContent).toBe("of 200K");
-  const parts = Array.from(m("main.bars.parts.m").querySelectorAll<HTMLElement>(".sf-mt-part"));
+  expect(m("main.bars.sm.m").querySelector(".cb-mt-total")!.textContent).toBe("of 200K");
+  const parts = Array.from(m("main.bars.parts.m").querySelectorAll<HTMLElement>(".cb-mt-part"));
   expect(parts.map(part => [part.style.left, part.style.width, part.className])).toEqual([
-    ["0%", "42%", "sf-mt-part first"], ["42%", "8%", "sf-mt-part"], ["50%", "10%", "sf-mt-part last hatch"]]);
+    ["0%", "42%", "cb-mt-part first"], ["42%", "8%", "cb-mt-part"], ["50%", "10%", "cb-mt-part last hatch"]]);
   expect(m("main.bars.parts.m").title).toBe("used 42% · cache 8% · reserved 10%");
   expect(m("main.bars.parts.m").getAttribute("aria-valuenow")).toBe("60");
-  expect(Array.from(m("main.bars.marks.m").querySelectorAll<HTMLElement>(".sf-mt-mark")).map(mark => [mark.style.left, mark.dataset.tone, mark.title]))
+  expect(Array.from(m("main.bars.marks.m").querySelectorAll<HTMLElement>(".cb-mt-mark")).map(mark => [mark.style.left, mark.dataset.tone, mark.title]))
     .toEqual([["50%", "warning", "half"], ["80%", "error", "limit"]]);
   expect(m("main.shapes.blocks").querySelectorAll("i").length).toBe(20);
   expect(m("main.shapes.blocks").querySelectorAll("i.on").length).toBe(7);
   expect(m("main.shapes.steps").dataset.steps).toBe("8");
   expect(m("main.shapes.steps").querySelectorAll("i.on").length).toBe(4);
   expect(m("main.shapes.ring").querySelector(".arc")!.getAttribute("stroke-dasharray")).toBe("65 100");
-  expect(m("main.shapes.wave").querySelector("canvas.sf-mt-wave")).not.toBeNull();
+  expect(m("main.shapes.wave").querySelector("canvas.cb-mt-wave")).not.toBeNull();
 });
 
 test("a meter mark with an act sends it, and a meter without a value is unknown", () => {
   const v = mount();
   v.draw([node("m", "meter", { value: 0.4, marks: [{ at: 0.9, act: "compact", icon: "info" }, { at: 2 }, { tone: "error" }] }), node("u", "meter"),
     node("b", "meter", { style: "blocks", parts: [{ value: 0.26 }, { value: 0.26, token: "track" }, { value: 0.9, hatch: true }] })]);
-  const marks = v.$$('[data-id="m"] .sf-mt-mark');
+  const marks = v.$$('[data-id="m"] .cb-mt-mark');
   expect(marks.map(mark => [mark.style.left, mark.getAttribute("role")])).toEqual([["90%", "button"], ["100%", null]]);
-  expect(v.$('[data-id="m"] .sf-mt-track').className).toContain("gapped");
+  expect(v.$('[data-id="m"] .cb-mt-track').className).toContain("gapped");
   fireEvent.pointerDown(marks[0], { button: 0 });
   fireEvent.click(marks[0], { detail: 1 });
   expect(v.sent).toEqual([{ ev: "action", id: "m", act: "compact", sf: "s" }]);
@@ -212,21 +212,21 @@ test("spinner, shimmer, effort and stats draw Tern's DOM and names", () => {
   v.play("spinner");
   expect(v.node("main.braille").getAttribute("role")).toBe("img");
   expect(v.node("main.braille").getAttribute("aria-label")).toBe("braille (default)");
-  expect(v.node("main.braille").querySelectorAll(".sf-spin.braille .strip > span").length).toBe(10);
-  expect(v.node("main.dots").querySelectorAll(".sf-dots > i").length).toBe(3);
-  expect(v.node("main.orbit").querySelector(".sf-orbit")).not.toBeNull();
-  expect(v.node("main.mark").querySelector(".sf-spindle")).not.toBeNull();
-  expect(v.node("main.starburst").querySelector(".lbl .sf-t-muted")!.textContent).toBe("thinking");
+  expect(v.node("main.braille").querySelectorAll(".cb-spin.braille .strip > span").length).toBe(10);
+  expect(v.node("main.dots").querySelectorAll(".cb-dots > i").length).toBe(3);
+  expect(v.node("main.orbit").querySelector(".cb-orbit")).not.toBeNull();
+  expect(v.node("main.mark").querySelector(".cb-spindle")).not.toBeNull();
+  expect(v.node("main.starburst").querySelector(".lbl .cb-t-muted")!.textContent).toBe("thinking");
   expect([v.node("main.bare.s").getAttribute("role"), v.node("main.bare.s").getAttribute("aria-label")]).toEqual([null, "Loading"]);
-  expect(v.node("main.bare.s").querySelector(".lbl")!.className).toContain("sf-hidden");
+  expect(v.node("main.bare.s").querySelector(".lbl")!.className).toContain("cb-hidden");
   view!.done();
 
   const s = mount();
   s.play("shimmer");
   expect(s.node("main.kitt").className).toContain("kitt");
   expect(s.node("main.live").getAttribute("aria-label")).toBe("Text appended later");
-  expect(s.node("main.palette").style.getPropertyValue("--sh-hi")).toBe("var(--sf-ink-accent)");
-  expect(s.node("main.spans").querySelector(".sf-fx-shimmer .sf-t-path")!.textContent).toBe("src/lib.rs");
+  expect(s.node("main.palette").style.getPropertyValue("--sh-hi")).toBe("var(--cb-ink-accent)");
+  expect(s.node("main.spans").querySelector(".cb-fx-shimmer .cb-t-path")!.textContent).toBe("src/lib.rs");
   view!.done();
 
   const e = mount();
@@ -241,9 +241,9 @@ test("spinner, shimmer, effort and stats draw Tern's DOM and names", () => {
 
   const t = mount();
   t.play("stats");
-  const tiles = Array.from(t.node("main.four").querySelectorAll<HTMLElement>(".sf-stat"));
-  expect(tiles.map(tile => [tile.querySelector(".sf-stat-label")!.textContent, tile.querySelector(".sf-stat-value")!.textContent,
-    tile.querySelector(".sf-stat-sub")?.textContent ?? null, tile.dataset.tone ?? null, tile.title || null])).toEqual([
+  const tiles = Array.from(t.node("main.four").querySelectorAll<HTMLElement>(".cb-stat"));
+  expect(tiles.map(tile => [tile.querySelector(".cb-stat-label")!.textContent, tile.querySelector(".cb-stat-value")!.textContent,
+    tile.querySelector(".cb-stat-sub")?.textContent ?? null, tile.dataset.tone ?? null, tile.title || null])).toEqual([
     ["Requests", "12,480", "last 15 min", null, null], ["Error rate", "0.42%", "2 degraded", "error", null],
     ["p95", "182 ms", null, null, "95th percentile latency"], ["Spend today", "$4.10", null, "success", null]]);
   expect(t.node("main.four").getAttribute("role")).toBe("list");

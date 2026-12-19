@@ -173,15 +173,15 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
   }
 
   let index = 0;
-  return <div ref={panel} className="sf-overlay at-side side-left sf-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
+  return <div ref={panel} className="cb-overlay at-side side-left cb-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     e.preventDefault(); e.stopPropagation(); close();
   }}>
-    <button type="button" tabIndex={-1} aria-label="Close project files" className="sf-ov-dim sf-file-away" {...localButton(close)} />
-    <aside ref={card} id={id} className="sf-ov-card sf-file-card" aria-label="Project files" tabIndex={-1}>
-      <header className="sf-ov-head">
-        <span className="sf-ov-ic"><Icon name="folder" /></span><span className="sf-ov-title" title={root}>{rootName}</span>
-        <span className="sf-ov-end">
+    <button type="button" tabIndex={-1} aria-label="Close project files" className="cb-ov-dim cb-file-away" {...localButton(close)} />
+    <aside ref={card} id={id} className="cb-ov-card cb-file-card" aria-label="Project files" tabIndex={-1}>
+      <header className="cb-ov-head">
+        <span className="cb-ov-ic"><Icon name="folder" /></span><span className="cb-ov-title" title={root}>{rootName}</span>
+        <span className="cb-ov-end">
           <button type="button" aria-label={copyStatus ?? "Copy project path"} title={copyStatus ?? "Copy project path"} {...localButton(() => write(root))}>
             <Icon name={copyStatus === "Copied" ? "check" : "copy"} />
           </button>
@@ -189,22 +189,22 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
           <button type="button" aria-label="Close project files" title="Close project files (Esc)" {...localButton(close)}><Icon name="x" /></button>
         </span>
       </header>
-      <div className="sf-ov-body sf-file-rows" role="tree" aria-label={rootName}>
+      <div className="cb-ov-body cb-file-rows" role="tree" aria-label={rootName}>
         {rows.map(row => {
-          const style = { "--sf-file-depth": row.depth - 1 } as CSSProperties;
-          if (!row.entry) return <div key={`note:${row.path}`} className="sf-file-note" role={row.error ? "alert" : "status"} style={style}>{row.note}</div>;
+          const style = { "--cb-file-depth": row.depth - 1 } as CSSProperties;
+          if (!row.entry) return <div key={`note:${row.path}`} className="cb-file-note" role={row.error ? "alert" : "status"} style={style}>{row.note}</div>;
           const at = index++;
           const isOpen = row.entry.dir ? expanded.has(row.path) : undefined;
           const recorded = !row.entry.dir && changed?.has(row.path);
           return <button key={row.path} type="button" role="treeitem" aria-level={row.depth} aria-expanded={isOpen} tabIndex={row.path === active ? 0 : -1}
-            className="sf-file-row" style={style} title={row.entry.name}
+            className="cb-file-row" style={style} title={row.entry.name}
             aria-label={recorded ? `${row.entry.name}, recorded changes` : undefined}
             ref={element => { if (element) buttons.current.set(row.path, element); else buttons.current.delete(row.path); }}
             onFocus={() => focus(row.path)} onKeyDown={event => keys(event, row, at)} onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); choose(row, e.currentTarget); }}>
-            <span className="sf-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
-            <Icon name={row.icon} /><span className="sf-file-name">{row.entry.name}</span>
-            {recorded && <span className="sf-file-changed" title="Recorded changes"><Icon name="diff" /></span>}
+            <span className="cb-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
+            <Icon name={row.icon} /><span className="cb-file-name">{row.entry.name}</span>
+            {recorded && <span className="cb-file-changed" title="Recorded changes"><Icon name="diff" /></span>}
           </button>;
         })}
       </div>
@@ -230,7 +230,7 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
   const enter = useRef(false);
   const id = useId();
   useLayoutEffect(() => {
-    setLayer(trigger.current?.closest(".sf-surface")?.querySelector(":scope > .sf-layer") ?? null);
+    setLayer(trigger.current?.closest(".cb-surface")?.querySelector(":scope > .cb-layer") ?? null);
   }, []);
   useLayoutEffect(() => {
     const el = panel.current;
@@ -269,7 +269,7 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
     if (view.rail) showFolder(rootPath);
   }
   const attrs = { ...view.attrs, ...localButton(toggle),
-    className: classes(view.attrs.className, "sf-act"), title: pref.shown ? "Close project files" : "Open project files",
+    className: classes(view.attrs.className, "cb-act"), title: pref.shown ? "Close project files" : "Open project files",
     role: "button", tabIndex: 0, "aria-label": "Project files", "aria-expanded": pref.shown, "aria-controls": pref.shown ? id : undefined,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key !== "Enter" && e.key !== " ") return;

@@ -239,9 +239,9 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
         const target = ${target};
         const rect = target.getBoundingClientRect();
         const composer = target.closest('[data-composer-part="composer"]').getBoundingClientRect();
-        const mark = target.querySelector('.sf-btn-ic').getBoundingClientRect();
+        const mark = target.querySelector('.cb-btn-ic').getBoundingClientRect();
         const style = getComputedStyle(target);
-        const square = getComputedStyle(target.querySelector('.sf-btn-ic'), '::before');
+        const square = getComputedStyle(target.querySelector('.cb-btn-ic'), '::before');
         const midY = r => r.top + r.height / 2;
         const round = Math.round;
         const luminance = rgb => rgb.match(/\\d+/g).map(value => {
@@ -257,9 +257,9 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
           square: [square.width, square.height, square.borderRadius, square.backgroundColor === style.color],
           background: style.backgroundColor,
           contrast: (colors[0] + .05) / (colors[1] + .05),
-          centered: [...root.querySelectorAll('[data-composer-part="extras"] .sf-seg')].every(seg =>
+          centered: [...root.querySelectorAll('[data-composer-part="extras"] .cb-seg')].every(seg =>
             Math.abs(midY(seg.getBoundingClientRect()) - midY(rect)) <= 1),
-          box: [rect.toJSON(), composer.toJSON(), root.querySelector('.sf-editor').getBoundingClientRect().toJSON()],
+          box: [rect.toJSON(), composer.toJSON(), root.querySelector('.cb-editor').getBoundingClientRect().toJSON()],
           fits: composer.left >= 0 && composer.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
         };
       })()`);

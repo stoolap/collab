@@ -36,11 +36,11 @@ function elapsed(ms: number) {
 }
 
 function Mark({ mark, className }: { mark: Rec; className?: string }) {
-  const pixel = pixelMark(mark, classes("pk-mark", className));
+  const pixel = pixelMark(mark, classes("cb-picker-mark", className));
   if (pixel) return pixel;
   const name = text(mark.text) ?? "";
   const icon = Icon({ name: text(mark.icon) });
-  return <span className={classes("pk-mark", !!icon && "logo", className)} style={faceStyle(text(mark.seed) ?? name)}
+  return <span className={classes("cb-picker-mark", !!icon && "logo", className)} style={faceStyle(text(mark.seed) ?? name)}
     aria-hidden="true">{icon ?? initialsOf(name)}</span>;
 }
 
@@ -48,17 +48,17 @@ function Lead({ item }: { item: Rec }) {
   const dot = pick(item.dot, ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]);
   const icon = text(item.icon) ?? text(item.role);
   const face = object(item.mark) ? <Mark mark={item.mark} /> : Icon({ name: icon === "settings" ? "sliders" : icon });
-  if (!face && !dot) return <span className="pk-lead none" />;
-  return <span className="pk-lead">{face}{dot && <span className={classes("pk-dot", !!face && "corner")} data-tone={dot} />}</span>;
+  if (!face && !dot) return <span className="cb-picker-lead none" />;
+  return <span className="cb-picker-lead">{face}{dot && <span className={classes("cb-picker-dot", !!face && "corner")} data-tone={dot} />}</span>;
 }
 
 function Fact({ value, column, index }: { value: unknown; column: Rec; index: number }) {
   const format = pick(column.format, Object.keys(widths)) ?? "text";
   const n = typeof value === "number" && Number.isFinite(value) ? value : undefined;
   const body = format === "bar" && n !== undefined && n >= 0 && n <= 1
-    ? <span className="pk-meter"><i className="grow" style={{ width: `${n * 100}%` }} /></span>
+    ? <span className="cb-picker-meter"><i className="grow" style={{ width: `${n * 100}%` }} /></span>
     : format === "elapsed" && n !== undefined ? elapsed(n) : n !== undefined ? compact(n) : spans(value);
-  return <span className={`pk-fact c${index} f-${format}`} style={{ width: columnWidth(column) }}>{body}</span>;
+  return <span className={`cb-picker-fact c${index} f-${format}`} style={{ width: columnWidth(column) }}>{body}</span>;
 }
 
 function columnWidth(column: Rec) {
@@ -71,7 +71,7 @@ function Label({ item, hits }: { item: Rec; hits: [number, number][] }) {
   const label = plain(item.label);
   const mono = item.mono === true;
   const split = mono && typeof item.label === "string" && label.includes("/") && !hits.length ? label.lastIndexOf("/") + 1 : 0;
-  return <span className={classes("pk-label", mono && "mono", split > 0 && "path")}>
+  return <span className={classes("cb-picker-label", mono && "mono", split > 0 && "path")}>
     {split ? <><span className="dir">{label.slice(0, split)}</span><span className="name">{label.slice(split)}</span></> : spans(item.label, hits)}
   </span>;
 }
@@ -81,11 +81,11 @@ function Tags({ item }: { item: Rec }) {
   const chips = recs(item.chips);
   if (!badges.length && !chips.length) return null;
   const rest = badges.slice(3);
-  return <span className="pk-tags">
-    {badges.slice(0, 3).map((badge, i) => <span key={i} className="pk-badge sf-tint" data-tone={text(badge.tone)} title={text(badge.title)}>{text(badge.text)}</span>)}
-    {rest.length > 0 && <span className="pk-badge sf-tint more" title={rest.map(badge => text(badge.text)).join(", ")}>+{rest.length}</span>}
-    {chips.map((chip, i) => <span key={`c${i}`} className={classes("pk-chip", chip.on === true && "on", chip.auto === true && "auto")}>
-      {text(chip.dot) && <span className="pk-cdot" data-span={text(chip.dot)} />}{text(chip.text)}</span>)}
+  return <span className="cb-picker-tags">
+    {badges.slice(0, 3).map((badge, i) => <span key={i} className="cb-picker-badge cb-tint" data-tone={text(badge.tone)} title={text(badge.title)}>{text(badge.text)}</span>)}
+    {rest.length > 0 && <span className="cb-picker-badge cb-tint more" title={rest.map(badge => text(badge.text)).join(", ")}>+{rest.length}</span>}
+    {chips.map((chip, i) => <span key={`c${i}`} className={classes("cb-picker-chip", chip.on === true && "on", chip.auto === true && "auto")}>
+      {text(chip.dot) && <span className="cb-picker-cdot" data-span={text(chip.dot)} />}{text(chip.text)}</span>)}
   </span>;
 }
 
@@ -229,18 +229,18 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   const firstGroup = listed.findIndex(entry => "group" in entry);
   const colhead = heads && !win && firstGroup !== 0;
   const facts = (value: (column: Rec, i: number) => ReactNode, cls?: string) =>
-    <div className={classes("pk-facts", cls)}>{columns.map((column, i) => value(column, i))}</div>;
-  const headFacts = facts((column, i) => <span key={i} className={`pk-fact pk-fh c${i} f-${pick(column.format, Object.keys(widths)) ?? "text"}`}
+    <div className={classes("cb-picker-facts", cls)}>{columns.map((column, i) => value(column, i))}</div>;
+  const headFacts = facts((column, i) => <span key={i} className={`cb-picker-fact cb-picker-fh c${i} f-${pick(column.format, Object.keys(widths)) ?? "text"}`}
     style={{ width: columnWidth(column) }}>{text(column.head)}</span>);
-  const curSlot = (on: boolean) => <span className="pk-cur">{on && <Icon name="check" />}</span>;
+  const curSlot = (on: boolean) => <span className="cb-picker-cur">{on && <Icon name="check" />}</span>;
 
   const row = (entry: Entry, index: number) => {
     const style = win ? { position: "absolute", top: index * rowHeight, left: 0, right: 0, height: rowHeight } as CSSProperties : undefined;
-    if ("pending" in entry) return <div key={`p${index}`} className="pk-row pend" style={style} aria-hidden="true"><span className="pk-sk" /></div>;
+    if ("pending" in entry) return <div key={`p${index}`} className="cb-picker-row pend" style={style} aria-hidden="true"><span className="cb-picker-sk" /></div>;
     if ("group" in entry) {
       const count = number(entry.group.count);
-      return <div key={`g${index}`} className="pk-row grp" role="presentation">
-        <span className="pk-gl">{spans(entry.group.label)}{count !== undefined && <span className="pk-gc">{thousands(count)}</span>}</span>
+      return <div key={`g${index}`} className="cb-picker-row grp" role="presentation">
+        <span className="cb-picker-gl">{spans(entry.group.label)}{count !== undefined && <span className="cb-picker-gc">{thousands(count)}</span>}</span>
         {index === firstGroup && heads && <>{headFacts}{curSlot(false)}</>}
       </div>;
     }
@@ -248,21 +248,21 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     const off = reason(item.disabled);
     const hits = hitsOf(object(allHits) && Object.hasOwn(allHits, id) ? allHits[id] : item.hits);
     const isSel = id === selected;
-    return <div key={id} id={`pk-${id}`} role="option" aria-selected={isSel} aria-disabled={off || undefined} style={style}
-      className={classes("pk-row", !off && "sf-act", isSel && "sel", current.has(id) && "cur", off && "off")} data-pk="row" data-v={id}
+    return <div key={id} id={`cb-picker-${id}`} role="option" aria-selected={isSel} aria-disabled={off || undefined} style={style}
+      className={classes("cb-picker-row", !off && "cb-act", isSel && "sel", current.has(id) && "cur", off && "off")} data-pk="row" data-v={id}
       data-tone={text(item.tone)} title={text(item.disabled) ?? text(item.title)}
       onClick={e => click(e, item)}>
       <Lead item={item} />
-      <div className="pk-txt"><div className="pk-l1">
+      <div className="cb-picker-txt"><div className="cb-picker-l1">
         <Label item={item} hits={hits} /><Tags item={item} />
-        {layout === "rows" && item.detail != null && <span className="pk-detail"><span className="t">{spans(item.detail)}</span></span>}
-      </div>{layout === "cards" && item.detail != null && <div className="pk-detail"><span className="t">{spans(item.detail)}</span></div>}</div>
+        {layout === "rows" && item.detail != null && <span className="cb-picker-detail"><span className="t">{spans(item.detail)}</span></span>}
+      </div>{layout === "cards" && item.detail != null && <div className="cb-picker-detail"><span className="t">{spans(item.detail)}</span></div>}</div>
       {columns.length > 0 && facts((column, i) => <Fact key={i} value={object(item.facts) ? item.facts[column.id as string] : undefined} column={column} index={i} />)}
       {curSlot(current.has(id))}
-      {isSel && confirm && <div className="pk-confirm" role="alertdialog" onClick={e => e.stopPropagation()}>
-        <span className="pk-ct">{spans(confirm.text)}</span>
-        <button type="button" className="pk-btn danger sf-act" data-pk="act" onClick={() => action(text(confirm.act) ?? "confirm")}>{text(confirm.label) ?? "Delete"}</button>
-        <button type="button" className="pk-btn sf-act" data-pk="act" onClick={() => action("cancel")}>Keep</button>
+      {isSel && confirm && <div className="cb-picker-confirm" role="alertdialog" onClick={e => e.stopPropagation()}>
+        <span className="cb-picker-ct">{spans(confirm.text)}</span>
+        <button type="button" className="cb-picker-btn danger cb-act" data-pk="act" onClick={() => action(text(confirm.act) ?? "confirm")}>{text(confirm.label) ?? "Delete"}</button>
+        <button type="button" className="cb-picker-btn cb-act" data-pk="act" onClick={() => action("cancel")}>Keep</button>
       </div>}
     </div>;
   };
@@ -272,10 +272,10 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     const keys = Array.isArray(a.keys) ? a.keys.filter(key => typeof key === "string").join(" ") : "";
     const off = reason(a.disabled);
     return <button key={a.id as string} type="button" data-pk="act" data-v={a.id as string}
-      className={classes(cls, !off && "sf-act", a.primary === true && "primary", a.danger === true && "danger", a.on === true && "on", off && "off", escapes(a) && "esc")}
-      title={text(a.disabled) ?? (keys ? `${label}  ${keys}` : cls === "pk-hact" ? label : undefined)} aria-pressed={a.on === true || undefined}
+      className={classes(cls, !off && "cb-act", a.primary === true && "primary", a.danger === true && "danger", a.on === true && "on", off && "off", escapes(a) && "esc")}
+      title={text(a.disabled) ?? (keys ? `${label}  ${keys}` : cls === "cb-picker-hact" ? label : undefined)} aria-pressed={a.on === true || undefined}
       aria-disabled={off || undefined} onClick={e => { e.stopPropagation(); if (!off) action(a.id as string); }}>
-      {cls === "pk-hact" ? Icon({ name: text(a.icon) }) ?? [...label][0] : label}
+      {cls === "cb-picker-hact" ? Icon({ name: text(a.icon) }) ?? [...label][0] : label}
     </button>;
   };
   const headActions = actions.filter(a => a.head === true);
@@ -291,19 +291,19 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     let group: string | undefined;
     scopes.forEach((scope, i) => {
       const next = text(scope.group);
-      if (next !== group && next) out.push(<div key={`h${i}`} className="pk-sgh">{next}</div>);
-      else if (next !== group && i > 0) out.push(<div key={`s${i}`} className="pk-ssep" />);
+      if (next !== group && next) out.push(<div key={`h${i}`} className="cb-picker-sgh">{next}</div>);
+      else if (next !== group && i > 0) out.push(<div key={`s${i}`} className="cb-picker-ssep" />);
       group = next;
       const dot = text(scope.dot);
       const count = number(scope.count);
       const off = reason(scope.disabled);
       out.push(<button key={scope.id as string} type="button" role="tab" aria-selected={scope.id === p.scope}
-        className={classes("pk-scope nav-row", !off && "sf-act", scope.id === p.scope && "on", off && "dis")} data-pk="scope" data-v={scope.id as string}
+        className={classes("cb-picker-scope nav-row", !off && "cb-act", scope.id === p.scope && "on", off && "dis")} data-pk="scope" data-v={scope.id as string}
         title={text(scope.disabled)} onClick={e => { e.stopPropagation(); setMenu(false); action("scope", scope.id as string); }}>
-        {object(scope.mark) ? <Mark mark={scope.mark} /> : Icon({ name: text(scope.icon) }) ?? <span className="pk-mark none" />}
+        {object(scope.mark) ? <Mark mark={scope.mark} /> : Icon({ name: text(scope.icon) }) ?? <span className="cb-picker-mark none" />}
         <span className="lbl">{spans(scope.label)}</span>
-        {dot && <span className="pk-dot" data-tone={dot} />}
-        {off && <span className="pk-lock"><Icon name="lock" /></span>}
+        {dot && <span className="cb-picker-dot" data-tone={dot} />}
+        {off && <span className="cb-picker-lock"><Icon name="lock" /></span>}
         {count !== undefined && <span className="meta">{thousands(count)}</span>}
       </button>);
     });
@@ -322,8 +322,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   const cursor = query === undefined ? 0 : Math.min(number(p.cursor) ?? query.length, query.length);
   // search = "list": no head row; the query, if any, leads the list. The backdrop still sends the escape action.
   const headless = p.search === "list";
-  const searchRow = query !== undefined && <div className="pk-search" id={searchId}>
-    {headless && <span className="pk-ic"><Icon name="search" /></span>}
+  const searchRow = query !== undefined && <div className="cb-picker-search" id={searchId}>
+    {headless && <span className="cb-picker-ic"><Icon name="search" /></span>}
     <span className="q">{query.slice(0, cursor)}</span><span className="caret" />
     {query ? <span className="q">{query.slice(cursor)}</span> : <span className="ph" aria-hidden="true">{text(p.placeholder) ?? `Search ${noun}…`}</span>}
   </div>;
@@ -331,79 +331,79 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   return <div {...attrs} ref={root} className={classes(attrs.className, `sz-${size}`, `lay-${layout}`, `pv-${preview}`, current.size > 0 && "has-cur",
     !title && "no-title", query === undefined && "no-query", state && `st-${state}`, narrow && "narrow", below && "pv-below-auto", hide && "pv-hide",
     ...[...hidden].map(i => `h${i}`))}>
-    {size !== "screen" && <div className="pk-dim" aria-hidden="true" onClick={e => { e.stopPropagation(); action(escape); }} />}
-    <div ref={sheet} className={`pk-sheet f-${pick(p.focus, ["list", "scopes", "tabs", "strip", "preview"]) ?? "list"}`} role="dialog" aria-modal="true"
+    {size !== "screen" && <div className="cb-picker-dim" aria-hidden="true" onClick={e => { e.stopPropagation(); action(escape); }} />}
+    <div ref={sheet} className={`cb-picker-sheet f-${pick(p.focus, ["list", "scopes", "tabs", "strip", "preview"]) ?? "list"}`} role="dialog" aria-modal="true"
       aria-label={plain(p.title) || text(p.placeholder) || noun}>
-      {!headless && <div className="pk-head">
-        <span className="pk-ic"><Icon name={text(p.icon) ?? "list"} /></span>
-        {title && <div className="pk-title"><span className="t">{spans(p.title)}</span>{p.subtitle != null && <span className="sub">{spans(p.subtitle)}</span>}</div>}
-        {scopes.length > 0 && <button type="button" className="pk-scopebtn has sf-act" data-pk="menu" aria-expanded={menu}
+      {!headless && <div className="cb-picker-head">
+        <span className="cb-picker-ic"><Icon name={text(p.icon) ?? "list"} /></span>
+        {title && <div className="cb-picker-title"><span className="t">{spans(p.title)}</span>{p.subtitle != null && <span className="sub">{spans(p.subtitle)}</span>}</div>}
+        {scopes.length > 0 && <button type="button" className="cb-picker-scopebtn has cb-act" data-pk="menu" aria-expanded={menu}
           onClick={e => { e.stopPropagation(); setMenu(open => !open); }}><span className="lbl">{spans(active?.label)}</span><Icon name="chev" /></button>}
         {searchRow}
-        <span className="pk-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
-        {headActions.length > 0 && <span className="pk-hacts">{headActions.map(a => actionButton(a, "pk-hact"))}</span>}
-        {!actions.some(escapes) && <button type="button" className="pk-esc sf-act" data-pk="act" data-v={escape} title="Close (Esc)"
+        <span className="cb-picker-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
+        {headActions.length > 0 && <span className="cb-picker-hacts">{headActions.map(a => actionButton(a, "cb-picker-hact"))}</span>}
+        {!actions.some(escapes) && <button type="button" className="cb-picker-esc cb-act" data-pk="act" data-v={escape} title="Close (Esc)"
           aria-label="Close (Esc)" onClick={e => { e.stopPropagation(); action(escape); }}><Icon name="x" /></button>}
       </div>}
-      {narrow && menu && <div className="pk-scopemenu" role="menu">{scopeList()}</div>}
-      <div className="pk-body">
-        {scopes.length > 0 && <div className="pk-scopes" role="tablist">{scopeList()}</div>}
-        <div className="pk-center">
-          <div className="pk-main">
-            {tabs.length > 0 && <div className={classes("pk-tabs", tabs.length <= 4 ? "seg" : "chips")}><div className="pk-tabs-in">
-              {tabs.map(tab => <button key={tab.id as string} type="button" className={classes("pk-tab sf-act", tab.id === p.tab && "on")} data-pk="tab"
+      {narrow && menu && <div className="cb-picker-scopemenu" role="menu">{scopeList()}</div>}
+      <div className="cb-picker-body">
+        {scopes.length > 0 && <div className="cb-picker-scopes" role="tablist">{scopeList()}</div>}
+        <div className="cb-picker-center">
+          <div className="cb-picker-main">
+            {tabs.length > 0 && <div className={classes("cb-picker-tabs", tabs.length <= 4 ? "seg" : "chips")}><div className="cb-picker-tabs-in">
+              {tabs.map(tab => <button key={tab.id as string} type="button" className={classes("cb-picker-tab cb-act", tab.id === p.tab && "on")} data-pk="tab"
                 data-v={tab.id as string} onClick={e => { e.stopPropagation(); action("tab", tab.id as string); }}>
-                <span className="pk-tab-t">{spans(tab.label)}{number(tab.count) !== undefined && <span className="n">{thousands(tab.count as number)}</span>}</span>
+                <span className="cb-picker-tab-t">{spans(tab.label)}{number(tab.count) !== undefined && <span className="n">{thousands(tab.count as number)}</span>}</span>
               </button>)}
             </div></div>}
             {headless && searchRow}
-            {colhead && <div className="pk-colhead"><span className="pk-ch-fill" />{headFacts}{curSlot(false)}</div>}
-            <div className={classes("pk-list", (empty || !!state) && "sf-hidden")}>
-              <div className="pk-scroll" ref={scroller} onScroll={e => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight }); }}>
-                <div className={classes("pk-rows", !!confirm && "confirming")} role="listbox" aria-activedescendant={selected ? `pk-${selected}` : undefined}
+            {colhead && <div className="cb-picker-colhead"><span className="cb-picker-ch-fill" />{headFacts}{curSlot(false)}</div>}
+            <div className={classes("cb-picker-list", (empty || !!state) && "cb-hidden")}>
+              <div className="cb-picker-scroll" ref={scroller} onScroll={e => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight }); }}>
+                <div className={classes("cb-picker-rows", !!confirm && "confirming")} role="listbox" aria-activedescendant={selected ? `cb-picker-${selected}` : undefined}
                   style={win ? { height: win.size * rowHeight } : undefined}>
                   {entries.map((entry, i) => row(entry, from + i))}
                 </div>
               </div>
             </div>
-            {(empty || state) && <div className={classes("pk-state", state ?? "empty")}>
-              {state === "loading" && Array.from({ length: 8 }, (_, i) => <div key={i} className="pk-sk" />)}
-              {state === "error" && <div className="pk-err" role="alert">{spans(p.message)}{retry && actionButton(retry, "pk-btn")}</div>}
-              {empty && <div className="pk-empty">
+            {(empty || state) && <div className={classes("cb-picker-state", state ?? "empty")}>
+              {state === "loading" && Array.from({ length: 8 }, (_, i) => <div key={i} className="cb-picker-sk" />)}
+              {state === "error" && <div className="cb-picker-err" role="alert">{spans(p.message)}{retry && actionButton(retry, "cb-picker-btn")}</div>}
+              {empty && <div className="cb-picker-empty">
                 <span>{query ? `No ${noun} match “${query}”` : p.empty != null ? spans(p.empty) : `No ${noun} yet`}</span>
-                {query ? <button type="button" className="pk-btn sf-act" data-pk="act" data-v="clear" onClick={e => { e.stopPropagation(); action("clear"); }}>Clear search</button>
-                  : tabAction && actionButton(tabAction, "pk-btn")}
+                {query ? <button type="button" className="cb-picker-btn cb-act" data-pk="act" data-v="clear" onClick={e => { e.stopPropagation(); action("clear"); }}>Clear search</button>
+                  : tabAction && actionButton(tabAction, "cb-picker-btn")}
               </div>}
             </div>}
           </div>
-          {preview !== "none" && <div className="pk-pv">
-            {!node.children.length && <span className="pk-pv-empty">Nothing to preview</span>}
-            <div className="pk-pv-slot">{node.children.map(child)}</div>
+          {preview !== "none" && <div className="cb-picker-pv">
+            {!node.children.length && <span className="cb-picker-pv-empty">Nothing to preview</span>}
+            <div className="cb-picker-pv-slot">{node.children.map(child)}</div>
           </div>}
         </div>
       </div>
-      {strip && <div className="pk-strip" role="toolbar">
-        {strip.label != null && <span className="pk-strip-l">{spans(strip.label)}</span>}
-        <div className="pk-strip-chips">{recs(strip.items).filter(chip => text(chip.id)).map(chip =>
-          <button key={chip.id as string} type="button" className={classes("pk-schip sf-act", chip.on === true && "on", chip.id === strip.selected && "sel")}
+      {strip && <div className="cb-picker-strip" role="toolbar">
+        {strip.label != null && <span className="cb-picker-strip-l">{spans(strip.label)}</span>}
+        <div className="cb-picker-strip-chips">{recs(strip.items).filter(chip => text(chip.id)).map(chip =>
+          <button key={chip.id as string} type="button" className={classes("cb-picker-schip cb-act", chip.on === true && "on", chip.id === strip.selected && "sel")}
             data-pk="strip" data-v={chip.id as string} aria-pressed={chip.on === true} onClick={e => { e.stopPropagation(); action("strip", chip.id as string); }}>
-            {text(chip.dot) && <span className="pk-cdot" data-span={text(chip.dot)} />}{spans(chip.label)}
+            {text(chip.dot) && <span className="cb-picker-cdot" data-span={text(chip.dot)} />}{spans(chip.label)}
           </button>)}</div>
       </div>}
-      {level && <div className={classes("pk-level", reason(level.disabled) && "dis")} title={text(level.disabled)}>
-        <span className="pk-lv-l">{level.icon ? <Icon name={text(level.icon)} /> : spans(level.label)}</span>
-        <div className="pk-lv-track" title={Array.isArray(level.keys) ? level.keys.join(" ") : undefined}>
-          {steps.map(step => <button key={step.id as string} type="button" className={classes("pk-lv-step",
-            step.id === level.value ? "on" : !reason(level.disabled) && "sf-act")}
+      {level && <div className={classes("cb-picker-level", reason(level.disabled) && "dis")} title={text(level.disabled)}>
+        <span className="cb-picker-lv-l">{level.icon ? <Icon name={text(level.icon)} /> : spans(level.label)}</span>
+        <div className="cb-picker-lv-track" title={Array.isArray(level.keys) ? level.keys.join(" ") : undefined}>
+          {steps.map(step => <button key={step.id as string} type="button" className={classes("cb-picker-lv-step",
+            step.id === level.value ? "on" : !reason(level.disabled) && "cb-act")}
             data-pk="level" data-v={step.id as string} onClick={e => {
               e.stopPropagation();
               if (!reason(level.disabled) && step.id !== level.value) action("level", step.id as string);
             }}>{spans(step.label)}</button>)}
         </div>
-        {level.detail != null && <span className="pk-lv-d">{spans(level.detail)}</span>}
+        {level.detail != null && <span className="cb-picker-lv-d">{spans(level.detail)}</span>}
       </div>}
-      {barActions.length > 0 && <div className="pk-bar" role="toolbar">
-        {left.map(a => actionButton(a, "pk-btn"))}<span className="pk-bar-fill" />{ends.map(a => actionButton(a, "pk-btn"))}{primary.map(a => actionButton(a, "pk-btn"))}
+      {barActions.length > 0 && <div className="cb-picker-bar" role="toolbar">
+        {left.map(a => actionButton(a, "cb-picker-btn"))}<span className="cb-picker-bar-fill" />{ends.map(a => actionButton(a, "cb-picker-btn"))}{primary.map(a => actionButton(a, "cb-picker-btn"))}
       </div>}
     </div>
   </div>;

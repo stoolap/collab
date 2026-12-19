@@ -42,7 +42,7 @@ export function notifySwitch(notices: SystemNotices, enabled: () => void): Rende
     };
     return <div {...attrs} style={{ ...attrs.style, gridColumn: "1 / -1", flexWrap: "wrap", gap: "var(--theme-space-6)" }}>
       <button ref={button} type="button" role="switch" aria-checked={on} aria-describedby={reason ? description : undefined}
-        disabled={disabled} className="sf-button sf-act" data-variant="quiet"
+        disabled={disabled} className="cb-button cb-act" data-variant="quiet"
         onKeyDown={event => { if (event.key === "Enter" || event.key === " " || event.key === "Tab") event.stopPropagation(); }}
         onPointerUp={event => event.stopPropagation()}
         {...ownClick({ onClick: press })}>System notifications <span aria-hidden="true">· {on ? "On" : "Off"}</span></button>

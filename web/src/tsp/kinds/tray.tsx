@@ -116,8 +116,8 @@ function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entr
     el.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
   }, [at]);
   return <>
-    <div className="sf-tray-backdrop" onPointerDown={close} onContextMenu={e => { e.preventDefault(); close(); }} />
-    <div className="pop sf-tray-menu" ref={box} role="menu" style={style}
+    <div className="cb-tray-backdrop" onPointerDown={close} onContextMenu={e => { e.preventDefault(); close(); }} />
+    <div className="pop cb-tray-menu" ref={box} role="menu" style={style}
       // The menu's own keys: they never reach the program, as in Tern's menu.
       onKeyDown={e => {
         e.stopPropagation();
@@ -128,7 +128,7 @@ function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entr
         else return;
         e.preventDefault();
       }}>
-      {entries.map(entry => <button key={entry.act} type="button" role="menuitem" className={classes("mi sf-act", entry.danger && "danger")}
+      {entries.map(entry => <button key={entry.act} type="button" role="menuitem" className={classes("mi cb-act", entry.danger && "danger")}
         onClick={e => { e.stopPropagation(); pick(entry); }}>
         <span className="mi-lead"><Icon name={entry.icon} /></span>{entry.label}
       </button>)}
@@ -138,11 +138,11 @@ function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entr
 
 function Head({ id, state, viewed, useNodeValue, child }: { id: string; state: Status; viewed: boolean } & Pick<NodeView, "useNodeValue" | "child">) {
   const ids = useNodeValue(id, node => node?.children);
-  return <div data-id={id} className="sf sf-row gap-none" data-role="omp.tray.head">
-    <i className="sf-fg sf-deco sf-tray-g" data-g={state} />
-    {viewed && <span className="sf-tray-eye"><Icon name="eye" /></span>}
+  return <div data-id={id} className="sf cb-row gap-none" data-role="omp.tray.head">
+    <i className="cb-fg cb-deco cb-tray-g" data-g={state} />
+    {viewed && <span className="cb-tray-eye"><Icon name="eye" /></span>}
     {ids?.map(child)}
-    <span className="sf-deco sf-tray-word">{state}</span>
+    <span className="cb-deco cb-tray-word">{state}</span>
   </div>;
 }
 
@@ -163,12 +163,12 @@ function modelWidths(): ObserveName {
       if (distance === last) return;
       last = distance;
       if (distance) {
-        slide.style.setProperty("--sf-model-offset", `${-distance}px`);
+        slide.style.setProperty("--cb-model-offset", `${-distance}px`);
         // The middle half moves. The outer quarters hold before each turn.
-        slide.style.setProperty("--sf-model-leg", `${3 + distance / 10}s`);
+        slide.style.setProperty("--cb-model-leg", `${3 + distance / 10}s`);
       } else {
-        slide.style.removeProperty("--sf-model-offset");
-        slide.style.removeProperty("--sf-model-leg");
+        slide.style.removeProperty("--cb-model-offset");
+        slide.style.removeProperty("--cb-model-leg");
       }
     };
     read.set(box, width => { room = width; update(); });
@@ -190,8 +190,8 @@ function ModelName({ attrs, children, ...view }: NodeView) {
   useLayoutEffect(() => {
     if (box.current && slide.current) return observe?.(box.current, slide.current);
   }, [observe]);
-  return observe ? <div {...attrs} ref={box} className={classes(attrs.className, "sf-tray-model")}>
-    <div className="sf-tray-model-slide" ref={slide}>{children}</div>
+  return observe ? <div {...attrs} ref={box} className={classes(attrs.className, "cb-tray-model")}>
+    <div className="cb-tray-model-slide" ref={slide}>{children}</div>
   </div> : <Row {...view} attrs={attrs} children={children} />;
 }
 
@@ -207,11 +207,11 @@ function TrayCard({ card, selected, viewed, line, kill, onClick, onOpen, onMenu,
   const p = node.props;
   return <div data-id={card.id} data-role="omp.tray.card" data-status={card.status} data-item={card.item} data-tone={text(p.tone)}
     data-look={card.look ? undefined : "false"} data-waiting={card.waiting ? "" : undefined} aria-selected={selected} aria-label={text(p.aria)}
-    title={text(p.title)} className={classes("sf sf-col gap-none sf-tray-card sf-act", line && "line", kill && "kill", viewed && "viewed")}
+    title={text(p.title)} className={classes("sf cb-col gap-none cb-tray-card cb-act", line && "line", kill && "kill", viewed && "viewed")}
     onClick={() => onClick(card)} onDoubleClick={() => onOpen(card)} onContextMenu={e => onMenu(card, e)}>
     {node.children.map(id => id === head ? <Head key={id} id={id} state={card.status} viewed={viewed} useNodeValue={useNodeValue} child={child} /> : child(id))}
-    {card.look && <span className="sf-deco sf-tray-cue"><Icon name="chev" /></span>}
-    {kill && <button type="button" className="sf-deco sf-tray-kill sf-act" onClick={e => { e.stopPropagation(); onKill(card); }}>Kill? Press again</button>}
+    {card.look && <span className="cb-deco cb-tray-cue"><Icon name="chev" /></span>}
+    {kill && <button type="button" className="cb-deco cb-tray-kill cb-act" onClick={e => { e.stopPropagation(); onKill(card); }}>Kill? Press again</button>}
   </div>;
 }
 
@@ -220,17 +220,17 @@ function Lane({ cards, selected, viewed, first, end, readonly, tape }: {
 }) {
   const counts = new Map<Status, number>();
   for (const card of cards) counts.set(card.status, (counts.get(card.status) ?? 0) + (card.item === "done" ? card.count : 1));
-  return <div className="sf-tray-lane">
-    <div className="sf-tray-scrub"><div className="sf-tray-segs">
+  return <div className="cb-tray-lane">
+    <div className="cb-tray-scrub"><div className="cb-tray-segs">
       {cards.map((card, i) => <i key={card.id} data-status={card.status}
         className={classes(card.ref === selected && "sel", card.ref === viewed && "viewed", (i < first || i >= end) && "out")}>
-        {card.status === "failed" && <i className="sf-fg" data-g="failed" />}
+        {card.status === "failed" && <i className="cb-fg" data-g="failed" />}
       </i>)}
     </div></div>
-    <div className="sf-tray-counts">
-      {statuses.filter(s => counts.get(s)).map(s => <span key={s} data-status={s}><i className="sf-fg" data-g={s} />{counts.get(s)}</span>)}
+    <div className="cb-tray-counts">
+      {statuses.filter(s => counts.get(s)).map(s => <span key={s} data-status={s}><i className="cb-fg" data-g={s} />{counts.get(s)}</span>)}
     </div>
-    {!readonly && <button type="button" className="sf-tray-tape sf-act" onClick={tape}>Tape</button>}
+    {!readonly && <button type="button" className="cb-tray-tape cb-act" onClick={tape}>Tape</button>}
   </div>;
 }
 
@@ -365,13 +365,13 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     return () => clearTimeout(timer);
   }, [kill]);
 
-  // The strip's width and its faded edges (--sf-tray-fade) set the cards' width.
+  // The strip's width and its faded edges (--cb-tray-fade) set the cards' width.
   const lane = useCallback(() => {
     const el = strip.current;
     if (!el) return;
     const style = getComputedStyle(el);
     const across = el.clientWidth;
-    const edge = parseFloat(style.getPropertyValue("--sf-tray-fade")) || 0;
+    const edge = parseFloat(style.getPropertyValue("--cb-tray-fade")) || 0;
     const card = parseFloat(style.getPropertyValue("--theme-tray-card-min")) || 180;
     setStripSize(was => was.width === across && was.fade === edge && was.min === card ? was : { width: across, fade: edge, min: card });
   }, []);
@@ -379,7 +379,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   useLayoutEffect(() => {
     const el = root.current, probe = fullTier.current;
     const dock = el?.parentElement;
-    const viewport = el?.closest(".sf-surface")?.querySelector(".sf-main-viewport");
+    const viewport = el?.closest(".cb-surface")?.querySelector(".cb-main-viewport");
     if (!el || !probe || !dock || !viewport || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       // The pane's height less the dock's other rows (the dock may scroll them) and the transcript's room.
@@ -463,7 +463,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
       act("tray.kill", card.ref);
     } else setKill(card.ref);
   };
-  const surface = root.current?.closest<HTMLElement>(".sf-surface");
+  const surface = root.current?.closest<HTMLElement>(".cb-surface");
   const pick = (entry: Entry) => {
     const card = menuCard!;
     setMenu(undefined);
@@ -478,11 +478,11 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
 
   let body: ReactNode;
   if (open) {
-    body = <div className="sf-tray-cards">
-      <button type="button" className={classes("sf-tray-main", !!viewed.exit && "live sf-act", keyboard.card === null && "sel")}
+    body = <div className="cb-tray-cards">
+      <button type="button" className={classes("cb-tray-main", !!viewed.exit && "live cb-act", keyboard.card === null && "sel")}
         onClick={viewed.exit ? () => store.tray.back() : undefined}
-        title={viewed.exit ? "Main session" : undefined}><span className="sf-tray-main-label">Main</span></button>
-      <div className="sf-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--sf-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
+        title={viewed.exit ? "Main session" : undefined}><span className="cb-tray-main-label">Main</span></button>
+      <div className="cb-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--cb-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
         {cards.map(card => <TrayCard key={card.id} card={card} selected={card.ref === selected} viewed={card.ref === viewed.name} line={card.ref === line}
           kill={card.ref === armed} onClick={click} onOpen={openCard} onKill={press} useNodeValue={useNodeValue} child={child}
           onMenu={(card, e) => {
@@ -492,23 +492,23 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
             setMenu({ card, x: e.clientX - (box?.left ?? 0), y: e.clientY - (box?.top ?? 0) });
           }} />)}
       </div>
-      <button type="button" className="sf-tray-chev prev sf-act" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? min) })}><Icon name="chev" /></button>
-      <button type="button" className="sf-tray-chev next sf-act" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? min })}><Icon name="chev" /></button>
+      <button type="button" className="cb-tray-chev prev cb-act" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? min) })}><Icon name="chev" /></button>
+      <button type="button" className="cb-tray-chev next cb-act" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? min })}><Icon name="chev" /></button>
       <Lane cards={cards} selected={selected} viewed={viewed.name} first={rowIndex < 0 ? visible.first : rowIndex}
         end={rowIndex < 0 ? visible.end : rowIndex + 1} readonly={readonly} tape={() => act("fleet.tape", "on")} />
     </div>;
   } else if (cards.length) {
-    body = <div className="sf-deco sf-tray-dots">
-      {cards.map(card => <span key={card.id} className="sf-tray-pip sf-act" data-item={card.item} data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
-        onClick={() => dot(card)}><i className="sf-fg" data-g={card.status} /></span>)}
+    body = <div className="cb-deco cb-tray-dots">
+      {cards.map(card => <span key={card.id} className="cb-tray-pip cb-act" data-item={card.item} data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
+        onClick={() => dot(card)}><i className="cb-fg" data-g={card.status} /></span>)}
     </div>;
   }
   return <div {...attrs} ref={root} data-keyboard={inTray ? "" : undefined}
-    className={classes(attrs.className, "sf-tray", `tier-${open ? mode : "dots"}`, open && !!peek && tier.peek && "peek",
-      visible.l && "more-l", visible.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "sf-void")}
+    className={classes(attrs.className, "cb-tray", `tier-${open ? mode : "dots"}`, open && !!peek && tier.peek && "peek",
+      visible.l && "more-l", visible.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "cb-void")}
     onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
-    <span ref={fullTier} className="sf-tray-fit" aria-hidden="true" />
-    <div className="sf-tray-peek">{peek && child(peek.id)}</div>
+    <span ref={fullTier} className="cb-tray-fit" aria-hidden="true" />
+    <div className="cb-tray-peek">{peek && child(peek.id)}</div>
     <ModelWidths.Provider value={observeModel}>{body}</ModelWidths.Provider>
     {menu && entries.length > 0 && surface && createPortal(<Menu at={menu} entries={entries} pick={pick} close={() => setMenu(undefined)} />, surface)}
   </div>;

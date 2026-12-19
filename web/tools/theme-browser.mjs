@@ -25,9 +25,9 @@ export async function verifyThemeMeasures(evaluate) {
     const host = document.querySelector('.tsp-surface');
     const root = host.shadowRoot;
     const measure = () => {
-      const card = getComputedStyle(root.querySelector('.sf-card'));
-      const head = getComputedStyle(root.querySelector('.sf-card-head'));
-      const button = getComputedStyle(root.querySelector('.sf-button'));
+      const card = getComputedStyle(root.querySelector('.cb-card'));
+      const head = getComputedStyle(root.querySelector('.cb-card-head'));
+      const button = getComputedStyle(root.querySelector('.cb-button'));
       return [card.borderRadius, head.gap, button.borderRadius, button.gap];
     };
     const before = measure();
@@ -35,7 +35,7 @@ export async function verifyThemeMeasures(evaluate) {
     host.style.setProperty('--theme-radius-small', '9px');
     host.style.setProperty('--theme-space-6', '10px');
     const after = measure();
-    const fills = ['.sf-card', '.sf-split-tip'].map(selector => getComputedStyle(root.querySelector(selector)).backgroundColor);
+    const fills = ['.cb-card', '.cb-split-tip'].map(selector => getComputedStyle(root.querySelector(selector)).backgroundColor);
     window.recording.dispose();
     return { before, after, fills };
   })()`);
@@ -65,15 +65,15 @@ export function visibleContrast(root, selector = "*") {
     return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
   };
   const parent = element => element.parentElement ?? element.getRootNode().host;
-  const disabled = ':disabled, [aria-disabled="true"], .sf-button.disabled, .sf-in-act.disabled, .sf-item.off, ' +
-    '.pk-hact.off, .pk-row.off, .pk-btn.off, .pk-scope.dis, .pk-level.dis';
+  const disabled = ':disabled, [aria-disabled="true"], .cb-button.disabled, .cb-in-act.disabled, .cb-item.off, ' +
+    '.cb-picker-hact.off, .cb-picker-row.off, .cb-picker-btn.off, .cb-picker-scope.dis, .cb-picker-level.dis';
   const range = document.createRange();
   const low = [];
   let checked = 0;
   for (const element of root.querySelectorAll(selector)) {
     const select = element instanceof HTMLSelectElement;
     const placeholder = element instanceof HTMLInputElement && !element.value && element.placeholder;
-    if (element.closest(`${disabled}, option, .sf-ansi`) ||
+    if (element.closest(`${disabled}, option, .cb-ansi`) ||
         !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
     const text = [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
     const content = text.map(node => node.data.trim()).join(" ") || (select ? element.selectedOptions[0]?.text :
@@ -143,9 +143,9 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
   await resize(1100);
   const cases = [];
   for (const [scene, floating] of [
-    ["help", ".sf-ov-card"], ["members", ".pk-sheet"], ["member", ".sf-ov-card"],
-    ["tasks", ".sf-ov-card"], ["spend", ".sf-ov-card"], ["plan", ".sf-ov-card"],
-    ["model", ".pk-sheet"], ["group", ".sf-tray"], ["welcome"], ["setup"], ["closing"],
+    ["help", ".cb-ov-card"], ["members", ".cb-picker-sheet"], ["member", ".cb-ov-card"],
+    ["tasks", ".cb-ov-card"], ["spend", ".cb-ov-card"], ["plan", ".cb-ov-card"],
+    ["model", ".cb-picker-sheet"], ["group", ".cb-tray"], ["welcome"], ["setup"], ["closing"],
     ["paper-kite-permission"], ["diff"],
   ]) {
     const records = corpusScene(corpus, scene);
@@ -162,16 +162,16 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       if (floating || scene === "setup") {
         const style = await evaluate(`(() => {
           const root = ${root};
-          const surface = root.querySelector('.sf-surface');
-          const fill = getComputedStyle(root.querySelector(${JSON.stringify(floating ?? ".sf-surface")}));
+          const surface = root.querySelector('.cb-surface');
+          const fill = getComputedStyle(root.querySelector(${JSON.stringify(floating ?? ".cb-surface")}));
           return { fill: fill.backgroundColor, edge: fill.boxShadow,
-            beside: surface.dataset.sheet === 'beside', dimmed: !!root.querySelector('.sf-ov-dim') };
+            beside: surface.dataset.sheet === 'beside', dimmed: !!root.querySelector('.cb-ov-dim') };
         })()`);
         assert.equal(style.fill, scene === "setup" && dark ? "rgb(13, 17, 23)" : panelFill(dark), `${name}: surface fill`);
         if (floating) assert.match(style.edge, /1px/, `${name}: a visible edge separates the surface from the page`);
         if (side) {
           assert.ok(style.beside && !style.dimmed, `${name}: a side panel without dimming`);
-          if (!dark) assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.sf-dock > .sf-tray')).backgroundColor`),
+          if (!dark) assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-dock > .cb-tray')).backgroundColor`),
             panelFill(false), "the light reader tray uses the same white fill");
         }
       }
@@ -206,11 +206,11 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
         await resize(680);
         const menu = await evaluate(`(async () => {
           const root = ${root};
-          const trigger = root.querySelector('.pk-scopebtn');
+          const trigger = root.querySelector('.cb-picker-scopebtn');
           for (let i = 0; i < 60 && !trigger.checkVisibility(); i++) await new Promise(requestAnimationFrame);
           trigger.click();
           await new Promise(requestAnimationFrame);
-          const menu = root.querySelector('.pk-scopemenu'), selected = getComputedStyle(menu.querySelector('[aria-selected=true]'));
+          const menu = root.querySelector('.cb-picker-scopemenu'), selected = getComputedStyle(menu.querySelector('[aria-selected=true]'));
           // Resolve the theme's selected fill and edge in the menu's own scope.
           const probe = menu.appendChild(document.createElement('i'));
           probe.style.cssText = 'background: var(--theme-picker-scope-selected); color: var(--theme-picker-scope-edge)';
@@ -252,7 +252,7 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       ] }]] } },
     ], null);
     const host = document.querySelector('.tsp-surface');
-    const surface = host.shadowRoot.querySelector('.sf-surface');
+    const surface = host.shadowRoot.querySelector('.cb-surface');
     const nodes = ['text', 'button'].map(id => host.shadowRoot.querySelector('[data-id="' + id + '"]'));
     const before = nodes.map(node => getComputedStyle(node).color);
     const outside = getComputedStyle(document.body).color;
@@ -265,7 +265,7 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
   for (const dark of [false, true]) {
     const scheme = dark ? "dark" : "light";
     await evaluate(`window.drawRecording(${JSON.stringify(brandRecording())}, null, ${dark})`);
-    await imagesReady(evaluate, '.sf-img-svg', 2);
+    await imagesReady(evaluate, '.cb-img-svg', 2);
     const mark = await evaluate(`(() => {
       const host = document.querySelector('.tsp-surface');
       host.style.setProperty('--collab-brand', 'var(--theme-brand)');

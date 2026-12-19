@@ -31,21 +31,21 @@ const partStyle = (part: Part) => (part.color ? { "--mt": part.color } : {}) as 
 
 function Bar({ view, parts, value, marks }: { view: NodeView; parts?: Part[]; value?: number; marks: Mark[] }) {
   const icons = marks.filter(mark => mark.icon);
-  // Icon marks break the rail and the fills around them, --sf-mt-gap wide.
+  // Icon marks break the rail and the fills around them, --cb-mt-gap wide.
   const mask = icons.length ? `linear-gradient(90deg, ${icons.slice().sort((a, b) => a.at - b.at).map(({ at }) =>
-    `#000 calc(${pct(at)} - var(--sf-mt-gap, 14px) / 2), transparent 0 calc(${pct(at)} + var(--sf-mt-gap, 14px) / 2), #000 0`).join(", ")})` : undefined;
+    `#000 calc(${pct(at)} - var(--cb-mt-gap, 14px) / 2), transparent 0 calc(${pct(at)} + var(--cb-mt-gap, 14px) / 2), #000 0`).join(", ")})` : undefined;
   const masked = mask ? { maskImage: mask } : {};
   const act = (mark: Mark) => mark.act && view.press(current => readMarks(current.props.marks).some(m => m.act === mark.act) ? mark.act : undefined,
     action => view.emit({ ev: "action", act: action }));
-  return <div className={classes("sf-mt-track", !!mask && "gapped")}>
-    {mask && <div className="sf-mt-rail" style={masked} />}
+  return <div className={classes("cb-mt-track", !!mask && "gapped")}>
+    {mask && <div className="cb-mt-rail" style={masked} />}
     {parts ? parts.map((part, i) => <div key={i} title={part.label}
-      className={classes("sf-mt-part", i === 0 && "first", i === parts.length - 1 && "last", part.hatch && "hatch", part.gap && "gap")}
+      className={classes("cb-mt-part", i === 0 && "first", i === parts.length - 1 && "last", part.hatch && "hatch", part.gap && "gap")}
       style={{ ...partStyle(part), ...masked, left: pct(part.start), width: pct(part.size) }} />)
-      : value !== undefined && <div className="sf-mt-fill" style={{ ...masked, width: pct(value) }} />}
+      : value !== undefined && <div className="cb-mt-fill" style={{ ...masked, width: pct(value) }} />}
     {marks.map((mark, i) => {
       const handlers = act(mark);
-      return <div key={i} className={classes("sf-mt-mark", !!mark.icon && "icon", !!handlers && "sf-act")} data-tone={mark.tone} title={mark.title}
+      return <div key={i} className={classes("cb-mt-mark", !!mark.icon && "icon", !!handlers && "cb-act")} data-tone={mark.tone} title={mark.title}
         role={handlers ? "button" : undefined} tabIndex={handlers ? 0 : undefined} style={{ left: pct(mark.at) }} {...(handlers || {})}>
         {mark.icon && <Icon name={mark.icon} />}
       </div>;
@@ -55,9 +55,9 @@ function Bar({ view, parts, value, marks }: { view: NodeView; parts?: Part[]; va
 
 function Ring({ parts, value, marks }: { parts?: Part[]; value?: number; marks: Mark[] }) {
   const arcs = parts ?? [{ start: 0, size: value ?? 0, gap: false, hatch: false }];
-  return <svg className="sf-mt-ring" viewBox="0 0 16 16" aria-hidden="true">
+  return <svg className="cb-mt-ring" viewBox="0 0 16 16" aria-hidden="true">
     <circle className="track" cx="8" cy="8" r="6.7" />
-    {arcs.map((arc, i) => <circle key={i} className={classes("arc", arc.gap && "gap", arc.size <= 0 && "sf-hidden")} cx="8" cy="8" r="6.7"
+    {arcs.map((arc, i) => <circle key={i} className={classes("arc", arc.gap && "gap", arc.size <= 0 && "cb-hidden")} cx="8" cy="8" r="6.7"
       pathLength={100} transform="rotate(-90 8 8)" strokeDasharray={`${arc.size * 100} 100`} strokeDashoffset={-arc.start * 100}
       style={partStyle(arc as Part)}>{arc.label && <title>{arc.label}</title>}</circle>)}
     {marks.map((mark, i) => {
@@ -75,7 +75,7 @@ function Blocks({ parts, value, cells }: { parts?: Part[]; value?: number; cells
     const end = Math.round((part.start + part.size) * cells);
     while (lit.length < end) lit.push(part);
   }
-  return <div className="sf-mt-blocks" aria-hidden="true">
+  return <div className="cb-mt-blocks" aria-hidden="true">
     {Array.from({ length: cells }, (_, i) => {
       const part = lit[i];
       return <i key={i} className={classes(part && !part.gap && "on", part?.hatch && "hatch")} style={part ? partStyle(part) : undefined} />;
@@ -147,7 +147,7 @@ function Wave({ value }: { value: number }) {
       reduce.removeEventListener("change", prefer);
     };
   }, [value]);
-  return <canvas ref={canvas} className="sf-mt-wave" aria-hidden="true" />;
+  return <canvas ref={canvas} className="cb-mt-wave" aria-hidden="true" />;
 }
 
 const shapes = ["bar", "ring", "blocks", "wave"];
@@ -171,13 +171,13 @@ function Meter(view: NodeView) {
   const drawn = style === "wave" ? undefined : parts;
   return <div {...attrs} className={classes(attrs.className, whole === undefined && "unknown")} title={attrs.title ?? (summary || undefined)}
     data-style={style} data-size={size} data-level={level} data-steps={stepped} role="meter" aria-valuemin={0} aria-valuemax={100}
-    aria-valuenow={whole === undefined ? undefined : Math.round(whole * 100)} style={{ ...attrs.style, "--sf-meter": whole } as CSSProperties}>
+    aria-valuenow={whole === undefined ? undefined : Math.round(whole * 100)} style={{ ...attrs.style, "--cb-meter": whole } as CSSProperties}>
     {style === "ring" ? <Ring parts={drawn} value={value} marks={marks} />
       : style === "blocks" ? <Blocks parts={drawn} value={value} cells={stepped ?? blockRows[size] * 10} />
       : style === "wave" ? <Wave value={whole ?? 0} />
       : <Bar view={view} parts={drawn} value={value} marks={marks} />}
-    {plain(p.label) !== "" && <span className="sf-mt-lbl">{spans(p.label)}</span>}
-    {plain(p.total) !== "" && <span className="sf-mt-total">{spans(p.total)}</span>}
+    {plain(p.label) !== "" && <span className="cb-mt-lbl">{spans(p.label)}</span>}
+    {plain(p.total) !== "" && <span className="cb-mt-total">{spans(p.total)}</span>}
   </div>;
 }
 

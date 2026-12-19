@@ -22,15 +22,15 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   };
   const draw = dark => evaluate(`drawKind(${JSON.stringify(toolCopyRecords)}, ${dark}, 300, { reader: true })`);
-  await evaluate(`window.toolHead = id => document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="' + id + '"] .sf-tool-head');
+  await evaluate(`window.toolHead = id => document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="' + id + '"] .cb-tool-head');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => {
       if (window.refuseToolCopy) throw new Error('Refused'); window.copiedTool = text;
     } } });`);
   const inspect = id => evaluate(`(() => {
-    const head = toolHead('${id}'), button = head.querySelector('.sf-tool-copy'), target = head.querySelector('.sf-tool-target');
+    const head = toolHead('${id}'), button = head.querySelector('.cb-tool-copy'), target = head.querySelector('.cb-tool-target');
     const box = el => el.getBoundingClientRect().toJSON();
-    const style = getComputedStyle(button), rect = box(button), area = box(head), label = box(head.querySelector('.sf-tool-title'));
-    return { row: { area, label, target: box(target), time: head.querySelector('.sf-tool-time') && box(head.querySelector('.sf-tool-time')), rect },
+    const style = getComputedStyle(button), rect = box(button), area = box(head), label = box(head.querySelector('.cb-tool-title'));
+    return { row: { area, label, target: box(target), time: head.querySelector('.cb-tool-time') && box(head.querySelector('.cb-tool-time')), rect },
       point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
       border: style.borderTopWidth, fill: style.backgroundColor, opacity: style.opacity, pointer: style.pointerEvents,
       icon: button.querySelector('svg')?.innerHTML, title: button.title, name: button.getAttribute('aria-label'),
@@ -67,7 +67,7 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
             `${width}px ${id}: the copy button fits on the first line`);
           if (shots && ["done", "running"].includes(id)) await capture(`tool-copy-${width}-${id}-hover${dark ? "-dark" : ""}`);
         }
-        assert.equal(await evaluate(`!!toolHead('actions').querySelector('.sf-tool-copy')`), false);
+        assert.equal(await evaluate(`!!toolHead('actions').querySelector('.cb-tool-copy')`), false);
       }
     }
     await draw(false);

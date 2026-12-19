@@ -27,7 +27,7 @@ export async function verifyReviewHeader({ evaluate, send, shots, capture }, { c
       if (shots) await capture(`review-header-${width}-${dark ? "dark" : "light"}`);
       const got = await evaluate(`(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
-        const head = root.querySelector('[data-id="review"] > .sf-card-head');
+        const head = root.querySelector('[data-id="review"] > .cb-card-head');
         const box = el => el.getBoundingClientRect();
         const bounds = box(head);
         const lines = el => {
@@ -35,8 +35,8 @@ export async function verifyReviewHeader({ evaluate, send, shots, capture }, { c
           range.selectNodeContents(el);
           return [...range.getClientRects()];
         };
-        const title = lines(head.querySelector('.sf-head'));
-        const summary = lines(head.querySelector('.sf-card-meta'));
+        const title = lines(head.querySelector('.cb-head'));
+        const summary = lines(head.querySelector('.cb-card-meta'));
         const buttons = [...head.querySelectorAll('button')];
         const within = r => r.left >= bounds.left && r.right <= bounds.right && r.top >= bounds.top && r.bottom <= bounds.bottom;
         return { titleLines: new Set(title.map(r => r.top)).size, summaryFits: summary.length > 0 && summary.every(within),
@@ -85,10 +85,10 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
     await draw(panel, height, dark);
     const layout = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const body = root.querySelector('.sf-ov-body');
+      const body = root.querySelector('.cb-ov-body');
       const box = node => node.getBoundingClientRect();
       const siblings = [...body.children];
-      const list = body.querySelector('.sf-list');
+      const list = body.querySelector('.cb-list');
       const last = list.querySelector('[data-id="member.10"]');
       const link = body.querySelector('a');
       window.spendClick = '';
@@ -104,7 +104,7 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
     })()`);
     assert.ok(layout.scrolls && layout.separated && layout.lastBottom <= layout.listBottom &&
       layout.listBottom <= layout.linkTop && layout.linkVisible, `Spend list and link at ${width}px: ${JSON.stringify(layout)}`);
-    await clickKind(".sf-ov-body a");
+    await clickKind(".cb-ov-body a");
     assert.equal(await evaluate("window.spendClick"), href, `the link receives the click at ${width}px`);
     if (shots && width === 1100) await capture(`spend-overflow-${dark ? "dark" : "light"}`);
   }
@@ -121,8 +121,8 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
     await draw({ ...panel, p: { ...panel.p, head: "Review" }, c: content }, 320);
     const state = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const body = root.querySelector('.sf-ov-body');
-      const views = [...body.querySelectorAll('${split ? ".sf-split-body" : ".sf-list-scroll"}')];
+      const body = root.querySelector('.cb-ov-body');
+      const views = [...body.querySelectorAll('${split ? ".cb-split-body" : ".cb-list-scroll"}')];
       const hint = root.querySelector('[data-id="hint"]').getBoundingClientRect();
       return { inner: views.map(view => {
         view.scrollTop = view.scrollHeight;
@@ -166,14 +166,14 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const get = s => root.querySelector(s);
     const box = el => el.getBoundingClientRect();
     const notice = get('.toast'), icon = get('.toast > svg'), head = get('.toast-head'), sub = get('.toast-sub'), action = get('.toast > button');
-    const dock = get('.sf-dock'), row = get('[data-role="omp.hud.activity"]'), label = get('[data-role="omp.working.label"]');
-    const pill = get('.sf-ck-pill'), count = pill.querySelector('.n');
+    const dock = get('.cb-dock'), row = get('[data-role="omp.hud.activity"]'), label = get('[data-role="omp.working.label"]');
+    const pill = get('.cb-ck-pill'), count = pill.querySelector('.n');
     // The band's light is the palette's high color, as collab sends it ("accent"), not the default text color.
     const probe = label.appendChild(document.createElement('span'));
-    probe.style.color = 'var(--sf-ink-accent)';
+    probe.style.color = 'var(--cb-ink-accent)';
     const accent = getComputedStyle(probe).color;
     probe.remove();
-    const band = getComputedStyle(label.querySelector('.sf-fx-shimmer')).backgroundImage;
+    const band = getComputedStyle(label.querySelector('.cb-fx-shimmer')).backgroundImage;
     const centerY = el => (box(el).top + box(el).bottom) / 2;
     const oneLine = el => el && box(el).height === parseFloat(getComputedStyle(el).lineHeight);
     return { light: band.includes(accent) ? 'accent' : band,
@@ -253,22 +253,22 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     const state = () => evaluate(`(async () => {
       await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const pill = root.querySelector('.sf-ck-pill');
-      const pop = root.querySelector('.sf-ck-pop');
+      const pill = root.querySelector('.cb-ck-pill');
+      const pop = root.querySelector('.cb-ck-pop');
       return { open: pill.getAttribute('aria-expanded') === 'true', above: !!pop &&
         pop.getBoundingClientRect().bottom <= pill.getBoundingClientRect().top,
         scrolls: !!pop && pop.scrollHeight > pop.clientHeight };
     })()`);
-    await clickKind(".sf-ck-pill");
+    await clickKind(".cb-ck-pill");
     if (shots) await capture(`task-hud-${width}`);
     assert.deepEqual(await state(), { open: true, above: true, scrolls: width === 360 }, `task list stays above its label at ${width}px`);
-    await clickKind(".sf-ck-pill");
+    await clickKind(".cb-ck-pill");
     assert.equal((await state()).open, false, "second click closes the task list");
-    await clickKind(".sf-ck-pill");
+    await clickKind(".cb-ck-pill");
     assert.equal((await state()).open, true, "reopen the task list before Escape");
     await harness("key", "Escape");
     assert.equal((await state()).open, false, "Escape closes the task list");
-    await clickKind(".sf-ck-pill");
+    await clickKind(".cb-ck-pill");
     assert.equal((await state()).open, true, "reopen the task list before an outside click");
     await clickKind("12 51"); // A point just inside the layer, above even the long popup.
     assert.equal((await state()).open, false, "outside click closes the task list");
@@ -292,7 +292,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     ]);
     const noticeState = () => evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      return { focus: root.activeElement?.dataset.id, notice: !!root.querySelector('.sf-toast-layer .toast') };
+      return { focus: root.activeElement?.dataset.id, notice: !!root.querySelector('.cb-toast-layer .toast') };
     })()`);
     await new Promise(resolve => setTimeout(resolve, 1200));
     assert.deepEqual(await noticeState(), { focus: "layer.form.save", notice: false }, "a deferred notice leaves focus in the form");
@@ -307,7 +307,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     assert.equal((await noticeState()).notice, true, "notice survives longer than its normal display time while a sheet is open");
     if (shots) await capture(`notice-after-panel-${width}`);
-    await clickKind(".sf-toast-layer .toast button");
+    await clickKind(".cb-toast-layer .toast button");
     assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
       { ev: "action", act: "open", id: "dock.footer.notice", sf: "s1" }, "the preserved notice action still works");
   }
@@ -339,16 +339,16 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     const layout = () => evaluate(`(async () => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const scroll = root.querySelector('.sf-ed-scroll');
+      const scroll = root.querySelector('.cb-ed-scroll');
       const line = parseFloat(getComputedStyle(scroll).lineHeight);
-      const dock = root.querySelector('.sf-dock').getBoundingClientRect();
+      const dock = root.querySelector('.cb-dock').getBoundingClientRect();
       const bar = root.querySelector('[data-id="dock.line.bar"]').getBoundingClientRect();
-      const card = root.querySelector('.sf-ov-card').getBoundingClientRect();
-      const layer = root.querySelector('.sf-layer').getBoundingClientRect();
+      const card = root.querySelector('.cb-ov-card').getBoundingClientRect();
+      const layer = root.querySelector('.cb-layer').getBoundingClientRect();
       const first = root.querySelector('[data-id="layer.tasks.first"]').getBoundingClientRect();
-      const caret = scroll.querySelector('.sf-caret').getBoundingClientRect();
+      const caret = scroll.querySelector('.cb-caret').getBoundingClientRect();
       const visible = scroll.getBoundingClientRect();
-      const pane = root.querySelector('.sf-surface');
+      const pane = root.querySelector('.cb-surface');
       const css = getComputedStyle(pane);
       // The point of the dock under the panel's middle.
       const hit = root.elementFromPoint(card.x + card.width / 2, dock.y + dock.height / 2);
@@ -357,7 +357,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
         height: visible.height, inner: scroll.scrollHeight, fits: bar.bottom <= dock.bottom + 1,
         beside, card: card.height, full: Math.abs(card.top - layer.top) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1,
         // Beside, nothing of the dock is under the panel. Over, the panel draws and takes presses over the dock.
-        clear: beside ? card.left >= dock.right - 1 : !!hit?.closest('.sf-ov-card'),
+        clear: beside ? card.left >= dock.right - 1 : !!hit?.closest('.cb-ov-card'),
         room: first.bottom <= card.bottom + 1,
         caret: caret.bottom <= visible.bottom + 1 && caret.top >= visible.top - 1 };
     })()`);
@@ -392,7 +392,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     if (width === 1440) {
       // A half-typed draft and its focus survive the panel moving from beside to over and back, 1px either side of the limit.
       const echo = (text, s) => evaluate(`window.kind.accept(${JSON.stringify(frame(s, [["set", "dock.line.ed", { text, cursor: text.length }]]))})`);
-      const focused = () => evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-editor.focused')?.dataset.id ?? null`);
+      const focused = () => evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-editor.focused')?.dataset.id ?? null`);
       await render("");
       await harness("type", "ab");
       await echo("ab", 2);
@@ -406,14 +406,14 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
       const over = await layout();
       assert.ok(!over.beside && over.full && over.clear, `narrowed 1px below the limit, the panel covers the dock: ${JSON.stringify(over)}`);
       assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus over the dock");
-      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab",
+      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .cb-ed-text').textContent`), "ab",
         "the half-typed draft stays");
       await harness("type", "c");
       assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "c" });
       await harness("key", "Backspace");
       const under = (await evaluate("window.kindEvents")).slice(before);
       assert.ok(under.length === 2 && under.every(event => "k" in event), `the covered selection edits nothing: ${JSON.stringify(under)}`);
-      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab");
+      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .cb-ed-text').textContent`), "ab");
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       assert.ok((await layout()).beside);
       assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus beside the panel again");
@@ -474,7 +474,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     }
     await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", "layer.modal", "layer", null,
       { id: "layer.modal", k: "overlay", p: { head: "Modal", modal: true } }]]))})`);
-    assert.ok(await evaluate(`Boolean(document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-dock.sf-covered'))`),
+    assert.ok(await evaluate(`Boolean(document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-dock.cb-covered'))`),
       "a modal above the side panel still covers the dock");
     await clickKind("dock.line.ed");
     await harness("type", "y");
@@ -513,7 +513,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     const inside = body => evaluate(`(async () => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const view = root.querySelector('[data-id="${thread}"] .sf-scroll-view');
+      const view = root.querySelector('[data-id="${thread}"] .cb-scroll-view');
       ${body}
     })()`);
     // Place the viewport before adding the reply, as the TSP scroll effect does.
@@ -521,20 +521,20 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     const newer = message(10, true);
     await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", newer.id, thread, null, newer]]))})`);
     const reading = await inside(`
-      const jump = view.parentElement.querySelector('.sf-scroll-jump');
+      const jump = view.parentElement.querySelector('.cb-scroll-jump');
       const field = root.querySelector('[data-id="layer.inbox.foot"]');
       return { label: jump.textContent, below: jump.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1,
-        caret: field.querySelector('.sf-caret').getBoundingClientRect().right,
-        hint: field.querySelector('.sf-ed-ph').getBoundingClientRect().left };
+        caret: field.querySelector('.cb-caret').getBoundingClientRect().right,
+        hint: field.querySelector('.cb-ed-ph').getBoundingClientRect().left };
     `);
     if (shots) await capture(`reader-reply-${width}${dark ? "-dark" : ""}`);
-    await clickKind(`[data-id="${thread}"] .sf-scroll-jump`);
+    await clickKind(`[data-id="${thread}"] .cb-scroll-jump`);
     const end = await inside(`
       const last = view.lastElementChild.getBoundingClientRect();
       const viewport = view.getBoundingClientRect();
       return { gap: view.scrollHeight - view.scrollTop - view.clientHeight,
         lastVisible: last.bottom <= viewport.bottom + 1 && last.bottom > viewport.top,
-        jump: !!view.parentElement.querySelector('.sf-scroll-jump') };
+        jump: !!view.parentElement.querySelector('.cb-scroll-jump') };
     `);
     replyLayouts.push({ width, reading, end });
   }
@@ -567,11 +567,11 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     const layout = () => evaluate(`(async () => {
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const view = root.querySelector('.sf-main-viewport');
+      const view = root.querySelector('.cb-main-viewport');
       const box = selector => root.querySelector(selector)?.getBoundingClientRect().toJSON();
-      return { view: box('.sf-main-viewport'), main: box('.sf-main'), dock: box('[data-id="dock.editor"]'),
-        card: box('[data-id="layer.side"] > .sf-ov-card'), row: box('[data-id="main.19"]'), layer: box('.sf-layer'),
-        beside: root.querySelector('.sf-surface').dataset.sheet === 'beside',
+      return { view: box('.cb-main-viewport'), main: box('.cb-main'), dock: box('[data-id="dock.editor"]'),
+        card: box('[data-id="layer.side"] > .cb-ov-card'), row: box('[data-id="main.19"]'), layer: box('.cb-layer'),
+        beside: root.querySelector('.cb-surface').dataset.sheet === 'beside',
         gap: view.scrollHeight - view.scrollTop - view.clientHeight, following: view.hasAttribute('data-following'),
         spill: view.scrollWidth - view.clientWidth };
     })()`);
@@ -652,7 +652,7 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     card.querySelector('button').checkVisibility({ opacityProperty: true }))`);
   const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   const contrast = () => evaluate(`(${visibleContrast})(${root})`);
-  const viewport = `${root}.querySelector('.sf-main-viewport')`;
+  const viewport = `${root}.querySelector('.cb-main-viewport')`;
   const tab = async (back = false) => {
     for (const type of ["rawKeyDown", "keyUp"])
       await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
@@ -662,7 +662,7 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     await evaluate(`window.drawKind(${JSON.stringify(receipt)}, ${dark}, 0, { reader: true, height: 420 })`);
     const layout = await evaluate(`(async () => {
       const root = document.querySelector('main .tsp-surface').shadowRoot;
-      const probe = root.querySelector('.sf-surface').appendChild(document.createElement('span'));
+      const probe = root.querySelector('.cb-surface').appendChild(document.createElement('span'));
       const tone = token => { probe.style.color = 'var(--theme-' + token + ')'; return getComputedStyle(probe).color; };
       const color = ['success', 'error', 'muted'].map(tone);
       probe.remove();
@@ -787,12 +787,12 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
   ];
   const state = `(() => {
     const root = document.querySelector('main .tsp-surface').shadowRoot;
-    const code = root.querySelector('.sf-md .code'), head = code.querySelector('.code-head'), copy = head.querySelector('.code-copy');
+    const code = root.querySelector('.cb-md .code'), head = code.querySelector('.code-head'), copy = head.querySelector('.code-copy');
     const box = el => el.getBoundingClientRect().toJSON();
-    const viewport = root.querySelector('.sf-main-viewport');
+    const viewport = root.querySelector('.cb-main-viewport');
     return { opacity: getComputedStyle(head).opacity, position: getComputedStyle(head).position, label: head.textContent,
       code: box(code), head: box(head), pre: box(code.querySelector('pre')), copy: box(copy),
-      composer: !!root.activeElement?.matches('textarea.sf-ime'), spill: viewport.scrollWidth > viewport.clientWidth };
+      composer: !!root.activeElement?.matches('textarea.cb-ime'), spill: viewport.scrollWidth > viewport.clientWidth };
   })()`;
   const mouse = async (x, y, ...types) => {
     for (const type of types) await send("Input.dispatchMouseEvent", { type, x, y, button: types.length > 1 ? "left" : "none", clickCount: 1 });
@@ -847,7 +847,7 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
       return [...root.querySelectorAll('.code-copy')].indexOf(root.activeElement);
     })()`;
     await evaluate(`(() => {
-      document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-main-viewport').focus();
+      document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-main-viewport').focus();
       window.recordingSent.length = 0;
     })()`);
     await key("Tab");
@@ -870,7 +870,7 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
     await key("Tab");
     const left = await evaluate(`(() => {
       const root = document.querySelector('main .tsp-surface').shadowRoot;
-      return { draft: !!root.activeElement?.matches('textarea.sf-ime'), sent: window.recordingSent.map(m => m.body.data) };
+      return { draft: !!root.activeElement?.matches('textarea.cb-ime'), sent: window.recordingSent.map(m => m.body.data) };
     })()`);
     assert.deepEqual(left, { draft: true, sent: ["\t"] }, `${name}: Tab leaves the last Copy for the draft`);
     // Chromium ignores an emulated `hover` media feature; touch emulation makes `(hover: none)` match.
@@ -965,7 +965,7 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
           const root = document.querySelector('.tsp-surface').shadowRoot;
           const layout = id => {
             const message = root.querySelector('[data-id="' + id + '"]');
-            const body = message.querySelector('.sf-msg-body');
+            const body = message.querySelector('.cb-msg-body');
             const style = getComputedStyle(body);
             const { left, right } = body.getBoundingClientRect(), row = message.getBoundingClientRect();
             const grid = getComputedStyle(message), columns = grid.gridTemplateColumns.split(' ');
@@ -1021,7 +1021,7 @@ async function verifyMessageAvatars({ evaluate, send, shots, capture }) {
           inside: text.left >= box.left && text.right <= box.right, text: face.textContent,
           grid: grid?.getBoundingClientRect().width, corner: grid?.querySelector('path').getAttribute('d').startsWith('M0 0') };
       };
-      return { messages: [...root.querySelectorAll('.sf-message')].map(m => ({ variant: m.dataset.variant, ...look(m.querySelector('.sf-msg-pic > .sf-avatar')) })),
+      return { messages: [...root.querySelectorAll('.cb-message')].map(m => ({ variant: m.dataset.variant, ...look(m.querySelector('.cb-msg-pic > .cb-avatar')) })),
         plain: look(root.querySelector('[data-id="plain"]')) };
     })()`);
     const name = `message-avatars-${dark ? "dark" : "light"}`;
@@ -1067,38 +1067,38 @@ function assertQuiet(look, label) {
 // The reader's conversation keeps one rhythm: 20 px between items, half a text line between Markdown blocks, and folded notes cut at whole lines.
 async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
   const measure = `(() => {
-    const root = document.querySelector('main .tsp-surface').shadowRoot, main = root.querySelector('.sf-main');
+    const root = document.querySelector('main .tsp-surface').shadowRoot, main = root.querySelector('.cb-main');
     const box = el => el.getBoundingClientRect();
     const px = (el, prop) => Number.parseFloat(getComputedStyle(el)[prop]);
     ${quietMore}
     const items = [...main.children].filter(el => el.checkVisibility() && box(el).height);
     const gaps = items.slice(1).map((el, i) => ({ gap: Math.round((box(el).top - box(items[i]).bottom) * 10) / 10,
       pair: [items[i], el].map(e => String(e.className).split(' ').filter(c => c !== 'sf').slice(0, 2).join('.')).join(' > '),
-      work: el.matches('.sf-work-line, .sf-work-step') }));
-    const md = main.querySelector('.sf-message .sf-md'), line = md && px(md, 'lineHeight');
+      work: el.matches('.cb-work-line, .cb-work-step') }));
+    const md = main.querySelector('.cb-message .cb-md'), line = md && px(md, 'lineHeight');
     const blocks = md ? [...md.children] : [];
     const blockGaps = blocks.slice(1).map((el, i) => Math.round((box(el).top - box(blocks[i]).bottom) * 10) / 10);
     const h = md?.querySelector('h2');
     const heading = h && { above: box(h).top - box(h.closest('.md').previousElementSibling).bottom, below: box(h.closest('.md').nextElementSibling).top - box(h).bottom };
-    const bubbles = [...main.querySelectorAll('.sf-message > .sf-msg-body')].filter(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')
+    const bubbles = [...main.querySelectorAll('.cb-message > .cb-msg-body')].filter(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')
       .map(b => {
         const inner = [...b.children].map(box), outer = box(b);
         // The content's space to each bubble edge: the padding, not cut or overflowing.
         const inset = [Math.min(...inner.map(r => r.left)) - outer.left, outer.right - Math.max(...inner.map(r => r.right)),
           Math.min(...inner.map(r => r.top)) - outer.top, outer.bottom - Math.max(...inner.map(r => r.bottom))].map(v => Math.round(v * 10) / 10);
-        const img = b.querySelector('img.sf-img-frame');
+        const img = b.querySelector('img.cb-img-frame');
         const row = box(b.parentElement), column = parseFloat(getComputedStyle(b.parentElement).gridTemplateColumns.split(' ').at(-1));
         return { pad: getComputedStyle(b).padding, text: b.innerText, inset, ratio: Math.round(outer.width / box(main).width * 100) / 100,
           fitsColumn: outer.left >= row.right - column - 0.5 && outer.right <= row.right + 0.5,
           column, columnUse: outer.width / column, code: !!b.querySelector('pre'),
           image: img && { width: box(img).width, height: box(img).height,
-            cellLine: parseFloat(getComputedStyle(img).getPropertyValue('--sf-lh')) },
+            cellLine: parseFloat(getComputedStyle(img).getPropertyValue('--cb-lh')) },
           lines: Math.round((outer.height - px(b, 'paddingTop') - px(b, 'paddingBottom')) / px(b, 'lineHeight')) };
       });
-    const notes = [...main.querySelectorAll('.sf-card.collapsible')].map(card => {
-      const body = card.querySelector('.sf-card-body'), head = card.querySelector('.sf-card-head'), title = head.querySelector('.sf-head');
-      const first = body.querySelector('p, h2'), chev = head.querySelector('.sf-chev');
-      const text = body.querySelector('.sf-md'), lh = px(text, 'lineHeight'), button = card.querySelector(':scope > .sf-more');
+    const notes = [...main.querySelectorAll('.cb-card.collapsible')].map(card => {
+      const body = card.querySelector('.cb-card-body'), head = card.querySelector('.cb-card-head'), title = head.querySelector('.cb-head');
+      const first = body.querySelector('p, h2'), chev = head.querySelector('.cb-chev');
+      const text = body.querySelector('.cb-md'), lh = px(text, 'lineHeight'), button = card.querySelector(':scope > .cb-more');
       return { shown: body.clientHeight, full: body.scrollHeight, lh, heading: body.querySelector('h2') && px(body.querySelector('h2'), 'lineHeight'),
         size: px(text, 'fontSize'), titleSize: px(title, 'fontSize'), titleLine: px(title, 'lineHeight'), faintArrow: getComputedStyle(chev).color !== getComputedStyle(title).color,
         look: button && quiet(button, box(first).left), fade: getComputedStyle(body).maskImage,
@@ -1106,7 +1106,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
         arrowAtEnd: box(head).right - box(chev).right <= px(head, 'paddingRight') + 8, aligned: Math.abs(box(title).left - box(first).left) <= 1 };
     });
     const recaps = [...main.querySelectorAll('[data-role="omp.recap"]')].map(row => {
-      const icon = box(row.querySelector(':scope > .sf-icon')), range = document.createRange();
+      const icon = box(row.querySelector(':scope > .cb-icon')), range = document.createRange();
       range.selectNodeContents(row.querySelector('p').firstChild);
       const glyph = range.getClientRects()[0];
       return Math.abs((icon.top + icon.bottom) - (glyph.top + glyph.bottom)) / 2;
@@ -1121,10 +1121,10 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 1600, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
     // Larger text: the theme's prose size and line grow, as a user's text setting would.
-    if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
+    if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-surface').style;
       s.setProperty('--theme-prose-size', '20px'); s.setProperty('--theme-prose-line', '32px');
       s.setProperty('--theme-note-size', '17px'); s.setProperty('--theme-note-line', '26px'); s.setProperty('--theme-note-head-line', '24px'); })()`);
-    if (scene === "bubbles") await imagesReady(evaluate, ".sf-img-frame", 3);
+    if (scene === "bubbles") await imagesReady(evaluate, ".cb-img-frame", 3);
     await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     const got = await evaluate(measure);
     const where = `${name}: ${JSON.stringify(got)}`;
@@ -1208,14 +1208,14 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     ${quietMore}
     const first = body => { const range = document.createRange(), walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       for (let node = walk.nextNode(); node; node = walk.nextNode()) { range.selectNodeContents(node); const r = range.getClientRects()[0]; if (r) return r.left; } };
-    return { tail: quiet(root.querySelector('[data-id="tail"] .sf-tool-more'), first(root.querySelector('[data-id="tail"] .sf-tool-body'))),
-      head: quiet(root.querySelector('[data-id="head"] .sf-tool-more'), first(root.querySelector('[data-id="head"] .sf-tool-body'))),
-      code: quiet(root.querySelector('.sf-code-more')), term: quiet(root.querySelector('.sf-ansi-more')) };
+    return { tail: quiet(root.querySelector('[data-id="tail"] .cb-tool-more'), first(root.querySelector('[data-id="tail"] .cb-tool-body'))),
+      head: quiet(root.querySelector('[data-id="head"] .cb-tool-more'), first(root.querySelector('[data-id="head"] .cb-tool-body'))),
+      code: quiet(root.querySelector('.cb-code-more')), term: quiet(root.querySelector('.cb-ansi-more')) };
   })()`;
   const measure = `(() => {
     const root = document.querySelector('main .tsp-surface').shadowRoot;
     return Object.fromEntries(['tail', 'head'].map(id => {
-      const tool = root.querySelector('[data-id="' + id + '"]'), body = tool.querySelector('.sf-tool-body');
+      const tool = root.querySelector('[data-id="' + id + '"]'), body = tool.querySelector('.cb-tool-body');
       const box = body.getBoundingClientRect(), shown = [box.top, box.top + body.clientHeight];
       const range = document.createRange(), glyphs = [];
       const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
@@ -1224,7 +1224,7 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
       const inside = r => r.top >= shown[0] - 0.5 && r.bottom <= shown[1] + 0.5, outside = r => r.bottom <= shown[0] + 0.5 || r.top >= shown[1] - 0.5;
       return [id, { lines: tops.length, visible: new Set(glyphs.filter(inside).map(r => Math.round(r.top))).size,
         cut: glyphs.filter(r => !inside(r) && !outside(r)).length, last: glyphs.every(r => r.bottom <= shown[1] + 0.5),
-        more: tool.querySelector('.sf-tool-more .n')?.textContent ?? '' }];
+        more: tool.querySelector('.cb-tool-more .n')?.textContent ?? '' }];
     }));
   })()`;
   const check = (got, label, previews = [["tail", "earlier"], ["head", "more"]]) => {
@@ -1239,7 +1239,7 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     const name = `tool-preview-${width}${big ? "-big" : ""}`;
     await send("Emulation.setDeviceMetricsOverride", { width, height: 1100, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
-    if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
+    if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-surface').style;
       s.setProperty('--theme-code-size', '17px'); s.setProperty('--theme-code-line', '26px'); })()`);
     await evaluate(settle);
     check(await evaluate(measure), name);
@@ -1249,8 +1249,8 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     await evaluate(settle);
     const touch = await evaluate(`(() => {
       const root = document.querySelector('main .tsp-surface').shadowRoot;
-      const tall = parseFloat(getComputedStyle(root.querySelector('.sf-surface')).getPropertyValue('--theme-button-height'));
-      return Object.fromEntries(['.sf-code-more', '.sf-ansi-more'].map(sel => {
+      const tall = parseFloat(getComputedStyle(root.querySelector('.cb-surface')).getPropertyValue('--theme-button-height'));
+      return Object.fromEntries(['.cb-code-more', '.cb-ansi-more'].map(sel => {
         const button = root.querySelector(sel), row = button.parentElement.getBoundingClientRect(), b = button.getBoundingClientRect();
         const mid = b.top + b.height / 2, x = row.right - 2;
         return [sel, [mid, mid - tall / 2 + 1, mid + tall / 2 - 1].map(y => root.elementFromPoint(x, y)?.closest(sel) === button)];
@@ -1272,15 +1272,15 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
       const preview = id === "head" || id === "tail";
       const whole = id === "write" || id === "exec";
       const item = `${surface}.querySelector('[data-id="${id}"]')`;
-      const button = `${item}.querySelector('${whole || preview ? ".sf-work-line" : ".sf-more"}')`;
+      const button = `${item}.querySelector('${whole || preview ? ".cb-work-line" : ".cb-more"}')`;
       const read = `(() => {
-        const button = ${button}, body = ${item}.querySelector('.sf-tool-body');
+        const button = ${button}, body = ${item}.querySelector('.cb-tool-body');
         return { expanded: button?.getAttribute('aria-expanded') ?? null, height: body?.clientHeight,
           clipped: body && body.clientHeight < body.scrollHeight,
-          more: ${item}.querySelector('.sf-tool-more')?.textContent,
-          heads: ${item}.querySelectorAll(':scope > .sf-tool-head').length,
-          controls: ${item}.querySelectorAll(':scope > .sf-tool-head [aria-expanded], :scope > .sf-tool-head[aria-expanded]').length,
-          rows: ${item}.querySelectorAll('${id === "code" ? ".sf-lt" : ".tv-row"}').length };
+          more: ${item}.querySelector('.cb-tool-more')?.textContent,
+          heads: ${item}.querySelectorAll(':scope > .cb-tool-head').length,
+          controls: ${item}.querySelectorAll(':scope > .cb-tool-head [aria-expanded], :scope > .cb-tool-head[aria-expanded]').length,
+          rows: ${item}.querySelectorAll('${id === "code" ? ".cb-lt" : ".tv-row"}').length };
       })()`;
       const state = async open => {
         const got = await evaluate(read);
@@ -1304,7 +1304,7 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
         await evaluate(settle);
       };
       await state(false);
-      await toggle(id === "tail" ? `${item}.querySelector('.sf-tool-more')` : button);
+      await toggle(id === "tail" ? `${item}.querySelector('.cb-tool-more')` : button);
       await state(true);
       await toggle();
       await state(false);
@@ -1338,7 +1338,7 @@ async function verifyWorkDisclosure({ evaluate, send }) {
   ])];
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const find = (id, child = "") => `${root}.querySelector('[data-id="${id}"]${child ? " " + child : ""}')`;
-  const line = id => `(${find(id, ".sf-work-line")} ?? ${root}.querySelector('.sf-work-line:has(+ [data-id="${id}"])'))`;
+  const line = id => `(${find(id, ".cb-work-line")} ?? ${root}.querySelector('.cb-work-line:has(+ [data-id="${id}"])'))`;
   const shown = id => evaluate(`!!${find(id)}?.getBoundingClientRect().height`);
   const expanded = el => evaluate(`${el}?.getAttribute('aria-expanded')`);
   const wait = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
@@ -1362,8 +1362,8 @@ async function verifyWorkDisclosure({ evaluate, send }) {
   const event = (id, key, collapsed) => ({ ev: "toggle", id, key, collapsed, sf });
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 950, deviceScaleFactor: 1, mobile: false });
   await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
-  assert.equal(await evaluate(`${find("approval", ".sf-tool-head")}.textContent.includes('Needs your approval')`), true);
-  const oldHead = find("old", ".sf-tool-head");
+  assert.equal(await evaluate(`${find("approval", ".cb-tool-head")}.textContent.includes('Needs your approval')`), true);
+  const oldHead = find("old", ".cb-tool-head");
   for (const text of ["Verified", "1.2s", "Allowed once", "Local"]) assert.ok((await evaluate(`${oldHead}.textContent`)).includes(text));
   assert.equal(await evaluate(`${oldHead}.querySelector('[aria-label="Copy command"]').title`), "Copy command");
   await click(line("old"));
@@ -1381,7 +1381,7 @@ async function verifyWorkDisclosure({ evaluate, send }) {
     writeText: async text => { window.copiedWork = text; },
   } });`);
   try {
-    await click(find("old", ".sf-tool-copy"));
+    await click(find("old", ".cb-tool-copy"));
     assert.equal(await evaluate("window.copiedWork"), "printf 'first\\n'\nprintf 'second\\n'");
     assert.equal(await expanded(line("old")), "true");
     assert.equal((await sent()).length, 3, "Copy command does not toggle the step");
@@ -1404,14 +1404,14 @@ async function verifyWorkDisclosure({ evaluate, send }) {
   await enter(line("edit"));
   assert.equal(await shown("changes"), false);
   await click(line("read"));
-  const readOut = find("read.out", ".sf-section-head");
+  const readOut = find("read.out", ".cb-section-head");
   assert.equal(await expanded(readOut), "false");
   assert.equal((await sent()).some(e => e.id === "read"), false);
   await click(readOut);
   assert.deepEqual((await sent()).at(-1), event("read.out", "output-25", false));
   await enter(line("read"));
   assert.equal(await shown("read.out"), false);
-  const head = find("standalone", ".sf-tool-head");
+  const head = find("standalone", ".cb-tool-head");
   await enter(head);
   assert.equal(await shown("standalone.out"), true);
   await enter(head);
@@ -1432,27 +1432,27 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   // The buttons ease their colors; the badge's dot breathes forever, so only the buttons are waited for.
   const settle = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
-    .then(() => Promise.all([...${root}.querySelectorAll('.sf-tool-ask-btn')].flatMap(b => b.getAnimations().map(a => a.finished))))`;
+    .then(() => Promise.all([...${root}.querySelectorAll('.cb-tool-ask-btn')].flatMap(b => b.getAnimations().map(a => a.finished))))`;
   const measure = `(() => {
     const root = ${root}, item = s => root.querySelector(s), rect = s => item(s).getBoundingClientRect();
-    const paint = value => { const probe = document.createElement('i'); probe.style.color = value; item('.sf-surface').append(probe);
+    const paint = value => { const probe = document.createElement('i'); probe.style.color = value; item('.cb-surface').append(probe);
       const color = getComputedStyle(probe).color; probe.remove(); return color; };
-    const back = item('.sf-tool-ask-btn'), label = back.querySelector('.sf-btn-label').getBoundingClientRect(), box = back.getBoundingClientRect();
-    const chip = item('.sf-tool-askchip'), dot = chip.querySelector('.dot'), title = item('.sf-tool-title'), key = item('.sf-tool-ask-btn[data-variant="primary"] .kbd');
+    const back = item('.cb-tool-ask-btn'), label = back.querySelector('.cb-btn-label').getBoundingClientRect(), box = back.getBoundingClientRect();
+    const chip = item('.cb-tool-askchip'), dot = chip.querySelector('.dot'), title = item('.cb-tool-title'), key = item('.cb-tool-ask-btn[data-variant="primary"] .kbd');
     const chipBox = chip.getBoundingClientRect(), titleBox = title.getBoundingClientRect(), s = getComputedStyle(chip);
-    const card = getComputedStyle(item('.sf-tool.ask-card')), ask = getComputedStyle(item('.sf-tool-ask.card'));
-    return { gap: rect('[data-id="m.row"]').top - rect('.sf-tool.ask-card').bottom, review: rect('[data-id="m.row"]').top - rect('.sf-tool-ask-btn[data-variant="primary"]').bottom,
+    const card = getComputedStyle(item('.cb-tool.ask-card')), ask = getComputedStyle(item('.cb-tool-ask.card'));
+    return { gap: rect('[data-id="m.row"]').top - rect('.cb-tool.ask-card').bottom, review: rect('[data-id="m.row"]').top - rect('.cb-tool-ask-btn[data-variant="primary"]').bottom,
       frame: { edge: card.borderTopWidth + ' ' + card.borderLeftWidth, fill: card.backgroundColor, shadow: card.boxShadow,
         rule: ask.borderTopWidth + ' ' + ask.borderTopStyle, ruleColor: ask.borderTopColor, wantRule: paint('var(--theme-permission-rule)'),
-        icon: rect('.sf-tool-ic').left - rect('[data-id="m.t"]').left, weight: getComputedStyle(title).fontWeight },
+        icon: rect('.cb-tool-ic').left - rect('[data-id="m.t"]').left, weight: getComputedStyle(title).fontWeight },
       back: { color: getComputedStyle(back).color, fill: getComputedStyle(back).backgroundColor, left: label.left - box.left, right: box.right - label.right,
-        icon: label.left - rect('.sf-tool-ic').left },
+        icon: label.left - rect('.cb-tool-ic').left },
       muted: paint('var(--theme-muted)'), text: paint('var(--theme-text)'),
       key: { color: getComputedStyle(key).color, cap: getComputedStyle(key).backgroundColor, want: paint('var(--theme-on-accent-key)') },
       chip: { after: chipBox.left - titleBox.right, sameRow: Math.abs((chipBox.top + chipBox.bottom) - (titleBox.top + titleBox.bottom)) <= 2,
         below: chipBox.top >= titleBox.bottom - 1, fill: s.backgroundColor, font: [s.fontSize, s.lineHeight, s.fontWeight].join(' '),
         cut: title.scrollWidth > title.clientWidth, dot: dot && getComputedStyle(dot).animationName },
-      contrast: (${visibleContrast})(root, '.sf-tool.ask-card *') };
+      contrast: (${visibleContrast})(root, '.cb-tool.ask-card *') };
   })()`;
   const center = async selector => evaluate(`(() => { const b = ${root}.querySelector('${selector}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
   for (const width of [1100, 360]) {
@@ -1460,7 +1460,7 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
     for (const theme of ["light", "dark"]) {
       const name = `approval-card-${width}-${theme}`;
-      await evaluate(`(() => { ${root}.querySelector('.sf-surface').dataset.theme = '${theme}'; })()`);
+      await evaluate(`(() => { ${root}.querySelector('.cb-surface').dataset.theme = '${theme}'; })()`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
       await evaluate(settle);
       const got = await evaluate(measure), where = JSON.stringify(got);
@@ -1478,19 +1478,19 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
       assert.equal(got.key.color, got.key.want, `${name}: the Enter key takes the button's ink, a little under it: ${where}`);
       assert.equal(got.chip.font, "12px 16px 500", `${name}: the badge is badge text: ${where}`);
       assert.notEqual(got.chip.fill, "rgba(0, 0, 0, 0)", `${name}: the badge has a tint: ${where}`);
-      assert.equal(got.chip.dot, "sf-tray-breathe", `${name}: the badge's dot breathes: ${where}`);
+      assert.equal(got.chip.dot, "cb-tray-breathe", `${name}: the badge's dot breathes: ${where}`);
       assert.ok(!got.chip.cut, `${name}: the title is whole: ${where}`);
       assert.ok(width === 360 ? got.chip.below : got.chip.sameRow && got.chip.after >= 4 && got.chip.after <= 12,
         `${name}: the badge follows the title, or goes under it in a narrow panel: ${where}`);
       assert.ok(got.contrast.checked >= 4 && got.contrast.low.length === 0, `${name}: the card's text meets 4.5:1: ${where}`);
       if (shots) await capture(name);
-      const [x, y] = await center(".sf-tool-ask-btn");
+      const [x, y] = await center(".cb-tool-ask-btn");
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       await evaluate(settle);
       const hovered = await evaluate(measure);
       assert.equal(hovered.back.color, hovered.text, `${name}: Send back takes the main text color on hover: ${JSON.stringify(hovered)}`);
       assert.equal(hovered.back.fill, await evaluate(`(() => { const p = document.createElement('i'); p.style.backgroundColor = 'var(--theme-hover-fill)';
-        ${root}.querySelector('.sf-surface').append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; })()`),
+        ${root}.querySelector('.cb-surface').append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; })()`),
       `${name}: Send back's hover fill is the shared one: ${JSON.stringify(hovered)}`);
       if (shots) await capture(`${name}-hover`);
     }
@@ -1519,10 +1519,10 @@ export async function verifyDockPermissionCommand({ evaluate, send, shots, captu
         ] } }];
       const got = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, false, true);
-        const card = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-dock > [data-id="ask"]');
+        const card = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-dock > [data-id="ask"]');
         const visible = selector => { const node = card.querySelector(selector); return node?.getClientRects().length ? node.textContent : null; };
-        return { target: visible('.sf-tool-target'), body: visible('.sf-tool-ask-text'), title: visible('.sf-tool-title'),
-          badge: visible('.sf-tool-askchip'), note: visible('.sf-tool-note') };
+        return { target: visible('.cb-tool-target'), body: visible('.cb-tool-ask-text'), title: visible('.cb-tool-title'),
+          badge: visible('.cb-tool-askchip'), note: visible('.cb-tool-note') };
       })()`);
       if (shots && summary === command) await capture(`dock-command-${width}`);
       assert.deepEqual(got, { target: duplicated ? null : command, body: summary, title: "@ann", badge: "Needs your approval", note }, `dock command at ${width}px`);
@@ -1556,12 +1556,12 @@ async function verifyDockPermissionInsets({ evaluate, send, shots, capture }) {
       const layout = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true);
         const root = document.querySelector('main .tsp-surface').shadowRoot;
-        const card = root.querySelector('.sf-dock > .sf-tool.ask-card');
+        const card = root.querySelector('.cb-dock > .cb-tool.ask-card');
         const box = el => el.getBoundingClientRect();
-        const bounds = box(card), placeholder = box(root.querySelector('.sf-ed-ph'));
-        const head = card.querySelector('.sf-tool-head'), foot = card.querySelector('.sf-tool-ask-foot');
-        const content = card.querySelector('.sf-tool-ask-text, .sf-tool-body > *');
-        const deny = foot.querySelector('.sf-btn-label'), allow = foot.querySelector('button:last-child');
+        const bounds = box(card), placeholder = box(root.querySelector('.cb-ed-ph'));
+        const head = card.querySelector('.cb-tool-head'), foot = card.querySelector('.cb-tool-ask-foot');
+        const content = card.querySelector('.cb-tool-ask-text, .cb-tool-body > *');
+        const deny = foot.querySelector('.cb-btn-label'), allow = foot.querySelector('button:last-child');
         return { aligned: [head.firstElementChild, content, deny].every(el => Math.abs(box(el).left - placeholder.left) <= 1),
           right: Math.abs(bounds.right - box(allow).right - (placeholder.left - bounds.left)) <= 1,
           top: box(head.firstElementChild).top - bounds.top, bottom: bounds.bottom - Math.max(box(content).bottom, box(foot).bottom),
@@ -1579,7 +1579,7 @@ async function verifyDockPermissionInsets({ evaluate, send, shots, capture }) {
 async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features";
   const shell = `document.querySelector('main .tsp-surface').shadowRoot`;
-  const card = `${shell}.querySelector('.sf-dock > [data-id="ask"]')`;
+  const card = `${shell}.querySelector('.cb-dock > [data-id="ask"]')`;
   const pixels = async points => {
     const { data } = await send("Page.captureScreenshot", { format: "png" });
     return evaluate(`(async () => {
@@ -1608,12 +1608,12 @@ async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
       const { points, scrolls, withinDock, noSideScroll, behindDock } = await evaluate(`(async () => {
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const card = ${card}, dock = card.parentElement, box = card.getBoundingClientRect();
-        const text = card.querySelector('.sf-tool-ask-text'); text.scrollTop = 64;
+        const text = card.querySelector('.cb-tool-ask-text'); text.scrollTop = 64;
         const x = Math.floor(box.left + box.right), y = Math.floor(box.top + box.bottom);
         return { points: [[x, Math.floor(2 * box.top) - 1], [Math.floor(2 * box.left) - 1, y],
           [Math.ceil(2 * box.right), y], [x, Math.ceil(2 * box.bottom)]], scrolls: text.scrollTop > 0,
           withinDock: box.top >= dock.getBoundingClientRect().top && box.bottom <= dock.getBoundingClientRect().bottom,
-          behindDock: ${shell}.querySelector('.sf-main-fade').getBoundingClientRect().height > box.height,
+          behindDock: ${shell}.querySelector('.cb-main-fade').getBoundingClientRect().height > box.height,
           noSideScroll: dock.scrollWidth === dock.clientWidth && text.scrollWidth === text.clientWidth };
       })()`);
       const scene = `dock-permission-shadow-${width}-${dark ? "dark" : "light"}-${long ? "long" : "short"}`;
@@ -1673,26 +1673,26 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const item = s => root.querySelector(s);
       const rect = s => item(s).getBoundingClientRect();
       const font = s => getComputedStyle(item(s)).fontFamily;
-      const main = rect('.sf-main'), editor = rect('[data-id="entry"]'), bar = rect('[data-id="bar"]');
-      const dock = rect('.sf-dock'), summary = item('.sf-tool-ask-text');
-      const ask = getComputedStyle(item('.sf-tool-ask.card'));
-      const body = rect('.sf-tool-ask.card'), foot = rect('.sf-tool-ask-foot'), summaryBox = summary.getBoundingClientRect();
-      const buttons = [...root.querySelectorAll('.sf-tool-ask-btn')];
+      const main = rect('.cb-main'), editor = rect('[data-id="entry"]'), bar = rect('[data-id="bar"]');
+      const dock = rect('.cb-dock'), summary = item('.cb-tool-ask-text');
+      const ask = getComputedStyle(item('.cb-tool-ask.card'));
+      const body = rect('.cb-tool-ask.card'), foot = rect('.cb-tool-ask-foot'), summaryBox = summary.getBoundingClientRect();
+      const buttons = [...root.querySelectorAll('.cb-tool-ask-btn')];
       const [deny, always, allow] = buttons.map(el => el.getBoundingClientRect());
-      const denyText = buttons[0].querySelector('.sf-btn-label').getBoundingClientRect();
+      const denyText = buttons[0].querySelector('.cb-btn-label').getBoundingClientRect();
       const paints = [];
       for (const dark of [false, true]) {
-        item('.sf-surface').dataset.theme = dark ? 'dark' : 'light';
+        item('.cb-surface').dataset.theme = dark ? 'dark' : 'light';
         // Let the button's fill reach the new theme before measuring text against it.
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         await Promise.all(buttons.flatMap(button => button.getAnimations().map(a => a.finished)));
-        const frame = getComputedStyle(item('.sf-tool.ask-card'));
+        const frame = getComputedStyle(item('.cb-tool.ask-card'));
         const [quiet, secondary] = buttons;
         paints.push({ fill: frame.backgroundColor, edgeWidth: frame.borderWidth, shadow: frame.boxShadow, rule: ask.borderTopWidth,
           quiet: getComputedStyle(quiet).backgroundColor, secondary: getComputedStyle(secondary).backgroundColor,
           contrast: (${visibleContrast})(root) });
       }
-      item('.sf-surface').dataset.theme = 'light';
+      item('.cb-surface').dataset.theme = 'light';
       const lines = document.createRange();
       const reply = item('[data-id="reply.body"] p');
       const textNodes = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
@@ -1702,16 +1702,16 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         for (const box of lines.getClientRects()) rows.add(Math.round(box.top));
       }
       return { width: main.width, aligned: Math.abs(main.left + main.right - editor.left - editor.right) <= 2,
-        gap: getComputedStyle(item('.sf-main')).rowGap,
+        gap: getComputedStyle(item('.cb-main')).rowGap,
         bubbleLines: rows.size, bubbleWidth: reply.getBoundingClientRect().width,
         askPadding: ask.padding, askGap: Math.round(allow.left - always.right), paints,
         commandGap: foot.top - summaryBox.bottom, footerInset: body.bottom - foot.bottom,
         denyOffset: denyText.left - summaryBox.left, rightOffset: foot.right - allow.right,
         buttonsFit: deny.right <= always.left && always.right <= allow.left && buttons.every(el => el.scrollWidth <= el.clientWidth),
-        barBottom: bar.bottom <= dock.bottom, bottomGap: rect('.sf-surface').bottom - rect('[data-composer-part="composer"]').bottom,
+        barBottom: bar.bottom <= dock.bottom, bottomGap: rect('.cb-surface').bottom - rect('[data-composer-part="composer"]').bottom,
         editor: editor.height, scroll: summary.scrollHeight > summary.clientHeight && summary.clientHeight > 0,
         allow: allow.height > 0 && allow.bottom < editor.top,
-        spill: item('.sf-main-viewport').scrollWidth > item('.sf-main-viewport').clientWidth,
+        spill: item('.cb-main-viewport').scrollWidth > item('.cb-main-viewport').clientWidth,
         prose: font('[data-id="prose"]'), input: font('[data-id="entry"]'), code: font('[data-id="source"]') };
     })()`);
     assert.equal(reader.gap, "20px");
@@ -1736,7 +1736,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     assert.equal(reader.bubbleLines, 1, `the short reply fits at ${width}px: ${JSON.stringify(reader)}`);
     if (shots && (width === 360 || width === 1100)) {
       await capture(`composer-permission-${width}-light`);
-      await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.theme = 'dark'; })()`);
+      await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-surface').dataset.theme = 'dark'; })()`);
       await capture(`composer-permission-${width}-dark`);
     }
     assert.equal(reader.prose, reader.input);
@@ -1791,7 +1791,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   const composerFocus = `(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const composer = root.querySelector('[data-composer-part="composer"]');
-    return [root.activeElement?.matches('textarea.sf-ime'), getComputedStyle(composer).outlineStyle];
+    return [root.activeElement?.matches('textarea.cb-ime'), getComputedStyle(composer).outlineStyle];
   })()`;
   const viewing = (s, on) => JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops: [on
     ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
@@ -1804,7 +1804,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     if (width === 1100) {
       const point = await evaluate(`(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
-        const editor = root.querySelector('.sf-editor').getBoundingClientRect();
+        const editor = root.querySelector('.cb-editor').getBoundingClientRect();
         return { x: editor.left + editor.width / 2, y: editor.top + editor.height / 2 };
       })()`);
       const click = async () => {
@@ -1833,7 +1833,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     }
     const largeLabel = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const pill = root.querySelector('[data-role="omp.hud.todo"] .sf-ck-pill');
+      const pill = root.querySelector('[data-role="omp.hud.todo"] .cb-ck-pill');
       const before = pill.getBoundingClientRect().height;
       const style = getComputedStyle(pill);
       const detail = [style.fontSize, style.lineHeight];
@@ -1852,7 +1852,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const host = document.querySelector('.tsp-surface');
       const root = host.shadowRoot;
       const label = root.querySelector('[data-id="dock.tray.fable.meta.runs.0"]');
-      const card = label.closest('.sf-tray-card');
+      const card = label.closest('.cb-tray-card');
       const range = document.createRange();
       range.selectNodeContents(label);
       const measure = () => {
@@ -1878,10 +1878,10 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     // The open task list stands in the window, above its label.
     const openList = () => evaluate(`(async () => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const pill = root.querySelector('[data-role="omp.hud.todo"] .sf-ck-pill');
+      const pill = root.querySelector('[data-role="omp.hud.todo"] .cb-ck-pill');
       pill.click();
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      const card = root.querySelector('.sf-ck-pop');
+      const card = root.querySelector('.cb-ck-pop');
       const pop = card.getBoundingClientRect(), label = pill.getBoundingClientRect();
       const max = () => parseFloat(getComputedStyle(card).maxHeight);
       // The theme caps the list at 420px; a taller composer can leave less room above the label.
@@ -1911,7 +1911,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   }
   const dockSurfaces = () => evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    const dock = root.querySelector('.sf-dock');
+    const dock = root.querySelector('.cb-dock');
     const probe = dock.appendChild(document.createElement('i'));
     probe.style.boxShadow = 'var(--theme-raised-surface-shadow)';
     probe.style.color = 'color-mix(in srgb, var(--theme-border), var(--theme-page))';
@@ -1924,7 +1924,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const style = getComputedStyle(dock.querySelector(selector));
       return { border: style.borderTopColor, width: style.borderTopWidth, shadow: style.boxShadow };
     };
-    return { trayShadow, edge, depth, tray: surface('.sf-tray:not(.tier-dots)'),
+    return { trayShadow, edge, depth, tray: surface('.cb-tray:not(.tier-dots)'),
       composer: surface('[data-composer-part="composer"]') };
   })()`);
   for (const dark of [false, true]) {
@@ -1948,13 +1948,13 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       await new Promise(r => requestAnimationFrame(r));
       const root = document.querySelector('.tsp-surface').shadowRoot;
       const color = (suffix, part) => getComputedStyle(root.querySelector('[data-id="' + extras + suffix + '"] ' + part)).color;
-      const gray = color('.crew', '.sf-seg-t');
+      const gray = color('.crew', '.cb-seg-t');
       const failed = root.querySelector('[data-id="dock.tray.fable"]');
       const ink = selector => getComputedStyle(failed.querySelector(selector)).color;
-      const mark = getComputedStyle(failed.querySelector('.sf-fg'));
-      return { neutral: ['.sf-seg-t', '.sf-seg-ic'].every(part => color('.restart', part) === gray),
-        semantic: color('.unread', '.sf-seg-ic') === gray && color('.unread', '.sf-run') !== gray,
-        failedText: ['.sf-tray-word', '[data-role="omp.tray.why"]'].every(part => ink(part) === gray),
+      const mark = getComputedStyle(failed.querySelector('.cb-fg'));
+      return { neutral: ['.cb-seg-t', '.cb-seg-ic'].every(part => color('.restart', part) === gray),
+        semantic: color('.unread', '.cb-seg-ic') === gray && color('.unread', '.cb-run') !== gray,
+        failedText: ['.cb-tray-word', '[data-role="omp.tray.why"]'].every(part => ink(part) === gray),
         failedMark: parseFloat(mark.borderBottomWidth) > 0 && mark.borderBottomColor !== gray && mark.borderBottomColor !== 'rgba(0, 0, 0, 0)' };
     })()`);
     assert.deepEqual(colors, { neutral: true, semantic: true, failedText: true, failedMark: true }, `composer and tray in ${dark ? "dark" : "light"} mode`);
@@ -1964,7 +1964,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
     const point = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const b = root.querySelector('.sf-tray-card').getBoundingClientRect();
+      const b = root.querySelector('.cb-tray-card').getBoundingClientRect();
       return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
     })()`);
     if (shots) await capture(`tray-start-${dark ? "dark" : "light"}`);
@@ -1972,8 +1972,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
     const selected = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const card = root.querySelector('.sf-tray-card[aria-selected="true"]');
-      const meter = card?.querySelector('.sf-mt-lbl');
+      const card = root.querySelector('.cb-tray-card[aria-selected="true"]');
+      const meter = card?.querySelector('.cb-mt-lbl');
       return { card: card?.dataset.id, fill: card && getComputedStyle(card).backgroundColor,
         meter: meter?.textContent, inset: meter && Math.round(card.getBoundingClientRect().right - meter.getBoundingClientRect().right) };
     })()`);
@@ -1984,13 +1984,13 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   }
   const scrollbars = () => evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    const surface = root.querySelector('.sf-surface');
-    const view = root.querySelector('.sf-main-viewport');
+    const surface = root.querySelector('.cb-surface');
+    const view = root.querySelector('.cb-main-viewport');
     const probe = surface.appendChild(document.createElement('i'));
     probe.style.color = 'var(--theme-scroll-thumb)';
     const thumb = getComputedStyle(probe).color;
     probe.remove();
-    const all = [surface, ...surface.querySelectorAll('*')].filter(el => el !== view && !el.classList.contains('sf-main-fade'));
+    const all = [surface, ...surface.querySelectorAll('*')].filter(el => el !== view && !el.classList.contains('cb-main-fade'));
     return {
       color: getComputedStyle(surface).scrollbarColor, thumb,
       inherited: all.every(el => getComputedStyle(el).scrollbarColor === getComputedStyle(surface).scrollbarColor),
@@ -2003,7 +2003,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   })()`);
   await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
   const light = await scrollbars();
-  await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.theme = 'dark'; })()`);
+  await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-surface').dataset.theme = 'dark'; })()`);
   const dark = await scrollbars();
   for (const bars of [light, dark]) {
     assert.ok(bars.color === `${bars.thumb} rgba(0, 0, 0, 0)` && bars.inherited && !bars.wide.length &&
@@ -2030,7 +2030,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     for (const dark of [false, true]) {
       await evaluate(`window.drawRecording(${JSON.stringify(insetRecords)}, null, ${dark}, true)`);
       const { x, y } = await evaluate(`(() => {
-        const pill = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-ck-pill').getBoundingClientRect();
+        const pill = document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-ck-pill').getBoundingClientRect();
         return { x: (pill.left + pill.right) / 2, y: (pill.top + pill.bottom) / 2 };
       })()`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -2038,10 +2038,10 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const get = s => root.querySelector(s), box = el => el.getBoundingClientRect();
-        const pill = get('.sf-ck-pill'), fill = box(pill), tray = box(get('.sf-tray'));
+        const pill = get('.cb-ck-pill'), fill = box(pill), tray = box(get('.cb-tray'));
         const orbit = get('[data-role="omp.working"]').firstElementChild;
         const queue = get('[data-role="omp.queue.item"]');
-        const suggestions = get('.sf-suggestions');
+        const suggestions = get('.cb-suggestions');
         const chips = [...suggestions.querySelectorAll('button')];
         const left = box(pill.firstElementChild).left - fill.left;
         const right = fill.right - box(pill.lastElementChild).right;
@@ -2050,7 +2050,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
           queueBox.right - box(queue.lastElementChild).right, right,
           ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => tray.right - box(row.lastElementChild).right),
           ...chips.flatMap(chip => [getComputedStyle(chip).paddingLeft, getComputedStyle(chip).paddingRight].map(parseFloat))];
-        const dock = get('.sf-dock');
+        const dock = get('.cb-dock');
         return { left, right, edges, hover: pill.matches(':hover') && getComputedStyle(pill).backgroundColor !== 'rgba(0, 0, 0, 0)',
           outer: [fill.right - tray.right, box(suggestions).left - tray.left, box(suggestions).right - tray.right,
             queueBox.left - tray.left, box(queue.parentElement).right - tray.right],
@@ -2096,7 +2096,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const layout = await script(`
         const tray = box(get('dock.tray')), check = box(get('dock.project')), [a, b] = chips().map(box);
         const orbit = box(root.querySelector('[data-role="omp.working"]').firstElementChild);
-        const pill = root.querySelector('.sf-ck-pill'), count = box(pill.lastElementChild);
+        const pill = root.querySelector('.cb-ck-pill'), count = box(pill.lastElementChild);
         const inset = box(pill.firstElementChild).left - box(pill).left;
         const edges = [a.left - tray.left, orbit.left - tray.left - inset, count.right - tray.right + inset,
           ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => box(row.lastElementChild).right - tray.right + inset)];
@@ -2123,11 +2123,11 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       await frame();`);
     await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: width / 2, y: 190, deltaX: 0, deltaY: -220 });
     const stable = await script(`
-      const input = root.querySelector('.sf-ime'), editor = get('dock.line.ed'), tray = get('dock.tray');
-      const view = root.querySelector('.sf-main-viewport');
+      const input = root.querySelector('.cb-ime'), editor = get('dock.line.ed'), tray = get('dock.tray');
+      const view = root.querySelector('.cb-main-viewport');
       for (let i = 0; i < 30 && view.hasAttribute('data-following'); i++) await frame();
       const before = () => [box(get('dock.line')).bottom, view.scrollTop, editor.textContent,
-        box(editor.querySelector('.sf-caret')).left, input === root.activeElement, editor === get('dock.line.ed'), tray === get('dock.tray')];
+        box(editor.querySelector('.cb-caret')).left, input === root.activeElement, editor === get('dock.line.ed'), tray === get('dock.tray')];
       const initial = before();
       ${frame(5, [["del", suggestion.id]])}
       await frame();
@@ -2162,30 +2162,30 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const box = el => el.getBoundingClientRect();
         const role = name => root.querySelector('[data-role="' + name + '"]');
         const inside = (outer, inner) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
-        const strip = root.querySelector('.sf-tray-strip');
+        const strip = root.querySelector('.cb-tray-strip');
         const far = strip.scrollWidth - strip.clientWidth;
         strip.scrollLeft = ${JSON.stringify(at)} === 'start' ? 0 : ${JSON.stringify(at)} === 'end' ? far : far / 2;
         for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
         await new Promise(r => setTimeout(r, 100));
         const composer = box(root.querySelector('[data-composer-part="composer"]'));
-        const editor = box(root.querySelector('.sf-editor'));
+        const editor = box(root.querySelector('.cb-editor'));
         const bar = box(role('omp.composer.bar'));
-        const tray = root.querySelector('.sf-tray'), trayBox = box(tray);
-        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0 && !el.matches('[data-composer-part="composer"]'))
+        const tray = root.querySelector('.cb-tray'), trayBox = box(tray);
+        const edges = [...root.querySelector('.cb-dock').children].filter(el => box(el).width > 0 && !el.matches('[data-composer-part="composer"]'))
           .map(el => [el.dataset.role, Math.round(box(el).left - trayBox.left), Math.round(box(el).right - trayBox.right)])
           .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
         const activity = role('omp.hud.activity');
         const row = box(activity);
         const spaced = [...role('omp.working').children].map(box);
         const gaps = spaced.slice(1).map((b, i) => Math.round(b.left - spaced[i].right));
-        const pill = activity.querySelector('.sf-ck-pill');
-        const shown = [activity.querySelector('.sf-elapsed'), role('omp.working.label'), pill.querySelector('.n')]
+        const pill = activity.querySelector('.cb-ck-pill');
+        const shown = [activity.querySelector('.cb-elapsed'), role('omp.working.label'), pill.querySelector('.n')]
           .every(el => box(el).width > 0 && inside(row, box(el)));
         const checks = [...root.querySelectorAll('[data-role="omp.hud.progress"]')];
         const bars = checks.map(check => box(check.children[1]));
         const times = checks.map(check => check.lastElementChild).map(el => el.scrollWidth > el.clientWidth ? 'cut ' + el.textContent : el.textContent);
         const lane = box(strip);
-        const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--sf-tray-fade'));
+        const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--cb-tray-fade'));
         const cards = [...strip.children].map(card => [card, box(card)]);
         const whole = cards.filter(([, b]) => b.left >= lane.left - 1 && b.right <= lane.right + 1);
         const faded = whole.filter(([, b]) => tray.classList.contains('more-l') && b.left < lane.left + fade - 1
@@ -2193,10 +2193,10 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const padded = whole.flatMap(([card, b]) => {
           const pad = getComputedStyle(card);
           const room = { left: b.left + parseFloat(pad.paddingLeft), right: b.right - parseFloat(pad.paddingRight) };
-          return [...card.querySelectorAll('[data-role^="omp.tray."], .sf-mt-lbl')].filter(el => box(el).width > 0 && !inside(room, box(el)))
+          return [...card.querySelectorAll('[data-role^="omp.tray."], .cb-mt-lbl')].filter(el => box(el).width > 0 && !inside(room, box(el)))
             .map(el => el.dataset.role ?? el.textContent);
         });
-        const segments = [...tray.querySelectorAll('.sf-tray-segs > i')];
+        const segments = [...tray.querySelectorAll('.cb-tray-segs > i')];
         const wrongShade = cards.flatMap(([card, b], i) => {
           const segment = segments[i];
           const out = segment.classList.contains('out');
@@ -2209,12 +2209,12 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const time = id => root.querySelector('[data-id="dock.tray.' + id + '.head.time"]').textContent;
         // A card's tone colors its chrome, as in Tern; its untoned texts keep their own color. The muted tone is
         // the grey those texts take anyway.
-        const tinted = [...strip.querySelectorAll('.sf-tray-card[data-tone]:not([data-tone="neutral"], [data-tone="muted"])')].flatMap(card => {
+        const tinted = [...strip.querySelectorAll('.cb-tray-card[data-tone]:not([data-tone="neutral"], [data-tone="muted"])')].flatMap(card => {
           const probe = card.appendChild(document.createElement('i'));
           probe.style.color = 'var(--tc)';
           const tone = getComputedStyle(probe).color;
           probe.remove();
-          return [...card.querySelectorAll('.sf-text:not([data-tone])')].filter(text => getComputedStyle(text).color === tone)
+          return [...card.querySelectorAll('.cb-text:not([data-tone])')].filter(text => getComputedStyle(text).color === tone)
             .map(text => card.dataset.tone + ' ' + (text.dataset.role ?? text.textContent));
         });
         // Tern's task label: frameless, at most 320px or half the row, clear of the status at its left; its name
@@ -2222,25 +2222,25 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const label = box(pill), look = getComputedStyle(pill), title = pill.querySelector('.t'), count = pill.querySelector('.n');
         const task = { wide: label.width <= Math.min(320, row.width / 2) + 0.5, clear: label.left >= box(role('omp.hud.status')).right,
           frame: look.borderTopWidth + ' ' + look.backgroundColor, name: box(title).width > 0, count: count.scrollWidth <= count.clientWidth };
-        const caret = root.querySelector('.sf-caret'), hint = root.querySelector('.sf-ed-ph');
-        const view = root.querySelector('.sf-main-viewport'), dockEl = root.querySelector('.sf-dock');
+        const caret = root.querySelector('.cb-caret'), hint = root.querySelector('.cb-ed-ph');
+        const view = root.querySelector('.cb-main-viewport'), dockEl = root.querySelector('.cb-dock');
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
-          inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
+          inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .cb-ck-pill, .cb-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
           times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, task,
           // each check's time ends where the task label's count ends
           edge: checks.map(check => box(check.lastElementChild).right - box(count).right).filter(d => Math.abs(d) > 1),
-          main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
-            : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
+          main: ${member} ? box(root.querySelector('.cb-tray-main')).width > 0 && lane.left > box(tray).left + 1
+            : getComputedStyle(root.querySelector('.cb-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
           layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
             && parseFloat(getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius) > 10
             && trayBox.bottom > composer.top,
           trayOverlap: Math.round(trayBox.bottom - composer.top),
           barGap: Math.round(bar.top - editor.bottom),
           barInset: Math.round(composer.bottom - bar.bottom),
-          bottom: Math.round(box(root.querySelector('.sf-surface')).bottom - composer.bottom),
+          bottom: Math.round(box(root.querySelector('.cb-surface')).bottom - composer.bottom),
           stop: getComputedStyle(role('omp.composer.stop')).borderRadius,
-          well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
+          well: getComputedStyle(root.querySelector('.cb-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
           spill: view.scrollWidth > view.clientWidth || dockEl.scrollWidth > dockEl.clientWidth || document.documentElement.scrollWidth > innerWidth };
       })()`);
       assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
@@ -2282,8 +2282,8 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
       const layout = await evaluate(`(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const get = s => root.querySelector(s), box = s => get(s)?.getBoundingClientRect();
-        const dock = get('.sf-dock'), composer = box('[data-composer-part="composer"]');
-        const tray = box('.sf-tray'), dots = box('.sf-tray-dots'), label = box('.sf-ck-pill'), working = box('[data-role="omp.hud.status"]');
+        const dock = get('.cb-dock'), composer = box('[data-composer-part="composer"]');
+        const tray = box('.cb-tray'), dots = box('.cb-tray-dots'), label = box('.cb-ck-pill'), working = box('[data-role="omp.hud.status"]');
         const style = getComputedStyle(dock);
         const center = box => (box.top + box.bottom) / 2;
         return { folded: !!dots, tray: !!tray, label: !!label, working: !!working,
@@ -2329,8 +2329,8 @@ async function verifyWorkingClock({ evaluate, send }, records) {
         Date.now = () => start + 1000;
         document.dispatchEvent(new Event('visibilitychange'));
         await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-        const digit = clock.querySelector('.sf-elapsed-roll[data-phase]');
-        const animations = [...clock.querySelectorAll('.sf-elapsed-roll')].flatMap(digit => digit.getAnimations({ subtree: true }));
+        const digit = clock.querySelector('.cb-elapsed-roll[data-phase]');
+        const animations = [...clock.querySelectorAll('.cb-elapsed-roll')].flatMap(digit => digit.getAnimations({ subtree: true }));
         for (const animation of animations) {
           animation.pause();
           animation.currentTime = 150;
@@ -2352,7 +2352,7 @@ async function verifyWorkingClock({ evaluate, send }, records) {
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     const reduced = await evaluate(`(() => {
       const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="omp.working"] [role="timer"]');
-      return [clock.textContent, clock.getAnimations({ subtree: true }).length, getComputedStyle(clock.querySelector('.sf-elapsed-roll[data-phase]'), '::before').content];
+      return [clock.textContent, clock.getAnimations({ subtree: true }).length, getComputedStyle(clock.querySelector('.cb-elapsed-roll[data-phase]'), '::before').content];
     })()`);
     assert.deepEqual(reduced, ['14m 00s', 0, 'none']);
   } finally {

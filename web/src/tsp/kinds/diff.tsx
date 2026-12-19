@@ -81,13 +81,13 @@ function change(value: string, other: string) {
 }
 
 function Line({ row, other, side, lang }: { row?: Row; other?: Row; side?: "old" | "next"; lang: string }) {
-  if (!row) return <div className="sf-dl half nil" />;
+  if (!row) return <div className="cb-dl half nil" />;
   const { line, extra } = excerpt(row.value);
   const words = other && row.kind !== "ctx" ? change(row.value, other.value) : undefined;
-  return <div className={classes("sf-dl", row.kind, !!side && "half")}>
-    <span className="sf-dg" aria-hidden="true">{row[side ?? (row.kind === "del" ? "old" : "next")]}</span><span className="sf-dm">{row.mark}</span>
-    <span className="sf-dt">{words ? <>{highlight(words[0], lang)}<span className="sf-em">{highlight(words[1], lang)}</span>{highlight(words[2], lang)}</> : highlight(line, lang)}
-      {extra > 0 && <span className="sf-elided">… {extra} more characters</span>}</span>
+  return <div className={classes("cb-dl", row.kind, !!side && "half")}>
+    <span className="cb-dg" aria-hidden="true">{row[side ?? (row.kind === "del" ? "old" : "next")]}</span><span className="cb-dm">{row.mark}</span>
+    <span className="cb-dt">{words ? <>{highlight(words[0], lang)}<span className="cb-em">{highlight(words[1], lang)}</span>{highlight(words[2], lang)}</> : highlight(line, lang)}
+      {extra > 0 && <span className="cb-elided">… {extra} more characters</span>}</span>
   </div>;
 }
 
@@ -96,7 +96,7 @@ function draw(lines: Row[], split: boolean, lang: string) {
   for (let i = 0; i < lines.length;) {
     if (lines[i].kind === "ctx") {
       const row = lines[i];
-      result.push(split ? <div key={i} className="sf-dr"><Line row={row} side="old" lang={lang} /><Line row={row} side="next" lang={lang} /></div>
+      result.push(split ? <div key={i} className="cb-dr"><Line row={row} side="old" lang={lang} /><Line row={row} side="next" lang={lang} /></div>
         : <Line key={i} row={row} lang={lang} />);
       i++;
       continue;
@@ -106,7 +106,7 @@ function draw(lines: Row[], split: boolean, lang: string) {
     const group = lines.slice(from, i);
     const old = group.filter(row => row.kind === "del"), next = group.filter(row => row.kind === "add");
     if (split) for (let j = 0; j < Math.max(old.length, next.length); j++) {
-      result.push(<div key={from + j} className="sf-dr"><Line row={old[j]} other={next[j]} side="old" lang={lang} /><Line row={next[j]} other={old[j]} side="next" lang={lang} /></div>);
+      result.push(<div key={from + j} className="cb-dr"><Line row={old[j]} other={next[j]} side="old" lang={lang} /><Line row={next[j]} other={old[j]} side="next" lang={lang} /></div>);
     } else {
       let a = 0, b = 0;
       result.push(...group.map((row, j) => <Line key={from + j} row={row} lang={lang} other={row.kind === "del" ? next[a++] : old[b++]} />));
@@ -128,17 +128,17 @@ export function Diff({ props: p, attrs, hidden }: { props: Props; attrs: HTMLAtt
   const lang = patch ? language(text(p.lang), text(p.path) ?? patch.path) : "";
   const width = patch?.hunks.reduce((max, h) => Math.max(max, String(Math.max(h.old, h.next) + h.lines.length - 1).length), 1) ?? 1;
   let end = 0;
-  return <div {...attrs} className={classes(attrs.className, "sf-output", split && "split", p.wrap === false && "nowrap")}
-    style={{ ...attrs.style, "--sf-gw": `${width + 1}ch` } as CSSProperties}>
-    {patch && <div className="sf-diff-body"><div className="sf-diff-lines">{patch.hunks.length ? patch.hunks.map((h, i) => {
+  return <div {...attrs} className={classes(attrs.className, "cb-output", split && "split", p.wrap === false && "nowrap")}
+    style={{ ...attrs.style, "--cb-gw": `${width + 1}ch` } as CSSProperties}>
+    {patch && <div className="cb-diff-body"><div className="cb-diff-lines">{patch.hunks.length ? patch.hunks.map((h, i) => {
       const lines = rows(h);
       const gap = h.next - end;
       end = h.next + lines.filter(row => row.kind !== "del").length;
       const items = draw(lines, split, lang);
-      return <Fragment key={i}>{i > 0 && <div className="sf-dsep">⋯{gap > 0 ? ` ${gap} unchanged ${gap === 1 ? "line" : "lines"}` : ""}
+      return <Fragment key={i}>{i > 0 && <div className="cb-dsep">⋯{gap > 0 ? ` ${gap} unchanged ${gap === 1 ? "line" : "lines"}` : ""}
         {h.label && <span className="fn">{h.label}</span>}</div>}
-        {items.length > 64 ? Array.from({ length: Math.ceil(items.length / 64) }, (_, j) => <div key={j} className="sf-dgrp">{items.slice(j * 64, (j + 1) * 64)}</div>) : items}</Fragment>;
-    }) : <div className="sf-diff-empty">No changes</div>}</div></div>}
+        {items.length > 64 ? Array.from({ length: Math.ceil(items.length / 64) }, (_, j) => <div key={j} className="cb-dgrp">{items.slice(j * 64, (j + 1) * 64)}</div>) : items}</Fragment>;
+    }) : <div className="cb-diff-empty">No changes</div>}</div></div>}
   </div>;
 }
 

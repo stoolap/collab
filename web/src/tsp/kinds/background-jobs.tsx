@@ -22,7 +22,7 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
   const output = useRef({ canAct, emit });
   output.current = { canAct, emit };
   const popupId = useId();
-  const surface = open ? button.current?.closest<HTMLElement>(".sf-surface") : null;
+  const surface = open ? button.current?.closest<HTMLElement>(".cb-surface") : null;
   const change = (next: Open) => {
     const before = mode.current;
     if (before === next || (next !== null && !output.current.canAct())) return;
@@ -41,8 +41,8 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
     if (!surface || !anchor || !card) return;
     const scope = surface.getRootNode();
     const doc = surface.ownerDocument;
-    const viewport = anchor.closest<HTMLElement>(".sf-main-viewport");
-    const dock = surface.querySelector<HTMLElement>(":scope > .sf-dock");
+    const viewport = anchor.closest<HTMLElement>(".cb-main-viewport");
+    const dock = surface.querySelector<HTMLElement>(":scope > .cb-dock");
     const place = () => {
       const frame = surface.getBoundingClientRect(), target = anchor.getBoundingClientRect();
       const view = viewport?.getBoundingClientRect() ?? frame;
@@ -81,14 +81,14 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
     };
   }, [surface]);
   return <div {...attrs}>
-    <button ref={button} className={classes("sf-background-mark", failed && "failed")} type="button"
+    <button ref={button} className={classes("cb-background-mark", failed && "failed")} type="button"
       aria-expanded={!!open} aria-controls={open ? popupId : undefined}
       onPointerEnter={event => { enter(); if (event.pointerType === "mouse" && !mode.current) change("hover"); }}
       onPointerLeave={depart} {...localButton(() => change(mode.current === "pinned" ? null : "pinned"))}>
-      <Icon name="list-checks" /><span className="sf-member-task-bars" aria-hidden="true">{Array.from(segments, (state, i) =>
+      <Icon name="list-checks" /><span className="cb-member-task-bars" aria-hidden="true">{Array.from(segments, (state, i) =>
         <i key={i} data-state={states[state as keyof typeof states]} />)}</span><span>{segments.length} background</span>
     </button>
-    {surface && createPortal(<div ref={popup} id={popupId} className="sf-checklist sf-ck-pop sf-background-pop" role="group" aria-label="Background jobs"
+    {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label="Background jobs"
       onPointerEnter={enter} onPointerLeave={depart}>
       {node.props.open ? children : <span>Loading jobs…</span>}
     </div>, surface)}

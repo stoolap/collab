@@ -23,7 +23,7 @@ function ImageAlt({ href, alt }: { href: string; alt: string }) {
 function PathLink({ path }: { path: string }) {
   const open = useContext(OpenPathPreview);
   const name = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
-  return <span className="sf-link sf-t-path sf-path-image" role="link" tabIndex={0} title={path} onPointerDown={e => e.stopPropagation()}
+  return <span className="cb-link cb-t-path cb-path-image" role="link" tabIndex={0} title={path} onPointerDown={e => e.stopPropagation()}
     onClick={e => { e.stopPropagation(); open?.(path, e.currentTarget); }} onKeyDown={e => {
       if (e.key !== "Enter") return;
       e.stopPropagation();

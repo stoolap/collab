@@ -34,14 +34,14 @@ function readRuns(value: unknown): Run[] {
 
 export function ProseLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
   return linkKind(href) === "web" || href.startsWith("#")
-    ? <a className={classes("sf-link", className)} data-href={href} href={href} title={href} target={href.startsWith("#") ? undefined : "_blank"}
+    ? <a className={classes("cb-link", className)} data-href={href} href={href} title={href} target={href.startsWith("#") ? undefined : "_blank"}
       rel="noopener noreferrer" onPointerDown={e => e.stopPropagation()} onClick={e => {
         e.stopPropagation();
         if (!href.startsWith("#")) return;
         e.preventDefault();
         let slug = href.slice(1);
         try { slug = decodeURIComponent(slug); } catch { /* Keep an unescaped percent sign. */ }
-        const headings = Array.from(e.currentTarget.closest(".sf-md")?.querySelectorAll<HTMLElement>("[id]") ?? []);
+        const headings = Array.from(e.currentTarget.closest(".cb-md")?.querySelectorAll<HTMLElement>("[id]") ?? []);
         const heading = headings.find(heading => heading.id === slug || heading.id === `h-${slug}`) ??
           headings.find(heading => heading.id === `html-h-${slug}`);
         if (heading) revealElement(heading, "start");
@@ -58,9 +58,9 @@ function paint(run: Run, from: number, hits: Hits): ReactNode {
   const dir = mapped.includes("path") ? t.lastIndexOf("/") + 1 : 0;
   const contents = !hits.length && mapped.includes("key") && /^[\w-]+(?:\+[\w-]+)*$/.test(t) ? <KeyChord keys={t} />
     : dir ? <><span className="dir">{marked(t.slice(0, dir), from, hits)}</span>{marked(t.slice(dir), from + dir, hits)}</> : marked(t, from, hits);
-  const cls = classes("sf-run", [...new Set(mapped)].map(token => `sf-t-${token}`).join(" "), fx && `sf-fx-${fx}`);
+  const cls = classes("cb-run", [...new Set(mapped)].map(token => `cb-t-${token}`).join(" "), fx && `cb-fx-${fx}`);
   const span = <span className={cls} title={run.title ?? (mapped.includes("key") ? t : undefined)} aria-hidden={mapped.includes("icon") || undefined}
-    style={themed ? { color: `var(--omp-${themed}, var(--sf-ink, currentColor))` } : undefined}>{contents}</span>;
+    style={themed ? { color: `var(--omp-${themed}, var(--cb-ink, currentColor))` } : undefined}>{contents}</span>;
   return href ? <ProseLink href={href}>{span}</ProseLink> : span;
 }
 
@@ -69,7 +69,7 @@ const inkNames = new Set(["muted", "dim", "accent", "link", "path", "success", "
 export function ink(value: unknown): string | undefined {
   const first = tokens(text(value))[0];
   const name = first && Object.hasOwn(aliases, first) ? aliases[first] : first;
-  return name && inkNames.has(name) ? `var(--sf-ink-${name})` : undefined;
+  return name && inkNames.has(name) ? `var(--cb-ink-${name})` : undefined;
 }
 
 function paintRuns(runs: Run[], hits: Hits = noHits) {
@@ -136,7 +136,7 @@ function FitText({ runs, mode }: { runs: Run[]; mode: "start" | "middle" }) {
     observer.observe(mark);
     return () => observer.disconnect();
   }, []);
-  return <><span className="sf-text-ruler" aria-hidden="true" ref={ruler} />{paintRuns(fit(visible(runs), columns, mode))}</>;
+  return <><span className="cb-text-ruler" aria-hidden="true" ref={ruler} />{paintRuns(fit(visible(runs), columns, mode))}</>;
 }
 
 export function TextView({ node: { props: p }, attrs }: NodeView) {
@@ -148,8 +148,8 @@ export function TextView({ node: { props: p }, attrs }: NodeView) {
   const edge = cut === "start" || cut === "middle" ? cut : undefined;
   const runs = spans || (single && edge) ? readRuns(spans ?? plain) : undefined;
   const title = attrs.title ?? (single && (runs ? visible(runs).map(run => run.t).join("") : plain) || undefined);
-  const style = (clamp > 1 ? { ...attrs.style, "--sf-lines": clamp } : attrs.style) as CSSProperties;
-  return <div {...attrs} style={style} className={classes(attrs.className, single && "nowrap", !single && p.wrap === "char" && "char", p.measure === "prose" && "prose", clamp > 1 && "sf-text-clamp")}
+  const style = (clamp > 1 ? { ...attrs.style, "--cb-lines": clamp } : attrs.style) as CSSProperties;
+  return <div {...attrs} style={style} className={classes(attrs.className, single && "nowrap", !single && p.wrap === "char" && "char", p.measure === "prose" && "prose", clamp > 1 && "cb-text-clamp")}
     title={title}>
     {runs && single && edge ? <FitText runs={runs} mode={edge} /> : runs ? paintRuns(runs) : plain}
   </div>;
@@ -163,7 +163,7 @@ function marked(t: string, from: number, hits: Hits): ReactNode {
     const a = Math.max(start - from, at), b = Math.min(end - from, t.length);
     if (b <= a) continue;
     if (a > at) parts.push(t.slice(at, a));
-    parts.push(<mark key={a} className="sf-mark">{t.slice(a, b)}</mark>);
+    parts.push(<mark key={a} className="cb-mark">{t.slice(a, b)}</mark>);
     at = b;
   }
   if (!parts.length) return t;

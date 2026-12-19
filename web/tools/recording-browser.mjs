@@ -27,7 +27,7 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
   if (corpus && shots) {
     const present = new Set(readdirSync(corpus));
     for (const [scene, target, expected] of [
-      ["model", ".pk-esc", { ev: "action", id: "layer.model", act: "close", sf: "s1" }],
+      ["model", ".cb-picker-esc", { ev: "action", id: "layer.model", act: "close", sf: "s1" }],
       ["spend", "layer.spend.context-menu.context-members.0.0", { ev: "change", id: "layer.spend.context-menu.context-members.0.0", value: "0", checked: true, name: "member", sf: "s1" }],
       ["endpoint-form", "layer.endpoints.end", { ev: "action", id: "layer.endpoints.end", act: "click", sf: "s1" }],
     ]) {
@@ -55,7 +55,7 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
     if (keyboardTray) {
       const selection = await evaluate(`(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
-        return [root.querySelector('.sf-tray-card[aria-selected=true]')?.dataset.id,
+        return [root.querySelector('.cb-tray-card[aria-selected=true]')?.dataset.id,
           root.querySelector('[data-key-selected]')?.dataset.id];
       })()`);
       assert.deepEqual(selection, ["done", "wren"]);
@@ -81,7 +81,7 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
     for (const width of [900, 1400]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
       await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0, { height: 700, reader: true })`);
-      const beside = await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.sheet === 'beside'`);
+      const beside = await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-surface').dataset.sheet === 'beside'`);
       assert.equal(beside, width === 1400, `the side sheet sits ${width === 1400 ? "beside" : "over"} the conversation at ${width}px`);
       for (const line of readLines(new URL("events/side.gestures", fixtures))) await makeGesture(line);
       const expected = beside ? tern.filter((_, i) => i !== dockPress - 1) : tern;
@@ -137,10 +137,10 @@ export async function verifyReaderTypography({ corpus, shots, capture, evaluate,
           return [s.fontSize, s.lineHeight, s.fontWeight].join('/');
         };
         return {
-          main: measure('.sf-main .sf-msg-body .sf-md'),
-          composer: measure('.sf-dock .sf-editor .sf-ed-text'),
-          body: measure(panel + ' .sf-msg-body .sf-md'),
-          reply: measure(panel + ' .sf-editor .sf-ed-text'),
+          main: measure('.cb-main .cb-msg-body .cb-md'),
+          composer: measure('.cb-dock .cb-editor .cb-ed-text'),
+          body: measure(panel + ' .cb-msg-body .cb-md'),
+          reply: measure(panel + ' .cb-editor .cb-ed-text'),
         };
       })()`);
       results.push({ name, width, dark, actual });
@@ -182,17 +182,17 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
         const actual = await evaluate(`(() => {
           const root = document.querySelector('.tsp-surface').shadowRoot;
           const panel = root.querySelector('[data-id="layer.inbox"]');
-          const view = panel.querySelector('.sf-scroll-view');
+          const view = panel.querySelector('.cb-scroll-view');
           const port = view.getBoundingClientRect();
-          const [, member, next] = view.querySelectorAll('.sf-msg-body');
+          const [, member, next] = view.querySelectorAll('.cb-msg-body');
           const range = document.createRange();
           range.selectNodeContents(member.querySelector('blockquote p'));
           const lines = [...range.getClientRects()];
           const box = el => el.getBoundingClientRect();
-          const editor = box(panel.querySelector('.sf-ov-foot .sf-editor'));
+          const editor = box(panel.querySelector('.cb-ov-foot .cb-editor'));
           return { quoteFits: lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
             overflow: view.scrollWidth - view.clientWidth, gap: box(next).top - box(member).bottom,
-            composerFits: editor.height > 0 && editor.top >= port.bottom && editor.bottom <= box(panel.querySelector('.sf-ov-card')).bottom };
+            composerFits: editor.height > 0 && editor.top >= port.bottom && editor.bottom <= box(panel.querySelector('.cb-ov-card')).bottom };
         })()`);
         // The same member reply and next bubble are 46 px apart in Tern.
         assert.deepEqual(actual, { quoteFits: true, overflow: 0, gap: 46, composerFits: true }, `reply rhythm at ${width}px, ${dark ? "dark" : "light"}`);
@@ -272,7 +272,7 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
       for (const dark of [false, true]) {
         const unsupported = await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark})`);
         assert.ok(unsupported && !unsupported.includes(kind), `Fixture did not draw ${kind}`);
-        if (kind === "image") await imagesReady(evaluate, ".sf-img-frame, .av-face img", 4);
+        if (kind === "image") await imagesReady(evaluate, ".cb-img-frame, .av-face img", 4);
         await capture(`${kind}${dark ? "-dark" : ""}`);
       }
     }
@@ -292,7 +292,7 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const label = root.querySelector('[data-href="' + url + '"]');
         label.click();
-        return { text: label.textContent, tag: label.localName, literal: root.querySelector('.sf-lt').textContent === code,
+        return { text: label.textContent, tag: label.localName, literal: root.querySelector('.cb-lt').textContent === code,
           inserted: !!root.querySelector('img, script'), ran: window.codeRan };
       })()`);
       assert.deepEqual(output, { text: "inert link", tag: "span", literal: true, inserted: false, ran: false });
@@ -311,9 +311,9 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
         const host = document.querySelector('.tsp-surface');
         host.style.width = '300px';
         const root = host.shadowRoot;
-        const panel = root.querySelector('.sf-main-viewport');
+        const panel = root.querySelector('.cb-main-viewport');
         return { panel: panel.scrollWidth === panel.clientWidth,
-          scrolls: Array.from(root.querySelectorAll('.sf-diff-body'), body => {
+          scrolls: Array.from(root.querySelectorAll('.cb-diff-body'), body => {
             body.scrollLeft = 100;
             return body.scrollLeft === 100 && body.scrollWidth > body.clientWidth && body.clientWidth <= 300;
           }) };
@@ -332,7 +332,7 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
             ...rows, { id: 'reply', k: 'md', p: { text: '## Stable block\\n\\nTail', stream: true } },
           ] }], ['reveal', 'line-36', 'start']]),
         ]);
-        const viewport = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
+        const viewport = document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-main-viewport');
         const reading = viewport.querySelector('[data-id="line-36"]');
         const reply = viewport.querySelector('[data-id="reply"]');
         const block = reply.querySelector('h2');
@@ -387,13 +387,13 @@ export async function verifyContent(evaluate) {
   assert.deepEqual(await contentProbe('[data-id="probe"] { display: none }'), [
     { id: "probe", kind: "button", hidden: true, label: "Visible button" },
   ]);
-  assert.deepEqual(await contentProbe('[data-id="probe"] .sf-btn-label { display: none }'), [
+  assert.deepEqual(await contentProbe('[data-id="probe"] .cb-btn-label { display: none }'), [
     { id: "probe", kind: "button", label: "Visible button", rendered: "" },
   ]);
   assert.deepEqual(await contentProbe('[data-id="show"] { opacity: 0 }'), [
     { id: "show", kind: "button", hidden: true, label: "Show" },
   ]);
-  assert.deepEqual(await contentProbe('[data-id="show"] .sf-btn-label { display: none }'), [
+  assert.deepEqual(await contentProbe('[data-id="show"] .cb-btn-label { display: none }'), [
     { id: "show", kind: "button", label: "Show", rendered: "" },
   ]);
   const hideSizing = '[data-role="collab.close.sizing"] { visibility: hidden }';
@@ -474,11 +474,11 @@ export async function installRecordingPage(evaluate) {
         if (!node || node.props.hidden) return;
         const { element, index } = dom.get(id) ?? {};
         // These wrappers deliberately hide content without removing it from the tree.
-        if (element?.closest('.sf-folded, .sf-tool-body[hidden], .sf-agent-kids[hidden], .sf-toast')) return;
+        if (element?.closest('.cb-folded, .cb-tool-body[hidden], .cb-agent-kids[hidden], .cb-toast')) return;
         // The compact tray omits its preview, other cards or extra card detail.
-        if (element?.closest('.sf-tray.tier-dots .sf-tray-peek, .sf-tray.tier-row :is(.sf-tray-card:not(.line), [data-role="omp.tray.meta"])')) return;
+        if (element?.closest('.cb-tray.tier-dots .cb-tray-peek, .cb-tray.tier-row :is(.cb-tray-card:not(.line), [data-role="omp.tray.meta"])')) return;
         // The composer shows its viewing label only when the tray cannot show it.
-        if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.sf-tray.viewing:not(.crumb, .tier-dots) .sf-tray-card.viewed')) return;
+        if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.cb-tray.viewing:not(.crumb, .tier-dots) .cb-tray-card.viewed')) return;
         const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
         // The closing log uses this hidden text to size its column. Keep checking its child order.
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
@@ -491,7 +491,7 @@ export async function installRecordingPage(evaluate) {
         let previous = -1;
         for (const child of order) {
           // A compact tray replaces its full cards with status dots.
-          if (element?.matches('.sf-tray.tier-dots') && surface.node(child)?.props.role === 'omp.tray.card') continue;
+          if (element?.matches('.cb-tray.tier-dots') && surface.node(child)?.props.role === 'omp.tray.card') continue;
           const current = visit(child);
           if (current === undefined) continue;
           if (current < previous) errors.push({ id, outOfOrder: child });
@@ -514,7 +514,7 @@ export async function installRecordingPage(evaluate) {
       await tick();
       const root = host.querySelector('.tsp-surface')?.shadowRoot;
       if (!root) return null;
-      const unsupported = [...root.querySelectorAll('.sf-unsupported')].map(node => node.dataset.kind);
+      const unsupported = [...root.querySelectorAll('.cb-unsupported')].map(node => node.dataset.kind);
       if (sheetText == null) return unsupported;
       // Check additions in every frame, even when the last frame has removed the node.
       const addedKinds = new Set();
@@ -528,7 +528,7 @@ export async function installRecordingPage(evaluate) {
       const actual = report.selectors.map(selector => !!root.querySelector(selector));
       const copy = document.createDocumentFragment();
       for (const child of root.children) copy.append(child.cloneNode(true));
-      for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('sf-' + node.dataset.kind);
+      for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('cb-' + node.dataset.kind);
       return { unsupported, content: inspectContent(records, root),
         selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
     };
@@ -542,7 +542,7 @@ export async function verifyStandalone({ base, shots, capture, evaluate, send })
     return Array.from(root.querySelectorAll('[data-id]')).filter(node => Object.hasOwn(labels, node.dataset.id))
       .filter(node => node.textContent.includes(labels[node.dataset.id])).map(node => node.dataset.id);
   })()`), ["station", "instruments", "log", "footer"], "the independent program keeps its text and order");
-  assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.mode`), "screen");
+  assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-surface').dataset.mode`), "screen");
   if (shots) await capture("standalone");
 
   if (process.env.COLLAB_WEB_INSPECTOR === "1") {
@@ -556,7 +556,7 @@ export async function verifyStandalone({ base, shots, capture, evaluate, send })
     })()`), [31, "group.jsonl"]);
     assert.deepEqual(await evaluate(`(async () => {
       await document.fonts.ready;
-      const reader = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-reader');
+      const reader = document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-reader');
       const style = getComputedStyle(reader);
       return [reader.dataset.mode, style.fontSize, style.lineHeight, style.fontFamily === getComputedStyle(document.body).fontFamily, document.fonts.size];
     })()`), ["inline", "14px", "20px", true, 0], "Collab recordings use local system fonts and the live Reader layout");

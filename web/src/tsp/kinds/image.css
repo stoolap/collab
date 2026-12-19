@@ -1,45 +1,45 @@
-.sf-image { position: relative; object-fit: contain; }
+.cb-image { position: relative; object-fit: contain; }
 /* Contribute the requested width to shrink-to-fit parents before applying the column limit. */
-.sf-image > :is(.sf-img-frame, .sf-img-svg, .sf-img-card, .sf-img-open) {
+.cb-image > :is(.cb-img-frame, .cb-img-svg, .cb-img-card, .cb-img-open) {
   display: block; width: min(var(--img-w, 100%), calc(var(--img-max-h, 100000px) * var(--img-ratio, 1))); max-width: 100%;
   height: auto; aspect-ratio: var(--img-ratio, auto); object-fit: inherit; image-rendering: inherit; border-radius: var(--theme-radius-small);
 }
-.sf-img-open { border: 0; padding: 0; background: none; color: inherit; cursor: zoom-in; }
-.sf-img-open > :is(img, svg), .sf-img-photo > :is(img, svg) { display: block; width: 100%; height: 100%; object-fit: contain; }
-.sf-img-open:focus-visible, .sf-img-preview button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
-.sf-img-frame { box-shadow: inset 0 0 0 1px var(--outline); }
-.sf-image > .sf-img-card {
+.cb-img-open { border: 0; padding: 0; background: none; color: inherit; cursor: zoom-in; }
+.cb-img-open > :is(img, svg), .cb-img-photo > :is(img, svg) { display: block; width: 100%; height: 100%; object-fit: contain; }
+.cb-img-open:focus-visible, .cb-img-preview button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
+.cb-img-frame { box-shadow: inset 0 0 0 1px var(--outline); }
+.cb-image > .cb-img-card {
   display: flex; align-items: center; gap: var(--theme-space-6); width: fit-content; max-width: 100%;
-  height: calc(2 * var(--sf-lh)); aspect-ratio: auto; padding: var(--theme-space-4) var(--theme-space-10); font: var(--theme-detail-size)/var(--theme-detail-line) var(--sf-sans);
+  height: calc(2 * var(--cb-lh)); aspect-ratio: auto; padding: var(--theme-space-4) var(--theme-space-10); font: var(--theme-detail-size)/var(--theme-detail-line) var(--cb-sans);
   border: 1px dashed var(--outline); background: var(--card); color: var(--t3);
 }
-.sf-img-alt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sf-img-over { position: absolute; inset: 0; display: flex; flex-direction: column; pointer-events: none; }
-.sf-img-over > * { pointer-events: auto; }
+.cb-img-alt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-img-over { position: absolute; inset: 0; display: flex; flex-direction: column; pointer-events: none; }
+.cb-img-over > * { pointer-events: auto; }
 .av-face > img { width: 100%; height: 100%; object-fit: cover; }
 
-.sf-img-preview {
+.cb-img-preview {
   position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
   box-sizing: border-box; border: 0; padding: var(--img-preview-gap); background: transparent;
-  color: var(--theme-text); font: inherit; font-family: var(--sf-sans); overflow: hidden;
+  color: var(--theme-text); font: inherit; font-family: var(--cb-sans); overflow: hidden;
 }
-.sf-img-preview[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--img-preview-gap); }
-.sf-img-preview::backdrop { background: var(--theme-image-backdrop); }
-.sf-img-toolbar { display: flex; align-items: center; gap: var(--img-preview-control-gap); min-width: 0; }
-.sf-img-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sf-img-count { white-space: nowrap; color: var(--theme-muted); }
-.sf-img-status { place-self: center; margin: 0; padding: var(--theme-space-10); color: var(--theme-text); background: var(--theme-floating); border-radius: var(--theme-radius-small); }
-.sf-img-preview button {
+.cb-img-preview[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--img-preview-gap); }
+.cb-img-preview::backdrop { background: var(--theme-image-backdrop); }
+.cb-img-toolbar { display: flex; align-items: center; gap: var(--img-preview-control-gap); min-width: 0; }
+.cb-img-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cb-img-count { white-space: nowrap; color: var(--theme-muted); }
+.cb-img-status { place-self: center; margin: 0; padding: var(--theme-space-10); color: var(--theme-text); background: var(--theme-floating); border-radius: var(--theme-radius-small); }
+.cb-img-preview button {
   flex: none; display: grid; place-items: center; min-width: var(--img-preview-control); height: var(--img-preview-control);
   padding-inline: var(--img-preview-control-gap); color: var(--theme-text); background: var(--theme-floating);
   border: 1px solid var(--theme-border); border-radius: var(--img-preview-radius); font: inherit; cursor: pointer;
 }
-.sf-img-preview button > .ico { width: 1em; height: 1em; }
-.sf-img-prev, .sf-img-next { position: absolute; top: 50%; translate: 0 -50%; }
-.sf-img-prev { inset-inline-start: var(--img-preview-gap); }
-.sf-img-next { inset-inline-end: var(--img-preview-gap); }
-.sf-img-stage { display: flex; container-type: size; overflow: auto; overscroll-behavior: contain; }
-.sf-img-photo { flex: none; margin: auto; width: var(--preview-w); aspect-ratio: var(--preview-ratio); user-select: none; }
-.sf-img-stage[data-scale="fit"] > .sf-img-photo { max-width: min(100%, calc(100cqh * var(--preview-ratio))); cursor: zoom-in; }
-.sf-img-stage[data-scale="zoom"] > .sf-img-photo { cursor: grab; }
-.sf-img-stage[data-scale="zoom"] > .sf-img-photo:active { cursor: grabbing; }
+.cb-img-preview button > .ico { width: 1em; height: 1em; }
+.cb-img-prev, .cb-img-next { position: absolute; top: 50%; translate: 0 -50%; }
+.cb-img-prev { inset-inline-start: var(--img-preview-gap); }
+.cb-img-next { inset-inline-end: var(--img-preview-gap); }
+.cb-img-stage { display: flex; container-type: size; overflow: auto; overscroll-behavior: contain; }
+.cb-img-photo { flex: none; margin: auto; width: var(--preview-w); aspect-ratio: var(--preview-ratio); user-select: none; }
+.cb-img-stage[data-scale="fit"] > .cb-img-photo { max-width: min(100%, calc(100cqh * var(--preview-ratio))); cursor: zoom-in; }
+.cb-img-stage[data-scale="zoom"] > .cb-img-photo { cursor: grab; }
+.cb-img-stage[data-scale="zoom"] > .cb-img-photo:active { cursor: grabbing; }

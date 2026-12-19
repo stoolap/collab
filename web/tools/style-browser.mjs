@@ -18,8 +18,8 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
   ];
   for (const dark of [false, true]) {
     await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true })`);
-    await clickKind(".sf-section-head");
-    await clickKind(".sf-section-head");
+    await clickKind(".cb-section-head");
+    await clickKind(".cb-section-head");
     const styles = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
       const style = el => {
@@ -27,12 +27,12 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
         return { color, fontSize, fontWeight };
       };
       const reason = root.querySelector('[data-id="reason"]');
-      const heads = [...reason.querySelectorAll('.sf-thought-step > .sf-section-head')];
-      const titles = heads.map(head => head.querySelector('.sf-head strong'));
-      const bodyBold = [...reason.querySelectorAll('.sf-section-body strong')];
+      const heads = [...reason.querySelectorAll('.cb-thought-step > .cb-section-head')];
+      const titles = heads.map(head => head.querySelector('.cb-head strong'));
+      const bodyBold = [...reason.querySelectorAll('.cb-section-body strong')];
       const [inline] = bodyBold;
       const answer = root.querySelector('[data-id="answer"]');
-      const code = getComputedStyle(reason.querySelector('.sf-section-body code'));
+      const code = getComputedStyle(reason.querySelector('.cb-section-body code'));
       const muted = document.createElement('span');
       muted.style.color = 'var(--theme-muted)';
       reason.append(muted);
@@ -99,8 +99,8 @@ async function verifyInteractionFills({ evaluate, send }, { harness }) {
     canvas.fillStyle = style.backgroundColor;
     canvas.fillRect(0, 0, 1, 1);
     return { alpha: canvas.getImageData(0, 0, 1, 1).data[3], background: style.backgroundColor,
-      ink: getComputedStyle(el.querySelector('.sf-t-warning, .sf-fold-label') ?? el).color,
-      text: getComputedStyle(root.querySelector('.sf-surface')).color,
+      ink: getComputedStyle(el.querySelector('.cb-t-warning, .cb-fold-label') ?? el).color,
+      text: getComputedStyle(root.querySelector('.cb-surface')).color,
       outline: [style.outlineWidth, style.outlineStyle], contrast: (${visibleContrast})(root, selector + ', ' + selector + ' *') };
   })()`);
   const away = () => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
@@ -135,11 +135,11 @@ async function verifyInteractionFills({ evaluate, send }, { harness }) {
       contrast(pressed, selector);
       await mouse("mouseReleased", point, 0);
     }
-    for (const selector of [".sf-work-head.sf-work-toggles", ".sf-work-line", ".sf-thought-step > .sf-section-head"]) {
+    for (const selector of [".cb-work-head.cb-work-toggles", ".cb-work-line", ".cb-thought-step > .cb-section-head"]) {
       await hover(selector);
       const row = await sample(selector);
       assert.equal(row.alpha, 0, `${selector} does not paint a hover background`);
-      if (selector === ".sf-work-line") assert.equal(row.ink, row.text);
+      if (selector === ".cb-work-line") assert.equal(row.ink, row.text);
     }
   }
   await away();
@@ -151,8 +151,8 @@ async function verifyInteractionFills({ evaluate, send }, { harness }) {
     assert.equal(hovered.background.match(/\d+/g).slice(0, 3).join(),
       rest.background.match(/\d+/g).slice(0, 3).join(), "hover uses the system background in forced colors");
     await harness("key", "Tab");
-    await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-work-line').focus()`);
-    assert.deepEqual((await sample(".sf-work-line")).outline, ["2px", "solid"]);
+    await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-work-line').focus()`);
+    assert.deepEqual((await sample(".cb-work-line")).outline, ["2px", "solid"]);
   } finally {
     await send("Emulation.setEmulatedMedia", { features: [] });
   }
@@ -185,7 +185,7 @@ export async function verifyKindStyles(ctx, gestures) {
     const found = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
       return { ran: window.ran, forms: root.querySelectorAll('form, script, [onclick], [style*="url"], [href], [src]').length,
-        types: [...root.querySelectorAll('button.sf-el')].map(b => b.type) };
+        types: [...root.querySelectorAll('button.cb-el')].map(b => b.type) };
     })()`);
     assert.deepEqual(found, { ran: [], forms: 0, types: ["button", "button", "button"] }, "el");
     assert.equal(await evaluate("location.href"), href);
@@ -206,8 +206,8 @@ export async function verifyKindStyles(ctx, gestures) {
       const fills = await evaluate(`(async () => {
         await window.drawKind(${JSON.stringify(records)}, ${dark}, 0);
         const root = document.querySelector('.tsp-surface').shadowRoot;
-        return [...root.querySelectorAll('.sf-mt-track')].map(track => {
-          const fill = track.querySelector('.sf-mt-fill');
+        return [...root.querySelectorAll('.cb-mt-track')].map(track => {
+          const fill = track.querySelector('.cb-mt-fill');
           const { width, height } = track.getBoundingClientRect();
           for (const animation of fill.getAnimations()) { animation.pause(); animation.currentTime = 0; }
           return { width, height, filled: 100 * fill.getBoundingClientRect().width / width,
@@ -239,15 +239,15 @@ export async function verifyKindStyles(ctx, gestures) {
     for (const [width, tern] of [[1000, { plots: [924, 978, 702], fill: 237, rows: 1 }],
       [420, { plots: [344, 398, 122], fill: 63, rows: 2 }]]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
-      const tracks = await sizes("meter", ".sf-mt-track");
+      const tracks = await sizes("meter", ".cb-mt-track");
       near(tracks.map(t => t[1]), [4, 6, 10, 4, 6, 6], 0, "meter track heights");
-      const trackRoom = await evaluate(`Array.from(document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.sf-mt-track, .sf-mt-wave'), track => {
+      const trackRoom = await evaluate(`Array.from(document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.cb-mt-track, .cb-mt-wave'), track => {
         const meter = track.parentElement;
         const gap = parseFloat(getComputedStyle(meter).columnGap);
         const labels = [...meter.children].filter(child => child !== track);
         return Math.max(40, meter.getBoundingClientRect().width - labels.reduce((sum, child) => sum + child.getBoundingClientRect().width + gap, 0));
       })`);
-      const shapes = await sizes("meter", ".sf-mt-ring, .sf-mt-blocks, .sf-mt-wave");
+      const shapes = await sizes("meter", ".cb-mt-ring, .cb-mt-blocks, .cb-mt-wave");
       near([...tracks.map(t => t[0]), shapes.at(-1)[0]], trackRoom, 1, `meter tracks and wave fit the room left by the current font at ${width}`);
       near([...shapes.slice(0, -1).flatMap(s => s.slice(0, 2)), shapes.at(-1)[1]], [24, 24, 98, 18, 38, 10, 16], 0, `meter shapes at ${width}`);
       const chart = await sizes("chart", ".c, .plot, .ring");
@@ -256,9 +256,9 @@ export async function verifyKindStyles(ctx, gestures) {
       near([line[0], area[0], steps[0]], tern.plots, 6, `chart widths beside labels at ${width}`);
       const progress = await sizes("progress", ".fill");
       near([progress[5][0], progress[5][1]], [tern.fill, 4], 2, `indeterminate fill at ${width}`);
-      const tiles = await sizes("stats", '[data-id="main.four"] .sf-stat');
+      const tiles = await sizes("stats", '[data-id="main.four"] .cb-stat');
       assert.equal(new Set(tiles.map(t => t[2])).size, tern.rows, `stats rows at ${width}`);
-      near((await sizes("effort", ".sf-effort")).flatMap(s => s.slice(0, 2)), Array(20).fill(14), 0, "effort");
+      near((await sizes("effort", ".cb-effort")).flatMap(s => s.slice(0, 2)), Array(20).fill(14), 0, "effort");
     }
     await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
     // Under reduced motion nothing in these kinds moves; with motion, each of them runs its own.
@@ -306,7 +306,7 @@ export async function verifyRichSpans({ evaluate, shots, capture }) {
     return evaluate(`(${read})(document.querySelector('.tsp-surface').shadowRoot, ${JSON.stringify(selector)})`);
   };
   for (const dark of [false, true]) {
-    const { diff, highlighted } = await paint("item", dark, ".sf-item-label", (root, selector) => {
+    const { diff, highlighted } = await paint("item", dark, ".cb-item-label", (root, selector) => {
       const labels = ["main.add", "main.del"].map(id => root.querySelector(`[data-id="${id}"] ${selector}`));
       const diff = labels.map(label => {
         const sign = getComputedStyle(label.firstElementChild);
@@ -314,18 +314,18 @@ export async function verifyRichSpans({ evaluate, shots, capture }) {
       });
       return { diff, highlighted: [...labels[0].querySelectorAll("mark")].map(mark => mark.textContent).join("") };
     });
-    const warning = await paint("seg", dark, '[data-id="dock.bar.spans"] .sf-seg-t', (root, selector) => {
+    const warning = await paint("seg", dark, '[data-id="dock.bar.spans"] .cb-seg-t', (root, selector) => {
       const label = root.querySelector(selector);
       return [getComputedStyle(label.lastElementChild).color, getComputedStyle(label).color];
     });
     if (shots) await capture(`kind-seg${dark ? "-dark" : ""}`);
-    const statFont = await paint("stats", dark, '[data-id="main.four"] .sf-stat-value .sf-t-mono', (root, selector) =>
+    const statFont = await paint("stats", dark, '[data-id="main.four"] .cb-stat-value .cb-t-mono', (root, selector) =>
       getComputedStyle(root.querySelector(selector)).fontFamily);
-    const meterColors = await paint("meter", dark, '[data-id="main.bars.parts.m"] .sf-mt-part', (root, selector) =>
+    const meterColors = await paint("meter", dark, '[data-id="main.bars.parts.m"] .cb-mt-part', (root, selector) =>
       [...root.querySelectorAll(selector)].map(part => getComputedStyle(part).backgroundColor));
-    const codePanel = await paint("code", dark, '.sf-code', (root, selector) =>
+    const codePanel = await paint("code", dark, '.cb-code', (root, selector) =>
       getComputedStyle(root.querySelector(selector)).backgroundColor);
-    const markdownFill = await paint("md", dark, '.sf-md .code', (root, selector) => {
+    const markdownFill = await paint("md", dark, '.cb-md .code', (root, selector) => {
       const pixel = document.createElement('canvas').getContext('2d');
       pixel.fillStyle = getComputedStyle(root.querySelector(selector)).backgroundColor;
       pixel.fillRect(0, 0, 1, 1);
@@ -385,8 +385,8 @@ export async function verifyStyles({ evaluate, requests }) {
     await tick();
     const sanitized = { position: prop('one','position'), image: prop('one','background-image'), custom: prop('one','--unsafe'),
       nested: getComputedStyle(root('one').querySelector('.inner')).position,
-      row: getComputedStyle(root('one').querySelector('.sf-row')).gap,
-      spacer: root('one').querySelector('.sf-spacer').getBoundingClientRect().height };
+      row: getComputedStyle(root('one').querySelector('.cb-row')).gap,
+      spacer: root('one').querySelector('.cb-spacer').getBoundingClientRect().height };
     sheet('one', 'b', '.probe{color:rgb(21,31,41)}');
     sheet('one', 'a', '@keyframes pulse{to{opacity:.7}} .probe{animation:pulse 1s; color:red; @media (min-width: 1px) { & > .inner { padding-left: 19px } } }');
     sheet('two', 'a', '@keyframes pulse{to{opacity:.4}} .probe{animation-name:pulse}');
@@ -434,10 +434,10 @@ export async function verifyStyles({ evaluate, requests }) {
     const layout = root('layout');
     const height = selector => layout.querySelector(selector).getBoundingClientRect().height;
     const css = selector => getComputedStyle(layout.querySelector(selector));
-    const dimensions = { view: height('.sf-main-viewport'), split: height('.sf-split'), dock: height('.sf-dock'),
-      gaps: ['main', 'dock', 'layer'].map(id => css('.sf-' + id).rowGap),
-      cardPadding: css('.sf-card.nohead .sf-card-body').padding, cardGap: css('.sf-card-body').gap,
-      sectionGap: css('.sf-section-body').gap, splitPadding: css('.sf-split-body').padding };
+    const dimensions = { view: height('.cb-main-viewport'), split: height('.cb-split'), dock: height('.cb-dock'),
+      gaps: ['main', 'dock', 'layer'].map(id => css('.cb-' + id).rowGap),
+      cardPadding: css('.cb-card.nohead .cb-card-body').padding, cardGap: css('.cb-card-body').gap,
+      sectionGap: css('.cb-section-body').gap, splitPadding: css('.cb-split-body').padding };
     screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 2, ops: Array.from({ length: 30 }, (_, i) => {
       const id = 'line-' + i;
       return ['add', id, 'main', null, { id, k: 'spacer', p: { size: 'lg' } }];
@@ -446,11 +446,11 @@ export async function verifyStyles({ evaluate, requests }) {
     for (const width of [360, 900]) {
       host.style.width = width + 'px';
       await tick();
-      const view = layout.querySelector('.sf-main-viewport');
+      const view = layout.querySelector('.cb-main-viewport');
       view.scrollTop = 0;
       const rect = selector => layout.querySelector(selector).getBoundingClientRect();
-      const surface = rect('.sf-surface'), dock = rect('.sf-dock'), layer = rect('.sf-layer');
-      const first = rect('.sf-main > :first-child'), scroller = rect('.sf-main-viewport');
+      const surface = rect('.cb-surface'), dock = rect('.cb-dock'), layer = rect('.cb-layer');
+      const first = rect('.cb-main > :first-child'), scroller = rect('.cb-main-viewport');
       widths.push({
         inset: [first.left - surface.left, surface.right - scroller.right, first.top - scroller.top],
         dock: [dock.left - surface.left, surface.bottom - dock.bottom, dock.top - scroller.bottom],

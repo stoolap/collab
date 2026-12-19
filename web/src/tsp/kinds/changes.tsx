@@ -78,7 +78,7 @@ function folders(files: readonly FileChange[]) {
 }
 
 function Counts({ added, removed }: { added: number; removed: number }) {
-  return <span className="sf-fold-stat">{added || removed ? <ChangeCounts added={added} removed={removed} /> : "+0 −0"}</span>;
+  return <span className="cb-fold-stat">{added || removed ? <ChangeCounts added={added} removed={removed} /> : "+0 −0"}</span>;
 }
 
 const fileLabel = (file: FileChange) => file.from ? `${file.from} → ${file.name}` : file.name;
@@ -88,24 +88,24 @@ function FileTip({ id, steps, store }: { id: string; steps: readonly Step[]; sto
   const tip = useRef<HTMLSpanElement>(null);
   // Near the right edge the list moves left, so it stays inside the conversation.
   useLayoutEffect(() => {
-    const el = tip.current, area = el?.closest(".sf-main-viewport") ?? el?.ownerDocument.documentElement;
+    const el = tip.current, area = el?.closest(".cb-main-viewport") ?? el?.ownerDocument.documentElement;
     if (!el || !area) return;
     const over = el.getBoundingClientRect().right - area.getBoundingClientRect().left - area.clientWidth;
     if (over > 0) el.style.translate = `${-Math.ceil(over)}px 0`;
   }, []);
-  return <span ref={tip} role="tooltip" id={id} className="sf-changes-tip">
+  return <span ref={tip} role="tooltip" id={id} className="cb-changes-tip">
     {files.length ? folders(files).map(group => <Fragment key={group.dir}>
-      {group.dir && <span className="sf-changes-dir"><Icon name="folder" /><span className="sf-changes-name">{group.dir}</span></span>}
-      {group.files.map(file => <span key={file.path} className="sf-changes-tip-file" data-nested={group.dir ? "" : undefined}>
-        <Icon name="file" /><span className="sf-changes-name">{fileLabel(file)}</span><Counts added={file.added} removed={file.removed} />
+      {group.dir && <span className="cb-changes-dir"><Icon name="folder" /><span className="cb-changes-name">{group.dir}</span></span>}
+      {group.files.map(file => <span key={file.path} className="cb-changes-tip-file" data-nested={group.dir ? "" : undefined}>
+        <Icon name="file" /><span className="cb-changes-name">{fileLabel(file)}</span><Counts added={file.added} removed={file.removed} />
       </span>)}
-    </Fragment>) : <span className="sf-changes-none">No recorded diffs</span>}
+    </Fragment>) : <span className="cb-changes-none">No recorded diffs</span>}
   </span>;
 }
 
 function Missing({ added, removed }: { added: number; removed: number }) {
   if (added <= 0 && removed <= 0) return null;
-  return <p className="sf-changes-note" role="note">
+  return <p className="cb-changes-note" role="note">
     <Counts added={Math.max(0, added)} removed={Math.max(0, removed)} /> of the run's lines {added + removed === 1 ? "has" : "have"} no
     recorded diff: a step failed, was stopped or still runs, or gave a count without a diff.
   </p>;
@@ -130,7 +130,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
     setAt(next);
     const view = pane.current;
     if (!view) return;
-    const mark = next > 0 ? view.querySelectorAll<HTMLElement>(".sf-dsep")[next - 1] : undefined;
+    const mark = next > 0 ? view.querySelectorAll<HTMLElement>(".cb-dsep")[next - 1] : undefined;
     view.scrollTop = mark ? view.scrollTop + mark.getBoundingClientRect().top - view.getBoundingClientRect().top : 0;
   };
   const choose = (path: string) => {
@@ -138,49 +138,49 @@ function ChangesDialog({ store, steps, added, removed, close }: {
     setAt(0);
     if (pane.current) pane.current.scrollTop = 0;
   };
-  return <Modal store={store} className="sf-changes" labelledBy={titleId} close={close}>
-    <header className="sf-changes-bar">
+  return <Modal store={store} className="cb-changes" labelledBy={titleId} close={close}>
+    <header className="cb-changes-bar">
       <Icon name="diff" /><h2 id={titleId}>Recorded changes</h2>
-      <button type="button" className="sf-changes-close" data-autofocus aria-label="Close recorded changes" title="Close (Esc)" onClick={close}><Icon name="x" /></button>
+      <button type="button" className="cb-changes-close" data-autofocus aria-label="Close recorded changes" title="Close (Esc)" onClick={close}><Icon name="x" /></button>
     </header>
-    {file && props ? <div className="sf-changes-main">
-      <section className="sf-changes-view" aria-label={file.path}>
-        <div className="sf-changes-filebar">
+    {file && props ? <div className="cb-changes-main">
+      <section className="cb-changes-view" aria-label={file.path}>
+        <div className="cb-changes-filebar">
           <Icon name="file" />
-          <span className="sf-changes-path sf-changes-selected-path" title={file.path}>
-            {file.dir && <span className="sf-changes-dir-name">{file.dir}/</span>}
-            {target && files ? <button type="button" className="sf-changes-open-file" aria-label={`Open full file: ${target.path}`}
+          <span className="cb-changes-path cb-changes-selected-path" title={file.path}>
+            {file.dir && <span className="cb-changes-dir-name">{file.dir}/</span>}
+            {target && files ? <button type="button" className="cb-changes-open-file" aria-label={`Open full file: ${target.path}`}
               onClick={e => void files.open({ path: target.path, returnFocus: e.currentTarget, leaveForFolder: close })}>{file.name}</button> : <b>{file.name}</b>}
           </span>
           <Counts added={file.added} removed={file.removed} />
-          {count > 0 && <span className="sf-changes-tools">
-            <span className="sf-changes-modes" role="group" aria-label="Layout">
+          {count > 0 && <span className="cb-changes-tools">
+            <span className="cb-changes-modes" role="group" aria-label="Layout">
               <button type="button" aria-pressed={!split} aria-label="One column" title="One column" onClick={() => setSplit(false)}><Icon name="lines" /></button>
               <button type="button" aria-pressed={split} aria-label="Two columns" title="Two columns" onClick={() => setSplit(true)}><Icon name="columns" /></button>
             </span>
             <button type="button" aria-label="Previous change" title="Previous change" disabled={index <= 0} onClick={() => go(index - 1)}><Icon name="chevron-up" /></button>
-            <span className="sf-changes-count" aria-live="polite">{index + 1}/{count}</span>
+            <span className="cb-changes-count" aria-live="polite">{index + 1}/{count}</span>
             <button type="button" aria-label="Next change" title="Next change" disabled={index >= count - 1} onClick={() => go(index + 1)}><Icon name="chevron-down" /></button>
           </span>}
         </div>
-        <div ref={pane} className="sf-changes-diff" tabIndex={0} aria-label={`Changes in ${file.path}`}>
-          {count > 0 ? <Diff props={props} attrs={{ className: "sf sf-diff" }} /> : <p className="sf-diff-empty">Moved from {file.from}. No line changes.</p>}
+        <div ref={pane} className="cb-changes-diff" tabIndex={0} aria-label={`Changes in ${file.path}`}>
+          {count > 0 ? <Diff props={props} attrs={{ className: "sf cb-diff" }} /> : <p className="cb-diff-empty">Moved from {file.from}. No line changes.</p>}
         </div>
       </section>
-      <nav className="sf-changes-files" aria-label="Files">
-        <div className="sf-changes-files-head">Files <span className="sf-changes-n">{changes.files.length}</span><Counts added={changes.added} removed={changes.removed} /></div>
+      <nav className="cb-changes-files" aria-label="Files">
+        <div className="cb-changes-files-head">Files <span className="cb-changes-n">{changes.files.length}</span><Counts added={changes.added} removed={changes.removed} /></div>
         <ul>{folders(changes.files).map(group => <Fragment key={group.dir}>
-          {group.dir && <li className="sf-changes-dir" title={group.dir}><Icon name="folder" /><span className="sf-changes-name">{group.dir}</span></li>}
+          {group.dir && <li className="cb-changes-dir" title={group.dir}><Icon name="folder" /><span className="cb-changes-name">{group.dir}</span></li>}
           {group.files.map(item => <li key={item.path}>
-            <button type="button" className="sf-changes-file" aria-current={item === file ? "true" : undefined} data-nested={group.dir ? "" : undefined}
+            <button type="button" className="cb-changes-file" aria-current={item === file ? "true" : undefined} data-nested={group.dir ? "" : undefined}
               title={item.from ? `${item.from} → ${item.path}` : item.path} onClick={() => choose(item.path)}>
-              <Icon name="file" /><span className="sf-changes-name">{fileLabel(item)}</span><Counts added={item.added} removed={item.removed} />
+              <Icon name="file" /><span className="cb-changes-name">{fileLabel(item)}</span><Counts added={item.added} removed={item.removed} />
             </button>
           </li>)}
         </Fragment>)}</ul>
         <Missing added={added - changes.added} removed={removed - changes.removed} />
       </nav>
-    </div> : <div className="sf-changes-main sf-changes-empty">
+    </div> : <div className="cb-changes-main cb-changes-empty">
       <p>This run has no recorded diffs.</p>
       <Missing added={added} removed={removed} />
     </div>}
@@ -207,8 +207,8 @@ export const ChangesButton = memo(function ChangesButton({ store, steps, added, 
     else setTip(on);
   };
   if (!added && !removed && !steps.some(step => step.moved)) return null;
-  return <span className="sf-changes-at">
-    <button type="button" className="sf-fold-stat sf-changes-stat" aria-haspopup="dialog" aria-describedby={tip ? tipId : undefined}
+  return <span className="cb-changes-at">
+    <button type="button" className="cb-fold-stat cb-changes-stat" aria-haspopup="dialog" aria-describedby={tip ? tipId : undefined}
       aria-label={`Recorded changes: ${added} added, ${removed} removed`}
       onPointerEnter={() => show(true, 300)} onPointerLeave={() => show(false)}
       onFocus={e => { if (e.currentTarget.matches(":focus-visible")) show(true); }} onBlur={() => show(false)}

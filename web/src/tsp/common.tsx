@@ -77,7 +77,7 @@ export const byData = (root: ParentNode, name: string, value: string) =>
 export function extent(value: unknown): string | undefined {
   if (number(value) !== undefined) return `${(value as number) * 100}%`;
   const match = text(value)?.match(/^(\d+(?:\.\d+)?)(ch|lines)$/);
-  if (match) return `calc(${match[1]} * var(--sf-${match[2] === "ch" ? "cw" : "lh"}))`;
+  if (match) return `calc(${match[1]} * var(--cb-${match[2] === "ch" ? "cw" : "lh"}))`;
 }
 
 export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): NodeAttrs {
@@ -90,7 +90,7 @@ export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): No
     minWidth: extent(min.w), minHeight: extent(min.h), maxWidth: extent(max.w), maxHeight,
   };
   return {
-    className: classes("sf", implemented ? `sf-${kind}` : "sf-unsupported", text(p.class), p.hidden === true && "sf-hidden", !!maxHeight && "sf-clip"),
+    className: classes("sf", implemented ? `cb-${kind}` : "cb-unsupported", text(p.class), p.hidden === true && "cb-hidden", !!maxHeight && "cb-clip"),
     "data-id": id, "data-role": text(p.role), "data-tone": tone(p.tone),
     ...{ "data-mark": text(p.mark), "data-href": text(p.href) },
     ...partsFor(p),

@@ -6,14 +6,14 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
   const inside = body => evaluate(`(async () => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const select = s => root.querySelector(s);
-    const live = select('.sf-overlay:not(.sf-sheet-exit, .sf-hidden)');
-    const exit = select('.sf-sheet-exit');
-    const card = (live ?? exit)?.querySelector('.sf-ov-card');
-    const view = select('.sf-main-viewport');
-    const main = select('.sf-main');
-    const dock = select('.sf-dock');
-    const parts = [card, live?.querySelector('.sf-ov-dim') ?? exit?.querySelector('.sf-ov-dim'), view, dock].filter(Boolean);
-    const moving = () => [...root.querySelectorAll('.sf-ov-card, .sf-ov-dim'), select('.sf-main-area'), dock].flatMap(el => el.getAnimations());
+    const live = select('.cb-overlay:not(.cb-sheet-exit, .cb-hidden)');
+    const exit = select('.cb-sheet-exit');
+    const card = (live ?? exit)?.querySelector('.cb-ov-card');
+    const view = select('.cb-main-viewport');
+    const main = select('.cb-main');
+    const dock = select('.cb-dock');
+    const parts = [card, live?.querySelector('.cb-ov-dim') ?? exit?.querySelector('.cb-ov-dim'), view, dock].filter(Boolean);
+    const moving = () => [...root.querySelectorAll('.cb-ov-card, .cb-ov-dim'), select('.cb-main-area'), dock].flatMap(el => el.getAnimations());
     const box = el => el.getBoundingClientRect();
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     ${body}
@@ -23,10 +23,10 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
     for (const motion of list) { motion.pause(); motion.currentTime = motion.effect.getTiming().duration * ${fraction}; }
     await tick();
     return { duration: card?.getAnimations()[0]?.effect.getTiming().duration,
-      dim: parts.find(el => el.classList.contains('sf-ov-dim'))?.getAnimations()[0]?.effect.getTiming().duration,
+      dim: parts.find(el => el.classList.contains('cb-ov-dim'))?.getAnimations()[0]?.effect.getTiming().duration,
       matrix: card ? Array.from(getComputedStyle(card).transform.match(/matrix\\(([^)]+)\\)/)?.[1].split(',').map(Number) ?? [1, 0, 0, 1, 0, 0]) : null,
       x: main ? box(main).left : 0, w: main ? box(main).width : 0, dock: box(dock).left, top: view.scrollTop,
-      beside: select('.sf-surface').dataset.sheet === 'beside',
+      beside: select('.cb-surface').dataset.sheet === 'beside',
       gap: view.scrollHeight - view.scrollTop - view.clientHeight };
   `);
   const finish = () => inside("moving().forEach(a => a.finish()); await tick();");
@@ -58,7 +58,7 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
       const hit = root.elementFromPoint(Math.min(innerWidth - 2, rect.left + 10), rect.top + 10);
       return [exit.inert, exit.getAttribute('aria-hidden'), !!exit.querySelector('[role], [data-id]'),
         exit.hasAttribute('data-id'), exit.contains(hit), select('[data-id="dock.editor"]').classList.contains('focused'),
-        root.activeElement?.classList.contains('sf-ime')];
+        root.activeElement?.classList.contains('cb-ime')];
     `), [true, "true", false, false, false, true, true]);
   };
   for (const width of [1440, 360]) {
@@ -126,7 +126,7 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
   await apply(["del", "sheet"], panel({ side: "left" }, "next"), ["focus", "next.field"]);
   assert.ok((await sample(0)).matrix[4] < -100, "the left sheet enters from the left");
   assert.ok(await inside("return !!exit && select('[data-id=\"next.field\"]').classList.contains('focused');"), "a switch takes explicit focus and the old sheet exits");
-  await inside("root.querySelectorAll('.sf-sheet-exit .sf-ov-card').forEach(el => el.getAnimations().forEach(animation => animation.cancel())); await tick();");
+  await inside("root.querySelectorAll('.cb-sheet-exit .cb-ov-card').forEach(el => el.getAnimations().forEach(animation => animation.cancel())); await tick();");
   assert.ok(await inside("return !exit;"), "an interrupted exit also cleans up");
   await apply(["del", "next"], panel({ side: "bottom" }));
   assert.ok((await sample(0)).matrix[5] > 100, "the bottom sheet rises");
@@ -137,7 +137,7 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
   assert.equal(center.dim, 200);
   assert.ok(center.matrix[0] < 1);
   await finish();
-  assert.ok(await inside("return !root.querySelector('.sf-sheet-exit');"), "a modal does not pause other sheets' exits");
+  assert.ok(await inside("return !root.querySelector('.cb-sheet-exit');"), "a modal does not pause other sheets' exits");
   await draw();
   await apply(panel({ anchor: { node: "line.74" } }));
   assert.equal((await sample(0)).duration, undefined, "a popup anchored to a node does not animate");

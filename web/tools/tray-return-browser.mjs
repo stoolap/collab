@@ -13,7 +13,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
     const { left, top, width, height } = ${root}.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
     return { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
   })()`);
-  const offset = () => evaluate(`${root}.querySelector('.sf-tray-strip').scrollLeft`);
+  const offset = () => evaluate(`${root}.querySelector('.cb-tray-strip').scrollLeft`);
   const click = async (selector, button = "left") => {
     const at = await point(selector);
     await move(at);
@@ -34,7 +34,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
     assert.fail(`${message}; strip offset: ${await offset()} px`);
   };
   const wheel = async () => {
-    const over = await point(".sf-tray-strip");
+    const over = await point(".cb-tray-strip");
     await move(over);
     await send("Input.dispatchMouseEvent", { ...over, type: "mouseWheel", deltaX: 600, deltaY: 0 });
     await waitFor(async () => await offset() > 200, "the wheel moves the strip");
@@ -50,7 +50,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   const context = () => evaluate(`(() => {
     const root = ${root};
     const draft = root.activeElement;
-    return { focus: draft?.className, caret: draft?.selectionStart, scroll: root.querySelector('.sf-main-viewport').scrollTop,
+    return { focus: draft?.className, caret: draft?.selectionStart, scroll: root.querySelector('.cb-main-viewport').scrollTop,
       inputs: window.recordingSent.filter(message => message.verb === 'e' || message.verb === 'k') };
   })()`);
   for (const width of [1100, 360]) {
@@ -70,7 +70,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
     assert.deepEqual(await context(), before, "the return does not change the focus, caret, transcript, or program input");
   }
 
-  const lane = ".sf-tray-segs";
+  const lane = ".cb-tray-segs";
   const overLane = () => point(lane).then(move);
   const scrolled = await wheel();
   await move(outside);
@@ -96,9 +96,9 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
     { id: "dock.focus.exit", k: "text", p: { role: "omp.composer.exit", text: "Back" } },
   ] });
   await start(member);
-  const viewed = () => evaluate(`${root}.querySelector('.sf-tray-card.viewed')?.dataset.id`);
+  const viewed = () => evaluate(`${root}.querySelector('.cb-tray-card.viewed')?.dataset.id`);
   await waitFor(async () => await viewed() === "dock.tray.luna", "the member view opens");
-  await click(".sf-tray-chev.next");
+  await click(".cb-tray-chev.next");
   await waitFor(async () => await offset() > 1, "a real click on Next moves the strip");
   await move(outside);
   await left();
@@ -107,14 +107,14 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   await start();
   await wheel();
   await key("Tab", "Tab", 9);
-  await evaluate(`${root}.querySelector('.sf-tray-tape').focus({ preventScroll: true })`);
-  assert.ok(await evaluate(`${root}.activeElement?.matches('.sf-tray-tape:focus-visible')`), "Tab gives Tape a visible focus ring");
+  await evaluate(`${root}.querySelector('.cb-tray-tape').focus({ preventScroll: true })`);
+  assert.ok(await evaluate(`${root}.activeElement?.matches('.cb-tray-tape:focus-visible')`), "Tab gives Tape a visible focus ring");
   await move(outside);
   const held = await offset();
   assert.ok(held > 1, "Tape has focus while the strip is away from the first card");
   await delay(2150);
   assert.equal(await offset(), held, "keyboard focus keeps the strip in place");
-  await click(".sf-editor");
+  await click(".cb-editor");
   await delay(1000);
   assert.equal(await offset(), held, "the delay restarts when keyboard focus leaves the tray");
   await left();
@@ -130,14 +130,14 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   await left();
 
   await wheel();
-  await click(".sf-tray-strip", "right");
-  await waitFor(() => evaluate(`!!${root}.querySelector('.sf-tray-menu')`), "the card menu opens");
+  await click(".cb-tray-strip", "right");
+  await waitFor(() => evaluate(`!!${root}.querySelector('.cb-tray-menu')`), "the card menu opens");
   await move(outside);
   await delay(2150);
   assert.ok(await offset() > 200, "an open menu holds the strip even outside the tray");
   for (const type of ["mousePressed", "mouseReleased"])
     await send("Input.dispatchMouseEvent", { ...outside, type, button: "left", clickCount: 1 });
-  await waitFor(() => evaluate(`!${root}.querySelector('.sf-tray-menu')`), "an outside press closes the card menu");
+  await waitFor(() => evaluate(`!${root}.querySelector('.cb-tray-menu')`), "an outside press closes the card menu");
   await left();
 
   await wheel();
@@ -153,7 +153,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
 
   await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
   await start();
-  const over = await point(".sf-tray-strip");
+  const over = await point(".cb-tray-strip");
   const touch = (type, ...touchPoints) => send("Input.dispatchTouchEvent", { type, touchPoints });
   await touch("touchStart", { x: over.x + 110, y: over.y });
   for (const dx of [40, 80, 120, 160, 200, 230]) {
@@ -172,7 +172,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   const reduced = await wheel();
   await evaluate(`(() => {
-    const strip = ${root}.querySelector('.sf-tray-strip');
+    const strip = ${root}.querySelector('.cb-tray-strip');
     window.returnOffsets = [];
     strip.addEventListener('scroll', () => window.returnOffsets.push(strip.scrollLeft));
   })()`);

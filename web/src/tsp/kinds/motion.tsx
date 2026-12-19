@@ -14,11 +14,11 @@ function Spinner({ node: { props: p }, attrs }: NodeView) {
   const label = plain(p.label);
   const named = text(p.aria) !== undefined;
   return <span {...attrs} role={named ? undefined : "img"} aria-label={named ? attrs["aria-label"] : label || "Working"}>
-    {style === "dots" ? <span className="sf-dots" aria-hidden="true"><i /><i /><i /></span>
-      : style === "orbit" ? <span className="sf-orbit" aria-hidden="true"><i /></span>
-      : style === "mark" ? <span className="sf-spindle" aria-hidden="true"><i /><i /><i /></span>
-      : <span className={`sf-spin ${style}`} aria-hidden="true"><span className="strip">{Array.from(frames[style], (glyph, i) => <span key={i}>{glyph}</span>)}</span></span>}
-    <span className={classes("lbl", !label && "sf-hidden")}>{spans(p.label)}</span>
+    {style === "dots" ? <span className="cb-dots" aria-hidden="true"><i /><i /><i /></span>
+      : style === "orbit" ? <span className="cb-orbit" aria-hidden="true"><i /></span>
+      : style === "mark" ? <span className="cb-spindle" aria-hidden="true"><i /><i /><i /></span>
+      : <span className={`cb-spin ${style}`} aria-hidden="true"><span className="strip">{Array.from(frames[style], (glyph, i) => <span key={i}>{glyph}</span>)}</span></span>}
+    <span className={classes("lbl", !label && "cb-hidden")}>{spans(p.label)}</span>
   </span>;
 }
 
@@ -30,7 +30,7 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
   return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={label}
     title={attrs.title ?? (p.role === "omp.working.label" ? label : undefined)}
     style={{ ...attrs.style, ...colors } as CSSProperties}>
-    <span className="sf-fx-shimmer">{spans(value)}</span>
+    <span className="cb-fx-shimmer">{spans(value)}</span>
   </span>;
 }
 
@@ -79,7 +79,7 @@ function WorkingDigits({ value }: { value: string }) {
   // Keep digit nodes in place. Replacing them on a tick can restyle the long transcript.
   return Array.from(value, (digit, index) => {
     const roll = tick.rolls[index];
-    return /\d/.test(digit) ? <span key={index} className="sf-elapsed-roll" data-from={roll?.from}
+    return /\d/.test(digit) ? <span key={index} className="cb-elapsed-roll" data-from={roll?.from}
       data-phase={roll ? Number(roll.alternate) : undefined} aria-hidden="true"><span>{digit}</span></span> : digit;
   });
 }
@@ -105,7 +105,7 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
   const value = formatElapsed(ms, format);
   // Tern rolls the whole-second clock in the working row, not the card clocks or tenths.
   const rolling = roll && stopped === undefined && age >= 0 && ms >= 60000 && format === "short";
-  return <span {...attrs} className={classes(attrs.className, rolling && "sf-elapsed-rolling")}
+  return <span {...attrs} className={classes(attrs.className, rolling && "cb-elapsed-rolling")}
     role="timer" aria-label={attrs["aria-label"] ?? (rolling ? value : undefined)}>
     {rolling ? <WorkingDigits value={value} /> : value}
   </span>;
@@ -127,7 +127,7 @@ function Progress({ node: { props: p }, attrs }: NodeView) {
   return <div {...attrs} className={classes(attrs.className, value === undefined && "indeterminate")} role="progressbar"
     aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} style={{ ...attrs.style, "--v": value === undefined ? undefined : value / 100 } as CSSProperties}>
     <div className="track"><div className="fill" /></div>
-    <span className={classes("lbl", !hasSpans(p.label) && "sf-hidden")}>{spans(p.label)}</span>
+    <span className={classes("lbl", !hasSpans(p.label) && "cb-hidden")}>{spans(p.label)}</span>
   </div>;
 }
 
@@ -142,7 +142,7 @@ function Effort({ node: { props: p }, attrs }: NodeView) {
   const value = persistent ? { role: "img" } : { role: "meter", "aria-valuemin": 0, "aria-valuemax": 6, "aria-valuenow": Math.max(0, rung), "aria-valuetext": level || undefined };
   return <span {...attrs} {...value} aria-label={name} data-level={level || undefined}
     className={classes(attrs.className, rung < 0 && !persistent && "unknown")} style={{ ...attrs.style, "--eff": ink(rungColor[level] ?? "accent") } as CSSProperties}>
-    <svg className="sf-eff" viewBox="0 0 16 16" aria-hidden="true">
+    <svg className="cb-eff" viewBox="0 0 16 16" aria-hidden="true">
       {persistent ? <path className="inf" d="M8 8c-1.6-2.2-5-2.2-5 0s3.4 2.2 5 0 5-2.2 5 0-3.4 2.2-5 0Z" /> : <>
         <path className="crown" d="M3.2 7.2C3.6 4.6 5.4 4.4 5.6 1.8c1.4 1.2 1.9 2.4 1.7 3.6C8 3.8 9 3 9.2.8c2.4 1.8 3.8 4 3.6 6.4" />
         <circle className="track" cx="8" cy="8" r="6" />
@@ -158,10 +158,10 @@ function Effort({ node: { props: p }, attrs }: NodeView) {
 function Stats({ node: { props: p }, attrs }: NodeView) {
   const items = Array.isArray(p.items) ? p.items.filter(object) : [];
   return <div {...attrs} role="list">
-    {items.map((item, i) => <div key={i} className="sf-stat" role="listitem" data-tone={tone(item.tone)} title={text(item.title)}>
-      <div className="sf-stat-label">{spans(item.label)}</div>
-      <div className="sf-stat-value">{spans(item.value)}</div>
-      {item.sub != null && <div className="sf-stat-sub">{spans(item.sub)}</div>}
+    {items.map((item, i) => <div key={i} className="cb-stat" role="listitem" data-tone={tone(item.tone)} title={text(item.title)}>
+      <div className="cb-stat-label">{spans(item.label)}</div>
+      <div className="cb-stat-value">{spans(item.value)}</div>
+      {item.sub != null && <div className="cb-stat-sub">{spans(item.sub)}</div>}
     </div>)}
   </div>;
 }

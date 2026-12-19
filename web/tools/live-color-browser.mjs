@@ -77,7 +77,7 @@ export async function verifyLiveColors(base, engine, browser, shots) {
 
 async function verifyWindowTrim(page, engine, check, shots) {
   await page.locator('[data-id="dock.line.bar.extras.folder"]').click();
-  const cards = page.locator("[data-beside] > .sf-ov-card");
+  const cards = page.locator("[data-beside] > .cb-ov-card");
   await cards.nth(1).waitFor();
   if (shots) await mkdir(shots, { recursive: true });
   for (const scheme of ["light", "dark"]) {
@@ -85,7 +85,7 @@ async function verifyWindowTrim(page, engine, check, shots) {
     for (const mode of ["tab", "installed"]) {
       const installed = mode === "installed";
       const look = await cards.evaluateAll((cards, installed) => {
-        const reader = cards[0].closest(".sf-reader");
+        const reader = cards[0].closest(".cb-reader");
         // A headless tab cannot open the OS app window. Enable its media rule in the shadow sheet.
         const sheet = cards[0].getRootNode().querySelector("style").sheet;
         const find = rules => {
@@ -123,7 +123,7 @@ async function capture(page, path) {
 async function captureSafariBody(page, shots) {
   for (const width of [1100, 360]) {
     await page.setViewportSize({ width, height: 820 });
-    await page.locator('[data-id="messages"] .sf-ov-card').waitFor();
+    await page.locator('[data-id="messages"] .cb-ov-card').waitFor();
     for (const scheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: scheme });
       const shot = label => capture(page, join(shots, `safari-body-${width}-${scheme}-${label}.png`));

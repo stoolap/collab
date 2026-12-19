@@ -120,7 +120,7 @@ export function Questions(view: NodeView) {
     {variant === "inline" && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && <span className="q-req" aria-label="required">*</span>}
     {variant === "inline" && items.length > 1 && <span className="q-count">{step + 1}/{items.length}</span>}</span>
     {item.description && <span className="q-desc">{item.description}</span>}</div>;
-  const footButton = (act: string, label: string, allowed: boolean, primary: boolean, run: () => void) => <button type="button" className="sf-button"
+  const footButton = (act: string, label: string, allowed: boolean, primary: boolean, run: () => void) => <button type="button" className="cb-button"
     data-variant={primary ? "primary" : "quiet"} aria-disabled={!allowed || undefined}
     {...control(n => allowed && readQuestion(n, current.id) ? JSON.stringify([act, n.props.step, n.props.answers, current.id]) : undefined, run)}>{label}</button>;
   const stepButton = (act: "back" | "skip" | "next", label: string, allowed = true) => footButton(act, label, allowed, act === "next", () => {

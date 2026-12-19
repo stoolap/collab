@@ -27,7 +27,7 @@ function Split({ node: { props: p }, attrs, children, canAct, emit }: NodeView) 
   const look = pick(p.variant, ["gutter", "tiles"]) ?? "hairline";
   const min = (i: number) => extent(Array.isArray(p.min) ? p.min[i] : p.min);
   const axis = vertical ? "height" : "width";
-  const panes = () => [...(box.current?.children ?? [])].filter(el => el.classList.contains("sf-split-pane")) as HTMLElement[];
+  const panes = () => [...(box.current?.children ?? [])].filter(el => el.classList.contains("cb-split-pane")) as HTMLElement[];
   const measures = () => panes().map(el => el.getBoundingClientRect()[axis]);
   const report = () => {
     const widths = measures();
@@ -49,11 +49,11 @@ function Split({ node: { props: p }, attrs, children, canAct, emit }: NodeView) 
     setResized({ source, shares });
   };
   const grow = !!number(p.grow);
-  return <div {...attrs} className={classes(attrs.className, grow && "sf-viewport")} data-dir={vertical ? "col" : "row"} data-variant={look}>
-    <div className={classes("sf-split-box", grow && "fill")} ref={box}
+  return <div {...attrs} className={classes(attrs.className, grow && "cb-viewport")} data-dir={vertical ? "col" : "row"} data-variant={look}>
+    <div className={classes("cb-split-box", grow && "fill")} ref={box}
       style={{ height: extent(p.h) ?? (vertical && !grow ? extent("12lines") : undefined) }}>
       {children.map((child, i) => <Fragment key={i}>
-        {i > 0 && <div className={classes("sf-split-handle", held === i - 1 && "held", p.active === i - 1 && "active")}
+        {i > 0 && <div className={classes("cb-split-handle", held === i - 1 && "held", p.active === i - 1 && "active")}
           role="separator" tabIndex={0} aria-orientation={vertical ? "horizontal" : "vertical"}
           onPointerDown={e => {
             if (e.button !== 0 || !canAct()) return;
@@ -79,12 +79,12 @@ function Split({ node: { props: p }, attrs, children, canAct, emit }: NodeView) 
             move(measures(), i - 1, step);
             requestAnimationFrame(() => { if (box.current) report(); });
           }}>
-          <span className="sf-split-grip" aria-hidden="true" />
-          {(held === i - 1 || p.active === i - 1) && <span className="sf-split-tip" aria-hidden="true">{
+          <span className="cb-split-grip" aria-hidden="true" />
+          {(held === i - 1 || p.active === i - 1) && <span className="cb-split-tip" aria-hidden="true">{
             shares.slice(i - 1, i + 1).map(share => `${Math.round(share * 100 / shares.reduce((a, b) => a + b, 0))}%`).join(" │ ")}</span>}
         </div>}
-        <div className="sf-split-pane" style={{ flexGrow: shares[i], [vertical ? "minHeight" : "minWidth"]: min(i) }}>
-          <div className="sf-split-body">{child}</div>
+        <div className="cb-split-pane" style={{ flexGrow: shares[i], [vertical ? "minHeight" : "minWidth"]: min(i) }}>
+          <div className="cb-split-body">{child}</div>
         </div>
       </Fragment>)}
     </div>
@@ -134,8 +134,8 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
   const noun = Array.isArray(p.noun) ? text(p.noun[edges.more === 1 ? 0 : 1]) : text(p.noun) && `${text(p.noun)}${edges.more === 1 ? "" : "s"}`;
   const max = object(p.max) ? extent(p.max.h) : undefined;
   const viewport = !!max || !!number(p.grow) || p.grow === true;
-  return <div {...attrs} className={classes(attrs.className, viewport && "sf-viewport", "scroll", fade && "fade", dock && "stick", edges.down && "can")}>
-    <div className={classes("sf-scroll-view", gap(p.gap), edges.up && "up", edges.down && "down", p.bar === "always" && "always")}
+  return <div {...attrs} className={classes(attrs.className, viewport && "cb-viewport", "scroll", fade && "fade", dock && "stick", edges.down && "can")}>
+    <div className={classes("cb-scroll-view", gap(p.gap), edges.up && "up", edges.down && "down", p.bar === "always" && "always")}
       ref={view} tabIndex={0} role={dock ? "log" : undefined}
       style={{ maxHeight: max }}
       onScroll={e => {
@@ -150,12 +150,12 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
         report.current = setTimeout(() => notify.current({ ev: "scroll", value: { top: el.scrollTop, left: el.scrollLeft,
           view: { w: el.clientWidth, h: el.clientHeight }, content: { w: el.scrollWidth, h: el.scrollHeight } } }), 120);
       }}>{children}</div>
-    {edges.down && dock ? <div className="sf-scroll-dock"><ScrollJump aria-label={unread ? `Jump to end, ${unread} new` : "Jump to end"} onClick={() => {
+    {edges.down && dock ? <div className="cb-scroll-dock"><ScrollJump aria-label={unread ? `Jump to end, ${unread} new` : "Jump to end"} onClick={() => {
       pin.current.active = true;
       pinToEnd(view.current!, pin.current);
       setUnread(0);
     }}>{unread ? `${unread} new ` : null}</ScrollJump></div> : edges.down && fade &&
-      <button type="button" className="sf-scroll-more on" onClick={() => view.current!.scrollBy({ top: view.current!.clientHeight * 0.85 })}>
+      <button type="button" className="cb-scroll-more on" onClick={() => view.current!.scrollBy({ top: view.current!.clientHeight * 0.85 })}>
         {edges.more ? `${edges.more} more${noun ? ` ${noun}` : ""}` : "More"} ↓</button>}
   </div>;
 }

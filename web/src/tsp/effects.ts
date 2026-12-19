@@ -39,7 +39,7 @@ export function applyEffects(root: ShadowRoot, effects: readonly Effect[], befor
 // Scroll every container the node sits in, innermost first, up to the surface: in `main`
 // that ends with the main viewport; in `dock` and `layer` only their own containers move.
 export function revealElement(target: HTMLElement, position: string) {
-  for (let el = target.parentElement; el && !el.classList.contains("sf-surface"); el = el.parentElement) {
+  for (let el = target.parentElement; el && !el.classList.contains("cb-surface"); el = el.parentElement) {
     if (!scrolls(el) || el.scrollHeight <= el.clientHeight) continue;
     const box = el.getBoundingClientRect(), at = target.getBoundingClientRect();
     const top = at.top - box.top - el.clientTop, bottom = at.bottom - box.top - el.clientTop;
@@ -54,9 +54,9 @@ export function revealElement(target: HTMLElement, position: string) {
 // Move the nearest scroll container at or above the node. A picker's own pane is its list.
 function scroll(root: ShadowRoot, id: string, direction: string) {
   const target = nodeElement(root, id);
-  let el = target?.classList.contains("sf-picker") ? target.querySelector<HTMLElement>(".pk-scroll") : target;
-  while (el && !el.classList.contains("sf-surface") && !scrolls(el)) el = el.parentElement;
-  if (!el || el.classList.contains("sf-surface")) return;
+  let el = target?.classList.contains("cb-picker") ? target.querySelector<HTMLElement>(".cb-picker-scroll") : target;
+  while (el && !el.classList.contains("cb-surface") && !scrolls(el)) el = el.parentElement;
+  if (!el || el.classList.contains("cb-surface")) return;
   const style = getComputedStyle(el);
   const line = parseFloat(style.lineHeight) || 18;
   const page = Math.max(line, visibleHeight(el, style) - line);

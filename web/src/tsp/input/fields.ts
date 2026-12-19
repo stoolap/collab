@@ -163,17 +163,17 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
 
 function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
-  const area = view?.closest(".sf-main-area") ?? view;
+  const area = view?.closest(".cb-main-area") ?? view;
   // In a resizable panel, Tab reaches the separator instead of going to the program.
-  if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.sf-ov-card[data-panel-resize]')?.querySelector('.sf-panel-resize:not([hidden])')) return true;
+  if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.cb-ov-card[data-panel-resize]')?.querySelector('.cb-panel-resize:not([hidden])')) return true;
   // Rows above the tray and sheet heads with start actions contain native controls.
-  if (!area?.contains(target) && (!target.closest(".sf-reader > .sf-dock") ||
-    target.closest(".sf-tray, [data-composer-part='composer']")) &&
-    !target.closest(".sf-ov-head:has(> .sf-ov-start)")) return false;
+  if (!area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
+    target.closest(".cb-tray, [data-composer-part='composer']")) &&
+    !target.closest(".cb-ov-head:has(> .cb-ov-start)")) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.
-  const fromReaderToRail = target === view && e.shiftKey && root.querySelector(":scope > .sf-rail");
+  const fromReaderToRail = target === view && e.shiftKey && root.querySelector(":scope > .cb-rail");
   const scope = target === view && area && !fromReaderToRail ? area : root;
   const direction = e.shiftKey ? globalThis.Node.DOCUMENT_POSITION_PRECEDING : globalThis.Node.DOCUMENT_POSITION_FOLLOWING;
   for (const el of scope.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary, [tabindex]")) {
@@ -213,10 +213,10 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   // Only while the dock shows beside a side sheet (view.tsx fitReaderPanels) does the composer take
   // addressed edits; over the dock, unaddressed keys still belong to the sheet.
   const besideSheet = (node: Node) => node.kind === "editor" && inDock(store, node) &&
-    root.dataset.sheet === "beside" && !root.querySelector(".sf-dock.sf-covered");
+    root.dataset.sheet === "beside" && !root.querySelector(".cb-dock.cb-covered");
   // A dock field under a sheet keeps its focus but edits nothing locally: its keys go to the program.
-  const underSheet = (node: Node) => inDock(store, node) && (!!root.querySelector(".sf-dock.sf-covered") ||
-    root.dataset.sheet !== "beside" && !!root.querySelector(".sf-layer > .sf-overlay.at-side:is(.side-left, .side-right):not(.sf-hidden, .sf-sheet-exit)"));
+  const underSheet = (node: Node) => inDock(store, node) && (!!root.querySelector(".cb-dock.cb-covered") ||
+    root.dataset.sheet !== "beside" && !!root.querySelector(".cb-layer > .cb-overlay.at-side:is(.side-left, .side-right):not(.cb-hidden, .cb-sheet-exit)"));
   const local = (node?: Node): node is Node => native(store, node) && !underSheet(node);
 
   // Address an edit to the field when it has a selection or shares the pane with a side sheet.
@@ -452,7 +452,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const over = (e: DragEvent) => {
     const transfer = e.dataTransfer;
     if (!transfer?.types.includes("Files")) return;
-    const el = (e.target as Element).closest<HTMLElement>(".sf-editor[data-id]");
+    const el = (e.target as Element).closest<HTMLElement>(".cb-editor[data-id]");
     const node = el?.dataset.id ? store.node(el.dataset.id) : undefined;
     if (!el || !fileField(node)) return highlight(null);
     e.preventDefault();
@@ -463,7 +463,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const files = e.dataTransfer?.files;
     highlight(null);
     if (!files?.length) return;
-    const el = (e.target as Element).closest<HTMLElement>(".sf-editor[data-id]");
+    const el = (e.target as Element).closest<HTMLElement>(".cb-editor[data-id]");
     const node = el?.dataset.id ? store.node(el.dataset.id) : undefined;
     if (!fileField(node)) return;
     e.preventDefault();

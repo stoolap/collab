@@ -16,21 +16,21 @@ async function panel({ id, stream, gap, size, task, font, recorded }) {
   await window.drawRecording([out("o", { id: "panel", mode: "inline" }),
     out("f", { sf: "panel", s: 1, ops: [["add", "layer", "panel", null, { id: "layer", k: "col", c: [overlay] }]] })], null, false, true);
   const root = document.querySelector(".tsp-surface").shadowRoot;
-  const view = root.querySelector(".sf-scroll-view");
+  const view = root.querySelector(".cb-scroll-view");
   const rect = el => el.getBoundingClientRect();
   if (task) {
-    if (font) root.querySelector(".sf-surface").style.setProperty("--tsp-sans", font);
-    const row = root.querySelector(".sf-agent-row");
-    const stats = row.querySelector(".sf-agent-stats");
+    if (font) root.querySelector(".cb-surface").style.setProperty("--tsp-sans", font);
+    const row = root.querySelector(".cb-agent-row");
+    const stats = row.querySelector(".cb-agent-stats");
     const elapsed = stats.querySelector(".time");
-    const title = row.querySelector(".sf-agent-task");
-    const critical = [stats.querySelector(".done"), stats.querySelector(".sf-agent-meter"), elapsed];
+    const title = row.querySelector(".cb-agent-task");
+    const critical = [stats.querySelector(".done"), stats.querySelector(".cb-agent-meter"), elapsed];
     const range = document.createRange();
     range.selectNodeContents(elapsed);
     const center = el => (rect(el).top + rect(el).bottom) / 2;
     const taskBox = rect(title), statsBox = rect(stats);
     return {
-      width: rect(root.querySelector(".sf-ov-card")).width,
+      width: rect(root.querySelector(".cb-ov-card")).width,
       lines: range.getClientRects().length,
       aligned: critical.every(el => Math.abs(center(el) - center(elapsed)) < 1),
       contained: row.scrollWidth === row.clientWidth && (taskBox.right <= statsBox.left || taskBox.bottom <= statsBox.top),
@@ -39,7 +39,7 @@ async function panel({ id, stream, gap, size, task, font, recorded }) {
       boxes: [...row.children].map(el => [el.className, rect(el).width]),
     };
   }
-  const jumpButton = () => view.parentElement.querySelector(".sf-scroll-jump");
+  const jumpButton = () => view.parentElement.querySelector(".cb-scroll-jump");
   const gapBelow = () => view.scrollHeight - view.clientHeight - view.scrollTop;
   const waitFor = async (predicate, expected) => {
     const deadline = performance.now() + 2000;
@@ -109,31 +109,31 @@ export async function verifyMembersPicker({ evaluate, send }, { clickKind, harne
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const measure = `(() => {
     const root = ${root}, get = s => root.querySelector(s), css = s => getComputedStyle(get(s));
-    const rect = s => get(s).getBoundingClientRect(), style = get('.pk-sheet');
-    const scope = get('.pk-scope.on'), name = css('.pk-scope.on .lbl').color;
+    const rect = s => get(s).getBoundingClientRect(), style = get('.cb-picker-sheet');
+    const scope = get('.cb-picker-scope.on'), name = css('.cb-picker-scope.on .lbl').color;
     const fits = s => get(s).scrollWidth <= get(s).clientWidth + 1;
-    const selectors = ['.sf-agent-name', '.sf-agent-role', '.sf-agent-meter', '.cost', '.time'];
-    const boxes = selectors.map(s => rect('.pk-pv ' + s));
+    const selectors = ['.cb-agent-name', '.cb-agent-role', '.cb-agent-meter', '.cost', '.time'];
+    const boxes = selectors.map(s => rect('.cb-picker-pv ' + s));
     const center = r => r.top + r.height / 2;
-    const task = get('.pk-pv .sf-agent-task');
-    return { title: get('.sf-picker').title, label: style.getAttribute('aria-label'),
-      spill: !fits('.pk-head') || !fits('.pk-scroll') || !fits('.pk-sheet'),
-      mark: css('.pk-scope .pk-mark').fontSize, selected: name === css('.pk-sheet').color,
-      secondary: css('.pk-scope:not(.on) .lbl').color !== name, edge: getComputedStyle(scope).boxShadow !== 'none',
-      ring: css('.pk-dot[data-tone="muted"]').borderTopWidth === '1px' && css('.pk-dot[data-tone="muted"]').backgroundColor === 'rgba(0, 0, 0, 0)',
-      dot: css('.pk-dot[data-tone="success"]').backgroundColor !== 'rgba(0, 0, 0, 0)',
-      esc: [rect('.pk-esc').width, rect('.pk-esc').height, !!get('.pk-esc svg'), get('.pk-esc').title], preview: rect('.pk-pv').width, current: css('.pk-row.cur .pk-cur svg').color,
-      contrast: (${visibleContrast})(root, '.pk-sheet *, .pk-scopemenu *'),
+    const task = get('.cb-picker-pv .cb-agent-task');
+    return { title: get('.cb-picker').title, label: style.getAttribute('aria-label'),
+      spill: !fits('.cb-picker-head') || !fits('.cb-picker-scroll') || !fits('.cb-picker-sheet'),
+      mark: css('.cb-picker-scope .cb-picker-mark').fontSize, selected: name === css('.cb-picker-sheet').color,
+      secondary: css('.cb-picker-scope:not(.on) .lbl').color !== name, edge: getComputedStyle(scope).boxShadow !== 'none',
+      ring: css('.cb-picker-dot[data-tone="muted"]').borderTopWidth === '1px' && css('.cb-picker-dot[data-tone="muted"]').backgroundColor === 'rgba(0, 0, 0, 0)',
+      dot: css('.cb-picker-dot[data-tone="success"]').backgroundColor !== 'rgba(0, 0, 0, 0)',
+      esc: [rect('.cb-picker-esc').width, rect('.cb-picker-esc').height, !!get('.cb-picker-esc svg'), get('.cb-picker-esc').title], preview: rect('.cb-picker-pv').width, current: css('.cb-picker-row.cur .cb-picker-cur svg').color,
+      contrast: (${visibleContrast})(root, '.cb-picker-sheet *, .cb-picker-scopemenu *'),
       effort: css('[data-id="high"]').color !== css('[data-id="xhigh"]').color,
-      groups: [...root.querySelectorAll('.pk-pv .sf-buttons')].every(el => getComputedStyle(el).boxShadow === 'none'),
+      groups: [...root.querySelectorAll('.cb-picker-pv .cb-buttons')].every(el => getComputedStyle(el).boxShadow === 'none'),
       fit: boxes.every((r, i) => r.width > 0 && Math.abs(center(r) - center(boxes[0])) <= 1 && (i === 0 || boxes[i - 1].right < r.left))
-        && fits('.pk-pv .sf-agent-row') && fits('.pk-pv .sf-agent-name') && task.scrollWidth > task.clientWidth && !!task.title,
-      other: css('[data-id="other"] .sf-agent-row').flexWrap };
+        && fits('.cb-picker-pv .cb-agent-row') && fits('.cb-picker-pv .cb-agent-name') && task.scrollWidth > task.clientWidth && !!task.title,
+      other: css('[data-id="other"] .cb-agent-row').flexWrap };
   })()`;
   for (const width of [1100, 360]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
-    if (width === 360) await clickKind(".pk-scopebtn");
+    if (width === 360) await clickKind(".cb-picker-scopebtn");
     const got = await evaluate(measure);
     const where = `Members ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
     assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", [28, 26, true, "Close (Esc)"], "wrap"], where);
@@ -143,13 +143,13 @@ export async function verifyMembersPicker({ evaluate, send }, { clickKind, harne
     if (width === 1100) assert.ok(got.preview === 340 && got.fit, where);
     if (width === 1100) {
       // Focus stays in the wide rail after choosing a member, while the narrow menu closes.
-      await clickKind('.pk-scopes [data-v="w2"]');
+      await clickKind('.cb-picker-scopes [data-v="w2"]');
       await harness("key", "Escape");
       assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "\u001b[27u" }, where);
     } else {
-      await clickKind('.pk-scopemenu [data-v="w2"]');
+      await clickKind('.cb-picker-scopemenu [data-v="w2"]');
     }
-    await clickKind(".pk-esc");
+    await clickKind(".cb-picker-esc");
     assert.deepEqual((await evaluate("window.kindEvents")).filter(event => event.ev === "action"), [
       { ev: "action", id: "members", act: "scope", value: "w2", sf: "s" },
       { ev: "action", id: "members", act: "close", sf: "s" },

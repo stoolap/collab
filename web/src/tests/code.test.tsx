@@ -19,17 +19,17 @@ test("code and Markdown share token classes without changing the source or repla
     { id: "source", k: "code", p: { text: content + "\nlet x = 1;\nlet y = 2;", lang: "rust", nums: [7, 9, 10], marks: [{ line: 7, ranges: [[4, 8]] }], preview: { lines: 2 } } },
     { id: "fence", k: "md", p: { text: `\`\`\`rust\n${content}\n\`\`\`` } },
   ]);
-  const first = shadow.querySelector(".sf-lt");
+  const first = shadow.querySelector(".cb-lt");
   expect(first?.textContent).toBe(content);
-  expect(first?.querySelector(".sf-em")?.textContent).toBe("name");
-  expect(shadow.querySelector(".sf-ln.sf-gap")?.textContent).toBe("…");
+  expect(first?.querySelector(".cb-em")?.textContent).toBe("name");
+  expect(shadow.querySelector(".cb-ln.cb-gap")?.textContent).toBe("…");
   expect([...shadow.querySelectorAll(".tk-keyword")].map(x => x.textContent)).toEqual(["let", "let", "let"]);
   expect(shadow.querySelector("script")).toBeNull();
-  const toggle = shadow.querySelector<HTMLButtonElement>(".sf-code-more")!;
+  const toggle = shadow.querySelector<HTMLButtonElement>(".cb-code-more")!;
   expect(toggle.textContent).toBe("1 more line");
   act(() => toggle.click());
-  expect(shadow.querySelectorAll(".sf-lt")).toHaveLength(3);
-  expect(shadow.querySelector(".sf-lt")).toBe(first);
+  expect(shadow.querySelectorAll(".cb-lt")).toHaveLength(3);
+  expect(shadow.querySelector(".cb-lt")).toBe(first);
   act(() => tsp.dispose());
 });
 
@@ -41,13 +41,13 @@ test("explicit code line numbers control identity and gaps, not gutter visibilit
   ]);
   const plain = shadow.querySelector('[data-id="plain"]')!;
   const numbered = shadow.querySelector('[data-id="numbered"]')!;
-  expect(plain.querySelectorAll(".sf-gut, .mk")).toHaveLength(0);
+  expect(plain.querySelectorAll(".cb-gut, .mk")).toHaveLength(0);
   expect(plain.classList.contains("matches")).toBe(false);
-  expect(plain.querySelector(".sf-gap")?.textContent).toBe("…");
-  expect([...numbered.querySelectorAll(".sf-gut")].map(x => x.textContent)).toEqual(["1", "10"]);
+  expect(plain.querySelector(".cb-gap")?.textContent).toBe("…");
+  expect([...numbered.querySelectorAll(".cb-gut")].map(x => x.textContent)).toEqual(["1", "10"]);
   expect(numbered.querySelectorAll('.mk[data-tone="accent"]')).toHaveLength(2);
   expect(numbered.classList.contains("matches")).toBe(true);
-  expect(numbered.querySelector(".sf-gap")).toBeNull();
+  expect(numbered.querySelector(".cb-gap")).toBeNull();
   act(() => tsp.dispose());
 });
 
@@ -57,12 +57,12 @@ test("diff keeps hunk order, gutters, context and unpaired sides", () => {
     { id: "split", k: "diff", p: { mode: "split", hunks: [{ lines: ["-old", "+new", "+also"] }] } },
   ]);
   const unified = shadow.querySelector('[data-id="unified"]')!;
-  expect([...unified.querySelectorAll(".sf-dt")].map(x => x.textContent)).toEqual(["const x = 0;", "let y = 7;", "let y = 8;", "return y;"]);
-  expect([...unified.querySelectorAll(".sf-dg")].map(x => x.textContent)).toEqual(["4", "4", "5", "9"]);
-  expect([...unified.querySelectorAll(".sf-em")].map(x => x.textContent)).toEqual(["7", "8"]);
-  expect(unified.querySelector(".sf-dsep")?.textContent).toBe("⋯ 3 unchanged linesend");
-  expect(shadow.querySelectorAll(".sf-dr")).toHaveLength(2);
-  expect(shadow.querySelectorAll(".sf-dr .nil")).toHaveLength(1);
+  expect([...unified.querySelectorAll(".cb-dt")].map(x => x.textContent)).toEqual(["const x = 0;", "let y = 7;", "let y = 8;", "return y;"]);
+  expect([...unified.querySelectorAll(".cb-dg")].map(x => x.textContent)).toEqual(["4", "4", "5", "9"]);
+  expect([...unified.querySelectorAll(".cb-em")].map(x => x.textContent)).toEqual(["7", "8"]);
+  expect(unified.querySelector(".cb-dsep")?.textContent).toBe("⋯ 3 unchanged linesend");
+  expect(shadow.querySelectorAll(".cb-dr")).toHaveLength(2);
+  expect(shadow.querySelectorAll(".cb-dr .nil")).toHaveLength(1);
   act(() => tsp.dispose());
 });
 
@@ -73,7 +73,7 @@ test("ANSI paints SGR, overwrites with CR and backspace, and keeps OSC links ine
   expect(shadow.querySelector(".tv-row span[style]")?.getAttribute("style")).toContain("rgb(120, 80, 200)");
   expect(shadow.querySelector("[data-href]")?.textContent).toBe("url");
   expect(shadow.querySelector("a, img, script")).toBeNull();
-  const button = shadow.querySelector<HTMLButtonElement>(".sf-ansi-more.tail")!;
+  const button = shadow.querySelector<HTMLButtonElement>(".cb-ansi-more.tail")!;
   expect(button.textContent).toBe("1 earlier line");
   act(() => button.click());
   expect(shadow.querySelectorAll(".tv-row")).toHaveLength(3);

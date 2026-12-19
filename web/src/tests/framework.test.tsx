@@ -27,16 +27,16 @@ test("the surface takes its regions, theme and implemented kinds from the same e
   });
   const shadow = host.firstElementChild!.shadowRoot!;
   expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["col", "row", "section", "card", "rule", "spacer", "empty", "split", "scroll", "button", "buttons", "list", "item", "field", "editor", "input"]) } });
-  expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('class="sf-region sf-main sf-sans"');
-  expect(shadow.querySelector(".sf-main")?.outerHTML).not.toContain("gap-lg");
-  expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('data-role="feed"');
-  expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('data-surface="notes.session"');
-  expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('data-app="notes"');
-  expect(shadow.querySelector<HTMLElement>(".sf-row.al-end.gap-xs")?.style.flexShrink).toBe("0");
-  expect(shadow.querySelector(".sf-unsupported")?.textContent).toBe("Unsupported: todo◇No notes");
-  expect(shadow.querySelector(".sf-dock .sf-rule")?.textContent).toBe("Dock");
-  expect(shadow.querySelector('.sf-layer .sf-card-head > .sf-card-ic[aria-hidden="true"] > svg.ico')).not.toBeNull();
-  expect(shadow.querySelector(".sf-surface")?.getAttribute("data-theme")).toBe("dark");
+  expect(shadow.querySelector(".cb-main")?.outerHTML).toContain('class="cb-region cb-main cb-sans"');
+  expect(shadow.querySelector(".cb-main")?.outerHTML).not.toContain("gap-lg");
+  expect(shadow.querySelector(".cb-main")?.outerHTML).toContain('data-role="feed"');
+  expect(shadow.querySelector(".cb-main")?.outerHTML).toContain('data-surface="notes.session"');
+  expect(shadow.querySelector(".cb-main")?.outerHTML).toContain('data-app="notes"');
+  expect(shadow.querySelector<HTMLElement>(".cb-row.al-end.gap-xs")?.style.flexShrink).toBe("0");
+  expect(shadow.querySelector(".cb-unsupported")?.textContent).toBe("Unsupported: todo◇No notes");
+  expect(shadow.querySelector(".cb-dock .cb-rule")?.textContent).toBe("Dock");
+  expect(shadow.querySelector('.cb-layer .cb-card-head > .cb-card-ic[aria-hidden="true"] > svg.ico')).not.toBeNull();
+  expect(shadow.querySelector(".cb-surface")?.getAttribute("data-theme")).toBe("dark");
   act(() => tsp.dispose());
   host.remove();
 });
@@ -83,8 +83,8 @@ test("a toggle card flips once from its body or head without taking a child's ow
   });
   const shadow = host.firstElementChild!.shadowRoot!;
   const user = userEvent.setup();
-  await user.click(shadow.querySelector(".sf-card-body")!);
-  await user.click(shadow.querySelector(".sf-card-head")!);
+  await user.click(shadow.querySelector(".cb-card-body")!);
+  await user.click(shadow.querySelector(".cb-card-head")!);
   await user.click(shadow.querySelector('[data-id="retry"]')!);
   expect(sent).toEqual([
     { ev: "toggle", id: "card", collapsed: true, key: "build", sf: "s" },

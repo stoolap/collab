@@ -12,14 +12,14 @@ export async function verifyTrayModels(base, engine, browser, shots) {
       await window.drawKind(records, false, 400, { reader: true });
       const root = document.querySelector(".tsp-surface").shadowRoot;
       window.trayModelTest = { seek(fraction, offset = 0) {
-        for (const slide of root.querySelectorAll(".sf-tray-model-slide")) {
+        for (const slide of root.querySelectorAll(".cb-tray-model-slide")) {
           const [animation] = slide.getAnimations();
           if (!animation) continue;
           animation.pause();
           animation.currentTime = animation.effect.getTiming().duration * fraction + offset;
         }
       }, read() {
-        const names = [...root.querySelectorAll(".sf-tray-model-slide")];
+        const names = [...root.querySelectorAll(".cb-tray-model-slide")];
         const [long, , short] = names;
         if (!short) return {};
         const box = long.parentElement;

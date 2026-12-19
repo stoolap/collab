@@ -57,7 +57,7 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
     const theme = name => { swatch.style.color = 'var(--theme-' + name + ')'; return rgba(getComputedStyle(swatch).color); };
     const page = theme('page'), panel = theme('panel');
     swatch.remove();
-    const svg = el.querySelector('.sf-btn-ic .ico, .sf-orbit i');
+    const svg = el.querySelector('.cb-btn-ic .ico, .cb-orbit i');
     return { ink: rgba(mark ? (el.matches('[role=radio]') ? mark.backgroundColor : mark.borderRightColor) : style.color),
       fill: rgba(style.backgroundColor), page, panel, opacity: Number(style.opacity),
       keys: [...el.querySelectorAll('.kbd')].map(key => [rgba(getComputedStyle(key).color), rgba(getComputedStyle(key).backgroundColor)]),
@@ -80,7 +80,7 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
     await draw("buttons", buttons, dark, [approve, query("Working"), query("Disabled"), query("Send")]);
     const stop = await sample(query("Stop"));
     assert.deepEqual(stop.fill, dark ? [202, 209, 217, 255] : [31, 35, 40, 255], "Stop keeps its neutral fill");
-    await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').style.setProperty('--sf-c-accent', 'tomato')`);
+    await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-surface').style.setProperty('--cb-c-accent', 'tomato')`);
     results.push(["primary with a custom accent", await sample(approve)]);
     await harness("key", "Tab");
     await evaluate("window.focusOn('Approve')");
@@ -96,13 +96,13 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
     await clickKind("Disabled");
     assert.equal(await evaluate("window.kindEvents.length"), count, "busy and disabled controls do not send actions");
     await draw("permission-and-plan", permissions, dark, ["main.card", "plan"].map(id => `${query(id)} [data-variant=primary]`));
-    await draw("picker", picker, dark, [".pk-btn.primary", ".pk-lv-step.on"]);
+    await draw("picker", picker, dark, [".cb-picker-btn.primary", ".cb-picker-lv-step.on"]);
     await draw("questions", questions, dark, [`${query("main.list")} .q-foot [data-variant=primary]`]);
-    await draw("form", forms, dark, ["button.sf-el.primary", "[role=checkbox][aria-checked=true]", "[role=radio][aria-checked=true]"]);
-    await draw("tape-live", readKind("tape"), dark, [".sf-tape-tick.now"]);
-    await clickKind(".sf-tape-span");
+    await draw("form", forms, dark, ["button.cb-el.primary", "[role=checkbox][aria-checked=true]", "[role=radio][aria-checked=true]"]);
+    await draw("tape-live", readKind("tape"), dark, [".cb-tape-tick.now"]);
+    await clickKind(".cb-tape-span");
     if (shots) await capture(`accent-tape-open-${dark ? "dark" : "light"}`);
-    const open = ".sf-tape-open";
+    const open = ".cb-tape-open";
     const tapeRest = await sample(open);
     await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...await evaluate(`window.centerOf(${JSON.stringify(open)})`) });
     const tapeHover = await sample(open);
@@ -111,8 +111,8 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
     await harness("key", "Tab");
     await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('${open}').focus()`);
     const tapeFocus = await sample(open);
-    results.push(["Tape cursor", await sample(".sf-tape-ph")], ["Tape Open", tapeRest], ["Tape hover", tapeHover, false], ["Tape focus", tapeFocus, false]);
-    assert.deepEqual((await sample(".sf-tape-span")).ink, dark ? [13, 17, 23, 255] : white, "Tape categories keep their theme ink");
+    results.push(["Tape cursor", await sample(".cb-tape-ph")], ["Tape Open", tapeRest], ["Tape hover", tapeHover, false], ["Tape focus", tapeFocus, false]);
+    assert.deepEqual((await sample(".cb-tape-span")).ink, dark ? [13, 17, 23, 255] : white, "Tape categories keep their theme ink");
     await evaluate(`(async () => {
       const html = await (await fetch('/live.html')).text();
       const page = new DOMParser().parseFromString(html, 'text/html');

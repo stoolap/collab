@@ -14,10 +14,10 @@ test("the three message looks keep avatar, status and streamed body separate", a
   const { node, sent, frame } = fixture(message);
   expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["message", "questions", "suggestions", "toast", "status", "seg"]) } });
   const start = node("main.a1");
-  expect(start.querySelector(".sf-msg-pic > .sf-avatar")).not.toBeNull();
-  expect(start.querySelector(".sf-msg-head")?.textContent).toBe("Ada09:05");
-  expect(node("main.a2").querySelector(".sf-msg-head")).toBeNull();
-  expect(node("main.a3").querySelector(".sf-msg-status")?.textContent).toBe("Read 09:07");
+  expect(start.querySelector(".cb-msg-pic > .cb-avatar")).not.toBeNull();
+  expect(start.querySelector(".cb-msg-head")?.textContent).toBe("Ada09:05");
+  expect(node("main.a2").querySelector(".cb-msg-head")).toBeNull();
+  expect(node("main.a3").querySelector(".cb-msg-status")?.textContent).toBe("Read 09:07");
   expect(node("main.b1").dataset.variant).toBe("bubble");
   expect(node("main.f1").dataset.variant).toBe("flat");
   const user = userEvent.setup();
@@ -42,7 +42,7 @@ test("a streamed message property draws only that message", () => {
   frame(2, [["set", "main.a2", { status: "Edited" }]]);
   expect(draws).toEqual(["main.a2"]);
   expect(node("main.a2")).toBe(before);
-  expect(before.querySelector(".sf-msg-status")?.textContent).toBe("Edited");
+  expect(before.querySelector(".cb-msg-status")?.textContent).toBe("Edited");
 });
 
 test("message copy omits hidden branches, hidden spans and password values", async () => {
@@ -125,12 +125,12 @@ test("suggestions, toast controls and segments emit their own actions", async ()
   const user = userEvent.setup();
   await user.click(within(s.node("main.chips")).getByRole("button", { name: "Türkçe bir öneri" }));
   expect(s.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "activate", id: "main.chips", item: "Türkçe bir öneri" } });
-  expect(t.shadow.querySelectorAll(".sf-toast-layer > .toast")).toHaveLength(1);
-  expect(t.shadow.querySelector(".sf-toast-layer > .toast")?.textContent).toContain("An action without a label");
-  await user.click(within(t.shadow.querySelector<HTMLElement>(".sf-toast-layer")!).getByRole("button", { name: "Retry" }));
+  expect(t.shadow.querySelectorAll(".cb-toast-layer > .toast")).toHaveLength(1);
+  expect(t.shadow.querySelector(".cb-toast-layer > .toast")?.textContent).toContain("An action without a label");
+  await user.click(within(t.shadow.querySelector<HTMLElement>(".cb-toast-layer")!).getByRole("button", { name: "Retry" }));
   expect(t.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: "dock.named", act: "retry" } });
-  expect(t.shadow.querySelector(".sf-toast-layer > .toast")).toBeNull();
-  expect(g.node("dock.bar.right").parentElement?.className).toBe("sf-st-r");
+  expect(t.shadow.querySelector(".cb-toast-layer > .toast")).toBeNull();
+  expect(g.node("dock.bar.right").parentElement?.className).toBe("cb-st-r");
   const right = g.node("dock.bar.right");
   await user.click(g.node("dock.bar.click"));
   expect(g.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: "dock.bar.click", act: "help" } });

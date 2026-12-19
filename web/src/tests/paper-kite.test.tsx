@@ -59,15 +59,15 @@ test("Paper Kite plays its conversation and decisions through the TSP view", asy
     while (at < records.length && records[at].t <= to) tsp.accept(records[at++]);
   });
   const node = (id: string) => host.firstElementChild?.shadowRoot?.querySelector<HTMLElement>(`[data-id="${id}"]`);
-  const workHeads = () => [...host.firstElementChild!.shadowRoot!.querySelectorAll(".sf-work-head")].map(row => row.textContent);
+  const workHeads = () => [...host.firstElementChild!.shadowRoot!.querySelectorAll(".cb-work-head")].map(row => row.textContent);
   try {
     play(32_000);
     expect(workHeads()).toContain("Working+1");
-    const edit = [...host.firstElementChild!.shadowRoot!.querySelectorAll(".sf-work-line")].find(row => row.textContent?.includes("Edit"));
-    expect(edit?.querySelector(".sf-fold-stat")?.textContent).toBe("+1");
+    const edit = [...host.firstElementChild!.shadowRoot!.querySelectorAll(".cb-work-line")].find(row => row.textContent?.includes("Edit"));
+    expect(edit?.querySelector(".cb-fold-stat")?.textContent).toBe("+1");
     play(64_500);
     expect(workHeads().some(head => head?.includes("+26"))).toBe(true);
-    expect(node("main.24")?.querySelector(".sf-fold-stat .add")?.textContent).toBe("+26");
+    expect(node("main.24")?.querySelector(".cb-fold-stat .add")?.textContent).toBe("+26");
     expect(workHeads().some(head => head?.includes("−0"))).toBe(false);
     play(74_000);
     const report = node("main.27.t");

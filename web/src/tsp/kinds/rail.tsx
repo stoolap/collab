@@ -34,7 +34,7 @@ export function railCount(value: unknown) {
 
 // Program panels take the IME keys. Return those keys to their opener when Escape dismisses the panel.
 export function watchRailPanel(opener: HTMLElement, layer: HTMLElement) {
-  const current = () => layer.querySelector(":scope > :is(.sf-overlay, .sf-picker):not(.sf-file-sheet, .sf-hidden, .sf-sheet-exit, [inert])");
+  const current = () => layer.querySelector(":scope > :is(.cb-overlay, .cb-picker):not(.cb-file-sheet, .cb-hidden, .cb-sheet-exit, [inert])");
   const before = current();
   let panel: Element | null = null;
   let escape = false;
@@ -67,7 +67,7 @@ export function watchRailPanel(opener: HTMLElement, layer: HTMLElement) {
 
 const closed = 48, open = 232;
 export function readerRoom(css: CSSStyleDeclaration, width: number) {
-  return width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.getPropertyValue("--sf-reader-column"));
+  return width - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) - parseFloat(css.getPropertyValue("--cb-reader-column"));
 }
 export function readerFits(css: CSSStyleDeclaration, width: number) {
   return readerRoom(css, width) >= 0;
@@ -115,7 +115,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
   useLayoutEffect(() => {
     const el = surface.current, start = from.current;
     from.current = undefined;
-    const rail = el?.querySelector<HTMLElement>(".sf-rail");
+    const rail = el?.querySelector<HTMLElement>(".cb-rail");
     if (!el || !start || !rail) return;
     const timing = sheetTiming(el, "slide");
     const moving = [clipRail(rail, start.rail, width),
@@ -133,8 +133,8 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     if (!storageKey) return;
     const el = surface.current;
     if (animates(el)) {
-      from.current = { rail: shownWidth(el.querySelector(".sf-rail")) ?? width, main: el.querySelector(".sf-main")?.getBoundingClientRect(),
-        panels: Array.from(el.querySelectorAll<HTMLElement>(":scope > .sf-layer > .sf-overlay.side-left:not(.sf-hidden)"), panel => [panel, panel.getBoundingClientRect()]) };
+      from.current = { rail: shownWidth(el.querySelector(".cb-rail")) ?? width, main: el.querySelector(".cb-main")?.getBoundingClientRect(),
+        panels: Array.from(el.querySelectorAll<HTMLElement>(":scope > .cb-layer > .cb-overlay.side-left:not(.cb-hidden)"), panel => [panel, panel.getBoundingClientRect()]) };
     }
     const next = !expanded;
     setExpanded(next);
@@ -200,22 +200,22 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
   const name = expanded ? "Collapse toolbar" : peek && canExpand ? "Keep toolbar open" : "Expand toolbar";
-  return <nav className="sf-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
-    style={{ "--sf-rail-open": `${open}px` } as CSSProperties} {...events}
+  return <nav className="cb-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
+    style={{ "--cb-rail-open": `${open}px` } as CSSProperties} {...events}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
-    <div className="sf-rail-scroll">
-      <div className="sf-rail-brand">
+    <div className="cb-rail-scroll">
+      <div className="cb-rail-brand">
         <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
-        <b className="sf-rail-brand-line">{options.name}</b>
-        <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded || peek} disabled={!canExpand} {...localButton(toggle)}>
+        <b className="cb-rail-brand-line">{options.name}</b>
+        <button className="cb-rail-item cb-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded || peek} disabled={!canExpand} {...localButton(toggle)}>
           <Icon name="columns" />
-          <span id={tip} className="sf-rail-tip" role="tooltip">{name}</span>
+          <span id={tip} className="cb-rail-tip" role="tooltip">{name}</span>
         </button>
       </div>
       <RailVersion.Provider value={version ? `v${version}` : undefined}>
-        <div className="sf-rail-doors">{grouped("doors")}</div>
-        <div className="sf-rail-status">{grouped("status")}</div>
-        <div className="sf-rail-bottom">{grouped("bottom")}</div>
+        <div className="cb-rail-doors">{grouped("doors")}</div>
+        <div className="cb-rail-status">{grouped("status")}</div>
+        <div className="cb-rail-bottom">{grouped("bottom")}</div>
       </RailVersion.Provider>
     </div>
   </nav>;
@@ -240,16 +240,16 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const given = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
   // Tern keeps a quiet segment pale. In the rail, use the same ink for all doors.
   const state = entry.group !== "status" && given === "muted" ? undefined : given;
-  return <div {...attrs} className={`${attrs.className} sf-rail-item`} ref={element} tabIndex={0} aria-label={name}
+  return <div {...attrs} className={`${attrs.className} cb-rail-item`} ref={element} tabIndex={0} aria-label={name}
     role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state} data-project-door={project ? "" : undefined}
     onPointerUp={event => event.stopPropagation()}>
     <Icon name={p.icon ?? entry.icon} />
-    <span className="sf-rail-label" aria-hidden="true">{label}</span>
-    {count && <span className="sf-rail-count" aria-hidden="true">{count}</span>}
-    {end && <span className="sf-rail-value" aria-hidden="true">{end}</span>}
-    <span id={tip} className="sf-rail-tip" role="tooltip">
+    <span className="cb-rail-label" aria-hidden="true">{label}</span>
+    {count && <span className="cb-rail-count" aria-hidden="true">{count}</span>}
+    {end && <span className="cb-rail-value" aria-hidden="true">{end}</span>}
+    <span id={tip} className="cb-rail-tip" role="tooltip">
       <strong>{heading}</strong>{shortcut && <kbd>{shortcut}</kbd>}
-      {detail && <span className="sf-rail-tip-detail">{detail}</span>}
+      {detail && <span className="cb-rail-tip-detail">{detail}</span>}
     </span>
   </div>;
 }

@@ -76,7 +76,7 @@ both break.`;
   const file = preview(source, "docs/README.md");
   const dialog = within(file.getByRole("dialog"));
   const heading = await dialog.findByRole("columnheader", { name: "Column" });
-  const body = file.container.querySelector(".sf-file-markdown")!;
+  const body = file.container.querySelector(".cb-file-markdown")!;
   expect(heading.closest("details")?.querySelector("summary")?.textContent).toBe("More");
   expect(body.querySelector("[align], [style], [onclick], script, style, iframe, img, a[href]")).toBeNull();
   expect(body.textContent).not.toContain("hidden");

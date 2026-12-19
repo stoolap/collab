@@ -69,42 +69,42 @@ test("project marks track only recorded, in-root diffs while watched", () => {
 test("the count is its own button: it opens the recorded diffs and leaves the steps folded", async () => {
   const { shadow, node, frame, sent } = fixture(recording);
   expect(shadow.querySelectorAll("button button")).toHaveLength(0);
-  const stats = [...shadow.querySelectorAll<HTMLButtonElement>(".sf-work-head .sf-changes-stat")];
+  const stats = [...shadow.querySelectorAll<HTMLButtonElement>(".cb-work-head .cb-changes-stat")];
   expect(stats.map(stat => stat.textContent)).toEqual(["+16 −5", "+1 −1", "+3"]);
   expect(stats[0].getAttribute("aria-label")).toBe("Recorded changes: 16 added, 5 removed");
-  const toggle = shadow.querySelector<HTMLButtonElement>(".sf-work-toggle")!;
+  const toggle = shadow.querySelector<HTMLButtonElement>(".cb-work-toggle")!;
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(shadow.querySelector(".sf-changes-tip, dialog")).toBeNull();
+  expect(shadow.querySelector(".cb-changes-tip, dialog")).toBeNull();
   const user = userEvent.setup();
   const before = sent.length;
   await user.click(stats[0]);
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  const dialog = shadow.querySelector<HTMLDialogElement>("dialog.sf-changes")!;
+  const dialog = shadow.querySelector<HTMLDialogElement>("dialog.cb-changes")!;
   expect(dialog.open).toBe(true);
   expect(dialog.querySelector("h2")?.textContent).toBe("Recorded changes");
-  const files = () => [...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")];
+  const files = () => [...dialog.querySelectorAll<HTMLButtonElement>(".cb-changes-file")];
   expect(files().map(file => file.textContent)).toEqual(["preview.ts+4", "report.test.ts+1 −1", "report.ts+6 −2"]);
-  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 3+11 −3");
-  expect(dialog.querySelector(".sf-changes-note")?.textContent).toMatch(/^\+5 −2 of the run's lines have no recorded diff/);
-  const count = () => dialog.querySelector(".sf-changes-count")?.textContent;
+  expect(dialog.querySelector(".cb-changes-files-head")?.textContent).toBe("Files 3+11 −3");
+  expect(dialog.querySelector(".cb-changes-note")?.textContent).toMatch(/^\+5 −2 of the run's lines have no recorded diff/);
+  const count = () => dialog.querySelector(".cb-changes-count")?.textContent;
   expect([files()[0].getAttribute("aria-current"), count()]).toEqual(["true", "1/1"]);
   await user.click(files()[2]);
-  expect([dialog.querySelector(".sf-changes-path")?.textContent, count()]).toEqual(["demo/report.ts", "1/3"]);
-  expect(dialog.querySelectorAll(".sf-diff .sf-dl.add")).toHaveLength(6);
+  expect([dialog.querySelector(".cb-changes-path")?.textContent, count()]).toEqual(["demo/report.ts", "1/3"]);
+  expect(dialog.querySelectorAll(".cb-diff .cb-dl.add")).toHaveLength(6);
   await user.click(dialog.querySelector<HTMLButtonElement>("[aria-label='Next change']")!);
   expect(count()).toBe("2/3");
   await user.click(dialog.querySelector<HTMLButtonElement>("[aria-label='Two columns']")!);
-  expect(dialog.querySelector(".sf-diff.split")).not.toBeNull();
+  expect(dialog.querySelector(".cb-diff.split")).not.toBeNull();
   // The stream goes on under the window: the picked file and its layout stay.
   frame(2, [["set", "main.15", { status: "done", took: 900 }]]);
-  expect([dialog.isConnected, dialog.querySelector(".sf-changes-path")?.textContent, count()]).toEqual([true, "demo/report.ts", "2/3"]);
+  expect([dialog.isConnected, dialog.querySelector(".cb-changes-path")?.textContent, count()]).toEqual([true, "demo/report.ts", "2/3"]);
   await user.keyboard("{Escape}");
   expect(shadow.querySelector("dialog")).toBeNull();
   expect(shadow.activeElement).toBe(stats[0]);
   expect(sent).toHaveLength(before);
   // The finished edit is now the working run's recorded change.
-  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".sf-changes-stat")[2]);
-  expect([...shadow.querySelectorAll(".sf-changes-file")].map(file => file.textContent)).toEqual(["CHANGELOG.md+3"]);
+  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".cb-changes-stat")[2]);
+  expect([...shadow.querySelectorAll(".cb-changes-file")].map(file => file.textContent)).toEqual(["CHANGELOG.md+3"]);
   await user.click(shadow.querySelector<HTMLButtonElement>("[aria-label='Close recorded changes']")!);
   expect(node("main.15")).not.toBeNull();
 });
@@ -112,13 +112,13 @@ test("the count is its own button: it opens the recorded diffs and leaves the st
 test("a run with no recorded diff says so, and a run that leaves the view closes its window", async () => {
   const { shadow, frame } = fixture(recording);
   const user = userEvent.setup();
-  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".sf-changes-stat")[2]);
-  const dialog = shadow.querySelector("dialog.sf-changes")!;
-  expect(dialog.querySelector(".sf-changes-empty p")?.textContent).toBe("This run has no recorded diffs.");
-  expect(dialog.querySelector(".sf-changes-note")?.textContent).toMatch(/^\+3 of the run's lines have no recorded diff/);
+  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".cb-changes-stat")[2]);
+  const dialog = shadow.querySelector("dialog.cb-changes")!;
+  expect(dialog.querySelector(".cb-changes-empty p")?.textContent).toBe("This run has no recorded diffs.");
+  expect(dialog.querySelector(".cb-changes-note")?.textContent).toMatch(/^\+3 of the run's lines have no recorded diff/);
   frame(2, [["del", "main.14"], ["del", "main.15"]]);
   expect(shadow.querySelector("dialog")).toBeNull();
-  expect(shadow.querySelectorAll(".sf-changes-stat")).toHaveLength(2);
+  expect(shadow.querySelectorAll(".cb-changes-stat")).toHaveLength(2);
 });
 
 test("a folded tool keeps all of its file diffs available to Recorded changes without rendering them", async () => {
@@ -130,13 +130,13 @@ test("a folded tool keeps all of its file diffs available to Recorded changes wi
   ] }]]);
   const user = userEvent.setup();
   const count = shadow.querySelector<HTMLButtonElement>('[aria-label="Recorded changes: 3 added, 1 removed"]')!;
-  expect(shadow.querySelector('[data-id="a.diff"] .sf-dl, [data-id="b.diff"] .sf-dl')).toBeNull();
+  expect(shadow.querySelector('[data-id="a.diff"] .cb-dl, [data-id="b.diff"] .cb-dl')).toBeNull();
   await user.click(count);
-  const dialog = shadow.querySelector("dialog.sf-changes")!;
-  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 2+3 −1");
-  expect(dialog.querySelector(".sf-changes-note")).toBeNull();
-  await user.click([...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")][1]);
-  expect(dialog.querySelectorAll(".sf-diff .sf-dl.add")).toHaveLength(2);
+  const dialog = shadow.querySelector("dialog.cb-changes")!;
+  expect(dialog.querySelector(".cb-changes-files-head")?.textContent).toBe("Files 2+3 −1");
+  expect(dialog.querySelector(".cb-changes-note")).toBeNull();
+  await user.click([...dialog.querySelectorAll<HTMLButtonElement>(".cb-changes-file")][1]);
+  expect(dialog.querySelectorAll(".cb-diff .cb-dl.add")).toHaveLength(2);
 });
 
 test("a move keeps one file entry with both paths and counts only its changed lines", async () => {
@@ -147,16 +147,16 @@ test("a move keeps one file entry with both paths and counts only its changed li
     move("b.diff", "new/edit.txt", "old/edit.txt", "@@ -2,1 +2,1 @@\n-old\n+new\n"),
   ] }]]);
   const user = userEvent.setup();
-  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".sf-changes-stat")[1]);
-  const dialog = shadow.querySelector("dialog.sf-changes")!;
-  const files = [...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")];
+  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".cb-changes-stat")[1]);
+  const dialog = shadow.querySelector("dialog.cb-changes")!;
+  const files = [...dialog.querySelectorAll<HTMLButtonElement>(".cb-changes-file")];
   expect(files.map(file => file.textContent)).toEqual(["before.txt → after.txt+0 −0", "old/edit.txt → edit.txt+1 −1"]);
-  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 2+1 −1");
-  expect(dialog.querySelector(".sf-changes-diff")?.textContent).toBe("Moved from before.txt. No line changes.");
-  expect(dialog.querySelector(".sf-changes-tools")).toBeNull();
+  expect(dialog.querySelector(".cb-changes-files-head")?.textContent).toBe("Files 2+1 −1");
+  expect(dialog.querySelector(".cb-changes-diff")?.textContent).toBe("Moved from before.txt. No line changes.");
+  expect(dialog.querySelector(".cb-changes-tools")).toBeNull();
   await user.click(files[1]);
-  expect(dialog.querySelector(".sf-changes-path")?.textContent).toBe("new/edit.txt");
-  expect(dialog.querySelectorAll(".sf-dl.add, .sf-dl.del")).toHaveLength(2);
+  expect(dialog.querySelector(".cb-changes-path")?.textContent).toBe("new/edit.txt");
+  expect(dialog.querySelectorAll(".cb-dl.add, .cb-dl.del")).toHaveLength(2);
 });
 
 test("a run of completed moves opens Recorded changes even with no changed lines", async () => {
@@ -173,17 +173,17 @@ test("a run of completed moves opens Recorded changes even with no changed lines
   expect(button()?.textContent).toBe("+0 −0");
   const user = userEvent.setup();
   await user.click(button()!);
-  const dialog = shadow.querySelector("dialog.sf-changes")!;
-  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 1+0 −0");
+  const dialog = shadow.querySelector("dialog.cb-changes")!;
+  expect(dialog.querySelector(".cb-changes-files-head")?.textContent).toBe("Files 1+0 −0");
   // Only a descendant changes; the tool's status and line counts stay the same.
   frame(5, [["set", "second-move", { text: move("old/doc.txt", "new/doc.txt") }]]);
-  const files = [...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")];
+  const files = [...dialog.querySelectorAll<HTMLButtonElement>(".cb-changes-file")];
   expect(files.map(file => [file.title, file.textContent])).toEqual([
     ["before.txt → after.txt", "before.txt → after.txt+0 −0"], ["old/doc.txt → new/doc.txt", "old/doc.txt → doc.txt+0 −0"],
   ]);
-  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 2+0 −0");
+  expect(dialog.querySelector(".cb-changes-files-head")?.textContent).toBe("Files 2+0 −0");
   await user.click(files[1]);
-  expect(dialog.querySelector(".sf-changes-diff")?.textContent).toBe("Moved from old/doc.txt. No line changes.");
+  expect(dialog.querySelector(".cb-changes-diff")?.textContent).toBe("Moved from old/doc.txt. No line changes.");
   await user.keyboard("{Escape}");
   frame(6, [["del", "first-move"], ["set", "second-move", { text: "" }]]);
   expect(button()).toBeNull();

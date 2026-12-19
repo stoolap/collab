@@ -10,10 +10,10 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
   }
   const viewport = (width, touch) => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: touch });
   await evaluate(`window.messageAction = (id, act) => document.querySelector('.tsp-surface').shadowRoot
-    .querySelector('[data-id="main.' + id + '"] .sf-msg-act[data-act="' + act + '"]');`);
+    .querySelector('[data-id="main.' + id + '"] .cb-msg-act[data-act="' + act + '"]');`);
   const inspect = (id, act) => evaluate(`(() => {
     const button = messageAction('${id}', '${act}'), toolbar = button.parentElement;
-    const message = button.closest('.sf-message'), body = message.querySelector('.sf-msg-body');
+    const message = button.closest('.cb-message'), body = message.querySelector('.cb-msg-body');
     const style = getComputedStyle(button), icon = button.querySelector('svg');
     const box = button.getBoundingClientRect(), glyph = icon.getBoundingClientRect(), bubble = body.getBoundingClientRect();
     return { width: box.width, height: box.height, icon: glyph.width, border: style.borderTopWidth,
@@ -42,7 +42,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         assert.ok(Math.abs(rest.gap) <= 1, "start icon lines up with its bubble");
         const end = await inspect("b2", "share");
         assert.ok(Math.abs(end.gap) <= 1, "end icon lines up with its bubble even with a status");
-        assert.equal(await evaluate(`getComputedStyle(document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-msg-react')).borderTopWidth`), "1px");
+        assert.equal(await evaluate(`getComputedStyle(document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-msg-react')).borderTopWidth`), "1px");
         for (const [id, act] of [["b1", "edit"], ["b2", "retry"], ["f1", "copy"]]) {
           const other = await inspect(id, act);
           assert.equal(other.border, rest.border);
@@ -50,7 +50,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
           assert.equal(other.height, rest.height);
         }
         if (!touch) {
-          const { x, y } = await evaluate(`centerOf('.sf-message[data-id="main.b1"] .sf-msg-act')`);
+          const { x, y } = await evaluate(`centerOf('.cb-message[data-id="main.b1"] .cb-msg-act')`);
           await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
           const hover = await inspect("b1", "copy");
           assert.equal(hover.shown, "1");
@@ -60,7 +60,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         }
         if (dark) continue;
         if (touch) {
-          const point = await evaluate(`centerOf('.sf-message[data-id="main.b2"] [data-act="share"]')`);
+          const point = await evaluate(`centerOf('.cb-message[data-id="main.b2"] [data-act="share"]')`);
           await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
           await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
           assert.ok(await evaluate(`(async () => {
@@ -76,7 +76,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         assert.ok(focus.keyboard && focus.outline !== "none", "Tab draws a visible focus ring");
         const result = label => evaluate(`(async () => {
           const button = messageAction('b1', 'copy');
-          const live = button.closest('.sf-message').querySelector('[role="status"]');
+          const live = button.closest('.cb-message').querySelector('[role="status"]');
           for (let i = 0; i < 30 && live?.textContent !== ${JSON.stringify(label)}; i++) await new Promise(r => setTimeout(r, 20));
           return { text: live?.textContent, glyph: button.querySelector('svg')?.innerHTML };
         })()`);
@@ -92,7 +92,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         assert.equal(failed.text, "Copy failed");
         assert.notEqual(failed.glyph, copied.glyph);
         assert.equal((await inspect("b1", "copy")).width, rest.width);
-        await clickKind('.sf-message[data-id="main.b2"] [data-act="retry"]');
+        await clickKind('.cb-message[data-id="main.b2"] [data-act="retry"]');
         assert.ok(await evaluate(`kindEvents.some(event => event.ev === 'action' && event.act === 'retry')`));
       }
     }
@@ -103,15 +103,15 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
       await viewport(width, false);
       await evaluate(`(async () => {
         await drawKind(${JSON.stringify(records)}, false);
-        const flat = messageAction('f1', 'copy').closest('.sf-message');
+        const flat = messageAction('f1', 'copy').closest('.cb-message');
         flat.scrollIntoView({ block: 'start' });
-        flat.closest('.sf-main-viewport').dispatchEvent(new Event('scroll'));
+        flat.closest('.cb-main-viewport').dispatchEvent(new Event('scroll'));
       })()`);
       for (const [refuse, label] of [[false, "Copied"], [true, "Copy failed"]]) {
         const layout = await evaluate(`(async () => {
           window.refuseMessageCopy = ${refuse};
           const button = messageAction('f1', 'copy');
-          const flat = button.closest('.sf-message');
+          const flat = button.closest('.cb-message');
           const live = flat.querySelector('[role="status"]');
           const before = flat.getBoundingClientRect().toJSON();
           const target = button.getBoundingClientRect().toJSON();
@@ -119,8 +119,8 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
           for (let i = 0; i < 30 && live.textContent !== ${JSON.stringify(label)}; i++) await new Promise(r => setTimeout(r, 20));
           return { text: live.textContent, before, flat: flat.getBoundingClientRect().toJSON(),
             target, button: button.getBoundingClientRect().toJSON(), result: live.getBoundingClientRect().toJSON(),
-            header: flat.querySelector('.sf-msg-time').getBoundingClientRect().toJSON(),
-            port: flat.closest('.sf-main-viewport').getBoundingClientRect().toJSON() };
+            header: flat.querySelector('.cb-msg-time').getBoundingClientRect().toJSON(),
+            port: flat.closest('.cb-main-viewport').getBoundingClientRect().toJSON() };
         })()`);
         assert.equal(layout.text, label);
         assert.ok(Math.abs(layout.flat.top - layout.port.top) <= 1, "the flat message starts at the clipping edge");

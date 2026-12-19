@@ -1,25 +1,25 @@
 /* Protocol roles whose node kinds do not provide their whole layout. */
-.sf-surface {
-  --omp-role-gap: calc(var(--sf-lh) / 3);
-  --omp-role-inset: var(--sf-lh);
+.cb-surface {
+  --omp-role-gap: calc(var(--cb-lh) / 3);
+  --omp-role-inset: var(--cb-lh);
   --omp-completion-width: 680px;
   --omp-help-width: 960px;
   --omp-help-column: 23rem;
 }
 
 /* The closing note's icon is as tall as its first text line, so it centres on it. */
-.sf-reader [data-role="omp.recap"] > .sf-icon { height: var(--theme-prose-line); }
+.cb-reader [data-role="omp.recap"] > .cb-icon { height: var(--theme-prose-line); }
 
-[data-role="omp.autocomplete"].at-caret > .sf-ov-card { width: var(--omp-completion-width); }
-[data-role="omp.overlay.hotkeys"].sz-lg > .sf-ov-card { width: var(--omp-help-width); }
-[data-role="omp.overlay.hotkeys"] .sf-ov-body { padding: var(--omp-role-inset); }
-[data-role="omp.overlay.hotkeys"] .sf-ov-body > .sf-col {
+[data-role="omp.autocomplete"].at-caret > .cb-ov-card { width: var(--omp-completion-width); }
+[data-role="omp.overlay.hotkeys"].sz-lg > .cb-ov-card { width: var(--omp-help-width); }
+[data-role="omp.overlay.hotkeys"] .cb-ov-body { padding: var(--omp-role-inset); }
+[data-role="omp.overlay.hotkeys"] .cb-ov-body > .cb-col {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--omp-help-column)), 1fr));
   gap: var(--omp-role-inset);
   align-items: start;
 }
-[data-role="omp.hotkeys.group"] > .sf-section-body {
+[data-role="omp.hotkeys.group"] > .cb-section-body {
   padding-inline-start: var(--omp-role-inset);
   border-inline-start: 1px solid var(--outline);
 }

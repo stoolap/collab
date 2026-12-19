@@ -210,14 +210,14 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   });
   const go = view.node("go");
   expect(go.tagName).toBe("BUTTON");
-  expect(go.className).toBe("sf sf-button sf-act");
+  expect(go.className).toBe("sf cb-button cb-act");
   expect(go.dataset).toMatchObject({ variant: "primary", size: "md" });
   expect(go.title).toBe("Deploy  cmd enter");
-  expect([...go.children].map(child => child.className)).toEqual(["sf-btn-ic", "sf-btn-label", "sf-kbd kbds"]);
-  expect(go.querySelector(".sf-btn-ic svg.ico")).not.toBeNull();
+  expect([...go.children].map(child => child.className)).toEqual(["cb-btn-ic", "cb-btn-label", "cb-kbd kbds"]);
+  expect(go.querySelector(".cb-btn-ic svg.ico")).not.toBeNull();
   expect([...go.querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌘", "⏎"]);
   // An unknown icon name draws nothing, and no keys draw no keycaps.
-  expect(view.node("more").querySelector(".sf-btn-ic")!.childElementCount).toBe(0);
+  expect(view.node("more").querySelector(".cb-btn-ic")!.childElementCount).toBe(0);
   expect(view.node("why").querySelector(".kbds")).toBeNull();
   expect(view.node("why").title).toBe("Sign in to publish");
   expect(view.node("why").getAttribute("aria-disabled")).toBe("true");
@@ -225,8 +225,8 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(view.node("more").dataset.variant).toBe("default");
   // Tern's "esc" close cap draws an X here; the title keeps the key.
   const esc = view.node("esc");
-  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf sf-button sf-act only-ic", "quiet", "md"]);
-  expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".sf-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
+  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf cb-button cb-act only-ic", "quiet", "md"]);
+  expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
   // A labeled button draws no esc key cap either; its title still names the key.
   expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").title]).toEqual(["Back", null, "Back  esc"]);
   expect([...view.node("clear").querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌃"]);
@@ -254,20 +254,20 @@ test("a list marks its filter, shows its empty line and keeps the selection in i
     ])] }));
   });
   const a = view.node("a");
-  expect(a.querySelector(".sf-item-label")!.textContent).toBe("main.rs");
-  expect(a.querySelector(".sf-item-label .sf-t-strong mark")?.textContent).toBe("rs");
-  expect(a.querySelector(".sf-item-value")!.className).toContain("sf-hidden");
-  expect(view.node("b").querySelector(".sf-item-hint")!.textContent).toBe("⌘");
-  expect(view.node("b").querySelector(".sf-item-ic")!.childElementCount).toBe(0);
-  expect(a.querySelector(".sf-item-hint")).toBeNull();
+  expect(a.querySelector(".cb-item-label")!.textContent).toBe("main.rs");
+  expect(a.querySelector(".cb-item-label .cb-t-strong mark")?.textContent).toBe("rs");
+  expect(a.querySelector(".cb-item-value")!.className).toContain("cb-hidden");
+  expect(view.node("b").querySelector(".cb-item-hint")!.textContent).toBe("⌘");
+  expect(view.node("b").querySelector(".cb-item-ic")!.childElementCount).toBe(0);
+  expect(a.querySelector(".cb-item-hint")).toBeNull();
   expect(view.node("c").className).toContain("sel");
   expect(view.node("c").className).toContain("off");
   expect(view.node("c").getAttribute("aria-selected")).toBe("true");
-  expect(view.node("files").classList.contains("sf-viewport")).toBe(true);
-  expect(view.node("files").querySelector<HTMLElement>(".sf-list-scroll")!.style.maxHeight).toBe("calc(2 * var(--sf-row))");
-  expect(view.node("files").querySelector(".sf-list-empty")!.className).toContain("sf-hidden");
-  expect(view.node("none").querySelector(".sf-list-empty")!.textContent).toBe("No files");
-  expect(view.node("none").querySelector(".sf-list-scroll")!.className).toContain("sf-hidden");
+  expect(view.node("files").classList.contains("cb-viewport")).toBe(true);
+  expect(view.node("files").querySelector<HTMLElement>(".cb-list-scroll")!.style.maxHeight).toBe("calc(2 * var(--cb-row))");
+  expect(view.node("files").querySelector(".cb-list-empty")!.className).toContain("cb-hidden");
+  expect(view.node("none").querySelector(".cb-list-empty")!.textContent).toBe("No files");
+  expect(view.node("none").querySelector(".cb-list-scroll")!.className).toContain("cb-hidden");
   view.done();
 });
 
@@ -281,19 +281,19 @@ test("a field names its control, shows the note its state picks and sends nothin
     ])] }));
   });
   const port = view.node("port");
-  expect(port.className).toBe("sf sf-field bad req");
+  expect(port.className).toBe("sf cb-field bad req");
   expect(port.dataset.variant).toBe("stacked");
   const byId = (id: string | null) => [...port.querySelectorAll("[id]")].find(el => el.id === id)!;
   expect(byId(port.getAttribute("aria-labelledby")).textContent).toBe("Port*");
   const note = byId(port.getAttribute("aria-describedby"));
   expect(note.getAttribute("role")).toBe("alert");
   expect(note.textContent).toBe("Must be 1–65535");
-  expect(note.querySelector(".sf-field-ic svg.ico")).not.toBeNull();
+  expect(note.querySelector(".cb-field-ic svg.ico")).not.toBeNull();
   const plain = view.node("plain");
-  expect(plain.className).toBe("sf sf-field bad nolbl nonote");
+  expect(plain.className).toBe("sf cb-field bad nolbl nonote");
   expect(plain.getAttribute("aria-describedby")).toBeNull();
-  expect(plain.style.getPropertyValue("--sf-field-lw")).toBe("calc(12 * var(--sf-cw))");
-  fireEvent.click(port.querySelector(".sf-field-lbl")!);
+  expect(plain.style.getPropertyValue("--cb-field-lw")).toBe("calc(12 * var(--cb-cw))");
+  fireEvent.click(port.querySelector(".cb-field-lbl")!);
   fireEvent.click(note);
   expect(view.sent).toEqual([]);
   view.done();

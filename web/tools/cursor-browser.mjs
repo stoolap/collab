@@ -23,16 +23,16 @@ export async function verifyCursors({ evaluate, send, capture, shots }) {
           { id: `${message}.off`, k: "item", p: { label: "@bob", disabled: true } },
         ] }] }] });
     // The disabled list item already passes pointer events through to its list.
-    await cursor(`[data-id="${message}.off"] .sf-item-label`, "default", ".sf-list-slot");
-    for (const field of ["label", "detail", "value"]) await cursor(`[data-id="${message}"] .sf-item-${field}`, "pointer");
+    await cursor(`[data-id="${message}.off"] .cb-item-label`, "default", ".cb-list-slot");
+    for (const field of ["label", "detail", "value"]) await cursor(`[data-id="${message}"] .cb-item-${field}`, "pointer");
     if (shots) await capture(`messages-cursor-${dark ? "dark" : "light"}`);
   }
   await draw(false, { id: "layer", k: "col", c: [{ id: "pick", k: "picker",
     p: { title: "Choose a model", preview: "none", items: [
       { id: "one", label: "Available" }, { id: "two", label: "Unavailable", disabled: true },
     ] } }] });
-  await cursor('.pk-row[data-v="one"] .pk-txt', "pointer");
-  await cursor('.pk-row[data-v="two"] .pk-txt', "default");
+  await cursor('.cb-picker-row[data-v="one"] .cb-picker-txt', "pointer");
+  await cursor('.cb-picker-row[data-v="two"] .cb-picker-txt', "default");
 
   await draw(false, { id: "main", k: "col", c: [{ id: "usage", k: "list", c: [
     { id: "usage.model", k: "item", p: { label: "Usage", value: "100%" } },
@@ -51,11 +51,11 @@ export async function verifyCursors({ evaluate, send, capture, shots }) {
       ] },
     ] },
   ] });
-  await cursor('[data-id="usage.model"] .sf-item-label', "default");
+  await cursor('[data-id="usage.model"] .cb-item-label', "default");
   await cursor('[data-id="dock.editor"]', "text");
   await cursor('[data-id="dock.button"]', "default");
   await cursor('[data-id="dock.tray.ann.name"]', "pointer");
-  await cursor('.sf-tray-main', "pointer");
-  await cursor('.sf-tray-tape', "pointer");
+  await cursor('.cb-tray-main', "pointer");
+  await cursor('.cb-tray-tape', "pointer");
   console.log("Chromium: Messages, picker, member tray and disabled controls show the expected cursor at the pointer");
 }

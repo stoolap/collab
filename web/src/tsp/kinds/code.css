@@ -1,36 +1,36 @@
 /* Structural hooks follow Tern 0.9.59 elements/text. Colors use web theme tokens. */
-.sf-output { --out-muted: var(--theme-muted); min-width: 0; font: var(--sf-fs, var(--theme-cell-size))/var(--sf-lh) var(--sf-mono); font-variant-ligatures: none; letter-spacing: var(--theme-tracking); tab-size: var(--sf-tab, 3); }
-.sf-reader .sf-output { --sf-lh: var(--theme-code-line); font-size: var(--sf-fs, var(--theme-code-size)); }
-.sf-code, .sf-diff { background: var(--bg-4, var(--card)); border: 1px solid var(--l1, var(--outline)); border-radius: var(--theme-radius-small); }
-.sf-card .sf-diff { border: 0; background: transparent; }
-.sf-code-head { display: flex; align-items: center; gap: var(--theme-space-5); padding: var(--theme-space-4) var(--theme-space-8); border-bottom: 1px solid var(--l1, var(--outline)); }
-.sf-code-file { width: 9px; height: 11px; border: 1px solid currentColor; border-radius: var(--theme-file-mark-radius); opacity: .65; }
-.sf-code-path .dir, .sf-gut, .sf-dg, .sf-elided { color: var(--t3, var(--out-muted)); }
-.sf-code-body, .sf-diff-body { overflow-x: auto; }
-.sf-code-lines { padding: var(--theme-space-4) 0; }
-.sf-ln, .sf-dl { display: flex; min-height: var(--sf-lh); }
-.sf-gut, .sf-dg { flex: 0 0 var(--sf-gw); padding-right: var(--theme-space-6); text-align: right; user-select: none; }
-.sf-lt, .sf-dt { flex: 1; min-width: 0; padding: 0 var(--theme-space-6); white-space: pre-wrap; overflow-wrap: anywhere; }
-.sf-code:not(.wrap) .sf-lt, .sf-diff.nowrap .sf-dt { white-space: pre; overflow-wrap: normal; }
-.sf-code:not(.wrap) .sf-code-lines, .sf-diff.nowrap .sf-diff-lines { min-width: 100%; width: max-content; }
-.sf-ln.sf-gap { padding-left: var(--theme-space-6); color: var(--t3, var(--out-muted)); }
-.sf-ln.mk { box-shadow: inset var(--theme-space-2) 0 var(--tc, var(--accent)); }
-.sf-ln.mk:not([data-tone="accent"]) { background: color-mix(in srgb, var(--tc, var(--accent)) 13%, transparent); }
-.sf-ln.mk .sf-gut { color: var(--tc, var(--accent)); }
+.cb-output { --out-muted: var(--theme-muted); min-width: 0; font: var(--cb-fs, var(--theme-cell-size))/var(--cb-lh) var(--cb-mono); font-variant-ligatures: none; letter-spacing: var(--theme-tracking); tab-size: var(--cb-tab, 3); }
+.cb-reader .cb-output { --cb-lh: var(--theme-code-line); font-size: var(--cb-fs, var(--theme-code-size)); }
+.cb-code, .cb-diff { background: var(--bg-4, var(--card)); border: 1px solid var(--l1, var(--outline)); border-radius: var(--theme-radius-small); }
+.cb-card .cb-diff { border: 0; background: transparent; }
+.cb-code-head { display: flex; align-items: center; gap: var(--theme-space-5); padding: var(--theme-space-4) var(--theme-space-8); border-bottom: 1px solid var(--l1, var(--outline)); }
+.cb-code-file { width: 9px; height: 11px; border: 1px solid currentColor; border-radius: var(--theme-file-mark-radius); opacity: .65; }
+.cb-code-path .dir, .cb-gut, .cb-dg, .cb-elided { color: var(--t3, var(--out-muted)); }
+.cb-code-body, .cb-diff-body { overflow-x: auto; }
+.cb-code-lines { padding: var(--theme-space-4) 0; }
+.cb-ln, .cb-dl { display: flex; min-height: var(--cb-lh); }
+.cb-gut, .cb-dg { flex: 0 0 var(--cb-gw); padding-right: var(--theme-space-6); text-align: right; user-select: none; }
+.cb-lt, .cb-dt { flex: 1; min-width: 0; padding: 0 var(--theme-space-6); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cb-code:not(.wrap) .cb-lt, .cb-diff.nowrap .cb-dt { white-space: pre; overflow-wrap: normal; }
+.cb-code:not(.wrap) .cb-code-lines, .cb-diff.nowrap .cb-diff-lines { min-width: 100%; width: max-content; }
+.cb-ln.cb-gap { padding-left: var(--theme-space-6); color: var(--t3, var(--out-muted)); }
+.cb-ln.mk { box-shadow: inset var(--theme-space-2) 0 var(--tc, var(--accent)); }
+.cb-ln.mk:not([data-tone="accent"]) { background: color-mix(in srgb, var(--tc, var(--accent)) 13%, transparent); }
+.cb-ln.mk .cb-gut { color: var(--tc, var(--accent)); }
 /* Code in the success tone is added lines: a diff's green ground and + mark. */
-.sf-code[data-tone="success"] .sf-ln { background: color-mix(in srgb, var(--tc) 12%, transparent); }
-.sf-code[data-tone="success"] .sf-ln::after { content: "+"; order: 1; color: var(--tc); user-select: none; }
-.sf-code[data-tone="success"] .sf-lt { order: 2; }
-.sf-code.matches .sf-ln:not(.mk) .sf-lt { color: var(--theme-muted); }
-.sf-ln.mk .sf-em, .sf-dl .sf-em { background: color-mix(in srgb, var(--change, var(--tc, var(--accent))) 29%, transparent); }
-.sf-code-more, .sf-ansi-more { margin-block: var(--theme-space-1); }
+.cb-code[data-tone="success"] .cb-ln { background: color-mix(in srgb, var(--tc) 12%, transparent); }
+.cb-code[data-tone="success"] .cb-ln::after { content: "+"; order: 1; color: var(--tc); user-select: none; }
+.cb-code[data-tone="success"] .cb-lt { order: 2; }
+.cb-code.matches .cb-ln:not(.mk) .cb-lt { color: var(--theme-muted); }
+.cb-ln.mk .cb-em, .cb-dl .cb-em { background: color-mix(in srgb, var(--change, var(--tc, var(--accent))) 29%, transparent); }
+.cb-code-more, .cb-ansi-more { margin-block: var(--theme-space-1); }
 /* A finger opens code and terminal output from anywhere on the button's row, as before the row went quiet. */
-@media (any-pointer: coarse) { .sf-code-more, .sf-ansi-more { width: 100%; } }
-.sf-code.clamped .sf-code-body, .sf-term-clip.fade-bottom { mask-image: linear-gradient(#000 70%, transparent); }
-.sf-term-clip.fade-top { mask-image: linear-gradient(transparent, #000 28%); }
+@media (any-pointer: coarse) { .cb-code-more, .cb-ansi-more { width: 100%; } }
+.cb-code.clamped .cb-code-body, .cb-term-clip.fade-bottom { mask-image: linear-gradient(#000 70%, transparent); }
+.cb-term-clip.fade-top { mask-image: linear-gradient(transparent, #000 28%); }
 .tk-comment { color: var(--tk-comment, var(--theme-syntax-comment)); }
-.tk-keyword { color: var(--tk-keyword, var(--sf-c-accent)); }
-.tk-function { color: var(--tk-function, var(--sf-c-info, var(--theme-warning))); }
-.tk-number, .tk-constant { color: var(--tk-number, var(--sf-c-num, var(--theme-syntax-number))); }
+.tk-keyword { color: var(--tk-keyword, var(--cb-c-accent)); }
+.tk-function { color: var(--tk-function, var(--cb-c-info, var(--theme-warning))); }
+.tk-number, .tk-constant { color: var(--tk-number, var(--cb-c-num, var(--theme-syntax-number))); }
 .tk-string { color: var(--tk-string, var(--theme-syntax-string)); }
-.tk-type { color: var(--tk-type, var(--sf-c-info, var(--theme-purple))); }
+.tk-type { color: var(--tk-type, var(--cb-c-info, var(--theme-purple))); }

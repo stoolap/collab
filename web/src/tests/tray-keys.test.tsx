@@ -15,7 +15,7 @@ const join = (entries: Input[]) => entries.reduce<Input[]>((all, entry) => {
 
 function setup() {
   const view = fixture(read("tray-keyboard.jsonl"));
-  const ime = view.shadow.querySelector<HTMLTextAreaElement>(".sf-ime")!;
+  const ime = view.shadow.querySelector<HTMLTextAreaElement>(".cb-ime")!;
   let time = 0;
   const key = (key: string, advance = 90, init: KeyboardEventInit = {}) => {
     time += advance;
@@ -53,9 +53,9 @@ test("only consecutive non-repeat Left in a blank draft takes the keyboard", () 
   view.key("ArrowLeft", 499);
   expect(view.card("cedar")).toBe("true");
   view.key("Home");
-  expect(view.shadow.querySelector(".sf-tray-main.sel")).not.toBeNull();
+  expect(view.shadow.querySelector(".cb-tray-main.sel")).not.toBeNull();
   view.key("Tab", 1, { shiftKey: true });
-  expect(view.shadow.querySelector(".sf-tray-main.sel")).toBeNull();
+  expect(view.shadow.querySelector(".cb-tray-main.sel")).toBeNull();
 });
 
 test("focus bumps take the keyboard once, while letters and chords go to the composer", () => {

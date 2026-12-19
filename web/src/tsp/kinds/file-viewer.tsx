@@ -77,7 +77,7 @@ function DocumentImage({ path, alt, width, height, provider }: {
   }, [path, provider]);
   if (!asset) return <span className="md-img-alt">{alt}</span>;
   const w = width ?? (height ? asset.width * height / asset.height : asset.width);
-  return <span className="sf-file-md-picture" style={{ width: w, aspectRatio: `${w} / ${height ?? (w * asset.height / asset.width)}` }}>
+  return <span className="cb-file-md-picture" style={{ width: w, aspectRatio: `${w} / ${height ?? (w * asset.height / asset.width)}` }}>
     <Picture blob={asset} alt={alt} />
   </span>;
 }
@@ -109,10 +109,10 @@ function FileMarkdown({ source, path, provider }: { source: string; path: string
   }), [tokens, path, images, html]);
   return <OpenPathPreview.Provider value={undefined}><MarkdownImage.Provider value={(href, alt) => {
     const image = imageInProject(path, href);
-    return image && <button type="button" className="sf-file-image" onClick={e => open(image, e.currentTarget, images.image)}>
+    return image && <button type="button" className="cb-file-image" onClick={e => open(image, e.currentTarget, images.image)}>
       <Icon name="image" />{alt || href}
     </button> || undefined;
-  }}><div className="sf-md sf-file-markdown">{blocks}</div></MarkdownImage.Provider></OpenPathPreview.Provider>;
+  }}><div className="cb-md cb-file-markdown">{blocks}</div></MarkdownImage.Provider></OpenPathPreview.Provider>;
 }
 
 const pageLines = 500;
@@ -122,8 +122,8 @@ function Source({ source, lines, path, line, syntax }: { source: string; lines: 
   const [page, setPage] = useState(() => Math.floor(((selected ?? 1) - 1) / pageLines));
   const bodyRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const row = bodyRef.current?.querySelector<HTMLElement>(".sf-ln.mk");
-    const view = bodyRef.current?.closest(".sf-file-content");
+    const row = bodyRef.current?.querySelector<HTMLElement>(".cb-ln.mk");
+    const view = bodyRef.current?.closest(".cb-file-content");
     if (row && view) view.scrollTop += row.getBoundingClientRect().top - view.getBoundingClientRect().top - view.clientHeight / 3;
   }, [selected]);
   const offset = page * pageLines;
@@ -133,13 +133,13 @@ function Source({ source, lines, path, line, syntax }: { source: string; lines: 
   const colorText = useMemo(() => grammar && source.length <= sourceColorLimit ? source.replaceAll("\r\n", "\n") : "", [grammar, source]);
   const colors = useSourceColors(syntax, grammar, colorText);
   return <>
-    {lines.length > pageLines && <nav className="sf-file-pages" aria-label="Source pages">
+    {lines.length > pageLines && <nav className="cb-file-pages" aria-label="Source pages">
       <button type="button" disabled={!page} onClick={() => setPage(page - 1)}>Previous lines</button>
       <span aria-live="polite">{offset + 1}–{end} of {lines.length}</span>
       <button type="button" disabled={end === lines.length} onClick={() => setPage(page + 1)}>Next lines</button>
     </nav>}
     <div ref={bodyRef}><CodeView colors={colors} rowOffset={offset} node={{ props: { text: body, path, start: offset + 1, numbers: true, wrap: false,
-      marks: selected === undefined ? undefined : [{ line: selected }] } }} attrs={{ className: "sf sf-code" }} /></div>
+      marks: selected === undefined ? undefined : [{ line: selected }] } }} attrs={{ className: "sf cb-code" }} /></div>
   </>;
 }
 
@@ -153,10 +153,10 @@ function Breadcrumbs({ path, root, heading, headingRef, reveal }: {
   path: string; root: string; heading: string; headingRef: RefObject<HTMLHeadingElement | null>; reveal(path: string): void;
 }) {
   const parts = path.split("/");
-  return <nav className="sf-file-trail" aria-label="File path">
+  return <nav className="cb-file-trail" aria-label="File path">
     {[projectName(root), ...parts.slice(0, -1)].map((name, index) => {
       const folder = parts.slice(0, index).join("/");
-      return <span key={folder} className="sf-file-crumb">
+      return <span key={folder} className="cb-file-crumb">
         <button type="button" title={folder || root} aria-label={`Show folder: ${folder || name}`} onClick={() => reveal(folder)}>{name}</button>
         <Icon name="chevron-right" />
       </span>;
@@ -270,41 +270,41 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
     { label: "Cancel", act: () => answer(false) },
   ]} />;
   // The bar never takes the focus: the text stays where the user types, and Tab reaches its buttons.
-  const conflictBar = conflict && <div className="sf-file-conflict" role="alert">
+  const conflictBar = conflict && <div className="cb-file-conflict" role="alert">
     <Icon name="warning" /><span>Changed on disk since you edited it.</span>
-    <span className="sf-file-conflict-acts">
+    <span className="cb-file-conflict-acts">
       <button type="button" {...localButton(() => { if (!saving) void save(conflict); })}>Keep mine</button>
       <button type="button" {...localButton(() => { setResult(undefined); setGeneration(n => n + 1); })}>Use disk version</button>
     </span>
   </div>;
 
-  return <Modal store={store} labelledBy={heading} className="sf-changes sf-file-viewer" close={close} returnTo={returnFocus}
+  return <Modal store={store} labelledBy={heading} className="cb-changes cb-file-viewer" close={close} returnTo={returnFocus}
     onKey={e => {
       if (e.key.toLowerCase() !== "s" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       e.preventDefault();
       saveNow();
     }}>
-    <header className="sf-changes-bar sf-file-header">
-      <div className="sf-file-location">
-        <div className="sf-file-history" role="group" aria-label="File history">
+    <header className="cb-changes-bar cb-file-header">
+      <div className="cb-file-location">
+        <div className="cb-file-history" role="group" aria-label="File history">
           <button type="button" aria-label="Previous file" title="Previous file" disabled={!back} onClick={back}><Icon name="chevron-left" /></button>
           <button type="button" aria-label="Next file" title="Next file" disabled={!forward} onClick={forward}><Icon name="chevron-right" /></button>
         </div>
         <Breadcrumbs path={path} root={root} heading={heading} headingRef={headingRef} reveal={reveal} />
       </div>
-      <div className="sf-file-actions">
-        {dirty && <span className="sf-file-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes">●</span>}
-        {loaded && <span className="sf-file-details">{lines.length} {lines.length === 1 ? "line" : "lines"} · UTF-8</span>}
-        {note && <span className="sf-file-save-note" role="alert">{note}</span>}
-        {markdown && loaded && !editing && <button type="button" className="sf-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
-        {editable && !editing && (ends === "mixed" ? <span className="sf-file-save-note">Mixed line endings: editing is off for this file.</span>
+      <div className="cb-file-actions">
+        {dirty && <span className="cb-file-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes">●</span>}
+        {loaded && <span className="cb-file-details">{lines.length} {lines.length === 1 ? "line" : "lines"} · UTF-8</span>}
+        {note && <span className="cb-file-save-note" role="alert">{note}</span>}
+        {markdown && loaded && !editing && <button type="button" className="cb-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
+        {editable && !editing && (ends === "mixed" ? <span className="cb-file-save-note">Mixed line endings: editing is off for this file.</span>
           : <button type="button" {...localButton(() => { setRaw(true); setEditing(true); })}>Edit</button>)}
         {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
           {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
         <button type="button" aria-label="Close file" title="Close (Esc)" data-autofocus {...localButton(close)}><Icon name="x" /></button>
       </div>
     </header>
-    <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
+    <div className={editing ? "cb-file-content editing" : "cb-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
         : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent} syntax={syntax}
           onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>

@@ -110,11 +110,11 @@ export function FileEditor({ initial, path, label, indent, syntax, onText, onLea
   const rows = useMemo(() => colored && view.height && !composing
     ? visibleLines(source, lines, first, count) : undefined, [colored, view.height, composing, source, lines, first, count]);
   const y = first * view.line - view.top;
-  return <div className="sf-file-editor" data-colored={rows ? "" : undefined} style={{ ["--sf-file-digits" as string]: String(lines).length }}>
-    <div className="sf-file-gutter" aria-hidden="true">
+  return <div className="cb-file-editor" data-colored={rows ? "" : undefined} style={{ ["--cb-file-digits" as string]: String(lines).length }}>
+    <div className="cb-file-gutter" aria-hidden="true">
       <div style={{ transform: `translateY(${y}px)` }}>{numbers}</div>
     </div>
-    {rows && <div className="sf-file-colors" aria-hidden="true" style={{ width: view.width, height: view.height }}>
+    {rows && <div className="cb-file-colors" aria-hidden="true" style={{ width: view.width, height: view.height }}>
       <div style={{ transform: `translate(${-view.left}px, ${y}px)` }}>
         {rows.map((text, index) => <ColorLine key={first + index} text={text} lang={lang} colors={colors} row={first + index} />)}
       </div>
@@ -154,10 +154,10 @@ export type Choice = { label: string; act(): void; primary?: boolean; focus?: bo
 /** A question over the file window; Esc or a press outside it is its last choice, Cancel. */
 export function FileQuestion({ store, title, body, choices }: { store: ViewStore; title: string; body: string; choices: Choice[] }) {
   const id = useId();
-  return <Modal store={store} labelledBy={id} className="sf-changes sf-file-question" close={() => choices.at(-1)?.act()}>
+  return <Modal store={store} labelledBy={id} className="cb-changes cb-file-question" close={() => choices.at(-1)?.act()}>
     <h2 id={id}>{title}</h2>
     <p>{body}</p>
-    <div className="sf-file-choices">{choices.map(choice =>
+    <div className="cb-file-choices">{choices.map(choice =>
       <button key={choice.label} type="button" data-variant={choice.primary ? "primary" : undefined} data-autofocus={choice.focus || undefined}
         {...localButton(choice.act)}>{choice.label}</button>)}</div>
   </Modal>;

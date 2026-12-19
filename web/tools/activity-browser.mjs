@@ -13,9 +13,9 @@ export async function verifyActivity(base, browser, corpus, shots) {
     await withScene(browser, base, frames.rest, async (page, reader) => {
       if (width === 390) await page.setViewportSize({ width, height: 844 });
       const footer = reader.locator('[data-role="omp.stream.activity"]');
-      const button = footer.locator(".sf-background-mark");
+      const button = footer.locator(".cb-background-mark");
       const popup = reader.getByRole("group", { name: "Background jobs" });
-      const dock = reader.locator(".sf-dock"), composer = reader.locator('[data-composer-part="composer"]');
+      const dock = reader.locator(".cb-dock"), composer = reader.locator('[data-composer-part="composer"]');
       const geometry = async () => ({ dock: (await dock.boundingBox()).height, composer: await composer.boundingBox() });
       await composer.waitFor();
       const rest = await geometry();
@@ -36,7 +36,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       assert.equal(seen, full, "the full working count fits");
       const checkBar = await footer.locator('[data-role="collab.checks"] .track').boundingBox();
       assert.ok(checkBar.width > 0 && checkBar.x + checkBar.width <= width, "check progress fits on the right");
-      assert.ok(await footer.evaluate(el => el === el.parentElement.lastElementChild && el.parentElement.classList.contains("sf-main")),
+      assert.ok(await footer.evaluate(el => el === el.parentElement.lastElementChild && el.parentElement.classList.contains("cb-main")),
         "the footer is the last stream row");
       assert.equal(await dock.locator('[data-role="omp.working"], [data-role="collab.checks"], [data-item="job"]').count(), 0);
       await page.screenshot({ path: join(shots, `paper-kite-activity-closed-${suffix}.png`) });
@@ -44,9 +44,9 @@ export async function verifyActivity(base, browser, corpus, shots) {
       assert.equal(await popup.count(), 0, "no popup opens by itself");
       assert.equal(await button.locator('i[data-state="failed"]').count(), 1);
 
-      const stream = reader.locator(".sf-main-viewport"), jump = reader.getByRole("button", { name: "Jump to end" });
+      const stream = reader.locator(".cb-main-viewport"), jump = reader.getByRole("button", { name: "Jump to end" });
       const footerInView = () => footer.evaluate(el => {
-        const box = el.getBoundingClientRect(), view = el.closest(".sf-main-viewport").getBoundingClientRect();
+        const box = el.getBoundingClientRect(), view = el.closest(".cb-main-viewport").getBoundingClientRect();
         return box.top >= view.top && box.bottom <= view.bottom;
       });
       assert.ok(await footerInView(), "the footer is in view at the end");
@@ -56,10 +56,10 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await jump.waitFor();
       assert.ok((await footer.boundingBox()).y >= (await stream.boundingBox()).y + (await stream.boundingBox()).height,
         "scrolling away takes the footer below the viewport");
-      await reader.locator('.sf-member-capsule[data-member="pebble"][data-status="running"]').waitFor();
+      await reader.locator('.cb-member-capsule[data-member="pebble"][data-status="running"]').waitFor();
       if (width > 390) {
         await page.emulateMedia({ reducedMotion: "no-preference" });
-        const logo = reader.locator(".sf-rail-brand i");
+        const logo = reader.locator(".cb-rail-brand i");
         assert.equal(await logo.evaluate(el => getComputedStyle(el).animationPlayState), "running", "the rail logo works while the footer is offscreen");
         await page.emulateMedia({ reducedMotion: "reduce" });
       }

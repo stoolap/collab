@@ -27,19 +27,19 @@ export async function verifyDockMotion(base, shots, engine, browser) {
     document.querySelector("main").style.height = "calc(100vh / 1.1)";
     await window.drawKind(records, false, 400, { reader: true });
     const root = document.querySelector(".tsp-surface").shadowRoot;
-    const view = root.querySelector(".sf-main-viewport");
-    const dock = root.querySelector(".sf-dock"), tray = dock.querySelector(".sf-tray");
+    const view = root.querySelector(".cb-main-viewport");
+    const dock = root.querySelector(".cb-dock"), tray = dock.querySelector(".cb-tray");
     const composer = dock.querySelector('[data-composer-part="composer"]');
-    const content = view.querySelector(".sf-main-content"), last = content.querySelector('[data-id="line.99"]');
+    const content = view.querySelector(".cb-main-content"), last = content.querySelector('[data-id="line.99"]');
     const box = el => { const { x, width, height } = el.getBoundingClientRect(); return { x, width, height }; };
     const sample = time => {
       const style = getComputedStyle(dock);
-      const cards = [...tray.querySelectorAll(".sf-tray-card")].map(box);
+      const cards = [...tray.querySelectorAll(".cb-tray-card")].map(box);
       return { time, mode: style.display, columns: style.gridTemplateColumns, dock: box(dock),
         view: box(view), composer: box(composer), cards, folded: tray.matches(".tier-dots"), top: view.scrollTop,
         lastAboveDock: dock.getBoundingClientRect().top - last.getBoundingClientRect().bottom,
         padding: getComputedStyle(content).paddingBlockEnd, scrollPadding: getComputedStyle(view).scrollPaddingBlockEnd,
-        floats: getComputedStyle(root.querySelector(".sf-main-floats")).insetBlockEnd,
+        floats: getComputedStyle(root.querySelector(".cb-main-floats")).insetBlockEnd,
         following: view.hasAttribute("data-following"), gap: view.scrollHeight - view.clientHeight - view.scrollTop };
     };
     let frame, trace;
@@ -52,7 +52,7 @@ export async function verifyDockMotion(base, shots, engine, browser) {
 
   if (shots) await mkdir(shots, { recursive: true });
   const shot = name => shots && page.screenshot({ path: join(shots, `dock-${engine}-${name}.png`) });
-  const pip = page.locator(".sf-tray-pip").first();
+  const pip = page.locator(".cb-tray-pip").first();
   const editor = page.locator('[data-id="dock.line.ed"]');
   await pip.waitFor();
   for (const following of [true, false]) {
@@ -112,7 +112,7 @@ export async function verifyDockMotion(base, shots, engine, browser) {
       for (const folded of [true, false]) {
         if (!folded) {
           await pip.click({ force: true });
-          await page.locator(".sf-tray-card").first().waitFor();
+          await page.locator(".cb-tray-card").first().waitFor();
         }
         const mode = `${dark ? "dark" : "light"}, ${Math.round(zoom * 100)}%, ${folded ? "folded" : "open"}`;
         const corner = shots && zoom === 1.1 && folded && join(shots, `dock-${engine}-${dark ? "dark" : "light"}-corner.png`);
@@ -128,16 +128,16 @@ export async function verifyDockMotion(base, shots, engine, browser) {
 }
 
 async function verifyTaskList(page, engine, shot, folded) {
-  const button = page.locator(".sf-ck-pill");
-  const popup = page.locator(".sf-ck-pop");
+  const button = page.locator(".cb-ck-pill");
+  const popup = page.locator(".cb-ck-pop");
   await button.click();
   await popup.waitFor();
   const state = await popup.evaluate(card => {
-    const surface = card.closest(".sf-surface"), dock = surface.querySelector(".sf-dock");
+    const surface = card.closest(".cb-surface"), dock = surface.querySelector(".cb-dock");
     const box = card.getBoundingClientRect();
     const hit = card.getRootNode().elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     return { outsideClip: card.parentElement === surface && getComputedStyle(dock).overflow === "clip",
-      above: box.bottom < dock.querySelector(".sf-ck-pill").getBoundingClientRect().top,
+      above: box.bottom < dock.querySelector(".cb-ck-pill").getBoundingClientRect().top,
       hit: card.contains(hit) };
   });
   assert.deepEqual(state, { outsideClip: true, above: true, hit: true }, `${engine}: the task list opens above its button, outside the dock clip`);

@@ -7,16 +7,16 @@ import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
-/** While `active`, mark the surface's `main` and `dock` as covered by a sheet (`.sf-covered`). */
+/** While `active`, mark the surface's `main` and `dock` as covered by a sheet (`.cb-covered`). */
 export function useCover(ref: RefObject<HTMLElement | null>, active: boolean) {
   useLayoutEffect(() => {
-    const surface = active ? ref.current?.closest(".sf-surface") : null;
+    const surface = active ? ref.current?.closest(".cb-surface") : null;
     if (!surface) return;
-    const regions = [...surface.querySelectorAll<HTMLElement>(".sf-region.sf-main, .sf-region.sf-dock")];
+    const regions = [...surface.querySelectorAll<HTMLElement>(".cb-region.cb-main, .cb-region.cb-dock")];
     const count = (el: HTMLElement, by: number) => {
       const n = Number(el.dataset.covers ?? 0) + by;
       el.dataset.covers = String(n);
-      el.classList.toggle("sf-covered", n > 0);
+      el.classList.toggle("cb-covered", n > 0);
     };
     regions.forEach(el => count(el, 1));
     return () => regions.forEach(el => count(el, -1));
@@ -36,7 +36,7 @@ const outside = (node: Node) => object(node.props.actions) ? text(node.props.act
 // side has as much room, else flipped; 8 px inside the layer; its body scrolls when short of room.
 function place(root: HTMLElement, card: HTMLElement, anchor: Anchor, field: boolean) {
   const target = byData(root.getRootNode() as ParentNode, "id", anchor.id);
-  const at = anchor.caret ? (field ? target?.querySelector(".sf-caret") : null) : target;
+  const at = anchor.caret ? (field ? target?.querySelector(".cb-caret") : null) : target;
   const rect = at?.getBoundingClientRect();
   const lost = !rect || (!rect.width && !rect.height);
   card.classList.toggle("lost", lost);
@@ -75,7 +75,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   useNoticeCover(p.hidden !== true);
   useLayoutEffect(() => {
     const el = root.current!;
-    if (!anchor) (store.sheets ??= new SheetMotion()).draw(node.id, el, !el.closest(".sf-hidden"), store.sheetMotionReady);
+    if (!anchor) (store.sheets ??= new SheetMotion()).draw(node.id, el, !el.closest(".cb-hidden"), store.sheetMotionReady);
     else store.sheets?.forget(node.id, el);
   });
   useLayoutEffect(() => {
@@ -96,7 +96,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     const sizes = new ResizeObserver(later);
     for (const watched of [el, card.current]) if (watched) sizes.observe(watched);
     const changes = new MutationObserver(later);
-    for (const region of scope.querySelectorAll(".sf-region.sf-main, .sf-region.sf-dock")) {
+    for (const region of scope.querySelectorAll(".cb-region.cb-main, .cb-region.cb-dock")) {
       changes.observe(region, { childList: true, subtree: true, characterData: true, attributes: true });
     }
     scope.addEventListener("scroll", later, true);
@@ -112,8 +112,8 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const sent = useRef(emit);
   sent.current = emit;
   useLayoutEffect(() => {
-    const surface = root.current?.closest<HTMLElement>(".sf-surface");
-    const layer = root.current?.closest(".sf-layer");
+    const surface = root.current?.closest<HTMLElement>(".cb-surface");
+    const layer = root.current?.closest(".cb-layer");
     if (!through || !surface || !layer) return;
     let pressed = false;
     // A press on this card, on any other sheet, picker or popup of the layer, in an open dialog of the
@@ -121,8 +121,8 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     const keeps = (e: Event) => {
       const path = e.composedPath();
       if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open ||
-        n instanceof HTMLButtonElement && n.matches(".sf-main-jump, .sf-rail-toggle"))) return true;
-      const dock = surface.querySelector(".sf-dock");
+        n instanceof HTMLButtonElement && n.matches(".cb-main-jump, .cb-rail-toggle"))) return true;
+      const dock = surface.querySelector(".cb-dock");
       return surface.dataset.sheet === "beside" && !!dock && path.includes(dock);
     };
     const down = (e: PointerEvent) => { pressed = e.button === 0 && !keeps(e); };
@@ -154,18 +154,18 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     onPointerDown={takes ? e => { if (!inCard(e.target)) events.onPointerDown(e); } : undefined}
     onPointerCancel={takes ? events.onPointerCancel : undefined}
     onClick={takes ? e => { if (!inCard(e.target)) events.onClick(e); } : undefined}>
-    {modal && <div className="sf-ov-dim" aria-hidden="true" />}
-    <div ref={card} className={classes("sf-ov-card", !headed && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
+    {modal && <div className="cb-ov-dim" aria-hidden="true" />}
+    <div ref={card} className={classes("cb-ov-card", !headed && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>
-      {headed && <div className="sf-ov-head">
-        {startId && <div className="sf-ov-start">{child(startId)}</div>}
-        <span className={classes("sf-ov-ic", !icon && "sf-hidden")} aria-hidden="true"><Icon name={icon} /></span>
-        <span className="sf-ov-title">{spans(head)}</span>
-        <span className="sf-ov-meta">{spans(p.meta)}</span>
-        {endId && <div className="sf-ov-end">{child(endId)}</div>}
+      {headed && <div className="cb-ov-head">
+        {startId && <div className="cb-ov-start">{child(startId)}</div>}
+        <span className={classes("cb-ov-ic", !icon && "cb-hidden")} aria-hidden="true"><Icon name={icon} /></span>
+        <span className="cb-ov-title">{spans(head)}</span>
+        <span className="cb-ov-meta">{spans(p.meta)}</span>
+        {endId && <div className="cb-ov-end">{child(endId)}</div>}
       </div>}
-      <div className="sf-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>
-      {footId && <div className="sf-ov-foot">{child(footId)}</div>}
+      <div className="cb-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>
+      {footId && <div className="cb-ov-foot">{child(footId)}</div>}
     </div>
   </div>;
 }

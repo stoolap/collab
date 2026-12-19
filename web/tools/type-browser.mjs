@@ -53,7 +53,7 @@ export function typographyRecording(panel) {
 }
 
 export async function verifyTypography({ evaluate, send }) {
-  for (const [file, selector] of [["kinds/layout.css", ".sf-surface"], ["../pages/live.css", ":root"]]) {
+  for (const [file, selector] of [["kinds/layout.css", ".cb-surface"], ["../pages/live.css", ":root"]]) {
     const css = readFileSync(new URL(`../src/tsp/${file}`, import.meta.url), "utf8");
     assert.ok(css.split(`${selector} {`).some(rule => /-webkit-font-smoothing: antialiased;\s*-moz-osx-font-smoothing: grayscale;/.test(rule.split("}")[0])), file);
   }
@@ -78,7 +78,7 @@ export async function verifyTypography({ evaluate, send }) {
       for (const dark of [false, true]) {
         await draw(true, dark);
         const panel = await inspect(`
-          const title = root.querySelector('.sf-ov-title');
+          const title = root.querySelector('.cb-ov-title');
           const head = title.parentElement;
           const nav = [...head.querySelectorAll('button')];
           const ask = pick('layer.inbox.approve');
@@ -88,11 +88,11 @@ export async function verifyTypography({ evaluate, send }) {
             room: [title.scrollWidth, title.clientWidth, box(head).width, css(head).gap, css(head).paddingInline, ...nav.map(el => box(el).width)],
             actions: nav.map(el => [el.textContent || el.getAttribute('aria-label'), ...button(el)]),
             fits: nav.every(el => box(el).right <= box(head).right && box(el).left >= box(title).right),
-            plan: [...ask.querySelectorAll('.sf-tool-ask-btn')].map(button),
+            plan: [...ask.querySelectorAll('.cb-tool-ask-btn')].map(button),
             prose: ['p', 'h3', 'strong'].map(selector => measure(body.querySelector(selector))),
             scaled: ['h1', 'p code', 'pre'].map(selector => css(body.querySelector(selector)).fontSize),
-            fields: ['layer.inbox.reply', 'layer.inbox.form'].map(id => measure(pick(id).querySelector('.sf-ed-text'))),
-            variants: [...ask.querySelectorAll('.sf-tool-ask-btn')].map(el => [css(el).backgroundColor, css(el).borderTopWidth]),
+            fields: ['layer.inbox.reply', 'layer.inbox.form'].map(id => measure(pick(id).querySelector('.cb-ed-text'))),
+            variants: [...ask.querySelectorAll('.cb-tool-ask-btn')].map(el => [css(el).backgroundColor, css(el).borderTopWidth]),
           };`);
         const label = `reply panel at ${width}px (${dark ? "dark" : "light"})`;
         assert.deepEqual(panel.actions, [["← Back", 22, "13px", "500"], ["Show in stream", 22, "13px", "500"],
@@ -107,7 +107,7 @@ export async function verifyTypography({ evaluate, send }) {
 
         for (const white of dark ? [false] : [false, true]) {
           const panelCode = await inspect(`
-            const pane = root.querySelector('.sf-ov-card');
+            const pane = root.querySelector('.cb-ov-card');
             if (${white}) pane.style.background = '#fff';
             const code = pick('layer.inbox.plan').querySelector('code');
             return [css(code).backgroundColor, css(pane).backgroundColor,
@@ -120,12 +120,12 @@ export async function verifyTypography({ evaluate, send }) {
         await draw(false, dark);
         const main = await inspect(`
           return { buttons: ['main.list.item.buttons.sm', 'main.list.item.buttons.md'].map(id => button(pick(id))),
-            permission: [...pick('dock.permission').querySelectorAll('.sf-tool-ask-btn')].map(button),
+            permission: [...pick('dock.permission').querySelectorAll('.cb-tool-ask-btn')].map(button),
             prose: ['main.message.text', 'dock.line.editor'].map(id => type(pick(id))),
-            codes: [...root.querySelectorAll('code, .sf-t-code')].map(el => css(el).backgroundColor),
+            codes: [...root.querySelectorAll('code, .cb-t-code')].map(el => css(el).backgroundColor),
             contrast: (${visibleContrast})(root).low.filter(row => JSON.stringify(row).includes('.css')),
             smoothing: [...root.styleSheets, ...root.adoptedStyleSheets].some(sheet => [...sheet.cssRules].some(rule =>
-              rule.selectorText === '.sf-surface' && rule.style.getPropertyValue('-webkit-font-smoothing') === 'antialiased')),
+              rule.selectorText === '.cb-surface' && rule.style.getPropertyValue('-webkit-font-smoothing') === 'antialiased')),
           };`);
         assert.deepEqual(main.buttons, [[22, "13px", "500"], [28, "14px", "500"]], label);
         assert.deepEqual(main.permission, [[28, "14px", "500"], [28, "14px", "500"]], label);
@@ -138,7 +138,7 @@ export async function verifyTypography({ evaluate, send }) {
     }
     await viewport(360, true);
     await draw(true, false);
-    assert.deepEqual(await inspect(`return [...root.querySelectorAll('.sf-ov-head button')].map(el => box(el).height);`), [28, 28, 28, 28],
+    assert.deepEqual(await inspect(`return [...root.querySelectorAll('.cb-ov-head button')].map(el => box(el).height);`), [28, 28, 28, 28],
       "the compact size does not shrink the existing touch target");
     await viewport(400);
     await draw(true, false);
@@ -151,13 +151,13 @@ export async function verifyTypography({ evaluate, send }) {
       host.style.setProperty('--theme-detail-size', '20px');
       host.style.setProperty('--theme-detail-line', '28px');
       const el = pick('layer.inbox.end.back');
-      const label = el.querySelector('.sf-btn-label');
+      const label = el.querySelector('.cb-btn-label');
       return box(el).height >= 32 && box(label).top >= box(el).top && box(label).bottom <= box(el).bottom;
     `), "larger small-button text does not clip");
   } finally {
     await viewport(1000);
   }
-  for (const [kind, selector, weight] of [["tray", '[data-role="omp.tray.name"]', "600"], ["picker", ".pk-scopebtn", "500"]]) {
+  for (const [kind, selector, weight] of [["tray", '[data-role="omp.tray.name"]', "600"], ["picker", ".cb-picker-scopebtn", "500"]]) {
     await evaluate(`window.drawKind(${JSON.stringify(readKind(kind))}, false)`);
     assert.equal(await inspect(`return css(root.querySelector(${JSON.stringify(selector)})).fontWeight;`), weight, `${kind} keeps its weight`);
   }

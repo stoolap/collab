@@ -246,7 +246,7 @@ since the program last drew the field. With `undo`, Ctrl+Z (⌘Z) sends
 with `send`. Ctrl is the primary modifier, and ⌘ on a Mac. Ctrl+C or ⌘C
 copies a page selection in the browser; a paste goes only as a paste. The
 browser keeps Ctrl+W, Ctrl+T, Ctrl+N and Ctrl+Tab, so the program never
-gets them. Text typed at the caret draws as `.sf-ed-ahead` until a frame
+gets them. Text typed at the caret draws as `.cb-ed-ahead` until a frame
 shows it, or 5 s after the first frame since the last key. A secret draws a
 • per UTF-16 unit, its text never enters the DOM or the text area, and
 copying its selection copies dots. `framework.html` logs `k` and an edit's
@@ -269,7 +269,7 @@ Not done yet, with the reason:
 `el.tsx` draws `el` as `tern docs elements/el` describes it: only the
 documented tags, `attrs` from the allowlist (`data-*`, `aria-*`, `role`,
 `colspan`, `rowspan`) without the names Tern owns, and the program's classes
-without `sf` and `sf-*`. `text` is a text node before the children. A `form`
+without `sf` and `cb-*`. `text` is a text node before the children. A `form`
 is a `div` and an `el` `button` has `type="button"`, so nothing submits. An
 unknown tag, or an `input` that is not a checkbox or radio, draws as a `div`
 and sends `error` (`unknown el tag …`) once per version of the node.

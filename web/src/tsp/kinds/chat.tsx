@@ -27,10 +27,10 @@ function MessageCopy({ id, label, icon, press, lookup }: {
     if (current) write(messageText(current, lookup));
   });
   return <>
-    <button type="button" className="sf-msg-act sf-icon-action" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
-      <span className="sf-msg-act-ic" aria-hidden="true"><Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : icon} /></span>
+    <button type="button" className="cb-msg-act cb-icon-action" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
+      <span className="cb-msg-act-ic" aria-hidden="true"><Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : icon} /></span>
     </button>
-    <span className="sf-msg-copy-result" role="status">{result}</span>
+    <span className="cb-msg-copy-result" role="status">{result}</span>
   </>;
 }
 
@@ -59,29 +59,29 @@ export function Message(view: NodeView) {
   const status = text(p.status) ?? (bubbleEnd ? time : undefined);
   return <article {...attrs} data-variant={variant} data-side={side}
     className={classes(attrs.className, continued && "continued", showAvatar && "has-av", p.reveal === "always" && "reveal", p.pending === true && "pending")}>
-    {(showAvatar || variant === "flat" && continued) && <div className="sf-msg-av">
-      {showAvatar && <div className="sf-msg-pic">{child(avatar)}</div>}
-      {variant === "flat" && continued && time && <span className="sf-msg-stamp" aria-hidden="true">{time}</span>}
+    {(showAvatar || variant === "flat" && continued) && <div className="cb-msg-av">
+      {showAvatar && <div className="cb-msg-pic">{child(avatar)}</div>}
+      {variant === "flat" && continued && time && <span className="cb-msg-stamp" aria-hidden="true">{time}</span>}
     </div>}
-    {authors && <div className="sf-msg-head"><span className="sf-msg-author">{text(p.author)}</span><span className="sf-msg-time">{time}</span></div>}
-    {node.children.some(id => id !== avatar) && <div className="sf-msg-body">{node.children.filter(id => id !== avatar).map(child)}</div>}
-    {reactions.length > 0 && <div className="sf-msg-reacts" role="group" aria-label="Reactions">{reactions.map((reaction, i) => {
+    {authors && <div className="cb-msg-head"><span className="cb-msg-author">{text(p.author)}</span><span className="cb-msg-time">{time}</span></div>}
+    {node.children.some(id => id !== avatar) && <div className="cb-msg-body">{node.children.filter(id => id !== avatar).map(child)}</div>}
+    {reactions.length > 0 && <div className="cb-msg-reacts" role="group" aria-label="Reactions">{reactions.map((reaction, i) => {
       const emoji = text(reaction.text);
       if (!emoji) return null;
       const offered = reaction.on === true;
       const on = flips.get(emoji) ?? offered;
       const count = Math.max(0, Math.floor(number(reaction.count) ?? 0) + Number(on) - Number(offered));
-      return <button type="button" className={classes("sf-msg-react", on && "on")} key={emoji} data-i={i} aria-pressed={on} aria-label={`${emoji} ${count}`}
+      return <button type="button" className={classes("cb-msg-react", on && "on")} key={emoji} data-i={i} aria-pressed={on} aria-label={`${emoji} ${count}`}
         {...ownClick(press(current => {
           const r = records(current.props.reactions).find(item => item.text === emoji);
           return r && JSON.stringify([emoji, r.on]);
         }, () => {
           setLocal({ source: p.reactions, flips: new Map(flips).set(emoji, !on) });
           emit({ ev: "change", value: emoji, on: !on });
-        }))}><span className="sf-msg-emoji">{emoji}</span>{count > 0 && <span className="sf-msg-count">{count}</span>}</button>;
+        }))}><span className="cb-msg-emoji">{emoji}</span>{count > 0 && <span className="cb-msg-count">{count}</span>}</button>;
     })}</div>}
-    {(actions.length > 0 || status) && <div className="sf-msg-foot">
-      {actions.length > 0 && <div className="sf-msg-acts" role="toolbar" aria-label="Message actions">{actions.map(action => {
+    {(actions.length > 0 || status) && <div className="cb-msg-foot">
+      {actions.length > 0 && <div className="cb-msg-acts" role="toolbar" aria-label="Message actions">{actions.map(action => {
         const act = text(action.act);
         if (!act) return null;
         const label = text(action.title) ?? nameOf(act);
@@ -91,10 +91,10 @@ export function Message(view: NodeView) {
           if (name === "activate" || name === "select") emit({ ev: name, item: node.id });
           else if (name !== "open" && name !== "zoom" && name !== "toggle") emit({ ev: "action", act: name });
         });
-        return <button type="button" key={act} className="sf-msg-act sf-icon-action" data-act={act} title={label} aria-label={label} {...ownClick(handlers)}>
-          <span className="sf-msg-act-ic" aria-hidden="true"><Icon name={icon} /></span></button>;
+        return <button type="button" key={act} className="cb-msg-act cb-icon-action" data-act={act} title={label} aria-label={label} {...ownClick(handlers)}>
+          <span className="cb-msg-act-ic" aria-hidden="true"><Icon name={icon} /></span></button>;
       })}</div>}
-      {status && <span className={classes("sf-msg-status", p.pending === true && "sf-fx-shimmer")}>{status}</span>}
+      {status && <span className={classes("cb-msg-status", p.pending === true && "cb-fx-shimmer")}>{status}</span>}
     </div>}
   </article>;
 }
@@ -111,11 +111,11 @@ export function Suggestions({ node, attrs, press, emit }: NodeView) {
     const keycaps = variant === "rows" && (item.keys ?? (i < 9 ? [String(i + 1)] : []));
     const activation = press(current => records(current.props.items).some(x => (text(x.id) ?? text(x.text)) === id && x.text === prompt) ? id : undefined,
       selected => emit({ ev: "activate", item: selected }));
-    return <div key={id} role="listitem" className="sf-sug" data-item={id}>
-      <button type="button" className="sf-sug-hit" title={variant === "chips" ? detail : undefined} {...ownClick(activation)}>
-        {(icon || variant === "rows") && <span className="sf-sug-ic" aria-hidden="true">{icon ? <Icon name={icon} /> : "›"}</span>}
-        <span className="sf-sug-body"><span className="sf-sug-text">{prompt}</span>{detail && variant !== "chips" && <span className="sf-sug-detail">{detail}</span>}</span>
-        {keycaps && <span className="sf-sug-keys" aria-hidden="true"><Keys keys={keycaps} /></span>}
+    return <div key={id} role="listitem" className="cb-sug" data-item={id}>
+      <button type="button" className="cb-sug-hit" title={variant === "chips" ? detail : undefined} {...ownClick(activation)}>
+        {(icon || variant === "rows") && <span className="cb-sug-ic" aria-hidden="true">{icon ? <Icon name={icon} /> : "›"}</span>}
+        <span className="cb-sug-body"><span className="cb-sug-text">{prompt}</span>{detail && variant !== "chips" && <span className="cb-sug-detail">{detail}</span>}</span>
+        {keycaps && <span className="cb-sug-keys" aria-hidden="true"><Keys keys={keycaps} /></span>}
       </button>
     </div>;
   })}</div>;

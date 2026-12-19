@@ -5,7 +5,7 @@ import { scrollFrame, scrollScene } from "./scroll-scene.mjs";
 export async function verifyProjectFiles({ evaluate, send, shots, capture }, { clickKind, harness }) {
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const node = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
-  const row = name => `.sf-file-row[title=${JSON.stringify(name)}]`;
+  const row = name => `.cb-file-row[title=${JSON.stringify(name)}]`;
   const wait = async assertion => assert.ok(await evaluate(`(async () => {
     for (let i = 0; i < 90; i++) {
       if (${assertion}) return true;
@@ -90,7 +90,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   })()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   await draw(false, false);
-  assert.equal(await evaluate(`!!${node(".sf-file-link")}`), false);
+  assert.equal(await evaluate(`!!${node(".cb-file-link")}`), false);
   assert.ok(await evaluate(`${node('[data-id="file-prose"]')}.textContent.includes('docs/README.md')`));
   await clickKind("folder");
   assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action')"), [{ ev: "action", sf: "scroll-scene", id: "folder", act: "copy" }]);
@@ -106,19 +106,19 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await wait(`(() => {
       const button = ${trigger}, icon = button.querySelector('svg').getBoundingClientRect();
       const rect = button.getBoundingClientRect();
-      return !button.classList.contains('sf-drop') && button.tabIndex === 0 &&
+      return !button.classList.contains('cb-drop') && button.tabIndex === 0 &&
         button.getAttribute('aria-label') === 'Project files' && icon.width > 0 &&
         icon.left >= rect.left && icon.right <= rect.right && rect.right <= ${width};
     })()`);
     if (shots) await capture(`project-folder-trigger-${name}`);
     const openLink = async (value, line) => {
-      const selector = `.sf-file-link[title=${JSON.stringify(value)}]`;
+      const selector = `.cb-file-link[title=${JSON.stringify(value)}]`;
       await evaluate(`${node(selector)}.focus()`);
       await harness("key", "Enter");
-      await wait(`${node(".sf-file-viewer .sf-ln.mk .sf-gut")}?.textContent === '${line}'`);
+      await wait(`${node(".cb-file-viewer .cb-ln.mk .cb-gut")}?.textContent === '${line}'`);
       const visible = await evaluate(`(() => {
-        const target = ${node(".sf-file-viewer .sf-ln.mk")}.getBoundingClientRect();
-        const view = ${node(".sf-file-content")}.getBoundingClientRect();
+        const target = ${node(".cb-file-viewer .cb-ln.mk")}.getBoundingClientRect();
+        const view = ${node(".cb-file-content")}.getBoundingClientRect();
         return target.top >= view.top && target.bottom <= view.bottom;
       })()`);
       assert.ok(visible, `${value} has put line ${line} inside the viewer`);
@@ -126,18 +126,18 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       await harness("key", "Escape");
       assert.equal(await evaluate(`${root}.activeElement === ${node(selector)}`), true);
     };
-    assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.sf-file-link')].map(el => el.title)`),
+    assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.cb-file-link')].map(el => el.title)`),
       [`${rootPath}/build.rs:612:4`, "docs/README.md", "build.rs:12", "missing.txt", "build.rs:7-20,88-"]);
     await openLink(`${rootPath}/build.rs:612:4`, 612);
     await openLink("build.rs:12", 12);
     await openLink("build.rs:7-20,88-", 7);
-    await clickKind('.sf-file-link[title="docs/README.md"]');
-    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite'`);
+    await clickKind('.cb-file-link[title="docs/README.md"]');
+    await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
     await harness("key", "Escape");
-    await clickKind('.sf-file-link[title="missing.txt"]');
-    await wait(`${node(".sf-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
+    await clickKind('.cb-file-link[title="missing.txt"]');
+    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
     await harness("key", "Escape");
-    await evaluate(`${node('.sf-path-image[title="/tmp/preview.png"]')}.focus()`);
+    await evaluate(`${node('.cb-path-image[title="/tmp/preview.png"]')}.focus()`);
     await harness("key", "Enter");
     await wait("projectCalls.includes('existing-image:/tmp/preview.png')");
     await harness("key", "Escape");
@@ -153,21 +153,21 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await harness("key", "ArrowLeft");
     assert.equal(await evaluate(`${root}.activeElement.title`), "docs");
     await harness("key", "Escape");
-    await wait(`!${node(".sf-file-card")} && ${root}.activeElement === ${trigger}`);
+    await wait(`!${node(".cb-file-card")} && ${root}.activeElement === ${trigger}`);
     await harness("key", "Enter");
     await wait(node(row("README.md")));
     await evaluate(`${node(row("docs"))}.focus()`);
     const dims = await evaluate(`(() => {
-      const p = ${node(".sf-file-card")}, box = p.getBoundingClientRect();
-      const rows = p.querySelector('.sf-file-rows');
-      return { left: box.left, width: box.width, spill: rows.scrollWidth - rows.clientWidth, notes: p.querySelector('.sf-file-note').textContent };
+      const p = ${node(".cb-file-card")}, box = p.getBoundingClientRect();
+      const rows = p.querySelector('.cb-file-rows');
+      return { left: box.left, width: box.width, spill: rows.scrollWidth - rows.clientWidth, notes: p.querySelector('.cb-file-note').textContent };
     })()`);
     assert.ok(Math.abs(dims.left) <= 1 && dims.width === 300 && dims.spill <= 1, JSON.stringify(dims));
     assert.equal(dims.notes, "6 more");
     if (shots) await capture(`project-files-${name}`);
     await harness("key", "ArrowDown");
     await harness("key", "Enter");
-    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite'`);
+    await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
     const measures = selector => evaluate(`(() => {
       const prose = ${node(selector)};
       return ['', 'h1', 'h2', 'p', 'ul', 'blockquote', 'table', 'th', 'a', 'p code', 'pre'].map(kind => {
@@ -175,46 +175,46 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         return [s.fontFamily, s.fontSize, s.lineHeight, s.fontWeight, s.marginBlockStart, s.marginBlockEnd, s.paddingInlineStart, s.rowGap];
       });
     })()`);
-    assert.deepEqual(await measures(".sf-file-markdown"), await measures('[data-id="file-markdown"]'));
-    assert.ok(await evaluate(`${node(".sf-file-markdown")}.getBoundingClientRect().width <= 720`));
-    assert.equal(await evaluate(`${node(".sf-file-viewer")}.querySelectorAll('.sf-file-image').length`), 1);
-    assert.deepEqual(await evaluate(`[...${node(".sf-file-viewer")}.querySelectorAll('.md-img-alt')].map(el => el.textContent.trim())`),
+    assert.deepEqual(await measures(".cb-file-markdown"), await measures('[data-id="file-markdown"]'));
+    assert.ok(await evaluate(`${node(".cb-file-markdown")}.getBoundingClientRect().width <= 720`));
+    assert.equal(await evaluate(`${node(".cb-file-viewer")}.querySelectorAll('.cb-file-image').length`), 1);
+    assert.deepEqual(await evaluate(`[...${node(".cb-file-viewer")}.querySelectorAll('.md-img-alt')].map(el => el.textContent.trim())`),
       ["▧ Absolute", "▧ Remote", "▧ Outside"]);
     if (shots) await capture(`project-markdown-${name}`);
-    await clickKind(".sf-file-image");
+    await clickKind(".cb-file-image");
     await wait("projectCalls.includes('image:art/logo.png')");
     await harness("key", "Escape");
-    await clickKind(".sf-file-mode");
-    await wait(`${node(".sf-file-viewer .sf-ln")}?.textContent.includes('# Paper Kite')`);
+    await clickKind(".cb-file-mode");
+    await wait(`${node(".cb-file-viewer .cb-ln")}?.textContent.includes('# Paper Kite')`);
     await harness("key", "Escape");
     assert.equal(await evaluate(`${root}.activeElement.title`), "README.md");
     await clickKind(row("build.rs"));
-    await wait(`${node(".sf-file-viewer .sf-ln")}?.textContent.includes('Build the sample project')`);
-    assert.equal(await evaluate(`${node(".sf-file-viewer")}.querySelectorAll('.sf-ln').length`), 500);
+    await wait(`${node(".cb-file-viewer .cb-ln")}?.textContent.includes('Build the sample project')`);
+    assert.equal(await evaluate(`${node(".cb-file-viewer")}.querySelectorAll('.cb-ln').length`), 500);
     if (shots) await capture(`project-code-${name}`);
-    await clickKind(".sf-file-pages button:last-child");
-    await wait(`${node(".sf-file-viewer .sf-gut")}?.textContent === '501'`);
+    await clickKind(".cb-file-pages button:last-child");
+    await wait(`${node(".cb-file-viewer .cb-gut")}?.textContent === '501'`);
     await harness("key", "Escape");
     await clickKind(row("empty.txt"));
-    await wait(`${node(".sf-file-content")}?.textContent.includes('Empty file.')`);
+    await wait(`${node(".cb-file-content")}?.textContent.includes('Empty file.')`);
     await harness("key", "Escape");
     await clickKind(row("missing.txt"));
-    await wait(`${node(".sf-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
+    await wait(`${node(".cb-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
     await harness("key", "Escape");
     await draw(dark); // Restore the panel and nested folder from storage, as on reload.
     await wait(node(row("README.md")));
-    await clickKind('.sf-file-card [aria-label="Refresh folders"]');
+    await clickKind('.cb-file-card [aria-label="Refresh folders"]');
     await wait("projectCalls.filter(call => call === 'list:docs').length === 4");
     await clickKind(row("slow"));
     await wait("projectCalls.includes('list:slow')");
-    await clickKind('.sf-file-card [aria-label="Close project files"]');
+    await clickKind('.cb-file-card [aria-label="Close project files"]');
     await wait("projectCalls.includes('cancel:slow')");
-    assert.equal(await evaluate(`!!${node(".sf-file-card")}`), false);
+    assert.equal(await evaluate(`!!${node(".cb-file-card")}`), false);
     if (width === 360) {
       await clickKind("folder");
-      await wait(node(".sf-file-card"));
+      await wait(node(".cb-file-card"));
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: 340, y: 100, button: "left", clickCount: 1 });
-      await wait(`!${node(".sf-file-card")} && ${root}.activeElement === ${trigger}`);
+      await wait(`!${node(".cb-file-card")} && ${root}.activeElement === ${trigger}`);
     }
     assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action' || event.k !== undefined)"), []);
     if (shots) await capture(`project-markdown-stream-${name}`);
@@ -223,7 +223,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   const size = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   const messages = scrollFrame(2, [["add", "messages", "layer", null, { id: "messages", k: "overlay",
     p: { side: "right", head: "My messages", size: "md" }, c: [{ id: "post", k: "text", p: { text: "The flight checks are ready." } }] }]]);
-  const messageCard = node('[data-id="messages"] .sf-ov-card');
+  const messageCard = node('[data-id="messages"] .cb-ov-card');
   // Headless Chromium cannot change display-mode through CDP. Enable the actual installed-app
   // media rule in the fixture's shadow sheet and leave the real browser mode untouched until then.
   // Only standalone rules turn on: a rule for window-controls-overlay alone needs the native titlebar.
@@ -240,16 +240,16 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     visit(${root}.querySelector('style').sheet.cssRules);
     return conditions;
   })()`), ["(display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay)"]);
-  const settled = () => wait(`[...${root}.querySelectorAll('.sf-overlay[data-beside] > .sf-ov-card')]
+  const settled = () => wait(`[...${root}.querySelectorAll('.cb-overlay[data-beside] > .cb-ov-card')]
     .every(card => card.getAnimations().every(animation => !animation.pending && animation.playState !== 'running'))`);
   const verifyTopLine = async (state, moving = false) => {
     if (!moving) await settled();
     // Read the strip above the conversation: below it, scrolled conversation text may show.
     const clip = await evaluate(`(() => {
-      const {x, y, width} = ${node(".sf-reader")}.getBoundingClientRect();
-      return {x, y, width, height: Math.min(13, ${node(".sf-main-area")}.getBoundingClientRect().top - y), scale: 1};
+      const {x, y, width} = ${node(".cb-reader")}.getBoundingClientRect();
+      return {x, y, width, height: Math.min(13, ${node(".cb-main-area")}.getBoundingClientRect().top - y), scale: 1};
     })()`);
-    const panels = await evaluate(`[...${root}.querySelectorAll('.sf-overlay[data-beside]:not(.inset) > .sf-ov-card')].map(card => {
+    const panels = await evaluate(`[...${root}.querySelectorAll('.cb-overlay[data-beside]:not(.inset) > .cb-ov-card')].map(card => {
       const {left, right} = card.getBoundingClientRect();
       return {left, right, seam: card.parentElement.classList.contains('side-left') ? right - 1 : left,
         fill: getComputedStyle(card).backgroundColor};
@@ -261,10 +261,10 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       const ctx = new OffscreenCanvas(image.width, image.height).getContext('2d', {willReadFrequently: true});
       ctx.drawImage(image, 0, 0);
       const pixels = ctx.getImageData(0, 0, image.width, image.height).data;
-      ctx.fillStyle = getComputedStyle(${node(".sf-reader")}, '::before').borderTopColor;
+      ctx.fillStyle = getComputedStyle(${node(".cb-reader")}, '::before').borderTopColor;
       ctx.fillRect(0, 0, 1, 1);
       const expected = ctx.getImageData(0, 0, 1, 1).data;
-      ctx.fillStyle = getComputedStyle(${node(".sf-reader")}).backgroundColor;
+      ctx.fillStyle = getComputedStyle(${node(".cb-reader")}).backgroundColor;
       ctx.fillRect(0, 0, 1, 1);
       const page = ctx.getImageData(0, 0, 1, 1).data;
       const same = (x, y, color) => color.every((channel, i) => pixels[4 * (y * image.width + x) + i] === channel);
@@ -299,20 +299,20 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       await draw(dark);
       if (side === "left") await clickKind("folder");
       else await evaluate(`kind.accept(${JSON.stringify(smallMessages)})`);
-      const card = side === "left" ? node(".sf-file-card") : messageCard;
+      const card = side === "left" ? node(".cb-file-card") : messageCard;
       await wait(`${card}?.parentElement.hasAttribute('data-beside')`);
       let tabBoxes;
       for (const mode of ["browser", "standalone"]) {
         const installed = mode !== "browser";
         if (installed) await emulateInstalled();
         const look = await evaluate(`(() => {
-          const card = ${card}, reader = ${node(".sf-reader")};
+          const card = ${card}, reader = ${node(".cb-reader")};
           const panel = getComputedStyle(card), page = getComputedStyle(reader);
           const backing = getComputedStyle(card, '::before'), corner = getComputedStyle(card, '::after');
           return { browser: matchMedia('(display-mode: browser)').matches,
             line: getComputedStyle(reader, '::before').content, backing: backing.content, corner: corner.content,
             fill: panel.backgroundColor, page: page.backgroundColor,
-            boxes: [card, card.querySelector('.sf-ov-head'), reader.querySelector('.sf-main-area'), reader.querySelector('.sf-dock'), ${trigger}]
+            boxes: [card, card.querySelector('.cb-ov-head'), reader.querySelector('.cb-main-area'), reader.querySelector('.cb-dock'), ${trigger}]
               .map(el => el.getBoundingClientRect().toJSON()),
             divider: panel.${side === "left" ? "borderRightWidth" : "borderLeftWidth"} };
         })()`);
@@ -337,24 +337,24 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await clickKind(row("docs"));
     await wait(node(row("README.md")));
     await evaluate(`kind.accept(${JSON.stringify(messages)})`);
-    await wait(`${node(".sf-reader")}?.style.getPropertyValue('--sf-reader-right') === '400px'`);
+    await wait(`${node(".cb-reader")}?.style.getPropertyValue('--cb-reader-right') === '400px'`);
     await wait(`Math.abs(${messageCard}.getBoundingClientRect().right - 1470) <= 1`);
     const panels = await evaluate(`(() => {
       const paint = card => {
         const css = getComputedStyle(card);
-        const head = card.querySelector('.sf-ov-head'), hc = getComputedStyle(head);
+        const head = card.querySelector('.cb-ov-head'), hc = getComputedStyle(head);
         return { surface: [css.backgroundColor, css.borderRadius], shadow: css.boxShadow,
           border: [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
-          edge: card.classList.contains('sf-file-card') ? css.borderRightColor : css.borderLeftColor,
+          edge: card.classList.contains('cb-file-card') ? css.borderRightColor : css.borderLeftColor,
           heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow] };
       };
-      const files = ${node(".sf-file-card")}, messages = ${messageCard};
-      const surface = ${node(".sf-reader")};
+      const files = ${node(".cb-file-card")}, messages = ${messageCard};
+      const surface = ${node(".cb-reader")};
       const reader = getComputedStyle(surface), line = getComputedStyle(surface, '::before');
       return { files: paint(files), messages: paint(messages),
         line: [line.position, line.top, line.left, line.right, line.borderTopWidth, line.borderTopColor, line.pointerEvents],
-        left: files.offsetWidth, right: messages.offsetWidth, conversation: ${node(".sf-main-area")}.offsetWidth,
-        column: ${node(".sf-main")}.offsetWidth,
+        left: files.offsetWidth, right: messages.offsetWidth, conversation: ${node(".cb-main-area")}.offsetWidth,
+        column: ${node(".cb-main")}.offsetWidth,
         page: reader.backgroundColor,
         inset: parseFloat(reader.paddingLeft) + parseFloat(reader.paddingRight) };
     })()`);
@@ -375,18 +375,18 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     console.log(`Chromium: 1470 px (${dark ? "dark" : "light"}): ${panels.left} px tree, ${panels.conversation} px conversation (${panels.column} px text), ${panels.right} px Messages`);
     if (shots) await capture(`project-files-and-messages-1470-${dark ? "dark" : "light"}`);
     assert.equal(await evaluate(`(() => {
-      const viewport = ${node(".sf-main-viewport")};
+      const viewport = ${node(".cb-main-viewport")};
       viewport.scrollTop = 180;
       return viewport.scrollTop;
     })()`), 180);
     await verifyTopLine("tree and Messages while reading back");
     if (shots) await capture(`project-junction-scrolled-${dark ? "dark" : "light"}`);
-    await clickKind('.sf-file-card [aria-label="Close project files"]');
-    await wait(`!${node(".sf-file-card")}`);
+    await clickKind('.cb-file-card [aria-label="Close project files"]');
+    await wait(`!${node(".cb-file-card")}`);
     for (const width of [1100, 360, 1470]) {
       await size(width);
       const beside = width === 1470;
-      await wait(`(${node(".sf-reader")}.dataset.sheet === 'beside') === ${beside}`);
+      await wait(`(${node(".cb-reader")}.dataset.sheet === 'beside') === ${beside}`);
       const style = await evaluate(`(() => {
         const css = getComputedStyle(${messageCard});
         return { shadow:css.boxShadow, edge:css.borderLeftWidth, fill:css.backgroundColor };
@@ -406,11 +406,11 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await emulateInstalled();
     await verifyTopLine("no panel");
     await clickKind("folder");
-    await wait(`${node(".sf-reader")}?.style.getPropertyValue('--sf-reader-left') === '300px'`);
+    await wait(`${node(".cb-reader")}?.style.getPropertyValue('--cb-reader-left') === '300px'`);
     await verifyTopLine("tree only");
-    await clickKind('.sf-file-card [aria-label="Close project files"]');
+    await clickKind('.cb-file-card [aria-label="Close project files"]');
     await send("Emulation.setEmulatedMedia", { features: [] });
-    await wait(`!${node('.sf-file-sheet .sf-file-card')}`);
+    await wait(`!${node('.cb-file-sheet .cb-file-card')}`);
     const middle = async (selector, state) => {
       const card = node(selector);
       await wait(`${card}?.getAnimations().length`);
@@ -425,9 +425,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       await evaluate(`${card}.getAnimations().forEach(animation => animation.finish())`);
     };
     await clickKind("folder");
-    await middle('.sf-file-sheet:not(.sf-sheet-exit) .sf-file-card', "entrance");
-    await clickKind('.sf-file-card [aria-label="Close project files"]');
-    await middle('.sf-file-sheet.sf-sheet-exit .sf-file-card', "exit");
+    await middle('.cb-file-sheet:not(.cb-sheet-exit) .cb-file-card', "entrance");
+    await clickKind('.cb-file-card [aria-label="Close project files"]');
+    await middle('.cb-file-sheet.cb-sheet-exit .cb-file-card', "exit");
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   }
   await send("Emulation.setEmulatedMedia", { features: [] });
@@ -437,8 +437,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
 }
 
 async function verifyFileTreeMotion({ evaluate, send, shots, capture }, { harness, node, root, row, wait, draw, key, trigger, reduced }) {
-  const live = node(".sf-file-sheet:not(.sf-sheet-exit) .sf-file-card");
-  const leaving = node(".sf-file-sheet.sf-sheet-exit .sf-file-card");
+  const live = node(".cb-file-sheet:not(.cb-sheet-exit) .cb-file-card");
+  const leaving = node(".cb-file-sheet.cb-sheet-exit .cb-file-card");
   const press = selector => evaluate(`${selector}.click()`);
   const sample = (target, fraction) => evaluate(`(() => {
     const card = ${target};
@@ -510,8 +510,8 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
     change("outside", "/elsewhere/notes.txt", "done"), change("ongoing", "notes.txt", "running")]);
   const apply = record => evaluate(`kind.accept(${JSON.stringify(record)})`);
   const button = name => `button[aria-label=${JSON.stringify(name)}]`;
-  const viewer = name => `.sf-file-viewer ${button(name)}`;
-  const diff = node(".sf-changes-diff");
+  const viewer = name => `.cb-file-viewer ${button(name)}`;
+  const diff = node(".cb-changes-diff");
   const fullFile = button("Open full file: docs/README.md");
   const click = selector => evaluate(`${node(selector)}.click()`);
   const previous = viewer("Previous file"), next = viewer("Next file");
@@ -520,12 +520,12 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
     await draw(dark);
     await apply(recorded);
-    await wait(node(".sf-changes-stat"));
-    await click(".sf-changes-stat");
-    await wait(node('.sf-changes-file[title="/elsewhere/notes.txt"]'));
-    await click('.sf-changes-file[title="/elsewhere/notes.txt"]');
-    assert.equal(await evaluate(`!!${node(".sf-changes-open-file")}`), false);
-    await click(`.sf-changes-file[title="${rootPath}/docs/README.md"]`);
+    await wait(node(".cb-changes-stat"));
+    await click(".cb-changes-stat");
+    await wait(node('.cb-changes-file[title="/elsewhere/notes.txt"]'));
+    await click('.cb-changes-file[title="/elsewhere/notes.txt"]');
+    assert.equal(await evaluate(`!!${node(".cb-changes-open-file")}`), false);
+    await click(`.cb-changes-file[title="${rootPath}/docs/README.md"]`);
     await click(button("Two columns"));
     await click(button("Next change"));
     await evaluate(`${diff}.scrollTop += 20`);
@@ -533,58 +533,58 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
     assert.ok(top > 0);
     await evaluate(`${node(fullFile)}.focus()`);
     await harness("key", "Enter");
-    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite'`);
-    assert.match(await evaluate(`${node(".sf-file-details")}.textContent`), /^\d+ lines · UTF-8$/);
+    await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
+    assert.match(await evaluate(`${node(".cb-file-details")}.textContent`), /^\d+ lines · UTF-8$/);
     assert.ok(await evaluate(`${node(previous)}.disabled && ${node(next)}.disabled`));
     await harness("key", "Escape");
     await wait(`${root}.activeElement === ${node(fullFile)}`);
     assert.equal(await evaluate(`${diff}.scrollTop`), top);
-    assert.equal(await evaluate(`${node(".sf-changes-count")}.textContent`), "2/2");
+    assert.equal(await evaluate(`${node(".cb-changes-count")}.textContent`), "2/2");
     assert.equal(await evaluate(`${node(button("Two columns"))}.getAttribute('aria-pressed')`), "true");
     await harness("key", "Enter");
-    await wait(node(".sf-file-viewer h1"));
+    await wait(node(".cb-file-viewer h1"));
     await click(viewer("Show folder: docs"));
-    await wait(`!${diff} && !${node(".sf-file-viewer")} && ${root}.activeElement === ${node(row("docs"))}`);
+    await wait(`!${diff} && !${node(".cb-file-viewer")} && ${root}.activeElement === ${node(row("docs"))}`);
     await harness("key", "Escape");
-    await clickKind('.sf-file-link[title="build.rs:12"]');
-    await wait(`${node(".sf-file-viewer .sf-ln.mk .sf-gut")}?.textContent === '12'`);
+    await clickKind('.cb-file-link[title="build.rs:12"]');
+    await wait(`${node(".cb-file-viewer .cb-ln.mk .cb-gut")}?.textContent === '12'`);
     await click(previous);
-    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite' && !${node(next)}.disabled`);
+    await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite' && !${node(next)}.disabled`);
     assert.ok(await evaluate(`(() => {
-      const header = ${node(".sf-file-header")};
+      const header = ${node(".cb-file-header")};
       const box = header.getBoundingClientRect();
       return [...header.querySelectorAll('button')].every(b => b.getBoundingClientRect().right <= box.right);
     })()`), "all file header controls fit");
     await click(next);
-    await wait(`${node(".sf-file-viewer .sf-ln.mk .sf-gut")}?.textContent === '12'`);
+    await wait(`${node(".cb-file-viewer .cb-ln.mk .cb-gut")}?.textContent === '12'`);
     await click(previous);
-    await wait(node(".sf-file-viewer h1"));
+    await wait(node(".cb-file-viewer h1"));
     if (shots) await capture(`project-viewer-history-${width}-${dark ? "dark" : "light"}`);
     await click(viewer("Show folder: docs"));
-    await wait(`!${node(".sf-file-viewer")} && ${root}.activeElement === ${node(row("docs"))} && ${node(row("README.md"))}?.querySelector('.sf-file-changed')`);
+    await wait(`!${node(".cb-file-viewer")} && ${root}.activeElement === ${node(row("docs"))} && ${node(row("README.md"))}?.querySelector('.cb-file-changed')`);
     assert.equal(await evaluate(`${node(row("notes.txt"))}.hasAttribute('aria-label')`), false);
     await apply(scrollFrame(3, [["set", "ongoing", { status: "done" }]]));
     await wait(`${node(row("notes.txt"))}?.getAttribute('aria-label') === 'notes.txt, recorded changes'`);
     await apply(scrollFrame(4, [["del", "ongoing"]]));
     await wait(`!${node(row("notes.txt"))}?.hasAttribute('aria-label')`);
     if (shots) await capture(`project-files-marked-${width}-${dark ? "dark" : "light"}`);
-    await wait(`${node(".sf-file-card")}?.getAnimations().length === 0`);
+    await wait(`${node(".cb-file-card")}?.getAnimations().length === 0`);
     await clickKind(row("manual.md"));
-    await wait(`${node(".sf-file-viewer h2")}?.textContent === 'manual.md' && ${node(next)}.disabled`);
-    await wait(node(".sf-file-viewer h1"));
-    await evaluate(`[...${node(".sf-file-actions")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
-    await wait(`${root}.activeElement === ${node(".sf-file-editor textarea")}`);
+    await wait(`${node(".cb-file-viewer h2")}?.textContent === 'manual.md' && ${node(next)}.disabled`);
+    await wait(node(".cb-file-viewer h1"));
+    await evaluate(`[...${node(".cb-file-actions")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
+    await wait(`${root}.activeElement === ${node(".cb-file-editor textarea")}`);
     await send("Input.insertText", { text: "unsaved" });
     await click(previous);
-    const question = node(".sf-file-question");
+    const question = node(".cb-file-question");
     await wait(question);
     const answer = label => evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
     await answer("Cancel");
-    await wait(`!${question} && ${node(".sf-file-viewer h2")}.textContent === 'manual.md' && ${node(next)}.disabled`);
+    await wait(`!${question} && ${node(".cb-file-viewer h2")}.textContent === 'manual.md' && ${node(next)}.disabled`);
     await click(previous);
     await wait(question);
     await answer("Don't Save");
-    await wait(`${node(".sf-file-viewer h2")}?.textContent === 'README.md'`);
+    await wait(`${node(".cb-file-viewer h2")}?.textContent === 'README.md'`);
     await harness("key", "Escape");
   }
   console.log("Chromium: full source returns to the same diff; file history, folder reveal and recorded marks work");
@@ -593,8 +593,8 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
 // Editing a project file: the text area, its keys, saving, the questions before unsaved changes are left, and a
 // file that changed on disk (task 2317).
 async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced }) {
-  const area = node(".sf-file-editor textarea");
-  const question = node(".sf-file-question");
+  const area = node(".cb-file-editor textarea");
+  const question = node(".cb-file-question");
   const focused = `${root}.activeElement`;
   const lastSave = () => evaluate("projectSaves.at(-1)");
   const typeAtEnd = async text => {
@@ -602,13 +602,13 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await send("Input.insertText", { text });
   };
   const openFile = async name => {
-    if (!await evaluate(`!!${node(".sf-file-card")}`)) await clickKind("folder");
+    if (!await evaluate(`!!${node(".cb-file-card")}`)) await clickKind("folder");
     await wait(node(row(name)));
     await clickKind(row(name));
-    await wait(`${node(".sf-file-viewer .sf-ln")} || ${node(".sf-file-viewer h1")}`);
+    await wait(`${node(".cb-file-viewer .cb-ln")} || ${node(".cb-file-viewer h1")}`);
   };
   const edit = async () => {
-    await evaluate(`[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
+    await evaluate(`[...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
     await wait(`${focused} === ${area}`);
   };
   for (const dark of [false, true]) {
@@ -618,29 +618,29 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await draw(dark);
     await evaluate("projectVersions['notes.txt'] = undefined");
     await openFile("notes.txt");
-    assert.equal(await evaluate(`[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Edit')`), false,
+    assert.equal(await evaluate(`[...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Edit')`), false,
       "a file without a version from the server opens read-only");
     if (shots) await capture(`project-file-older-server-${name}`);
     await harness("key", "Escape");
-    await wait(`!${node(".sf-file-viewer")}`);
+    await wait(`!${node(".cb-file-viewer")}`);
     await evaluate("delete projectVersions['notes.txt']");
     await openFile("notes.txt");
     await edit();
     // CRLF is shown as lines; numbers sit beside them and do not wrap.
-    assert.deepEqual(await evaluate(`[${area}.value, ${node(".sf-file-gutter")}.textContent, ${area}.getAttribute('wrap')]`), ["one\ntwo\n", "1\n2\n3", "off"]);
-    assert.equal(await evaluate(`!!${node(".sf-file-dirty")}`), false, "an unchanged file is not marked");
+    assert.deepEqual(await evaluate(`[${area}.value, ${node(".cb-file-gutter")}.textContent, ${area}.getAttribute('wrap')]`), ["one\ntwo\n", "1\n2\n3", "off"]);
+    assert.equal(await evaluate(`!!${node(".cb-file-dirty")}`), false, "an unchanged file is not marked");
     await harness("key", "Meta+s");
     assert.equal(await evaluate("projectSaves.length"), 0, "an unchanged file is not saved");
     await typeAtEnd("three");
     await harness("key", "Tab");
     await send("Input.insertText", { text: "x" });
     assert.equal(await evaluate(`${area}.value`), "one\ntwo\nthree    x", "Tab indents with the file's own indent and keeps the focus");
-    await wait(`${node(".sf-file-dirty")}?.getAttribute('aria-label') === 'Unsaved changes'`);
+    await wait(`${node(".cb-file-dirty")}?.getAttribute('aria-label') === 'Unsaved changes'`);
     if (shots) await capture(`project-file-edited-${name}`);
     await harness("key", "Meta+s");
     await wait("projectSaves.length === 1");
     assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v0", text: "one\r\ntwo\r\nthree    x" }, "the save gives back CRLF");
-    await wait(`!${node(".sf-file-dirty")}`);
+    await wait(`!${node(".cb-file-dirty")}`);
     assert.equal(await evaluate(`${focused} === ${area}`), true);
 
     // Esc leaves the field; a second Esc asks before the edits are left.
@@ -655,10 +655,10 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
       ["notes.txt has unsaved changes.", ["Save", "Don't Save", "Cancel"], "Save"]);
     if (shots) await capture(`project-file-save-question-${name}`);
     await harness("key", "Escape"); // Cancel: the viewer and the edits stay.
-    await wait(`!${question} && !!${node(".sf-file-viewer")} && !!${node(".sf-file-dirty")}`);
+    await wait(`!${question} && !!${node(".cb-file-viewer")} && !!${node(".cb-file-dirty")}`);
 
     // A member wrote the file: a bar above the text says so, as Tern does, and the focus stays in the text.
-    const bar = node(".sf-file-conflict");
+    const bar = node(".cb-file-conflict");
     const click = label => evaluate(`[...${bar}.querySelectorAll('button')].find(b => b.textContent === ${JSON.stringify(label)}).click()`);
     await evaluate(`projectDisk['notes.txt'] = 'member\\n'; projectVersions['notes.txt'] = 'v9'; ${area}.focus()`);
     await harness("key", "Meta+s");
@@ -667,7 +667,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
       ["alert", true, ["Keep mine", "Use disk version"], true, false]);
     await harness("key", "Meta+s");
     await wait("projectSaves.length === 3");
-    assert.equal(await evaluate(`${root}.querySelectorAll('.sf-file-conflict').length`), 1, "a second save keeps the one bar");
+    assert.equal(await evaluate(`${root}.querySelectorAll('.cb-file-conflict').length`), 1, "a second save keeps the one bar");
     if (shots) {
       await capture(`project-file-conflict-${name}`);
       await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -681,12 +681,12 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await wait(question);
     await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Save').click()`);
     await wait(`projectSaves.length === 4 && !${question}`);
-    await wait(`![...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`);
-    assert.deepEqual(await evaluate(`[!!${node(".sf-file-viewer")}, ${root}.querySelectorAll('.sf-file-conflict').length]`), [true, 1]);
+    await wait(`![...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`);
+    assert.deepEqual(await evaluate(`[!!${node(".cb-file-viewer")}, ${root}.querySelectorAll('.cb-file-conflict').length]`), [true, 1]);
     await click("Keep mine");
     await wait("projectSaves.length === 5");
     assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v9", text: "one\r\ntwo\r\nthree    x!" }, "Keep mine names the version on disk");
-    await wait(`!${bar} && !${node(".sf-file-dirty")}`);
+    await wait(`!${bar} && !${node(".cb-file-dirty")}`);
 
     // Use disk version drops the edits and reads the file again.
     await typeAtEnd("?");
@@ -694,10 +694,10 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await harness("key", "Meta+s");
     await wait(bar);
     await click("Use disk version");
-    await wait(`${area}?.value === 'theirs\\n' && !${node(".sf-file-dirty")} && !${bar}`);
+    await wait(`${area}?.value === 'theirs\\n' && !${node(".cb-file-dirty")} && !${bar}`);
 
     // A slow save: closing joins it rather than starting a second, and text typed meanwhile keeps the viewer open.
-    const saving = `[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`;
+    const saving = `[...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Saving…')`;
     let saves = await evaluate("projectSaves.length");
     await typeAtEnd("held");
     await evaluate("saveGate = Promise.withResolvers()");
@@ -711,10 +711,10 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await typeAtEnd(" more");
     await evaluate("saveGate.resolve(); saveGate = undefined");
     await wait(`!${saving}`);
-    assert.deepEqual(await evaluate(`[projectSaves.length, projectDisk['notes.txt'], !!${node(".sf-file-viewer")}, !!${node(".sf-file-dirty")}, ${area}.value]`),
+    assert.deepEqual(await evaluate(`[projectSaves.length, projectDisk['notes.txt'], !!${node(".cb-file-viewer")}, !!${node(".cb-file-dirty")}, ${area}.value]`),
       [saves + 1, "theirs\nheld", true, true, "theirs\nheld more"], "the close waits for the one save and keeps what was typed after it");
     await harness("key", "Meta+s");
-    await wait(`!${node(".sf-file-dirty")}`);
+    await wait(`!${node(".cb-file-dirty")}`);
 
     // A reply lost after the save reached the disk: the viewer reads the file and does not write again.
     saves = await evaluate("projectSaves.length");
@@ -722,8 +722,8 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await typeAtEnd("cut");
     await evaluate("cutSave = true");
     await harness("key", "Meta+s");
-    await wait(`!${node(".sf-file-dirty")} && !${saving}`);
-    assert.deepEqual(await evaluate(`[projectSaves.length, projectLoads.length, projectDisk['notes.txt'], !!${bar}, !!${node(".sf-file-save-note")}]`),
+    await wait(`!${node(".cb-file-dirty")} && !${saving}`);
+    assert.deepEqual(await evaluate(`[projectSaves.length, projectLoads.length, projectDisk['notes.txt'], !!${bar}, !!${node(".cb-file-save-note")}]`),
       [saves + 1, loads + 1, "theirs\nheld morecut", false, false]);
 
     // Don't Save closes without writing.
@@ -732,7 +732,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await harness("key", "Escape");
     await wait(question);
     await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
-    await wait(`!${node(".sf-file-viewer")}`);
+    await wait(`!${node(".cb-file-viewer")}`);
     assert.equal(await evaluate("projectDisk['notes.txt']"), "theirs\nheld morecut");
     assert.equal(await evaluate(`(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()`), false);
 
@@ -741,21 +741,21 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await edit();
     await typeAtEnd("more");
     await harness("key", "Meta+s");
-    await wait(`${node(".sf-file-save-note[role=alert]")}?.textContent === 'This file is read-only.'`);
-    assert.equal(await evaluate(`!!${node(".sf-file-dirty")}`), true);
+    await wait(`${node(".cb-file-save-note[role=alert]")}?.textContent === 'This file is read-only.'`);
+    assert.equal(await evaluate(`!!${node(".cb-file-dirty")}`), true);
     await harness("key", "Escape");
     await harness("key", "Escape");
     await wait(question);
     await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
-    await wait(`!${node(".sf-file-viewer")}`);
+    await wait(`!${node(".cb-file-viewer")}`);
     await openFile("mixed.txt");
-    assert.deepEqual(await evaluate(`[...${node(".sf-file-viewer .sf-file-actions")}.querySelectorAll('button, .sf-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
+    assert.deepEqual(await evaluate(`[...${node(".cb-file-viewer .cb-file-actions")}.querySelectorAll('button, .cb-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
       ["Mixed line endings: editing is off for this file."]);
     await harness("key", "Escape");
-    await wait(`!${node(".sf-file-viewer")}`);
+    await wait(`!${node(".cb-file-viewer")}`);
   }
   // The existing lexer is line-local, in both Source and Edit. Start a block comment above the viewport.
-  const paint = node(".sf-file-colors");
+  const paint = node(".cb-file-colors");
   for (const dark of [false, true]) {
     await draw(dark);
     await evaluate(String.raw`(() => {
@@ -766,15 +766,15 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await openFile("colors.rs");
     // Page forward to Source line 5000, then read the actual theme color.
     for (let i = 0; i < 9; i++) {
-      await evaluate(`${node(".sf-file-pages button:last-child")}.click()`);
-      await wait(`${node(".sf-file-pages span")}?.textContent.startsWith('${(i + 1) * 500 + 1}–')`);
+      await evaluate(`${node(".cb-file-pages button:last-child")}.click()`);
+      await wait(`${node(".cb-file-pages span")}?.textContent.startsWith('${(i + 1) * 500 + 1}–')`);
     }
-    const sourceKeyword = node(".sf-file-viewer .sf-code .tk-keyword");
+    const sourceKeyword = node(".cb-file-viewer .cb-code .tk-keyword");
     const color = await evaluate(`getComputedStyle(${sourceKeyword}).color`);
     await edit();
-    const keyword = node(".sf-file-colors .tk-keyword");
+    const keyword = node(".cb-file-colors .tk-keyword");
     await evaluate(`(() => {
-      const a = ${area}; a.closest('.sf-file-editor').style.zoom = 1.1;
+      const a = ${area}; a.closest('.cb-file-editor').style.zoom = 1.1;
       a.scrollTop = 4996 * parseFloat(getComputedStyle(a).lineHeight); a.scrollLeft = a.scrollWidth;
     })()`);
     await wait(`${keyword}?.textContent === 'let'`);
@@ -792,9 +792,9 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     if (shots) await capture(`project-file-colors-${dark ? "dark" : "light"}`);
     await evaluate(`${area}.setSelectionRange(colorPrefix.length + colorLine.length, colorPrefix.length + colorLine.length)`);
     await send("Input.insertText", { text: " const flag = true;" });
-    await wait(`${node(".sf-file-colors .tk-constant")}?.textContent === 'true'`);
+    await wait(`${node(".cb-file-colors .tk-constant")}?.textContent === 'true'`);
     await harness("key", "Meta+z");
-    await wait(`${area}.value === projectDisk['colors.rs'] && !${node(".sf-file-dirty")}`);
+    await wait(`${area}.value === projectDisk['colors.rs'] && !${node(".cb-file-dirty")}`);
     if (!dark) {
       await harness("preedit", "日本");
       await wait(`!${paint} && ${area}.value.includes('日本')`);
@@ -806,7 +806,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     }
     await harness("key", "Escape");
     await harness("key", "Escape");
-    await wait(`!${node(".sf-file-viewer")}`);
+    await wait(`!${node(".cb-file-viewer")}`);
   }
   const webSource = '<!-- note\ncontinues -->\n<div title="&amp;">Open</div>\n<style>.x { color: red; }</style>\n<script>let n = 7; window.sourceRan = true;</script>';
   const sourceFiles = {
@@ -822,23 +822,23 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     for (const [name, [value, color, word]] of Object.entries(sourceFiles)) {
       await openFile(name);
       const found = (scope, token, text) => `[...${root}.querySelectorAll('${scope} .tk-${token}')].some(el => el.textContent === ${JSON.stringify(text)})`;
-      await wait(found(".sf-file-viewer", color, word));
-      assert.equal(await evaluate(`[...${root}.querySelectorAll('.sf-file-viewer .sf-lt')].map(el => el.textContent).join('\\n')`), value);
+      await wait(found(".cb-file-viewer", color, word));
+      assert.equal(await evaluate(`[...${root}.querySelectorAll('.cb-file-viewer .cb-lt')].map(el => el.textContent).join('\\n')`), value);
       if (shots) await capture(`project-source-${name}-${dark ? "dark" : "light"}`);
       if (name === "index.HTML") {
         assert.equal(await evaluate("window.sourceRan"), undefined, "project HTML is shown as text, never run");
-        await wait(found(".sf-file-viewer", "type", "color"));
+        await wait(found(".cb-file-viewer", "type", "color"));
         await edit();
-        await wait(found(".sf-file-colors", "keyword", "let"));
+        await wait(found(".cb-file-colors", "keyword", "let"));
         await typeAtEnd("\n<!-- changed -->");
-        await wait(found(".sf-file-colors", "comment", "<!-- changed -->"));
+        await wait(found(".cb-file-colors", "comment", "<!-- changed -->"));
         if (shots) await capture(`project-source-html-edit-${dark ? "dark" : "light"}`);
         await harness("key", "Meta+z");
-        await wait(`${area}.value === ${JSON.stringify(value)} && !${node(".sf-file-dirty")}`);
+        await wait(`${area}.value === ${JSON.stringify(value)} && !${node(".cb-file-dirty")}`);
         await harness("key", "Escape");
       }
       await harness("key", "Escape");
-      await wait(`!${node(".sf-file-viewer")}`);
+      await wait(`!${node(".cb-file-viewer")}`);
     }
   }
   // Keys in a 1 MB file: from the key to the next frame.
@@ -856,9 +856,9 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
   console.log(`Chromium: key to frame in a 1 MB file: median ${times[20].toFixed(1)} ms, max ${times.at(-1).toFixed(1)} ms (40 keys)`);
   // Only the numbers in view are drawn, each beside its line.
   await evaluate(`(() => { const a = ${area}; a.scrollTop = 1000; a.dispatchEvent(new Event('scroll')); })()`);
-  await wait(`${node(".sf-file-gutter > div")}.textContent.startsWith('48\\n')`);
+  await wait(`${node(".cb-file-gutter > div")}.textContent.startsWith('48\\n')`);
   const aligned = await evaluate(`(() => {
-    const a = ${area}, numbers = ${node(".sf-file-gutter > div")}, css = getComputedStyle(a), line = parseFloat(css.lineHeight);
+    const a = ${area}, numbers = ${node(".cb-file-gutter > div")}, css = getComputedStyle(a), line = parseFloat(css.lineHeight);
     // Line 48's top in the text area, and the top of the number 48.
     const text = a.getBoundingClientRect().top + parseFloat(css.paddingTop) + 47 * line - a.scrollTop;
     return { drawn: numbers.textContent.split('\\n').length, offset: Math.abs(numbers.getBoundingClientRect().top - text) };
@@ -868,6 +868,6 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
   await harness("key", "Escape");
   await wait(question);
   await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
-  await wait(`!${node(".sf-file-viewer")}`);
+  await wait(`!${node(".cb-file-viewer")}`);
   console.log("Chromium: a project file is edited and saved; unsaved changes and a changed file ask first");
 }

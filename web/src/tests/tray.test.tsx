@@ -37,9 +37,9 @@ test("Kill goes only on a second press within three seconds", () => {
     act(() => { fireEvent.click(view.$(".pop > .mi.danger")!); });
   };
   kill();
-  expect(view.$(".sf-tray-kill")?.textContent).toBe("Kill? Press again");
+  expect(view.$(".cb-tray-kill")?.textContent).toBe("Kill? Press again");
   act(() => vi.advanceTimersByTime(killMs));
-  expect(view.$(".sf-tray-kill")).toBeNull();
+  expect(view.$(".cb-tray-kill")).toBeNull();
   // Kill after the three seconds asks again.
   kill();
   expect(view.sent).toEqual([]);
@@ -47,7 +47,7 @@ test("Kill goes only on a second press within three seconds", () => {
   // Kill in the menu is the second press too.
   kill();
   expect(view.sent).toEqual([{ ev: "action", id: "dock.tray", act: "tray.kill", value: "cedar", sf: "s1" }]);
-  expect(view.$(".sf-tray-kill")).toBeNull();
+  expect(view.$(".cb-tray-kill")).toBeNull();
   view.done();
 });
 
@@ -56,21 +56,21 @@ test("a frame that makes the tray read-only, stops the agent or drops its card d
   const arm = () => {
     view.menu("cedar");
     act(() => { fireEvent.click(view.$(".pop > .mi.danger")!); });
-    expect(view.$(".sf-tray-kill")).not.toBeNull();
+    expect(view.$(".cb-tray-kill")).not.toBeNull();
   };
   arm();
   view.frame(["set", "dock.tray", { readonly: true }]);
-  expect(view.$(".sf-tray-kill")).toBeNull();
+  expect(view.$(".cb-tray-kill")).toBeNull();
   view.frame(["set", "dock.tray", { readonly: false }]);
   // The confirm does not come back with the right to kill.
-  expect(view.$(".sf-tray-kill")).toBeNull();
+  expect(view.$(".cb-tray-kill")).toBeNull();
   arm();
   view.frame(["set", "dock.tray.cedar", { status: "stopped" }]);
-  expect(view.$(".sf-tray-kill")).toBeNull();
+  expect(view.$(".cb-tray-kill")).toBeNull();
   view.frame(["set", "dock.tray.cedar", { status: "running" }]);
   arm();
   view.frame(["del", "dock.tray.cedar"]);
-  expect(view.$(".sf-tray-kill")).toBeNull();
+  expect(view.$(".cb-tray-kill")).toBeNull();
   // An open menu goes with its card's offer: a stopped job's menu loses Cancel, a dropped card's menu closes.
   view.menu("cedar/b1");
   view.frame(["set", "dock.tray.cedar/b1", { status: "stopped" }]);
@@ -86,7 +86,7 @@ test("each card's menu offers what Tern's offers; the done card has none; a read
   const menus = Object.fromEntries(["cedar", "finch", "moss", "cedar/b1", "wren", "juniper"].map(ref => {
     view.menu(ref);
     const rows = view.rows();
-    act(() => { fireEvent.pointerDown(view.$(".sf-tray-backdrop")!); });
+    act(() => { fireEvent.pointerDown(view.$(".cb-tray-backdrop")!); });
     return [ref, rows];
   }));
   expect(menus).toEqual({
@@ -102,7 +102,7 @@ test("each card's menu offers what Tern's offers; the done card has none; a read
   view.frame(["set", "dock.tray", { readonly: true }]);
   view.menu("cedar");
   expect(view.rows()).toEqual(["Open chat"]);
-  expect(view.$(".sf-tray-tape")).toBeNull();
+  expect(view.$(".cb-tray-tape")).toBeNull();
   // Escape closes the menu and reaches no one.
   act(() => { fireEvent.keyDown(view.$(".pop > .mi")!, { key: "Escape" }); });
   expect(view.$(".pop")).toBeNull();
@@ -113,14 +113,14 @@ test("each card's menu offers what Tern's offers; the done card has none; a read
 test("the viewed agent's card is marked, MAIN is the way back, and the counts count the done card's agents", () => {
   const view = mount();
   expect(view.$('[data-id="dock.tray.juniper"]')!.className).toContain("viewed");
-  expect(view.$(".sf-tray-main")!.className).toContain("live");
-  expect([...view.$(".sf-tray-counts")!.children].map(span => `${span.getAttribute("data-status")} ${span.textContent}`))
+  expect(view.$(".cb-tray-main")!.className).toContain("live");
+  expect([...view.$(".cb-tray-counts")!.children].map(span => `${span.getAttribute("data-status")} ${span.textContent}`))
     .toEqual(["failed 1", "queued 1", "running 3", "done 4", "stopped 1"]);
   // Without the viewing header MAIN only says where the user is.
   view.frame(["del", "dock.line.focus"]);
-  expect(view.$(".sf-tray-main")!.className).not.toContain("live");
+  expect(view.$(".cb-tray-main")!.className).not.toContain("live");
   expect(view.$(".viewed")).toBeNull();
-  act(() => { fireEvent.click(view.$(".sf-tray-main")!); });
+  act(() => { fireEvent.click(view.$(".cb-tray-main")!); });
   expect(view.sent).toEqual([]);
   view.done();
 });
@@ -128,7 +128,7 @@ test("the viewed agent's card is marked, MAIN is the way back, and the counts co
 test("the cards come in a quarter second after the tray stops being quiet and fold nearly a second after it turns quiet", () => {
   vi.useFakeTimers();
   const view = mount();
-  const cards = () => !!view.$(".sf-tray-cards");
+  const cards = () => !!view.$(".cb-tray-cards");
   // While the composer views an agent the tray holds its cards up, quiet or not.
   view.frame(["set", "dock.tray", { quiet: true }]);
   act(() => vi.advanceTimersByTime(5000));
@@ -138,7 +138,7 @@ test("the cards come in a quarter second after the tray stops being quiet and fo
   expect(cards()).toBe(true);
   act(() => vi.advanceTimersByTime(1));
   expect(cards()).toBe(false);
-  expect(view.$(".sf-tray-dots")!.children).toHaveLength(8);
+  expect(view.$(".cb-tray-dots")!.children).toHaveLength(8);
   view.frame(["set", "dock.tray", { quiet: false }]);
   act(() => vi.advanceTimersByTime(249));
   expect(cards()).toBe(false);
@@ -153,7 +153,7 @@ test("the cards come in a quarter second after the tray stops being quiet and fo
   act(() => vi.advanceTimersByTime(950));
   expect(cards()).toBe(false);
   // A click on a dot brings the cards in while the user stays.
-  act(() => { fireEvent.click(view.$(".sf-tray-pip")!); });
+  act(() => { fireEvent.click(view.$(".cb-tray-pip")!); });
   expect(cards()).toBe(true);
   expect(view.sent).toEqual([]);
   view.done();
@@ -165,8 +165,8 @@ test("a short pane shrinks the cards to one line, then to the dots, so the trans
   const observers: (() => void)[] = [];
   vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { observers.push(run); } observe() {} disconnect() {} });
   // Supply the viewport and the measured full tier because jsdom does not lay them out.
-  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("sf-main-viewport") ? viewport : 0; } });
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("sf-tray-fit") ? fullTierHeight : 0; } });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("cb-main-viewport") ? viewport : 0; } });
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("cb-tray-fit") ? fullTierHeight : 0; } });
   try {
     const view = mount();
     const tray = () => view.$('[data-id="dock.tray"]')!.classList;
@@ -182,10 +182,10 @@ test("a short pane shrinks the cards to one line, then to the dots, so the trans
     expect(tray().contains("tier-row")).toBe(true);
     resize(transcript + 50);
     expect(tray().contains("tier-row")).toBe(true);
-    expect(view.$(".sf-tray-card.line")!.dataset.id).toBe("dock.tray.moss");
+    expect(view.$(".cb-tray-card.line")!.dataset.id).toBe("dock.tray.moss");
     resize(transcript + 10);
     expect(tray().contains("tier-row")).toBe(true);
-    act(() => { fireEvent.keyDown(view.$(".sf-ime")!, { key: "Tab" }); });
+    act(() => { fireEvent.keyDown(view.$(".cb-ime")!, { key: "Tab" }); });
     expect(tray().contains("tier-dots")).toBe(true);
     view.done();
   } finally {

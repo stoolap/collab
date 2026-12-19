@@ -38,16 +38,16 @@ const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark, col
     const selected = decoder.decode(bytes.subarray(a, b));
     const from = at;
     at = b;
-    return <span key={i}>{highlight(before, lang, from)}<span className="sf-em">{highlight(selected, lang, a)}</span></span>;
+    return <span key={i}>{highlight(before, lang, from)}<span className="cb-em">{highlight(selected, lang, a)}</span></span>;
   }) : undefined;
-  return <div className={classes("sf-ln", !!mark && "mk")} data-tone={tone(mark)}>
-    {gutter && <span className="sf-gut" aria-hidden="true">{lineNo}</span>}
-    <span className="sf-lt">{body}{colors && !bytes ? coloredLine(line, colors, row) : highlight(bytes && decoder ? decoder.decode(bytes.subarray(at)) : line, lang, at)}{extra > 0 && <span className="sf-elided">… {extra} more characters</span>}</span>
+  return <div className={classes("cb-ln", !!mark && "mk")} data-tone={tone(mark)}>
+    {gutter && <span className="cb-gut" aria-hidden="true">{lineNo}</span>}
+    <span className="cb-lt">{body}{colors && !bytes ? coloredLine(line, colors, row) : highlight(bytes && decoder ? decoder.decode(bytes.subarray(at)) : line, lang, at)}{extra > 0 && <span className="cb-elided">… {extra} more characters</span>}</span>
   </div>;
 });
 
 export function More({ count, open, tail, kind, toggle }: { count: number; open: boolean; tail?: boolean; kind: "ansi" | "code"; toggle(): void }) {
-  return <button type="button" className={classes("sf-more", `sf-${kind}-more`, open && "open", tail && "tail")} aria-expanded={open}
+  return <button type="button" className={classes("cb-more", `cb-${kind}-more`, open && "open", tail && "tail")} aria-expanded={open}
     onClick={e => { e.stopPropagation(); toggle(); }}>{open ? "Show less" : `${count} ${tail ? "earlier" : "more"} ${count === 1 ? "line" : "lines"}`}
     <Icon name={open || tail ? "chevron-up" : "chevron-down"} /></button>;
 }
@@ -71,15 +71,15 @@ export function CodeView({ node: { props: p }, attrs, colors, rowOffset = 0 }: {
   const open = expanded !== undefined && p.preview === expanded;
   const more = limit > 0 && lines.length > limit;
   const count = more && !open ? limit : lines.length;
-  return <div {...attrs} className={classes(attrs.className, "sf-output", gutter && "numbers", p.wrap !== false && "wrap", more && !open && "clamped", matches && "matches")}
-    style={{ ...attrs.style, "--sf-gw": `${String(valid ? nums.at(-1) : start + lines.length - 1).length + 1}ch` } as CSSProperties}>
-    {path && <div className="sf-code-head"><span className="sf-code-file" aria-hidden="true" /><span className="sf-code-path" title={path}><span className="dir">{path.slice(0, dir)}</span><span className="name">{path.slice(dir)}</span></span></div>}
-    <div className="sf-code-body"><div className="sf-code-lines">{lines.slice(0, count).map((value, i) => {
+  return <div {...attrs} className={classes(attrs.className, "cb-output", gutter && "numbers", p.wrap !== false && "wrap", more && !open && "clamped", matches && "matches")}
+    style={{ ...attrs.style, "--cb-gw": `${String(valid ? nums.at(-1) : start + lines.length - 1).length + 1}ch` } as CSSProperties}>
+    {path && <div className="cb-code-head"><span className="cb-code-file" aria-hidden="true" /><span className="cb-code-path" title={path}><span className="dir">{path.slice(0, dir)}</span><span className="name">{path.slice(dir)}</span></span></div>}
+    <div className="cb-code-body"><div className="cb-code-lines">{lines.slice(0, count).map((value, i) => {
       const n = valid ? nums[i] : start + i;
       const prev = valid && i > 0 ? nums[i - 1] : n - 1;
       const mark = marks.get(n);
       const gap = n !== prev + 1 && !(tone(mark) === "accent" && tone(marks.get(prev)) === "accent");
-      return <div key={n}>{gap && <div className="sf-ln sf-gap" aria-hidden="true">…</div>}<CodeLine value={value} lang={lang} lineNo={n} gutter={gutter} mark={mark} colors={colors} row={colors ? rowOffset + i : undefined} /></div>;
+      return <div key={n}>{gap && <div className="cb-ln cb-gap" aria-hidden="true">…</div>}<CodeLine value={value} lang={lang} lineNo={n} gutter={gutter} mark={mark} colors={colors} row={colors ? rowOffset + i : undefined} /></div>;
     })}</div></div>
     {more && <More count={lines.length - limit} kind="code" open={open} toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />}
   </div>;

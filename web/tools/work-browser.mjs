@@ -22,12 +22,12 @@ export async function verifyApprovalLooks({ evaluate, send }) {
       const scope = await evaluate(`(() => {
         const root = ${root};
         const style = el => getComputedStyle(el);
-        const selected = root.querySelector('.sf-tool-scope[aria-checked="true"]');
-        const other = root.querySelector('.sf-tool-scope[aria-checked="false"]');
+        const selected = root.querySelector('.cb-tool-scope[aria-checked="true"]');
+        const other = root.querySelector('.cb-tool-scope[aria-checked="false"]');
         const radio = selected.querySelector('.radio');
         const probe = document.createElement('i');
         selected.append(probe);
-        probe.style.color = 'var(--sf-c-accent)';
+        probe.style.color = 'var(--cb-c-accent)';
         const accent = style(probe).color;
         probe.style.color = 'var(--theme-muted)';
         const muted = style(probe).color;
@@ -39,10 +39,10 @@ export async function verifyApprovalLooks({ evaluate, send }) {
       assert.deepEqual(scope, { row: 30, border: "0px", clear: true, muted: true, radio: 16, ring: true }, `scope at ${scene}`);
       await draw(stripTool, dark);
       const strip = await evaluate(`(() => {
-        const strip = ${root}.querySelector('.sf-tool-ask.strip');
-        const icon = strip.querySelector('.sf-tool-ask-ic svg');
-        const text = strip.querySelector('.sf-tool-ask-text').getBoundingClientRect();
-        const foot = strip.querySelector('.sf-tool-ask-foot').getBoundingClientRect();
+        const strip = ${root}.querySelector('.cb-tool-ask.strip');
+        const icon = strip.querySelector('.cb-tool-ask-ic svg');
+        const text = strip.querySelector('.cb-tool-ask-text').getBoundingClientRect();
+        const foot = strip.querySelector('.cb-tool-ask-foot').getBoundingClientRect();
         return { icon: icon?.getBoundingClientRect().width, ring: getComputedStyle(strip).boxShadow.includes('inset'),
           fits: text.right <= foot.left && strip.scrollWidth === strip.clientWidth };
       })()`);
@@ -52,7 +52,7 @@ export async function verifyApprovalLooks({ evaluate, send }) {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
   try {
     await draw(scopesTool, false);
-    const marks = await evaluate(`(() => [...${root}.querySelectorAll('.sf-tool-scope .radio')].map(radio => {
+    const marks = await evaluate(`(() => [...${root}.querySelectorAll('.cb-tool-scope .radio')].map(radio => {
       const rim = getComputedStyle(radio), dot = getComputedStyle(radio, '::after');
       return { selected: radio.parentElement.getAttribute('aria-checked') === 'true',
         rim: rim.borderTopStyle === 'solid' && rim.borderTopWidth === '1px' && rim.borderTopColor !== rim.backgroundColor && rim.boxShadow === 'none',
@@ -80,23 +80,23 @@ export async function verifyWorkRows({ evaluate, send }) {
   const records = [out("o", { id: "work", mode: "inline" }), frame(1, [["add", "main", "work", null, { id: "main", k: "col", c: [edit, read, command] }]])];
   const inspect = () => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    const rows = [...root.querySelectorAll('.sf-work-step > .sf-tool-head, .sf-work-now > .sf-tool-head')];
+    const rows = [...root.querySelectorAll('.cb-work-step > .cb-tool-head, .cb-work-now > .cb-tool-head')];
     const box = el => {
       const r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, height: r.height };
     };
     const icon = row => box(row.querySelector('svg'));
     const card = root.querySelector('[data-id="command"]');
-    const head = card.querySelector('.sf-tool-head');
+    const head = card.querySelector('.cb-tool-head');
     const style = getComputedStyle(card);
     const visible = el => !!el?.getBoundingClientRect().height;
     return {
       rail: style.borderInlineStartWidth, fill: style.backgroundColor,
-      rows: rows.map(row => ({ box: box(row), icon: icon(row), label: box(row.querySelector('.sf-fold-label, .sf-tool-title')),
-        color: getComputedStyle(row.querySelector('.sf-work-line') ?? row).color })),
-      running: box(head), clock: visible(head.querySelector('.sf-tool-time')), output: visible(card.querySelector('.sf-tool-body')),
-      exit: visible(head.querySelector('.sf-tool-exit')), heading: root.querySelector('.sf-work-head').textContent,
-      shimmer: [...root.querySelectorAll('.sf-work-head-line .sf-fx-shimmer')].map(el =>
+      rows: rows.map(row => ({ box: box(row), icon: icon(row), label: box(row.querySelector('.cb-fold-label, .cb-tool-title')),
+        color: getComputedStyle(row.querySelector('.cb-work-line') ?? row).color })),
+      running: box(head), clock: visible(head.querySelector('.cb-tool-time')), output: visible(card.querySelector('.cb-tool-body')),
+      exit: visible(head.querySelector('.cb-tool-exit')), heading: root.querySelector('.cb-work-head').textContent,
+      shimmer: [...root.querySelectorAll('.cb-work-head-line .cb-fx-shimmer')].map(el =>
         `${el.textContent}:${el.getAnimations().some(a => a.playState === 'running')}`).join(),
       cmdTone: getComputedStyle(head.querySelector('.cmd')).color, flagsTone: getComputedStyle(head.querySelector('.flag')).color,
     };
@@ -119,24 +119,24 @@ export async function verifyWorkRows({ evaluate, send }) {
   const mixedGeometry = () => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const visible = el => el.getClientRects().length > 0;
-    const rows = [...root.querySelectorAll('.sf-thought-step, .sf-work-step > .sf-tool-head')].filter(visible);
-    const old = root.querySelector('.sf-fold-older');
-    const head = root.querySelector('.sf-work-head');
-    const header = head.querySelector('.sf-work-head-line') ?? head;
+    const rows = [...root.querySelectorAll('.cb-thought-step, .cb-work-step > .cb-tool-head')].filter(visible);
+    const old = root.querySelector('.cb-fold-older');
+    const head = root.querySelector('.cb-work-head');
+    const header = head.querySelector('.cb-work-head-line') ?? head;
     return {
       older: old.textContent, icons: old.querySelectorAll('svg').length,
       secondLine: old.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
       rows: rows.map(row => {
-        const marker = row.querySelector('.sf-thought-marker, .sf-fold-icon, svg');
+        const marker = row.querySelector('.cb-thought-marker, .cb-fold-icon, svg');
         const tag = marker.tagName.toLowerCase();
         const emblem = tag === 'svg' ? marker : marker.querySelector('svg');
         const icon = marker.getBoundingClientRect();
         const { height, top, bottom } = row.getBoundingClientRect();
-        const label = row.querySelector('.sf-head, .sf-fold-label, p').getBoundingClientRect();
+        const label = row.querySelector('.cb-head, .cb-fold-label, p').getBoundingClientRect();
         const body = row.querySelector('p')?.getBoundingClientRect();
-        const command = row.querySelector('.sf-fold-detail');
+        const command = row.querySelector('.cb-fold-detail');
         return { center: icon.left + icon.width / 2, y: icon.top + icon.height / 2 - top,
-          label: label.x, body: body?.x, top, bottom, height, brain: row.matches('.sf-thought-step') && !!emblem,
+          label: label.x, body: body?.x, top, bottom, height, brain: row.matches('.cb-thought-step') && !!emblem,
           commandFont: command && getComputedStyle(command).fontFamily, labelFont: getComputedStyle(row).fontFamily };
       }),
     };
@@ -152,7 +152,7 @@ export async function verifyWorkRows({ evaluate, send }) {
     // Tern's sweep: in 2 s the band's middle goes from a band's width before the text to as far past it, over the third text tone.
     const sweep = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const el = root.querySelector('.sf-work-head-line .sf-fx-shimmer');
+      const el = root.querySelector('.cb-work-head-line .cb-fx-shimmer');
       const [animation] = el.getAnimations();
       animation.pause();
       const style = getComputedStyle(el);
@@ -205,12 +205,12 @@ export async function verifyWorkRows({ evaluate, send }) {
     assert.equal(settled.rows[2].label.x, active.rows[2].label.x);
     assert.equal(settled.rows[2].box.y, active.rows[2].box.y);
     const at = await evaluate(`(() => {
-      const r = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="command"] .sf-work-line').getBoundingClientRect();
+      const r = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="command"] .cb-work-line').getBoundingClientRect();
       return { x: r.right - 5, y: r.top + r.height / 2 };
     })()`);
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
-    assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.sf-work-line')[2].getAttribute('aria-expanded')`), "true");
+    assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.cb-work-line')[2].getAttribute('aria-expanded')`), "true");
     await evaluate(`window.drawKind(${JSON.stringify(mixedRecords)}, false, 200, { reader: true, height: 700 })`);
     const group = await evaluate(`(${mixedGeometry})()`);
     const got = `${width}px: ${JSON.stringify(group)}`;
@@ -247,26 +247,26 @@ export async function verifyTaskList({ evaluate, send }) {
     ["add", "dock", "tasks", null, { id: "dock", k: "col", c: [{ id: "hud", k: "checklist", p: { mode: "hud", phases } }] }]] })];
   const inspect = async () => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    root.querySelector('.sf-ck-pill').click();
+    root.querySelector('.cb-ck-pill').click();
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     const box = el => el.getBoundingClientRect();
-    return [root.querySelector('[data-id="full"]'), root.querySelector('.sf-ck-pop')].map(list => {
+    return [root.querySelector('[data-id="full"]'), root.querySelector('.cb-ck-pop')].map(list => {
       const frame = box(list);
       return {
         sideways: list.scrollWidth - list.clientWidth,
-        heads: [...list.querySelectorAll('.sf-ck-ph')].map(head => {
-          const title = head.querySelector('.t'), count = box(head.querySelector('.n')), ring = box(head.querySelector('.sf-ring'));
+        heads: [...list.querySelectorAll('.cb-ck-ph')].map(head => {
+          const title = head.querySelector('.t'), count = box(head.querySelector('.n')), ring = box(head.querySelector('.cb-ring'));
           return { height: Math.round(box(head).height), oneLine: Math.round(box(title).height) <= parseFloat(getComputedStyle(title).lineHeight),
             count: count.width > 0 && count.right <= frame.right, ring: Math.abs(ring.y + ring.height / 2 - (box(head).y + box(head).height / 2)) < 1,
             text: box(title).x };
         }),
-        items: [...list.querySelectorAll('.sf-ck-item')].map(row => {
-          const mark = box(row.querySelector('.sf-ck-g')), text = box(row.querySelector('.sf-ck-t')), note = row.querySelector('.sf-ck-note');
+        items: [...list.querySelectorAll('.cb-ck-item')].map(row => {
+          const mark = box(row.querySelector('.cb-ck-g')), text = box(row.querySelector('.cb-ck-t')), note = row.querySelector('.cb-ck-note');
           return { state: row.className.split(' st-')[1], mark: mark.x, width: Math.round(mark.width), text: Math.round(text.x),
             note: note ? Math.round(box(note).x) : Math.round(text.x), high: box(row).height >= 24,
             centred: Math.abs(mark.y + mark.height / 2 - (text.y + text.height / 2)) < 1, inside: box(row).right <= frame.right + 0.5,
-            filled: getComputedStyle(row.querySelector('.sf-ck-g')).backgroundColor !== 'rgba(0, 0, 0, 0)',
-            icon: !!row.querySelector('.sf-ck-g svg, .sf-ck-g .dot') || /pending/.test(row.className) };
+            filled: getComputedStyle(row.querySelector('.cb-ck-g')).backgroundColor !== 'rgba(0, 0, 0, 0)',
+            icon: !!row.querySelector('.cb-ck-g svg, .cb-ck-g .dot') || /pending/.test(row.className) };
         }),
       };
     });

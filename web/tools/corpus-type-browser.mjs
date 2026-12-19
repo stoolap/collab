@@ -7,25 +7,25 @@ import { readJsonl } from "./kind-browser.mjs";
 // computed font. This catches a valid measure used on the wrong element too.
 function typeErrors(root) {
   const ui = [14, 20, 400], detail = [13, 18, 400], badge = [12, 16, 500];
-  const bold = el => el.closest('strong, b, .sf-t-strong, .strong-line');
+  const bold = el => el.closest('strong, b, .cb-t-strong, .strong-line');
   const weight = (role, value) => [role[0], role[1], value];
   function role(el) {
     const within = selector => el.closest(selector);
     // These glyphs and data cells use component-specific measures. Do not
     // exempt a whole message, tool, picker, chart, or code card around them.
-    if (within('svg title, .av-face, .pk-mark, .sf-tool-st, .sf-in-stepb, .sf-term-clip .tv-mini, .sf-md pre, .sf-code-lines, .sf-diff-lines')) return null;
+    if (within('svg title, .av-face, .cb-picker-mark, .cb-tool-st, .cb-in-stepb, .cb-term-clip .tv-mini, .cb-md pre, .cb-code-lines, .cb-diff-lines')) return null;
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
     if (within('[data-role="collab.choice.tag"]')) return [13, 20, 600];
     if (within('[data-role="collab.question.heading"], .q-prompt')) return weight(ui, 600);
     // Thought step titles stay muted and regular; bold body spans are separate.
-    if (within('[data-chat-part="thought"] .sf-section-head .sf-head')) return ui;
-    if (within('.kbd, .sf-badge, .sf-tool-askchip, .sf-tool-exit, .sf-tray-counts, .sf-tray-main-label, .sf-tray-tape, .pk-gc, .sf-tape-live, .sf-tape-badge, .sf-tape-cat, .sf-tape-lg, .sf-tape-sl, .sf-tape-tick')) {
-      return within('.sf-tape-tick.now') ? weight(badge, 600) : badge;
+    if (within('[data-chat-part="thought"] .cb-section-head .cb-head')) return ui;
+    if (within('.kbd, .cb-badge, .cb-tool-askchip, .cb-tool-exit, .cb-tray-counts, .cb-tray-main-label, .cb-tray-tape, .cb-picker-gc, .cb-tape-live, .cb-tape-badge, .cb-tape-cat, .cb-tape-lg, .cb-tape-sl, .cb-tape-tick')) {
+      return within('.cb-tape-tick.now') ? weight(badge, 600) : badge;
     }
-    if (within('.sf-md')) {
-      const pane = within('.sf-overlay.at-side');
+    if (within('.cb-md')) {
+      const pane = within('.cb-overlay.at-side');
       const thought = within('[data-chat-part="thought"]');
-      const note = within('.sf-msg-body > .sf-card.collapsible');
+      const note = within('.cb-msg-body > .cb-card.collapsible');
       const base = thought ? ui : pane || note ? [14, 22, 400] : [16, 26, 400];
       const heading = within('h1, h2, h3, h4');
       if (heading?.matches('h1')) return pane ? [19.25, 22 * 30 / 26, 600] : [22, 30, 600];
@@ -34,41 +34,41 @@ function typeErrors(root) {
       if (within('th')) return weight(base, 500);
       return heading || bold(el) ? weight(base, 600) : base;
     }
-    if (within('.sf-ed-text')) {
-      if (within('.sf-input')) return ui;
-      if (within('.sf-overlay.at-side')) return [14, 22, 400];
-      if (within('.sf-dock')) return [16, 24, 400];
+    if (within('.cb-ed-text')) {
+      if (within('.cb-input')) return ui;
+      if (within('.cb-overlay.at-side')) return [14, 22, 400];
+      if (within('.cb-dock')) return [16, 24, 400];
       return ui;
     }
-    if (within('.sf-stat-value')) return [22, 30, 600];
-    if (within('.sf-tape-title')) return [19, 27, 600];
+    if (within('.cb-stat-value')) return [22, 30, 600];
+    if (within('.cb-tape-title')) return [19, 27, 600];
     // Tern's notice: the title in the detail size on a body line, the details in the badge size below it.
     if (within('.toast-head')) return [13, 20, 400];
     if (within('.toast-sub')) return [12, 18, 400];
     // Tern's Members preview: a smaller name and small effort and role chips.
-    if (within('.pk-pv .sf-agent-name')) return [13, 20, 600];
-    if (within('.pk-pv .sf-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .sf-button')) return [12, 18, 500];
+    if (within('.cb-picker-pv .cb-agent-name')) return [13, 20, 600];
+    if (within('.cb-picker-pv .cb-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .cb-button')) return [12, 18, 500];
     // The approval card's question is medium, as in Tern's chat.
-    if (within('.st-ask .sf-tool-title')) return weight(ui, 500);
-    if (within('.sf-msg-author, .sf-ov-title, .sf-agent-name, .sf-ck-item.st-active .sf-ck-t, .sf-ck-ph .t, .sf-empty-title, .pk-title .t, .sf-tape-insp-title, .sf-tape-nm, .sf-section-head .sf-head, [data-role="omp.tray.name"], [data-role="omp.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
-    if (within('.sf-stat-label, .sf-ck-pill, .sf-ck-ph .n, .sf-tray-word, .sf-seg.sf-act .sf-seg-t, .pk-scope .meta, .pk-tab .n, .pk-schip, .pk-lv-step')) return weight(detail, 500);
-    if (within('.sf-tape-time, .sf-tape-eyebrow, .sf-tape-axis-h, .pk-gl, .pk-sgh')) return weight(detail, 600);
-    if (within('.pk-fh')) return weight(badge, 600);
-    if (within(`.sf-elapsed, .sf-msg-stamp, .sf-msg-time, .sf-msg-status,
-      .sf-tool-time, .sf-tool-meta, .sf-tool-note, .sf-tool-target :is(.dir, .ln, .q, .op), .sf-fold-older,
-      .sf-mt-lbl, .sf-mt-total, .pk-count, .pk-title .sub, .sf-in-well, .sf-ov-meta, .sf-agent-summary .time,
-      .sf-stat-sub, .sf-ck-note, .sf-field-note, .sf-chart .sum, .sf-seg-t, .sf-tape-key, .pk-fact,
-      .sf-tape :is(.sf-tape-meta, .sf-tape-log-n, .sf-tape-n, .sf-tape-mode, .sf-tape-el, .sf-tape-call-d, .sf-tape-insp-meta),
+    if (within('.st-ask .cb-tool-title')) return weight(ui, 500);
+    if (within('.cb-msg-author, .cb-ov-title, .cb-agent-name, .cb-ck-item.st-active .cb-ck-t, .cb-ck-ph .t, .cb-empty-title, .cb-picker-title .t, .cb-tape-insp-title, .cb-tape-nm, .cb-section-head .cb-head, [data-role="omp.tray.name"], [data-role="omp.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
+    if (within('.cb-stat-label, .cb-ck-pill, .cb-ck-ph .n, .cb-tray-word, .cb-seg.cb-act .cb-seg-t, .cb-picker-scope .meta, .cb-picker-tab .n, .cb-picker-schip, .cb-picker-lv-step')) return weight(detail, 500);
+    if (within('.cb-tape-time, .cb-tape-eyebrow, .cb-tape-axis-h, .cb-picker-gl, .cb-picker-sgh')) return weight(detail, 600);
+    if (within('.cb-picker-fh')) return weight(badge, 600);
+    if (within(`.cb-elapsed, .cb-msg-stamp, .cb-msg-time, .cb-msg-status,
+      .cb-tool-time, .cb-tool-meta, .cb-tool-note, .cb-tool-target :is(.dir, .ln, .q, .op), .cb-fold-older,
+      .cb-mt-lbl, .cb-mt-total, .cb-picker-count, .cb-picker-title .sub, .cb-in-well, .cb-ov-meta, .cb-agent-summary .time,
+      .cb-stat-sub, .cb-ck-note, .cb-field-note, .cb-chart .sum, .cb-seg-t, .cb-tape-key, .cb-picker-fact,
+      .cb-tape :is(.cb-tape-meta, .cb-tape-log-n, .cb-tape-n, .cb-tape-mode, .cb-tape-el, .cb-tape-call-d, .cb-tape-insp-meta),
       :is([data-role="omp.tray.doing"], [data-role="omp.tray.model"], [data-role="omp.tray.runs"], [data-role="omp.tray.id"]),
-      [data-role="collab.setup.note"], .sf-msg-body > .sf-row[data-id$=".plan"] > .sf-text`)) return detail;
+      [data-role="collab.setup.note"], .cb-msg-body > .cb-row[data-id$=".plan"] > .cb-text`)) return detail;
     // The day label shares the width and height of one calendar cell.
-    if (within('.sf-chart .rl')) return [12, within('.sf-chart[data-size="sm"]') ? 8 : within('.sf-chart[data-size="lg"]') ? 13 : 11, 400];
-    if (within('.sf-chart .ml, [data-role="collab.version"]')) return weight(badge, 400);
+    if (within('.cb-chart .rl')) return [12, within('.cb-chart[data-size="sm"]') ? 8 : within('.cb-chart[data-size="lg"]') ? 13 : 11, 400];
+    if (within('.cb-chart .ml, [data-role="collab.version"]')) return weight(badge, 400);
     // A card head reads as body text, as in Tern; a strong span in it (a closing note's author) stays bold.
-    if (within('.sf-card-head :is(.sf-head, .sf-card-meta)')) return bold(el) ? weight(ui, 600) : ui;
-    if (within('.sf-field-t')) return weight(ui, 500);
-    if (within('.sf-work-line, .sf-work-head, .sf-tool-target, .sf-tool-title')) return ui;
-    if (within('.sf-more, .sf-code-more, .sf-ansi-more, .sf-tape-zv, .sf-button[data-size="sm"]')) return weight(detail, 500);
+    if (within('.cb-card-head :is(.cb-head, .cb-card-meta)')) return bold(el) ? weight(ui, 600) : ui;
+    if (within('.cb-field-t')) return weight(ui, 500);
+    if (within('.cb-work-line, .cb-work-head, .cb-tool-target, .cb-tool-title')) return ui;
+    if (within('.cb-more, .cb-code-more, .cb-ansi-more, .cb-tape-zv, .cb-button[data-size="sm"]')) return weight(detail, 500);
     if (within('button, [role="button"]')) return weight(ui, 500);
     return bold(el) ? weight(ui, 600) : ui;
   }
@@ -97,9 +97,9 @@ async function verifyDockTypography(evaluate, send) {
     ['[data-role="omp.hud.todo"] .t', '13px/18px/500'],
     ['[data-role="omp.hud.todo"] .n', '13px/18px/500'],
     ['[data-role="omp.working.label"]', '14px/20px/400'],
-    ['[data-role="omp.hud.progress"] .sf-text', '14px/20px/400'],
-    ['[data-role="omp.hud.progress"] .sf-elapsed', '13px/18px/400'],
-    ['.sf-dock .sf-ed-ph', '16px/24px/400'],
+    ['[data-role="omp.hud.progress"] .cb-text', '14px/20px/400'],
+    ['[data-role="omp.hud.progress"] .cb-elapsed', '13px/18px/400'],
+    ['.cb-dock .cb-ed-ph', '16px/24px/400'],
   ];
   for (const width of [360, 1100]) for (const dark of [false, true]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });

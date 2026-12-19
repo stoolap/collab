@@ -26,7 +26,7 @@ const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarge
 // The Reader's dock height does not inherit, so a new height does not restyle every node of a long transcript.
 // Chromium ignores @property in a shadow root's sheet; a registration is global.
 try {
-  CSS.registerProperty({ name: "--sf-dock-height", syntax: "<length>", inherits: false, initialValue: "0px" });
+  CSS.registerProperty({ name: "--cb-dock-height", syntax: "<length>", inherits: false, initialValue: "0px" });
 } catch { /* registered already, or a browser without registerProperty: the height then inherits as before */ }
 
 const jumpName = "Jump to end";
@@ -67,7 +67,7 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
   const renderer = byRole?.View ? byRole as Renderer : kind;
   const attrs = attrsFor(node, !!renderer);
   if (mark) attrs.className += ` ${mark}`;
-  if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="sf-unsupported-label">Unsupported: {node.kind}{
+  if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="cb-unsupported-label">Unsupported: {node.kind}{
     (text(node.props.head) || text(node.props.title)) && <> — {text(node.props.head) || text(node.props.title)}</>}</div>{children}</div>;
   const action = (current: typeof node) => {
     const actions = current.props.actions;
@@ -78,7 +78,7 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
   const press = (resolve: typeof action, activate: (action: string) => void) => store.press(id, resolve, activate);
   const click = action(node);
   if (click && click !== "toggle" && !renderer.ownClick) {
-    attrs.className += " sf-act";
+    attrs.className += " cb-act";
     // Tern sends `select` and `activate` as their own events, naming the node as the item.
     const events = press(action, act => {
       rail?.(id);
@@ -120,9 +120,9 @@ function ReaderRail({ store, surface, options, version, expanded, canExpand, tog
   const opened = useCallback((id: string) => {
     watched.current?.();
     const el = surface.current;
-    const layer = el?.querySelector<HTMLElement>(":scope > .sf-layer");
+    const layer = el?.querySelector<HTMLElement>(":scope > .cb-layer");
     const trigger = layer && el && byData(el, "id", id);
-    watched.current = trigger && layer && !trigger.closest(".sf-rail-status") ? watchRailPanel(trigger, layer) : undefined;
+    watched.current = trigger && layer && !trigger.closest(".cb-rail-status") ? watchRailPanel(trigger, layer) : undefined;
   }, [surface]);
   return <Rail options={options} version={version} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
     expanded={expanded} canExpand={canExpand} toggle={toggle} />;
@@ -144,7 +144,7 @@ function Region({ store, id, scope, app, fold, reveal, reading }: {
     if (node || roots.length) store.enableSheetMotionAfterPaint();
   }, [store, node, roots]);
   const children = reading && node ? readerDockChildren(node.children, store.node) : node?.children;
-  return <div ref={region} className={classes("sf-region", `sf-${id}`, store.surface.options.font === "sans" && "sf-sans")}
+  return <div ref={region} className={classes("cb-region", `cb-${id}`, store.surface.options.font === "sans" && "cb-sans")}
     data-scope={scope} data-surface={text(store.surface.options.role)} data-role={text(node?.props.role)} data-app={app}>
     {id === "main" && fold && (fold.foldWork || fold.foldThinking)
       ? <FoldedMain store={store} root={region} options={fold} reveal={reveal} render={render} />
@@ -154,11 +154,11 @@ function Region({ store, id, scope, app, fold, reveal, reading }: {
 }
 
 // The one place that decides whether a side panel sits beside the conversation or over it. Beside, the
-// conversation and the dock move aside (`--sf-reader-left` and `--sf-reader-right`) and the surface has
+// conversation and the dock move aside (`--cb-reader-left` and `--cb-reader-right`) and the surface has
 // `data-sheet="beside"`, so the composer keeps its typing. Over, the full-height panel covers the dock as in Tern.
 function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewStore, panelWidthKey?: string) {
   if (typeof ResizeObserver === "undefined") return;
-  const side = ":scope > .sf-overlay.at-side:is(.side-left, .side-right):not(.modal, .sf-hidden, .sf-sheet-exit)";
+  const side = ":scope > .cb-overlay.at-side:is(.side-left, .side-right):not(.modal, .cb-hidden, .cb-sheet-exit)";
   const widths = panelWidthKey ? panelWidths(panelWidthKey) : undefined;
   type Panel = { el: HTMLElement; card: HTMLElement; right: boolean; resize?: ReturnType<typeof resizePanel> };
   let panels: Panel[] = [];
@@ -181,18 +181,18 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
       }
       // Beside only while the composer's whole column still fits; otherwise the panel opens over and nothing moves.
       // The persistent file tree can share the window with a narrower conversation.
-      const reserved = panels.length === 1 && getComputedStyle(panels[0].el).getPropertyValue("--sf-file-pane-beside") === "1";
+      const reserved = panels.length === 1 && getComputedStyle(panels[0].el).getPropertyValue("--cb-file-pane-beside") === "1";
       if (!reserved && room < end) start = end = 0;
     }
     // Let each panel keep its finish on the copy that animates out.
     for (const { el } of panels) el.toggleAttribute("data-beside", start > 0 || end > 0);
     if (left === start && right === end) return;
-    const main = kind && store.sheetMotionReady && !reduceSheetMotion(surface) && surface.querySelector<HTMLElement>(".sf-main");
+    const main = kind && store.sheetMotionReady && !reduceSheetMotion(surface) && surface.querySelector<HTMLElement>(".cb-main");
     const before = main && main.getBoundingClientRect();
     moving.forEach(animation => animation.cancel());
     moving = [];
-    if (left !== start) surface.style.setProperty("--sf-reader-left", `${start}px`);
-    if (right !== end) surface.style.setProperty("--sf-reader-right", `${end}px`);
+    if (left !== start) surface.style.setProperty("--cb-reader-left", `${start}px`);
+    if (right !== end) surface.style.setProperty("--cb-reader-right", `${end}px`);
     if (start || end) surface.dataset.sheet = "beside";
     else delete surface.dataset.sheet;
     left = start; right = end;
@@ -205,14 +205,14 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
   function watch() {
     changed.disconnect();
     changed.observe(layer, { childList: true });
-    for (const el of layer.children) if (el.classList.contains("sf-overlay") && !el.classList.contains("sf-sheet-exit")) {
+    for (const el of layer.children) if (el.classList.contains("cb-overlay") && !el.classList.contains("cb-sheet-exit")) {
       changed.observe(el, { attributes: true, attributeFilter: ["class"] });
     }
     sizes.disconnect();
     const previous = panels;
     panels = [];
     for (const el of layer.querySelectorAll<HTMLElement>(side)) {
-      const card = el.querySelector<HTMLElement>(":scope > .sf-ov-card");
+      const card = el.querySelector<HTMLElement>(":scope > .cb-ov-card");
       if (!card) continue;
       const right = el.classList.contains("side-right");
       const existing = previous.find(panel => panel.el === el && panel.card === card && panel.right === right);
@@ -232,8 +232,8 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
     sizes.disconnect(); changed.disconnect();
     panels.forEach(panel => panel.resize?.dispose());
     moving.forEach(animation => animation.cancel());
-    surface.style.removeProperty("--sf-reader-left");
-    surface.style.removeProperty("--sf-reader-right");
+    surface.style.removeProperty("--cb-reader-left");
+    surface.style.removeProperty("--cb-reader-right");
     delete surface.dataset.sheet;
   };
 }
@@ -317,9 +317,9 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     const view = scroller.current!;
     const content = body.current!;
     const host = surface.current!;
-    const dock = reading ? host.querySelector<HTMLElement>(":scope > .sf-dock") : null;
+    const dock = reading ? host.querySelector<HTMLElement>(":scope > .cb-dock") : null;
     // WebKit can report the new value for an explicit inherit but keep its consumers at zero.
-    const parts = dock && host.querySelectorAll<HTMLElement>(".sf-main-viewport, .sf-main-content, .sf-main-floats, .sf-main-fade");
+    const parts = dock && host.querySelectorAll<HTMLElement>(".cb-main-viewport, .cb-main-content, .cb-main-floats, .cb-main-fade");
     let overlap = 0;
     function syncDock() {
       if (!dock || !parts) return;
@@ -327,7 +327,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       if (height === overlap) return;
       overlap = height;
       const value = `${height}px`;
-      for (let i = 0; i < parts.length; i++) parts[i].style.setProperty("--sf-dock-height", value);
+      for (let i = 0; i < parts.length; i++) parts[i].style.setProperty("--cb-dock-height", value);
     }
     syncDock();
     if (dock && view.hasAttribute("data-following")) followEnd();
@@ -345,40 +345,40 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     if (dock) observer.observe(dock, { box: "border-box" });
     return () => {
       observer.disconnect();
-      parts?.forEach(part => part.style.removeProperty("--sf-dock-height"));
+      parts?.forEach(part => part.style.removeProperty("--cb-dock-height"));
     };
   }, [followEnd, reading, updateJump]);
   useLayoutEffect(() => {
     const el = surface.current!;
-    const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .sf-layer");
+    const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .cb-layer");
     if (layer) return fitReaderPanels(el, layer, store, panelWidthKey);
   }, [reader, mode, store, panelWidthKey]);
   const regions = <>
-    <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-    <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+    <textarea className="cb-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+    <input className="cb-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     {rail && !!toolbar.width && <ReaderRail store={store} surface={surface} options={rail} version={version} {...toolbar} />}
-    <div className="sf-main-area">
-      <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
-        <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
-        {reading && <div className="sf-main-fade" aria-hidden="true" />}
+    <div className="cb-main-area">
+      <div className="cb-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
+        <div className="cb-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
+        {reading && <div className="cb-main-fade" aria-hidden="true" />}
       </div>
-      <div className="sf-main-floats">
-        <ScrollJump className="sf-main-jump" ref={jump} hidden aria-label={jumpName}
+      <div className="cb-main-floats">
+        <ScrollJump className="cb-main-jump" ref={jump} hidden aria-label={jumpName}
           onPointerEnter={e => { if (e.pointerType !== "touch") expandJump(e.currentTarget, true); }}
           onPointerLeave={e => { if (!e.currentTarget.matches(":focus-visible")) expandJump(e.currentTarget, false); }}
           onFocus={e => { if (e.currentTarget.matches(":focus-visible")) expandJump(e.currentTarget, true); }}
           onBlur={e => { if (!e.currentTarget.matches(":hover")) expandJump(e.currentTarget, false); }}
           onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
           onPointerUp={e => e.stopPropagation()}
-          onClick={e => { e.stopPropagation(); followEnd(); }}><span className="sf-jump-label" aria-hidden="true" /></ScrollJump>
+          onClick={e => { e.stopPropagation(); followEnd(); }}><span className="cb-jump-label" aria-hidden="true" /></ScrollJump>
         <ToastLayer />
       </div>
     </div>
     <Region store={store} id="dock" scope={scope} app={app} reading={reading} />
     <Region store={store} id="layer" scope={scope} app={app} />
   </>;
-  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
-    style={toolbar.width ? { "--sf-rail-width": `${toolbar.width}px` } as CSSProperties : undefined}
+  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("cb-surface", reading && "cb-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
+    style={toolbar.width ? { "--cb-rail-width": `${toolbar.width}px` } as CSSProperties : undefined}
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <RailExtras.Provider value={toolbar.width ? rail?.extras : undefined}>
       {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}

@@ -17,11 +17,11 @@ function Capsule({ card, child, useNodeValue, ...attrs }: Pick<NodeView, "child"
   ComponentPropsWithoutRef<"button"> & { card: Card }) {
   const value = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value));
   const name = `@${card.ref}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}`;
-  return <button {...attrs} className="sf-member-capsule" type="button" data-member={card.ref} data-status={card.status}
+  return <button {...attrs} className="cb-member-capsule" type="button" data-member={card.ref} data-status={card.status}
     data-waiting={card.waiting || undefined} aria-label={name}>
-    <span className="sf-member-avatar">{child(part(card, "avatar"))}</span><span className="sf-member-name">{card.ref}</span>
-    <span className="sf-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>
-      <i style={{ "--sf-member-share": Math.min(1, value ?? 0) } as CSSProperties} /></span>
+    <span className="cb-member-avatar">{child(part(card, "avatar"))}</span><span className="cb-member-name">{card.ref}</span>
+    <span className="cb-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>
+      <i style={{ "--cb-member-share": Math.min(1, value ?? 0) } as CSSProperties} /></span>
   </button>;
 }
 
@@ -30,16 +30,16 @@ const shortCount = (value: number) => value < 1000 ? String(value)
   : value < 1_000_000 ? `${Math.round(value / 100) / 10}k` : `${Math.round(value / 100_000) / 10}m`;
 
 function DetailRow({ icon, label, children, value }: { icon: string; label?: string; children?: ReactNode; value?: ReactNode }) {
-  return <div className="sf-member-detail-row">
-    <span className="sf-member-row-mark" aria-hidden="true"><Icon name={icon} /></span>
-    <span className="sf-member-row-label">{label && <strong>{label}</strong>}{children}</span>
-    {value !== undefined && <span className="sf-member-row-value">{value}</span>}
+  return <div className="cb-member-detail-row">
+    <span className="cb-member-row-mark" aria-hidden="true"><Icon name={icon} /></span>
+    <span className="cb-member-row-label">{label && <strong>{label}</strong>}{children}</span>
+    {value !== undefined && <span className="cb-member-row-value">{value}</span>}
   </div>;
 }
 
 function Gauge({ label, icon, share, cache, children }: { label: string; icon: string; share?: number; cache?: "warm" | "cold"; children: ReactNode }) {
   return <DetailRow label={label} icon={icon} value={children}>{share === undefined ? null :
-    <span className="sf-member-detail-meter" aria-hidden="true" data-cache={cache} style={{ "--sf-member-share": clamp01(share) } as CSSProperties}><i /></span>}
+    <span className="cb-member-detail-meter" aria-hidden="true" data-cache={cache} style={{ "--cb-member-share": clamp01(share) } as CSSProperties}><i /></span>}
   </DetailRow>;
 }
 
@@ -65,18 +65,18 @@ const effortLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 // The tooltip opens under its icon, centred on it, and shifts only as far as keeps it inside the card.
 function placeTip(button: HTMLElement) {
-  const tip = button.querySelector<HTMLElement>(".sf-rail-tip"), card = button.closest(".sf-member-detail");
+  const tip = button.querySelector<HTMLElement>(".cb-rail-tip"), card = button.closest(".cb-member-detail");
   if (!tip || !card) return;
   const edge = card.getBoundingClientRect(), own = button.getBoundingClientRect(), width = tip.offsetWidth;
   const centred = own.left + own.width / 2 - width / 2;
   const left = Math.max(edge.left, Math.min(centred, edge.right - width));
-  tip.style.setProperty("--sf-member-tip-shift", `${left - centred}px`);
+  tip.style.setProperty("--cb-member-tip-shift", `${left - centred}px`);
 }
 
 function DetailAction({ icon, label, onClick, stop }: { icon: string; label: string; onClick: () => void; stop?: boolean }) {
   return <button type="button" aria-label={label} data-stop={stop || undefined} onClick={onClick}
     onPointerEnter={event => placeTip(event.currentTarget)} onFocus={event => placeTip(event.currentTarget)}>
-    <Icon name={icon} /><span className="sf-rail-tip" role="tooltip">{label}</span>
+    <Icon name={icon} /><span className="cb-rail-tip" role="tooltip">{label}</span>
   </button>;
 }
 
@@ -127,45 +127,45 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
   const gauges = context !== undefined || used !== undefined || !!stats || !!cache || !!effort;
   const ahead = number(branch?.ahead) ?? 0, behind = number(branch?.behind) ?? 0;
   return <>
-    <div className="sf-member-detail-head">
-      <div className="sf-member-detail-member">
-        <span className="sf-member-detail-avatar">{child(part(card, "avatar"))}</span>
-        <div className="sf-member-detail-identity">
-          <div className="sf-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}{model && <span>· {model}</span>}</div>
-          <div className="sf-member-detail-status">{now}{elapsed && <> · {child(elapsed)}</>}</div>
+    <div className="cb-member-detail-head">
+      <div className="cb-member-detail-member">
+        <span className="cb-member-detail-avatar">{child(part(card, "avatar"))}</span>
+        <div className="cb-member-detail-identity">
+          <div className="cb-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}{model && <span>· {model}</span>}</div>
+          <div className="cb-member-detail-status">{now}{elapsed && <> · {child(elapsed)}</>}</div>
         </div>
       </div>
       {actions}
     </div>
-    <div className="sf-member-detail-body">
-      {failure && <div className="sf-member-detail-section"><DetailRow icon="warn">{child(failure)}</DetailRow></div>}
-      {gauges && <div className="sf-member-detail-section">
+    <div className="cb-member-detail-body">
+      {failure && <div className="cb-member-detail-section"><DetailRow icon="warn">{child(failure)}</DetailRow></div>}
+      {gauges && <div className="cb-member-detail-section">
         {(context !== undefined || used !== undefined) && <Gauge label="Context" icon="gauge" share={context}>
           {[context === undefined ? "" : percent(context), used === undefined ? "" : `${shortCount(used)}${limit ? ` of ${shortCount(limit)}` : " tokens"}`]
             .filter(Boolean).join(" · ")}
         </Gauge>}
         {context === undefined && used === undefined && stats && <DetailRow label="Context" icon="gauge" value={stats} />}
         {cache && <CacheGauge cache={cache} />}
-        {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="sf-member-effort" aria-hidden="true">
+        {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="cb-member-effort" aria-hidden="true">
           {effortLevels.map((level, i) => <i key={level} data-lit={i <= effortLevels.indexOf(effort) || effort === "persistent" || undefined} />)}
         </span></DetailRow>}
       </div>}
-      {(task || plan) && <div className="sf-member-detail-section">
-        <div className="sf-member-detail-heading"><span>Task</span>{step && <span>Step {step}</span>}</div>
+      {(task || plan) && <div className="cb-member-detail-section">
+        <div className="cb-member-detail-heading"><span>Task</span>{step && <span>Step {step}</span>}</div>
         {task && <DetailRow icon="tasks" label={`#${text(task.id)}`} value={overBudget === undefined ? undefined : <span data-over-budget>${overBudget.toFixed(2)} over budget</span>}>{title}</DetailRow>}
         {plan && (step ? stepName && <DetailRow icon="plan">{stepName}</DetailRow> : <DetailRow icon="plan">{child(plan)}</DetailRow>)}
       </div>}
-      {(history?.length || !peek) && <div className="sf-member-detail-section">
-        <div className="sf-member-detail-heading"><span>Recent activity</span>{!!calls && <span>{calls} {calls === 1 ? "call" : "calls"}</span>}</div>
-        {history?.length ? <div className="sf-member-history" data-role="omp.tray.tail">
+      {(history?.length || !peek) && <div className="cb-member-detail-section">
+        <div className="cb-member-detail-heading"><span>Recent activity</span>{!!calls && <span>{calls} {calls === 1 ? "call" : "calls"}</span>}</div>
+        {history?.length ? <div className="cb-member-history" data-role="omp.tray.tail">
           {history.map(id => <HistoryRow key={id} id={id} child={child} useNodeValue={useNodeValue} />)}
-        </div> : <div className="sf-member-history" aria-label="Loading tool history" role="status">
-          {[0, 1, 2].map(row => <div className="sf-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}
+        </div> : <div className="cb-member-history" aria-label="Loading tool history" role="status">
+          {[0, 1, 2].map(row => <div className="cb-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}
         </div>}
       </div>}
     </div>
-    {(cost !== undefined || branch) && <div className="sf-member-detail-foot">
-      {branch && <span className="sf-member-branch"><span aria-hidden="true"><Icon name="git-branch" /></span>{text(branch.name)}{ahead || behind ? ` · ${ahead} ahead, ${behind} behind` : " · up to date"}</span>}
+    {(cost !== undefined || branch) && <div className="cb-member-detail-foot">
+      {branch && <span className="cb-member-branch"><span aria-hidden="true"><Icon name="git-branch" /></span>{text(branch.name)}{ahead || behind ? ` · ${ahead} ahead, ${behind} behind` : " · up to date"}</span>}
       {cost !== undefined && <span>${cost.toFixed(2)}</span>}
     </div>}
   </>;
@@ -188,7 +188,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   // Mark the Reader for the bar's layout. A `:has()` selector here restyled the whole Reader on each key in the file editor.
   useLayoutEffect(() => {
     const layer = bar.current?.parentElement, reader = layer?.parentElement;
-    if (!layer?.classList.contains("sf-layer") || !reader?.classList.contains("sf-reader")) return;
+    if (!layer?.classList.contains("cb-layer") || !reader?.classList.contains("cb-reader")) return;
     reader.setAttribute("data-member-bar", "");
     return () => reader.removeAttribute("data-member-bar");
   }, []);
@@ -237,7 +237,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const place = () => {
     if (!bar.current || !detail.current || !anchor.current) return;
     const frame = bar.current.getBoundingClientRect(), target = anchor.current.getBoundingClientRect();
-    detail.current.style.setProperty("--sf-member-detail-anchor", `${target.left - frame.left}px`);
+    detail.current.style.setProperty("--cb-member-detail-anchor", `${target.left - frame.left}px`);
   };
   const measure = () => {
     const viewport = strip.current, track = row.current;
@@ -288,7 +288,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     return () => viewport.removeEventListener("wheel", wheel);
   }, [overflowing]);
   useEffect(() => {
-    const el = bar.current, surface = el?.closest(".sf-surface");
+    const el = bar.current, surface = el?.closest(".cb-surface");
     if (!card || !el || !surface) return;
     const outside = (event: Event) => {
       if (!event.composedPath().some(part => part === detail.current || part === strip.current)) close();
@@ -311,7 +311,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     const member = urgentMember(hidden);
     if (!member) return null;
     const failed = member.status === "failed";
-    return <button className="sf-member-edge-mark" type="button" data-edge={edge} data-severity={failed ? "failed" : "waiting"}
+    return <button className="cb-member-edge-mark" type="button" data-edge={edge} data-severity={failed ? "failed" : "waiting"}
       aria-label={failed ? "A hidden member failed" : "A hidden member waits for you"}
       onClick={() => {
         close();
@@ -322,15 +322,15 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     if (card) act(action, card.ref);
     close();
   };
-  return <section ref={bar} className="sf-member-bar" aria-label="Group activity"
+  return <section ref={bar} className="cb-member-bar" aria-label="Group activity"
     onPointerUp={event => { if ((event.target as Element).closest("button")) event.stopPropagation(); }}
     onPointerOver={event => {
-      if (open?.via === "hover" && (event.target as Element).closest(".sf-checklist, .sf-member-task")) close();
+      if (open?.via === "hover" && (event.target as Element).closest(".cb-checklist, .cb-member-task")) close();
     }}
     onBlur={event => { if (open?.via !== "hover" && !bar.current?.contains(event.relatedTarget)) close(); }}>
-    <div className="sf-member-strip-wrap">
-      <div ref={strip} className="sf-member-strip" data-more-left={moreLeft || undefined} data-more-right={moreRight || undefined} onScroll={measure}>
-        <div ref={row} className="sf-member-row">{cards.map(member => <Capsule key={member.id} card={member} child={child} useNodeValue={useNodeValue}
+    <div className="cb-member-strip-wrap">
+      <div ref={strip} className="cb-member-strip" data-more-left={moreLeft || undefined} data-more-right={moreRight || undefined} onScroll={measure}>
+        <div ref={row} className="cb-member-row">{cards.map(member => <Capsule key={member.id} card={member} child={child} useNodeValue={useNodeValue}
           aria-expanded={card === member}
           aria-controls={card === member ? detailId : undefined}
           onPointerEnter={event => { if (event.pointerType === "mouse" && open?.via !== "press") show(event.currentTarget, member.ref, "hover"); }}
@@ -358,12 +358,12 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       {moreLeft && edgeMark("left", cards.slice(0, range.first))}
       {moreRight && edgeMark("right", cards.slice(range.last))}
     </div>
-    {checklist ? child(checklist) : <span className="sf-member-task" role="group" aria-label="Tasks, 0/0">
-      <Icon name="list-checks" /><span className="sf-member-task-bars" /><span className="n">0/0</span></span>}
-    {card && <div ref={detail} className="sf-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
+    {checklist ? child(checklist) : <span className="cb-member-task" role="group" aria-label="Tasks, 0/0">
+      <Icon name="list-checks" /><span className="cb-member-task-bars" /><span className="n">0/0</span></span>}
+    {card && <div ref={detail} className="cb-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
-      <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="sf-member-actions">
+      <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="cb-member-actions">
         {card.status === "running" && <DetailAction icon="corner-down-right" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
         <DetailAction icon="message" label={`Open @${card.ref}'s conversation`} onClick={() => command("tray.open")} />
         {card.status === "running" && <DetailAction icon="square" label={`Stop @${card.ref}'s current turn`} onClick={() => command("tray.stop")} stop />}
