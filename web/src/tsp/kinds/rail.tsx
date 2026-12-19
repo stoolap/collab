@@ -172,11 +172,18 @@ function usePeek(expanded: boolean) {
       delete rail.dataset.moving;
     };
   }, [shown]);
+  // Project files is a portal from a rail item. Use DOM boundaries, not React ancestry.
+  const crossesRail = (event: ReactPointerEvent) => {
+    const contains = (target: EventTarget | null) => target instanceof Node && event.currentTarget.contains(target);
+    return contains(event.target) && !contains(event.relatedTarget);
+  };
   return { nav, peek: shown, events: {
-    onPointerEnter(event: ReactPointerEvent) {
-      if (!expanded && event.pointerType !== "touch" && !event.buttons) later(shown ? undefined : peekDelay, true);
+    onPointerOver(event: ReactPointerEvent) {
+      if (!expanded && event.pointerType !== "touch" && !event.buttons && crossesRail(event)) later(shown ? undefined : peekDelay, true);
     },
-    onPointerLeave() { later(shown ? leaveDelay : undefined, false); },
+    onPointerOut(event: ReactPointerEvent) {
+      if (crossesRail(event)) later(shown ? leaveDelay : undefined, false);
+    },
     onPointerDown() { if (!shown) later(); },
   } };
 }

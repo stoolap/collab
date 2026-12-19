@@ -124,6 +124,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await railWidth(rail, 48);
     await settle(page);
     const closedDoor = await checkRailEdge(rail, 12);
+    await checkTreeHover(page, rail, files);
     await capture(page, shots, "paper-kite-rail-files-closed-dark");
     await captureRailJoin(page, reader, files.locator(".sf-file-card"), shots, "tree-dark");
     await page.emulateMedia({ colorScheme: "light" });
@@ -388,6 +389,31 @@ async function checkPeek(page, reader, shots) {
   await rail.getByRole("button", { name: "Collapse toolbar" }).click();
   await away();
   await railWidth(rail, 48);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+}
+
+async function checkTreeHover(page, rail, files) {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const row = files.locator('.sf-file-row[title="fixtures"]');
+  const { x, y, width, height } = await row.boundingBox();
+  const middle = y + height / 2;
+  // Leave the rail for the tree before the 1 s delay expires. Cross the tree's narrow gutter on the way.
+  await page.mouse.move(x - 18, middle);
+  await page.waitForTimeout(650);
+  await page.mouse.move(x - 5, middle);
+  await page.mouse.move(x + 1, middle);
+  await page.waitForTimeout(700);
+  assert.equal(await rail.getAttribute("data-peek"), null, "a tree row must cancel the rail's pending peek");
+
+  // The same tree receives the pointer when it leaves a deliberate peek.
+  await page.mouse.move(x - 18, middle);
+  await railWidth(rail, 232, false);
+  await page.mouse.move(x + width - 1, middle, { steps: 6 });
+  await railWidth(rail, 48);
+  await page.mouse.move(x + 1, middle, { steps: 6 });
+  await page.mouse.move(x + width / 2, middle + height, { steps: 6 });
+  await page.waitForTimeout(1100);
+  assert.equal(await rail.getAttribute("data-peek"), null, "moving across tree rows must not reopen the rail");
   await page.emulateMedia({ reducedMotion: "reduce" });
 }
 
