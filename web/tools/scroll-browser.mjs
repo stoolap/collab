@@ -30,13 +30,12 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const paint = (selector, interaction = "") => evaluate(`(() => {
     const button = ${selector}, style = getComputedStyle(button);
     const probe = button.parentElement.appendChild(document.createElement('i'));
-    probe.style.cssText = 'color: var(--theme-${interaction ? "text" : "muted"}); ' +
-      'box-shadow: var(--theme-raised-surface-shadow);';
+    probe.style.cssText = 'color: var(--theme-${interaction ? "text" : "muted"}); border-top-color: var(--theme-line);';
     probe.style.backgroundColor = ${JSON.stringify(interaction === "hover"
       ? "color-mix(in srgb, var(--theme-text) var(--theme-hover-strength), var(--card))" : "var(--card)")};
     const expected = getComputedStyle(probe);
-    const result = { borderless: style.borderTopWidth === '0px',
-      shadow: expected.boxShadow !== 'none' && style.boxShadow === expected.boxShadow,
+    const result = { edge: style.borderTopWidth === '1px' && style.borderTopColor === expected.borderTopColor,
+      shadowless: style.boxShadow === 'none',
       ink: style.color === expected.color, fill: style.backgroundColor === expected.backgroundColor,
       hover: button.matches(':hover') === ${interaction === "hover"},
       focus: button.matches(':focus-visible') === ${interaction === "focus"} &&
@@ -45,7 +44,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     return result;
   })()`);
   const checkPaint = async (selector, interaction) => assert.deepEqual(await paint(selector, interaction), {
-    borderless: true, shadow: true, ink: true, fill: true, hover: true, focus: true,
+    edge: true, shadowless: true, ink: true, fill: true, hover: true, focus: true,
   }, `jump paint: ${interaction || "rest"} on ${selector}`);
   const end = async () => {
     await ticks();

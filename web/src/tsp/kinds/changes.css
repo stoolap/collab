@@ -13,7 +13,7 @@
   position: absolute; top: calc(100% + var(--theme-space-6)); inset-inline-start: 0; z-index: 2;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--theme-space-2); width: max-content; max-width: var(--theme-changes-tip-width);
   padding: var(--theme-space-8); border-radius: var(--theme-radius-small);
-  background: var(--theme-floating); box-shadow: var(--theme-raised-surface-shadow); color: var(--theme-text);
+  background: var(--theme-floating); box-shadow: inset 0 0 0 1px var(--theme-line), var(--theme-raised-surface-depth); color: var(--theme-text);
   font-family: var(--cb-sans); font-size: var(--theme-detail-size); line-height: var(--theme-ui-line);
   white-space: nowrap; pointer-events: none; cursor: default;
 }

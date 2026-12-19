@@ -669,7 +669,22 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await fullyShown(tape, "Tape stays in the rail");
 
       await capture(page, shots, `paper-kite-member-bar-${scheme}`);
+      // Hover shows as a fill, not a ring: the hover fill on an idle capsule, a 22% tint on one with a status tint.
+      const paint = capsule => capsule.evaluate(el => {
+        const probe = el.appendChild(document.createElement("i"));
+        probe.style.background = "var(--theme-hover-fill)";
+        const hover = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        const fill = getComputedStyle(el, "::before").backgroundColor;
+        return [getComputedStyle(el).boxShadow, fill === hover ? "hover" : Number(fill.match(/([\d.]+)\)$/)[1])];
+      });
+      const idle = strip.locator('.cb-member-capsule:not([data-status="running"], [data-status="failed"], [data-waiting])').first();
+      await idle.hover();
+      assert.deepEqual(await paint(idle), ["none", "hover"], "an idle capsule fills on hover");
+      await capture(page, shots, `paper-kite-member-hover-idle-${scheme}`);
       await worker.hover();
+      assert.deepEqual(await paint(worker), ["none", .22], "a running capsule's tint grows to 22% on hover");
+      await capture(page, shots, `paper-kite-member-hover-running-${scheme}`);
       await fullyShown(detail, "detail opens below its capsule on hover");
       await detail.getByText("headers.csv", { exact: false }).waitFor();
       const box = await detail.boundingBox(), frame = await bar.boundingBox();

@@ -73,7 +73,7 @@
 .cb-rail-tip {
   display: none; position: fixed; align-self: center; inset-inline-start: calc(var(--cb-rail-width) + var(--theme-space-8)); z-index: 1;
   width: max-content; max-width: min(320px, calc(100vw - var(--cb-rail-width) - var(--theme-space-16)));
-  padding: var(--theme-space-6) var(--theme-space-8); border: 1px solid var(--outline); border-radius: var(--theme-radius-small);
+  padding: var(--theme-space-6) var(--theme-space-8); border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small);
   background: var(--card); color: var(--t1); box-shadow: var(--theme-elevation-raised); overflow-wrap: anywhere; pointer-events: none;
 }
 .cb-rail-bottom .cb-rail-tip { align-self: end; }

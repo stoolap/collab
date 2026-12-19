@@ -82,7 +82,7 @@
 /* The editor and its controls share one surface. The tray sits behind its top edge. */
 .cb-reader [data-composer-part="composer"] {
   /* Keep the edge inside the dock's clip when the folded grid is as wide as the composer. */
-  border-color: color-mix(in srgb, var(--theme-border), var(--theme-page));
+  border-color: var(--theme-line);
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill);
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
