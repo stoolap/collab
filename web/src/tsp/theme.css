@@ -319,6 +319,14 @@
   --theme-task-check-line: 3;
   --theme-task-ring-line: 1.5px;
   --theme-task-dot-size: 4px;
+  --theme-chart-legend-dot: 7px;
+  /* Context series need separate inks in both appearances. */
+  --theme-chart-blue: light-dark(#1764ad, #62aaff);
+  --theme-chart-orange: light-dark(#a34d00, #ffa354);
+  --theme-chart-green: light-dark(#197040, #5bdf78);
+  --theme-chart-violet: light-dark(#6840af, #ae8bff);
+  --theme-chart-red: light-dark(#b12638, #ff6f7b);
+  --theme-chart-slate: light-dark(#505968, #9fabbf);
   --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
   --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
   --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);

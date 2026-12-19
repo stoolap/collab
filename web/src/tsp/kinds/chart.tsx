@@ -80,7 +80,7 @@ function Bars({ p }: { p: Record<string, unknown> }) {
 }
 
 type Point = { value?: number; title?: string };
-type Series = { label?: string; color: string; points: Point[] };
+type Series = { label?: string; color?: string; contextColor?: string; points: Point[] };
 const point = (entry: unknown): Point => typeof entry === "number" ? { value: finite(entry) }
   : object(entry) ? { value: finite(entry.value), title: text(entry.title) } : {};
 
@@ -90,13 +90,19 @@ function readSeries(p: Record<string, unknown>): { series: Series[]; several: bo
   const series = several
     ? raw.filter(entry => object(entry) && Array.isArray(entry.values)).map((entry, i) => {
       const e = entry as Record<string, unknown>;
-      return { label: text(e.label), color: ink(e.token) ?? palette(i), points: (e.values as unknown[]).map(point) };
+      const token = text(e.token);
+      const contextColor = token && /^chart-(?:[1-9]|10)$/.test(token) ? token : undefined;
+      return { label: text(e.label), contextColor, color: contextColor ? undefined : ink(token) ?? palette(i), points: (e.values as unknown[]).map(point) };
     })
     : [{ color: palette(0), points: raw.map(point) }];
   const labels = Array.isArray(p.labels) ? p.labels.map(label => text(label) ?? "")
     : several ? [] : raw.map(entry => object(entry) ? text(entry.label) ?? "" : "");
   return { series, several, labels };
 }
+
+const seriesColor = (s: Series, style: Record<string, number> = {}) => ({
+  "data-context-color": s.contextColor, style: vars({ "--sc": s.color, ...style }),
+});
 
 function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
   const id = useId();
@@ -144,27 +150,27 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
     return [labels[i], ...values].filter(Boolean).join(" · ");
   };
   return <>
-    {several && <div className="lg">{series.map((s, i) => <span key={i} className="lgi" style={vars({ "--sc": s.color })}><i className="dot" /><span className="t">{s.label}</span></span>)}</div>}
+    {several && <div className="lg">{series.map((s, i) => <span key={i} className="lgi" {...seriesColor(s)}><i className="dot" /><span className="t">{s.label}</span></span>)}</div>}
     <div className="ln">
       <div className="pc">
         <div className="plot">
           <div className="gl" aria-hidden="true">{[0, 1 / 3, 2 / 3, 1].map(g => <i key={g} className="g" style={vars({ "--g": g })} />)}</div>
           <svg className="sv" aria-hidden="true" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
             {fills && <defs className="df">{series.map((s, i) => <linearGradient key={i} className="ag" id={`${id}a${i}`} x1="0" y1="0" x2="0" y2="1">
-              <stop className="s0" offset="0" style={vars({ "--sc": s.color })} /><stop className="s1" offset="1" style={vars({ "--sc": s.color })} />
+              <stop className="s0" offset="0" {...seriesColor(s)} /><stop className="s1" offset="1" {...seriesColor(s)} />
             </linearGradient>)}</defs>}
-            {series.map((s, i) => <g key={i} className="se" style={vars({ "--sc": s.color, "--i": i })}>
+            {series.map((s, i) => <g key={i} className="se" {...seriesColor(s, { "--i": i })}>
               {fills && <path className="fa" d={paths[i].fill} fill={`url(#${id}a${i})`} />}
               <path className="st" d={paths[i].stroke} pathLength={1} vectorEffect="non-scaling-stroke" />
             </g>)}
           </svg>
-          {ends.map((end, i) => end && <span key={i} className="end" style={vars({ "--sc": series[i].color, "--x": end.x, "--v": end.v, "--i": i })} />)}
+          {ends.map((end, i) => end && <span key={i} className="end" {...seriesColor(series[i], { "--x": end.x, "--v": end.v, "--i": i })} />)}
           <div className="ov">
             {Array.from({ length: count }, (_, i) => {
               const [x0, x1] = [i ? (x(i - 1) + x(i)) / 2 : 0, i < count - 1 ? (x(i) + x(i + 1)) / 2 : 1];
               return <span key={i} className="col" title={tip(i)} style={vars({ "--x0": x0, "--x1": x1, "--px": x1 > x0 ? (x(i) - x0) / (x1 - x0) : 0 })}>
                 <i className="vl" />
-                {series.map((s, n) => s.points[i]?.value !== undefined && <i key={n} className="pd" style={vars({ "--sc": s.color, "--v": place(s.points[i].value!) })} />)}
+                {series.map((s, n) => s.points[i]?.value !== undefined && <i key={n} className="pd" {...seriesColor(s, { "--v": place(s.points[i].value!) })} />)}
               </span>;
             })}
             {markLines(marks, place)}

@@ -52,10 +52,30 @@
 .cb-chart .sum { font: var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans); color: var(--cb-t3); font-variant-numeric: var(--theme-numbers); }
 .cb-chart .off { display: none; }
 
-.cb-chart .lg { display: flex; flex-wrap: wrap; gap: var(--theme-space-6); }
-.cb-chart .lgi { display: inline-flex; align-items: center; gap: var(--theme-space-6); height: 22px; padding: 0 var(--theme-space-10) 0 var(--theme-space-8); border-radius: var(--theme-radius-round);
+:is(.cb-chart .lg, [data-role="collab.view.context-legend"]) { display: flex; flex-wrap: wrap; gap: var(--theme-space-6); }
+:is(:where(.cb-chart) .lgi, [data-role="collab.view.context-legend"] > button) { display: inline-flex; align-items: center; gap: var(--theme-space-6); height: 22px; padding: 0 var(--theme-space-10) 0 var(--theme-space-8); border-radius: var(--theme-radius-round);
   background: color-mix(in srgb, var(--sc) 12%, transparent); font: var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans); color: var(--t1); white-space: nowrap; }
-.cb-chart .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--sc); }
+.cb-chart .dot, [data-role="collab.view.context-legend"] > button::before { flex: none; width: var(--theme-chart-legend-dot); height: var(--theme-chart-legend-dot); border-radius: 50%; background: var(--sc); }
+[data-role="collab.view.context-legend"] + .cb-chart .lg { display: none; }
+[data-role="collab.view.context-legend"] > button { display: block; position: relative; max-width: 100%; min-width: 0; box-shadow: none; cursor: pointer;
+  padding-inline-start: calc(var(--theme-space-14) + var(--theme-chart-legend-dot)); overflow: hidden; text-overflow: ellipsis; text-align: start; }
+[data-role="collab.view.context-legend"] > button::before { content: ""; position: absolute; inset-inline-start: var(--theme-space-8); top: 50%; translate: 0 -50%; }
+[data-role="collab.view.context-legend"]:where([data-filtered="true"]) > button:where([aria-pressed="false"]) { background: none; color: var(--theme-faint); }
+[data-role="collab.view.context-legend"][data-filtered="true"] > button[aria-pressed="false"]::before { background: color-mix(in srgb, var(--sc) 45%, transparent); }
+[data-role="collab.view.context-legend"] > button:hover { background: var(--theme-hover-fill); }
+[data-role="collab.view.context-legend"] > button:focus-visible { outline: 1px solid var(--cb-c-accent); outline-offset: var(--theme-space-2); }
+
+/* Points, lines and chips look up the same color, including when other series are hidden. */
+[data-context-color="chart-1"] { --sc: var(--theme-chart-blue); }
+[data-context-color="chart-2"] { --sc: var(--theme-chart-orange); }
+[data-context-color="chart-3"] { --sc: var(--theme-chart-green); }
+[data-context-color="chart-4"] { --sc: var(--theme-chart-violet); }
+[data-context-color="chart-5"] { --sc: var(--theme-chart-red); }
+[data-context-color="chart-6"] { --sc: var(--theme-chart-slate); }
+[data-context-color="chart-7"] { --sc: var(--theme-chart-earth); }
+[data-context-color="chart-8"] { --sc: var(--theme-chart-teal); }
+[data-context-color="chart-9"] { --sc: var(--theme-chart-berry); }
+[data-context-color="chart-10"] { --sc: var(--theme-chart-olive); }
 .cb-chart .ln { display: flex; align-items: stretch; gap: var(--theme-space-12); min-width: 0; }
 .cb-chart .pc { display: flex; flex-direction: column; gap: var(--theme-space-6); flex: 1 1 auto; min-width: 96px; }
 .cb-chart .plot { position: relative; height: var(--ph); }
@@ -128,7 +148,7 @@
   .cb-chart .lr { animation: cb-chart-fade var(--theme-motion-standard) ease-out backwards; animation-delay: calc(var(--theme-motion-fade) + var(--i) * var(--theme-chart-legend-delay)); }
 }
 /* Reduced motion: a new value or a hover changes at once. */
-@media (prefers-reduced-motion: reduce) { .cb-chart * { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .cb-chart *, [data-role="collab.view.context-legend"] > button { transition: none !important; } }
 @keyframes cb-chart-cell { from { opacity: 0; } }
 @keyframes cb-chart-bar { from { transform: scaleY(0); } }
 @keyframes cb-chart-draw { from { stroke-dasharray: 1 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1 1; stroke-dashoffset: 0; } }

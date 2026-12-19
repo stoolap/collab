@@ -3,6 +3,7 @@ use crate::tui::{Ev, tests::app, tsp::EDITOR};
 use serde_json::{Value, json};
 
 mod queued;
+mod usage;
 
 const WAIT: Duration = Duration::from_secs(3);
 const PROJECT: &str = "/home/example/projects/collab";
@@ -616,6 +617,15 @@ fn paper_kite_stream_activity_scenes() {
     }
 }
 
+fn paper_kite_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("COLLAB_WEB_TODAY_DIR").map(|dir| {
+        let dir = Path::new(&dir).canonicalize().unwrap();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(dir.starts_with(&temp) && dir != temp);
+        dir
+    })
+}
+
 fn save_paper_kite(name: &str, stream: &[u8]) {
     fn check_role(name: &str, props: &Value) {
         if let Some(role) = props["role"].as_str() {
@@ -652,10 +662,7 @@ fn save_paper_kite(name: &str, stream: &[u8]) {
             }
         }
     }
-    if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
-        let dir = Path::new(&dir).canonicalize().unwrap();
-        let temp = std::env::temp_dir().canonicalize().unwrap();
-        assert!(dir.starts_with(&temp) && dir != temp);
+    if let Some(dir) = paper_kite_dir() {
         std::fs::write(dir.join(format!("{name}.tsp")), stream).unwrap();
     }
 }

@@ -19,6 +19,7 @@ use super::*;
 // A member keeps its color when another's line is hidden.
 const CONTEXT_COLORS: [&str; 10] =
     ["accent", "syntaxNumber", "warning", "success", "info", "error", "syntaxString", "syntaxType", "syntaxKeyword", "syntaxFunction"];
+const WEB_CONTEXT_COLORS: [&str; 10] = ["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6", "chart-7", "chart-8", "chart-9", "chart-10"];
 
 /// Reuse the built members menu and plot when traffic elsewhere redraws Spend.
 pub(in crate::tui) struct ContextChart {
@@ -185,14 +186,15 @@ impl App {
     }
 
     fn context_chart(&self, rows: &mut Vec<Node<Msg>>) {
+        let web = self.surface.browser;
         let mut histories = self.context_series().peekable();
-        let mut cache = self.spend.context_chart.borrow_mut();
+        let mut cache = self.spend.context_chart[usize::from(web)].borrow_mut();
         if histories.peek().is_none() {
             *cache = None;
             return;
         }
         let picked = self.context_selection();
-        let open = self.spend.context_menu;
+        let open = !web && self.spend.context_menu;
         if let Some(cached) = cache.as_ref().filter(|c| c.open == open && c.matches(picked, self.context_series())) {
             rows.extend([cached.menu.clone(), cached.plot.clone()]);
             return;
@@ -201,13 +203,34 @@ impl App {
         // checkboxes over the chart that picks whose are drawn, none checked
         // drawing all
         let mut boxes = ui::row().key("context-members").gap(ui::Gap::Md).wrap(true);
+        let mut legend =
+            web.then(|| ui::html::div().key("context-legend").role("collab.view.context-legend").attr("role", "group").aria("Members in the chart"));
         let mut charted = Vec::new();
         let mut series = Vec::new();
-        for (i, a) in histories {
-            let color = CONTEXT_COLORS[i % CONTEXT_COLORS.len()];
+        for (slot, (i, a)) in histories.enumerate() {
+            let color = if web { WEB_CONTEXT_COLORS[slot % WEB_CONTEXT_COLORS.len()] } else { CONTEXT_COLORS[i % CONTEXT_COLORS.len()] };
             let selected = picked.contains(&i);
             let label = format!("@{}", a.name);
-            if open {
+            if let Some(chips) = legend.take() {
+                let verb = if picked.is_empty() {
+                    "Show only"
+                } else if selected {
+                    "Remove"
+                } else {
+                    "Add"
+                };
+                let title = format!("{verb} {label}");
+                legend = Some(
+                    chips.child(
+                        ui::html::button(label.as_str())
+                            .key(i.to_string())
+                            .attr("aria-pressed", selected)
+                            .attr("data-context-color", color)
+                            .title(title)
+                            .on_click(Msg::SpendMember(a.name.clone(), true)),
+                    ),
+                );
+            } else if open {
                 let name = a.name.clone();
                 let check = ui::html::checkbox("member", i.to_string()).checked(selected).on_change(move |_| Msg::SpendMember(name.clone(), true));
                 boxes = boxes.child(ui::html::label().key(i.to_string()).child(check).child(ui::html::span(label.as_str())));
@@ -218,6 +241,12 @@ impl App {
             }
         }
         let (summary, marked) = super::super::contexts_summary(&charted);
+        let summary = if web {
+            let noun = if charted.len() == 1 { "member" } else { "members" };
+            format!("{} {noun} · {summary}", charted.len())
+        } else {
+            summary
+        };
         let mut chart = ui::chart(ui::ChartKind::Line).multi_series(series).unit("K").key("contexts").role("collab.context-chart");
         if marked {
             chart = chart.marks(vec![ui::ChartMark {
@@ -226,14 +255,18 @@ impl App {
                 ..ui::ChartMark::default()
             }]);
         }
-        // the button names how many are picked, so a narrowed chart shows it closed
-        let label = if picked.is_empty() { "Members".to_owned() } else { format!("Members · {}", charted.len()) };
-        let members = ui::button(label).key("members").icon("users").on_click(Msg::SpendMembers(!open));
-        let mut menu = ui::col().key("context-menu").gap(ui::Gap::Sm).align(ui::Align::Start).child(members);
-        if open {
-            menu = menu.child(boxes);
-        }
-        let menu = menu.into();
+        let menu = if let Some(legend) = legend {
+            legend.attr("data-filtered", !picked.is_empty()).into()
+        } else {
+            // The button names how many are picked even when the menu is closed.
+            let label = if picked.is_empty() { "Members".to_owned() } else { format!("Members · {}", charted.len()) };
+            let members = ui::button(label).key("members").icon("users").on_click(Msg::SpendMembers(!open));
+            let mut menu = ui::col().key("context-menu").gap(ui::Gap::Sm).align(ui::Align::Start).child(members);
+            if open {
+                menu = menu.child(boxes);
+            }
+            menu.into()
+        };
         let (menu, plot): (Node<Msg>, Node<Msg>) = (menu, chart.summary(summary).into());
         *cache = Some(ContextChart {
             members: self.context_series().map(context_key).map(|(i, name, v, auto)| (i, name.to_owned(), v.to_vec(), auto)).collect(),
@@ -243,5 +276,32 @@ impl App {
             plot: plot.clone(),
         });
         rows.extend([menu, plot]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alternating_surfaces_reuse_their_context_chart_nodes() {
+        let mut app = App::offline(&["cedar"]);
+        app.agents[0].contexts.extend([25_000, 30_000]);
+        let render = |app: &mut App, browser: bool| {
+            app.surface.browser = browser;
+            let mut rows = Vec::new();
+            app.context_chart(&mut rows);
+            let key = if browser { "context-legend" } else { "context-menu" };
+            assert_eq!(rows[0].props().get("key").and_then(|v| v.as_str()), Some(key));
+            app.spend.context_chart[usize::from(browser)].borrow().as_ref().unwrap().members.as_ptr()
+        };
+        let tern = render(&mut app, false);
+        let web = render(&mut app, true);
+        app.input.set("Unrelated draft".into());
+        assert_eq!(render(&mut app, false), tern);
+        assert_eq!(render(&mut app, true), web);
+        app.agents[0].contexts.push(35_000);
+        assert_ne!(render(&mut app, false), tern);
+        assert_ne!(render(&mut app, true), web);
     }
 }

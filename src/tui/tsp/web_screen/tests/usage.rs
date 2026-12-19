@@ -1,0 +1,70 @@
+use super::*;
+use crate::tui::Panel;
+use tern_sdk::reconcile::Doc;
+
+fn scene() -> App {
+    let mut app = App::offline(&["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren", "ash", "birch", "willow"]);
+    app.panel = Some((Panel::Spend, 0));
+    for (i, a) in app.agents.iter_mut().enumerate() {
+        a.contexts.extend((0..24).map(|turn| 15_000 + (i as u64 * 9_000) + (turn * (4 + i as u64) % 31) * 1_300));
+    }
+    app.agents[0].harness = crate::harness::Kind::Antigravity;
+    app
+}
+
+#[test]
+fn paper_kite_usage_chart_scene() {
+    let mut app = scene();
+    let now = Instant::now();
+    let root = tempfile::tempdir().unwrap();
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root.path());
+    for (name, click, count) in [("all", None, 0), ("one", Some(0), 1), ("two", Some(1), 2), ("last", Some(0), 1), ("reset", Some(1), 0)] {
+        if let Some(index) = click {
+            tab.event(json!({"ev":"action", "sf":"s1", "id":format!("layer.spend.context-legend.{index}"), "act":"click"}));
+            wake_loop(&mut browser, &mut app, &events, |_, app| app.context_selection().len() == count);
+        }
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "layer.spend.contexts");
+        let wire = String::from_utf8_lossy(&stream);
+        let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+        let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = frame["s"].as_u64().unwrap();
+        tab.ack(&frame);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+        save_paper_kite(&format!("paper-kite-usage-{name}"), &stream);
+    }
+}
+
+#[test]
+fn paper_kite_usage_chart_tern_scene() {
+    let Some(dir) = paper_kite_dir() else { return };
+    let mut app = scene();
+    app.tern = true;
+    app.spend.context_menu = true;
+    let record = dir.join("paper-kite-usage-tern.jsonl");
+    let (_tab, terminal, _) = Tab::new("tern", 128, 100);
+    let mut session = Session::with_terminal(terminal, super::super::super::options().record(Some(record))).unwrap().unwrap();
+    let surface = session.open(SurfaceOptions::inline()).unwrap();
+    session.stylesheet(surface, "collab", Some(super::super::super::SHEET)).unwrap();
+    session.render(surface, app.local_tern_view(None, Instant::now())).unwrap();
+    session.close().unwrap();
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn usage_chart_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = scene();
+    app.surface.browser = true;
+    let now = Instant::now();
+    let frame = || Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    std::hint::black_box(frame());
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(frame());
+    }
+    let elapsed = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}

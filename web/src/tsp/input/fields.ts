@@ -166,10 +166,10 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   const area = view?.closest(".cb-main-area") ?? view;
   // In a resizable panel, Tab reaches the separator instead of going to the program.
   if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.cb-ov-card[data-panel-resize]')?.querySelector('.cb-panel-resize:not([hidden])')) return true;
-  // Rows above the tray and sheet heads with start actions contain native controls.
+  // Rows above the tray, sheet heads with start actions and the Usage legend contain native controls.
   if (!area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
-    !target.closest(".cb-ov-head:has(> .cb-ov-start)")) return false;
+    !target.closest('.cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"]')) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.

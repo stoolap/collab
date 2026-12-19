@@ -66,6 +66,7 @@ function typeErrors(root) {
       .cb-tape :is(.cb-tape-meta, .cb-tape-log-n, .cb-tape-n, .cb-tape-mode, .cb-tape-el, .cb-tape-call-d, .cb-tape-insp-meta),
       :is([data-role="collab.view.tray.doing"], [data-role="collab.view.tray.model"], [data-role="collab.view.tray.runs"], [data-role="collab.view.tray.id"]),
       [data-role="collab.setup.note"], .cb-msg-body > .cb-row[data-id$=".plan"] > .cb-text`)) return detail;
+    if (within('.cb-chart .lgi, [data-role="collab.view.context-legend"] > button')) return detail;
     // The day label shares the width and height of one calendar cell.
     if (within('.cb-chart .rl')) return [12, within('.cb-chart[data-size="sm"]') ? 8 : within('.cb-chart[data-size="lg"]') ? 13 : 11, 400];
     if (within('.cb-chart .ml, [data-role="collab.version"]')) return weight(badge, 400);

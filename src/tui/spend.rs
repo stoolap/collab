@@ -72,7 +72,7 @@ pub(super) struct State {
     context_selection: Vec<usize>,
     /// Tern's members menu over the context chart shows.
     pub(super) context_menu: bool,
-    pub(super) context_chart: std::cell::RefCell<Option<tsp::ContextChart>>,
+    pub(super) context_chart: [std::cell::RefCell<Option<tsp::ContextChart>>; 2],
     pub(super) activity: super::activity::Activity,
     /// Spend's OpenAI API limits line and the limits it says: made again
     /// only when a response says new ones, not each frame.
