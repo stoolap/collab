@@ -685,13 +685,14 @@ async function captureMemberBar(base, browser, corpus, shots) {
     await clockPage.clock.install();
     await withScene(browser, base, frames.long, async (page, reader) => {
       const detail = reader.getByRole("group", { name: "@pebble details" });
-      await fullyShown(detail.getByText("warm 60m left", { exact: true }), "the cache starts warm");
+      // The scene was made some time ago: any whole minute left of the hour is warm.
+      await fullyShown(detail.getByText(/^warm \d+m left$/), "the cache starts warm");
       await page.clock.fastForward("01:00:30");
       await fullyShown(detail.getByText("cold · re-sends ~70k", { exact: true }), "the expired cache says cold");
       assert.deepEqual(await cacheLook(detail), { cache: "cold", share: "0", icon: await themeColor(page, "--theme-cache-cold") },
         "the expired cache empties its track and turns its icon blue");
       await capture(page, shots, `paper-kite-member-detail-cold-${scheme}`);
-    }, scheme, 1, { appPage: clockPage });
+    }, scheme, 1, { appPage: clockPage }).finally(() => clockPage.close());
     await withScene(browser, base, frames.long, async (page, reader) => {
       const detail = reader.getByRole("group", { name: "@pebble details" });
       const body = detail.locator(".sf-member-detail-body"), header = detail.locator(".sf-member-detail-head");
