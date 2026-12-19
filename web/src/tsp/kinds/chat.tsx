@@ -60,7 +60,8 @@ export function Message(view: NodeView) {
   const actions = records(p.actions);
   const status = text(p.status) ?? (bubbleEnd ? time : undefined);
   return <article {...attrs} data-variant={variant} data-side={side}
-    className={classes(attrs.className, continued && "continued", showAvatar && "has-av", p.reveal === "always" && "reveal", p.pending === true && "pending", p.forMe === true && "for-me")}>
+    className={classes(attrs.className, continued && "continued", showAvatar && "has-av", p.reveal === "always" && "reveal",
+      p.pending === true && "pending", p.forMe === true && "for-me", p.approvalPending === true && "approval-pending")}>
     {(showAvatar || variant === "flat" && continued) && <div className="cb-msg-av">
       {showAvatar && <div className="cb-msg-pic">{child(avatar)}</div>}
       {variant === "flat" && continued && time && <span className="cb-msg-stamp" aria-hidden="true">{time}</span>}
@@ -144,6 +145,6 @@ export function Suggestions({ node, attrs, press, emit }: NodeView) {
 }
 
 export const chat = {
-  message: { View: Message, props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending", "forMe", "replyHead", "replyQuote"] },
+  message: { View: Message, props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending", "forMe", "replyHead", "replyQuote", "approvalPending"] },
   suggestions: { View: Suggestions, props: ["items", "variant"] },
 } satisfies Renderers;

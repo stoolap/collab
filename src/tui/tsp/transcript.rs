@@ -344,7 +344,7 @@ impl App {
                 if !kind.is_empty() {
                     m = m.prop("time", format!("{} · {kind}", self.surface.clock(&e.at)));
                     if let Some(j) = self.plan_review_at(i) {
-                        m = m.child(self.plan_buttons(j));
+                        m = self.with_plan_buttons(m, j, true);
                     }
                 }
                 m.into()

@@ -28,7 +28,7 @@
     "kbd": ["actions","key","keys","role","title"],
     "list": ["grow","key","max","role","selected"],
     "md": ["key","role","stream","text"],
-    "message": ["actions","author","avatar","chatPart","continued","forMe","key","replyHead","replyQuote","reveal","side","status","time","variant"],
+    "message": ["actions","approvalPending","author","avatar","chatPart","continued","forMe","key","replyHead","replyQuote","reveal","side","status","time","variant"],
     "meter": ["key","label","max","role","shrink","size","style","thresholds","value"],
     "overlay": ["actions","anchor","end","foot","head","headStart","icon","key","meta","modal","role","side","size"],
     "picker": ["actions","columns","current","icon","items","key","noun","order","preview","role","scope","scopes","search","selected","size","subtitle","title"],

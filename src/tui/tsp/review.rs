@@ -315,11 +315,11 @@ impl App {
 
     /// Under a plan, or the notice that it waits: Approve at once while
     /// the person has not answered it, Review to note its rows.
-    pub(super) fn plan_buttons(&self, p: usize) -> Node<Msg> {
+    pub(super) fn with_plan_buttons(&self, mut message: ui::Message<Msg>, p: usize, in_stream: bool) -> ui::Message<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
         let row = buttons_row("plan");
-        if let Some(message) = self.closed_plan(self.entries[p].post) {
-            return row.child(ui::text(message)).into();
+        if let Some(reason) = self.closed_plan(self.entries[p].post) {
+            return message.child(row.child(ui::text(reason)));
         }
         if self.plan_waiting(p) {
             // tern's own approval card, as a member's permission ask has
@@ -335,9 +335,12 @@ impl App {
                 .prop("ask", serde_json::json!({ "allow": "Approve", "deny": "Send back", "always": false }))
                 .on_action("allow", Msg::PlanApprove(e.serial))
                 .on_action("deny", Msg::PlanBack(e.serial));
-            return ui::col().key("plan").child(ask).child(row.child(review)).into();
+            if in_stream && self.surface.browser {
+                message = message.prop("approvalPending", true);
+            }
+            return message.child(ui::col().key("plan").child(ask).child(row.child(review)));
         }
-        row.child(review).into()
+        message.child(row.child(review))
     }
 
     /// The plan to review from this post or its approval notice.

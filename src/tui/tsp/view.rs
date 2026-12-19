@@ -578,7 +578,7 @@ impl App {
                     let m = m.child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
                     // the stream
-                    let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
+                    let m = if let Some(p) = self.plan_review_at(j) { self.with_plan_buttons(m, p, false) } else { m };
                     // and a task that waits for their review
                     match self.review_for_me(e).then(|| done_task(e)).flatten() {
                         Some(id) => m.child(self.review_buttons(id)),

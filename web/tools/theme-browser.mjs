@@ -45,7 +45,7 @@ export async function verifyThemeMeasures(evaluate) {
 }
 
 // Run in Chromium. Check text nodes, form text and placeholders, not just a sample of CSS variables.
-export function visibleContrast(root, selector = "*") {
+export function visibleContrast(root, selector = "*", samples) {
   const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
   const rgba = color => {
     context.clearRect(0, 0, 1, 1);
@@ -118,6 +118,7 @@ export function visibleContrast(root, selector = "*") {
       return ratio(ink, background);
     })));
     checked++;
+    samples?.push([content, Number(contrast.toFixed(2))]);
     if (contrast < 4.5) low.push([element.dataset.id ?? element.className?.baseVal ?? element.className ?? element.tagName,
       content.slice(0, 40), Number(contrast.toFixed(2))]);
   }

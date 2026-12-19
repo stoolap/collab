@@ -45,14 +45,18 @@
   max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
   position: relative; border-radius: var(--theme-radius-card);
 }
-.cb-message.for-me[data-side="start"] > .cb-msg-body {
-  background: var(--theme-message-for-me-fill);
+.cb-message:is(.for-me, .approval-pending)[data-side="start"] > .cb-msg-body {
   padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-card);
   --cb-ink-link: var(--theme-accent-on-tint);
 }
+.cb-message.for-me[data-side="start"] > .cb-msg-body { background: var(--theme-message-for-me-fill); }
+.cb-message.approval-pending[data-side="start"] > .cb-msg-body {
+  background: var(--theme-message-approval-fill);
+  --cb-approval-muted: color-mix(in srgb, var(--theme-muted) 85%, var(--theme-text));
+}
 .cb-msg-quote {
   display: flex; align-items: center; gap: var(--theme-space-6);
-  margin-block-end: calc(-1 * var(--theme-space-4)); color: var(--theme-muted);
+  margin-block-end: calc(-1 * var(--theme-space-4)); color: var(--cb-approval-muted, var(--theme-muted));
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .cb-msg-quote > .ico { flex: none; width: var(--theme-ui-size); height: var(--theme-ui-size); }

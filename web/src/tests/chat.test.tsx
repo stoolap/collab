@@ -45,6 +45,18 @@ test("a streamed message property draws only that message", () => {
   expect(before.querySelector(".cb-msg-status")?.textContent).toBe("Edited");
 });
 
+test("a waiting plan keeps its reply quote and clears the approval style on verdict", () => {
+  const { node, frame } = fixture(message);
+  frame(2, [["set", "main.b1", { forMe: true, replyQuote: "Make a plan" }]]);
+  expect(node("main.b1").classList.contains("approval-pending")).toBe(false);
+  frame(3, [["set", "main.b1", { approvalPending: true }]]);
+  expect(node("main.b1").classList.contains("approval-pending")).toBe(true);
+  expect(node("main.b1").querySelector(".cb-msg-quote")?.textContent).toBe("Make a plan");
+  frame(4, [["set", "main.b1", { approvalPending: null }]]);
+  expect(node("main.b1").classList.contains("approval-pending")).toBe(false);
+  expect(node("main.b1").classList.contains("for-me")).toBe(true);
+});
+
 test("message copy omits hidden branches, hidden spans and password values", async () => {
   const { node, frame, sent } = fixture(message, { input: { props: ["text", "secret"], View: ({ attrs }) => <input {...attrs} type="password" /> } });
   frame(2, [["add", "copy", "main", null, { id: "copy", k: "message", p: { actions: [{ act: "copy" }], reveal: "always" }, c: [

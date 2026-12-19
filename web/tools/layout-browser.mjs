@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { imagesReady } from "./image-browser.mjs";
 import { readJsonl, readKind, ternRole } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
+import { corpusScene } from "./recording-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
 export async function verifyReviewHeader({ evaluate, send, shots, capture }, { clickKind }) {
@@ -1639,6 +1640,56 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
   console.log("Chromium: a plan's approval card has no frame, a warning line under its head, a quiet Send back, a plain Enter key and a breathing badge, at 1100 and 360 pixels in both themes");
 }
 
+async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) {
+  if (!corpus) return;
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const bodySelector = '.cb-message[data-side="start"] > .cb-msg-body';
+  const draw = async (scene, theme) => {
+    await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, scene))}, null, ${theme === "dark"}, true)`);
+  };
+  const required = ["Check the before and after reconnect.", "saved batches", "Needs your approval", "Approve", "Send back", "Review"];
+  for (const width of [1100, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const theme of ["light", "dark"]) {
+      const name = `approval-bubble-${width}-${theme}`;
+      await draw(width === 390 ? "browser-approval-phone" : "browser-approval", theme);
+      const got = await evaluate(`(() => {
+        const root = ${root}, body = root.querySelector('${bodySelector}'), card = body.querySelector('.ask-card');
+        const paint = getComputedStyle(body), face = getComputedStyle(card), tail = getComputedStyle(body, '::before');
+        const pen = new OffscreenCanvas(1, 1).getContext('2d'), samples = [];
+        pen.fillStyle = paint.backgroundColor; pen.fillRect(0, 0, 1, 1);
+        const [r, g, b] = pen.getImageData(0, 0, 1, 1).data;
+        const contrast = (${visibleContrast})(root, '${bodySelector} *', samples);
+        return { rgb: [r, g, b], fill: paint.backgroundColor, tail: [tail.content, tail.backgroundColor],
+          frame: [face.borderTopWidth, face.backgroundColor, face.boxShadow, paint.borderTopWidth, paint.boxShadow],
+          quote: body.querySelector('.cb-msg-quote').textContent,
+          overflow: body.closest('.cb-main-viewport').scrollWidth - body.closest('.cb-main-viewport').clientWidth,
+          samples, low: contrast.low };
+      })()`);
+      const [r, g, b] = got.rgb;
+      assert.ok(r > g && g > b && g - b >= .8 * (r - b), `${name}: a yellow fill (${got.rgb})`);
+      if (width !== 390) assert.deepEqual(got.tail, ['""', got.fill], `${name}: the tail uses the same fill`);
+      assert.deepEqual(got.frame, ["0px", "rgba(0, 0, 0, 0)", "none", "0px", "none"], `${name}: no inner card frame or outer border`);
+      assert.equal(got.quote, "Verify the offline queue after reconnect.");
+      assert.ok(got.overflow <= 1, `${name}: no horizontal overflow`);
+      assert.deepEqual(got.low, [], `${name}: the bubble text meets 4.5:1`);
+      const ratios = Object.fromEntries(required.map(text => [text, got.samples.find(([label]) => label === text)?.[1]]));
+      for (const [text, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${name}: missing or low contrast for ${text}: ${JSON.stringify(got.samples)}`);
+      console.log(`Chromium: ${name}: ${JSON.stringify(ratios)}`);
+      if (shots) await capture(name);
+      if (width === 1100) {
+        await draw("browser-approval-verdict", theme);
+        const after = await evaluate(`(() => { const body = ${root}.querySelector('${bodySelector}'), m = body.parentElement;
+          return [m.classList.contains('approval-pending'), m.classList.contains('for-me'), getComputedStyle(body).backgroundColor]; })()`);
+        assert.deepEqual(after.slice(0, 2), [false, true]);
+        assert.notEqual(after[2], got.fill, `${name}: the addressed fill returns after the verdict`);
+        if (shots) await capture(`${name}-verdict`);
+      }
+    }
+  }
+  await evaluate(`window.recording.dispose()`);
+}
+
 export async function verifyDockPermissionCommand({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features -- --test-threads 4 && cargo clippy --all-targets -- -D warnings && sh web/check.sh";
   const note = "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny";
@@ -1768,7 +1819,7 @@ async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
   console.log("Chromium: all four permission shadows paint while long commands scroll inside the dock card");
 }
 
-export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
+export async function verifyReaderLayout({ corpus, evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
   await verifyCodeFence({ evaluate, send, shots, capture });
@@ -1778,6 +1829,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyToolPreview({ evaluate, send, shots, capture });
   await verifyWorkDisclosure({ evaluate, send });
   await verifyApprovalCard({ evaluate, send, shots, capture });
+  await verifyApprovalBubble({ corpus, evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
   await verifyDockPermissionInsets({ evaluate, send, shots, capture });
   await verifyDockPermissionShadow({ evaluate, send, shots, capture });

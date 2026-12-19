@@ -10,6 +10,8 @@ use web_day::{HELLO, record_day};
 
 #[path = "web_screens/addressed.rs"]
 mod addressed;
+#[path = "web_screens/approval.rs"]
+mod approval;
 
 fn peer() -> Fake {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
@@ -592,6 +594,12 @@ fn sdk_web_screen_corpus() {
         browser.surface.browser = true;
         browser.surface.cols = cols;
         save(name, record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline()), "The ordinary member bubble stays grey.");
+    }
+    for (name, cols, pending) in [("browser-approval", 120, true), ("browser-approval-phone", 48, true), ("browser-approval-verdict", 120, false)] {
+        let mut browser = approval::browser_scene(cols, pending);
+        let log = record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline());
+        assert_eq!(log.contains("\"approvalPending\":true"), pending);
+        save(name, log, "Check the [saved batches]");
     }
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
