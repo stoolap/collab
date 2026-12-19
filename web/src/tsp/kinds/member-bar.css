@@ -254,4 +254,4 @@
   transform: translateX(calc(-50% + var(--cb-member-tip-shift, 0px))); border: 0; white-space: nowrap;
 }
 .cb-member-actions button:is(:hover, :focus-visible) > .cb-rail-tip { display: block; }
-.cb-member-actions button:hover, .cb-member-bar button.cb-member-task:hover { background: var(--theme-hover-fill); }
+.cb-member-actions button:is(:hover, [aria-pressed="true"]), .cb-member-bar button.cb-member-task:hover { background: var(--theme-hover-fill); }

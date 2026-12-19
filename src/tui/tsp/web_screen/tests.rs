@@ -208,9 +208,9 @@ fn paper_kite_live_scene() {
         if stress && panel.is_none() {
             for marker in [
                 "messages · 1 new",
-                "dock.line.address",
+                "dock.line.filters.address",
                 "dock.line.bar.extras.ref.0",
-                "dock.line.bar.extras.filter",
+                "dock.line.filters.watch",
                 "dock.line.bar.extras.poll",
                 "dock.line.bar.extras.paused",
                 "dock.line.bar.extras.restart",
@@ -445,6 +445,54 @@ fn paper_kite_member_bar_scenes() {
     let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
     let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "ponderosa");
     save_paper_kite("paper-kite-member-bar-overflow", &stream);
+
+    record_stream_filter_scenes(root);
+}
+
+fn record_stream_filter_scenes(root: &Path) {
+    use crate::tui::Filter;
+
+    const PILL: &str = "dock.line.filters.watch";
+    const DRAFT: &str = "@finch Compare the saved batch.";
+    let (mut app, now) = paper_kite_scene(false);
+    app.tern = true;
+    app.asks.clear();
+    app.filter = Filter::Agent(3);
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
+    let watch = json!({"ev":"action","sf":"s1","id":"layer.member-bar","act":"tray.open","value":"pebble"});
+    let exit = json!({"ev":"action","sf":"s1","id":"dock.line.filters.watch.exit","act":"click"});
+    for (name, filter, draft, marker) in [
+        ("member", Filter::Agent(3), "", PILL),
+        ("draft", Filter::Agent(3), DRAFT, "dock.line.filters.address"),
+        ("escaped-address", Filter::Agent(3), "Compare the saved batch.", "dock.line.filters.address"),
+        ("escaped-draft", Filter::Agent(3), "", "dock.line.ed"),
+        ("clicked-x", Filter::All, "", "dock.line.filters"),
+        ("opened-member", Filter::Agent(3), "", PILL),
+        ("closed-member", Filter::All, "", "dock.line.filters"),
+        ("group", Filter::Group, "", PILL),
+        ("escaped-group", Filter::All, "", "dock.line.filters"),
+    ] {
+        match name {
+            "draft" => app.input.set(DRAFT.into()),
+            "escaped-address" | "escaped-draft" | "escaped-group" => tab.input.send(Some(b"\x1b[27u".to_vec())).unwrap(),
+            "clicked-x" => tab.event(exit.clone()),
+            "opened-member" | "closed-member" => tab.event(watch.clone()),
+            "group" => tab.input.send(Some(vec![6])).unwrap(),
+            _ => {}
+        }
+        wake_loop(&mut browser, &mut app, &events, |_, app| app.filter == filter && app.input.text() == draft);
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, marker);
+        let wire = String::from_utf8_lossy(&stream);
+        if matches!(name, "member" | "opened-member") {
+            assert!(wire.contains(r#""watched":true"#));
+        }
+        let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+        let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = frame["s"].as_u64().unwrap();
+        tab.ack(&frame);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+        save_paper_kite(&format!("paper-kite-filter-{name}"), &stream);
+    }
 }
 
 fn finish_background_job(app: &mut App, id: String, outcome: crate::runtime::agents::JobOutcome, log: &str, jobs: Vec<(String, String)>) {

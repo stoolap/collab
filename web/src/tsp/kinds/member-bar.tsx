@@ -74,8 +74,8 @@ function placeTip(button: HTMLElement) {
   tip.style.setProperty("--cb-member-tip-shift", `${left - centred}px`);
 }
 
-function DetailAction({ icon, label, onClick, stop }: { icon: string; label: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; stop?: boolean }) {
-  return <button type="button" aria-label={label} data-stop={stop || undefined} onClick={onClick}
+function DetailAction({ icon, label, onClick, stop, pressed }: { icon: string; label: string; onClick: (event: MouseEvent<HTMLButtonElement>) => void; stop?: boolean; pressed?: boolean }) {
+  return <button type="button" aria-label={label} aria-pressed={pressed} data-stop={stop || undefined} onClick={onClick}
     onPointerEnter={event => placeTip(event.currentTarget)} onFocus={event => placeTip(event.currentTarget)}>
     <Icon name={icon} /><span className="cb-rail-tip" role="tooltip">{label}</span>
   </button>;
@@ -376,7 +376,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
       <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="cb-member-actions">
         {card.status === "running" && <DetailAction icon="steer" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
-        <DetailAction icon="message" label={`Show only @${card.ref} in the stream`} onClick={() => command("tray.open")} />
+        <DetailAction icon="message" label={`Show only @${card.ref} in the stream`} pressed={card.watched} onClick={() => command("tray.open")} />
         <DetailAction icon="panel-right" label={`Open @${card.ref} in the side panel`} onClick={event => {
           // The action button leaves with the card. The capsule is its persistent keyboard opener.
           if (anchor.current) sheetFrom.current = { el: anchor.current, keyboard: event.currentTarget.matches(":focus-visible") };

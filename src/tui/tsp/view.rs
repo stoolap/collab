@@ -999,9 +999,21 @@ impl App {
         if !decor.is_empty() {
             ed = ed.decor(decor);
         }
+        let address = self.draft_address();
+        let web_filter = self.surface.browser && self.filter != Filter::All;
         // a watched member, as omp's viewing header: tern marks its card
         // and lights the tray's MAIN bar, which runs the exit's click
-        if let Filter::Agent(i) = self.filter {
+        if web_filter {
+            composer = composer.child(
+                ui::row()
+                    .key("filters")
+                    .role("collab.view.composer.filters")
+                    .prop("align", "center")
+                    .prop("gap", "sm")
+                    .child(self.web_filter_pill())
+                    .children(address.map(|(name, member, _)| Self::address_chip(name, member, true))),
+            );
+        } else if let Filter::Agent(i) = self.filter {
             let name = &self.agents[i].name;
             composer = composer.child(
                 ui::row()
@@ -1027,7 +1039,6 @@ impl App {
                     ),
             );
         }
-        let address = self.draft_address();
         if !secret_window
             && !text.is_empty()
             && let Some(hint) = self.review_hint()
@@ -1035,7 +1046,9 @@ impl App {
             composer = composer.child(ui::text(ui::span(hint).style(ui::Token::Muted)).key("review-hint"));
         }
         if let Some((name, member, _)) = address {
-            composer = composer.child(Self::address_chip(name, member, self.surface.browser || folder.is_some()));
+            if !web_filter {
+                composer = composer.child(Self::address_chip(name, member, self.surface.browser || folder.is_some()));
+            }
         } else if !secret_window {
             // Tern 0.9.54 adds a blank lead when the editor is the first child of omp.editor.
             composer = composer.child(ui::col().key("lead").hidden(true));
@@ -1087,7 +1100,7 @@ impl App {
             // the viewing header and the tray's MAIN bar say it
             Filter::Agent(_) => None,
         };
-        if let Some(only) = only {
+        if let Some(only) = only.filter(|_| !self.surface.browser) {
             facts.push(
                 ui::seg(format!("{only} · click for all"))
                     .key("filter")
@@ -1198,6 +1211,33 @@ impl App {
         brand(ui::col().key("welcome").role("collab.welcome"), self.surface.logo.as_ref())
             .child(ui::text(names.join("  ")).key("members").role("collab.members"))
             .child(ui::text(format!("{} · /help", self.wakes())).key("tip").role("collab.tip"))
+    }
+
+    fn web_filter_pill(&self) -> Node<Msg> {
+        let mut pill =
+            ui::row().key("watch").role("collab.view.composer.watch").prop("align", "center").prop("gap", "xs").child(ui::icon("funnel").key("icon"));
+        let label = if let Filter::Agent(i) = self.filter {
+            let name = &self.agents[i].name;
+            pill = pill
+                .prop("ref", name)
+                .prop("title", format!("Only @{name} is shown. Your message goes to @{name}."))
+                .child(self.member_avatar(name).key("avatar").size(ui::AvatarSize::Xs));
+            format!("@{name}")
+        } else {
+            "Group only".into()
+        };
+        pill.child(ui::text(label).key("label").prop("wrap", "none").prop("truncate", "end"))
+            .child(
+                ui::button("")
+                    .key("exit")
+                    .icon("x")
+                    .size(ui::ButtonSize::Sm)
+                    .variant(ui::ButtonVariant::Quiet)
+                    .prop("aria", "Show everyone")
+                    .prop("title", "Show everyone  Esc")
+                    .on_click(Msg::ShowAll),
+            )
+            .into()
     }
 
     /// The composer's bar, as omp's: where the group works at the left

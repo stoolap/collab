@@ -329,8 +329,12 @@ impl App {
                 // written
                 let picked = self.sel.take().is_some();
                 if self.lift.replace(0) == 0 && !picked && !(self.tern && self.clear_address(None)) {
-                    self.input.clear();
-                    self.pasted.clear();
+                    if self.tern && k.modifiers.is_empty() && self.panel.is_none() && self.input.is_empty() && self.pasted.is_empty() {
+                        self.filter = Filter::All;
+                    } else {
+                        self.input.clear();
+                        self.pasted.clear();
+                    }
                 }
             }
             // in a draft of several lines they move the caret, past its

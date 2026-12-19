@@ -468,12 +468,13 @@ impl App {
                 }
             }
             Msg::Open(name) => self.open(&name),
-            Msg::Watch(name) => match crate::runtime::agents::find(&self.agents, &name) {
+            Msg::Watch(ref name) | Msg::ToggleWatch(ref name) => match crate::runtime::agents::find(&self.agents, name) {
                 Some(i) if !name.contains('/') && !self.agents[i].removed => {
-                    self.filter = Filter::Agent(i);
+                    self.filter = if matches!(m, Msg::ToggleWatch(_)) && self.filter == Filter::Agent(i) { Filter::All } else { Filter::Agent(i) };
                     self.peek = None;
                 }
-                _ => self.open(&name),
+                _ if matches!(m, Msg::Watch(_)) => self.open(name),
+                _ => {}
             },
             Msg::Stop(r) => self.stop(r),
             Msg::TrayAction(action, r) => self.tray_action(action, &r),
@@ -527,7 +528,10 @@ impl App {
                 }
             }
             Msg::ClearAddress(name) => focus_editor = self.clear_address(Some(&name)),
-            Msg::ShowAll => self.filter = Filter::All,
+            Msg::ShowAll => {
+                self.filter = Filter::All;
+                focus_editor = self.surface.browser;
+            }
             // a click takes the item, as Tab takes the picked one
             Msg::Pick(n) => {
                 self.pick = n;

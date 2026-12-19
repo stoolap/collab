@@ -9,7 +9,10 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   await mkdir(shots, { recursive: true });
   if (mode === "--panels") return capturePanels(base, browser, corpus, shots);
   if (mode === "--avatars") return captureAvatars(base, browser, corpus, shots);
-  if (mode === "--member-bar") return captureMemberBar(base, browser, corpus, shots);
+  if (mode === "--member-bar") {
+    await captureStreamFilter(base, browser, corpus, shots);
+    return captureMemberBar(base, browser, corpus, shots);
+  }
   const withRail = mode === "--rail";
   const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
@@ -346,10 +349,10 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await fullyShown(segment(rail, "keys").filter({ hasText: "Help" }), "Help beside Restart");
     const dock = reader.locator(".cb-dock");
     await fullyShown(dock.locator('[data-id="dock.ballot"]').filter({ hasText: "Which saved batch should we compare first?" }), "poll card");
-    await fullyShown(dock.locator('[data-id="dock.line.address"]').filter({ hasText: "@pebble" }), "draft address");
+    await fullyShown(dock.locator('[data-role="collab.view.composer.to"]').filter({ hasText: "@pebble" }), "draft address");
     await fullyShown(dock.locator('[data-id="dock.line.ed"]').filter({ hasText: "compare the checked export" }), "draft editor");
     await fullyShown(segment(dock, "ref.0").filter({ hasText: "task 41" }), "task reference stays in composer");
-    await fullyShown(segment(dock, "filter").filter({ hasText: "group only" }), "conversation filter stays in composer");
+    await fullyShown(dock.locator('[data-role="collab.view.composer.watch"]').getByText("Group only", { exact: true }), "conversation filter stays in composer");
     await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-stress");
   });
@@ -594,6 +597,97 @@ const cacheLook = detail => detail.locator(".cb-member-detail-meter[data-cache]"
   const icon = meter.closest(".cb-member-detail-row").querySelector(".cb-member-row-mark");
   return { cache, share: meter.style.getPropertyValue("--cb-member-share"), icon: getComputedStyle(icon).color };
 });
+
+async function captureStreamFilter(base, browser, corpus, shots) {
+  const frames = Object.fromEntries(await Promise.all(["member", "draft", "escaped-address", "escaped-draft", "clicked-x", "opened-member", "closed-member", "group", "escaped-group"]
+    .map(async name => [name, await readFile(join(corpus, `paper-kite-filter-${name}.tsp`))])));
+  for (const scheme of ["light", "dark"]) {
+    let send, toggled = false;
+    const escapes = ["escaped-address", "escaped-draft", "escaped-group"];
+    await withScene(browser, base, frames.member, async (page, reader) => {
+      const composer = reader.locator('[data-composer-part="composer"]');
+      const pill = composer.locator('[data-role="collab.view.composer.watch"]');
+      const draft = composer.locator('[data-role="collab.view.composer.to"]');
+      const clear = pill.getByRole("button", { name: "Show everyone", exact: true });
+      const worker = reader.locator('.cb-member-capsule[data-member="pebble"]');
+      const watch = reader.getByRole("button", { name: "Show only @pebble in the stream" });
+      const shape = locator => locator.evaluate(el => {
+        const s = getComputedStyle(el);
+        return [Math.round(el.getBoundingClientRect().width), Math.round(el.getBoundingClientRect().height), s.borderTopWidth];
+      });
+      const shotsAtBothWidths = async (scene, label) => {
+        for (const [width, height] of [[1440, 900], [390, 844]]) {
+          await page.setViewportSize({ width, height });
+          await settle(page);
+          await fullyShown(pill.getByText(label, { exact: true }), "the filter label fits");
+          assert.deepEqual((await shape(pill)).slice(1), [24, "0px"]);
+          assert.deepEqual((await shape(pill.locator(".cb-icon svg"))).slice(0, 2), [14, 14]);
+          assert.deepEqual((await shape(clear)).slice(0, 2), [16, 16]);
+          assert.equal(await clear.getAttribute("title"), "Show everyone  Esc");
+          assert.ok(await composer.evaluate(el => el.scrollWidth <= el.clientWidth), "the composer does not scroll sideways");
+          if (scene !== "group") {
+            assert.deepEqual((await shape(pill.locator(".cb-avatar"))).slice(0, 2), [16, 16]);
+            assert.equal(await pill.getAttribute("title"), "Only @pebble is shown. Your message goes to @pebble.");
+          } else assert.equal(await pill.locator(".cb-avatar").count(), 0);
+          if (scene === "draft") {
+            await fullyShown(draft.getByText("@finch", { exact: true }), "draft recipient stays visible beside the filter");
+            const left = await pill.boundingBox(), right = await draft.boundingBox();
+            assert.ok(right.x >= left.x + left.width && Math.abs(right.y - left.y) < 3);
+          }
+          await capture(page, shots, `paper-kite-filter-${scene}-${scheme}-${width}`);
+        }
+        await page.setViewportSize(desktop);
+      };
+
+      await shotsAtBothWidths("member", "@pebble");
+      send(frames.draft);
+      await draft.waitFor();
+      await shotsAtBothWidths("draft", "@pebble");
+      await composer.locator(".cb-editor").click();
+      await page.keyboard.press("Escape");
+      await draft.waitFor({ state: "hidden" });
+      const draftText = composer.locator(".cb-ed-text", { hasText: "Compare the saved batch." });
+      await draftText.waitFor();
+      await page.keyboard.press("Escape");
+      await draftText.waitFor({ state: "hidden" });
+      await pill.waitFor();
+      if (scheme === "light") await clear.click();
+      else await clear.press("Enter");
+      await pill.waitFor({ state: "hidden" });
+      await reader.locator("textarea.cb-ime:focus").waitFor({ state: "attached" });
+
+      await worker.hover();
+      await watch.and(page.locator('[aria-pressed="false"]')).click();
+      await pill.waitFor();
+      await page.mouse.move(0, 180);
+      await worker.hover();
+      const pressed = watch.and(page.locator('[aria-pressed="true"]'));
+      await pressed.waitFor();
+      assert.equal(await pressed.evaluate(el => getComputedStyle(el).backgroundColor), await themeColor(page, "--theme-hover-fill"));
+      await pressed.click();
+      await pill.waitFor({ state: "hidden" });
+
+      await composer.locator(".cb-editor").click();
+      await page.keyboard.press("Control+f");
+      await shotsAtBothWidths("group", "Group only");
+      await page.keyboard.press("Escape");
+      await pill.waitFor({ state: "hidden" });
+    }, scheme, 1, {
+      onConnect(socket) { send = packet => socket.send(packet); },
+      onAction(action, socket) {
+        if (action.id === "dock.line.filters.watch.exit" && action.act === "click") socket.send(frames["clicked-x"]);
+        if (action.id === "layer.member-bar" && action.act === "tray.open" && action.value === "pebble") {
+          socket.send(frames[toggled ? "closed-member" : "opened-member"]);
+          toggled = !toggled;
+        }
+      },
+      onInput(key, socket) {
+        if (key === "\x06" || key === "\x1b[102;5u") socket.send(frames.group);
+        if (key === "\x1b" || key === "\x1b[27u") socket.send(frames[escapes.shift()]);
+      },
+    });
+  }
+}
 
 async function captureMemberBar(base, browser, corpus, shots) {
   const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "idle", "long", "unpeek", "panel", "unpanel", "sheet", "unsheet", "overflow"].map(async scene =>

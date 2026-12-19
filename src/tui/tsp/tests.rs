@@ -12057,6 +12057,32 @@ fn opening_a_member_card_watches_it_and_main_brings_the_group_back() {
 }
 
 #[test]
+fn escape_clears_the_stream_filter_only_after_the_panel_and_draft() {
+    for browser in [false, true] {
+        for filter in [Filter::Group, Filter::Agent(1)] {
+            let mut app = App::offline(&["alice", "bob"]);
+            app.tern = true;
+            app.surface.browser = browser;
+            app.filter = filter;
+            app.panel = Some((Panel::Member(0), 0));
+            let esc = KeyEvent::from(KeyCode::Esc);
+
+            app.tern_key(esc);
+            assert!(app.panel.is_none());
+            assert!(app.filter == filter);
+
+            app.input.set("Keep the stream narrowed while clearing this draft".into());
+            app.tern_key(esc);
+            assert!(app.input.is_empty());
+            assert!(app.filter == filter);
+
+            app.tern_key(esc);
+            assert!(app.filter == Filter::All);
+        }
+    }
+}
+
+#[test]
 fn a_removed_watched_member_takes_the_header_and_its_address_with_it() {
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;

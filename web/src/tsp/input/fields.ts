@@ -164,6 +164,7 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
 function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
   const composerSuggestions = '[data-composer-part="suggestions"] button';
+  const filterButton = '[data-role="collab.view.composer.watch"] button';
   // These buttons use native activation; the editor still sends both Tab keys to the program.
   if (target.matches(composerSuggestions)) return e.key === "Tab" || !e.shiftKey;
   const area = view?.closest(".cb-main-area") ?? view;
@@ -172,7 +173,7 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   // Rows above the tray, the member bar, sheet heads with start actions and the Usage legend contain native controls.
   if (!area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
-    !target.closest('.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"]')) return false;
+    !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], ${filterButton}`)) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.
@@ -183,7 +184,7 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
     if (el.tabIndex < 0 || el.matches(":disabled") || el.closest("[inert]")) continue;
     if (target.compareDocumentPosition(el) & direction && el.checkVisibility({ visibilityProperty: true })) return true;
   }
-  return target === view && !e.shiftKey && [...root.querySelectorAll<HTMLElement>(composerSuggestions)]
+  return target === view && !e.shiftKey && [...root.querySelectorAll<HTMLElement>(`${filterButton}, ${composerSuggestions}`)]
     .some(el => !el.closest("[inert]") && el.checkVisibility({ visibilityProperty: true }));
 }
 

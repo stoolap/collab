@@ -382,6 +382,8 @@ pub(super) enum Msg {
     /// A tray card's open (double click, ⏎): a member's narrows the stream
     /// to it; a background card's opens as `Open`.
     Watch(String),
+    /// The Web member bar's message button: watch the member or show all again.
+    ToggleWatch(String),
     /// Stop turn in a member card's menu, or Stop on a background shell's
     /// (its ref, name/id).
     Stop(String),

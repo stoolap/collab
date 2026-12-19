@@ -24,7 +24,7 @@ export const killMs = 3000;
 // The compact row and the closer look, in px; the transcript keeps 200 px.
 const rowPx = 28, peekPx = 152, transcriptPx = 200;
 
-interface Card { id: string; ref: string; status: Status; item: string; look: boolean; count: number; waiting: boolean }
+interface Card { id: string; ref: string; status: Status; item: string; look: boolean; count: number; waiting: boolean; watched: boolean }
 type Tier = "full" | "row" | "dots";
 
 // One line per child of the tray: a string keeps the snapshot stable while nothing changed.
@@ -32,7 +32,7 @@ function summary(store: ViewStore, ids: readonly string[]) {
   return ids.map(id => {
     const p = store.node(id)?.props ?? {};
     return [id, text(p.role) ?? "", text(p.ref) ?? "", text(p.status) ?? "", text(p.item) ?? "", p.look === false ? "" : "1",
-      String(Math.floor(number(p.count) ?? 1)), p.waiting === true ? "1" : ""].join("\t");
+      String(Math.floor(number(p.count) ?? 1)), p.waiting === true ? "1" : "", p.watched === true ? "1" : ""].join("\t");
   }).join("\n");
 }
 
@@ -46,9 +46,9 @@ export function useTrayChildren(store: ViewStore, ids: readonly string[]) {
     const cards: Card[] = [];
     let peek: { id: string; ref: string } | undefined;
     for (const line of snapshot ? snapshot.split("\n") : []) {
-      const [id, role, ref, state, item, look, count, waiting] = line.split("\t");
+      const [id, role, ref, state, item, look, count, waiting, watched] = line.split("\t");
       if (role === "collab.view.tray.peek") peek ??= { id, ref };
-      else if (role === "collab.view.tray.card" && ref) cards.push({ id, ref, status: status(state), item, look: look === "1", count: Number(count), waiting: waiting === "1" });
+      else if (role === "collab.view.tray.card" && ref) cards.push({ id, ref, status: status(state), item, look: look === "1", count: Number(count), waiting: waiting === "1", watched: watched === "1" });
     }
     return { cards, peek };
   }, [snapshot]);
@@ -530,7 +530,7 @@ function DoneRow({ attrs, ...view }: NodeView) {
 /** The tray's roles and the props each takes on top of its kind's; the tray reads its cards, dots and peek as data. */
 export const trayRoles = {
   "collab.view.tray": { View: Tray, props: ["main", "quiet", "focus", "peek", "readonly"] },
-  "collab.view.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting"] },
+  "collab.view.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting", "watched"] },
   "collab.view.tray.dot": { props: ["status"] },
   "collab.view.tray.peek": { props: ["ref", "detail"] },
   "collab.view.tray.time": { View: TrayElapsed, props: [] },

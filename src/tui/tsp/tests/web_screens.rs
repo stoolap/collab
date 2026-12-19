@@ -12,6 +12,8 @@ use web_day::{HELLO, record_day};
 mod addressed;
 #[path = "web_screens/approval.rs"]
 mod approval;
+#[path = "web_screens/filter.rs"]
+mod filter;
 #[path = "web_screens/member_sheet.rs"]
 mod member_sheet;
 
@@ -655,6 +657,10 @@ fn sdk_web_screen_corpus() {
     let typed = record_view(&temp.path().join("composer-suggestions-typed"), SurfaceOptions::inline(), view);
     assert!(!typed.contains("collab.view.composer.suggestions"));
     save("composer-suggestions-typed", typed, "A draft for the group");
+    let mut filter = filter::scene();
+    filter.surface.browser = true;
+    let view = filter.view_for_web(None, Instant::now(), &[]);
+    save("browser-filter", record_view(&temp.path().join("browser-filter"), SurfaceOptions::inline(), view), "collab.view.composer.watch");
     for (name, marker) in [
         ("group", "task 31 is ready"),
         ("tasks", "Task panel: the board row"),

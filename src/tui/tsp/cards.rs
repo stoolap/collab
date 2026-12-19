@@ -40,7 +40,7 @@ pub(in crate::tui) const KEYS: &[KeyGroup] = &[
             (&["ctrl+r"], "search what you sent: the line is the query, enter takes the pick, esc gives your draft back"),
             (&["alt+up"], "take back your newest message no member has yet, to edit"),
             (&["tab"], "take the / or @ item picked; a click picks, a second takes. Type /skill-name to use a member's skill."),
-            (&["esc"], "close a panel; else clear the message"),
+            (&["esc"], "close a panel or clear the draft; in Web and Tern, an empty draft shows everyone"),
         ],
     ),
     (

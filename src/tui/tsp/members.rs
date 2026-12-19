@@ -350,12 +350,13 @@ impl App {
             .children(members.map(|(i, a)| {
                 let card = tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a), true);
                 let card = if waits.contains(&a.name.as_str()) { card.prop("waiting", true) } else { card };
+                let card = if self.filter == Filter::Agent(i) { card.prop("watched", true) } else { card };
                 card.child(self.member_avatar(&a.name).key("avatar"))
             }))
             .children(self.checklist(board, "topbar"))
             .children(peek)
             .on_action_with("tray.peek", move |a| Msg::MemberBarPeek { name: value(a), show: false })
-            .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
+            .on_action_with("tray.open", move |a| Msg::ToggleWatch(value(a)))
             .on_action_with("tray.sheet", |a| match a.value.as_ref().and_then(|v| v.as_str()) {
                 Some(name) if !name.is_empty() && !name.contains('/') => Msg::Open(name.to_owned()),
                 _ => Msg::Ignore,
