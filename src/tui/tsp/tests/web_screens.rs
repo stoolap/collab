@@ -133,6 +133,51 @@ fn inbox_head_frame_cost() {
     println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
 }
 
+fn composer_suggestions_app() -> App {
+    let mut app = App::offline(&["cedar", "finch", "pebble"]);
+    app.tern = true;
+    let entry = app.entry("cedar", Some(0), Kind::Text, "The group has three suggestions.".into(), String::new());
+    app.entries[entry].at = "09:05".into();
+    let now = Instant::now();
+    app.remember_suggestion("cedar", "Review the last change", now);
+    app.remember_suggestion(
+        "finch",
+        "Compare the layout at a narrow width and make sure the longest suggestion still stays on one line.\nCheck both themes.",
+        now,
+    );
+    app.remember_suggestion("pebble", "Open the test report", now);
+    app
+}
+
+#[test]
+#[ignore = "export the composer suggestions for a Tern screenshot"]
+fn composer_suggestions_tern_capture() {
+    let mut app = composer_suggestions_app();
+    let path = std::env::var_os("COLLAB_TERN_SUGGESTIONS").unwrap();
+    let path = Path::new(&path);
+    assert!(path.parent().unwrap().canonicalize().unwrap().starts_with(std::env::temp_dir().canonicalize().unwrap()));
+    let log = record(path, &mut app);
+    std::fs::write(path, log).unwrap();
+}
+
+#[test]
+#[ignore = "measure the browser composer with suggestions on a quiet core"]
+fn composer_suggestions_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = composer_suggestions_app();
+    app.surface.browser = true;
+    let now = Instant::now();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    drop(app.view_for_web(None, now, &[]));
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(app.view_for_web(None, now, &[])));
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
 #[test]
 #[ignore = "export tool icon screenshots outside the worktree"]
 fn tool_icon_shot_fixture() {
@@ -493,6 +538,15 @@ fn sdk_web_screen_corpus() {
     };
     save("paper-kite", record_day(&temp.path().join("day")), "fixture-check demo/fixtures/queue.json");
     save("setup", setup(&temp.path().join("setup")), "collab.setup.rows");
+    let mut suggestions = composer_suggestions_app();
+    suggestions.surface.browser = true;
+    let view = suggestions.view_for_web(None, Instant::now(), &[]);
+    save("composer-suggestions", record_view(&temp.path().join("composer-suggestions"), SurfaceOptions::inline(), view), "collab.view.composer.suggestions");
+    suggestions.input.set("A draft for the group".into());
+    let view = suggestions.view_for_web(None, Instant::now(), &[]);
+    let typed = record_view(&temp.path().join("composer-suggestions-typed"), SurfaceOptions::inline(), view);
+    assert!(!typed.contains("collab.view.composer.suggestions"));
+    save("composer-suggestions-typed", typed, "A draft for the group");
     for (name, marker) in [
         ("group", "task 31 is ready"),
         ("tasks", "Task panel: the board row"),

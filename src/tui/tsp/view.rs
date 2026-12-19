@@ -1042,25 +1042,25 @@ impl App {
         if !secret_window {
             composer = composer.child(ed);
         }
-        composer = composer.child(self.composer_bar(address.is_none(), self.composer_facts(board, fresh, folder.is_some()), folder));
-        // Tab takes the placeholder; the older suggestions share one native row.
+        // Tab takes the placeholder. Web puts the older choices in the bar; Tern keeps its own row.
+        let mut in_bar = None;
         if suggest && self.ghosts.len() > 1 {
-            let items: Vec<_> = self
-                .ghosts
-                .iter()
-                .rev()
-                .take(VISIBLE_SUGGESTIONS)
-                .skip(1)
-                .map(|g| ui::Suggestion::new(suggestion_label(&g.text, suggestion_width)).id(g.text.clone()).icon("sparkles"))
-                .collect();
-            dock.push(
-                ui::col()
-                    .key("next")
-                    .prop("align", "center")
-                    .child(ui::suggestions().key("chips").items(items).on_activate(|g| Msg::Suggest(g.to_owned())))
-                    .into(),
-            );
+            let web = self.surface.browser;
+            let items = self.ghosts.iter().rev().take(VISIBLE_SUGGESTIONS).skip(1).map(|g| {
+                if web {
+                    ui::Suggestion::new(g.text.clone()).icon("sparkles")
+                } else {
+                    ui::Suggestion::new(suggestion_label(&g.text, suggestion_width)).id(g.text.clone()).icon("sparkles")
+                }
+            });
+            let chips = ui::suggestions().key("chips").items(items.collect::<Vec<_>>()).on_activate(|g| Msg::Suggest(g.to_owned()));
+            if web {
+                in_bar = Some(chips.role("collab.view.composer.suggestions").into());
+            } else {
+                dock.push(ui::col().key("next").prop("align", "center").child(chips).into());
+            }
         }
+        composer = composer.child(self.composer_bar(address.is_none(), self.composer_facts(board, fresh, folder.is_some()), folder, in_bar));
         if let Some(check) = self.project_check_card() {
             dock.push(check);
         }
@@ -1233,7 +1233,7 @@ impl App {
         .into()
     }
 
-    pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>, folder: Option<&[Node<Msg>]>) -> Node<Msg> {
+    pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>, folder: Option<&[Node<Msg>]>, suggestions: Option<Node<Msg>>) -> Node<Msg> {
         let mut place = ui::status()
             .key("extras")
             .role(screen_role!(self.surface.browser || folder.is_some(), "composer.extras"))
@@ -1364,6 +1364,7 @@ impl App {
             .role(screen_role!(self.surface.browser || folder.is_some(), "composer.bar"))
             .prop("align", "center")
             .prop("gap", "sm")
+            .children(suggestions)
             .child(place)
             .children(end)
             .into()

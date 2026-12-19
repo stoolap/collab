@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { join } from "node:path";
 import { imagesReady } from "./image-browser.mjs";
 import { readJsonl, readKind, ternRole } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
@@ -236,9 +237,10 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
   console.log("Chromium: notices keep two single lines, align Open on the right and leave room for the task count");
 }
 
-export async function verifyComposerLayout({ evaluate, send, shots, capture }, { clickKind, harness }) {
+export async function verifyComposerLayout({ corpus, evaluate, send, shots, capture }, { clickKind, harness }) {
   await verifyToastLayout({ evaluate, send, shots, capture }, { clickKind });
   await verifyTurnReceipts({ evaluate, send, shots, capture });
+  if (corpus) await verifyComposerSuggestions({ corpus, evaluate, send, shots, capture }, { clickKind, harness });
   for (const width of [360, 1000, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     const records = readKind("checklist");
@@ -632,6 +634,90 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
   console.log("Chromium: side panels reserve space only where the composer's 720px column fits whole, else open over; neither loses the reading position");
   await send("Emulation.setEmulatedMedia", { features: [] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+}
+
+export async function verifyComposerSuggestions({ corpus, evaluate, send, shots, capture }, { clickKind, harness }) {
+  const load = suffix => readJsonl(join(corpus, `composer-suggestions${suffix}.jsonl`)).filter(r => r.dir === "out" && r.verb !== "x");
+  const records = load("");
+  const typedRecords = load("-typed");
+  const dock = records.flatMap(r => r.body?.ops ?? []).find(op => op[4]?.id === "dock")[4];
+  const composer = dock.c.find(n => n.id === "dock.line");
+  const bar = composer.c.find(n => n.id === "dock.line.bar");
+  const chips = bar.c.find(n => n.k === "suggestions");
+  const items = chips.p.items;
+  const selector = '[data-composer-part="suggestions"] button';
+  const draw = (dark, frames = records) => evaluate(`window.drawKind(${JSON.stringify(frames)}, ${dark}, 0, { reader: true, height: 900 })`);
+  const inspect = fn => evaluate(`(${fn})(document.querySelector('.tsp-surface').shadowRoot, ${JSON.stringify(selector)})`);
+  const measure = () => inspect((root, selector) => {
+    const composer = root.querySelector('[data-composer-part="composer"]');
+    const bar = composer.querySelector('[data-composer-part="bar"]');
+    const buttons = [...root.querySelectorAll(selector)].filter(el => el.checkVisibility());
+    const box = el => el.getBoundingClientRect();
+    return {
+      size: [box(composer).width, box(composer).height], dock: box(composer.parentElement).height,
+      sizes: buttons.map(b => [box(b).width, box(b.querySelector('svg')).width, getComputedStyle(b).fontSize]),
+      row: buttons.every(b => b.parentElement.parentElement.parentElement === bar && box(b).right <= box(bar.lastElementChild).left),
+      gap: buttons.length > 1 ? box(buttons[1]).left - box(buttons[0]).right : null,
+      title: buttons[0]?.title, truncated: buttons[0]?.querySelector('.cb-sug-text').scrollWidth > buttons[0]?.querySelector('.cb-sug-text').clientWidth,
+      fill: buttons[0] && getComputedStyle(buttons[0]).backgroundColor,
+    };
+  });
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    chips.p.items = items;
+    await draw(dark);
+    const full = await measure();
+    assert.deepEqual(full.size, [768, 114], theme);
+    assert.equal(full.sizes.length, 2, JSON.stringify(full));
+    assert.ok(full.sizes.every(([w, icon, font]) => w >= 120 && icon === 14 && font === "13px"), JSON.stringify(full));
+    assert.ok(full.row && full.gap === 8 && full.truncated && full.title === items[0].text, JSON.stringify(full));
+    assert.equal(full.fill, "rgba(0, 0, 0, 0)");
+    const contrast = await evaluate(`(${visibleContrast})(document.querySelector('.tsp-surface').shadowRoot, '[data-composer-part="suggestions"] .cb-sug-text')`);
+    assert.equal(contrast.checked, 2, theme);
+    assert.deepEqual(contrast.low, [], theme);
+    if (shots) await capture(`composer-suggestions-two-${theme}`);
+    await inspect(root => root.querySelector('.cb-main-viewport').focus());
+    for (let i = 0; i < 8; i++) {
+      await harness("key", "Tab");
+      if (await inspect((root, selector) => root.activeElement?.matches(selector))) break;
+    }
+    assert.equal(await inspect(root => root.activeElement?.title), items[0].text, "the page's Tab order reaches the first suggestion");
+    await evaluate("window.kindEvents.length = 0");
+    if (shots) await capture(`composer-suggestions-focus-${theme}`);
+    await harness("key", "Tab");
+    assert.equal(await inspect(root => root.activeElement?.title), items[1].text, "Tab reaches the second suggestion");
+    await harness("key", "Enter");
+    assert.deepEqual((await evaluate("window.kindEvents")).filter(e => e.k || e.ev === "activate"),
+      [{ ev: "activate", id: chips.id, item: items[1].text, sf: "s1" }], "Enter sends only the suggestion action");
+    await inspect(root => root.querySelector('textarea.cb-ime').focus());
+    await harness("key", "Tab");
+    await harness("key", "Shift+Tab");
+    const keys = (await evaluate("window.kindEvents")).filter(e => e.k).map(e => e.k);
+    assert.deepEqual(keys, ["\t", "\x1b[9;2u"], "the editor sends Tab and Shift+Tab to the program");
+    chips.p.items = items.slice(0, 1);
+    await draw(dark);
+    if (shots) await capture(`composer-suggestions-one-${theme}`);
+    const point = await evaluate(`window.centerOf(${JSON.stringify(selector)})`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    assert.notEqual((await measure()).fill, "rgba(0, 0, 0, 0)");
+    if (shots) await capture(`composer-suggestions-hover-${theme}`);
+    await clickKind(selector);
+    assert.equal((await evaluate("window.kindEvents")).find(e => e.ev === "activate")?.item, items[0].text);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 50 });
+    chips.p.items = items;
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 900, deviceScaleFactor: 1, mobile: false });
+    await draw(dark);
+    const phone = await measure();
+    assert.ok(phone.row && phone.sizes.length === 1 && phone.sizes[0][0] >= 120, JSON.stringify(phone));
+    if (shots) await capture(`composer-suggestions-phone-${theme}`);
+    await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+    await draw(dark, typedRecords);
+    const typed = await measure();
+    assert.deepEqual([typed.size, typed.dock, typed.sizes], [full.size, full.dock, []]);
+    if (shots) await capture(`composer-suggestions-typed-${theme}`);
+  }
+  console.log("Chromium: composer suggestions fit, meet contrast, take keyboard and pointer activation, and leave the editor size unchanged");
 }
 
 async function verifyTurnReceipts({ evaluate, send, shots, capture }) {

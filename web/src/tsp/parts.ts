@@ -4,8 +4,9 @@ const composerRoles: Readonly<Record<string, string>> = {
   "collab.view.editor": "composer", "collab.view.composer.bar": "bar", "collab.view.composer.model": "model", "collab.view.composer.effort": "effort",
   "collab.view.composer.extras": "extras", "collab.view.composer.actions": "actions", "collab.view.composer.exit": "exit", "collab.view.composer.crumb": "crumb",
   "collab.view.composer.attachments": "attachments", "collab.view.composer.fold-row": "fold-row", "collab.view.composer.usage": "usage", "collab.view.composer.rate": "rate",
+  "collab.view.composer.suggestions": "suggestions",
 };
-const composerParts = new Set(["composer", "bar", "model", "rate", "effort", "usage", "extras", "actions", "exit", "crumb", "attachments", "fold-row"]);
+const composerParts = new Set(["composer", "bar", "model", "rate", "effort", "usage", "extras", "actions", "exit", "crumb", "attachments", "fold-row", "suggestions"]);
 const chatRoles: Readonly<Record<string, string>> = {
   "collab.view.user": "prompt", "collab.view.assistant": "reply", "collab.view.thinking": "thought", "collab.view.thinking.live": "thought", "collab.view.tool.spotlight": "note",
   "collab.view.working": "working", "collab.view.hud": "hud", "collab.view.queue": "queue", "collab.view.welcome": "welcome", "collab.view.status-block": "notice",

@@ -163,6 +163,9 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
 
 function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const composerSuggestions = '[data-composer-part="suggestions"] button';
+  // These buttons use native activation; the editor still sends both Tab keys to the program.
+  if (target.matches(composerSuggestions)) return e.key === "Tab" || !e.shiftKey;
   const area = view?.closest(".cb-main-area") ?? view;
   // In a resizable panel, Tab reaches the separator instead of going to the program.
   if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.cb-ov-card[data-panel-resize]')?.querySelector('.cb-panel-resize:not([hidden])')) return true;
@@ -180,7 +183,8 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
     if (el.tabIndex < 0 || el.matches(":disabled") || el.closest("[inert]")) continue;
     if (target.compareDocumentPosition(el) & direction && el.checkVisibility({ visibilityProperty: true })) return true;
   }
-  return false;
+  return target === view && !e.shiftKey && [...root.querySelectorAll<HTMLElement>(composerSuggestions)]
+    .some(el => !el.closest("[inert]") && el.checkVisibility({ visibilityProperty: true }));
 }
 
 /**
