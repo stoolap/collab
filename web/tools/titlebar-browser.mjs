@@ -163,9 +163,12 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       await captureWindow(page, shots, `on-${scheme}`);
     }
     await task.click();
-    await bar.locator(".cb-member-checklist").waitFor();
-    await page.mouse.click(700, 175);
-    await bar.locator(".cb-member-checklist").waitFor({ state: "hidden" });
+    const checklist = bar.locator(".cb-member-checklist");
+    await checklist.waitFor();
+    const listBox = await checklist.boundingBox();
+    assert.equal(listBox.y - nativeBar.y - nativeBar.height, 6, "the checklist clears the native titlebar line");
+    await page.mouse.click(listBox.x / 2, listBox.y + listBox.height / 2);
+    await checklist.waitFor({ state: "hidden" });
     await toggleOverlay(page, false);
     assert.equal(await page.evaluate(() => performance.timeOrigin), documentId, "the Chromium button does not reload Paper Kite");
     assert.deepEqual(await railBox(), offRail, "the off-mode rail returns to its original bounds");

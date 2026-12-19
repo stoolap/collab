@@ -611,6 +611,15 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const actionsInHead = ["Steer @pebble's current turn", "Show only @pebble in the stream", sheetLabel, "Stop @pebble's current turn"];
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       await bar.waitFor();
+      const crossPopupGap = async (trigger, popup) => {
+        const [anchor, box, frame] = await Promise.all([trigger.boundingBox(), popup.boundingBox(), bar.boundingBox()]);
+        assert.ok(Math.abs(box.y - frame.y - frame.height - 6) < 0.5, "popup opens 6 px below the bar line");
+        const x = anchor.x + anchor.width / 2;
+        await page.mouse.move(x, anchor.y + anchor.height - 1);
+        await page.mouse.move(x, box.y + 12, { steps: 8 });
+        await page.waitForTimeout(180);
+        assert.equal(await trigger.getAttribute("aria-expanded"), "true", "popup stays open while crossing the gap");
+      };
       assert.equal(await strip.evaluate(el => getComputedStyle(el).maskImage), "none", "a strip that fits does not fade");
       assert.deepEqual(await bar.locator(".cb-member-capsule").evaluateAll(nodes => nodes.map(el => el.dataset.member)),
         ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"], "keep roster order");
@@ -702,6 +711,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await detail.getByText("headers.csv", { exact: false }).waitFor();
       const box = await detail.boundingBox(), frame = await bar.boundingBox();
       assert.ok(box.y >= frame.y + frame.height && box.x >= frame.x && box.x + box.width <= desktop.width);
+      await crossPopupGap(worker, detail);
       assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "detail text and actions do not overflow horizontally");
       const heads = detail.locator(".cb-member-actions button");
       assert.deepEqual(await heads.evaluateAll(buttons => buttons.map(el => el.getAttribute("aria-label"))), actionsInHead,
@@ -768,17 +778,13 @@ async function captureMemberBar(base, browser, corpus, shots) {
         }
         const popup = await list.boundingBox();
         assert.ok(Math.abs(popup.x + popup.width - anchor.x - anchor.width) <= 1, "checklist ends at the right edge of the task area");
-        assert.ok(Math.abs(popup.y - frame.y - frame.height) <= 1, "checklist starts at the bottom of the bar");
         assert.ok(popup.x >= 0 && popup.x + popup.width <= page.viewportSize().width, "checklist fits the viewport");
         assert.deepEqual(await task.evaluate(button => {
           const style = getComputedStyle(button);
           return [style.paddingInlineStart, style.paddingInlineEnd, style.whiteSpace];
         }), ["8px", "8px", "nowrap"]);
         await capture(page, shots, `paper-kite-member-checklist${size}-${scheme}`);
-        await page.mouse.move(x, anchor.y + anchor.height + 2);
-        await page.mouse.move(x, popup.y + 16);
-        await page.waitForTimeout(180);
-        assert.equal(await task.getAttribute("aria-expanded"), "true", "the checklist stays open when the pointer crosses the gap into it");
+        await crossPopupGap(task, list);
       };
       await checkTaskList("");
       const rail = reader.locator(".cb-rail");
@@ -804,6 +810,23 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await panelWidth(panel, 520);
       assert.deepEqual(await geometry(), before, "resizing a panel does not move the bar or capsules");
       await capture(page, shots, `paper-kite-member-panel-${scheme}`);
+      const panelBox = await panel.locator(".cb-ov-card").boundingBox();
+      const abovePanel = async popup => {
+        const box = await popup.boundingBox();
+        const x = Math.max(box.x, panelBox.x) + 16, y = Math.max(box.y, panelBox.y) + 16;
+        assert.ok(x < Math.min(box.x + box.width, panelBox.x + panelBox.width) &&
+          y < Math.min(box.y + box.height, panelBox.y + panelBox.height), "the probe lies in each card");
+        assert.ok(await popup.evaluate((el, { x, y }) => el.contains(el.getRootNode().elementFromPoint(x, y)), { x, y }),
+          "the popup is visible and interactive above the right panel");
+      };
+      await checkTaskList("-above-panel");
+      await abovePanel(bar.locator(".cb-member-checklist"));
+      await failed.hover();
+      await detail.waitFor();
+      await abovePanel(detail);
+      await capture(page, shots, `paper-kite-member-detail-above-panel-${scheme}`);
+      await page.mouse.move(400, 180);
+      await detail.waitFor({ state: "hidden" });
       send(frames.unpanel);
       await panel.waitFor({ state: "hidden" });
       assert.deepEqual(await geometry(), before, "closing a panel does not move the bar or capsules");

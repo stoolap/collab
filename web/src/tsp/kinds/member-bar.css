@@ -2,10 +2,14 @@
   --cb-member-bar-height: var(--theme-member-bar-height);
   & > .cb-main-area { margin-block-start: var(--cb-member-bar-height); }
   & > .cb-layer > .cb-overlay.at-side.side-right { top: var(--cb-member-bar-height); }
+  /* Keep a right panel below the bar popups without raising them above other overlays. */
+  & > .cb-layer:has(> .cb-member-bar :is(.cb-member-detail, .cb-member-checklist)) > .cb-overlay.at-side.side-right:not(.modal) { z-index: -1; }
   & > .cb-dock .cb-tray-tape { display: none; }
   &::before { content: none; }
 }
 .cb-member-bar {
+  --cb-member-popup-top: calc(var(--theme-member-bar-height) + var(--theme-space-6));
+  --cb-member-popup-room: calc(100dvh - var(--cb-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-6) - var(--theme-space-16));
   position: absolute; inset: 0 0 auto var(--cb-reader-left, 0px); height: var(--theme-member-bar-height);
   display: grid; grid-template-columns: 70% 10% 20%; align-items: center;
   padding-inline: var(--theme-space-8); border-block-end: var(--theme-panel-divider); background: var(--theme-page);
@@ -158,13 +162,13 @@
 .cb-member-task-bars i[data-state="done"] { background: var(--theme-success); }
 .cb-member-task-bars i[data-state="active"] { background: var(--theme-accent); }
 .cb-member-bar .cb-member-checklist {
-  position: absolute; inset-block-start: var(--theme-member-bar-height); inset-inline-end: var(--theme-space-8);
-  z-index: 2; max-height: var(--theme-task-list-height);
+  position: absolute; inset-block-start: var(--cb-member-popup-top); inset-inline-end: var(--theme-space-8);
+  z-index: 2; max-height: min(var(--theme-task-list-height), var(--cb-member-popup-room));
 }
 .cb-member-detail {
-  position: absolute; z-index: 1; top: var(--theme-member-bar-height); width: min(100%, var(--theme-member-detail-width));
+  position: absolute; z-index: 1; top: var(--cb-member-popup-top); width: min(100%, var(--theme-member-detail-width));
   left: clamp(0px, var(--cb-member-detail-anchor, 0px), max(0px, 100% - var(--theme-member-detail-width)));
-  max-height: min(var(--theme-member-detail-height), calc(100dvh - var(--cb-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-16)));
+  max-height: min(var(--theme-member-detail-height), var(--cb-member-popup-room));
   display: flex; flex-direction: column; border-radius: var(--theme-radius-card); background: var(--theme-floating);
   box-shadow: var(--theme-light-card-shadow); overflow-wrap: anywhere;
 }
