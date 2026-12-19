@@ -16,6 +16,9 @@
 
 use super::*;
 
+mod inbox;
+pub(super) use inbox::InboxHistory;
+
 impl App {
     fn push(&mut self, mut e: Entry) -> usize {
         // no key on screen; the person's own message keeps its detail, which
@@ -25,9 +28,10 @@ impl App {
             e.detail = secrets::mask(&e.detail);
         }
         // drop the oldest half
-        if self.entries.len() >= MAX_ENTRIES {
+        if !e.inbox_only && self.entries.len().saturating_sub(self.inbox_history.restored) >= MAX_ENTRIES {
             self.trim_stream();
         }
+        self.inbox_history.restored += usize::from(e.inbox_only);
         e.serial = self.next_entry_serial;
         self.next_entry_serial += 1;
         self.entries.push(e);
@@ -72,6 +76,13 @@ impl App {
     }
 
     fn move_entry_indexes(&mut self, moved: impl Fn(usize) -> Option<usize>) {
+        if self.inbox_history.restored != 0 {
+            self.inbox_history.restored = self.entries.iter().filter(|e| e.inbox_only).count();
+            if !self.inbox_history.unread.is_empty() {
+                let present: HashSet<_> = self.entries.iter().filter(|e| e.inbox_only).map(|e| e.post).collect();
+                self.inbox_history.unread.retain(|post| present.contains(post));
+            }
+        }
         self.layout.mouse.clear();
         let keep = |i: &mut usize| {
             moved(*i).is_some_and(|to| {
@@ -103,6 +114,10 @@ impl App {
     }
 
     pub(super) fn entry(&mut self, who: &str, agent: Option<usize>, kind: Kind, text: String, detail: String) -> usize {
+        self.entry_in(who, agent, kind, text, detail, false)
+    }
+
+    fn entry_in(&mut self, who: &str, agent: Option<usize>, kind: Kind, text: String, detail: String, inbox_only: bool) -> usize {
         let attempt =
             if matches!(kind, Kind::Text | Kind::Thinking | Kind::Tool(_)) && agent.and_then(|i| self.agents.get(i)).is_some_and(|a| a.api_attempt.is_some()) {
                 AttemptLine::Pending
@@ -123,6 +138,7 @@ impl App {
             ask: None,
             fold: false,
             hidden: false,
+            inbox_only,
             attempt,
             run: 0,
             diff: Vec::new(),
@@ -310,6 +326,7 @@ impl App {
     /// restart keeps what was said in sight. False when there
     /// was nothing before.
     pub(super) fn replay(&mut self) -> bool {
+        self.inbox_history.restored = self.entries.iter().filter(|e| e.inbox_only).count();
         // ↑ walks what was sent before it too
         if let Some(sent) = std::fs::read_to_string(self.paths.data.join(SENT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()) {
             self.sent = sent;
@@ -321,6 +338,11 @@ impl App {
         if !self.restore() {
             // kept empty: it was cleared, so it starts at the welcome
             if kept {
+                if self.inbox_history.after > 0 {
+                    self.restore_inbox(&[]);
+                    self.restore_plan_states();
+                    self.prune_inbox_unread();
+                }
                 return false;
             }
             let mut recent = Vec::new();
@@ -340,11 +362,23 @@ impl App {
         if let Err(e) = self.hub.write(|s| s.waiting_for(&self.opts.human, &mut waiting)) {
             crate::log!("collab: the posts that wait for a decision: {e}");
         }
+        waiting.retain(|p| p.id > self.inbox_history.after);
+        let waiting_ids: Vec<_> = waiting.iter().map(|p| p.id).collect();
         for p in waiting {
             if !self.entries.iter().any(|e| e.post == p.id) {
                 self.replayed(p);
             }
         }
+        self.restore_inbox(&waiting_ids);
+        self.restore_plan_states();
+        self.prune_inbox_unread();
+        self.recap_replayed();
+        let ix = self.entry(SYSTEM, None, Kind::Info, "collab started again".into(), String::new());
+        self.entries[ix].topic = "restarted".into();
+        true
+    }
+
+    fn restore_plan_states(&mut self) {
         // A kept stream restores the plan and notice without replaying the
         // notice. Load the verdict state once, not while drawing a card.
         let mut approved = Vec::new();
@@ -382,10 +416,6 @@ impl App {
         for (post, step) in replaced {
             self.show_closed_plan(post, step);
         }
-        self.recap_replayed();
-        let ix = self.entry(SYSTEM, None, Kind::Info, "collab started again".into(), String::new());
-        self.entries[ix].topic = "restarted".into();
-        true
     }
 
     /// Keeps the stream's last KEPT entries, and what the person sent, for
@@ -396,11 +426,20 @@ impl App {
         // a subagent's steps go with its sheet
         // nor a thought or a call the member still writes
         let kept = |(i, e): &(usize, &Entry)| {
-            e.under.is_empty() && e.attempt == AttemptLine::Kept && e.preparing.is_none() && !e.agent.is_some_and(|a| self.thoughts[a].row == Some(*i))
+            !e.inbox_only
+                && e.under.is_empty()
+                && e.attempt == AttemptLine::Kept
+                && e.preparing.is_none()
+                && !e.agent.is_some_and(|a| self.thoughts[a].row == Some(*i))
         };
         // a call hidden only by a card that is not kept shows again
         let shown = self.shown_without_prepared();
         let from = self.entries.iter().enumerate().rev().filter(kept).nth(KEPT - 1).map_or(0, |(i, _)| i);
+        let inbox = self.kept_inbox(from);
+        if inbox.after > 0 || !inbox.unread.is_empty() {
+            out.push_str(&serde_json::to_string(&inbox)?);
+            out.push('\n');
+        }
         for (i, e) in self.entries.iter().enumerate().skip(from).filter(kept) {
             let kept = Kept {
                 at: e.at.clone(),
@@ -435,7 +474,12 @@ impl App {
         let Ok(text) = std::fs::read_to_string(&file) else { return false };
         let _ = std::fs::remove_file(&file);
         let mut any = false;
-        for mut k in text.lines().filter_map(|l| serde_json::from_str::<Kept>(l).ok()) {
+        let mut lines = text.lines().peekable();
+        if let Some(inbox) = lines.peek().and_then(|l| serde_json::from_str::<InboxHistory>(l).ok()) {
+            self.inbox_history = inbox;
+            lines.next();
+        }
+        for mut k in lines.filter_map(|l| serde_json::from_str::<Kept>(l).ok()) {
             // a start's own lines come again with this one, not once per
             // restart; what /clear said was for then
             if k.who == SYSTEM && k.kind == Kind::Info && (matches!(k.topic.as_str(), "restarted" | "cleared") || k.text.starts_with("collab for ")) {
@@ -495,6 +539,7 @@ impl App {
                 ask: None,
                 fold: k.fold,
                 hidden: k.hidden,
+                inbox_only: false,
                 attempt: AttemptLine::Kept,
                 run: k.run,
                 diff: k.diff,
@@ -539,21 +584,27 @@ impl App {
     /// A post from before this start, as `posted` shows it but with nothing
     /// done again: no bell, not unread, no merge, restart or wake.
     pub(super) fn replayed(&mut self, p: crate::store::Recent) {
+        self.restore_post(p, None);
+    }
+
+    fn restore_post(&mut self, p: crate::store::Recent, inbox: Option<bool>) {
         let human = self.opts.human.clone();
         let kind = if p.author == human {
             Kind::Mine
         } else if p.author == SYSTEM {
             Kind::Notice
+        } else if let Some(to_me) = inbox {
+            Kind::Post { to_me }
         } else {
             let mut to_me = false;
-            for_each_mention(&p.body, |m| to_me |= m == human || m == "all");
+            hub::for_each_addressed(&p.body, |m| to_me |= m == human || m == "all");
             Kind::Post { to_me: to_me || self.answers_mine(&p.body) }
         };
         let text = match kind {
             Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
             _ => p.body.clone(),
         };
-        let ix = self.entry(&p.author, None, kind, text, p.body);
+        let ix = self.entry_in(&p.author, None, kind, text, p.body, inbox.is_some());
         if kind == Kind::Mine {
             self.entries[ix].to = self.addressed(&self.entries[ix].detail);
         }

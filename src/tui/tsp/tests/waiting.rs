@@ -368,6 +368,38 @@ fn decisions_stay_on_top_after_a_restart_even_when_the_stream_dropped_them() {
 }
 
 #[test]
+fn the_restarted_inbox_counts_waiting_conversations_not_waiting_posts() {
+    let (mut app, [plan, review, question]) = waiting_scene(MEMBER_SHOWN);
+    let question = app.entries[question].post;
+    let plan = app.entries[plan].post;
+    let review = app.entries[review].post;
+    let followup = post(&mut app, "bob", "question", &format!("@robin re #{question}: Does this wait for the export too?"), About::default());
+    let followup = app.entries[followup].post;
+    app.hub
+        .write(|s| {
+            s.add_task(9, "Export", "bob", None, None)?;
+            s.set_task_wait(9, TaskWait::Reply(followup))
+        })
+        .unwrap();
+    for i in 0..crate::tui::KEPT {
+        app.info(format!("Kept stream row {i}"));
+    }
+    app.keep().unwrap();
+    let mut resumed = App::offline(&["alice", "bob"]);
+    std::mem::swap(&mut app.paths, &mut resumed.paths);
+    resumed.hub = app.hub.clone();
+    assert!(resumed.replay());
+    resumed.reviews = in_review(&resumed.hub, &resumed.paths.root);
+    let rows = resumed.inbox();
+    assert_eq!(rows.len(), MEMBER_SHOWN);
+    assert_eq!(
+        rows[..3].iter().map(|r| (resumed.entries[r.0].post, r.4)).collect::<Vec<_>>(),
+        [(followup, Some("needs answer")), (review, Some("needs review")), (plan, Some("needs approval"))]
+    );
+    assert_eq!(rows.last().unwrap().2, "Note 3.");
+}
+
+#[test]
 fn a_plan_brought_back_after_a_restart_keeps_its_kept_reply_in_one_conversation() {
     let (mut app, [plan, ..]) = waiting_scene(crate::tui::KEPT);
     let human = app.opts.human.clone();

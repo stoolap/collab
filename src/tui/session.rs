@@ -217,6 +217,7 @@ fn run_inner(
         agents,
         member_palette: HashMap::new(),
         entries: Vec::new(),
+        inbox_history: Default::default(),
         next_entry_serial: 0,
         tools: HashMap::new(),
         ask_calls: HashMap::new(),

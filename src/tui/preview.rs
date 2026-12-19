@@ -49,6 +49,7 @@ impl App {
             agents: names.iter().map(|n| Agent::new(n, root.clone(), None, None)).collect(),
             member_palette,
             entries: Vec::new(),
+            inbox_history: Default::default(),
             next_entry_serial: 0,
             tools: HashMap::new(),
             ask_calls: HashMap::new(),

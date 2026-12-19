@@ -338,6 +338,8 @@ struct Entry {
     /// A tool call a later one of the same member's run stands for: shown
     /// only when one member's stream is.
     hidden: bool,
+    /// A stored post restored for My messages, not for the stream.
+    inbox_only: bool,
     attempt: AttemptLine,
     /// How many tool calls before this one its run hides.
     run: usize,
@@ -732,6 +734,7 @@ struct App {
     agents: Vec<Agent>,
     member_palette: HashMap<String, u8>,
     entries: Vec<Entry>,
+    inbox_history: history::InboxHistory,
     next_entry_serial: u64,
     /// Open tool calls: tool_use id → entry. A call the model still writes
     /// is here from its first piece.

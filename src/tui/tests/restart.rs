@@ -707,6 +707,144 @@ fn a_restart_keeps_what_is_unread_unread() {
     assert_eq!(shown, ["[answer] @robin not yet"]);
 }
 
+#[test]
+fn a_restart_reads_inbox_conversations_outside_the_kept_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    for n in 0..tsp::MEMBER_SHOWN {
+        app.hub.post("alice", "say", &format!("@robin Earlier conversation {n}")).unwrap();
+    }
+    let root = app.hub.post("alice", "say", "@robin Archive root").unwrap();
+    // The root and its answers lie on different pages of the store read.
+    for _ in 0..2050 {
+        app.hub.post("alice", "say", "@bob Unrelated stored work").unwrap();
+    }
+    let mine = app.hub.post("robin", "say", &format!("@alice re #{root}: My old answer")).unwrap();
+    let reply = app.hub.post("alice", "answer", &format!("re #{mine}: Old unread reply")).unwrap();
+    let elsewhere = app.hub.post("bob", "finding", "Not a message to Robin").unwrap();
+    app.hub.post("alice", "answer", &format!("@bob re #{elsewhere} (\"@robin\"): Only @bob should read `@all`.")).unwrap();
+    let i = app.entry("alice", None, Kind::Post { to_me: true }, "[answer] Old unread reply".into(), format!("re #{mine}: Old unread reply"));
+    app.entries[i].post = reply;
+    app.unread.push(i);
+    for n in 0..KEPT {
+        app.info(format!("Filler stream entry {n}"));
+    }
+    app.keep().unwrap();
+
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.hub = app.hub.clone();
+    assert!(next.replay());
+    let rows = next.inbox();
+    assert_eq!(rows.len(), tsp::MEMBER_SHOWN);
+    assert_eq!(next.entries[rows[0].0].post, reply);
+    assert_eq!(next.entries[rows.last().unwrap().0].post, 2);
+    assert!(rows[0].3);
+    assert!(rows[1..].iter().all(|r| !r.3));
+    assert_eq!(next.conversation(rows[0].0).into_iter().map(|(i, _, _)| next.entries[i].post).collect::<Vec<_>>(), [root, mine, reply]);
+    assert!(!next.entries.iter().any(|e| e.post == root && next.visible(e)));
+    assert!(!next.copy_rows().iter().any(|(_, _, _, body)| body.contains("Archive root")));
+    next.read(Some(rows[0].0));
+    assert!(!next.inbox()[0].3);
+    next.keep().unwrap();
+
+    let mut again = App::offline(&["alice"]);
+    again.paths.data = dir.path().to_path_buf();
+    again.hub = next.hub.clone();
+    assert!(again.replay());
+    assert!(!again.inbox()[0].3, "Opening a restored row keeps it read on the next restart");
+}
+
+#[test]
+fn a_restart_does_not_reopen_archived_cancelled_plans() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = App::offline(&["alice", "bob"]);
+    before.paths.data = dir.path().into();
+    let about = About { step: Some("plan.user".into()), ..About::default() };
+    let linked = before.hub.post_about("alice", "plan", "@robin Archived cancelled plan", &about).unwrap();
+    let alone = before.hub.post_about("bob", "plan", "@robin Standalone cancelled plan", &about).unwrap();
+    before.hub.write(|s| {
+        for id in [linked, alone] {
+            s.set_plan(id, "plan.cancelled").unwrap();
+        }
+    });
+    let reply = before.hub.post("alice", "answer", &format!("@robin re #{linked}: Nothing is going to run.")).unwrap();
+    before.info("The last saved line is not a post.".into());
+    before.keep().unwrap();
+
+    let mut after = App::offline(&["alice", "bob"]);
+    after.paths.data = dir.path().into();
+    after.hub = before.hub.clone();
+    assert!(after.replay());
+    let rows = after.inbox();
+    assert_eq!(rows.iter().map(|row| after.entries[row.0].post).collect::<Vec<_>>(), [reply]);
+    let thread = after.thread(rows[0].0);
+    assert_eq!(thread.iter().map(|&i| after.entries[i].post).collect::<Vec<_>>(), [linked, reply]);
+    assert_eq!(after.closed_plan(linked).as_deref(), Some("Plan cancelled. No work will start."));
+    assert!(!after.plan_waiting(thread[0]));
+}
+
+#[test]
+fn a_restart_only_restores_inbox_posts_after_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    app.hub.post("alice", "say", "@robin Before clear").unwrap();
+    app.submit("/clear");
+    app.keep().unwrap();
+
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.hub = app.hub.clone();
+    next.replay();
+    assert!(next.inbox().is_empty());
+    let post = next.hub.post("alice", "say", "@robin After clear").unwrap();
+    for n in 0..KEPT {
+        next.info(format!("Filler stream entry {n}"));
+    }
+    next.keep().unwrap();
+
+    let mut again = App::offline(&["alice"]);
+    again.paths.data = dir.path().to_path_buf();
+    again.hub = next.hub.clone();
+    assert!(again.replay());
+    assert_eq!(again.inbox().iter().map(|row| again.entries[row.0].post).collect::<Vec<_>>(), [post]);
+}
+
+#[test]
+#[ignore]
+fn inbox_replay_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let loops = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse::<usize>().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    app.hub.write(|s| {
+        for i in 1..=10_000 {
+            let body = if i % 100 == 0 { "@robin An answer for you" } else { "@bob Unrelated work in the group" };
+            s.post(i, "alice", "say", body, &About::default()).unwrap();
+        }
+    });
+    for n in 0..KEPT {
+        app.info(format!("Filler stream entry {n}"));
+    }
+    app.keep().unwrap();
+    let kept = std::fs::read(dir.path().join(STREAM_FILE)).unwrap();
+    let (mut allocs, mut bytes, mut elapsed) = (0, 0, 0);
+    for _ in 0..loops {
+        app.entries.clear();
+        std::fs::write(dir.path().join(STREAM_FILE), &kept).unwrap();
+        let (a, b) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = Instant::now();
+        assert!(app.replay());
+        elapsed += start.elapsed().as_nanos();
+        allocs += crate::ALLOCS.load(Relaxed) - a;
+        bytes += crate::ALLOC_BYTES.load(Relaxed) - b;
+    }
+    println!("COLLAB_BENCH {allocs} {bytes} {elapsed}");
+}
+
 /// A failed turn's status is kept over a restart. An entry with none
 /// keeps the bytes it had before collab kept a status, and such an old
 /// line reads back with no status.

@@ -43,7 +43,7 @@ impl App {
     /// answer, ends it. A release's notes or an installed update do not:
     /// they show under it.
     pub(super) fn first_screen(&self) -> bool {
-        self.entries.iter().all(|e| e.who == SYSTEM && e.kind == Kind::Info && (e.text.starts_with("collab for ") || is_update(e)))
+        self.entries.iter().filter(|e| !e.inbox_only).all(|e| e.who == SYSTEM && e.kind == Kind::Info && (e.text.starts_with("collab for ") || is_update(e)))
     }
 
     /// While the welcome's logo blooms, how many of its dots show.

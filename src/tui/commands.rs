@@ -104,9 +104,17 @@ impl App {
                 if named.is_empty() {
                     let note = format!("@{human} cleared the board with /clear");
                     // the tasks stay: so do the conversations and the stream
-                    if let Err(e) = self.hub.write(|s| s.drop_unfinished(&note, &mut dropped)) {
-                        return self.error(format!("/clear cleared nothing: dropping the unfinished tasks failed: {e}"));
-                    }
+                    let result = self.hub.write(|s| {
+                        let (after, _, _) = s.last_ids()?;
+                        s.drop_unfinished(&note, &mut dropped)?;
+                        Ok::<_, stoolap::Error>(after)
+                    });
+                    let after = match result {
+                        Ok(after) => after,
+                        Err(e) => return self.error(format!("/clear cleared nothing: dropping the unfinished tasks failed: {e}")),
+                    };
+                    self.inbox_history.after = after;
+                    self.inbox_history.unread.clear();
                     if !dropped.is_empty() {
                         self.hub.report_changed();
                     }

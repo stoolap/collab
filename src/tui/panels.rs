@@ -945,7 +945,7 @@ impl App {
             .rev()
             .filter(|&j| {
                 let e = &self.entries[j];
-                (e.agent == Some(i) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_)) && e.under.is_empty()
+                !e.inbox_only && (e.agent == Some(i) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_)) && e.under.is_empty()
             })
             .take(tsp::MEMBER_SHOWN)
             .collect();

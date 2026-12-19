@@ -79,19 +79,26 @@ impl App {
         let roots = self.threads();
         let root = |j: usize| roots[j].unwrap_or(j);
         let mut seen = std::collections::HashSet::new();
+        let mut threads = std::collections::HashMap::<_, (usize, bool)>::new();
+        let unread = |j: usize| self.unread.contains(&j) || self.inbox_history.unread.contains(&self.entries[j].post);
+        for (j, root) in roots.iter().enumerate().filter_map(|(j, root)| Some((j, (*root)?))) {
+            let stats = threads.entry(root).or_default();
+            stats.0 += 1;
+            stats.1 |= unread(j);
+        }
         let row = |i: usize, waits: Option<&'static str>| {
             let e = &self.entries[i];
-            let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
+            let (count, unread) = threads.get(&root(i)).copied().unwrap_or_else(|| (1, unread(i)));
             let (kind, body) = e.post_kind();
             let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
             // all of them are to the person: its name leading one says nothing
             let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
             let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
-            if thread.len() > 1 {
-                who.push_str(&format!(" · {} messages", thread.len()));
+            if count > 1 {
+                who.push_str(&format!(" · {count} messages"));
             }
             // plain text: no markdown marks in a one-line glimpse
-            (i, who, first.replace(['*', '`'], ""), thread.iter().any(|j| self.unread.contains(j)), waits)
+            (i, who, first.replace(['*', '`'], ""), unread, waits)
         };
         // the board is the hub's copy, read again only after a change
         let mut board = String::new();
@@ -116,13 +123,22 @@ impl App {
             self.unseen_failures().map(|(member, i, why)| (i, format!("@{} · turn failed", self.agents[member].name), why.to_owned(), true, None)).collect();
         failed.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
         rows.extend(failed);
-        let more = (0..self.entries.len())
-            .rev()
-            .filter(|&i| (self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])) && seen.insert(root(i)))
-            .take(MEMBER_SHOWN.saturating_sub(rows.len()))
-            .map(|i| row(i, None));
-        rows.extend(more);
+        let mut more: Vec<_> =
+            (0..self.entries.len()).rev().filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])).collect();
+        more.sort_by_key(|&i| std::cmp::Reverse(self.entries[i].post));
+        rows.extend(more.into_iter().filter(|&i| seen.insert(root(i))).take(MEMBER_SHOWN.saturating_sub(rows.len())).map(|i| row(i, None)));
         rows
+    }
+
+    /// Which stored posts the displayed conversations contain, for restart.
+    pub(in crate::tui) fn inbox_post_ids(&self) -> std::collections::HashSet<i64> {
+        let roots = self.threads();
+        let shown: std::collections::HashSet<_> = self.inbox().iter().map(|row| roots[row.0].unwrap_or(row.0)).collect();
+        (0..roots.len()).filter(|&i| shown.contains(&roots[i].unwrap_or(i))).map(|i| self.entries[i].post).collect()
+    }
+
+    pub(in crate::tui) fn inbox_unread_count(&self) -> usize {
+        self.unread.len() + self.inbox_history.unread.len()
     }
 
     /// The conversation of entry `i` as My messages shows it, oldest first:
@@ -167,10 +183,14 @@ impl App {
             }
             let had = self.unread.len();
             self.unread.retain(|u| !thread.contains(u));
+            let mut was_unread = self.unread.len() < had;
+            for j in &thread {
+                was_unread |= self.inbox_history.unread.remove(&self.entries[*j].post);
+            }
             // Tern's middle window waits for the reply, not the first look;
             // another conversation opened, or this one left, lets it go
             let kept = self.holding().is_some_and(|r| thread.contains(&r));
-            self.surface.held = (self.tern && (kept || self.unread.len() < had)).then(|| self.entries[i].serial);
+            self.surface.held = (self.tern && (kept || was_unread)).then(|| self.entries[i].serial);
         }
         // a draft in the composer waits aside while a post is answered
         match (self.reading, i) {

@@ -447,7 +447,7 @@ impl App {
         // a request shows above the message line until answered, and its
         // tool call is already in the stream
         // and a subagent's step is in its sheet
-        if matches!(e.kind, Kind::Ask(_)) || !e.under.is_empty() || e.attempt == AttemptLine::Discarded {
+        if e.inbox_only || matches!(e.kind, Kind::Ask(_)) || !e.under.is_empty() || e.attempt == AttemptLine::Discarded {
             return false;
         }
         match self.filter {

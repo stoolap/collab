@@ -917,7 +917,7 @@ impl App {
         let fresh = self.first_screen();
         let mut left: Vec<Seg> = Vec::new();
         // first on the bar, in color so its ✉ shows
-        let n = self.unread.len();
+        let n = self.inbox_unread_count();
         if !fresh || n > 0 {
             let inbox = if n == 0 {
                 Span::styled("✉ messages", Style::default().fg(Color::Cyan))

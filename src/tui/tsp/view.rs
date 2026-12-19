@@ -81,7 +81,8 @@ impl App {
     /// original steps, so it also needs the calls that row stands for.
     pub(super) fn tern_visible(&self, e: &super::super::Entry, all: bool) -> bool {
         if all || self.filter == Filter::All {
-            return !matches!(e.kind, Kind::Ask(_))
+            return !e.inbox_only
+                && !matches!(e.kind, Kind::Ask(_))
                 && e.under.is_empty()
                 && e.attempt != super::super::AttemptLine::Discarded
                 && (!e.hidden || e.is_tool_step());
@@ -543,7 +544,7 @@ impl App {
                     .rev()
                     .filter(|&i| {
                         let e = &self.entries[i];
-                        (e.agent == Some(m) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_)) && e.under.is_empty()
+                        !e.inbox_only && (e.agent == Some(m) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_)) && e.under.is_empty()
                     })
                     .take(MEMBER_SHOWN)
                     .collect();
@@ -1248,7 +1249,7 @@ impl App {
         // the posts to the person. tern's `inbox` icon in the icon slot, as
         // the other segs have theirs, so its gap is theirs. Its key in its
         // hover tip and in /help, not on the bar.
-        let n = self.unread.len() + self.unseen_failures().count();
+        let n = self.inbox_unread_count() + self.unseen_failures().count();
         let inbox = if n == 0 { ui::seg("messages") } else { ui::seg(ui::span(format!("messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning) }
             .prop("icon", "inbox");
         // on the welcome there is nothing in it, and the keys are in its tip's /help

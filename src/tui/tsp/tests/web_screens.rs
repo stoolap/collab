@@ -62,6 +62,41 @@ fn record(path: &Path, app: &mut App) -> String {
 }
 
 #[test]
+fn restored_inbox_draws_the_same_conversations_in_web_and_tern() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut before = App::offline(&["alice", "bob"]);
+    before.paths.data = dir.path().into();
+    let root = before.hub.post("alice", "answer", "@robin The archived export passed.").unwrap();
+    before.hub.post("robin", "say", &format!("@alice re #{root}: Thanks for checking the export.")).unwrap();
+    before.hub.post("bob", "finding", "@robin The old report is ready.").unwrap();
+    before.info("Current work is separate from My messages.".into());
+    before.keep().unwrap();
+
+    let mut app = App::offline(&["alice", "bob"]);
+    app.paths.data = dir.path().into();
+    app.hub = before.hub.clone();
+    assert!(app.replay());
+    app.panel = Some((Panel::Inbox, 0));
+    let tern = record(&dir.path().join("tern"), &mut app);
+    app.surface.browser = true;
+    let web = record_view(&dir.path().join("web"), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+    for frame in [&tern, &web] {
+        assert!(frame.contains("layer.inbox"));
+        let first = frame.find("The old report is ready.").unwrap();
+        assert!(first < frame.find("The archived export passed.").unwrap());
+        assert!(!frame.contains("Thanks for checking the export."), "The answer belongs in the opened conversation only");
+    }
+    if let Some(out) = std::env::var_os("COLLAB_RESTORED_INBOX_SHOTS") {
+        let out = Path::new(&out).canonicalize().unwrap();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(out.starts_with(&temp) && out != temp);
+        // The Reader capture selects group.jsonl as its group scene.
+        std::fs::write(out.join("group.jsonl"), web).unwrap();
+        std::fs::write(out.join("tern-inbox.jsonl"), tern).unwrap();
+    }
+}
+
+#[test]
 #[ignore = "export the Tern job detail recording for comparison"]
 fn tern_background_peek_fixture() {
     use crate::tui::{AgentEvent, job_output::Readout};

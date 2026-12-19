@@ -879,6 +879,53 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
+    /// Stored post links, oldest first. Only the primary key bounds the read
+    /// so the store can use its ordered keyset path.
+    pub(crate) fn inbox_links(&self, mut after: i64, mut each: impl FnMut(i64, &str, &str, &str) -> bool) -> Result<()> {
+        const PAGE: i64 = 2048;
+        let select = self.db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?;
+        loop {
+            let mut rows = select.query((after, PAGE))?;
+            let mut count = 0;
+            while rows.advance() {
+                let r = rows.current_row();
+                after = int(r, 0);
+                if !each(after, text(r, 1), text(r, 2), text(r, 3)) {
+                    return Ok(());
+                }
+                count += 1;
+            }
+            if let Some(error) = rows.error() {
+                return Err(error);
+            }
+            if count < PAGE {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Loads the full posts selected by the inbox's link pass.
+    pub(crate) fn inbox_posts(&self, ids: &[i64], mut each: impl FnMut(Recent) -> bool) -> Result<()> {
+        for ids in ids.chunks(256) {
+            use std::fmt::Write as _;
+            let mut sql = String::from("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE id IN (0");
+            for id in ids {
+                let _ = write!(sql, ",{id}");
+            }
+            sql.push_str(") ORDER BY id");
+            let mut rows = self.db.query(&sql, ())?;
+            while rows.advance() {
+                if !each(recent(rows.current_row())) {
+                    return Ok(());
+                }
+            }
+            if let Some(error) = rows.error() {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     /// The messages that wait for `person`'s decision, oldest first: a plan
     /// for their approval, the last done notice of a task only they review,
     /// and a question a task waits on. Read once at a start. A plan waits
