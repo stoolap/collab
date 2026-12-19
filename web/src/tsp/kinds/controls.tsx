@@ -2,7 +2,7 @@ import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, 
 import { object, type Node } from "../../engine";
 import { classes, extent, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { spans } from "./text";
-import { Icon, Keys } from "./symbols";
+import { Icon, Keys, pixelMark } from "./symbols";
 
 const sizes = ["sm", "md"];
 const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
@@ -133,6 +133,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
     act => send(act || undefined, "select")));
   const label = plain(p.label);
   const icon = text(p.icon);
+  const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
   return <div {...attrs} {...click} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off",
       !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "sf-act")}
@@ -143,7 +144,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
       if (!itemAction(node, "click") && !disabled && canAct()) send(undefined, "select");
     }}
     onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
-    <span className={classes("sf-item-ic", !icon && "sf-hidden")}><Icon name={icon} /></span>
+    <span className={classes("sf-item-ic", !icon && !mark && "sf-hidden")}>{mark ?? <Icon name={icon} />}</span>
     {children.length ? <span className="sf-item-field">{children}</span>
       : <span className="sf-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}
     <span className={classes("sf-item-detail", p.detail == null && "sf-hidden")}>{spans(p.detail)}</span>
@@ -182,6 +183,6 @@ export const controls = {
   button: { props: ["text", "icon", "keys", "variant", "size", "on", "disabled", "busy"], View: Button, ownClick: true },
   buttons: { props: ["variant", "size", "label"], View: Buttons },
   list: { props: ["selected", "filter", "empty", "max", "virtual"], View: List },
-  item: { props: ["label", "detail", "value", "icon", "hint", "disabled"], View: Item, ownClick: true },
+  item: { props: ["label", "detail", "value", "icon", "hint", "disabled", "mark"], View: Item, ownClick: true },
   field: { props: ["label", "hint", "error", "warning", "required", "labelWidth", "variant"], View: Field },
 } satisfies Renderers;

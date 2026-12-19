@@ -120,6 +120,9 @@ function AvatarPicture({ id, fallback }: { id: string; fallback: ReactNode }) {
 /** The hue a seed's avatar takes, as Tern picks it: FNV-1a over the seed's UTF-8 bytes, modulo 360. The bytes are
  * made from the code points in place: TextEncoder's array made each avatar 16 times slower. */
 export function seedHue(seed: string) {
+  return seedHash(seed) % 360;
+}
+function seedHash(seed: string) {
   let hash = 0x811c9dc5;
   for (let i = 0; i < seed.length; i++) {
     const c = seed.codePointAt(i)!;
@@ -128,9 +131,51 @@ export function seedHue(seed: string) {
     else if (c < 0x10000) hash = fnv(fnv(fnv(hash, 0xe0 | c >> 12), 0x80 | c >> 6 & 63), 0x80 | c & 63);
     else hash = fnv(fnv(fnv(fnv(hash, 0xf0 | c >> 18), 0x80 | c >> 12 & 63), 0x80 | c >> 6 & 63), 0x80 | c & 63), i++;
   }
-  return (hash >>> 0) % 360;
+  return hash >>> 0;
 }
 const fnv = (hash: number, byte: number) => Math.imul(hash ^ byte, 0x01000193);
+
+type PixelFace = { palette: number; grid: ReactNode };
+const pixelFaces = new Map<string, PixelFace>();
+function pixelFace(seed: string): PixelFace {
+  const cached = pixelFaces.get(seed);
+  if (cached) return cached;
+  const hash = seedHash(seed);
+  let bits = hash;
+  // Three bits per row: two mirrored pairs and the center cell.
+  for (;;) {
+    let filled = 0;
+    for (let y = 0; y < 15; y += 3) {
+      filled += 2 * ((bits >> y & 1) + (bits >> (y + 1) & 1)) + (bits >> (y + 2) & 1);
+    }
+    if (filled >= 9 && filled <= 16) break;
+    bits = Math.imul(bits, 1664525) + 1013904223;
+  }
+  let path = "";
+  for (let y = 0; y < 5; y++) {
+    for (let x = 0; x < 5; x++) {
+      if (bits >> (3 * y + Math.min(x, 4 - x)) & 1) path += `M${x} ${y}h1v1h-1z`;
+    }
+  }
+  const face = {
+    palette: hash % 10,
+    grid: <svg className="av-pixel-grid" viewBox="0 0 5 5" shapeRendering="crispEdges"><path d={path} fill="currentColor" /></svg>,
+  };
+  pixelFaces.set(seed, face);
+  return face;
+}
+
+const paletteIndex = (index: unknown, fallback: number) =>
+  typeof index === "number" && Number.isInteger(index) && index >= 0 && index < 10 ? index : fallback;
+
+/** A member mark beside its visible name in a list or picker. */
+export function pixelMark(mark: Record<string, unknown>, className?: string) {
+  const seed = text(mark.seed);
+  if (mark.variant !== "pixel" || !seed || mark.icon || mark.blob) return null;
+  const face = pixelFace(seed);
+  return <span className={classes(className, "av-pixel av-pixel-mark")} aria-hidden="true"
+    data-avatar-palette={paletteIndex(mark.palette, face.palette)}>{face.grid}</span>;
+}
 
 /** A seed's face colors. Tern draws white initials on its gradient (theme.css --theme-avatar-fill), but on many hues
  * one stop is too light for white and the other too dark for dark ink. Each hue takes the ink, white or dark, that
@@ -175,17 +220,20 @@ export function initialsOf(name: string) {
 function Avatar({ node: { props: p }, attrs }: NodeView) {
   const name = text(p.text) ?? "";
   const label = attrs.title ?? name;
-  const initials = initialsOf(name);
+  const seed = text(p.seed);
+  const pixel = p.variant === "pixel" && seed && name.trim() && !p.icon && typeof p.blob !== "string" ? pixelFace(seed) : undefined;
+  const initials = pixel ? "" : initialsOf(name);
   const square = p.variant === "square";
   const logo = Icon({ name: p.icon });
-  const blank = !initials && !logo;
+  const blank = !pixel && !initials && !logo;
   const fallback = logo ?? (blank ? glyphs.get(UserIcon) : square ? initials : initials.toUpperCase());
   const status = pick(p.status, ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]);
   return <div {...attrs} className={classes(attrs.className, square ? "square" : "circle", `s-${pick(p.size, ["xs", "sm", "md", "lg"]) ?? "md"}`, !!logo && "logo", blank && "blank")}
     role="img" aria-label={attrs["aria-label"] ?? (label || "Avatar")} title={label || undefined}>
-    <span className="av-face" aria-hidden="true" style={faceStyle(text(p.seed) ?? name)}>
+    {pixel ? <span className="av-face av-pixel" aria-hidden="true" data-avatar-palette={paletteIndex(p.palette, pixel.palette)}>{pixel.grid}</span>
+    : <span className="av-face" aria-hidden="true" style={faceStyle(seed ?? name)}>
       {typeof p.blob === "string" ? <AvatarPicture id={p.blob} fallback={fallback} /> : fallback}
-    </span>
+    </span>}
     {status && <span className="av-dot" data-tone={status} aria-hidden="true" />}
   </div>;
 }
@@ -194,5 +242,5 @@ export const symbols = {
   badge: { props: ["text"], View: ({ node, attrs }: NodeView) => <span {...attrs}>{text(node.props.text)}</span> },
   kbd: { props: ["keys"], View: ({ node, attrs }: NodeView) => <Keys keys={Array.isArray(node.props.keys) ? node.props.keys : []} attrs={attrs} /> },
   icon: { props: ["name"], View: ({ node, attrs }: NodeView) => <span {...attrs} aria-hidden={attrs["aria-label"] ? undefined : true}><Icon name={node.props.name} /></span> },
-  avatar: { props: ["text", "seed", "size", "variant", "icon", "status", "blob"], View: Avatar },
+  avatar: { props: ["text", "seed", "size", "variant", "icon", "status", "blob", "palette"], View: Avatar },
 } satisfies Renderers;

@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp } from "../tsp";
-import { faceStyle, Icon, initialsOf, Keys, seedHue, toolIcon } from "../tsp/kinds/symbols";
+import { faceStyle, Icon, initialsOf, Keys, pixelMark, seedHue, toolIcon } from "../tsp/kinds/symbols";
 
 test("an avatar takes Tern's hue for its seed and numbered names keep their number", () => {
   // the hues Tern 0.9.60 draws for these seeds
@@ -17,6 +17,23 @@ test("an avatar takes Tern's hue for its seed and numbered names keep their numb
   }
   expect(["web1", "web12", "Robin", " ş u le", "a", "a1", "42", "7up", ""].map(initialsOf))
     .toEqual(["w1", "w2", "Ro", "şu", "a", "a1", "42", "7u", ""]);
+});
+
+test("five seeds keep their own balanced, mirrored grids", () => {
+  const seeds = ["astra", "web1", "web2", "claude", "şule"];
+  const { container } = render(<>{seeds.map(seed => <span key={seed}>{pixelMark({ variant: "pixel", seed })}</span>)}</>);
+  const grids = [...container.querySelectorAll("path")].map(path => {
+    const cells = new Set([...path.getAttribute("d")!.matchAll(/M(\d) (\d)h1v1h-1z/g)].map(([, x, y]) => `${x}${y}`));
+    expect(cells.size).toBeGreaterThanOrEqual(9);
+    expect(cells.size).toBeLessThanOrEqual(16);
+    const rows = Array.from({ length: 5 }, (_, y) => Array.from({ length: 5 }, (_, x) => Number(cells.has(`${x}${y}`))));
+    for (const row of rows) expect(row).toEqual([...row].reverse());
+    return rows.map(row => row.join("")).join("/");
+  });
+  expect(grids).toEqual([
+    "10101/00000/10101/00000/11111", "00000/00100/11111/11111/01110", "10001/11011/01010/01010/11111",
+    "11111/01010/00100/01010/00000", "11011/10001/10101/10001/00000",
+  ]);
 });
 
 test("a face keeps Tern's hue and reads at 4.5:1: light hues take dark ink, the others the smallest shift", () => {
@@ -203,5 +220,45 @@ test("the framework registers symbols, preserves common attrs and keeps the avat
   expect(face().textContent).toBe("Ro");
   expect(face().style.getPropertyValue("--av-h")).toBe(hue);
   expect(node("avatar").getAttribute("aria-label")).toBe("Robin");
+  act(() => tsp.dispose());
+});
+
+test("only marked member faces and picker rows share the grid, palette and fallback", () => {
+  const host = document.createElement("main");
+  const tsp = mountTsp(host, { send: () => {} });
+  const out = (verb: string, body: unknown) => tsp.accept({ dir: "out", verb, body });
+  const member = { text: "Şule", seed: "şule", variant: "pixel" };
+  act(() => {
+    out("q", { q: "hello", v: [1] });
+    out("o", { id: "s" });
+    out("f", { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", c: [
+      { id: "face", k: "avatar", p: { ...member, palette: 3, status: "success" } },
+      { id: "fallback", k: "avatar", p: member },
+      { id: "old", k: "avatar", p: { ...member, variant: undefined } },
+      { id: "icon", k: "avatar", p: { ...member, icon: "users" } },
+      { id: "picture", k: "avatar", p: { ...member, blob: "unavailable" } },
+      { id: "blank", k: "avatar", p: { ...member, text: "" } },
+      { id: "square", k: "avatar", p: { ...member, variant: "square" } },
+      { id: "rows", k: "list", c: [{ id: "mention", k: "item", p: { label: "@şule", mark: member } }] },
+      { id: "picker", k: "picker", p: { title: "Members", items: [
+        { id: "person", label: "@şule", mark: { ...member, palette: 3 } },
+        { id: "endpoint", label: "şule endpoint", mark: { text: "Şule", seed: "şule" } },
+      ] } },
+    ] }]] });
+  });
+  const shadow = host.firstElementChild!.shadowRoot!;
+  const node = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+  const pixels = (id: string) => node(id).querySelector<HTMLElement>(".av-pixel")!;
+  const path = pixels("face").querySelector("path")!.getAttribute("d");
+  for (const id of ["fallback", "mention", "picker"]) expect(pixels(id).querySelector("path")!.getAttribute("d")).toBe(path);
+  expect(pixels("face").dataset.avatarPalette).toBe("3");
+  expect(pixels("picker").dataset.avatarPalette).toBe("3");
+  expect(pixels("mention").dataset.avatarPalette).toBe(pixels("fallback").dataset.avatarPalette);
+  expect(node("picker").querySelectorAll(".av-pixel")).toHaveLength(1);
+  for (const id of ["old", "icon", "picture", "blank", "square"]) expect(pixels(id)).toBeNull();
+  expect(node("face").textContent).toBe("");
+  expect(node("face").title).toBe("Şule");
+  expect(node("face").getAttribute("aria-label")).toBe("Şule");
+  expect(node("face").querySelector('.av-dot[data-tone="success"]')).not.toBeNull();
   act(() => tsp.dispose());
 });

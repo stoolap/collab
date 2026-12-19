@@ -6,7 +6,7 @@ import { useStore } from "../view";
 import { useNoticeCover } from "./notices";
 import { spans } from "./text";
 import { useCover } from "./overlay";
-import { faceStyle, Icon, initialsOf } from "./symbols";
+import { faceStyle, Icon, initialsOf, pixelMark } from "./symbols";
 
 // Not drawn yet, as no recorded program sends them (task 1984 takes the rest of the kind): the props
 // `anchor`, `density`, `scopeStyle`, `itemsAdd` and `itemsDel` (left unclaimed, so they warn), and
@@ -36,6 +36,8 @@ function elapsed(ms: number) {
 }
 
 function Mark({ mark, className }: { mark: Rec; className?: string }) {
+  const pixel = pixelMark(mark, classes("pk-mark", className));
+  if (pixel) return pixel;
   const name = text(mark.text) ?? "";
   const icon = Icon({ name: text(mark.icon) });
   return <span className={classes("pk-mark", !!icon && "logo", className)} style={faceStyle(text(mark.seed) ?? name)}

@@ -997,9 +997,10 @@ async function verifyMessageAvatars({ evaluate, send, shots, capture }) {
   const who = ["wm", "fable", "astra", "web2", "web4", "luna", "opus"];
   const message = (variant, name, i) => ({ id: `${variant}${i}`, k: "message", p: { author: `@${name}`, variant, side: "start", avatar: `${variant}${i}.av` }, c: [
     { id: `${variant}${i}.t`, k: "md", p: { text: `A ${variant} message.` } },
-    { id: `${variant}${i}.av`, k: "avatar", p: { text: name, seed: name, size: "sm", status: i % 2 ? "success" : "warning" } },
+    { id: `${variant}${i}.av`, k: "avatar", p: { text: name, seed: name, size: "sm", status: i % 2 ? "success" : "warning",
+      ...(name === "claude" ? { variant: "pixel", palette: 0 } : {}) } },
   ] });
-  const nodes = [...["flat", "bubble", "auto"].flatMap(variant => who.map((name, i) => message(variant, name, i))),
+  const nodes = [...["flat", "bubble", "auto"].flatMap(variant => [...who, "claude"].map((name, i) => message(variant, name, i))),
     { id: "plain", k: "avatar", p: { text: "wm", seed: "wm", size: "sm" } }];
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 1400, deviceScaleFactor: 1, mobile: false });
   for (const dark of [false, true]) {
@@ -1015,8 +1016,10 @@ async function verifyMessageAvatars({ evaluate, send, shots, capture }) {
         const face = avatar.querySelector('.av-face'), dot = avatar.querySelector('.av-dot'), range = document.createRange();
         range.selectNodeContents(face);
         const s = getComputedStyle(face), text = range.getBoundingClientRect(), box = face.getBoundingClientRect();
+        const grid = face.querySelector('.av-pixel-grid');
         return { edge: box.width, size: parseFloat(s.fontSize), tracking: s.letterSpacing, dot: dot && dot.getBoundingClientRect().width,
-          inside: text.left >= box.left && text.right <= box.right, text: face.textContent };
+          inside: text.left >= box.left && text.right <= box.right, text: face.textContent,
+          grid: grid?.getBoundingClientRect().width, corner: grid?.querySelector('path').getAttribute('d').startsWith('M0 0') };
       };
       return { messages: [...root.querySelectorAll('.sf-message')].map(m => ({ variant: m.dataset.variant, ...look(m.querySelector('.sf-msg-pic > .sf-avatar')) })),
         plain: look(root.querySelector('[data-id="plain"]')) };
@@ -1024,17 +1027,23 @@ async function verifyMessageAvatars({ evaluate, send, shots, capture }) {
     const name = `message-avatars-${dark ? "dark" : "light"}`;
     if (shots) await capture(name);
     const edges = { flat: 32, bubble: 28, auto: 20 };
+    assert.equal(sample.messages.filter(m => m.grid !== undefined).length, 3, `${name}: each message variant draws a pixel face`);
     for (const m of sample.messages) {
       const label = `${name} ${m.variant} ${m.text}: ${JSON.stringify(m)}`;
       assert.equal(m.edge, edges[m.variant], `${label}: the avatar fills the message's avatar column`);
-      assert.ok(Math.abs(m.size - Math.max(9, 0.39 * m.edge)) < 0.05, `${label}: the initials are 0.39 of the edge, at least 9 px`);
       assert.ok(Math.abs(m.dot - 0.3 * m.edge) < 0.05, `${label}: the status dot is 0.3 of the edge`);
-      assert.ok(Math.abs(parseFloat(m.tracking) - 0.02 * m.size) < 0.01, `${label}: the initials are spaced 0.02em`);
-      assert.ok(m.inside, `${label}: the initials stay inside the face`);
+      if (m.grid !== undefined) {
+        assert.equal(m.corner, true, `${label}: the first corner contains a cell`);
+        assert.equal(m.grid, m.variant === "auto" ? 15 : 20, `${label}: the grid is inset from the rounded corners`);
+      } else {
+        assert.ok(Math.abs(m.size - Math.max(9, 0.39 * m.edge)) < 0.05, `${label}: the initials are 0.39 of the edge, at least 9 px`);
+        assert.ok(Math.abs(parseFloat(m.tracking) - 0.02 * m.size) < 0.01, `${label}: the initials are spaced 0.02em`);
+        assert.ok(m.inside, `${label}: the initials stay inside the face`);
+      }
     }
     assert.ok(sample.plain.edge === 20 && sample.plain.size === 9 && sample.plain.dot === null, `${name}: an avatar outside a message keeps its size: ${JSON.stringify(sample.plain)}`);
   }
-  console.log("Chromium: message avatars scale their initials and status dot with their edge in flat, bubble and auto messages");
+  console.log("Chromium: flat, bubble and auto messages size the avatar's initials, grid and status dot");
 }
 
 // Every "N more lines" button looks the same: a quiet 22 px row with no frame or fill, 13 px medium text,

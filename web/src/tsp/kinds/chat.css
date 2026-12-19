@@ -1,7 +1,7 @@
 /* Layout and hooks adapted from Tern 0.9.59 (121fc3e).
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt. */
 .sf-message {
-  --msg-av: 20px;
+  --msg-av: 20px; --msg-av-grid: 15px;
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "head" "body" "reacts" "foot";
   gap: var(--theme-space-3) var(--theme-space-8); position: relative; min-width: 0; margin-block-start: var(--theme-space-12);
@@ -17,15 +17,15 @@
 .sf-message[data-variant="flat"], .sf-message[data-variant="bubble"][data-side="start"] {
   grid-template-columns: var(--msg-av) minmax(0, 1fr); grid-template-areas: "avatar head" "avatar body" "avatar reacts" "avatar foot";
 }
-.sf-message[data-variant="flat"] { --msg-av: 32px; padding: var(--theme-space-4) var(--theme-space-6); border-radius: var(--theme-radius-small); }
-.sf-message[data-variant="bubble"] { --msg-av: 28px; }
+.sf-message[data-variant="flat"] { --msg-av: 32px; --msg-av-grid: 20px; padding: var(--theme-space-4) var(--theme-space-6); border-radius: var(--theme-radius-small); }
+.sf-message[data-variant="bubble"] { --msg-av: 28px; --msg-av-grid: 20px; }
 .sf-message[data-variant="flat"]:hover { background: var(--theme-hover-fill); }
 .sf-msg-av { grid-area: avatar; align-self: start; }
 .sf-msg-pic, .sf-msg-pic > .sf { height: var(--msg-av); width: var(--msg-av); }
 /* The face, its initials, icon and status dot all scale with the message's avatar edge; the initials never go below the small avatar's. */
 .sf-msg-pic > .sf-avatar.sf-avatar {
   --av: var(--msg-av); --av-fs: max(var(--theme-avatar-sm), calc(var(--theme-avatar-letter-ratio) * var(--msg-av)));
-  --av-dot: calc(var(--theme-avatar-dot-ratio) * var(--msg-av));
+  --av-dot: calc(var(--theme-avatar-dot-ratio) * var(--msg-av)); --av-grid-size: var(--msg-av-grid);
 }
 .sf-msg-pic > .sf-avatar > .av-face { letter-spacing: var(--theme-avatar-tracking); }
 .sf-msg-stamp { opacity: 0; }

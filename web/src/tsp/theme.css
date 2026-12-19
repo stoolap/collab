@@ -330,3 +330,19 @@
   --theme-avatar-tint: hsl(var(--av-h) 70% 55% / 18%);
   --theme-avatar-tint-ink: light-dark(hsl(var(--av-h) 62% 36%), hsl(var(--av-h) 78% 76%));
 }
+
+:host {
+  --theme-avatar-pixel-blue: light-dark(color-mix(in srgb, var(--theme-brand) 64%, #003459), var(--theme-brand));
+  --theme-avatar-pixel-violet: light-dark(#6350b3, #a18cff);
+  --theme-avatar-pixel-rose: light-dark(#ab395d, #ff7da3);
+  --theme-avatar-pixel-orange: light-dark(#a84e25, #ff9d62);
+  --theme-avatar-pixel-gold: light-dark(#896212, #ecc049);
+  --theme-avatar-pixel-green: light-dark(#247847, #61d593);
+  --theme-avatar-pixel-teal: light-dark(#1c7471, #59cdc8);
+  --theme-avatar-pixel-orchid: light-dark(#8d4098, #d989e8);
+  --theme-avatar-pixel-indigo: light-dark(#3e5b99, #83a7fb);
+  --theme-avatar-pixel-olive: light-dark(#5d7024, #b4cc6a);
+}
+:host .av-pixel {
+  --theme-avatar-pixel-fill: light-dark(color-mix(in srgb, var(--av-pixel-ink) 13%, var(--page)), color-mix(in srgb, var(--av-pixel-ink) 18%, var(--page)));
+}
