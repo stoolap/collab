@@ -49,7 +49,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.keyboard.press("Shift+Tab");
     await fullyShown(closedTip, "keyboard focus shows the closed logo tooltip");
     await capture(page, shots, "paper-kite-rail-brand-tooltip");
-    await page.waitForTimeout(700);
+    await page.waitForTimeout(1200);
     assert.equal(await rail.getAttribute("data-peek"), null, "keyboard focus opens no peek");
     await checkPeek(page, reader, shots);
     // The opening, stopped at a tenth and at half its time (the easing does most of the move early): the rail grows,
@@ -251,12 +251,15 @@ async function checkPeek(page, reader, shots) {
   await door.hover();
   await page.waitForTimeout(300);
   await fullyShown(door.getByRole("tooltip"), "the tooltip shows while the pointer waits");
-  assert.equal(await peeking(), false, "no peek before the delay");
+  await page.waitForTimeout(600);
+  assert.equal(await peeking(), false, "no peek at 900 ms: a pointer on its way to click a door opens nothing");
   await away();
   await page.waitForTimeout(500);
   assert.equal(await peeking(), false, "a pass shorter than the delay opens nothing");
+  const entered = Date.now();
   await door.hover();
   await rail.and(page.locator("[data-peek]")).waitFor();
+  assert.ok(Date.now() - entered >= 1000, `the peek opens after 1000 ms, not ${Date.now() - entered} ms`);
   await railWidth(rail, 232, false);
   assert.equal(await door.getByRole("tooltip").isVisible(), false, "the labels show, so the tooltip goes");
   assert.equal(await mainLeft(), left, "the conversation keeps its place under a peek");
@@ -280,12 +283,12 @@ async function checkPeek(page, reader, shots) {
   await rail.locator(".sf-rail-brand").hover();
   await page.mouse.down();
   await page.mouse.up();
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(1200);
   assert.equal(await peeking(), false, "a press before the delay cancels the peek");
   await away();
   await page.mouse.down();
   await door.hover();
-  await page.waitForTimeout(800);
+  await page.waitForTimeout(1200);
   assert.equal(await peeking(), false, "a pass with a button held opens nothing");
   await page.mouse.up();
   await away();

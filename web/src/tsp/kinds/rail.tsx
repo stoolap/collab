@@ -141,7 +141,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
 
 // A closed rail opens for a moment when the pointer rests on it, over the conversation: nothing beside it moves and the
 // stored choice stays. A press before the delay ends, a held button or touch opens nothing; the toggle pins it.
-const peekDelay = 600, leaveDelay = 200;
+const peekDelay = 1000, leaveDelay = 200;
 function usePeek(expanded: boolean) {
   const nav = useRef<HTMLElement>(null);
   const [peek, setPeek] = useState(false);
