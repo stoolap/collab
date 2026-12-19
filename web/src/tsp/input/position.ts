@@ -40,14 +40,35 @@ export function capturePosition(root: ShadowRoot, store: ViewStore): Position | 
   return position;
 }
 
+const holdInput = ["wheel", "keydown", "pointerdown", "touchstart"];
+
+/**
+ * Puts the row at its offset. The first frame can still grow after the row is drawn, and a row near the end
+ * cannot reach its offset yet: the clamped viewport would then follow the end. So the row keeps its offset
+ * while the layout grows, until the person scrolls, presses a key or a pointer, or a second passes.
+ */
+function holdAnchor(pane: HTMLElement, row: HTMLElement, offset: number) {
+  const place = () => placed(pane, pane.scrollTop + row.getBoundingClientRect().top - pane.getBoundingClientRect().top - offset);
+  place();
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(() => row.isConnected ? place() : stop());
+  const timer = setTimeout(stop, 1000);
+  function stop() {
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const type of holdInput) pane.removeEventListener(type, stop, true);
+  }
+  observer.observe(pane);
+  if (pane.firstElementChild) observer.observe(pane.firstElementChild);
+  for (const type of holdInput) pane.addEventListener(type, stop, { capture: true, passive: true });
+}
+
 export function restorePosition(root: ShadowRoot, store: ViewStore, position: Position) {
   const pane = viewport(root);
   if (!pane) return;
   const anchor = position.anchor;
   const row = anchor && byData(pane, "id", anchor.node);
-  if (row && row.getClientRects().length) {
-    placed(pane, pane.scrollTop + row.getBoundingClientRect().top - pane.getBoundingClientRect().top - anchor.offset);
-  }
+  if (row && row.getClientRects().length) holdAnchor(pane, row, anchor.offset);
   const focus = position.focus;
   if (focus && store.focus === focus) {
     store.keys?.();
