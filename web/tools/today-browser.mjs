@@ -1167,10 +1167,36 @@ async function capturePanels(base, browser, corpus, shots) {
       const cedar = panel.getByRole("option", { selected: true }).filter({ hasText: "@cedar" });
       const face = cedar.locator(".av-pixel-mark");
       await fullyShown(face, "My messages row avatar");
-      assert.equal((await face.boundingBox()).width, 16);
+      assert.equal((await face.boundingBox()).width, 28, await cedar.getAttribute("class"));
       assert.equal(await face.getAttribute("data-avatar-palette"), "0");
       assert.equal(await face.getAttribute("aria-hidden"), "true");
-      assert.match(await cedar.locator(".cb-item-value").innerText(), /new · (09:16|9:16)/);
+      assert.equal(await cedar.locator(".cb-inbox-item-time").innerText(), "09:16:00");
+      const dot = cedar.locator(".cb-inbox-item-unread");
+      assert.equal((await dot.boundingBox()).width, 7);
+      assert.equal(await cedar.locator(".cb-inbox-item-name").evaluate(el => getComputedStyle(el).fontWeight), "600");
+      const answer = panel.getByRole("option").filter({ hasText: "The morning and afternoon exports agree." });
+      assert.equal(await answer.locator(".cb-inbox-item-name").evaluate(el => getComputedStyle(el).fontWeight), "400");
+      assert.equal(await answer.locator(".cb-inbox-item-unread, .cb-inbox-item-count").count(), 0);
+      assert.equal(await panel.locator(".cb-inbox-item-failed .cb-inbox-item-kind").innerText(), "turn failed");
+      const plan = panel.getByRole("option").filter({ hasText: "Needs approval" });
+      const question = panel.getByRole("option").filter({ hasText: "Needs answer" });
+      assert.equal(await panel.locator(".cb-inbox-item-tag[data-state=review]").innerText(), "Needs review");
+      assert.equal(await plan.locator(".cb-inbox-item-count").innerText(), "2");
+      const checkHead = async narrow => {
+        for (const row of [plan, question]) {
+          const head = row.locator(".cb-inbox-item-head");
+          const coords = await head.evaluate(el => {
+            const box = selector => el.querySelector(selector).getBoundingClientRect();
+            const time = box(".cb-inbox-item-time"), tag = box(".cb-inbox-item-tag");
+            const name = el.querySelector(".cb-inbox-item-name");
+            return { overflow: el.scrollWidth - el.clientWidth, align: Math.abs((time.top + time.bottom - tag.top - tag.bottom) / 2),
+              cut: name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === "ellipsis" };
+          });
+          assert.equal(coords.overflow, 0, "the time and the tag fit on the first line");
+          assert.ok(coords.align < 1, "the tag and time have the same center line");
+          if (narrow && row === plan) assert.ok(coords.cut, "the long name is cut first at minimum width");
+        }
+      };
       await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
       await capturePanelSeam(page, reader, panel, handle, shots, scheme);
 
@@ -1178,6 +1204,7 @@ async function capturePanels(base, browser, corpus, shots) {
       assert.ok(max > 400 + 184, "the wide panel must fit beside the expanded rail");
       await dragPanel(page, handle, 400 - max);
       await panelWidth(panel, max);
+      await checkHead(false);
       await capture(page, shots, `paper-kite-inbox-wide-${scheme}`);
 
       await rail.getByRole("button", { name: "Expand toolbar" }).press("Enter");
@@ -1199,6 +1226,9 @@ async function capturePanels(base, browser, corpus, shots) {
       await panelWidth(panel, max);
       await dragPanel(page, handle, max - 300);
       await panelWidth(panel, 320);
+      await checkHead(true);
+      assert.equal((await plan.locator(".cb-inbox-item-preview").boundingBox()).height, 36);
+      await page.mouse.move(12, 108);
       await capture(page, shots, `paper-kite-inbox-minimum-${scheme}`);
     }, scheme);
     if (scheme === "light") await verifyInboxKeys(base, browser, corpus);

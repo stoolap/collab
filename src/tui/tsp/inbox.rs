@@ -18,6 +18,59 @@
 use super::super::startup::{notice_chars, notice_line, prose_lines};
 use super::*;
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum InboxState {
+    Approval,
+    Review,
+    Answer,
+    Failed,
+}
+
+pub(super) struct InboxRow<'a> {
+    pub(super) entry: usize,
+    pub(super) name: &'a str,
+    kind: &'a str,
+    count: usize,
+    pub(super) first: String,
+    pub(super) unread: bool,
+    state: Option<InboxState>,
+}
+
+impl InboxRow<'_> {
+    pub(super) fn label(&self) -> String {
+        let mut label = if self.kind.is_empty() { format!("@{}", self.name) } else { format!("@{} · {}", self.name, self.kind) };
+        if self.count > 1 {
+            use std::fmt::Write;
+            let _ = write!(label, " · {} messages", self.count);
+        }
+        label
+    }
+
+    pub(super) fn waits(&self) -> Option<&'static str> {
+        match self.state? {
+            InboxState::Approval => Some("needs approval"),
+            InboxState::Review => Some("needs review"),
+            InboxState::Answer => Some("needs answer"),
+            InboxState::Failed => None,
+        }
+    }
+
+    pub(super) fn web_props<'a>(&'a self, time: &'a str) -> impl serde::Serialize + 'a {
+        #[derive(serde::Serialize)]
+        struct Props<'a> {
+            name: &'a str,
+            kind: &'a str,
+            count: usize,
+            time: &'a str,
+            unread: bool,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            state: Option<InboxState>,
+        }
+        Props { name: self.name, kind: self.kind, count: self.count, time, unread: self.unread, state: self.state }
+    }
+}
+
 /// My messages' picked row of `len`: the last one when the list shrank
 /// under the pick, so the mark and Enter fall on the same row.
 pub(in crate::tui) fn picked(scroll: u16, len: usize) -> usize {
@@ -69,12 +122,19 @@ impl App {
         Some((i, head.to_owned(), title.to_owned(), tone, false))
     }
 
-    /// My messages' rows: a row a conversation, its post to the person, who
-    /// wrote it with its kind and how many posts it holds, its first line,
-    /// whether any of them is unread, and what it waits for from the
-    /// person. Rows that wait for a decision come first, newest first,
-    /// until the person decides; the other rows follow, newest first.
     pub(in crate::tui) fn inbox(&self) -> Vec<(usize, String, String, bool, Option<&'static str>)> {
+        self.inbox_rows()
+            .into_iter()
+            .map(|r| {
+                let waits = r.waits();
+                (r.entry, r.label(), r.first, r.unread, waits)
+            })
+            .collect()
+    }
+
+    /// Rows that wait for a decision come first, newest first, until the
+    /// person decides. The other rows follow, newest first.
+    pub(super) fn inbox_rows(&self) -> Vec<InboxRow<'_>> {
         let me = format!("@{}", self.opts.human);
         let roots = self.threads();
         let root = |j: usize| roots[j].unwrap_or(j);
@@ -86,19 +146,15 @@ impl App {
             stats.0 += 1;
             stats.1 |= unread(j);
         }
-        let row = |i: usize, waits: Option<&'static str>| {
+        let row = |i: usize, state: Option<InboxState>| {
             let e = &self.entries[i];
             let (count, unread) = threads.get(&root(i)).copied().unwrap_or_else(|| (1, unread(i)));
             let (kind, body) = e.post_kind();
             let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
             // all of them are to the person: its name leading one says nothing
             let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-            let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
-            if count > 1 {
-                who.push_str(&format!(" · {count} messages"));
-            }
             // plain text: no markdown marks in a one-line glimpse
-            (i, who, first.replace(['*', '`'], ""), unread, waits)
+            InboxRow { entry: i, name: &e.who, kind, count, first: first.replace(['*', '`'], ""), unread, state }
         };
         // the board is the hub's copy, read again only after a change
         let mut board = String::new();
@@ -108,20 +164,28 @@ impl App {
         let waits = |i: usize| {
             let e = &self.entries[i];
             if self.plan_waiting(i) {
-                Some("needs approval")
+                Some(InboxState::Approval)
             } else if self.review_for_me(e) {
-                Some("needs review")
+                Some(InboxState::Review)
             } else {
-                (e.post > 0 && asked.contains(&e.post)).then_some("needs answer")
+                (e.post > 0 && asked.contains(&e.post)).then_some(InboxState::Answer)
             }
         };
-        let mut waiting: Vec<(usize, &'static str)> = (0..self.entries.len()).rev().filter_map(|i| Some((i, waits(i)?))).collect();
+        let mut waiting: Vec<_> = (0..self.entries.len()).rev().filter_map(|i| Some((i, waits(i)?))).collect();
         // a post brought back after a restart comes last in the stream
         waiting.sort_by_key(|&(i, _)| std::cmp::Reverse(self.entries[i].post));
         let mut rows: Vec<_> = waiting.into_iter().filter(|&(i, _)| seen.insert(root(i))).map(|(i, waits)| row(i, Some(waits))).collect();
-        let mut failed: Vec<_> =
-            self.unseen_failures().map(|(member, i, why)| (i, format!("@{} · turn failed", self.agents[member].name), why.to_owned(), true, None)).collect();
-        failed.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+        let mut failed: Vec<_> = self.unseen_failures().collect();
+        failed.sort_unstable_by_key(|&(_, i, _)| std::cmp::Reverse(i));
+        let failed = failed.into_iter().map(|(member, i, why)| InboxRow {
+            entry: i,
+            name: &self.agents[member].name,
+            kind: "turn failed",
+            count: 1,
+            first: why.to_owned(),
+            unread: true,
+            state: Some(InboxState::Failed),
+        });
         rows.extend(failed);
         let mut more: Vec<_> =
             (0..self.entries.len()).rev().filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])).collect();

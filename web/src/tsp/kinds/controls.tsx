@@ -116,6 +116,33 @@ export function hits(label: string, query: string): [number, number][] {
   return runs;
 }
 
+const inboxDecisions = { approval: "Needs approval", review: "Needs review", answer: "Needs answer" } as const;
+
+function InboxItem({ row, detail, mark }: { row: Record<string, unknown>; detail: unknown; mark: ReturnType<typeof pixelMark> }) {
+  const { state } = row;
+  const decision = state === "approval" || state === "review" || state === "answer" ? state : undefined;
+  const kind = text(row.kind);
+  const count = number(row.count) ?? 1;
+  return <>
+    {mark}
+    <div className="cb-inbox-item-body">
+      <div className="cb-inbox-item-head">
+        <span className="cb-inbox-item-name">@{text(row.name)}</span>
+        {kind && <span className="cb-inbox-item-kind">{kind}</span>}
+        {decision && <span className="cb-inbox-item-tag" data-state={decision}>{inboxDecisions[decision]}</span>}
+        <span className="cb-inbox-item-time">
+          {row.unread === true && <span className="cb-inbox-item-unread" role="img" aria-label="Unread" />}
+          {text(row.time)}
+        </span>
+      </div>
+      <div className="cb-inbox-item-summary">
+        <span className="cb-inbox-item-preview">{spans(detail)}</span>
+        {count > 1 && <span className="cb-inbox-item-count">{count}</span>}
+      </div>
+    </div>
+  </>;
+}
+
 function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: NodeView) {
   const p = node.props;
   const list = useNodeValue(node.parent, parent => parent?.kind === "list" ? parent.id : undefined);
@@ -134,8 +161,10 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const label = plain(p.label);
   const icon = text(p.icon);
   const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
+  const inbox = object(p.inboxRow) ? p.inboxRow : undefined;
   return <div {...attrs} {...click} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
-    aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off",
+    aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", inbox && "cb-inbox-item",
+      inbox?.unread === true && "cb-inbox-item-new", inbox?.state === "failed" && "cb-inbox-item-failed",
       !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "cb-act")}
     // As Tern does: each click of a double click selects, but an item's own action runs once.
     onClick={e => {
@@ -144,12 +173,14 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
       if (!itemAction(node, "click") && !disabled && canAct()) send(undefined, "select");
     }}
     onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
-    <span className={classes("cb-item-ic", !icon && !mark && "cb-hidden")}>{mark ?? <Icon name={icon} />}</span>
-    {children.length ? <span className="cb-item-field">{children}</span>
-      : <span className="cb-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}
-    <span className={classes("cb-item-detail", p.detail == null && "cb-hidden")}>{spans(p.detail)}</span>
-    <span className={classes("cb-item-value", !plain(p.value) && "cb-hidden")}>{spans(p.value)}</span>
-    {Array.isArray(p.hint) && p.hint.length > 0 && <Keys keys={p.hint} attrs={{ className: "cb-item-hint" }} />}
+    {inbox ? <InboxItem row={inbox} detail={p.detail} mark={mark} /> : <>
+      <span className={classes("cb-item-ic", !icon && !mark && "cb-hidden")}>{mark ?? <Icon name={icon} />}</span>
+      {children.length ? <span className="cb-item-field">{children}</span>
+        : <span className="cb-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}
+      <span className={classes("cb-item-detail", p.detail == null && "cb-hidden")}>{spans(p.detail)}</span>
+      <span className={classes("cb-item-value", !plain(p.value) && "cb-hidden")}>{spans(p.value)}</span>
+      {Array.isArray(p.hint) && p.hint.length > 0 && <Keys keys={p.hint} attrs={{ className: "cb-item-hint" }} />}
+    </>}
   </div>;
 }
 
@@ -183,6 +214,6 @@ export const controls = {
   button: { props: ["text", "icon", "keys", "variant", "size", "on", "disabled", "busy"], View: Button, ownClick: true },
   buttons: { props: ["variant", "size", "label"], View: Buttons },
   list: { props: ["selected", "filter", "empty", "max", "virtual"], View: List },
-  item: { props: ["label", "detail", "value", "icon", "hint", "disabled", "mark"], View: Item, ownClick: true },
+  item: { props: ["label", "detail", "value", "icon", "hint", "disabled", "mark", "inboxRow"], View: Item, ownClick: true },
   field: { props: ["label", "hint", "error", "warning", "required", "labelWidth", "variant"], View: Field },
 } satisfies Renderers;

@@ -27,6 +27,7 @@
   --theme-button-small-line: max(var(--theme-detail-line), 1.25em);
   --theme-badge-size: 12px;
   --theme-badge-line: 16px;
+  --theme-inbox-chip-size: 11px;
   --theme-code-size: 14px;
   --theme-code-line: 21px;
   --theme-inline-code-size: .9em;
@@ -77,6 +78,7 @@
   --theme-button-height: 28px;
   --theme-button-small-height: calc(var(--theme-detail-line) + var(--theme-space-4));
   --theme-radius-small: 6px;
+  --theme-inbox-row-radius: 8px;
   --theme-radius-card: 12px;
   --theme-radius-raised: 24px;
   --theme-radius-round: 999px;
@@ -205,6 +207,7 @@
   --theme-message-for-me-fill: light-dark(color-mix(in srgb, var(--theme-accent) 11%, var(--theme-page)), color-mix(in srgb, var(--theme-accent) 16%, var(--theme-page)));
   --theme-plan-approval-band: light-dark(#f2c744, #e3b341);
   --theme-plan-approval-ink: #1f2328;
+  --theme-decision-band-blue: color-mix(in srgb, var(--theme-accent) 22%, var(--theme-panel));
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);

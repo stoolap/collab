@@ -24,7 +24,7 @@
     "icon": ["key","name","tone"],
     "image": ["alt","blob","h","key","path","role","w"],
     "input": ["actions","cursor","key","mono","placeholder","readonly","suffix","text"],
-    "item": ["actions","detail","disabled","icon","key","label","mark","tone","value"],
+    "item": ["actions","detail","disabled","icon","inboxRow","key","label","mark","tone","value"],
     "kbd": ["actions","key","keys","role","title"],
     "list": ["grow","key","max","role","selected"],
     "md": ["key","role","stream","text"],

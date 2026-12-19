@@ -183,7 +183,13 @@ fn paper_kite_live_scene() {
     ] {
         let (mut app, now) = paper_kite_scene(stress);
         if let Some((panel, _)) = panel {
-            app.panel = Some((panel, 0));
+            if panel == Panel::Inbox {
+                add_paper_kite_inbox_rows(&mut app);
+                let cedar = app.inbox().iter().position(|row| app.entries[row.0].who == "cedar").unwrap();
+                app.panel = Some((panel, cedar as u16));
+            } else {
+                app.panel = Some((panel, 0));
+            }
         }
         let stream = record_paper_kite(&mut app, now, Path::new(root));
         let wire = String::from_utf8_lossy(&stream);
@@ -223,6 +229,19 @@ fn paper_kite_live_scene() {
         if let Some((_, id)) = panel {
             assert!(wire.contains(&format!(r#""id":"{id}""#)), "Missing {id} in {name}");
         }
+        if name == "paper-kite-inbox" {
+            fn list(node: &Value) -> Option<&Vec<Value>> {
+                let children = node["c"].as_array()?;
+                if node["id"] == "layer.inbox.posts" { Some(children) } else { children.iter().find_map(list) }
+            }
+            let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+            let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+            let rows = frame["ops"].as_array().unwrap().iter().filter_map(|op| op.get(4)).find_map(list).expect("the inbox list");
+            for row in rows {
+                assert!(row["p"]["inboxRow"].is_object(), "{row}");
+                assert!(row["p"].get("label").is_none() && row["p"].get("value").is_none(), "{row}");
+            }
+        }
         save_paper_kite(name, &stream);
     }
 
@@ -261,6 +280,41 @@ fn paper_kite_live_scene() {
         save_paper_kite(&format!("paper-kite-inbox-keys{scene}"), &stream);
     }
     assert!(app.reading.is_none(), "Esc goes back to the list");
+}
+
+fn add_paper_kite_inbox_rows(app: &mut App) {
+    use crate::runtime::hub::Posted;
+    use crate::store::TaskWait;
+    use crate::tui::Kind;
+
+    let mut post = |id, author: &str, kind: &str, body: &str, at: &str| {
+        app.posted(Posted { id, author: author.into(), kind: kind.into(), body: body.into(), mentions: vec!["robin".into()], about: Default::default() });
+        app.entries.last_mut().unwrap().at = at.into();
+    };
+    post(
+        910,
+        "paper-kite-report-reviewer",
+        "plan",
+        "@robin Compare the saved export against the latest report before changing the column names. Keep the old report for a second check and record any missing rows separately.",
+        "09:19:00",
+    );
+    post(911, "robin", "say", "re://910 I will read the report.", "09:20:00");
+    post(912, "finch", "question", "@robin Should we check the totals before sending the report?", "09:21:00");
+    post(913, "pebble", "answer", "@robin The morning and afternoon exports agree.", "09:22:00");
+    app.unread.pop();
+    app.review.formal_plans.insert(910, true);
+    let review = app.entries.iter_mut().find(|e| e.about.task == Some(41)).unwrap();
+    review.about.whom = Some("robin".into());
+    app.reviews.push((41, "cedar".into(), "The export headers are unchanged.".into()));
+    app.hub
+        .write(|s| {
+            s.add_task(42, "Compare the totals", "finch", None, None)?;
+            s.set_task_wait(42, TaskWait::Reply(912))
+        })
+        .unwrap();
+    let failed = app.entry("moss", Some(2), Kind::Info, "@moss's turn failed".into(), "The fixture service stopped.".into());
+    app.entries[failed].at = "09:18:00".into();
+    app.surface.unseen_failures.insert(2, (failed, "The fixture service stopped. Send the message again."));
 }
 
 #[test]
@@ -1641,4 +1695,57 @@ fn browser_key_notice_cost() {
     }
     let elapsed = start.elapsed();
     println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
+}
+
+#[test]
+#[ignore = "measure a 60-conversation inbox frame on a quiet core"]
+fn web_inbox_rows_frame_cost() {
+    use crate::tui::{Kind, tsp::Panel};
+    use std::sync::atomic::Ordering::Relaxed;
+    use tern_sdk::{reconcile::Doc, wire};
+
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.tern = true;
+    for post in 1..=60 {
+        let author = if post % 2 == 0 { "cedar" } else { "finch" };
+        let body = format!("@robin Compare report {post} with the morning export and note the differences.");
+        let i = app.entry(author, None, Kind::Post { to_me: true }, format!("[answer] {body}"), body);
+        app.entries[i].post = post;
+        app.entries[i].at = "09:16:00".into();
+        if post % 2 == 0 {
+            app.unread.push(i);
+        }
+        if post % 5 == 0 {
+            let body = format!("@{author} re://{post} I have the report.");
+            let reply = app.entry("robin", None, Kind::Mine, body.clone(), body);
+            app.entries[reply].post = post + 100;
+            app.entries[reply].at = "09:17:00".into();
+        }
+    }
+    assert_eq!(app.inbox().len(), 60);
+    let now = Instant::now();
+    let encode = |before: Doc, after: Doc| {
+        let frame = wire::Frame { sf: "s1".into(), s: 2, ops: before.ops(&after, "s1") };
+        wire::encode("f", &[], &serde_json::to_vec(&frame).unwrap(), 65536, "1")
+    };
+    let tern_before = Doc::from_view(app.view_for_tern(None, now)).unwrap();
+    app.panel = Some((Panel::Inbox, 0));
+    let tern = encode(tern_before, Doc::from_view(app.view_for_tern(None, now)).unwrap());
+    app.surface.browser = true;
+    app.panel = None;
+    let web_before = Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    app.panel = Some((Panel::Inbox, 0));
+    let frame = || Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    let web = encode(web_before, frame());
+    if let Some(dir) = paper_kite_dir() {
+        std::fs::write(dir.join(format!("inbox-web-{}.tsp", web.len())), &web).unwrap();
+        std::fs::write(dir.join(format!("inbox-tern-{}.tsp", web.len())), tern).unwrap();
+    }
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(frame());
+    }
+    println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, start.elapsed().as_nanos());
 }

@@ -680,6 +680,10 @@ fn sdk_web_screen_corpus() {
         save(name, record(&temp.path().join(name), &mut app), marker);
     }
 
+    let mut browser = staged("messages").unwrap();
+    browser.surface.browser = true;
+    let log = record_view(&temp.path().join("browser-messages"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
+    save("browser-messages", log, "inboxRow");
     for (name, cols) in [("browser-reply", 180), ("browser-reply-phone", 48), ("browser-reply-table", 180)] {
         let mut app = staged("message").unwrap();
         app.tern = true;

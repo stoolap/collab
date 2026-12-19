@@ -626,42 +626,37 @@ impl App {
                 layer.push(inbox_detail(inbox(format!("@{}", e.who), body), self.surface.browser, portrait).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
-                // the posts to the person as a mail list: a row a post, newest first, who
-                // and its kind, its first line, its time and "new" while
-                // unread; a click shows it whole here, as Enter on the row
-                // ↑↓ pick
-                let rows = self.inbox();
-                let picked = rows.get(inbox::picked(row, rows.len())).map(|r| format!("layer.inbox.posts.{}", self.entries[r.0].serial)).unwrap_or_default();
+                // A click or Enter opens the conversation on the picked row.
+                let rows = self.inbox_rows();
+                let picked =
+                    rows.get(inbox::picked(row, rows.len())).map(|r| format!("layer.inbox.posts.{}", self.entries[r.entry].serial)).unwrap_or_default();
                 let mine: Vec<Node<Msg>> = rows
                     .into_iter()
-                    .map(|(i, who, first, unread, waits)| {
-                        let e = &self.entries[i];
+                    .map(|row| {
+                        let e = &self.entries[row.entry];
+                        let at = self.surface.clock(&e.at);
+                        let serial = e.serial;
+                        if web {
+                            return ui::node("item")
+                                .key(serial)
+                                .prop("inboxRow", row.web_props(&at))
+                                .prop("mark", self.member_mark(row.name))
+                                .prop("detail", ui::Text::from(row.first))
+                                .on_select(move |_| Msg::Entry(serial, EntryAction::Read));
+                        }
                         // unread with a dot, in bold and "new" in the seg's
                         // color, as a mail list's; read ones quiet; a
                         // decision says what it waits for until it is made
-                        let at = self.surface.clock(&e.at);
-                        let when = match (waits, unread) {
+                        let when = match (row.waits(), row.unread) {
                             (Some(w), _) => vec![ui::span(w).style(ui::Token::Warning), ui::span(format!(" · {at}"))],
                             (None, true) => vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {at}"))],
                             (None, false) => vec![ui::span(at)],
                         };
-                        let who = match unread {
-                            true => vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
-                            false => vec![ui::span(who).style(ui::Token::Muted)],
+                        let who = match row.unread {
+                            true => vec![ui::span("● ").style(ui::Token::Accent), ui::span(row.label()).style(ui::Token::Strong)],
+                            false => vec![ui::span(row.label()).style(ui::Token::Muted)],
                         };
-                        let serial = e.serial;
-                        let mut item = ui::item(who).key(serial).detail(first).value(when).on_select(move |_| Msg::Entry(serial, EntryAction::Read));
-                        if web {
-                            let member = match e.kind {
-                                Kind::Post { .. } => Some(e.who.as_str()),
-                                Kind::Info | Kind::Error => e.agent.and_then(|a| self.agents.get(a)).map(|a| a.name.as_str()),
-                                _ => None,
-                            };
-                            if let Some(name) = member {
-                                item = item.prop("mark", self.member_mark(name));
-                            }
-                        }
-                        item.into()
+                        ui::item(who).key(serial).detail(row.first).value(when).on_select(move |_| Msg::Entry(serial, EntryAction::Read)).into()
                     })
                     .collect();
                 let body: Node<Msg> = if mine.is_empty() {

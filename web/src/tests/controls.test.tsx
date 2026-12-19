@@ -273,6 +273,34 @@ test("a list marks its filter, shows its empty line and keeps the selection in i
   view.done();
 });
 
+test("an inbox item draws its own parts and keeps the list action", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "list", { selected: "plan" }, [
+      { id: "plan", k: "item", p: { inboxRow: { name: "cedar", kind: "plan", time: "09:16", count: 2, unread: true, state: "approval" },
+        mark: { variant: "pixel", seed: "cedar" }, detail: "Review the new rows." } },
+      { id: "answer", k: "item", p: { inboxRow: { name: "finch", kind: "answer", time: "09:14", count: 1, unread: false } } },
+      { id: "failed", k: "item", p: { inboxRow: { name: "moss", kind: "turn failed", time: "09:12", count: 1, unread: true, state: "failed" } } },
+    ])] }));
+  });
+  const plan = view.node("plan");
+  expect(plan.getAttribute("aria-selected")).toBe("true");
+  expect(plan.querySelector(".av-pixel-mark")?.getAttribute("aria-hidden")).toBe("true");
+  expect(plan.querySelector(".cb-inbox-item-name")?.textContent).toBe("@cedar");
+  expect(plan.querySelector(".cb-inbox-item-tag")?.textContent).toBe("Needs approval");
+  expect(plan.querySelector(".cb-inbox-item-time")?.textContent).toBe("09:16");
+  expect(plan.querySelector(".cb-inbox-item-unread")?.getAttribute("aria-label")).toBe("Unread");
+  expect(plan.querySelector(".cb-inbox-item-preview")?.textContent).toBe("Review the new rows.");
+  expect(plan.querySelector(".cb-inbox-item-count")?.textContent).toBe("2");
+  expect(view.node("answer").querySelector(".cb-inbox-item-unread, .cb-inbox-item-count, .cb-inbox-item-tag")).toBeNull();
+  expect(view.node("failed").classList.contains("cb-inbox-item-failed")).toBe(true);
+  expect(view.node("failed").querySelector(".cb-inbox-item-tag")).toBeNull();
+  await userEvent.setup().click(plan.querySelector<HTMLElement>(".cb-inbox-item-preview")!);
+  expect(view.sent).toEqual([{ ev: "select", id: "main", item: "plan", sf: "s" }]);
+  view.done();
+});
+
 test("a field names its control, shows the note its state picks and sends nothing of its own", () => {
   const view = mount();
   act(() => {
