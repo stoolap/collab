@@ -46,6 +46,14 @@ impl BackgroundRow<'_> {
             None => "running",
         }
     }
+
+    fn priority(&self) -> u8 {
+        match self.completed.map(|job| job.0) {
+            None => 0,
+            Some(JobOutcome::Failed) => 1,
+            Some(JobOutcome::Passed) => 2,
+        }
+    }
 }
 
 /// A model row's mark in the /model and Members pickers: the provider's
@@ -62,13 +70,33 @@ pub(super) fn model_mark(m: &str) -> serde_json::Value {
 impl App {
     pub(super) fn set_background_open(&mut self, open: bool) {
         let background = &mut self.surface.background;
-        if open && !background.open {
-            background.seen.extend(self.completed_jobs.extract_if(|_, (outcome, ..)| *outcome == JobOutcome::Failed));
-        } else if !open {
+        if !open {
             background.peek = None;
             background.seen.clear();
         }
         background.open = open;
+    }
+
+    pub(super) fn note_background_rows(&mut self, view: &View<Msg>) {
+        if !self.surface.background.open {
+            return;
+        }
+        let footer = view.regions()[0]
+            .and_then(|main| main.child_nodes().last())
+            .filter(|row| row.props().get("role").is_some_and(|role| role == "omp.stream.activity"));
+        let Some(card) = footer.and_then(|row| row.child_nodes().iter().find(|node| node.kind() == "background-jobs")) else {
+            // A vanished mark cannot send the close action.
+            self.set_background_open(false);
+            return;
+        };
+        for row in card.child_nodes() {
+            if row.props().get("status").is_some_and(|state| state == "failed")
+                && let Some(key) = row.props().get("key").and_then(serde_json::Value::as_str)
+                && let Some((key, job)) = self.completed_jobs.remove_entry(key)
+            {
+                self.surface.background.seen.insert(key, job);
+            }
+        }
     }
 
     pub(super) fn web_background_jobs(&self) -> Option<Node<Msg>> {
@@ -99,11 +127,9 @@ impl App {
                 JobOutcome::Passed if running > 0 => passed += 1,
                 JobOutcome::Passed => continue,
             }
-            if background.open
-                && let Some((name, _)) = key.split_once('/')
-                && let Some(owner) = self.agents.iter().find(|a| a.name == name)
-            {
-                let (_, job, ..) = completed;
+            if background.open {
+                let (_, job, _, _, _, owner) = completed;
+                let owner = &self.agents[*owner];
                 rows.push(BackgroundRow { key: key.clone(), owner, name: &job.what, since: job.since, completed: Some(completed), shell: true });
             }
         }
@@ -129,7 +155,7 @@ impl App {
                     return Some(node.child(job_look(row.owner, job, run, tail, row.completed, true)));
                 }
             }
-            rows.sort_unstable_by(|a, b| (a.state(), &a.key).cmp(&(b.state(), &b.key)));
+            rows.sort_unstable_by(|a, b| (a.priority(), &a.key).cmp(&(b.priority(), &b.key)));
             let extra = rows.len().saturating_sub(BACKGROUND_ROWS);
             node = node.children(rows.into_iter().take(BACKGROUND_ROWS).map(|row| self.background_row(row)));
             if extra > 0 {

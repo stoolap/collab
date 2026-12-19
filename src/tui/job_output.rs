@@ -109,7 +109,8 @@ fn ci_outcome(jobs: &[ci::Job]) -> Option<JobOutcome> {
     }
 }
 
-pub(super) type Completed = (JobOutcome, Job, Duration, Option<Readout>, Option<String>);
+// The agent's session index stays the same when the member is renamed.
+pub(super) type Completed = (JobOutcome, Job, Duration, Option<Readout>, Option<String>, usize);
 type JobEnd = (String, Option<(JobOutcome, String)>);
 
 const LINES: usize = 200;
@@ -277,7 +278,7 @@ impl App {
                 let elapsed = job.since.elapsed();
                 // A native report has the final lines. Keep only structured evidence alongside it.
                 let readout = ci.cloned().map(Readout::Ci).or(readout).filter(|value| report.is_none() || !matches!(value, Readout::Tail(_)));
-                self.completed_jobs.insert(key, (outcome, job, elapsed, readout, report));
+                self.completed_jobs.insert(key, (outcome, job, elapsed, readout, report, i));
             }
         }
         if !active {

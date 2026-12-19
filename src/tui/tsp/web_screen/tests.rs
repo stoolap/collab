@@ -452,11 +452,13 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
     let dock = view[1].as_ref().unwrap().to_string();
     assert!(!dock.contains("omp.working") && !dock.contains("omp.hud.jobs") && !dock.contains("omp.tray\""), "{dock}");
 
-    // A new browser state has not acknowledged the failure. Only the open action does.
+    // A new browser state has not acknowledged the failure. Only showing the row does.
     app.surface.screen = super::super::ScreenState::default();
     assert_eq!(last(&regions(app.view_for_web(None, now, &[])))["c"][1]["p"]["states"], "rf");
     app.set_background_open(true);
-    let footer = last(&regions(app.view_for_web(None, now, &[])));
+    let view = app.view_for_web(None, now, &[]);
+    app.note_background_rows(&view);
+    let footer = last(&regions(view));
     assert!(app.completed_jobs.is_empty());
     assert!(footer.to_string().contains("Audit the headers"));
     app.surface.background.peek = Some("pebble/audit".into());
@@ -469,6 +471,60 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
     app.agent_event(3, AgentEvent::Jobs(Vec::new()));
     app.agents.iter_mut().for_each(|a| (a.status, a.since) = (Status::Idle, None));
     assert_ne!(last(&regions(app.view_for_web(None, now, &[])))["p"]["role"], "omp.stream.activity");
+}
+
+#[test]
+fn background_rows_keep_running_jobs_first_and_acknowledge_only_shown_failures() {
+    use crate::runtime::agents::JobOutcome::{Failed, Passed};
+    use crate::tui::AgentEvent;
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    let mut jobs = vec![("live".into(), "Watch CI".into())];
+    jobs.extend((0..21).rev().map(|i| (format!("job{i:02}"), format!("Audit {i:02}"))));
+    app.agent_event(3, AgentEvent::Jobs(jobs.clone()));
+    while jobs.len() > 1 {
+        let (id, _) = jobs.pop().unwrap();
+        let outcome = if jobs.len() > 11 { Passed } else { Failed };
+        app.agent_event(3, AgentEvent::JobFinished { id, result: Some((outcome, "Audit report".into())), jobs: jobs.clone() });
+    }
+    let view_rows = |app: &App| app.web_background_jobs().unwrap().to_json();
+    app.set_background_open(true);
+    let node = view_rows(&app);
+    let rows = node["c"].as_array().unwrap();
+    assert_eq!(rows[0]["p"]["key"], "pebble/live");
+    assert_eq!(rows.iter().filter(|row| row["p"]["status"] == "failed").count(), 9);
+    assert_eq!(rows.last().unwrap()["p"]["text"], "+12 more");
+    let view = app.view_for_web(None, now, &[]);
+    app.note_background_rows(&view);
+    app.set_background_open(false);
+    assert_eq!(app.completed_jobs.values().filter(|job| job.0 == Failed).count(), 2);
+    assert_eq!(app.completed_jobs.values().filter(|job| job.0 == Passed).count(), 10);
+    app.set_background_open(true);
+    let node = view_rows(&app);
+    let rows = node["c"].as_array().unwrap();
+    assert_eq!(rows[0]["p"]["key"], "pebble/live", "passed rows do not crowd out the active job");
+    assert_eq!(rows.iter().filter(|row| row["p"]["status"] == "failed").count(), 2, "the overflow failures can now be opened");
+}
+
+#[test]
+fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
+    use crate::runtime::agents::JobOutcome::Failed;
+    use crate::tui::AgentEvent;
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into())]));
+    app.agent_event(3, AgentEvent::JobFinished { id: "audit".into(), result: Some((Failed, "Missing header".into())), jobs: Vec::new() });
+    app.agents[3].name = "jasper".into();
+    app.set_background_open(true);
+    let node = app.web_background_jobs().unwrap().to_json();
+    assert_eq!(node["c"][0]["p"]["title"], "Audit the headers · @jasper · failed");
+    let view = app.view_for_web(None, now, &[]);
+    app.note_background_rows(&view);
+    app.surface.background.peek = Some("pebble/audit".into());
+    let detail = app.web_background_jobs().unwrap().to_json().to_string();
+    assert!(detail.contains("@jasper · audit") && detail.contains("Missing header"), "{detail}");
 }
 
 #[test]

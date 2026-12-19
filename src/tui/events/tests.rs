@@ -62,7 +62,7 @@ fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() 
         }
         assert!(app.agents[1].jobs.is_empty());
         assert_eq!(app.completed_jobs.len(), 1);
-        let (outcome, _, _, readout, report) = &app.completed_jobs["alice/fail"];
+        let (outcome, _, _, readout, report, _) = &app.completed_jobs["alice/fail"];
         assert_eq!((*outcome, readout.as_ref(), report.as_deref()), (Failed, Some(&structured), Some("assertion failed")));
     }
 }
@@ -83,7 +83,7 @@ fn completed_ci_watch_keeps_its_known_result_without_requiring_a_shell_exit() {
     app.agent_event(0, AgentEvent::Jobs(vec![job("other")]));
     assert_eq!(app.completed_jobs.len(), 2);
     assert_eq!(app.completed_jobs["alice/pass"].0, Passed);
-    let (outcome, _, _, retained, _) = &app.completed_jobs["alice/fail"];
+    let (outcome, _, _, retained, ..) = &app.completed_jobs["alice/fail"];
     assert_eq!(*outcome, Failed);
     assert!(matches!(retained, Some(job_output::Readout::Ci(rows)) if rows[1].state == ci::State::Fail));
 }

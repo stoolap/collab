@@ -624,15 +624,7 @@ impl Browser {
         let blobs = self.shots(app);
         let before = app.surface.wire.seen(&self.surface);
         let view = app.view_for_web(before, now, &self.bar);
-        if app.surface.background.open
-            && !view.regions()[0].and_then(|main| main.child_nodes().last()).is_some_and(|row| {
-                row.props().get("role").is_some_and(|role| role == "omp.stream.activity")
-                    && row.child_nodes().iter().any(|node| node.kind() == "background-jobs")
-            })
-        {
-            // A vanished mark cannot send the close action.
-            app.set_background_open(false);
-        }
+        app.note_background_rows(&view);
         app.surface.replies.submitted(Instant::now(), Some(before.map_or(1, |s| s.written + 1)));
         let (reveal, focus) = if app.close_screen.confirming {
             (None, None)
