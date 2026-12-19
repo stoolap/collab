@@ -157,26 +157,36 @@ impl App {
         )
     }
 
+    /// The members that wait for the person's decision, as My messages
+    /// lists them: the author of a plan that waits for approval, the owner
+    /// of a task only the person reviews, and the author of a question a
+    /// task waits on. A permission request is the member's own status.
+    fn waits_for_person<'a>(&'a self, board: &'a str) -> Vec<&'a str> {
+        let author = |post: i64, plan: bool| self.entries.iter().rfind(|e| e.post == post && (!plan || super::super::is_plan(e))).map(|e| e.who.as_str());
+        let mut names: Vec<&str> = self.review.formal_plans.iter().filter(|&(_, &waits)| waits).filter_map(|(&post, _)| author(post, true)).collect();
+        for (id, state, title) in board.lines().filter_map(board_item) {
+            let mine = state.strip_suffix(self.opts.human.as_str()).is_some_and(|s| s.ends_with("in review by @"));
+            if mine && id.parse::<i64>().is_ok_and(|id| self.reviews.iter().any(|r| r.0 == id)) {
+                names.extend(state.split([' ', ',']).next().and_then(|owner| owner.strip_prefix('@')));
+            }
+            names.extend(super::super::task_wait_question(title).and_then(|post| author(post, false)));
+        }
+        names
+    }
+
     pub(super) fn member_bar(&self, board: &str) -> Node<Msg> {
         let members = self.agents.iter().enumerate().filter(|(_, a)| !a.removed);
         let chosen = self.surface.member_bar_peek.as_ref().and_then(|(name, show)| members.clone().find(|(_, a)| &a.name == name).map(|(i, a)| (i, a, *show)));
         let peek = chosen.map(|(_, a, _)| self.member_bar_detail(a, board));
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-        // A member whose plan waits for the person's approval also waits for them.
-        let plans: Vec<&str> = self
-            .review
-            .formal_plans
-            .iter()
-            .filter(|&(_, &waits)| waits)
-            .filter_map(|(&post, _)| self.entries.iter().rfind(|e| e.post == post && super::super::is_plan(e)).map(|e| e.who.as_str()))
-            .collect();
+        let waits = self.waits_for_person(board);
         ui::col()
             .key("member-bar")
             .role("collab.member-bar")
             .prop("peek", chosen.and_then(|(_, a, show)| show.then_some(&a.name)))
             .children(members.map(|(i, a)| {
                 let card = tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a));
-                let card = if plans.contains(&a.name.as_str()) { card.prop("waiting", true) } else { card };
+                let card = if waits.contains(&a.name.as_str()) { card.prop("waiting", true) } else { card };
                 card.child(self.member_avatar(&a.name).key("avatar"))
             }))
             .children(self.checklist(board, "topbar"))

@@ -134,6 +134,33 @@ fn waiting_inbox_fixture() {
     }
 }
 
+/// The members the Web member bar marks as waiting for the person.
+fn bar_waiting(app: &App) -> Vec<String> {
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    let bar = app.member_bar(&board).to_json();
+    bar["c"].as_array().unwrap().iter().filter(|card| card["p"]["waiting"] == true).map(|card| card["p"]["ref"].as_str().unwrap().to_owned()).collect()
+}
+
+#[test]
+fn the_web_member_bar_marks_each_member_that_waits_for_a_decision() {
+    // alice's plan and her task 7 wait for the person; task 8 waits on bob's question
+    let (mut app, [plan, _, question]) = waiting_scene(0);
+    let human = app.opts.human.clone();
+    assert_eq!(bar_waiting(&app), ["alice", "bob"]);
+    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
+    assert_eq!(bar_waiting(&app), ["alice", "bob"], "her task still waits for the review");
+    assert!(app.hub.write(|s| s.review(7, true, "good")).unwrap());
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    assert_eq!(bar_waiting(&app), ["bob"]);
+    // answered, bob's question is an ordinary one
+    let asked = app.entries[question].post;
+    let body = format!("@bob re://{asked} Yes, first.");
+    let reply = app.hub.post(&human, "say", &body).unwrap();
+    crate::runtime::server::wait_answered(&app.hub, &human, reply, &body).unwrap();
+    assert!(bar_waiting(&app).is_empty());
+}
+
 /// The entries of the rows that wait for a decision, in their order.
 fn waiting(app: &App) -> Vec<usize> {
     app.inbox().into_iter().filter(|r| r.4.is_some()).map(|r| r.0).collect()

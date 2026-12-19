@@ -85,11 +85,12 @@
   width: var(--theme-space-5); height: var(--theme-space-5); background: var(--member-ink); box-shadow: 0 0 0 1px var(--theme-page);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .sf-member-capsule:is([data-waiting], [data-status="failed"])::before,
-  .sf-member-edge-mark i::before { animation: sf-member-pulse var(--theme-motion-breathe) ease-in-out infinite alternate; }
+  .sf-member-capsule:is([data-waiting], [data-status="failed"])::before { animation: sf-member-pulse var(--theme-motion-breathe) ease-in-out infinite alternate; }
+  .sf-member-edge-mark i::before { animation: sf-member-mark-pulse var(--theme-motion-breathe) ease-in-out infinite alternate; }
 }
-/* A gentle pulse: the tint eases between 14% and 7% and never fades out. */
-@keyframes sf-member-pulse { to { background: color-mix(in srgb, var(--member-ink) 7%, transparent); } }
+/* A gentle pulse: the 14% tint eases to half, 7%, and never fades out. */
+@keyframes sf-member-pulse { to { opacity: .5; } }
+@keyframes sf-member-mark-pulse { to { opacity: 0; } }
 .sf-member-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-member-meter {
   display: block; inline-size: 36px; flex: none; block-size: var(--theme-space-6); border-radius: var(--theme-meter-radius);

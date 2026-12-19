@@ -477,7 +477,11 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.equal(await plan.getAttribute("data-waiting"), "true", "a plan that waits for the user marks its author");
       assert.match(await plan.getAttribute("aria-label"), /^@juniper, waiting for you/);
       const pulse = capsule => capsule.evaluate(el => getComputedStyle(el, "::before").animationName);
-      const tint = async capsule => Number((await capsule.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).match(/([\d.]+)\)$/)[1]);
+      // The layer keeps one 14% fill; only its opacity moves.
+      const tint = capsule => capsule.evaluate(el => {
+        const { backgroundColor, opacity } = getComputedStyle(el, "::before");
+        return Number(backgroundColor.match(/([\d.]+)\)$/)[1]) * Number(opacity);
+      });
       for (const urgent of [waiting, plan, failed]) {
         assert.equal(await pulse(urgent), "none");
         assert.ok(Math.abs(await tint(urgent) - .14) < .005, "with reduced motion the tint stays at 14%");
@@ -684,6 +688,10 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await position(false, true);
       await fullyShown(waiting.and(bar.locator('[data-edge="right"]')), "waiting member signals through the right fade");
       assert.deepEqual(await waiting.locator("i").evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el, "::before").animationName]), [6, 6, "none"]);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      assert.equal(await waiting.locator("i").evaluate(el => getComputedStyle(el, "::before").animationName), "sf-member-mark-pulse",
+        "the edge mark keeps its own fade, apart from the capsule's gentle pulse");
+      await page.emulateMedia({ reducedMotion: "reduce" });
       await capture(page, shots, `paper-kite-member-overflow-start-${scheme}`);
       const stream = reader.locator(".sf-main-viewport");
       const streamScroll = await stream.evaluate(el => el.scrollTop);
