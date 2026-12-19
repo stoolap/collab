@@ -185,7 +185,14 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const detailId = useId();
   const wire = useRef({ canAct, emit });
   useLayoutEffect(() => { wire.current = { canAct, emit }; }, [canAct, emit]);
-  const act = (act: string, value: string) => {
+  // Mark the Reader for the bar's layout. A `:has()` selector here restyled the whole Reader on each key in the file editor.
+  useLayoutEffect(() => {
+    const layer = bar.current?.parentElement, reader = layer?.parentElement;
+    if (!layer?.classList.contains("sf-layer") || !reader?.classList.contains("sf-reader")) return;
+    reader.setAttribute("data-member-bar", "");
+    return () => reader.removeAttribute("data-member-bar");
+  }, []);
+  const act =(act: string, value: string) => {
     if (wire.current.canAct()) wire.current.emit({ ev: "action", act, value });
   };
   const request = (member: string) => {

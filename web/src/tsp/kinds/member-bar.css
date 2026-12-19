@@ -1,4 +1,4 @@
-.sf-reader:has(> .sf-layer > .sf-member-bar) {
+.sf-reader[data-member-bar] {
   --sf-member-bar-height: var(--theme-member-bar-height);
   & > .sf-main-area { margin-block-start: var(--sf-member-bar-height); }
   & > .sf-layer > .sf-overlay.at-side.side-right { top: var(--sf-member-bar-height); }
@@ -16,7 +16,7 @@
   content: var(--sf-reader-window-trim, none); position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;
 }
 @media (display-mode: window-controls-overlay) {
-  .sf-reader:has(> .sf-layer > .sf-member-bar) {
+  .sf-reader[data-member-bar] {
     --sf-title-x: env(titlebar-area-x, 0px);
     --sf-title-y: env(titlebar-area-y, 0px);
     --sf-title-width: env(titlebar-area-width, 100vw);

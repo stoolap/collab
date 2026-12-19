@@ -54,6 +54,18 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("the bar marks its Reader while it is shown, without a :has() selector", () => {
+  const inline = checklist.replace('"mode":"screen"', '"mode":"inline"');
+  const { frame, shadow } = fixture(inline, undefined, { reader: true, roles: { "collab.member-bar": memberBar } });
+  const bar = "layer.member-bar";
+  frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [{ id: bar, k: "col", p: { role: "collab.member-bar" } }] }]]);
+  const reader = shadow.querySelector(".sf-reader")!;
+  expect(reader.hasAttribute("data-member-bar")).toBe(true);
+  frame(4, [["del", bar]]);
+  expect(reader.hasAttribute("data-member-bar")).toBe(false);
+  expect(shadow.querySelector("style")!.textContent).not.toContain(":has(> .sf-layer > .sf-member-bar)");
+});
+
 test("the member card says what the member does in its head and parts the rest into sections", async () => {
   const { frame, activity, cedar, bar } = activityFixture();
   const member = `${bar}.cedar`, peek = `${bar}.peek`, tail = `${peek}.tail`;
