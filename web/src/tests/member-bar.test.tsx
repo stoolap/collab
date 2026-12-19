@@ -55,6 +55,52 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("the member sheet reads the live capsule and has its own session, activity and actions", async () => {
+  const { frame, shadow, sent, bar } = activityFixture();
+  const member = `${bar}.cedar`, panel = "layer.member", details = `${panel}.details`, session = `${details}.session`;
+  frame(4, [
+    ["add", `${member}.avatar`, member, null, { id: `${member}.avatar`, k: "avatar", p: { text: "cedar" } }],
+    ["add", panel, "layer", null, { id: panel, k: "overlay", p: { side: "right", aria: "@cedar" }, c: [
+      { id: details, k: "col", p: { role: "collab.view.member-details", memberCard: member, detail: {
+        context: { used: 80_000, limit: 200_000 }, cache: { state: "cached", share: .8 }, task: { id: 5, title: "Review the layout" },
+        branch: { name: "collab/cedar" }, cost: 2.5,
+      } }, c: [
+        { id: session, k: "col", c: [
+          { id: `${session}.what`, k: "text", p: { text: "v2.1 · auto" } },
+          { id: `${session}.servers`, k: "row", c: [
+            { id: `${session}.servers.0`, k: "badge", p: { text: "collab", tone: "success" } },
+            { id: `${session}.servers.1`, k: "badge", p: { text: "docs failed", tone: "error" } },
+          ] },
+        ] },
+        { id: `${details}.stream`, k: "scroll", p: { grow: true, stick: "end" }, c: [
+          { id: `${details}.stream.1`, k: "text", p: { text: "A stream entry" } },
+        ] },
+      ] },
+    ] }],
+  ]);
+  const sheet = within(shadow.querySelector<HTMLElement>(".cb-member-sheet")!);
+  expect(sheet.getAllByText("@cedar")).toHaveLength(1);
+  expect(sheet.getByText("working")).toBeTruthy();
+  expect(sheet.getByText("v2.1 · auto")).toBeTruthy();
+  expect(sheet.getByText("docs failed").getAttribute("data-tone")).toBe("error");
+  expect(sheet.getByText("Review the layout")).toBeTruthy();
+  expect(sheet.getByText("$2.50")).toBeTruthy();
+  expect(sheet.getByRole("heading", { name: "Activity" })).toBeTruthy();
+  expect(sheet.getByText("A stream entry")).toBeTruthy();
+  expect(sheet.queryByText("Recent activity")).toBeNull();
+  const user = userEvent.setup();
+  const labels = ["Steer @cedar's current turn", "Stop @cedar's current turn", "Close"];
+  expect(sheet.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(labels);
+  for (const label of labels) await user.click(sheet.getByRole("button", { name: label }));
+  expect(sent.slice(-3)).toEqual(["steer", "stop", "close"].map(act => ({ verb: "e", body: { ev: "action", id: details, sf: "s1", act } })));
+  frame(5, [["set", member, { waiting: true }]]);
+  expect(sheet.getByText("waiting for you")).toBeTruthy();
+  frame(6, [["set", member, { status: "done", waiting: false }], ["del", session]]);
+  expect(sheet.getByText("idle")).toBeTruthy();
+  expect(sheet.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Close"]);
+  expect(sheet.queryByText("Session")).toBeNull();
+});
+
 test("the bar marks its Reader while it is shown, without a :has() selector", () => {
   const inline = checklist.replace('"mode":"screen"', '"mode":"inline"');
   const { frame, shadow } = fixture(inline, undefined, { reader: true, roles: { "collab.member-bar": memberBar } });

@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, extent, number, pick, text, type NodeView, type Renderers } from "../common";
 import { pinToEnd, updateScrollPin, useScrollIntent } from "../input/scroll-intent";
@@ -91,10 +91,11 @@ function Split({ node: { props: p }, attrs, children, canAct, emit }: NodeView) 
   </div>;
 }
 
-function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
+export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick<NodeView, "node" | "attrs" | "children" | "emit"> & { lead?: ReactNode }) {
   const view = useRef<HTMLDivElement>(null);
   const dock = p.stick === "end";
   const fade = p.variant === "fade";
+  const showLead = lead !== undefined;
   const pin = useRef({ active: p.pinned !== false, top: 0 });
   const userScroll = useScrollIntent(view, dock);
   const [edges, setEdges] = useState({ up: false, down: false, more: 0 });
@@ -112,9 +113,10 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
   };
   useLayoutEffect(() => {
     const el = view.current!;
-    pin.current.active = p.pinned !== false;
+    pin.current.active = p.pinned !== false && !showLead;
+    if (showLead) el.scrollTop = 0;
     if (dock && pin.current.active) pinToEnd(el, pin.current);
-  }, [p.pinned, dock]);
+  }, [p.pinned, dock, showLead]);
   useLayoutEffect(() => {
     const el = view.current!;
     const update = () => {
@@ -129,7 +131,7 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
     observer.observe(el);
     for (const child of el.children) observer.observe(child);
     return () => observer.disconnect();
-  }, [children.length, dock, fade]);
+  }, [children.length, dock, fade, showLead]);
   useLayoutEffect(() => () => clearTimeout(report.current), [p.report]);
   const noun = Array.isArray(p.noun) ? text(p.noun[edges.more === 1 ? 0 : 1]) : text(p.noun) && `${text(p.noun)}${edges.more === 1 ? "" : "s"}`;
   const max = object(p.max) ? extent(p.max.h) : undefined;
@@ -149,7 +151,7 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
         clearTimeout(report.current);
         report.current = setTimeout(() => notify.current({ ev: "scroll", value: { top: el.scrollTop, left: el.scrollLeft,
           view: { w: el.clientWidth, h: el.clientHeight }, content: { w: el.scrollWidth, h: el.scrollHeight } } }), 120);
-      }}>{children}</div>
+      }}>{lead}{children}</div>
     {edges.down && dock ? <div className="cb-scroll-dock"><ScrollJump aria-label={unread ? `Jump to end, ${unread} new` : "Jump to end"} onClick={() => {
       pin.current.active = true;
       pinToEnd(view.current!, pin.current);

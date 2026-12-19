@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { object } from "../../engine";
-import { byData, number, plain, text, type NodeView, type Renderer } from "../common";
+import { attrsFor, byData, number, plain, text, type NodeView, type Renderer } from "../common";
 import { opener, returnFocus, type Opener } from "../input/return-focus";
 import { useStore } from "../view";
 import { clamp01, useNow } from "./motion";
+import { Scroll } from "./panes";
 import { Icon } from "./symbols";
 import { useTrayChildren } from "./tray";
 import { EmptyTaskStrip } from "./work";
@@ -11,9 +12,9 @@ import { EmptyTaskStrip } from "./work";
 type Card = ReturnType<typeof useTrayChildren>["cards"][number];
 const empty = { first: 0, last: Infinity };
 const statusName = { failed: "failed", running: "working", done: "idle", queued: "not started", stopped: "stopped" } as const;
-const statusText = (card: Card) => card.waiting ? "waiting for you" : statusName[card.status];
+const statusText = (card: Pick<Card, "waiting" | "status">) => card.waiting ? "waiting for you" : statusName[card.status];
 const urgentMember = (cards: Card[]) => cards.find(card => card.status === "failed") ?? cards.find(card => card.waiting);
-const part = (card: Card, key: string) => `${card.id}.${key}`;
+const part = (card: Pick<Card, "id">, key: string) => `${card.id}.${key}`;
 
 function Capsule({ card, child, useNodeValue, ...attrs }: Pick<NodeView, "child" | "useNodeValue"> &
   ComponentPropsWithoutRef<"button"> & { card: Card }) {
@@ -67,7 +68,7 @@ const effortLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 // The tooltip opens under its icon, centred on it, and shifts only as far as keeps it inside the card.
 function placeTip(button: HTMLElement) {
-  const tip = button.querySelector<HTMLElement>(".cb-rail-tip"), card = button.closest(".cb-member-detail");
+  const tip = button.querySelector<HTMLElement>(".cb-rail-tip"), card = button.closest(".cb-member-detail, .cb-member-sheet");
   if (!tip || !card) return;
   const edge = card.getBoundingClientRect(), own = button.getBoundingClientRect(), width = tip.offsetWidth;
   const centred = own.left + own.width / 2 - width / 2;
@@ -94,8 +95,8 @@ function HistoryRow({ id, child, useNodeValue }: Pick<NodeView, "child" | "useNo
   </div>;
 }
 
-function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeView, "child" | "useNodeValue"> &
-  { card: Card; peek?: string; actions: ReactNode }) {
+function MemberDetails({ card, detailId, popup, session, child, useNodeValue, actions }: Pick<NodeView, "child" | "useNodeValue"> &
+  { card: Card; detailId?: string; popup?: boolean; session?: string; actions: ReactNode }) {
   const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "collab.view.tray.role"));
   const elapsed = useNodeValue(part(card, "head.time"), node => node?.id);
   const model = useNodeValue(part(card, "meta.runs"), node => text(node?.props.title));
@@ -109,8 +110,8 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
   });
   const plan = useNodeValue(part(card, "plan.plan"), node => node?.id);
   const failure = useNodeValue(part(card, "why"), node => node?.id);
-  const detail = useNodeValue(peek ?? "", node => object(node?.props.detail) ? node.props.detail : undefined);
-  const history = useNodeValue(peek ? `${peek}.tail` : "", node => node?.children);
+  const detail = useNodeValue(detailId ?? "", node => object(node?.props.detail) ? node.props.detail : undefined);
+  const history = useNodeValue(popup && detailId ? `${detailId}.tail` : "", node => node?.children);
   const task = object(detail?.task) ? detail.task : undefined;
   const branch = object(detail?.branch) ? detail.branch : undefined;
   const usage = object(detail?.context) ? detail.context : undefined;
@@ -126,14 +127,14 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
   const said = doing && doing !== title && !(card.waiting && doing === "asks you") ? doing : undefined;
   const now = card.status === "failed" ? "failed" : card.waiting ? ["waiting for you", said].filter(Boolean).join(" · ")
     : card.status === "running" ? said ?? "working" : statusText(card);
-  const gauges = context !== undefined || used !== undefined || !!stats || !!cache || !!effort;
+  const gauges = context !== undefined || used !== undefined || !!stats || !!cache || !!effort || !!session;
   const ahead = number(branch?.ahead) ?? 0, behind = number(branch?.behind) ?? 0;
   return <>
     <div className="cb-member-detail-head">
       <div className="cb-member-detail-member">
         <span className="cb-member-detail-avatar">{child(part(card, "avatar"))}</span>
         <div className="cb-member-detail-identity">
-          <div className="cb-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}{model && <span>· {model}</span>}</div>
+          <div className="cb-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}{model && <span className="cb-member-model" title={model}>· {model}</span>}</div>
           <div className="cb-member-detail-status">{now}{elapsed && <> · {child(elapsed)}</>}</div>
         </div>
       </div>
@@ -151,13 +152,16 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
         {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="cb-member-effort" aria-hidden="true">
           {effortLevels.map((level, i) => <i key={level} data-lit={i <= effortLevels.indexOf(effort) || effort === "persistent" || undefined} />)}
         </span></DetailRow>}
+        {session && <DetailRow label="Session" icon="session"><span className="cb-member-session">{child(`${session}.what`)}{child(`${session}.servers`)}</span></DetailRow>}
       </div>}
       {(task || plan) && <div className="cb-member-detail-section">
         <div className="cb-member-detail-heading"><span>Task</span>{step && <span>Step {step}</span>}</div>
-        {task && <DetailRow icon="tasks" label={`#${text(task.id)}`} value={overBudget === undefined ? undefined : <span data-over-budget>${overBudget.toFixed(2)} over budget</span>}>{title}</DetailRow>}
+        {task && <DetailRow icon="tasks" label={popup ? `#${text(task.id)}` : undefined} value={overBudget === undefined ? undefined : <span data-over-budget>${overBudget.toFixed(2)} over budget</span>}>
+          {popup ? title : <span className="cb-member-task-title" title={title}><strong>#{text(task.id)}</strong>{title}</span>}
+        </DetailRow>}
         {plan && (step ? stepName && <DetailRow icon="plan">{stepName}</DetailRow> : <DetailRow icon="plan">{child(plan)}</DetailRow>)}
       </div>}
-      {(history?.length || !peek) && <div className="cb-member-detail-section">
+      {popup && (history?.length || !detailId) && <div className="cb-member-detail-section">
         <div className="cb-member-detail-heading"><span>Recent activity</span>{!!calls && <span>{calls} {calls === 1 ? "call" : "calls"}</span>}</div>
         {history?.length ? <div className="cb-member-history" data-role="collab.view.tray.tail">
           {history.map(id => <HistoryRow key={id} id={id} child={child} useNodeValue={useNodeValue} />)}
@@ -171,6 +175,46 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
       {cost !== undefined && <span>${cost.toFixed(2)}</span>}
     </div>}
   </>;
+}
+
+function MemberSheet({ node, attrs, child, useNodeValue, emit, canAct }: NodeView) {
+  const root = useRef<HTMLDivElement>(null), leadRef = useRef<HTMLDivElement>(null);
+  const [short, setShort] = useState(false);
+  useLayoutEffect(() => {
+    const panel = root.current, lead = leadRef.current;
+    if (!panel || !lead) return;
+    const measure = () => setShort(panel.clientHeight < Math.max(560, lead.offsetHeight + 160));
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(panel);
+    observer.observe(lead);
+    return () => observer.disconnect();
+  }, [short]);
+  const store = useStore();
+  const id = text(node.props.memberCard) ?? "";
+  const ids = useMemo(() => [id], [id]);
+  const { cards: [card] } = useTrayChildren(store, ids);
+  const streamId = `${node.id}.stream`;
+  const stream = useNodeValue(streamId, item => item);
+  const session = node.children.find(id => id === `${node.id}.session`);
+  const act = (action: string) => { if (canAct()) emit({ ev: "action", act: action }); };
+  const lead = <div className="cb-member-sheet-lead" ref={leadRef}>
+    {card && <MemberDetails card={card} detailId={node.id} session={session} child={child} useNodeValue={useNodeValue}
+      actions={<div className="cb-member-actions">
+        {card.status === "running" && <>
+          <DetailAction icon="steer" label={`Steer @${card.ref}'s current turn`} onClick={() => act("steer")} />
+          <DetailAction icon="square" label={`Stop @${card.ref}'s current turn`} onClick={() => act("stop")} stop />
+        </>}
+        <DetailAction icon="x" label="Close" onClick={() => act("close")} />
+      </div>} />}
+    <h2 className="cb-member-detail-heading cb-member-activity">Activity</h2>
+  </div>;
+  return <div {...attrs} ref={root} className="cb-member-sheet" data-status={card?.status} data-waiting={card?.waiting || undefined}>
+    {!short && lead}
+    {stream && <Scroll node={stream} attrs={attrsFor(stream, true)} children={stream.children.map(child)}
+      emit={event => emit({ ...event, id: streamId })} lead={short ? lead : undefined} />}
+  </div>;
 }
 
 function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
@@ -374,7 +418,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     {card && <div ref={detail} className="cb-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
-      <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="cb-member-actions">
+      <MemberDetails card={card} popup detailId={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="cb-member-actions">
         {card.status === "running" && <DetailAction icon="steer" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
         <DetailAction icon="message" label={`Show only @${card.ref} in the stream`} pressed={card.watched} onClick={() => command("tray.open")} />
         <DetailAction icon="panel-right" label={`Open @${card.ref} in the side panel`} onClick={event => {
@@ -389,3 +433,4 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
 }
 
 export const memberBar: Renderer = { props: [], View: MemberBar };
+export const memberDetailRoles = { "collab.view.member-details": { props: ["memberCard", "detail"], View: MemberSheet } };

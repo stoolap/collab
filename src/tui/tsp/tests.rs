@@ -7212,7 +7212,7 @@ fn web_member_bar_marks_a_plan_that_waits_for_the_person() {
     let plan = app.entry("idle", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());
     app.entries[plan].post = 7;
     let waiting = |app: &App| -> Vec<String> {
-        let bar = app.member_bar("").to_json();
+        let bar = app.member_bar("", None).to_json();
         bar["c"].as_array().unwrap().iter().filter(|card| card["p"]["waiting"] == true).map(|card| card["p"]["ref"].as_str().unwrap().to_owned()).collect()
     };
     app.review.formal_plans.insert(7, true);
@@ -7255,10 +7255,10 @@ fn web_member_peek_does_not_change_the_tern_frame() {
     assert_eq!(bytes(&app.view_for_tern(None, now)), before);
     let tern = std::mem::replace(&mut app.surface.screen, web);
     app.on_msg(Msg::MemberBarPeek { name: "working".into(), show: true });
-    let bar = app.member_bar("").to_json();
+    let bar = app.member_bar("", None).to_json();
     assert_eq!(bar["p"]["peek"], "working");
     app.agents[2].removed = true;
-    assert!(app.member_bar("").props().get("peek").is_none());
+    assert!(app.member_bar("", None).props().get("peek").is_none());
     app.agents[2].removed = false;
     app.on_msg(Msg::MemberBarPeek { name: String::new(), show: false });
     assert!(!app.view_for_web(None, now, &[]).regions()[2].unwrap().to_json().to_string().contains(screen_role!(true, "tray.peek")));
@@ -7275,14 +7275,14 @@ fn web_member_context_stays_unknown_until_the_next_measurement() {
     member.context = 0;
     member.last_compact = true;
     app.surface.member_bar_peek = Some(("working".into(), false));
-    let bar = app.member_bar("").to_json();
+    let bar = app.member_bar("", None).to_json();
     assert!(bar.to_string().contains("compacted"));
     let context = |bar: serde_json::Value| {
         bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == screen_role!(true, "tray.peek")).unwrap()["p"]["detail"]["context"].clone()
     };
     assert!(context(bar).is_null());
     app.agents[2].context = 40_000;
-    let bar = app.member_bar("").to_json();
+    let bar = app.member_bar("", None).to_json();
     assert!(!bar.to_string().contains("compacted"));
     assert_eq!(context(bar), serde_json::json!({"used": 40_000, "limit": 200_000}));
 }
@@ -7296,7 +7296,7 @@ fn web_member_cache_says_what_a_cold_wake_re_sends() {
     member.cache = None;
     app.surface.member_bar_peek = Some(("working".into(), false));
     let cache = |app: &App| {
-        let bar = app.member_bar("").to_json();
+        let bar = app.member_bar("", None).to_json();
         bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == screen_role!(true, "tray.peek")).unwrap()["p"]["detail"]["cache"].clone()
     };
     // no context yet: nothing to re-send, no cache row

@@ -20,6 +20,7 @@ import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout } from "./layout-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
+import { verifyMemberSheet } from "./member-sheet-browser.mjs";
 import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { verifyNotificationSwitch } from "./notify-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
@@ -195,6 +196,7 @@ async function chromiumChecks() {
   else {
     if (run("styles")) await verifyContent(evaluate);
     if (run("layout")) {
+      await verifyMemberSheet(ctx);
       await verifyAddressedPosts(ctx);
       await verifyTrayReturn(ctx);
       await verifyReaderLayout(ctx);

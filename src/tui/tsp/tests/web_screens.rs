@@ -742,6 +742,14 @@ fn sdk_web_screen_corpus() {
         app.surface.browser = true;
         save(&name, record_as(&temp.path().join(&name), &mut app, SurfaceOptions::inline()), "dock.question");
     }
+    for state in ["working", "waiting", "idle"] {
+        for (width, cols) in [(1440, 144), (390, 48)] {
+            let name = format!("browser-member-sheet-{state}-{width}");
+            let app = member_sheet::browser_scene(state, cols);
+            let view = app.view_for_web(None, Instant::now(), &[]);
+            save(&name, record_view(&temp.path().join(&name), SurfaceOptions::inline(), view), "collab.view.member-details");
+        }
+    }
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
     let mut app = staged("group").unwrap();

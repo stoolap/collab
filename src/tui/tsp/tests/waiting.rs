@@ -138,7 +138,7 @@ fn waiting_inbox_fixture() {
 fn bar_waiting(app: &App) -> Vec<String> {
     let mut board = String::new();
     app.hub.board(&mut board).unwrap();
-    let bar = app.member_bar(&board).to_json();
+    let bar = app.member_bar(&board, None).to_json();
     bar["c"].as_array().unwrap().iter().filter(|card| card["p"]["waiting"] == true).map(|card| card["p"]["ref"].as_str().unwrap().to_owned()).collect()
 }
 

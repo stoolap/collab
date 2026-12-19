@@ -920,8 +920,9 @@ pub(in crate::tui) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
 /// row per category with its tokens and share.
 /// What a member's process said of itself as it started: "model · v2.1 ·
 /// mode" and a badge for each MCP server, in its status's tone.
-pub(super) fn session_row(n: &crate::runtime::agents::Init) -> Node<Msg> {
-    let what: Vec<String> = [n.model.clone(), format!("v{}", n.version), n.mode.clone()].into_iter().filter(|s| !s.is_empty() && s != "v").collect();
+pub(super) fn session_row(n: &crate::runtime::agents::Init, show_model: bool) -> Node<Msg> {
+    let what: Vec<String> =
+        show_model.then(|| n.model.clone()).into_iter().chain([format!("v{}", n.version), n.mode.clone()]).filter(|s| !s.is_empty() && s != "v").collect();
     let mut row = ui::row().key("servers").gap(ui::Gap::Xs).prop("wrap", true);
     for (k, (name, status)) in n.servers.iter().enumerate() {
         let tone = match status.as_str() {

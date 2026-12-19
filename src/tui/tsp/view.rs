@@ -220,10 +220,14 @@ impl App {
         let _ = self.hub.board(&mut board);
         let web = folder.is_some();
         let mut layer = Vec::new();
+        let member_detail = match self.panel {
+            Some((Panel::Member(i), _)) if web && !self.agents[i].removed => Some((i, self.member_detail(&self.agents[i], &board))),
+            _ => None,
+        };
         if web {
-            layer.push(self.member_bar(&board));
+            layer.push(self.member_bar(&board, member_detail.as_ref().map(|(i, detail)| (*i, detail))));
         }
-        self.panel_overlays(&mut layer, suggestion_width, &board, web);
+        self.panel_overlays(&mut layer, suggestion_width, &board, web, member_detail.map(|(_, detail)| detail));
         self.autocomplete_overlay(&mut layer);
         let mut stream_end = Vec::new();
         self.dock_status(&mut dock, &board, web.then_some(&mut stream_end));
@@ -540,7 +544,7 @@ impl App {
         (why_shown, shown_poll)
     }
 
-    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize, board: &str, web: bool) {
+    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize, board: &str, web: bool, member_detail: Option<serde_json::Value>) {
         // the Ctrl+T or Ctrl+O panel: a sheet at the right of the stream,
         // which stays in sight; a click outside it closes it, as Esc does.
         // The person's messages at the left, by their seg.
@@ -595,8 +599,6 @@ impl App {
             // one member: its row, then what it said and ran, following the
             // newest as it comes
             Some((Panel::Member(m), _)) => {
-                let mut board = String::new();
-                let _ = self.hub.board(&mut board);
                 let a = &self.agents[m];
                 let mut its: Vec<usize> = (0..self.entries.len())
                     .rev()
@@ -608,10 +610,37 @@ impl App {
                     .collect();
                 its.reverse();
                 let stream = panel_stream("stream").children(its.into_iter().map(|i| self.node(i, false, false)));
-                let mut parts = vec![self.agent_row(a, &board)];
-                parts.extend(a.init.as_ref().map(cards::session_row));
-                parts.push(stream.into());
-                layer.push(sheet("member", &format!("@{}", a.name), parts));
+                if let Some(detail) = member_detail {
+                    let (steer, stop) = (a.name.clone(), a.name.clone());
+                    let details = ui::col()
+                        .key("details")
+                        .role(screen_role!(true, "member-details"))
+                        .prop("memberCard", format!("layer.member-bar.{}", a.name))
+                        .prop("detail", detail)
+                        .on_action("steer", Msg::Steer(steer))
+                        .on_action("stop", Msg::Stop(stop))
+                        .on_action("close", Msg::ClosePanel)
+                        .children(a.init.as_ref().map(|init| cards::session_row(init, false)))
+                        .child(stream);
+                    layer.push(
+                        ui::overlay()
+                            .key("member")
+                            .side(ui::OverlaySide::Right)
+                            .size(ui::OverlaySize::Md)
+                            .prop("aria", format!("@{}", a.name))
+                            .prop("actions", serde_json::json!({"outside": "close"}))
+                            .on_action("close", Msg::ClosePanel)
+                            .child(details)
+                            .into(),
+                    );
+                } else {
+                    let mut member_board = String::new();
+                    let _ = self.hub.board(&mut member_board);
+                    let mut parts = vec![self.agent_row(a, &member_board)];
+                    parts.extend(a.init.as_ref().map(|init| cards::session_row(init, true)));
+                    parts.push(stream.into());
+                    layer.push(sheet("member", &format!("@{}", a.name), parts));
+                }
             }
             // A failure is not a post to answer. Open its existing card even
             // if it has scrolled out of the transcript's rendered window.

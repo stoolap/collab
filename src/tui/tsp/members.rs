@@ -337,10 +337,15 @@ impl App {
         names
     }
 
-    pub(super) fn member_bar(&self, board: &str) -> Node<Msg> {
+    pub(super) fn member_bar(&self, board: &str, sheet: Option<(usize, &serde_json::Value)>) -> Node<Msg> {
         let members = self.agents.iter().enumerate().filter(|(_, a)| !a.removed);
         let chosen = self.surface.member_bar_peek.as_ref().and_then(|(name, show)| members.clone().find(|(_, a)| &a.name == name).map(|(i, a)| (i, a, *show)));
-        let peek = chosen.map(|(_, a, _)| self.member_bar_detail(a, board));
+        let peek: Option<Node<Msg>> = chosen.map(|(i, a, _)| {
+            let mut detail = sheet.filter(|(member, _)| *member == i).map_or_else(|| self.member_detail(a, board), |(_, detail)| detail.clone());
+            let (calls, tail) = self.member_tool_tail(a);
+            detail["calls"] = serde_json::json!(calls);
+            ui::col().key("peek").role(screen_role!(true, "tray.peek")).prop("ref", &a.name).prop("detail", detail).children(tail).into()
+        });
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let waits = self.waits_for_person(board);
         ui::col()
@@ -505,7 +510,7 @@ impl App {
         peek.children(tail).into()
     }
 
-    fn member_bar_detail(&self, a: &Agent, board: &str) -> Node<Msg> {
+    pub(super) fn member_detail(&self, a: &Agent, board: &str) -> serde_json::Value {
         let owner = format!("@{}", a.name);
         let task = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(owner.as_str())).map(|(id, _, title)| {
             let over = id.parse::<i64>().ok().and_then(|id| a.over.iter().find_map(|(task, cost)| (*task == id).then_some(cost)));
@@ -531,20 +536,10 @@ impl App {
         });
         let branch =
             self.branches.get(&a.name).map(|&(ahead, behind)| serde_json::json!({"name": format!("collab/{}", a.name), "ahead": ahead, "behind": behind}));
-        let (calls, tail) = self.member_tool_tail(a);
-        ui::col()
-            .key("peek")
-            .role(screen_role!(true, "tray.peek"))
-            .prop("ref", &a.name)
-            .prop(
-                "detail",
-                serde_json::json!({
-                    "task": task, "context": (a.context > 0).then(|| serde_json::json!({"used": a.context, "limit": a.window})),
-                    "cache": cache, "cost": cost, "calls": calls, "branch": branch,
-                }),
-            )
-            .children(tail)
-            .into()
+        serde_json::json!({
+            "task": task, "context": (a.context > 0).then(|| serde_json::json!({"used": a.context, "limit": a.window})),
+            "cache": cache, "cost": cost, "branch": branch,
+        })
     }
 
     fn member_tool_tail(&self, a: &Agent) -> (usize, Option<Node<Msg>>) {
