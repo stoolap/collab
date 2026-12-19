@@ -2,7 +2,7 @@ import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CS
 import { createPortal } from "react-dom";
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
-import { BackgroundJobs, BackgroundRow } from "./background-jobs";
+import { BackgroundDetail, BackgroundJobs, BackgroundRow } from "./background-jobs";
 import { useClipboard } from "./clipboard";
 import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
@@ -457,6 +457,7 @@ export const work = {
     "frame", "collapsible", "collapsed", "preview", "command", "tools", "confirm", "ask", "approved"], View: Tool },
   agent: { props: ["name", "agent", "badges", "task", "status", "model", "thinking", "stats", "tool", "retry", "depth", "collapsible", "collapsed", "open"], View: Agent },
   "background-jobs": { props: ["open", "states"], View: BackgroundJobs, ownClick: true },
+  "background-detail": { props: ["label", "status", "command", "path", "exitCode", "log"], View: BackgroundDetail, ownClick: true },
   checklist: { props: ["phases", "mode", "note"], View: Checklist },
   block: { props: ["cmd", "line", "cwd", "lens", "state", "exit", "took", "age"], View: Block },
 } satisfies Renderers;

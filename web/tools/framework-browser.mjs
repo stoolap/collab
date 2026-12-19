@@ -30,6 +30,7 @@ import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
+import { verifyBackgroundDetail } from "./background-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 import { verifyToolCopy } from "./tool-copy-browser.mjs";
 import { verifyTrayModels } from "./tray-model-browser.mjs";
@@ -205,6 +206,7 @@ async function chromiumChecks() {
       await verifyComposerLayout(ctx, gestures);
       await verifySheetMotion(ctx, gestures);
       await verifyNarrowTape(ctx, gestures);
+      await verifyBackgroundDetail(ctx, gestures);
     }
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);
     if (run("input")) await verifyComposerActions(ctx);

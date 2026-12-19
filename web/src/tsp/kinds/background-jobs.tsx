@@ -11,6 +11,44 @@ export function BackgroundRow({ node, attrs, children }: NodeView) {
   return <button {...attrs} type="button" data-status={text(node.props.status)}>{children}</button>;
 }
 
+function JobAction({ icon, label, act, emit, canAct }: { icon: string; label: string; act: string } & Pick<NodeView, "emit" | "canAct">) {
+  return <button type="button" className="cb-icon-action cb-background-act" aria-label={label} data-act={act}
+    {...localButton(() => { if (canAct()) emit({ ev: "action", act }); })}>
+    <Icon name={icon} /><span className="cb-rail-tip" role="tooltip">{label}</span>
+  </button>;
+}
+
+/** One background job, open in the jobs card: a head row (state, `@member · id`, elapsed, outcome, Stop, Back), the
+ *  command in at most two lines, then its CI run (child 1) or its plain log, which scrolls on its own from its end. */
+export function BackgroundDetail({ node, attrs, children, canAct, emit }: NodeView) {
+  const p = node.props;
+  const status = text(p.status) ?? "running";
+  const command = text(p.command) ?? "", path = text(p.path), log = text(p.log);
+  const code = typeof p.exitCode === "number" ? p.exitCode : undefined;
+  const outcome = status === "failed" ? (code ? `exit ${code}` : "failed") : undefined;
+  const ci = children[1];
+  // The body scrolls under the head and the command; a log opens at its end and follows it while read there.
+  const out = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    const el = out.current;
+    if (el && !ci && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [log, ci]);
+  return <div {...attrs} className={classes(attrs.className, "cb-background-detail")} data-status={status}>
+    <div className="cb-background-head">
+      <span className="cb-background-label" title={path}>{text(p.label)}</span>
+      {children[0]}
+      {outcome && <span className="cb-background-outcome">{outcome}</span>}
+      {status === "running" && <JobAction icon="square" label="Stop job" act="background.stop" emit={emit} canAct={canAct} />}
+      <JobAction icon="arrow-left" label="Back to jobs" act="background.back" emit={emit} canAct={canAct} />
+    </div>
+    {command && <code className="cb-background-command" title={command}>{command}</code>}
+    {(ci || log !== undefined) && <div ref={out} className="cb-background-body" tabIndex={0} role="region" aria-label="Job output"
+      onScroll={event => { const el = event.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 2; }}>
+      {ci ?? <pre className="cb-background-log">{log || "no output yet"}</pre>}</div>}
+  </div>;
+}
+
 export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView) {
   const segments = text(node.props.states) ?? "";
   const failed = segments.includes("f");

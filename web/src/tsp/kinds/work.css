@@ -319,6 +319,38 @@
   > .cb-button { flex: none; }
 }
 .cb-background-pop [data-role="collab.view.tray.out"] { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An open job fills the card; only its log scrolls, so the head and the command stay in view. */
+.cb-background-pop:has(> .cb-background-detail) { display: flex; flex-direction: column; overflow: hidden; }
+.cb-background-detail {
+  display: flex; flex-direction: column; gap: var(--theme-space-8); min-height: 0;
+  --job-tone: var(--theme-accent);
+  &[data-status="done"] { --job-tone: var(--theme-success); }
+  &[data-status="failed"] { --job-tone: var(--theme-error); }
+}
+.cb-background-head, .cb-background-command { flex: none; }
+.cb-background-head {
+  display: flex; align-items: center; gap: var(--theme-space-6); min-height: 28px; padding-inline-start: var(--theme-space-4);
+  color: var(--theme-muted); white-space: nowrap;
+  &::before { content: ""; flex: none; width: var(--theme-space-6); height: var(--theme-space-6); border-radius: 50%; background: var(--job-tone); }
+  > :not(.cb-background-label) { flex: none; }
+}
+.cb-background-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--theme-text); }
+.cb-background-outcome { color: var(--theme-error); }
+/* .cb-icon-action (controls.css) draws the button; Stop keeps the error ink. */
+.cb-background-act {
+  position: relative;
+  &[data-act="background.stop"] { color: var(--theme-error); }
+  > .cb-rail-tip { position: absolute; inset: calc(100% + var(--theme-space-6)) 0 auto auto; z-index: 2; border: 0; white-space: nowrap; }
+  &:is(:hover, :focus-visible) > .cb-rail-tip { display: block; }
+}
+.cb-background-command {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+  padding-inline: var(--theme-space-4); font-family: var(--cb-mono); white-space: pre-wrap;
+}
+.cb-background-body { flex: 1 1 auto; min-height: 0; padding: var(--theme-space-4); overflow: auto; overscroll-behavior: contain; }
+.cb-background-log {
+  margin: 0; font-family: var(--cb-mono); font-size: var(--theme-badge-size); line-height: var(--theme-detail-line); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--theme-muted);
+}
 .cb-block { border-inline-start: 2px solid var(--theme-line); padding-inline-start: var(--theme-space-8); }
 .cb-block[data-state="running"] { border-color: var(--cb-c-accent); }
 .cb-block.failed { border-color: var(--work-bad); }
