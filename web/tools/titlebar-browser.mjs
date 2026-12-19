@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { longRecording } from "./changes-browser.mjs";
 import { withScene } from "./today-browser.mjs";
 
 const exec = promisify(execFile);
@@ -50,6 +51,15 @@ async function toggleOverlay(page, active) {
   await page.waitForFunction(([query, active]) => matchMedia(query).matches === active && navigator.windowControlsOverlay.visible === active,
     [overlay, active]);
   await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y + 440}`], { timeout: 5000 });
+}
+
+async function dragCaption(page, x, y) {
+  const [left, top] = await page.evaluate(() => [screenX, screenY]);
+  await exec("xdotool", ["mousemove", `${left + x}`, `${top + y}`, "sleep", "0.15", "mousedown", "1", "sleep", "0.15",
+    "mousemove", `${left + x + 18}`, `${top + y + 18}`, "sleep", "0.15",
+    "mousemove", `${left + x + 36}`, `${top + y + 36}`, "sleep", "0.15", "mouseup", "1"], { timeout: 5000 });
+  await page.waitForFunction(([x, y]) => screenX !== x || screenY !== y, [left, top]);
+  return { left, top };
 }
 
 export async function verifyTitlebar(base, context, corpus, shots) {
@@ -301,6 +311,9 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
         const bar = reader.locator(".cb-member-bar");
         const folder = reader.locator('[data-id="dock.line.bar.extras.folder"]');
         const file = reader.locator('dialog.cb-file-viewer');
+        const changes = reader.locator('dialog.cb-changes:has(.cb-changes-diff)');
+        const edit = longRecording(16).at(-1).body.ops[0][4].c[1];
+        send(["add", edit.id, "main", null, edit]);
         for (const mode of installed ? ["standalone", "overlay"] : ["tab"]) {
           const active = mode === "overlay";
           if (active) await toggleOverlay(page, true);
@@ -308,28 +321,64 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
             active ? "window-controls-overlay" : installed ? "standalone" : "browser");
           for (const [size, height] of [["short", 600], ["tall", 850]]) {
             await resize(1000, height);
-            for (const [name, node] of [...panels, ["file"]]) {
+            for (const [name, node] of [...panels, ["file"], ["changes"]]) {
+              const title = active && await bar.boundingBox();
+              const caption = title && { x: 0, y: 0, width: await page.evaluate(() => innerWidth), height: title.y + title.height };
+              if (caption) await page.mouse.move(500, caption.height + 6);
+              const clip = { clip: caption, scale: "css" };
+              const clear = caption && !before && await page.screenshot(clip);
               if (node) {
                 open = node.id;
                 send(["add", node.id, "layer", null, node]);
-              } else {
+              } else if (name === "file") {
                 await folder.click();
                 await reader.getByRole("treeitem", { name: "README.md" }).click();
                 await file.getByText("Compare the saved export.").last().waitFor({ state: "attached" });
+              } else {
+                await reader.locator(".cb-changes-stat").last().click();
+                await page.mouse.move(500, 66);
               }
-              const card = node ? reader.locator(`[data-id="${node.id}"]`).getByRole("dialog") : file;
+              const card = node ? reader.locator(`[data-id="${node.id}"]`).getByRole("dialog") : name === "file" ? file : changes;
               await card.waitFor();
               const box = await card.boundingBox();
               boxes[`${mode}-${size}-${name}`] = box;
               if (active) {
-                const title = await bar.boundingBox();
                 if (before && name === "usage" && size === "short") {
                   assert.ok(box.y < title.y + title.height, "baseline Usage reproduces the titlebar overlap");
                 } else if (!before) {
+                  if (name !== "help") {
+                    const dim = node ? (await reader.locator(`[data-id="${node.id}"] :is(.cb-ov-dim, .cb-picker-dim)`).boundingBox()).y
+                      : await card.evaluate(el => parseFloat(getComputedStyle(el, "::backdrop").top));
+                    assert.equal(dim, caption.height, `${name} dims the page starting below the caption`);
+                  }
+                  const shaded = await page.screenshot(clip);
+                  if (!shaded.equals(clear)) {
+                    await writeFile(join(shots, `caption-${name}-closed.png`), clear);
+                    await writeFile(join(shots, `caption-${name}-open.png`), shaded);
+                    assert.fail(`${name} leaves the whole caption and divider unchanged`);
+                  }
                   assert.ok(box.y >= title.y + title.height && box.y + box.height <= await page.evaluate(() => innerHeight),
-                  `${name} fits below the titlebar in the ${size} window: ${JSON.stringify(box)}`);
+                    `${name} fits below the titlebar in the ${size} window: ${JSON.stringify(box)}`);
                   assert.equal(await card.evaluate(el => getComputedStyle(el).getPropertyValue("app-region")), "no-drag");
-                  if (size === "short" && name !== "picker") {
+                  if (size === "short") {
+                    for (const control of [bar.locator('[data-member="pebble"]'), bar.locator(".cb-member-task")]) {
+                      assert.equal(await control.evaluate(el => {
+                        el.focus();
+                        return el.getRootNode().activeElement === el;
+                      }), false, `${name} blocks focus on caption controls`);
+                      const hit = await control.boundingBox();
+                      await page.mouse.click(hit.x + hit.width / 2, hit.y + hit.height / 2);
+                      assert.equal(await bar.locator(".cb-member-detail, .cb-ck-pop").count(), 0, `${name} blocks clicks on caption controls`);
+                      await card.waitFor();
+                    }
+                    if (process.env.TITLEBAR_TEST_DRAG && ["usage", "picker", "changes"].includes(name)) {
+                      const position = await dragCaption(page, Math.round(title.x + title.width * .75), Math.round(title.y + 15))
+                        .catch(error => { throw new Error(`${name}: the app caption must still drag its window`, { cause: error }); });
+                      await cdp.send("Browser.setWindowBounds", { windowId, bounds: position });
+                      await page.waitForFunction(({ left, top }) => screenX === left && screenY === top, position);
+                    }
+                  }
+                  if (size === "short" && name !== "picker" && name !== "changes") {
                     const scrolled = await card.locator(name === "file" ? ".cb-file-content" : ".cb-ov-body")
                       .evaluate(el => { el.scrollTop = el.scrollHeight; const bottom = el.scrollTop; el.scrollTop = 0; return bottom; });
                     assert.ok(scrolled > 0, `${name} scrolls inside its card`);
@@ -346,7 +395,7 @@ async function verifyModalTitlebar(base, context, corpus, shots, closed) {
                 else await page.keyboard.press("Escape");
               } else await card.getByRole("button", { name: /^Close/ }).click();
               await card.waitFor({ state: "hidden" });
-              if (!node) await folder.click();
+              if (name === "file") await folder.click();
             }
           }
         }

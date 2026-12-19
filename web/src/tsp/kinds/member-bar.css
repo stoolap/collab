@@ -32,17 +32,9 @@
     & > .cb-layer > .cb-file-sheet {
       top: var(--cb-member-bar-height);
     }
-    /* Keep full-window controls below the caption without moving their dim. */
+    /* The dialog and its dim start below the caption. */
     & > .cb-layer > :is(.cb-overlay:not(.at-node, .at-caret, .at-side), .cb-picker) {
       top: var(--cb-member-bar-height);
-      & > :is(.cb-ov-dim, .cb-picker-dim) {
-        top: calc(-1 * var(--cb-member-bar-height));
-        /* The caption spans the rail, but the page dim starts beside it. */
-        &::before {
-          content: ""; position: absolute; top: 0; right: 100%; pointer-events: none;
-          width: var(--cb-rail-width, 0px); height: var(--cb-member-bar-height); background: inherit;
-        }
-      }
       /* A top sheet must not slide out through the caption. */
       &.at-top { --cb-sheet-offset: scale(.96); }
       & > :is(.cb-ov-card, .cb-picker-sheet) { app-region: no-drag; }
@@ -52,12 +44,19 @@
       top: var(--cb-member-bar-height);
       max-height: calc(100% - var(--cb-member-bar-height) - 2 * var(--cb-title-dialog-margin, 0px));
       app-region: no-drag;
+      &::backdrop { top: var(--cb-member-bar-height); }
       &.cb-file-question { overflow: auto; }
       @media (width > 640px) {
         &.cb-changes { --cb-title-dialog-margin: var(--theme-changes-margin); }
       }
     }
     & > .cb-tray-backdrop { top: var(--cb-member-bar-height); }
+    /* The caption still moves the window when a modal owns its controls. */
+    &:has(> .cb-layer > :is(.cb-overlay:not(.at-node, .at-caret, .at-side), .cb-picker):not(.cb-hidden, .cb-sheet-exit),
+      > .cb-tray-backdrop, dialog:modal) .cb-member-bar > * {
+      interactivity: inert;
+      app-region: drag;
+    }
   }
   .cb-member-bar {
     top: var(--cb-title-y);
@@ -67,6 +66,8 @@
     width: var(--cb-title-width);
     grid-template-columns: minmax(0, 7fr) minmax(var(--theme-space-16), 1fr) minmax(var(--theme-member-task-overlay-min), 2fr);
     border-block-end-color: transparent;
+    /* Keep the caption text rasterized the same way with or without a sheet above it. */
+    will-change: opacity;
     -webkit-app-region: drag;
     app-region: drag;
   }
