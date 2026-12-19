@@ -289,6 +289,7 @@ const keptLines = new Set([
   "tsp/kinds/el.css :where(.cb-el[aria-checked]:hover)",
   "tsp/kinds/work.css .cb-ck-item:is(.st-pending, .st-active) .cb-ck-g", // a task's state glyph
   "tsp/kinds/tape.css .cb-tape .cb-tape-mt", // the time scale's tick marks
+  "tsp/kinds/tape.css .cb-tape .cb-tape-gl", // the time grid, see-through where it crosses a span
 ]);
 
 function shadowLines(value: string) {

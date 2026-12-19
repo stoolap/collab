@@ -110,7 +110,7 @@
 .cb-tape .cb-tape-body { flex: 0 1 auto; min-height: 0; max-height: 58%; position: relative; overflow-y: auto; padding: 0 var(--theme-space-22) var(--theme-space-10); }
 .cb-tape .cb-tape-grid { position: relative; display: flex; flex-direction: column; }
 .cb-tape .cb-tape-curbox { position: absolute; top: 0; bottom: 0; left: var(--tape-lbl); right: 0; z-index: 2; overflow: hidden; pointer-events: none; }
-.cb-tape .cb-tape-gl { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--theme-line); }
+.cb-tape .cb-tape-gl { position: absolute; top: 0; bottom: 0; width: 1px; background: color-mix(in srgb, var(--t1) 10%, transparent); }
 .cb-tape .cb-tape-edge { position: absolute; top: 0; bottom: 0; width: var(--theme-space-1); margin-left: calc(-1 * var(--theme-space-1)); background: var(--accent-ring); }
 .cb-tape .cb-tape-cur { position: absolute; top: 0; bottom: 0; width: var(--theme-tape-cursor-width); margin-left: calc(var(--theme-tape-cursor-width) / -2); background: var(--accent); opacity: 0.8; }
 .cb-tape.follow .cb-tape-cur { opacity: 0; }
