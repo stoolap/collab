@@ -255,6 +255,8 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
           insets: [round(composer.right - rect.right), round(composer.bottom - rect.bottom)],
           mark: [round(mark.left + mark.width / 2 - ${point.x}), round(midY(mark) - ${point.y})],
           square: [square.width, square.height, square.borderRadius, square.backgroundColor === style.color],
+          glyph: (glyph => glyph && [glyph.width, glyph.height, glyph.left + glyph.width / 2 - rect.left - rect.width / 2, midY(glyph) - midY(rect)])(
+            target.querySelector('.cb-btn-ic svg')?.getBoundingClientRect()),
           background: style.backgroundColor,
           contrast: (colors[0] + .05) / (colors[1] + .05),
           centered: [...root.querySelectorAll('[data-composer-part="extras"] .cb-seg')].every(seg =>
@@ -264,11 +266,12 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
         };
       })()`);
       const scene = `${name} at ${width}px ${dark ? "dark" : "light"}`;
-      assert.deepEqual(button.face, ["BUTTON", name, 32, 32, "50%", true], scene);
+      assert.deepEqual(button.face, ["BUTTON", name, 36, 36, "50%", true], scene);
       assert.deepEqual(button.insets, [10, 10], scene);
       assert.deepEqual(button.mark, [0, 0], scene);
+      if (name === "Send") assert.deepEqual(button.glyph, [16, 16, 0, 0], scene);
       if (name === "Stop") {
-        assert.deepEqual(button.square, ["10px", "10px", "2px", true], scene);
+        assert.deepEqual(button.square, ["11px", "11px", "2px", true], scene);
         assert.equal(button.background, dark ? "rgb(202, 209, 217)" : "rgb(31, 35, 40)", scene);
       }
       assert.ok(button.centered && button.fits && button.contrast >= 4.5, scene);
@@ -309,7 +312,7 @@ export async function verifyComposerActions({ capture, evaluate, send, shots }) 
     assert.deepEqual(boxes[0], boxes[1], `Stop and Send do not shift the composer at ${width}px`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
-  console.log("Chromium: at 360 and 1100 px, Stop and Send share an inset 32px circle; both have a name, contrast and one action per press");
+  console.log("Chromium: at 360 and 1100 px, Stop and Send share an inset 36px circle with an 11px square and a 16px icon; both have a name, contrast and one action per press");
 }
 
 export async function verifyFlow(evaluate) {

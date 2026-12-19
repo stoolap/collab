@@ -63,11 +63,26 @@ export async function captureToday(base, browser, corpus, shots, mode) {
         return height;
       });
       assert.ok(multilineHeight > 114, "the desktop composer can grow for a multiline draft");
-      for (const [name, viewport] of [["narrow", { width: 390, height: 844 }], ["short", { ...desktop, height: 480 }]]) {
+      for (const [name, viewport, height] of [["narrow", { width: 390, height: 844 }, 99], ["short", { ...desktop, height: 480 }, 87]]) {
         await page.setViewportSize(viewport);
         await settle(page);
         const box = await composer.boundingBox();
-        assert.ok(box.width <= Math.min(viewport.width, 720) && box.height < 114, `compact ${name} composer: ${JSON.stringify(box)}`);
+        assert.ok(box.width <= Math.min(viewport.width, 720) && box.height === height, `compact ${name} composer: ${JSON.stringify(box)}`);
+        // The stream's last row, and the scroll button once the reader scrolls up, stay above the dock.
+        const clear = () => reader.locator(".cb-main-viewport").evaluate(view => {
+          const top = view.getRootNode().querySelector(".cb-dock").getBoundingClientRect().top;
+          const jump = view.getRootNode().querySelector(".cb-main-jump:not([hidden])")?.getBoundingClientRect();
+          return [view.querySelector(".cb-main > :last-child").getBoundingClientRect().bottom <= top + 2, jump ? jump.bottom <= top : null];
+        });
+        assert.deepEqual(await clear(), [true, null], `compact ${name} stream end`);
+        const stream = await reader.locator(".cb-main-viewport").boundingBox();
+        // Above the dock, which covers the middle of a 480 px high window.
+        await page.mouse.move(stream.x + stream.width / 2, stream.y + 40);
+        await page.mouse.wheel(0, -2000);
+        await reader.locator(".cb-main-jump:not([hidden])").waitFor();
+        assert.deepEqual((await clear())[1], true, `compact ${name} scroll button`);
+        await page.mouse.wheel(0, 4000);
+        await reader.locator(".cb-main-jump").waitFor({ state: "hidden" });
         await capture(page, shots, `paper-kite-composer-${name}`);
       }
       return;

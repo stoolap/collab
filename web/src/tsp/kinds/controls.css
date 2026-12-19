@@ -72,6 +72,7 @@
   background: color-mix(in srgb, var(--cb-composer-action-fill) 96%, currentColor);
 }
 .cb-reader .cb-button:is([data-role="omp.composer.stop"], [data-role="omp.composer.send"]):disabled { opacity: .45; scale: none; }
+.cb-reader .cb-button[data-role="omp.composer.send"] :is(.cb-btn-ic, .ico) { width: var(--theme-composer-send-size); height: var(--theme-composer-send-size); }
 .cb-reader .cb-button[data-role="omp.composer.stop"] .ico { display: none; }
 .cb-reader .cb-button[data-role="omp.composer.stop"] .cb-btn-ic::before {
   content: ""; width: var(--theme-composer-stop-size); height: var(--theme-composer-stop-size);
