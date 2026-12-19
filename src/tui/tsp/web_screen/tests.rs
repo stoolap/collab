@@ -54,6 +54,10 @@ impl Tab {
     }
 
     fn new_with_clock(term: &str, credits: u32, cols: u32, hour12: bool) -> (Self, Memory, Wake) {
+        Self::with_features(term, credits, cols, hour12, &["send", "edit"])
+    }
+
+    fn with_features(term: &str, credits: u32, cols: u32, hour12: bool, features: &[&str]) -> (Self, Memory, Wake) {
         let (input, rx) = mpsc::channel();
         let (tx, output) = mpsc::channel();
         let waker = Waker::new().unwrap();
@@ -65,7 +69,7 @@ impl Tab {
                 let _ = input.send(None);
             })
         };
-        let hello = json!({"r":"hello","v":1,"term":term,"apc":65536,"credits":credits,"cols":cols,"features":["send","edit"],"hour12":hour12});
+        let hello = json!({"r":"hello","v":1,"term":term,"apc":65536,"credits":credits,"cols":cols,"features":features,"hour12":hour12});
         input.send(Some(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())).unwrap();
         (Self { input, output }, Memory { input: rx, output: tx, waker, blocked: None }, wake)
     }
@@ -130,6 +134,87 @@ fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
         ),
         rx,
     )
+}
+
+#[test]
+fn paper_kite_live_scene() {
+    use crate::runtime::{agents::Status, hub::SYSTEM};
+    use crate::store::About;
+    use crate::tui::AgentEvent;
+
+    // One short moment from the Paper Kite day. Keep the long Tern playback separate.
+    let mut app = App::offline(&["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"]);
+    app.head = "main".into();
+    for agent in &mut app.agents {
+        // Deliver the posts without trying to start a member in the fixture.
+        agent.status = Status::Working;
+    }
+    let (posts, received) = mpsc::channel();
+    app.hub.set_listener(posts);
+    app.hub.post("robin", "say", "Keep the queue comparison separate from deployment.").unwrap();
+    app.hub.post("cedar", "say", "I’ll compare the saved report against the export headers.").unwrap();
+    app.hub.write(|store| {
+        store.add_task(41, "Keep the export headers stable", "robin", None, None).unwrap();
+        assert!(store.claim(41, "cedar", &mut String::new()).unwrap().is_none());
+        assert!(store.done(41, "cedar", Some("The export columns are unchanged."), Some("finch"), &mut String::new()).unwrap().is_none());
+    });
+    app.hub
+        .post_about(SYSTEM, "done", "@cedar finished task 41: The export columns are unchanged.", &About::of("cedar", Some(41), Some("done.review")))
+        .unwrap();
+    app.hub.post("finch", "say", "The saved report is byte-for-byte unchanged.").unwrap();
+    app.hub.post("pebble", "say", "I’ll compare the two saved batches offline.").unwrap();
+    let posts: Vec<_> = received.try_iter().collect();
+    assert_eq!(posts.len(), 5);
+    for (post, at) in posts.into_iter().zip(["09:05", "09:05", "09:08", "09:13", "09:14"]) {
+        app.posted(post);
+        app.entries.last_mut().unwrap().at = format!("{at}:00");
+    }
+    for agent in &mut app.agents {
+        agent.queue.clear();
+        agent.status = Status::Idle;
+    }
+    // The person has read the posts, but the permission still waits for them.
+    app.unread.clear();
+    let now = Instant::now();
+    app.agents[3].status = Status::Working;
+    app.agents[3].since = Some(now - Duration::from_secs(16));
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "permit".into(),
+            tool: "Bash".into(),
+            input: json!({"command":"fixture-check demo/fixtures/queue.json"}),
+            suggestions: Value::Null,
+            why: "The comparison tool needs permission to run.".into(),
+        },
+    );
+
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::with_features("collab-web", 128, 100, false, &["dock", "styles", "scroll", "tray"]);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, now));
+
+    let deadline = Instant::now() + WAIT;
+    let mut stream = Vec::new();
+    loop {
+        let packet = tab.output.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+        stream.extend_from_slice(&packet);
+        if packet.starts_with(b"\x1b_tsp;f;") {
+            break;
+        }
+    }
+    let wire = String::from_utf8_lossy(&stream);
+    for marker in [r#""mode":"inline""#, "Keep the queue comparison", "@cedar", "@finch", "@pebble", "dock.line.bar.extras.folder", "dock.tray.pebble"] {
+        assert!(wire.contains(marker), "Missing {marker} in the browser capture");
+    }
+    if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
+        let dir = Path::new(&dir).canonicalize().unwrap();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(dir.starts_with(&temp) && dir != temp);
+        std::fs::write(dir.join("paper-kite-live.tsp"), stream).unwrap();
+    }
 }
 
 #[test]

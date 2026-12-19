@@ -35,7 +35,7 @@ import { verifyTrayModels } from "./tray-model-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
 const args = process.argv.slice(2);
-const families = ["styles", "layout", "input", "recordings", "files", "webkit"];
+const families = ["styles", "layout", "input", "recordings", "files", "webkit", "today"];
 const selectFamily = args[0] === "--family";
 const family = selectFamily ? args.splice(0, 2)[1] : undefined;
 const run = name => !family || family === name;
@@ -75,6 +75,13 @@ async function runChecks() {
     await vite.listen();
     base = `http://127.0.0.1:${vite.httpServer.address().port}`;
     console.log(`Vite: ${base}`);
+  }
+  if (family === "today") {
+    assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
+    const { chromium } = await import("playwright-core");
+    const { captureToday } = await import("./today-browser.mjs");
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+    return captureToday(base, browser, corpus, shots);
   }
   if (!dock.length) return chromiumChecks();
   for (const { name, driver, executablePath } of dock) {

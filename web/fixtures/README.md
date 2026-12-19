@@ -26,6 +26,19 @@ The web tests check plan replacement and incremental Write output, and play
 `checked_in_web_day_has_every_scene` checks the recording; copy a fresh
 export over it when the day changes.
 
+To capture one short Paper Kite scene in the current live web layout, run
+this from the repository root:
+
+```sh
+sh web/today.sh /tmp/paper-kite-today
+```
+
+The command runs the offline Rust browser fixture and replays its inline TSP
+bytes through a fake local connection to `live.html`. It writes
+`paper-kite-today-light.png` and `paper-kite-today-dark.png` at 1440×900.
+No live group or member account is used. Use the web checks' Chromium install,
+or set `CHROMIUM` to the path of a Chromium executable.
+
 `../registry.json` lists the node kinds, properties, and roles that collab
 sends. The Rust view tests and the screen corpus check it against collab's
 views. `src/tests/kind-fixtures.test.ts` checks that the library takes each of
