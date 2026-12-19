@@ -116,7 +116,7 @@ const shapeOpacity = new Set([
   ".sf-tape .sf-tape-cmdtick", ".sf-tape .sf-tape-cmdtick.alt", ".sf-caret", ".sf-spindle > i:nth-child(2)",
   ".sf-spindle > i:nth-child(3)", ".sf-progress.indeterminate .fill",
 ]);
-const shapeAnimations = new Set(["sf-dot", "sf-ember", "sf-tape-breathe", "sf-tray-breathe"]);
+const shapeAnimations = new Set(["sf-dot", "sf-ember", "sf-tape-breathe", "sf-tray-breathe", "sf-member-pulse"]);
 
 function interactionBackgroundViolations(css: string, file: string): string[] {
   const violations: string[] = [];
