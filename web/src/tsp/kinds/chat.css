@@ -124,6 +124,22 @@
 @media (width <= 480px) {
   .cb-reader .cb-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .cb-msg-body { max-width: 100%; }
 }
+/* A narrow browser window draws an incoming bubble as the phone's full line (the program sends `auto`
+ * only on a phone): the avatar moves to the head row and the text takes the whole width. A plan that
+ * waits for approval keeps its bubble; a post for the person keeps its fill. */
+@media (width <= 800px) {
+  .cb-reader .cb-message[data-variant="bubble"][data-side="start"]:not(.approval-pending) {
+    --msg-av: 20px; --msg-av-grid: 15px; column-gap: var(--theme-space-8);
+    grid-template-areas: "avatar head" "body body" "reacts reacts" "foot foot";
+  }
+  .cb-reader .cb-message[data-variant="bubble"][data-side="start"]:not(.approval-pending) > .cb-msg-body {
+    max-width: none; border-top-left-radius: var(--theme-radius-card);
+  }
+  .cb-reader .cb-message[data-variant="bubble"][data-side="start"]:not(.approval-pending, .for-me) > .cb-msg-body {
+    padding: 0; background: none;
+  }
+  .cb-reader .cb-message[data-variant="bubble"][data-side="start"]:not(.approval-pending) > .cb-msg-body::before { content: none; }
+}
 .cb-msg-reacts { grid-area: reacts; flex-wrap: wrap; }
 .cb-msg-foot { grid-area: foot; }
 .cb-msg-foot, .cb-msg-reacts, .cb-msg-acts { display: flex; align-items: center; gap: var(--theme-space-4); }

@@ -1054,7 +1054,8 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
     { id: `${id}.body`, k: "md", p: { text: continued ? "Continued reply." : text } },
   ] });
   const region = (id, c) => ["add", id, "fills", null, { id, k: "col", c }];
-  for (const width of [1100, 390]) for (const deviceScaleFactor of [1, 2]) {
+  // A member's bubble draws above 800 px (narrower windows draw the full line), so 820 is the narrow one.
+  for (const width of [1100, 820]) for (const deviceScaleFactor of [1, 2]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 670, deviceScaleFactor, mobile: false });
     for (const dark of [false, true]) {
       for (const panel of [false, true]) {
@@ -1272,12 +1273,14 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       assert.ok(got.heading.above > got.heading.below + 4 && Math.abs(got.heading.below - half) <= 0.5, `${name}: a heading has more space above than below: ${where}`);
     }
     if (scene === "flow") {
-      assert.ok(got.bubbles.length >= 4 && got.bubbles.every(b => b.pad === "10px 16px"), `${name}: bubbles are padded 10 by 16 px: ${where}`);
+      // A window of 800 px or less draws a member's bubble as the full line: only the person's own keep one.
+      const wide = width > 800;
+      assert.ok(got.bubbles.length >= (wide ? 4 : 2) && got.bubbles.every(b => b.pad === "10px 16px"), `${name}: bubbles are padded 10 by 16 px: ${where}`);
       const short = got.bubbles.filter(b => b.text.startsWith("Palet"));
-      assert.ok(short.length === 2 && short.every(b => b.lines === 1), `${name}: a short sentence stays on one line on either side: ${where}`);
+      assert.ok(short.length === (wide ? 2 : 1) && short.every(b => b.lines === 1), `${name}: a short sentence stays on one line on either side: ${where}`);
     }
     if (scene === "bubbles") {
-      assert.equal(got.bubbles.length, 8, `${name}: every message has a bubble: ${where}`);
+      assert.equal(got.bubbles.length, width > 800 ? 8 : 3, `${name}: every message has a bubble, a member's only in a wide window: ${where}`);
       for (const b of got.bubbles) {
         assert.equal(b.pad, "10px 16px", `${name}: bubble padding: ${where}`);
         assert.ok(b.fitsColumn && (width === 360 || b.ratio <= 0.78 + 0.01), `${name}: bubble fits its column and keeps the wide-screen cap: ${where}`);
@@ -1285,7 +1288,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
         assert.ok(Math.abs(b.inset[0] - 16) <= 0.5 && b.inset[1] >= 15.5 && Math.abs(b.inset[2] - 10) <= 0.5 && Math.abs(b.inset[3] - 10) <= 0.5,
           `${name}: the content keeps the padding on every side: ${where}`);
       }
-      if (width === 360) assert.ok(got.bubbles.find(b => b.code)?.columnUse > 0.95, `${name}: the code bubble can use the narrow column: ${where}`);
+      if (width === 360) assert.ok(!got.bubbles.some(b => b.code), `${name}: a narrow window draws a member's code as the full line: ${where}`);
       for (const b of got.bubbles.filter(b => b.image)) {
         const tall = b.text.startsWith("Tall:"), ratio = tall ? 480 / 1280 : 480 / 320;
         const expected = tall ? 10 * b.image.cellLine * ratio : Math.min(480, b.column - 32);

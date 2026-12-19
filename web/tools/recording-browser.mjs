@@ -164,7 +164,7 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
   try {
     for (const { name, width, min, table } of [
       { name: "desktop", width: 1440 }, { name: "minimum", width: 1440, min: true },
-      { name: "phone", width: 390 }, { name: "table", width: 1440, table: true },
+      { name: "narrow", width: 800 }, { name: "phone", width: 390 }, { name: "table", width: 1440, table: true },
     ]) {
       const suffix = table ? "-table" : width === 390 ? "-phone" : "";
       const records = withoutClose(join(corpus, `browser-reply${suffix}.jsonl`));
@@ -209,14 +209,16 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
             hasTable: Boolean(member.querySelector('table')),
             usesColumn: Math.abs(body.right - box(row).right) < 1,
             tail: tail.content === 'none' ? null : [tail.left, tail.height, tail.backgroundColor === style.backgroundColor, body.left - 6 >= port.left],
-            shape: row.dataset.variant === 'bubble' ? [avatar.width, body.left - avatar.right, style.borderRadius] : null };
+            fullLine: Math.abs(body.left - box(row).left) < 1 && avatar.bottom <= body.top,
+            shape: style.backgroundColor === 'rgba(0, 0, 0, 0)' ? null : [avatar.width, body.left - avatar.right, style.borderRadius] };
         })()`);
-        const bubble = !table && width !== 390;
+        // collab sends the bubble above 56 columns; a window of 800 px or less draws it as the full line
+        const bubble = !table && width !== 390, drawn = bubble && width > 800;
         const label = `${name}, ${dark ? "dark" : "light"}`;
         assert.deepEqual(actual, { variant: bubble ? "bubble" : "auto", panelWidth: min ? 320 : Math.min(width, 400),
           quoteFits: true, overflow: 0, gap: 46, pageOverflow: 0, composerFits: true, hasTable: Boolean(table), usesColumn: true,
-          tail: bubble ? ["-6px", "8px", true, true] : null,
-          shape: bubble ? [28, 12, "0px 12px 12px"] : null }, label);
+          tail: drawn ? ["-6px", "8px", true, true] : null, fullLine: !drawn,
+          shape: drawn ? [28, 12, "0px 12px 12px"] : null }, label);
         if (shots) await capture(`inbox-bubbles-${name}-${dark ? "dark" : "light"}`);
       }
     }
