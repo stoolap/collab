@@ -56,12 +56,25 @@ test("the web announces the tray, so collab sends it the tray and the Tape", () 
   view.done();
 });
 
+test("the Tape's icon-only Close button and Escape send the same action", async () => {
+  const view = mount();
+  const close = view.$('button[aria-label="Close"][title="Close"]')!;
+  expect(close.querySelector(".ico")).not.toBeNull();
+  expect(close.textContent).toBe("");
+  expect(view.text(".sf-tape-keys")).toContain("Escclose");
+  expect(view.text(".sf-tape")).not.toMatch(/glance/i);
+  await userEvent.setup().click(close);
+  view.key("Escape");
+  expect(view.sent).toHaveLength(2);
+  expect(view.sent[0]).toMatchObject({ ev: "action", act: "fleet.tape", value: "off" });
+  expect(view.sent[1]).toEqual(view.sent[0]);
+  view.done();
+});
+
 test("the inspector shows the selected lane's step at the cursor, else the last one before it", () => {
   const view = mount();
   // At the live edge: @cedar's open step, with its live time.
   expect(view.$(".sf-tape")!.className).toContain("follow");
-  // Back to Glance is a plain button: no Esc key cap on it.
-  expect([view.text(".sf-tape-back"), view.$(".sf-tape-back .kbd")]).toEqual(["Back to Glance", null]);
   expect(view.text(".sf-tape-insp-title")).toBe("Bash cargo nextest run");
   expect(view.text(".sf-tape-insp-meta")).toBe("@cedar · 10:00 → now · 10m 00s");
   expect(view.text(".sf-tape-mode")).toBe("Following live edge");

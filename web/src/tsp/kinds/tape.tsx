@@ -343,7 +343,8 @@ function Tape({ node, attrs, emit }: NodeView) {
         <h1 className="sf-tape-title">Work Tape</h1>
         <span className="sf-tape-live"><i className="sf-fg sf-tape-glyph" data-g="running" />LIVE</span>
         <span className="sf-tape-gap" />
-        <button type="button" className="sf-tape-back" onClick={back}><span className="t">Back to Glance</span></button>
+        <button type="button" className="sf-button only-ic sf-tape-back" data-variant="quiet" data-size="md"
+          aria-label="Close" title="Close" onClick={back}><span className="sf-btn-ic"><Icon name="x" /></span></button>
       </div>
       <div className="sf-tape-sub">
         <span className="sf-tape-n">{lanes.length} {lanes.length === 1 ? "lane" : "lanes"}</span>
@@ -445,7 +446,7 @@ function Tape({ node, attrs, emit }: NodeView) {
         <span className="sf-tape-key"><span className="kbd">F</span><span>focus</span></span>
         <span className="sf-tape-key"><span className="kbd">O</span><span>fit</span></span>
         <span className="sf-tape-key"><span className="kbd">↵</span><span>open</span></span>
-        <span className="sf-tape-key"><span className="kbd">Esc</span><span>glance</span></span>
+        <span className="sf-tape-key"><span className="kbd">Esc</span><span>close</span></span>
       </span>
     </div>
   </div>;

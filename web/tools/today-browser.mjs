@@ -138,7 +138,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await checkRailBrand(rail, "paper-kite");
     assert.deepEqual(await rail.locator(".sf-rail-doors > .sf-rail-item, .sf-rail-bottom > .sf-rail-item").evaluateAll(items =>
       items.map(item => item.querySelector(".sf-rail-label").textContent)),
-    ["paper-kite", "Messages", "Tasks", "Members", "Branches", "Tape", "Usage", "Help"], "work doors come before Usage and Help");
+    ["paper-kite", "Messages", "Tasks", "Members", "Branches", "Work Tape", "Usage", "Help"], "work doors come before Usage and Help");
     await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
     const expandedDoor = await checkRailEdge(rail, 0);
@@ -431,6 +431,10 @@ async function checkRailTasks(base, browser, corpus, recording) {
     await branches.hover();
     await fullyShown(branches.getByRole("tooltip"), "branch tooltip");
     assert.match(await branches.getByRole("tooltip").textContent(), /^Branches · main$/);
+    const tape = rail.getByRole("button", { name: "Work Tape" });
+    await tape.hover();
+    await fullyShown(tape.getByRole("tooltip"), "Work Tape tooltip");
+    assert.equal(await tape.getByRole("tooltip").textContent(), "Work Tape");
     await tasks.click();
     await fullyShown(sheet.getByText("Keep the export headers stable", { exact: false }).first(), "the Tasks door opens the Tasks panel");
     await tasks.click();

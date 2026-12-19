@@ -53,8 +53,11 @@ export async function verifyNarrowTape({ evaluate, send }, { clickKind, harness 
       assert.deepEqual(await layout(), expected, "the playhead is fully visible at the start");
       await clickKind(".sf-tape-follow");
       assert.equal(await cursor(), "Time cursor · 20:00");
-      await clickKind(".sf-tape-back");
-      assert.ok(await evaluate("window.kindEvents.some(e => e.ev === 'action' && e.act === 'fleet.tape' && e.value === 'off')"));
+      await clickKind('.sf-tape-head button[aria-label="Close"][title="Close"]');
+      const exits = () => evaluate("window.kindEvents.filter(e => e.ev === 'action' && e.act === 'fleet.tape' && e.value === 'off').length");
+      assert.equal(await exits(), 1);
+      await harness("key", "Escape");
+      assert.equal(await exits(), 2);
     }
     console.log("Chromium: the narrow Work Tape fits and time and steps respond to mouse, touch, and keyboard in both themes");
   } finally {

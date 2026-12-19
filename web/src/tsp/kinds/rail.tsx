@@ -15,7 +15,7 @@ const entries: readonly Entry[] = [
   { key: "tasks", group: "doors", label: "Tasks", count: true },
   { key: "crew", group: "doors", label: "Members", count: true },
   { key: "head", group: "doors", label: "Branches" },
-  { key: "tape", group: "doors", label: "Tape" },
+  { key: "tape", group: "doors", label: "Work Tape" },
   { key: /^poll\d+$/, group: "status" },
   { key: "paused", group: "status" },
   { key: /^context\..+$/, group: "status", icon: "brain" },
@@ -236,7 +236,7 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const heading = project ? `Project files · ${project}` : end ? `${label} · ${end}` : count ? `${label} · ${count}` : label;
   const name = project ? `Project files: ${project}` : branch ? heading : count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
   const [title, shortcut] = (attrs.title ?? text(p.title) ?? "").split(/ {2,}/, 2);
-  const detail = !project && !branch && title !== label && title !== name ? title : undefined;
+  const detail = !project && !branch && entry.key !== "tape" && title !== label && title !== name ? title : undefined;
   const given = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
   // Tern keeps a quiet segment pale. In the rail, use the same ink for all doors.
   const state = entry.group !== "status" && given === "muted" ? undefined : given;
