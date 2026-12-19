@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { act, fireEvent } from "@testing-library/react";
+import { act, createEvent, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
@@ -33,9 +33,12 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
   const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   // The key box that holds the keys: the text area, or the password input while a secret is focused.
   const ime = () => shadow().querySelector<HTMLTextAreaElement | HTMLInputElement>(".cb-ime:not([hidden])")!;
-  const key = (key: string, init: Partial<KeyboardEventInit> = {}) => act(() => {
-    fireEvent.keyDown(ime(), { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ...init });
-  });
+  const key = (key: string, init: Partial<KeyboardEventInit> = {}) => {
+    const target = ime();
+    const event = createEvent.keyDown(target, { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ...init });
+    act(() => { fireEvent(target, event); });
+    return event.defaultPrevented;
+  };
   // A typed key: its keydown, then the text area's input, as a browser types.
   const type = (text: string) => {
     for (const ch of text) {
@@ -377,6 +380,38 @@ test("undo, send and focus go as Tern's events, each only where Tern sends it", 
   expect(plain.tsp.send("s", "draft", "x")).toBe(false);
   expect(plain.sent).toEqual([{ verb: "k", body: { data: "\x1b[122;5u" } }]);
   plain.done();
+});
+
+test("browser shortcuts bypass the program while editing and Ctrl commands keep their keys", () => {
+  const mac = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  const view = mount(["edit", "undo"], [composer]);
+  try {
+    const command = { metaKey: true };
+    view.frame([["focus", "draft"]]);
+    for (const key of ["r", "w", "q", "l", "t", "n", "1", "+", "-"]) expect(view.key(key, command), key).toBe(false);
+    expect(view.key("i", { ...command, altKey: true })).toBe(false);
+    for (let n = 1; n <= 12; n++) expect(view.key(`F${n}`)).toBe(false);
+    expect(view.sent).toEqual([]);
+
+    expect(view.key("ArrowUp", { ...command, shiftKey: true })).toBe(true);
+    expect(view.node("draft").querySelector(".cb-ed-sel")?.textContent).toBe(composer.p.text);
+    expect(view.key("a", command)).toBe(true);
+    expect(view.key("c", command)).toBe(true);
+    expect(view.key("v", command)).toBe(false);
+    act(() => fireEvent.paste(view.ime(), { clipboardData: { getData: () => "paste" } }));
+    expect(view.key("z", command)).toBe(true);
+    expect(view.key("Backspace", command)).toBe(true);
+    expect(view.key("t", { ctrlKey: true })).toBe(true);
+    expect(view.key("r", { ctrlKey: true })).toBe(true);
+    expect(view.events()).toEqual([
+      { ev: "edit", id: "draft", from: 0, to: composer.p.text.length, text: "paste", cursor: 5, len: composer.p.text.length, sf: "s" },
+      { ev: "undo", id: "draft", sf: "s" },
+    ]);
+    expect(view.keys()).toBe("\x1b[127;9u\x1b[116;5u\x1b[114;5u");
+  } finally {
+    view.done();
+    mac.mockRestore();
+  }
 });
 
 test("a paste and IME text go as text, a paste cannot end itself, and a selection takes both as one edit", () => {

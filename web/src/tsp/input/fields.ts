@@ -312,6 +312,8 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
 
   const keydown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    // Leave browser keys alone even while the Tape owns the surface's keys.
+    if (/^F(?:[1-9]|1[0-2])$/.test(e.key) || e.metaKey && store.tape) return;
     const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
     if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && nativeControlKey(e, target, page(), root)) return;
@@ -365,6 +367,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
         return;
       }
     }
+    // Keep Mac field movement and deletion. Other unhandled Command chords belong to the browser.
+    if (e.metaKey && !(program.mac && local(node) && !e.ctrlKey && !e.altKey &&
+      /^(?:Backspace|Arrow(?:Left|Right|Up|Down))$/.test(e.key))) return;
     const data = encode(e, program.keys);
     if (data === undefined) return;
     // Plain text waits for the text area's `input`, which composes dead keys. AltGr text on Windows comes with Ctrl and Alt.

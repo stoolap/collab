@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
-import { act, fireEvent } from "@testing-library/react";
+import { act, createEvent, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { parseRecording } from "../link/recording";
@@ -47,9 +47,23 @@ test("the Tape sends the events Tern recorded for the same gestures", async () =
   }
   const tern = readFileSync(`${kinds}events/tape.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
   expect(view.sent).toEqual(tern);
-  // While it shows, the Tape takes every key: none reaches the program.
+  // The Tape's keys do not reach the program as bytes.
   expect(view.keys).toEqual([]);
   view.done();
+});
+
+test("the Tape leaves browser shortcuts alone while it has the keys", () => {
+  const view = mount();
+  try {
+    const tape = view.$(".cb-tape")!;
+    for (const init of [{ key: "r", metaKey: true }, { key: "F5" }]) {
+      const event = createEvent.keyDown(tape, init);
+      act(() => { fireEvent(tape, event); });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(view.keys).toEqual([]);
+    expect(view.sent).toEqual([]);
+  } finally { view.done(); }
 });
 
 test("the web announces the tray, so collab sends it the tray and the Tape", () => {
