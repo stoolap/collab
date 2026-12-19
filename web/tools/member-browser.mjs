@@ -89,15 +89,18 @@ export async function verifyMemberHeader(evaluate) {
     `320px, complete agent fixture: ${JSON.stringify(boxes)}`);
 }
 
-export async function verifyMembersPicker({ evaluate, send }, { clickKind, harness }) {
+export async function verifyMembersPicker({ capture, evaluate, send, shots }, { clickKind, harness }) {
   const node = (id, k, p, c) => ({ id, k, p, c });
   const options = (name, choices) => node(name, "buttons", { label: name, size: "sm" }, choices.map(([text, tone, on]) =>
     node(text, "button", { text, tone, on, variant: "quiet", ...(tone ? { role: "collab.effort-step" } : {}) })));
   const task = "Task 2264 · A very long member task that must not displace the context, spend or time";
   const agent = node("agent", "agent", { name: "@claude", agent: "writer", status: "running", task, stats: { context: .48, cost: 12.56, age: 530000 } });
   const member = (id, dot) => ({ id, label: `@${id}`, dot, mark: { text: id } });
-  const members = node("members", "picker", { title: "Members", scope: "w1", scopes: [member("w1", "success"), member("w2", "muted")],
-    items: [{ id: "default", label: "default", icon: "settings" }], current: ["default"], selected: "default" }, [node("preview", "col", {}, [
+  const models = [{ id: "default", label: "default", icon: "settings" }, ...Array.from({ length: 23 }, (_, i) => ({
+    id: `model-${i}`, label: i < 3 ? `GPT model ${i + 1}` : `Model ${i + 1}`, icon: "cpu",
+  }))];
+  const members = node("members", "picker", { title: "Members", noun: "models", scope: "w1", scopes: [member("w1", "success"), member("w2", "muted")],
+    items: models, current: ["default"], selected: "default" }, [node("preview", "col", {}, [
     options("Effort", [["high", "warning", false], ["xhigh", "pending", true]]), options("Role", [["writer", undefined, true], ["reviewer"]]), agent,
   ])]);
   const records = [{ dir: "out", verb: "o", body: { id: "s" } },
@@ -130,13 +133,48 @@ export async function verifyMembersPicker({ evaluate, send }, { clickKind, harne
         && fits('.cb-picker-pv .cb-agent-row') && fits('.cb-picker-pv .cb-agent-name') && task.scrollWidth > task.clientWidth && !!task.title,
       other: css('[data-id="other"] .cb-agent-row').flexWrap };
   })()`;
-  for (const width of [1100, 360]) for (const dark of [false, true]) {
+  const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const fill = () => evaluate(`(() => {
+    const button = ${root}.querySelector('.cb-picker-esc');
+    const swatch = document.createElement('span');
+    swatch.style.backgroundColor = 'var(--theme-hover-fill)';
+    button.append(swatch);
+    const result = [getComputedStyle(button).backgroundColor, getComputedStyle(swatch).backgroundColor];
+    swatch.remove();
+    return result;
+  })()`);
+  const count = () => evaluate(`${root}.querySelector('.cb-picker-count').textContent`);
+  const draw = (dark = false) => evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
+  for (const width of [1100, 390, 360]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
-    if (width === 360) await clickKind(".cb-picker-scopebtn");
+    await move(0, 0);
+    await draw(dark);
+    const scheme = dark ? "dark" : "light";
+    if (width === 1100) {
+      assert.equal(await count(), "24 models");
+      assert.equal((await fill())[0], "rgba(0, 0, 0, 0)", "Close has no fill at rest");
+      if (shots) await capture(`members-head-${scheme}`);
+      const { x, y } = await evaluate(`window.centerOf(".cb-picker-esc")`);
+      await move(x, y);
+      const [actual, expected] = await fill();
+      assert.equal(actual, expected, "Close uses the theme hover fill");
+      assert.notEqual(actual, "rgba(0, 0, 0, 0)");
+      if (shots) await capture(`members-head-hover-${scheme}`);
+      await move(0, 0);
+    } else {
+      assert.ok(await evaluate(`(() => {
+        const root = ${root}, title = root.querySelector('.cb-picker-title .t');
+        const close = root.querySelector('.cb-picker-esc').getBoundingClientRect();
+        const sheet = root.querySelector('.cb-picker-sheet').getBoundingClientRect();
+        return getComputedStyle(root.querySelector('.cb-picker-count')).display === 'none'
+          && title.scrollWidth <= title.clientWidth && close.right <= sheet.right;
+      })()`), "the narrow picker hides the count before cutting the title or Close");
+      if (shots && width === 390 && !dark) await capture("members-head-390");
+      await clickKind(".cb-picker-scopebtn");
+    }
     const got = await evaluate(measure);
     const where = `Members ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
-    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", [28, 26, true, "Close (Esc)"], "wrap"], where);
+    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", [28, 28, true, "Close (Esc)"], "wrap"], where);
     assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
     assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
     assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);
@@ -155,5 +193,23 @@ export async function verifyMembersPicker({ evaluate, send }, { clickKind, harne
       { ev: "action", id: "members", act: "close", sf: "s" },
     ], where);
   }
-  console.log("Chromium: Members rail, preview and narrow picker fit, read, and keep Tern's events");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  Object.assign(members.p, { title: "Model", query: "GPT", total: 24, items: models.slice(1, 4), scopes: [], size: "md" });
+  await draw();
+  assert.equal(await count(), "3 of 24 models");
+  if (shots) await capture("model-head-filtered");
+  Object.assign(members.p, { query: undefined, total: undefined, items: models.slice(1, 2) });
+  for (const [noun, singular] of [["models", "model"], ["levels", "level"], ["messages", "message"], ["members", "member"],
+    ["rows", "row"], ["branches", "branch"], ["files", "file"], [undefined, "item"]]) {
+    members.p.noun = noun;
+    await draw();
+    assert.equal(await count(), `1 ${singular}`);
+  }
+  Object.assign(members.p, { title: "Branches", noun: "branches", items: [{ id: "main", label: "main" }] });
+  await draw();
+  if (shots) await capture("branches-head-singular");
+  members.p.state = "loading";
+  await draw();
+  assert.equal(await count(), "…");
+  console.log("Chromium: picker counts, Close hover, narrow layout, rail and preview; picker actions unchanged");
 }

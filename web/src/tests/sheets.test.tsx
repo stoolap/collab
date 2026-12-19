@@ -192,7 +192,7 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect(picker.hasAttribute("title")).toBe(false);
   expect(view.$(".cb-picker-sheet").getAttribute("aria-label")).toBe("Model");
   expect(view.$(".cb-picker-search").textContent).toBe("Search models…");
-  expect(view.$(".cb-picker-count").textContent).toBe("4");
+  expect(view.$(".cb-picker-count").textContent).toBe("4 models");
   expect([...picker.querySelectorAll(".cb-picker-scope")].map(el => `${el.className}:${el.textContent}`)).toEqual([
     "cb-picker-scope nav-row cb-act on:All4", "cb-picker-scope nav-row cb-act:Fast2", "cb-picker-scope nav-row cb-act:Deep2",
   ]);
@@ -294,7 +294,7 @@ test("a picker's empty state, tabs, strip, level and bar send Tern's actions", a
     actions: [{ id: "close", label: "Cancel", keys: ["esc"] }, { id: "off", label: "Off", disabled: "Not now" }],
   });
   expect(view.node("pk").className).toBe("cb cb-picker sz-md lay-rows pv-none");
-  expect(view.$(".cb-picker-count").textContent).toBe("0 of 1,200");
+  expect(view.$(".cb-picker-count").textContent).toBe("0 of 1,200 files");
   expect(view.$(".cb-picker-empty").textContent).toBe("No files match “zz”Clear search");
   expect(view.$(".cb-picker-esc")).toBeNull();
   expect(view.$(".cb-picker-tabs").className).toBe("cb-picker-tabs seg");

@@ -19,6 +19,8 @@ type Rec = Record<string, unknown>;
 type Entry = { group: Rec } | { item: Rec } | { pending: number };
 const recs = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 const thousands = (n: number) => n.toLocaleString("en-US");
+// Picker nouns are plural, including in the search and empty-state labels.
+const singular = (noun: string) => /(?:ch|sh|ss|x|z)es$/.test(noun) ? noun.slice(0, -2) : noun.replace(/s$/, "");
 const widths: Record<string, number> = { text: 96, num: 52, price: 76, bar: 44, time: 44, elapsed: 52, dim: 64 };
 const heights: Record<string, number> = { rows: 36, cards: 54 };
 const escapes = (action: Rec) => Array.isArray(action.keys) && action.keys.some(key => key === "esc" || key === "escape");
@@ -340,7 +342,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         {scopes.length > 0 && <button type="button" className="cb-picker-scopebtn has cb-act" data-pk="menu" aria-expanded={menu}
           onClick={e => { e.stopPropagation(); setMenu(open => !open); }}><span className="lbl">{spans(active?.label)}</span><Icon name="chev" /></button>}
         {searchRow}
-        <span className="cb-picker-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
+        <span className="cb-picker-count">{state === "loading" ? "…" :
+          `${total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)} ${(total ?? shown) === 1 ? singular(noun) : noun}`}</span>
         {headActions.length > 0 && <span className="cb-picker-hacts">{headActions.map(a => actionButton(a, "cb-picker-hact"))}</span>}
         {!actions.some(escapes) && <button type="button" className="cb-picker-esc cb-act" data-pk="act" data-v={escape} title="Close (Esc)"
           aria-label="Close (Esc)" onClick={e => { e.stopPropagation(); action(escape); }}><Icon name="x" /></button>}
