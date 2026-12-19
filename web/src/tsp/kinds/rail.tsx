@@ -1,6 +1,7 @@
-import { createContext, useId, useLayoutEffect, useState, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
 import { object } from "../../engine";
 import { localButton, plain, text, tone, type NodeView } from "../common";
+import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
 import { Icon } from "./symbols";
 
 export type RailOptions = { extras: string; name: string; logo: string; storageKey: string };
@@ -87,8 +88,23 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     return () => sizes.disconnect();
   }, [storageKey, surface]);
   const width = storageKey && max ? expanded && max === open ? open : closed : 0;
+  // A click opens or closes the rail with motion: the rail grows or shrinks, and the conversation slides along.
+  const from = useRef<{ rail: number; main?: DOMRect }>(undefined);
+  useLayoutEffect(() => {
+    const el = surface.current, start = from.current;
+    from.current = undefined;
+    const rail = el?.querySelector<HTMLElement>(".sf-rail");
+    if (!el || !start || !rail) return;
+    const timing = sheetTiming(el, "slide");
+    const moving = [rail.animate([{ width: `${start.rail}px` }, { width: `${width}px` }], timing), ...start.main ? slideReader(el, start.main, timing) : []];
+    return () => moving.forEach(motion => motion.cancel());
+  }, [surface, width]);
   return { width, expanded: width === open, canExpand: max === open, toggle() {
     if (!storageKey) return;
+    const el = surface.current;
+    if (el && typeof el.animate === "function" && !reduceSheetMotion(el)) {
+      from.current = { rail: width, main: el.querySelector(".sf-main")?.getBoundingClientRect() };
+    }
     const next = !expanded;
     setExpanded(next);
     try { localStorage.setItem(storageKey, next ? "open" : "closed"); } catch { /* Optional preference. */ }
@@ -102,7 +118,7 @@ export function Rail({ options, ids, item, expanded, canExpand, toggle }: {
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
   const name = expanded ? "Collapse toolbar" : "Expand toolbar";
-  return <nav className="sf-rail" aria-label="Workspace tools" data-expanded={expanded || undefined}
+  return <nav className="sf-rail" aria-label="Workspace tools" data-expanded={expanded || undefined} style={{ "--sf-rail-open": `${open}px` } as CSSProperties}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
     <div className="sf-rail-brand"><i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} /><b>{options.name}</b></div>
     <div className="sf-rail-doors">{grouped("doors")}</div>

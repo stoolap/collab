@@ -1,7 +1,7 @@
 .sf-rail {
   position: absolute; inset: 0 auto 0 0; z-index: 2;
   width: var(--sf-rail-width); display: flex; flex-direction: column; padding: var(--theme-space-6);
-  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
   background: var(--theme-docked-panel); border-inline-end: var(--theme-panel-divider);
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
@@ -9,6 +9,8 @@
 .sf-rail-brand i { width: 20px; height: 20px; flex: none; background: var(--theme-brand); mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
 .sf-rail-brand b { color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
 .sf-rail > * { flex: none; }
+/* The open rail lays out at its full width while it grows; the rail's edge clips it, so no label wraps mid-way. */
+.sf-rail[data-expanded] > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
 .sf-rail-doors, .sf-rail-status, .sf-rail-bottom { display: flex; flex-direction: column; gap: var(--theme-space-2); }
 .sf-rail-status { margin-top: auto; }
 .sf-rail-bottom { border-top: var(--theme-panel-divider); padding-top: var(--theme-space-4); margin-top: var(--theme-space-4); }

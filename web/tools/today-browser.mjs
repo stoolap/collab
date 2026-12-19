@@ -35,10 +35,29 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     if (!withRail) return;
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
-    await railWidth(rail, 232);
+    // Stop the opening early (the easing does most of the move in the first half): the rail grows and the conversation follows it.
+    const half = await reader.evaluate(el => {
+      const moving = el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity);
+      for (const motion of moving) {
+        motion.pause();
+        motion.currentTime = motion.effect.getTiming().duration / 10;
+      }
+      return { count: moving.length, rail: el.querySelector(".sf-rail").getBoundingClientRect().width };
+    });
+    assert.ok(half.count >= 3 && half.rail > 48 && half.rail < 232, `the rail, the conversation and the dock must animate open: ${JSON.stringify(half)}`);
     await page.mouse.move(380, 12);
+    await page.screenshot({ path: join(shots, "paper-kite-rail-opening.png") });
+    await reader.evaluate(el => el.getAnimations({ subtree: true }).forEach(motion => motion.playState === "paused" && motion.finish()));
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await railWidth(rail, 232);
     await capture(page, shots, "paper-kite-rail-expanded");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+    await capture(page, shots, "paper-kite-rail-expanded-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await reader.and(page.locator('[data-theme="light"]')).waitFor();
 
     await segment(rail, "folder").click();
     const files = reader.locator(".sf-file-sheet[data-beside]");
@@ -195,6 +214,7 @@ async function capture(page, shots, scene) {
 
 async function railWidth(rail, width) {
   await rail.and(rail.page().locator(width === 232 ? "[data-expanded]" : ":not([data-expanded])")).waitFor();
+  await rail.evaluate(el => Promise.all(el.getAnimations().map(motion => motion.finished)));
   assert.equal((await rail.boundingBox()).width, width);
 }
 

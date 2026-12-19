@@ -10,7 +10,7 @@ import { ImagePreview } from "./kinds/image-preview";
 import { panelWidths, resizePanel } from "./kinds/panel-resize";
 import { Rail, RailExtras, readerRoom, useRailWidth, watchRailPanel, type RailOptions } from "./kinds/rail";
 import { ScrollJump } from "./kinds/scroll-jump";
-import { reduceSheetMotion, sheetTiming } from "./kinds/sheet-motion";
+import { reduceSheetMotion, sheetTiming, slideReader } from "./kinds/sheet-motion";
 import { composerPart } from "./parts";
 import type { ViewStore } from "./store";
 
@@ -197,12 +197,7 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
     else delete surface.dataset.sheet;
     left = start; right = end;
     if (!main || !before || !kind || typeof main.animate !== "function") return;
-    const after = main.getBoundingClientRect();
-    const dx = before.left - after.left;
-    if (Math.abs(dx) < 1 || Math.abs(before.width - after.width) > 1) return;
-    const timing = sheetTiming(surface, kind);
-    const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.sf-main-area, .sf-dock)");
-    moving = Array.from(parts, part => part.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing));
+    moving = slideReader(surface, before, sheetTiming(surface, kind));
   };
   // Watch the layer and the cards, not the conversation whose width they change.
   const sizes = new ResizeObserver(() => fit());

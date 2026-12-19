@@ -18,6 +18,17 @@ export function sheetTiming(el: Element, kind: "enter" | "slide" | "dim" | "exit
     easing: css.getPropertyValue("--theme-motion-sheet-easing").trim() };
 }
 
+/** Slide the conversation and the dock from where `.sf-main` was to where it is now: a move only, not a resize. */
+export function slideReader(surface: HTMLElement, before: DOMRect, timing: KeyframeAnimationOptions) {
+  const main = surface.querySelector<HTMLElement>(".sf-main");
+  if (!main) return [];
+  const after = main.getBoundingClientRect();
+  const dx = before.left - after.left;
+  if (Math.abs(dx) < 1 || Math.abs(before.width - after.width) > 1) return [];
+  const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.sf-main-area, .sf-dock)");
+  return Array.from(parts, part => part.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing));
+}
+
 type Moving = { root: HTMLElement; leaving: boolean; entering?: Animation[] };
 type Exit = { copy: HTMLElement; remove: () => void };
 
