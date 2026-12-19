@@ -164,8 +164,18 @@ fn hash_picker_web_fixture() {
 
 #[test]
 fn paper_kite_live_scene() {
-    for (name, stress) in [("paper-kite-live", false), ("paper-kite-rail-stress", true)] {
+    use super::super::Panel;
+
+    for (name, stress, panel) in [
+        ("paper-kite-live", false, None),
+        ("paper-kite-rail-stress", true, None),
+        ("paper-kite-inbox", true, Some((Panel::Inbox, "layer.inbox"))),
+        ("paper-kite-tasks", false, Some((Panel::Tasks, "layer.board"))),
+    ] {
         let (mut app, now) = paper_kite_scene(stress);
+        if let Some((panel, _)) = panel {
+            app.panel = Some((panel, 0));
+        }
         let stream = record_paper_kite(&mut app, now);
         let wire = String::from_utf8_lossy(&stream);
         for marker in
@@ -173,7 +183,7 @@ fn paper_kite_live_scene() {
         {
             assert!(wire.contains(marker), "Missing {marker} in {name}");
         }
-        if stress {
+        if stress && panel.is_none() {
             for marker in [
                 "messages · 1 new",
                 "dock.line.address",
@@ -187,6 +197,9 @@ fn paper_kite_live_scene() {
             ] {
                 assert!(wire.contains(marker), "Missing {marker} in {name}");
             }
+        }
+        if let Some((_, id)) = panel {
+            assert!(wire.contains(&format!(r#""id":"{id}""#)), "Missing {id} in {name}");
         }
         if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
             let dir = Path::new(&dir).canonicalize().unwrap();

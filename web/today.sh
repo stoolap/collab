@@ -1,8 +1,8 @@
 #!/bin/sh
-# Record the current browser scene, with optional toolbar captures.
+# Record the current browser scene, with optional toolbar or panel captures.
 set -eu
-usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail]' >&2; exit 2; }
-[ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --rail ] || usage; }
+usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels]' >&2; exit 2; }
+case "$#:${2:-}" in 1:|2:--rail|2:--panels) ;; *) usage ;; esac
 shots=$1
 shift
 case $shots in /*) ;; *) shots=$PWD/$shots ;; esac

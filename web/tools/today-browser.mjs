@@ -5,9 +5,11 @@ import { join } from "node:path";
 const desktop = { width: 1440, height: 900 };
 const segment = (root, key) => root.locator(`[data-id="dock.line.bar.extras.${key}"]`);
 
-export async function captureToday(base, browser, corpus, shots, withRail) {
-  const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
+export async function captureToday(base, browser, corpus, shots, mode) {
   await mkdir(shots, { recursive: true });
+  if (mode === "--panels") return capturePanels(base, browser, corpus, shots);
+  const withRail = mode === "--rail";
+  const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
     const rail = reader.locator(".sf-rail");
     for (const scheme of ["light", "dark"]) {
@@ -81,8 +83,75 @@ export async function captureToday(base, browser, corpus, shots, withRail) {
   });
 }
 
-async function withScene(browser, base, recording, run) {
-  const page = await browser.newPage({ viewport: desktop, colorScheme: "light", reducedMotion: "reduce" });
+async function capturePanels(base, browser, corpus, shots) {
+  const inbox = await readFile(join(corpus, "paper-kite-inbox.tsp"));
+  const tasks = await readFile(join(corpus, "paper-kite-tasks.tsp"));
+  for (const scheme of ["light", "dark"]) {
+    await withScene(browser, base, inbox, async (page, reader) => {
+      const rail = reader.locator(".sf-rail");
+      const panel = reader.locator('[data-id="layer.inbox"]');
+      const card = panel.locator(".sf-ov-card");
+      const handle = card.getByRole("separator", { name: "Resize panel" });
+      await railWidth(rail, 48);
+      await panelWidth(panel, 400);
+      await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
+
+      const max = Number(await handle.getAttribute("aria-valuemax"));
+      assert.ok(max > 400 + 184, "the wide panel must fit beside the expanded rail");
+      await dragPanel(page, handle, 400 - max);
+      await panelWidth(panel, max);
+      await capture(page, shots, `paper-kite-inbox-wide-${scheme}`);
+
+      await rail.getByRole("button", { name: "Expand toolbar" }).press("Enter");
+      await railWidth(rail, 232);
+      await panelWidth(panel, max - 184);
+      await capture(page, shots, `paper-kite-inbox-expanded-rail-${scheme}`);
+
+      await page.setViewportSize({ width: 680, height: 900 });
+      await rail.waitFor({ state: "hidden" });
+      await panel.and(page.locator(":not([data-beside])")).waitFor();
+      await handle.waitFor({ state: "hidden" });
+      assert.equal((await card.boundingBox()).width, 400);
+      await capture(page, shots, `paper-kite-inbox-narrow-${scheme}`);
+
+      await page.setViewportSize(desktop);
+      await railWidth(rail, 232);
+      await rail.getByRole("button", { name: "Collapse toolbar" }).press("Enter");
+      await railWidth(rail, 48);
+      await panelWidth(panel, max);
+      await dragPanel(page, handle, max - 300);
+      await panelWidth(panel, 320);
+      await capture(page, shots, `paper-kite-inbox-minimum-${scheme}`);
+    }, scheme);
+
+    await withScene(browser, base, tasks, async (page, reader) => {
+      const panel = reader.locator('[data-id="layer.board"]');
+      const handle = panel.getByRole("separator", { name: "Resize panel" });
+      await panelWidth(panel, 400);
+      await dragPanel(page, handle, -120);
+      await panelWidth(panel, 520);
+      await capture(page, shots, `paper-kite-tasks-wide-${scheme}`);
+    }, scheme);
+  }
+}
+
+async function panelWidth(panel, width) {
+  const beside = panel.and(panel.page().locator("[data-beside]"));
+  await beside.locator(`.sf-panel-resize[aria-valuenow="${width}"]:not([hidden])`).waitFor();
+  assert.equal((await beside.locator(".sf-ov-card").boundingBox()).width, width);
+}
+
+async function dragPanel(page, handle, delta) {
+  const { x, y, width, height } = await handle.boundingBox();
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 + delta, y + height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.mouse.move(380, 12);
+}
+
+async function withScene(browser, base, recording, run, colorScheme = "light") {
+  const page = await browser.newPage({ viewport: desktop, colorScheme, reducedMotion: "reduce" });
   try {
     page.setDefaultTimeout(5000);
     const faults = [];

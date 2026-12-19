@@ -45,6 +45,11 @@ a second Rust scene with a poll, pause, restart and addressed draft. The check
 reads the unread and member counts from the drawn Rust frame. The project
 listing comes from a fake local response.
 
+Use `--panels` instead to drag the right panel edge in Chromium. It captures
+My messages at the default, maximum and minimum widths, with the rail expanded,
+and in a narrow window without a handle. It also captures Tasks after a drag.
+Each scene is captured in light and dark.
+
 `../registry.json` lists the node kinds, properties, and roles that collab
 sends. The Rust view tests and the screen corpus check it against collab's
 views. `src/tests/kind-fixtures.test.ts` checks that the library takes each of
