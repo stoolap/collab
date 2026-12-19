@@ -266,6 +266,7 @@ async function capturePanels(base, browser, corpus, shots) {
       await railWidth(rail, 48);
       await panelWidth(panel, 400);
       await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
+      await capturePanelSeam(page, reader, panel, handle, shots, scheme);
 
       const max = Number(await handle.getAttribute("aria-valuemax"));
       assert.ok(max > 400 + 184, "the wide panel must fit beside the expanded rail");
@@ -304,6 +305,73 @@ async function capturePanels(base, browser, corpus, shots) {
       await capture(page, shots, `paper-kite-tasks-wide-${scheme}`);
     }, scheme);
   }
+}
+
+async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
+  const card = panel.locator(".sf-ov-card");
+  const { x, y } = await card.boundingBox();
+  const edge = 24;
+  const clip = { x: x - edge, y, width: 144, height: 96 };
+  assert.equal((await handle.boundingBox()).width, 6);
+  assert.equal(await handle.evaluate(el => getComputedStyle(el).cursor), "col-resize");
+  const colors = await card.evaluate(el => {
+    const style = getComputedStyle(el);
+    const swatch = document.createElement("span");
+    swatch.style.color = "var(--sf-c-accent)";
+    el.append(swatch);
+    const accent = getComputedStyle(swatch).color;
+    swatch.remove();
+    const ctx = document.createElement("canvas").getContext("2d");
+    return [style.borderLeftColor, accent, style.backgroundColor].map(color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    });
+  });
+  const [divider, accent, fill] = colors;
+  const strips = async (path) => {
+    const png = await page.screenshot({ clip, path });
+    return page.evaluate(async ({ png, edge }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const ctx = document.createElement("canvas").getContext("2d");
+      ctx.drawImage(image, 0, 0);
+      return [2, 32].map(y => [...ctx.getImageData(edge - 2, y, 5, 1).data]);
+    }, { png: png.toString("base64"), edge });
+  };
+  for (const trim of [false, true]) {
+    await reader.evaluate((el, trim) => {
+      if (trim) el.style.setProperty("--sf-reader-window-trim", '""');
+      else el.style.removeProperty("--sf-reader-window-trim");
+    }, trim);
+    await page.mouse.move(380, 12);
+    const shot = state => trim ? join(shots, `paper-kite-inbox-seam-${scheme}-${state}.png`) : undefined;
+    const [corner, rest] = await strips(shot("rest"));
+    assert.deepEqual(rest.slice(8), [...divider, ...fill, ...fill], "only the card border shows at rest");
+    assert.deepEqual(rest.slice(0, 4), rest.slice(4, 8), "no line on the conversation side of the border");
+    assert.deepEqual(corner.slice(8), trim ? [...fill, ...fill, ...fill] : rest.slice(8), "the corner masks the card border only in the app window");
+    const active = [...rest.slice(0, 8), ...accent, ...rest.slice(12)];
+    const checkActive = async state => {
+      const [top, seam] = await strips(shot(state));
+      assert.deepEqual(seam, active, `${state} draws the accent on the border and nowhere else`);
+      assert.deepEqual(top, trim ? corner : active, `${state} leaves the app-window corner clear`);
+    };
+    await handle.hover();
+    await checkActive("hover");
+    await page.mouse.move(380, 12);
+    await page.keyboard.press("Tab");
+    await handle.focus();
+    assert.ok(await handle.evaluate(el => el.matches(":focus-visible")));
+    await checkActive("focus");
+    await handle.blur();
+  }
+  await reader.evaluate(el => el.style.removeProperty("--sf-reader-window-trim"));
+  await handle.press("ArrowLeft");
+  await panelWidth(panel, 408);
+  await handle.press("ArrowRight");
+  await panelWidth(panel, 400);
+  await handle.blur();
 }
 
 async function panelWidth(panel, width) {

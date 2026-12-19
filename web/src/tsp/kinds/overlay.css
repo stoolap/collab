@@ -117,6 +117,13 @@
   &.side-right > .sf-ov-card {
     &::before, &::after { right: 100%; }
     &::after { border-right: var(--theme-panel-divider); border-top-right-radius: var(--sf-junction-radius); }
+    /* Draw the active grip on the card's border, below the window junction. */
+    &[data-panel-resize]::before, &[data-panel-resize]::after { z-index: 2; }
+    & > .sf-panel-resize > .sf-split-grip { position: absolute; top: 0; left: calc(var(--theme-space-3) - var(--theme-space-1)); }
+    & > .sf-panel-resize:not(:hover, :focus-visible, .held) > .sf-split-grip { visibility: hidden; }
+    @media (forced-colors: none) {
+      & > .sf-panel-resize:focus-visible { outline: none; }
+    }
   }
 }
 /* Side sheets use the panel's text measure, not the main stream's. */
