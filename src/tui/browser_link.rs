@@ -159,10 +159,11 @@ impl Link {
         let stop = Arc::new(AtomicBool::new(false));
         let signal = stop.clone();
         let data = data.to_owned();
+        let keep_serving = self.server.is_some();
         let skip = if automatic { [self.served_tree.clone(), self.tried_tree.clone()] } else { [None, None] };
         let (send, result) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new().name("collab web build".into()).spawn(move || {
-            let _ = send.send(build(&data, skip, &|| signal.load(Ordering::Relaxed)));
+            let _ = send.send(build(&data, keep_serving, skip, &|| signal.load(Ordering::Relaxed)));
             if let Some(wake) = wake {
                 let _ = wake.send(Ev::Redraw);
             }
@@ -450,9 +451,10 @@ fn local_browser_receives_only_the_address_and_ssh_does_not_open_it() {
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
-fn build(data: &Path, [served, tried]: [Option<String>; 2], stopped: &dyn Fn() -> bool) -> Built {
-    let revision = match super::web_package::revision(stopped) {
-        Ok(revision) => revision,
+fn build(data: &Path, keep_serving: bool, [served, tried]: [Option<String>; 2], stopped: &dyn Fn() -> bool) -> Built {
+    let revision = match super::web_package::revision(keep_serving, stopped) {
+        Ok(Some(revision)) => revision,
+        Ok(None) => return Built { tree: None, result: Ok(None) },
         Err(error) => return Built::error(error),
     };
     if tried.as_ref() == Some(&revision.tree) {
@@ -463,7 +465,7 @@ fn build(data: &Path, [served, tried]: [Option<String>; 2], stopped: &dyn Fn() -
 }
 
 #[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web"))))]
-fn build(data: &Path, _: [Option<String>; 2], stopped: &dyn Fn() -> bool) -> Built {
+fn build(data: &Path, _: bool, _: [Option<String>; 2], stopped: &dyn Fn() -> bool) -> Built {
     Built { tree: None, result: load(data, stopped).map(Some) }
 }
 

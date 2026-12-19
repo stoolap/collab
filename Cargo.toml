@@ -41,6 +41,9 @@ ring = "0.17.14"
 [dev-dependencies]
 stoolap = { version = "0.5.2", default-features = false, features = ["test-failpoints"] }
 
+[build-dependencies]
+sha2 = "0.10.9"
+
 # the terminal's background asked on Unix only (src/tui.rs light_ground)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

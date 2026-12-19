@@ -9,7 +9,12 @@ use std::time::{Duration, Instant};
 
 use crate::web::{Assets, check_private_dir};
 
-const LOGO: &str = "src/tui/logo.svg";
+#[path = "web_inputs.rs"]
+mod inputs;
+use inputs::LOGO;
+
+const HISTORY_LIMIT: &str = "--max-count=32";
+const TREE_LIMIT: usize = 128 * 1024;
 
 pub(super) struct Revision {
     root: PathBuf,
@@ -17,7 +22,7 @@ pub(super) struct Revision {
     pub(super) tree: String,
 }
 
-pub(super) fn revision(stopped: &dyn Fn() -> bool) -> io::Result<Revision> {
+pub(super) fn revision(keep_serving: bool, stopped: &dyn Fn() -> bool) -> io::Result<Option<Revision>> {
     let exe = crate::platform::paths::exe()?;
     let root = exe
         .ancestors()
@@ -25,15 +30,67 @@ pub(super) fn revision(stopped: &dyn Fn() -> bool) -> io::Result<Revision> {
         .filter_map(Path::parent)
         .find(|root| super::own_build(root).is_some())
         .ok_or_else(|| io::Error::other("Run Collab from its source build, or use a release with the web page included."))?;
-    Revision::at_main(root, stopped)
+    let identity = env!("COLLAB_WEB_RUST_INPUTS");
+    if identity.is_empty() {
+        return Err(io::Error::other("This build has no Web package identity. Rebuild Collab from source."));
+    }
+    select(root, identity, keep_serving, stopped)
+}
+
+fn main_commit(root: &Path, stopped: &dyn Fn() -> bool) -> io::Result<String> {
+    oid(&run(git(root).args(["rev-parse", "--verify", "refs/heads/main^{commit}"]), stopped)?)
+}
+
+fn select(root: &Path, identity: &str, keep_serving: bool, stopped: &dyn Fn() -> bool) -> io::Result<Option<Revision>> {
+    let start = Instant::now();
+    let stopped = || stopped() || start.elapsed() >= Duration::from_secs(5);
+    let main = main_commit(root, &stopped)?;
+    if rust_identity(root, &main, &stopped)? == identity {
+        return Revision::at(root, main, &stopped).map(Some);
+    }
+    if keep_serving {
+        return Ok(None);
+    }
+
+    // Each first parent of a Rust change is the newest commit in the preceding
+    // run of equal inputs. Include any Web-only merges in that run.
+    let parents = read_input_list(
+        git(root)
+            .args(["log", "--first-parent", "--format=%P", HISTORY_LIMIT, &main, "--", inputs::SOURCE])
+            .args(inputs::FILES)
+            .arg(format!(":(exclude){LOGO}")),
+        &stopped,
+    )?;
+    for parent in parents.lines().filter_map(|line| line.split_whitespace().next()) {
+        let parent = oid(parent)?;
+        if rust_identity(root, &parent, &stopped)? == identity {
+            return Revision::at(root, parent, &stopped).map(Some);
+        }
+    }
+    Err(io::Error::other("No committed Web package matches this Collab build. Rebuild Collab from main and restart."))
+}
+
+fn rust_identity(root: &Path, commit: &str, stopped: &dyn Fn() -> bool) -> io::Result<String> {
+    let manifest = read_input_list(git(root).args(["ls-tree", "-rz", "--full-tree", commit, "--", inputs::SOURCE]).args(inputs::FILES), stopped)?;
+    let mut entries = Vec::new();
+    let bad_tree = || io::Error::other("Could not identify the committed Rust inputs.");
+    for entry in manifest.split_terminator('\0') {
+        let (info, path) = entry.split_once('\t').ok_or_else(bad_tree)?;
+        if path == LOGO {
+            continue;
+        }
+        let (kind, blob) = info.rsplit_once(' ').ok_or_else(bad_tree)?;
+        if !matches!(kind, "100644 blob" | "100755 blob") || !is_oid(blob) {
+            return Err(bad_tree());
+        }
+        entries.push((path, blob));
+    }
+    Ok(inputs::identity(entries))
 }
 
 impl Revision {
-    fn at_main(root: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Self> {
-        let start = Instant::now();
-        let stopped = || stopped() || start.elapsed() >= Duration::from_secs(5);
-        let commit = oid(&run(git(root).args(["rev-parse", "--verify", "refs/heads/main^{commit}"]), &stopped)?)?;
-        let ids = run(git(root).args(["rev-parse", &format!("{commit}:web"), &format!("{commit}:{LOGO}")]), &stopped)?;
+    fn at(root: &Path, commit: String, stopped: &dyn Fn() -> bool) -> io::Result<Self> {
+        let ids = run(git(root).args(["rev-parse", &format!("{commit}:web"), &format!("{commit}:{LOGO}")]), stopped)?;
         let (web, logo) = ids.trim().split_once('\n').ok_or_else(|| io::Error::other("Could not identify the web build inputs."))?;
         // A logo-only merge must invalidate the served web package as well.
         let tree = format!("{}/{}", oid(web)?, oid(logo)?);
@@ -141,19 +198,33 @@ fn git(root: &Path) -> Command {
 
 fn run(command: &mut Command, cancelled: &dyn Fn() -> bool) -> io::Result<String> {
     const LIMIT: usize = 4096;
+    let out = run_limited(command, cancelled, LIMIT)?;
+    Ok(String::from_utf8_lossy(&out.kept).into_owned())
+}
+
+fn read_input_list(command: &mut Command, cancelled: &dyn Fn() -> bool) -> io::Result<String> {
+    let out = run_limited(command, cancelled, TREE_LIMIT)?;
+    if out.more != 0 {
+        return Err(io::Error::other("The Git input list is too large."));
+    }
+    String::from_utf8(out.kept).map_err(io::Error::other)
+}
+
+fn run_limited(command: &mut Command, cancelled: &dyn Fn() -> bool, limit: usize) -> io::Result<crate::platform::capture::Output> {
+    const ERROR_LIMIT: usize = 4096;
     let mut errors = tempfile::tempfile()?;
     let name = command.get_program().to_string_lossy().into_owned();
-    let result = crate::harness::run_command_capped(command.stderr(errors.try_clone()?), cancelled, Duration::from_millis(20), LIMIT)?;
+    let result = crate::harness::run_command_capped(command.stderr(errors.try_clone()?), cancelled, Duration::from_millis(20), limit)?;
     let Some((out, status)) = result else {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "Web page build stopped or timed out."));
     };
     if status.success() {
-        return Ok(String::from_utf8_lossy(&out.kept).into_owned());
+        return Ok(out);
     }
-    let offset = errors.metadata()?.len().saturating_sub(LIMIT as u64);
+    let offset = errors.metadata()?.len().saturating_sub(ERROR_LIMIT as u64);
     errors.seek(SeekFrom::Start(offset))?;
     let mut tail = Vec::new();
-    errors.take(LIMIT as u64).read_to_end(&mut tail)?;
+    errors.take(ERROR_LIMIT as u64).read_to_end(&mut tail)?;
     Err(io::Error::other(format!("Building the web page: {name} ended with {status}. {}", String::from_utf8_lossy(&tail).trim())))
 }
 
@@ -162,11 +233,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn select_only_the_package_matching_the_compiled_inputs() {
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path();
+        let live = root.join("web/live.html");
+        let source = root.join("src/lib.rs");
+        let commit = |message: &str| {
+            run(git(root).args(["add", "."]), &|| false).unwrap();
+            run(git(root).args(["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", message]), &|| false).unwrap();
+            main_commit(root, &|| false).unwrap()
+        };
+        run(git(root).args(["init", "-b", "main"]), &|| false).unwrap();
+        fs::create_dir_all(root.join("src/tui")).unwrap();
+        fs::create_dir_all(root.join("web/src/tsp")).unwrap();
+        fs::write(&source, "const ROLE: &str = \"old\";").unwrap();
+        fs::write(root.join(LOGO), "First logo").unwrap();
+        fs::write(&live, "First page").unwrap();
+        let first = rust_identity(root, &commit("First build"), &|| false).unwrap();
+
+        fs::write(root.join(LOGO), "New logo").unwrap();
+        fs::write(root.join("web/src/tsp/theme.css"), "New theme").unwrap();
+        fs::write(&live, "Compatible page").unwrap();
+        let last_compatible = commit("Web only");
+        assert_eq!(select(root, &first, true, &|| false).unwrap().unwrap().commit, last_compatible);
+
+        fs::write(&source, "const ROLE: &str = \"new\";").unwrap();
+        let rust_change = commit("Rust only");
+        fs::write(&live, "New roles").unwrap();
+        let mixed_main = commit("Web after Rust");
+        assert!(select(root, &first, true, &|| false).unwrap().is_none());
+        assert_eq!(select(root, &first, false, &|| false).unwrap().unwrap().commit, last_compatible);
+        let next = rust_identity(root, &rust_change, &|| false).unwrap();
+        assert_eq!(select(root, &next, false, &|| false).unwrap().unwrap().commit, mixed_main);
+
+        let shallow = tempfile::tempdir().unwrap();
+        run(git(root).args(["clone", "--quiet", "--depth=1", "--no-local", "."]).arg(shallow.path()), &|| false).unwrap();
+        let error = select(shallow.path(), &first, false, &|| false).err().unwrap();
+        assert!(error.to_string().contains("No committed Web package matches"));
+
+        fs::write(&source, "const ROLE: &str = \"dirty\";").unwrap();
+        let blob = oid(&run(git(root).args(["hash-object", "--no-filters", "src/lib.rs"]), &|| false).unwrap()).unwrap();
+        let dirty = inputs::identity([("src/lib.rs", blob.as_str())]);
+        let error = select(root, &dirty, false, &|| false).err().unwrap();
+        assert!(error.to_string().contains("No committed Web package matches"));
+
+        fs::rename(&source, root.join("src/renamed.rs")).unwrap();
+        let renamed = rust_identity(root, &commit("Move dirty source"), &|| false).unwrap();
+        assert_ne!(dirty, renamed);
+        fs::remove_file(root.join("src/renamed.rs")).unwrap();
+        let removed = rust_identity(root, &commit("Remove source file"), &|| false).unwrap();
+        assert_ne!(renamed, removed);
+        fs::write(root.join("web/src/tsp/role-prefixes.txt"), "changed").unwrap();
+        assert_ne!(removed, rust_identity(root, &commit("Change role prefixes"), &|| false).unwrap());
+        assert_eq!(select(root, &first, false, &|| true).err().unwrap().kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
     fn use_main_and_refuse_a_damaged_cache() {
         let repo = tempfile::tempdir().unwrap();
         let data = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir().unwrap();
         let root = repo.path();
         let git = |args: &[&str]| run(git(root).args(args), &|| false).unwrap();
+        let main = || Revision::at(root, main_commit(root, &|| false).unwrap(), &|| false).unwrap();
         git(&["init", "-b", "main"]);
         let web = root.join("web");
         fs::create_dir(&web).unwrap();
@@ -189,15 +317,15 @@ mod tests {
         fs::write(web.join("SHA256SUMS"), manifest).unwrap();
         git(&["add", "web", LOGO]);
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Web fixture"]);
-        let first = Revision::at_main(root, &|| false).unwrap();
+        let first = main();
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "Non-web change"]);
-        let next = Revision::at_main(root, &|| false).unwrap();
+        let next = main();
         assert_ne!(first.commit, next.commit);
         assert_eq!(first.tree, next.tree);
         fs::write(root.join(LOGO), "<svg><circle/></svg>").unwrap();
         git(&["add", LOGO]);
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Logo-only change"]);
-        let logo = Revision::at_main(root, &|| false).unwrap();
+        let logo = main();
         assert_ne!(next.tree, logo.tree);
         git(&["checkout", "-b", "other"]);
         fs::write(web.join("build.sh"), "exit 99\n").unwrap();
@@ -222,7 +350,7 @@ mod tests {
         fs::write(web.join("build.sh"), format!("printf '%s' \"$COLLAB_WEB_BUILD_WORK\" > '{}'; sleep 30\n", work.display())).unwrap();
         git(&["add", "web"]);
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Slow web build"]);
-        let slow = Revision::at_main(root, &|| false).unwrap();
+        let slow = main();
         let deadline = Instant::now() + Duration::from_secs(2);
         let error = slow.load(data.path(), &|| work.is_file() || Instant::now() >= deadline).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);

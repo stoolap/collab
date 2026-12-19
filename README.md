@@ -390,13 +390,18 @@ They do not need Node.js or read the page from disk. The release archives
 include `web-licenses.txt` for the page's third-party licenses.
 
 On Linux and macOS, a source build under its repository's `target/` builds
-the page from that repository's committed `main`, not the current checkout.
+the page from committed sources, not the current checkout. It uses `main`
+when its Rust inputs match the running binary. If `main` no longer matches
+when the server opens, Collab looks for a matching package in recent `main`
+history. If there is no match, rebuild Collab from committed sources.
 It uses Node.js 22.12 or later in 22.x, 24.x, or 26 and later, plus npm
 and Perl. While the browser server runs in Collab's own source repository,
-Collab rebuilds the page when one of its merges changes `web/` on `main`.
-The paired tab reloads without a new code or a group restart. If the build
-fails, Collab keeps serving the last working page. After a pull outside Collab,
-you can run `/web` again to apply the update without restarting.
+Collab rebuilds the page when one of its merges changes `web/` or the logo
+on `main` and the Rust inputs still match. The paired tab reloads without a
+new code or a group restart. If the build fails or the Rust inputs change,
+Collab keeps serving the last working page. Rust test source changes also
+count as Rust input changes. After a pull outside Collab, run `/web` again
+for a compatible update, or rebuild and restart for an incompatible one.
 
 #### Use an HTTPS reverse proxy
 
