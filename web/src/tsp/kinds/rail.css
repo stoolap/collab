@@ -31,7 +31,8 @@
 /* Match the welcome logo's pace. Pause in place when only jobs or members waiting for input remain. */
 @media (prefers-reduced-motion: no-preference) {
   .sf-rail-brand i { animation: sf-rail-turn var(--theme-motion-brand-turn) steps(600) infinite paused; }
-  .sf-reader:has(> .sf-dock .sf-tray :is(.sf-tray-card, .sf-tray-pip)[data-item="agent"][data-status="running"]:not([data-waiting])) > .sf-rail .sf-rail-brand i {
+  .sf-reader:has(> .sf-dock .sf-tray :is(.sf-tray-card, .sf-tray-pip)[data-item="agent"][data-status="running"]:not([data-waiting]),
+    > .sf-layer .sf-member-capsule[data-status="running"]:not([data-waiting])) > .sf-rail .sf-rail-brand i {
     animation-play-state: running;
   }
 }

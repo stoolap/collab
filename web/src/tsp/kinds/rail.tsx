@@ -17,6 +17,7 @@ const entries: readonly Entry[] = [
   { key: "paused", group: "status" },
   { key: /^context\..+$/, group: "status", icon: "brain" },
   { key: "restart", group: "status" },
+  { key: "tape", group: "bottom", label: "Tape" },
   { key: "head", group: "bottom" },
   { key: "keys", group: "bottom" },
 ];

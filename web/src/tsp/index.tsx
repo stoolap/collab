@@ -54,6 +54,7 @@ import elCss from "./kinds/el.css?inline";
 import overlayCss from "./kinds/overlay.css?inline";
 import pickerCss from "./kinds/picker.css?inline";
 import railCss from "./kinds/rail.css?inline";
+import memberBarCss from "./kinds/member-bar.css?inline";
 import trayCss from "./kinds/tray.css?inline";
 import tapeCss from "./kinds/tape.css?inline";
 import motionCss from "./kinds/motion.css?inline";
@@ -66,7 +67,7 @@ import themeCss from "./theme.css?inline";
 
 // Vite minifies these strings in production. The host installs them only in its shadow root.
 const css = themeCss + layoutCss + dockCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
-  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss + railCss;
+  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss + railCss + memberBarCss;
 export const rendererFamilies = {
   layout, panes, symbols, controls, prose, markdown, code, diff, ansi, work, images, chat, questions: questionKinds, chrome, editor, elements, overlay, picker,
   motion, meter, chart,

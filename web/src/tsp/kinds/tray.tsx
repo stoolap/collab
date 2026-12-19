@@ -36,7 +36,7 @@ function summary(store: ViewStore, ids: readonly string[]) {
   }).join("\n");
 }
 
-function useChildren(store: ViewStore, ids: readonly string[]) {
+export function useTrayChildren(store: ViewStore, ids: readonly string[]) {
   const subscribe = useCallback((notify: () => void) => {
     const off = ids.map(id => store.subscribe(id, notify));
     return () => off.forEach(stop => stop());
@@ -305,7 +305,7 @@ function useStripReturn(root: React.RefObject<HTMLDivElement | null>, strip: Rea
 function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const store = useStore();
   const p = node.props;
-  const { cards, peek } = useChildren(store, node.children);
+  const { cards, peek } = useTrayChildren(store, node.children);
   const viewed = useViewing(store, node.parent);
   const readonly = p.readonly === true;
   const root = useRef<HTMLDivElement>(null);

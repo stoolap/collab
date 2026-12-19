@@ -308,24 +308,34 @@ function Ring({ done, total }: { done: number; total: number }) {
 
 function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const p = node.props;
-  const mode = pick(p.mode, ["hud", "reminder"]) ?? "full";
+  const mode = pick(p.mode, ["hud", "reminder", "topbar"]) ?? "full";
+  const top = mode === "topbar", anchored = top || mode === "hud";
   const phases = records(p.phases);
   const items = phases.flatMap(phase => itemsOf(phase.items));
   const done = items.filter(settled).length;
+  const tasks = top ? phases.flatMap(phase => [
+    ...(phase.taskStatus ? [{ id: `phase:${text(phase.id)}`, status: phase.taskStatus }] : []),
+    ...itemsOf(phase.items).filter(item => item.status !== "dropped"),
+  ]) : [];
+  const completed = top ? tasks.filter(item => item.status === "done").length : done;
   const [reminderOpen, setReminderOpen] = useState(false);
   const [hudTarget, setHudTarget] = useState<HTMLElement | null>(null);
-  const surface = mode === "hud" ? hudTarget : null;
-  const open = mode === "hud" ? !!surface : reminderOpen;
+  const [hoverTarget, setHoverTarget] = useState<HTMLElement | null>(null);
+  const hoverEnd = useRef<number>(undefined);
   const pill = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
+  const surface = anchored ? hudTarget ?? hoverTarget : null;
+  const open = anchored ? !!surface : reminderOpen;
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
   const activate = () => {
     const target = pill.current?.closest<HTMLElement>(".sf-surface") ?? null;
+    setHoverTarget(null);
     setHudTarget(value => value ? null : target);
     emit({ ev: "activate", item: "hud" });
   };
-  const hud = ownClick(press(currentNode => currentNode.props.mode === "hud" ? "hud" : undefined, activate));
+  const hud = ownClick(press(currentNode => currentNode.props.mode === mode ? "hud" : undefined, activate));
+  useEffect(() => () => window.clearTimeout(hoverEnd.current), []);
   useLayoutEffect(() => {
     const button = pill.current, card = popup.current;
     if (!button || !card || !surface) return;
@@ -337,13 +347,14 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       card.style.maxWidth = `${Math.max(0, anchor.right - frame.left - 8)}px`;
       card.style.right = `${frame.right - anchor.right}px`;
     };
-    place();
+    if (!top) place();
     const dock = button.closest(".sf-dock");
-    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    const sizes = top || typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
     for (const el of [surface, dock, button]) if (el) sizes?.observe(el);
     const dismiss = () => {
+      setHoverTarget(null);
       setHudTarget(null);
-      if (canAct()) emit({ ev: "activate", item: "hud" });
+      if (hudTarget && canAct()) emit({ ev: "activate", item: "hud" });
     };
     const outside = (event: Event) => {
       const path = event.composedPath();
@@ -356,7 +367,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       dismiss();
       button.focus();
     };
-    scope.addEventListener("scroll", place, true);
+    if (!top) scope.addEventListener("scroll", place, true);
     scope.addEventListener("keydown", escape, true);
     surface.ownerDocument.addEventListener("pointerdown", outside, true);
     return () => {
@@ -365,12 +376,12 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       scope.removeEventListener("keydown", escape, true);
       surface.ownerDocument.removeEventListener("pointerdown", outside, true);
     };
-  }, [surface, canAct, emit]);
+  }, [surface, canAct, emit, top, hudTarget]);
   const list = () => phases.map((phase, i) => {
     const id = text(phase.id) ?? "";
     const group = itemsOf(phase.items);
     const count = group.filter(settled).length;
-    const complete = group.length > 0 && count === group.length;
+    const complete = (!top || !phase.taskStatus) && group.length > 0 && count === group.length;
     // A lone phase whose title is null draws no header, as in Tern.
     const titled = phases.length !== 1 || (phase.title !== null && phase.title !== undefined);
     const closed = titled && (folds.get(id) ?? (typeof phase.collapsed === "boolean" ? phase.collapsed : complete));
@@ -380,11 +391,21 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       {!closed && <Items items={group} />}
     </div>;
   });
-  return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}>
-    {mode === "hud" ? <><button ref={pill} className="sf-ck-pill" type="button" aria-expanded={open} {...hud}>
-      <Ring done={done} total={items.length} /><span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
+  return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}
+    onPointerEnter={top ? event => {
+      window.clearTimeout(hoverEnd.current);
+      if (event.pointerType === "mouse" && !hudTarget) setHoverTarget(event.currentTarget.closest<HTMLElement>(".sf-surface"));
+    } : undefined}
+    onPointerLeave={top ? () => { hoverEnd.current = window.setTimeout(() => setHoverTarget(null), 160); } : undefined}>
+    {anchored ? <><button ref={pill} className={top ? "sf-member-task" : "sf-ck-pill"} type="button" aria-expanded={open}
+      aria-label={top ? `Tasks, ${completed}/${tasks.length}` : undefined} {...hud}>
+      {top ? <><Icon name="list-checks" /><span className="sf-member-task-bars" aria-hidden="true">{tasks.map(item =>
+        <i key={text(item.id)} data-state={text(item.status)} />)}</span></> : <><Ring done={done} total={items.length} />
+        <span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span></>}
+      <span className="n">{completed}/{top ? tasks.length : items.length}</span></button>
       {/* Paint the list outside the dock's clip. */}
-      {surface && createPortal(<div ref={popup} className="sf-checklist sf-ck-pop">{list()}</div>, surface)}</> : mode === "reminder" ? <>
+      {surface && <>{top ? <div ref={popup} className="sf-checklist sf-ck-pop sf-member-checklist">{list()}</div> :
+        createPortal(<div ref={popup} className="sf-checklist sf-ck-pop">{list()}</div>, surface)}</>}</> : mode === "reminder" ? <>
       <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setReminderOpen(!open); } })}>
         <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
       {open && <Items items={items.filter(item => !settled(item))} />}</> : list()}
