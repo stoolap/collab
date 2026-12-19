@@ -100,7 +100,10 @@
   & > .cb-ov-card { box-shadow: none; background: var(--theme-docked-panel); }
   &.side-left > .cb-ov-card { border-right: var(--theme-panel-divider); }
   &.side-right > .cb-ov-card { border-left: var(--theme-panel-divider); }
-  & > .cb-ov-card > .cb-ov-head { box-shadow: none; }
+  & > .cb-ov-card > .cb-ov-head {
+    box-shadow: none;
+    background: linear-gradient(var(--theme-line), var(--theme-line)) center bottom / calc(100% - 2 * var(--theme-space-14)) 1px no-repeat;
+  }
   &.side-right > .cb-ov-card {
     /* Draw the active grip on the card's border. */
     & > .cb-panel-resize > .cb-split-grip { position: absolute; top: 0; left: calc(var(--theme-space-3) - var(--theme-space-1)); }

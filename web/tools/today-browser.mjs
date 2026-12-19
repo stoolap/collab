@@ -1210,6 +1210,7 @@ async function capturePanels(base, browser, corpus, shots) {
   const inbox = await readFile(join(corpus, "paper-kite-inbox.tsp"));
   const tasks = await readFile(join(corpus, "paper-kite-tasks.tsp"));
   for (const scheme of ["light", "dark"]) {
+    await captureDockedHeadings(base, browser, inbox, shots, scheme);
     await withScene(browser, base, inbox, async (page, reader) => {
       const rail = reader.locator(".cb-rail");
       const panel = reader.locator('[data-id="layer.inbox"]');
@@ -1284,12 +1285,13 @@ async function capturePanels(base, browser, corpus, shots) {
       await page.mouse.move(12, 108);
       await capture(page, shots, `paper-kite-inbox-minimum-${scheme}`);
     }, scheme);
-    if (scheme === "light") await verifyInboxKeys(base, browser, corpus);
+    if (scheme === "light") await verifyInboxKeys(base, browser, corpus, shots);
 
     await withScene(browser, base, tasks, async (page, reader) => {
-      const panel = reader.locator('[data-id="layer.board"]');
+      const panel = reader.locator('[data-id="layer.board"][data-beside]');
       const handle = panel.getByRole("separator", { name: "Resize panel" });
       await panelWidth(panel, 400);
+      await headingRule(panel);
       await dragPanel(page, handle, -120);
       await panelWidth(panel, 520);
       await capture(page, shots, `paper-kite-tasks-wide-${scheme}`);
@@ -1297,8 +1299,60 @@ async function capturePanels(base, browser, corpus, shots) {
   }
 }
 
+async function headingRule(panel) {
+  const line = await panel.locator(".cb-ov-head").evaluate(head => {
+    const edge = head.closest(".cb-overlay").matches(".side-left") ? "borderRightColor" : "borderLeftColor";
+    const style = getComputedStyle(head);
+    const color = getComputedStyle(head.parentElement)[edge];
+    const headBox = head.getBoundingClientRect();
+    const y = headBox.bottom - 1;
+    return { actual: [style.boxShadow, style.borderBottomWidth, style.backgroundImage, style.backgroundPosition, style.backgroundSize],
+      color, y, bodyTop: head.nextElementSibling.getBoundingClientRect().top,
+      buttonBottom: Math.max(...Array.from(head.querySelectorAll("button"), button => button.getBoundingClientRect().bottom)) };
+  });
+  assert.deepEqual(line.actual, ["none", "0px", `linear-gradient(${line.color}, ${line.color})`, "50% 100%", "calc(100% - 28px) 1px"],
+    "one 1 px separator inset 14 px on both sides, in the seam color");
+  assert.equal(line.bodyTop, line.y + 1, "the separator sits below the entire heading");
+  assert.ok(line.buttonBottom <= line.y - 4, "head button hover fills stop at least 4 px before the separator");
+  return line.y;
+}
+
+async function captureDockedHeadings(base, browser, inbox, shots, scheme) {
+  await withScene(browser, base, inbox, async (page, reader) => {
+    await segment(reader, "folder").click();
+    const tree = reader.locator(".cb-file-sheet[data-beside]");
+    const panel = reader.locator('[data-id="layer.inbox"][data-beside]');
+    await tree.getByRole("treeitem", { name: "README.md" }).waitFor();
+    await panel.waitFor();
+    await page.mouse.move(600, 120);
+    const bar = reader.locator(".cb-member-bar");
+    for (const [side, row] of [[tree, tree.getByRole("treeitem").first()], [panel, panel.getByRole("option").first()]]) {
+      const y = await headingRule(side);
+      await row.hover();
+      assert.ok((await row.boundingBox()).y >= y + 5, "the first row's hover fill starts at least 4 px below the separator");
+    }
+    await capture(page, shots, `paper-kite-panel-heading-tab-${scheme}`);
+
+    // Headless Chromium cannot supply a native caption. Apply the real media rule with a sample safe area.
+    await reader.evaluate(el => {
+      const rules = el.getRootNode().querySelector("style").sheet.cssRules;
+      const caption = Array.from(rules).find(rule => rule.conditionText === "(display-mode: window-controls-overlay)");
+      caption.media.mediaText = "all";
+      el.style.setProperty("--cb-title-x", "80px");
+      el.style.setProperty("--cb-title-width", "calc(100% - 220px)");
+    });
+    await settle(page);
+    const { height, y } = await bar.boundingBox();
+    for (const side of [tree, panel]) {
+      assert.equal((await side.locator(".cb-ov-head").boundingBox()).y, y + height);
+      await headingRule(side);
+    }
+    await capture(page, shots, `paper-kite-panel-heading-pwa-${scheme}`);
+  }, scheme);
+}
+
 // The keys go from the focused composer to collab, which answers each with the frame it drew for that key.
-async function verifyInboxKeys(base, browser, corpus) {
+async function verifyInboxKeys(base, browser, corpus, shots) {
   const frames = Object.fromEntries(await Promise.all(["", "-down", "-read", "-back"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-inbox-keys${scene}.tsp`))])));
   const replies = { "\x1b[B": frames["-down"], "\r": frames["-read"], "\x1b[27u": frames["-back"] };
@@ -1323,6 +1377,13 @@ async function verifyInboxKeys(base, browser, corpus) {
     await panelWidth(panel, 320);
     assert.equal(await thread.locator('.cb-scroll-view').evaluate(el => el.scrollWidth - el.clientWidth), 0);
     assert.equal(await panel.getByRole("option").count(), 0, "Enter opens the picked message in place of the list");
+    await headingRule(panel);
+    await capture(page, shots, "paper-kite-panel-heading-thread");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await panel.and(page.locator(":not([data-beside])")).waitFor();
+    await capture(page, shots, "paper-kite-panel-heading-thread-390");
+    await page.setViewportSize(desktop);
+    await panelWidth(panel, 320);
     await page.keyboard.press("Escape");
     await panel.locator(`[data-id="${second}"][aria-selected="true"]`).waitFor();
     assert.deepEqual(keys, Object.keys(replies), "the composer sends ↓, Enter and Esc to collab");

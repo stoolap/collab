@@ -361,7 +361,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         return { surface: [css.backgroundColor, css.borderRadius], shadow: css.boxShadow,
           border: [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
           edge: card.classList.contains('cb-file-card') ? css.borderRightColor : css.borderLeftColor,
-          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow] };
+          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow,
+            hc.backgroundImage, hc.backgroundPosition, hc.backgroundSize, hc.backgroundRepeat] };
       };
       const files = ${node(".cb-file-card")}, messages = ${messageCard};
       const surface = ${node(".cb-reader")};
@@ -377,7 +378,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     const dockedFill = panels.files.surface[0];
     assert.notEqual(dockedFill, panels.page, "the docked surface differs from the Reader");
     assert.deepEqual(panels.files.heading, panels.messages.heading, "the panel heading lines align and match");
-    assert.deepEqual(panels.files.heading.slice(1), ["0px", "none"], "docked panel headings have no horizontal divider");
+    const edge = panels.files.edge;
+    assert.deepEqual(panels.files.heading.slice(1), ["0px", "none", `linear-gradient(${edge}, ${edge})`, "50% 100%", "calc(100% - 28px) 1px", "no-repeat"],
+      "docked panel headings draw one 1 px rule, inset by 14 px on both sides");
     assert.equal(panels.files.edge, panels.messages.edge);
     assert.deepEqual(panels.line, ["absolute", "0px", "0px", "0px", "1px", panels.files.edge, "none"],
       "the rule sits at the Reader's very top and does not use any space or capture presses");
