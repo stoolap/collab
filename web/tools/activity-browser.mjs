@@ -78,6 +78,31 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, await stream.elementHandle());
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
+      const markSpace = await button.evaluate((el, width) => {
+        const read = () => {
+          const style = getComputedStyle(el);
+          const working = el.closest('[data-role="collab.view.stream.activity"]').querySelector('[data-role="collab.view.working"]');
+          return { padding: [style.paddingInlineStart, style.paddingInlineEnd, style.paddingBlockStart, style.paddingBlockEnd],
+            gap: el.querySelector('svg').getBoundingClientRect().left - working.getBoundingClientRect().right };
+        };
+        const actual = read();
+        if (width <= 480) return { actual };
+        // Restore the old padding and margin on the same scene to compare the icon's position.
+        el.style.paddingInline = 'var(--theme-space-6)';
+        el.style.marginInlineStart = '0';
+        try { return { actual, before: read() }; }
+        finally {
+          el.style.removeProperty('padding-inline');
+          el.style.removeProperty('margin-inline-start');
+        }
+      }, width);
+      const pad = width > 480 ? "12px" : "4px";
+      assert.deepEqual(markSpace.actual.padding, [pad, pad, "4px", "4px"], `mark padding at ${width}px`);
+      if (markSpace.before) {
+        console.log(`Chromium: mark icon after working text (${scheme}): ${markSpace.before.gap}px → ${markSpace.actual.gap}px`);
+        assert.ok(Math.abs(markSpace.actual.gap - markSpace.before.gap) <= 1, "mark icon stays in place");
+      }
+      assert.ok(await footer.evaluate(el => el.scrollWidth <= el.clientWidth), `whole activity line fits at ${width}px`);
       const checkSpaces = async at => {
         const measured = await spaces();
         assert.deepEqual(measured, { above: 20, below: at > 480 ? 32 : 20 }, `activity spacing at ${at}px (${scheme})`);
@@ -212,6 +237,11 @@ async function verifyBackgroundFrames(base, browser, corpus, shots) {
       await withScene(browser, base, frame, async (page, reader) => {
         if (width === 390) await page.setViewportSize({ width, height: 844 });
         const mark = reader.locator(".cb-background-mark");
+        if (name === "running" && width === 1440) {
+          assert.equal(await mark.textContent(), "2 background");
+          await mark.hover();
+          await page.screenshot({ path: join(shots, `paper-kite-background-hover-${theme}.png`) });
+        }
         await mark.click();
         const popup = reader.getByRole("group", { name: "Background jobs" });
         const head = popup.locator(".cb-background-head");
