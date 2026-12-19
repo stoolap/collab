@@ -112,6 +112,8 @@
   /* Extra space above a heading that is not the first block, in text lines. */
   --theme-markdown-heading-lines: .85;
   --theme-message-bubble-padding: var(--theme-space-10) var(--theme-space-16);
+  --theme-decision-button-height: 30px;
+  --theme-decision-button-radius: 8px;
   --theme-icon-action-size: 22px;
   --theme-icon-action-touch-size: 24px;
   --theme-icon-action-glyph: 13px;
@@ -201,9 +203,8 @@
   --theme-inset-fill: light-dark(color-mix(in srgb, black 3.5%, var(--theme-page)), var(--theme-panel));
   --theme-message-bubble-fill: light-dark(color-mix(in srgb, var(--theme-text) 6.5%, var(--theme-page)), color-mix(in srgb, var(--theme-text) 8.5%, var(--theme-page)));
   --theme-message-for-me-fill: light-dark(color-mix(in srgb, var(--theme-accent) 11%, var(--theme-page)), color-mix(in srgb, var(--theme-accent) 16%, var(--theme-page)));
-  /* Lift the amber warning hue toward yellow so the darker fill does not read as brown. */
-  --theme-message-approval-tint: hsl(from var(--theme-warning) calc(h + 14) s l);
-  --theme-message-approval-fill: light-dark(color-mix(in srgb, var(--theme-message-approval-tint) 15%, var(--theme-page)), color-mix(in srgb, var(--theme-message-approval-tint) 24%, var(--theme-page)));
+  --theme-plan-approval-band: light-dark(#f2c744, #e3b341);
+  --theme-plan-approval-ink: #1f2328;
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);

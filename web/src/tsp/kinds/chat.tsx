@@ -38,7 +38,8 @@ function MessageCopy({ id, label, icon, press, lookup }: {
 export function Message(view: NodeView) {
   const { node, attrs, useNodeValue, child, emit, press } = view;
   const p = node.props;
-  const variant = pick(p.variant, ["bubble", "flat"]) ?? "auto";
+  const approvalPending = p.approvalPending === true;
+  const variant = approvalPending ? "bubble" : pick(p.variant, ["bubble", "flat"]) ?? "auto";
   const side = p.side === "end" ? "end" : "start";
   const continued = p.continued === true;
   const bubbleEnd = side === "end" && variant !== "flat";
@@ -61,7 +62,7 @@ export function Message(view: NodeView) {
   const status = text(p.status) ?? (bubbleEnd ? time : undefined);
   return <article {...attrs} data-variant={variant} data-side={side}
     className={classes(attrs.className, continued && "continued", showAvatar && "has-av", p.reveal === "always" && "reveal",
-      p.pending === true && "pending", p.forMe === true && "for-me", p.approvalPending === true && "approval-pending")}>
+      p.pending === true && "pending", p.forMe === true && "for-me", approvalPending && "approval-pending")}>
     {(showAvatar || variant === "flat" && continued) && <div className="cb-msg-av">
       {showAvatar && <div className="cb-msg-pic">{child(avatar)}</div>}
       {variant === "flat" && continued && time && <span className="cb-msg-stamp" aria-hidden="true">{time}</span>}

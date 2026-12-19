@@ -315,17 +315,34 @@ impl App {
 
     /// Under a plan, or the notice that it waits: Approve at once while
     /// the person has not answered it, Review to note its rows.
-    pub(super) fn with_plan_buttons(&self, mut message: ui::Message<Msg>, p: usize, in_stream: bool) -> ui::Message<Msg> {
+    pub(super) fn with_plan_buttons(&self, message: ui::Message<Msg>, p: usize) -> ui::Message<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
         let row = buttons_row("plan");
         if let Some(reason) = self.closed_plan(self.entries[p].post) {
             return message.child(row.child(ui::text(reason)));
         }
         if self.plan_waiting(p) {
+            let e = &self.entries[p];
+            if self.surface.browser {
+                return message.prop("approvalPending", true).child(
+                    ui::row().key("plan").role("collab.view.plan.approval").child(ui::text("Needs your approval").key("status")).child(
+                        ui::row()
+                            .key("actions")
+                            .child(review.variant(ui::ButtonVariant::Quiet))
+                            .child(ui::button("Send back").key("back").on_click(Msg::PlanBack(e.serial)))
+                            .child(
+                                ui::button("Approve")
+                                    .key("approve")
+                                    .variant(ui::ButtonVariant::Primary)
+                                    .keys(vec!["enter"])
+                                    .on_click(Msg::PlanApprove(e.serial)),
+                            ),
+                    ),
+                );
+            }
             // tern's own approval card, as a member's permission ask has
             // (tern docs elements/work): Send back opens the plan with its
             // field for why
-            let e = &self.entries[p];
             let ask = ui::node("tool")
                 .key(format!("approve{}", e.serial))
                 .prop("name", "plan")
@@ -335,9 +352,6 @@ impl App {
                 .prop("ask", serde_json::json!({ "allow": "Approve", "deny": "Send back", "always": false }))
                 .on_action("allow", Msg::PlanApprove(e.serial))
                 .on_action("deny", Msg::PlanBack(e.serial));
-            if in_stream && self.surface.browser {
-                message = message.prop("approvalPending", true);
-            }
             return message.child(ui::col().key("plan").child(ask).child(row.child(review)));
         }
         message.child(row.child(review))

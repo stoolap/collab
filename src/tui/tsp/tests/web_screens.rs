@@ -666,12 +666,22 @@ fn sdk_web_screen_corpus() {
         browser.surface.cols = cols;
         save(name, record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline()), "The ordinary member bubble stays grey.");
     }
-    for (name, cols, pending) in [("browser-approval", 120, true), ("browser-approval-phone", 48, true), ("browser-approval-verdict", 120, false)] {
-        let mut browser = approval::browser_scene(cols, pending);
+    for (name, cols, pending, addressed, inbox) in [
+        ("browser-approval", 120, true, true, false),
+        ("browser-approval-phone", 48, true, true, false),
+        ("browser-approval-ordinary", 120, true, false, false),
+        ("browser-approval-ordinary-phone", 48, true, false, false),
+        ("browser-approval-verdict", 120, false, true, false),
+        ("browser-approval-verdict-phone", 48, false, true, false),
+        ("browser-approval-inbox", 120, true, true, true),
+    ] {
+        let mut browser = approval::browser_scene(cols, pending, addressed, inbox);
         let log = record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline());
         assert_eq!(log.contains("\"approvalPending\":true"), pending);
         save(name, log, "Check the [saved batches]");
     }
+    let name = "browser-approval-multiple";
+    save(name, record_as(&temp.path().join(name), &mut approval::browser_multiple(), SurfaceOptions::inline()), "Check the second plan.");
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
     let mut app = staged("group").unwrap();

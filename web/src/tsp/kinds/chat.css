@@ -45,18 +45,56 @@
   max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
   position: relative; border-radius: var(--theme-radius-card);
 }
-.cb-message:is(.for-me, .approval-pending)[data-side="start"] > .cb-msg-body {
+.cb-message.for-me:not(.approval-pending)[data-side="start"] > .cb-msg-body {
   padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-card);
-  --cb-ink-link: var(--theme-accent-on-tint);
+  background: var(--theme-message-for-me-fill); --cb-ink-link: var(--theme-accent-on-tint);
 }
-.cb-message.for-me[data-side="start"] > .cb-msg-body { background: var(--theme-message-for-me-fill); }
-.cb-message.approval-pending[data-side="start"] > .cb-msg-body {
-  background: var(--theme-message-approval-fill);
-  --cb-approval-muted: color-mix(in srgb, var(--theme-muted) 85%, var(--theme-text));
+.cb-message.approval-pending[data-side="start"] > .cb-msg-body:has(> [data-role="collab.view.plan.approval"]) {
+  --approval-gutter: var(--theme-space-16);
+  container-type: inline-size; width: 100%; max-width: 560px;
+  box-sizing: border-box; padding: var(--theme-space-10) var(--approval-gutter) 0;
+}
+.cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] {
+  margin-inline: calc(-1 * var(--approval-gutter)); padding: var(--theme-space-8) var(--approval-gutter);
+  border-radius: 0 0 var(--theme-radius-card) var(--theme-radius-card);
+  flex-wrap: wrap; gap: var(--theme-space-6) var(--theme-space-8);
+  color: var(--theme-plan-approval-ink); background: var(--theme-plan-approval-band);
+}
+.cb-reader .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] > .cb-text {
+  display: flex; align-items: center; gap: var(--theme-space-6);
+  font-size: var(--theme-detail-size); font-weight: var(--theme-semibold); white-space: nowrap;
+}
+.cb-row[data-role="collab.view.plan.approval"] > .cb-text::before {
+  content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor;
+}
+.cb-row[data-role="collab.view.plan.approval"] > .cb-row {
+  flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-inline-start: auto; gap: var(--theme-space-8);
+}
+.cb-row[data-role="collab.view.plan.approval"] .cb-button {
+  height: var(--theme-decision-button-height); min-height: var(--theme-decision-button-height);
+  padding: 0 var(--theme-space-10); border-radius: var(--theme-decision-button-radius);
+  font-size: var(--theme-ui-size); color: inherit; background: transparent;
+}
+.cb-row[data-role="collab.view.plan.approval"] .cb-button[data-variant="default"] { box-shadow: inset 0 0 0 1px currentColor; }
+.cb-row[data-role="collab.view.plan.approval"] .cb-button:is(:hover, :active) {
+  background: color-mix(in srgb, var(--theme-plan-approval-ink) 12%, transparent);
+}
+.cb-row[data-role="collab.view.plan.approval"] .cb-button:focus-visible { outline: 2px solid var(--theme-plan-approval-ink); outline-offset: 2px; }
+.cb-row[data-role="collab.view.plan.approval"] .cb-button[data-variant="primary"] {
+  color: var(--theme-white); background: var(--theme-plan-approval-ink); font-weight: var(--theme-semibold);
+}
+.cb-row[data-role="collab.view.plan.approval"] .cb-button[data-variant="primary"]:is(:hover, :active) {
+  background: color-mix(in srgb, var(--theme-plan-approval-ink) 85%, var(--theme-white));
+}
+.cb-row[data-role="collab.view.plan.approval"] .cb-kbd { color: inherit; }
+@container (width <= 345px) {
+  .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] > .cb-text { flex-basis: 100%; }
+  .cb-row[data-role="collab.view.plan.approval"] > .cb-row { gap: var(--theme-space-6); }
+  .cb-row[data-role="collab.view.plan.approval"] .cb-button { padding-inline: var(--theme-space-6); }
 }
 .cb-msg-quote {
   display: flex; align-items: center; gap: var(--theme-space-6);
-  margin-block-end: calc(-1 * var(--theme-space-4)); color: var(--cb-approval-muted, var(--theme-muted));
+  margin-block-end: calc(-1 * var(--theme-space-4)); color: var(--theme-muted);
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .cb-msg-quote > .ico { flex: none; width: var(--theme-ui-size); height: var(--theme-ui-size); }

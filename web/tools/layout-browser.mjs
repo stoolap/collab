@@ -1643,50 +1643,107 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
 async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) {
   if (!corpus) return;
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const band = '[data-role="collab.view.plan.approval"]';
   const bodySelector = '.cb-message[data-side="start"] > .cb-msg-body';
   const draw = async (scene, theme) => {
     await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, scene))}, null, ${theme === "dark"}, true)`);
   };
-  const required = ["Check the before and after reconnect.", "saved batches", "Needs your approval", "Approve", "Send back", "Review"];
-  for (const width of [1100, 390]) {
+  const labels = ["Review", "Send back", "Approve"];
+  const inspect = (selector) => `(() => {
+    const root = ${root}, band = root.querySelector(${JSON.stringify(selector)}), body = band.parentElement;
+    const bounds = band.getBoundingClientRect(), bubble = body.getBoundingClientRect(), paint = getComputedStyle(body);
+    const tail = getComputedStyle(body, '::before'), style = getComputedStyle(band), status = band.firstElementChild;
+    const port = body.closest('.cb-main-viewport, .cb-viewport, .cb-ov-body');
+    const buttons = Array.from(band.querySelectorAll('button')), samples = [];
+    const { low } = (${visibleContrast})(root, ${JSON.stringify(`${selector} *`)}, samples);
+    return { fill: style.backgroundColor, bubble: paint.backgroundColor, tail: [tail.content, tail.backgroundColor],
+      radius: [style.borderBottomLeftRadius, paint.borderBottomLeftRadius], frame: [paint.borderTopWidth, paint.boxShadow],
+      edges: [bounds.left - bubble.left, bounds.right - bubble.right, bounds.bottom - bubble.bottom],
+      gap: bounds.right - buttons.at(-1).getBoundingClientRect().right,
+      status: [status.textContent, getComputedStyle(status).fontSize, getComputedStyle(status).fontWeight],
+      secondLine: buttons[0].getBoundingClientRect().top >= status.getBoundingClientRect().bottom,
+      controls: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, b.offsetHeight, getComputedStyle(b).borderRadius, b.scrollWidth <= b.clientWidth]),
+      key: band.querySelector('.kbd')?.textContent, oldCard: !!body.querySelector('.ask-card'),
+      quote: body.querySelector('.cb-msg-quote')?.textContent ?? null,
+      overflow: Math.max(port ? port.scrollWidth - port.clientWidth : 0, band.scrollWidth - band.clientWidth), samples, low };
+  })()`;
+  const checkContrast = (got, name) => {
+    assert.deepEqual(got.low, [], `${name}: band text meets 4.5:1`);
+    const ratios = Object.fromEntries(got.samples);
+    for (const text of ["Needs your approval", ...labels, got.key]) assert.ok(ratios[text] >= 4.5, `${name}: ${text}: ${JSON.stringify(ratios)}`);
+    return ratios;
+  };
+  for (const width of [1440, 390]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const theme of ["light", "dark"]) {
-      const name = `approval-bubble-${width}-${theme}`;
-      await draw(width === 390 ? "browser-approval-phone" : "browser-approval", theme);
-      const got = await evaluate(`(() => {
-        const root = ${root}, body = root.querySelector('${bodySelector}'), card = body.querySelector('.ask-card');
-        const paint = getComputedStyle(body), face = getComputedStyle(card), tail = getComputedStyle(body, '::before');
-        const pen = new OffscreenCanvas(1, 1).getContext('2d'), samples = [];
-        pen.fillStyle = paint.backgroundColor; pen.fillRect(0, 0, 1, 1);
-        const [r, g, b] = pen.getImageData(0, 0, 1, 1).data;
-        const contrast = (${visibleContrast})(root, '${bodySelector} *', samples);
-        return { rgb: [r, g, b], fill: paint.backgroundColor, tail: [tail.content, tail.backgroundColor],
-          frame: [face.borderTopWidth, face.backgroundColor, face.boxShadow, paint.borderTopWidth, paint.boxShadow],
-          quote: body.querySelector('.cb-msg-quote').textContent,
-          overflow: body.closest('.cb-main-viewport').scrollWidth - body.closest('.cb-main-viewport').clientWidth,
-          samples, low: contrast.low };
-      })()`);
-      const [r, g, b] = got.rgb;
-      assert.ok(r > g && g > b && g - b >= .8 * (r - b), `${name}: a yellow fill (${got.rgb})`);
-      if (width !== 390) assert.deepEqual(got.tail, ['""', got.fill], `${name}: the tail uses the same fill`);
-      assert.deepEqual(got.frame, ["0px", "rgba(0, 0, 0, 0)", "none", "0px", "none"], `${name}: no inner card frame or outer border`);
-      assert.equal(got.quote, "Verify the offline queue after reconnect.");
-      assert.ok(got.overflow <= 1, `${name}: no horizontal overflow`);
-      assert.deepEqual(got.low, [], `${name}: the bubble text meets 4.5:1`);
-      const ratios = Object.fromEntries(required.map(text => [text, got.samples.find(([label]) => label === text)?.[1]]));
-      for (const [text, ratio] of Object.entries(ratios)) assert.ok(ratio >= 4.5, `${name}: missing or low contrast for ${text}: ${JSON.stringify(got.samples)}`);
-      console.log(`Chromium: ${name}: ${JSON.stringify(ratios)}`);
-      if (shots) await capture(name);
-      if (width === 1100) {
-        await draw("browser-approval-verdict", theme);
-        const after = await evaluate(`(() => { const body = ${root}.querySelector('${bodySelector}'), m = body.parentElement;
-          return [m.classList.contains('approval-pending'), m.classList.contains('for-me'), getComputedStyle(body).backgroundColor]; })()`);
-        assert.deepEqual(after.slice(0, 2), [false, true]);
-        assert.notEqual(after[2], got.fill, `${name}: the addressed fill returns after the verdict`);
-        if (shots) await capture(`${name}-verdict`);
+      const name = `approval-band-${width}-${theme}`, phone = width === 390 ? "-phone" : "";
+      let neutral;
+      for (const addressed of [false, true]) {
+        await draw(`browser-approval${addressed ? "" : "-ordinary"}${phone}`, theme);
+        const got = await evaluate(inspect(band));
+        if (!addressed) neutral = got.bubble;
+        assert.equal(got.bubble, neutral, `${name}: the normal bubble fill wins even when addressed`);
+        assert.equal(got.fill, theme === "dark" ? "rgb(227, 179, 65)" : "rgb(242, 199, 68)");
+        assert.deepEqual(got.tail, ['""', got.bubble], `${name}: the tail takes the body fill`);
+        assert.deepEqual(got.frame, ["0px", "none"]);
+        assert.equal(got.oldCard, false);
+        assert.ok(got.edges.every(edge => Math.abs(edge) <= .5), `${name}: band flush with body ${got.edges}`);
+        assert.equal(got.radius[0], got.radius[1]);
+        assert.deepEqual(got.status, ["Needs your approval", "13px", "600"]);
+        assert.equal(got.secondLine, width === 390);
+        assert.ok(got.gap > 0 && got.gap <= 16);
+        assert.deepEqual(got.controls, labels.map(label => [label, 30, "8px", true]));
+        assert.equal(got.quote, addressed ? "Verify the offline queue after reconnect." : null);
+        assert.ok(got.overflow <= 1, `${name}: no horizontal overflow`);
+        const ratios = checkContrast(got, name);
+        console.log(`Chromium: ${name}-${addressed ? "addressed" : "ordinary"}: ${JSON.stringify(ratios)}`);
+        if (shots) await capture(`${name}-${addressed ? "addressed" : "ordinary"}`);
+      }
+      await draw(`browser-approval-verdict${phone}`, theme);
+      const after = await evaluate(`(() => { const body = ${root}.querySelector('${bodySelector}');
+        return [!!body.querySelector(${JSON.stringify(band)}), body.parentElement.classList.contains('for-me'), getComputedStyle(body).backgroundColor]; })()`);
+      assert.deepEqual(after.slice(0, 2), [false, true]);
+      assert.notEqual(after[2], neutral, `${name}: the addressed fill returns after the verdict`);
+      if (shots) await capture(`${name}-verdict`);
+      if (!phone) {
+        await draw("browser-approval-inbox", theme);
+        const inbox = `[data-id^="layer.inbox"]${band}`;
+        const got = await evaluate(inspect(inbox));
+        assert.equal(got.bubble, neutral);
+        assert.deepEqual(got.controls, labels.map(label => [label, 30, "8px", true]));
+        assert.ok(got.overflow <= 1 && got.gap >= 6 && got.secondLine, `${name}: buttons wrap inside My messages: ${JSON.stringify(got)}`);
+        assert.equal(await evaluate(`${root}.querySelectorAll(${JSON.stringify(inbox)}).length`), 2);
+        checkContrast(got, `${name}-my-messages`);
+        if (shots) await capture(`${name}-my-messages`);
       }
     }
   }
+  await draw("browser-approval", "light");
+  const button = index => `${root}.querySelectorAll(${JSON.stringify(`${band} button`)})[${index}]`;
+  for (const [index, label] of labels.entries()) {
+    const getFill = () => evaluate(`getComputedStyle(${button(index)}).backgroundColor`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+    const settle = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+      .then(() => Promise.all(${button(index)}.getAnimations().map(a => a.finished)))`;
+    await evaluate(settle);
+    const before = await getFill();
+    const at = await evaluate(`(() => { const r = ${button(index)}.getBoundingClientRect(); return {x:r.left+r.width/2,y:r.top+r.height/2}; })()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await evaluate(settle);
+    assert.notEqual(await getFill(), before, `${label}: hover changes the fill`);
+    checkContrast(await evaluate(inspect(band)), `${label} hover`);
+  }
+  const enter = async index => {
+    await evaluate(`${button(index)}.focus(); window.recordingSent.length = 0`);
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+    return evaluate(`window.recordingSent.filter(m => m.body.ev === 'action').map(m => [m.body.id, m.body.act])`);
+  };
+  await draw("browser-approval-multiple", "light");
+  assert.equal(await evaluate(`${root}.querySelectorAll(${JSON.stringify(band)}).length`), 2);
+  assert.deepEqual(await enter(2), [["main.1.plan.actions.approve", "click"]], "Enter approves the focused plan, not the newer one");
+  assert.deepEqual(await evaluate(`(() => { const b = ${button(2)}, s = getComputedStyle(b);
+    return [b.matches(':focus-visible'), s.outlineStyle, s.outlineColor, s.outlineWidth]; })()`), [true, "solid", "rgb(31, 35, 40)", "2px"]);
+  assert.deepEqual(await enter(5), [["main.3.plan.actions.approve", "click"]]);
   await evaluate(`window.recording.dispose()`);
 }
 

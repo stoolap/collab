@@ -64,7 +64,7 @@
       "collab.view.fleet.receipt.acts", "collab.view.fleet.receipt.head", "collab.view.fleet.receipt.line", "collab.view.fleet.receipt.meta",
       "collab.view.fleet.receipt.name", "collab.view.fleet.receipt.verb", "collab.view.hotkeys.group", "collab.view.hud.activity", "collab.view.hud.job",
       "collab.view.hud.job.dot", "collab.view.hud.job.hook", "collab.view.hud.job.more", "collab.view.hud.job.name", "collab.view.hud.job.tail", "collab.view.hud.job.time",
-      "collab.view.hud.jobs", "collab.view.hud.progress", "collab.view.hud.status", "collab.view.hud.todo", "collab.view.notice.info", "collab.view.overlay.hotkeys",
+      "collab.view.hud.jobs", "collab.view.hud.progress", "collab.view.hud.status", "collab.view.hud.todo", "collab.view.notice.info", "collab.view.overlay.hotkeys", "collab.view.plan.approval",
       "collab.view.overlay.tape", "collab.view.queue", "collab.view.queue.count", "collab.view.queue.item", "collab.view.recap", "collab.view.review.diff", "collab.view.select", "collab.view.stream.activity",
       "collab.view.tape", "collab.view.tape.lane", "collab.view.tape.span", "collab.view.thinking", "collab.view.tool.file", "collab.view.tool.read", "collab.view.tray", "collab.view.tray.call",
       "collab.view.tray.card", "collab.view.tray.doing", "collab.view.tray.dot", "collab.view.tray.ev", "collab.view.tray.ev.text", "collab.view.tray.ev.tool", "collab.view.tray.head",

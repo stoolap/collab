@@ -145,7 +145,7 @@
 }
 /* Deny and Send back are quiet text, as in Tern; the row starts a little left of the card's inset. */
 .cb-reader .cb-tool-ask.card .cb-tool-ask-btn:first-child { margin-inline-start: calc(-1 * var(--theme-space-6)); white-space: nowrap; }
-.cb-reader .cb-tool-ask.card .cb-tool-ask-btn[data-variant="quiet"] { color: var(--cb-approval-muted, var(--theme-muted)); }
+.cb-reader .cb-tool-ask.card .cb-tool-ask-btn[data-variant="quiet"] { color: var(--theme-muted); }
 .cb-reader .cb-tool-ask.card .cb-tool-ask-btn[data-variant="quiet"]:is(:hover, :focus-visible) { color: var(--theme-text); background: var(--theme-hover-fill); }
 .cb-tool-ask:is(.strip, .scopes) .cb-tool-ask-foot { justify-content: end; gap: var(--theme-space-8); }
 .cb-tool-ask:is(.strip, .scopes) .cb-tool-ask-foot > .cb-tool-sp { display: none; }

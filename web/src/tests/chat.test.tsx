@@ -45,16 +45,33 @@ test("a streamed message property draws only that message", () => {
   expect(before.querySelector(".cb-msg-status")?.textContent).toBe("Edited");
 });
 
-test("a waiting plan keeps its reply quote and clears the approval style on verdict", () => {
-  const { node, frame } = fixture(message);
+test("a waiting plan keeps its reply quote, sends the three actions, and clears the band on verdict", async () => {
+  const { node, frame, sent } = fixture(message);
+  const band = "main.b1.plan";
   frame(2, [["set", "main.b1", { forMe: true, replyQuote: "Make a plan" }]]);
   expect(node("main.b1").classList.contains("approval-pending")).toBe(false);
-  frame(3, [["set", "main.b1", { approvalPending: true }]]);
+  frame(3, [["set", "main.b1", { approvalPending: true }], ["add", band, "main.b1", null, {
+    id: band, k: "row", p: { role: "collab.view.plan.approval" }, c: [
+      { id: `${band}.status`, k: "text", p: { text: "Needs your approval" } },
+      { id: `${band}.actions`, k: "row", c: ["Review", "Send back", "Approve"].map((text, i) => ({
+        id: `${band}.actions.${i}`, k: "button", p: { text, actions: { click: "click" } },
+      })) },
+    ],
+  }]]);
   expect(node("main.b1").classList.contains("approval-pending")).toBe(true);
   expect(node("main.b1").querySelector(".cb-msg-quote")?.textContent).toBe("Make a plan");
-  frame(4, [["set", "main.b1", { approvalPending: null }]]);
+  expect(node("main.b1").querySelector(".cb-msg-body")?.lastElementChild).toBe(node(band));
+  const buttons = within(node(band)).getAllByRole("button");
+  expect(buttons.map(b => b.textContent)).toEqual(["Review", "Send back", "Approve"]);
+  const user = userEvent.setup(), from = sent.length;
+  for (const button of buttons) await user.click(button);
+  expect(sent.slice(from)).toEqual(buttons.map((_, i) => ({
+    verb: "e", body: { ev: "action", sf: "s1", id: `${band}.actions.${i}`, act: "click" },
+  })));
+  frame(4, [["set", "main.b1", { approvalPending: null }], ["del", band]]);
   expect(node("main.b1").classList.contains("approval-pending")).toBe(false);
   expect(node("main.b1").classList.contains("for-me")).toBe(true);
+  expect(node("main.b1").querySelector("[data-role='collab.view.plan.approval']")).toBeNull();
 });
 
 test("message copy omits hidden branches, hidden spans and password values", async () => {
