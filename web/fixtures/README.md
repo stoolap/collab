@@ -39,6 +39,12 @@ bytes through a fake local connection to `live.html`. It writes
 No live group or member account is used. Use the web checks' Chromium install,
 or set `CHROMIUM` to the path of a Chromium executable.
 
+Add `--rail` after the screenshot directory to check the toolbar and capture
+the expanded rail, project files beside it, the narrow composer fallback and
+a second Rust scene with a poll, pause, restart and addressed draft. The check
+reads the unread and member counts from the drawn Rust frame. The project
+listing comes from a fake local response.
+
 `../registry.json` lists the node kinds, properties, and roles that collab
 sends. The Rust view tests and the screen corpus check it against collab's
 views. `src/tests/kind-fixtures.test.ts` checks that the library takes each of

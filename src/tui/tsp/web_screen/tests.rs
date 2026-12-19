@@ -164,9 +164,43 @@ fn hash_picker_web_fixture() {
 
 #[test]
 fn paper_kite_live_scene() {
+    for (name, stress) in [("paper-kite-live", false), ("paper-kite-rail-stress", true)] {
+        let (mut app, now) = paper_kite_scene(stress);
+        let stream = record_paper_kite(&mut app, now);
+        let wire = String::from_utf8_lossy(&stream);
+        for marker in
+            [r#""mode":"inline""#, "Keep the queue comparison", "@cedar", "@finch", "@pebble", "dock.line.bar.extras.folder", "dock.tray.pebble", "7 members"]
+        {
+            assert!(wire.contains(marker), "Missing {marker} in {name}");
+        }
+        if stress {
+            for marker in [
+                "messages · 1 new",
+                "dock.line.address",
+                "dock.line.bar.extras.ref.0",
+                "dock.line.bar.extras.filter",
+                "dock.line.bar.extras.poll",
+                "dock.line.bar.extras.paused",
+                "dock.line.bar.extras.restart",
+                "dock.line.bar.extras.keys",
+                "compare the checked export",
+            ] {
+                assert!(wire.contains(marker), "Missing {marker} in {name}");
+            }
+        }
+        if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
+            let dir = Path::new(&dir).canonicalize().unwrap();
+            let temp = std::env::temp_dir().canonicalize().unwrap();
+            assert!(dir.starts_with(&temp) && dir != temp);
+            std::fs::write(dir.join(format!("{name}.tsp")), stream).unwrap();
+        }
+    }
+}
+
+fn paper_kite_scene(stress: bool) -> (App, Instant) {
     use crate::runtime::{agents::Status, hub::SYSTEM};
     use crate::store::About;
-    use crate::tui::AgentEvent;
+    use crate::tui::{AgentEvent, Filter};
 
     // One short moment from the Paper Kite day. Keep the long Tern playback separate.
     let mut app = App::offline(&["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"]);
@@ -189,6 +223,7 @@ fn paper_kite_live_scene() {
         .unwrap();
     app.hub.post("finch", "say", "The saved report is byte-for-byte unchanged.").unwrap();
     app.hub.post("pebble", "say", "I’ll compare the two saved batches offline.").unwrap();
+
     let posts: Vec<_> = received.try_iter().collect();
     assert_eq!(posts.len(), 5);
     for (post, at) in posts.into_iter().zip(["09:05", "09:05", "09:08", "09:13", "09:14"]) {
@@ -199,28 +234,54 @@ fn paper_kite_live_scene() {
         agent.queue.clear();
         agent.status = Status::Idle;
     }
-    // The person has read the posts, but the permission still waits for them.
+    // The person has read the posts so far.
     app.unread.clear();
     let now = Instant::now();
     app.agents[3].status = Status::Working;
     app.agents[3].since = Some(now - Duration::from_secs(16));
-    app.agent_event(
-        0,
-        AgentEvent::Ask {
-            request_id: "permit".into(),
-            tool: "Bash".into(),
-            input: json!({"command":"fixture-check demo/fixtures/queue.json"}),
-            suggestions: Value::Null,
-            why: "The comparison tool needs permission to run.".into(),
-        },
-    );
+    if stress {
+        // Pause delivery before opening the poll and receiving one directed post.
+        app.paused = true;
+        app.hub.set_roster(app.agents.iter().map(|agent| agent.name.clone()).collect());
+        app.hub
+            .open_poll("finch", "Which saved batch should we compare first?", &["Morning export", "Afternoon export"], i64::MAX, &mut String::new())
+            .unwrap()
+            .unwrap();
+        app.posted(received.try_recv().unwrap());
+        app.entries.last_mut().unwrap().at = "09:15:00".into();
+        // The person has read the broadcast but has not voted yet.
+        app.unread.clear();
+        app.hub.post("cedar", "say", "@robin The queue comparison is ready for a second look.").unwrap();
+        app.posted(received.try_recv().unwrap());
+        app.entries.last_mut().unwrap().at = "09:16:00".into();
+        assert_eq!(app.unread.len(), 1);
+        // The browser shares the Tern composer's addressed draft.
+        app.tern = true;
+        app.review.stale = Some("New build: /restart");
+        app.filter = Filter::Group;
+        app.input.set("@pebble compare the checked export with ☑\u{a0}41".into());
+    } else {
+        app.agent_event(
+            0,
+            AgentEvent::Ask {
+                request_id: "permit".into(),
+                tool: "Bash".into(),
+                input: json!({"command":"fixture-check demo/fixtures/queue.json"}),
+                suggestions: Value::Null,
+                why: "The comparison tool needs permission to run.".into(),
+            },
+        );
+    }
+    (app, now)
+}
 
+fn record_paper_kite(app: &mut App, now: Instant) -> Vec<u8> {
     let inbox = WebScreenInbox::default();
     let (mut browser, events) = browser(&inbox);
     let (tab, terminal, wake) = Tab::with_features("collab-web", 128, 100, false, &["dock", "styles", "scroll", "tray"]);
     assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
-    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
-    assert!(browser.draw(&mut app, true, now));
+    wake_loop(&mut browser, app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(app, true, now));
 
     let deadline = Instant::now() + WAIT;
     let mut stream = Vec::new();
@@ -231,16 +292,7 @@ fn paper_kite_live_scene() {
             break;
         }
     }
-    let wire = String::from_utf8_lossy(&stream);
-    for marker in [r#""mode":"inline""#, "Keep the queue comparison", "@cedar", "@finch", "@pebble", "dock.line.bar.extras.folder", "dock.tray.pebble"] {
-        assert!(wire.contains(marker), "Missing {marker} in the browser capture");
-    }
-    if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
-        let dir = Path::new(&dir).canonicalize().unwrap();
-        let temp = std::env::temp_dir().canonicalize().unwrap();
-        assert!(dir.starts_with(&temp) && dir != temp);
-        std::fs::write(dir.join("paper-kite-live.tsp"), stream).unwrap();
-    }
+    stream
 }
 
 #[test]
