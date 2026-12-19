@@ -1053,15 +1053,18 @@ impl App {
             );
         }
         // the restart stands out, green as a go: a new build waits on it,
-        // and a click runs it; it takes the Keys seg's place
-        if let Some((r, _)) = self.restart_label() {
+        // and a click runs it; in Tern it takes the Keys seg's place, and the
+        // browser's rail has room for both
+        let restart = self.restart_label();
+        if let Some((r, _)) = &restart {
             let mut seg =
                 ui::seg(r.trim_start_matches("⟳ ").to_owned()).key("restart").side(Side::Right).tone(Tone::Success).prop("icon", "repeat").prop("priority", 2);
             if !self.building && !self.waiting {
                 seg = seg.on_click(Msg::Restart);
             }
             facts.push(seg.into());
-        } else if !fresh {
+        }
+        if !fresh && (restart.is_none() || self.surface.browser) {
             // the keys and commands, a click away, so none has to be known first
             facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys).into());
         }

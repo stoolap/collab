@@ -9999,6 +9999,38 @@ fn the_composer_bar_has_no_exit_segment() {
 }
 
 #[test]
+fn the_browser_keeps_help_beside_the_restart_and_tern_does_not() {
+    let keys = |app: &App| -> Vec<String> {
+        extras(app)["c"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|seg| seg["p"]["key"].as_str())
+            .filter(|key| matches!(*key, "keys" | "restart"))
+            .map(str::to_owned)
+            .collect()
+    };
+    let mut app = app();
+    app.review.stale = Some("New build: /restart");
+    // the first screen has no Help on either surface
+    for browser in [false, true] {
+        app.surface.browser = browser;
+        assert_eq!(keys(&app), ["restart"], "browser {browser}");
+    }
+    app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+    for (browser, stale, expected) in [
+        (false, Some("New build: /restart"), &["restart"][..]),
+        (true, Some("New build: /restart"), &["restart", "keys"][..]),
+        (false, None, &["keys"][..]),
+        (true, None, &["keys"][..]),
+    ] {
+        app.surface.browser = browser;
+        app.review.stale = stale;
+        assert_eq!(keys(&app), expected, "browser {browser}, restart {stale:?}");
+    }
+}
+
+#[test]
 fn a_new_build_stands_out_in_the_status_bar() {
     let mut app = app();
     // past the welcome, which has no inbox seg
