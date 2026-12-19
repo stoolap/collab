@@ -122,8 +122,8 @@ function ReaderRail({ store, surface, options, version, expanded, canExpand, tog
     const el = surface.current;
     const layer = el?.querySelector<HTMLElement>(":scope > .cb-layer");
     const trigger = layer && el && byData(el, "id", id);
-    watched.current = trigger && layer && !trigger.closest(".cb-rail-status") ? watchRailPanel(trigger, layer) : undefined;
-  }, [surface]);
+    watched.current = trigger && layer && !trigger.closest(".cb-rail-status") ? watchRailPanel(trigger, layer, () => store.keys?.()) : undefined;
+  }, [surface, store]);
   return <Rail options={options} version={version} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
     expanded={expanded} canExpand={canExpand} toggle={toggle} />;
 }

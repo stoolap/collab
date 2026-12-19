@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
 import { object } from "../../engine";
 import { byData, number, plain, text, type NodeView, type Renderer } from "../common";
+import { opener, returnFocus, type Opener } from "../input/return-focus";
 import { useStore } from "../view";
 import { clamp01, useNow } from "./motion";
 import { Icon } from "./symbols";
@@ -176,7 +177,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const { cards, peek } = useTrayChildren(store, node.children);
   const checklist = node.children.find(id => store.node(id)?.kind === "checklist");
   const bar = useRef<HTMLElement>(null), strip = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null);
-  const detail = useRef<HTMLDivElement>(null), anchor = useRef<HTMLButtonElement>(null);
+  const detail = useRef<HTMLDivElement>(null), anchor = useRef<HTMLButtonElement>(null), from = useRef<Opener>(null);
   const [open, setOpen] = useState<{ member: string; via: "hover" | "focus" | "press" }>();
   const [range, setRange] = useState(empty);
   const delay = useRef<number>(undefined), leave = useRef<number>(undefined);
@@ -217,6 +218,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     window.clearTimeout(leave.current);
     window.clearTimeout(delay.current);
     anchor.current = button;
+    from.current = opener(button);
     if (via === "hover") delay.current = window.setTimeout(() => request(member), 150);
     else request(member);
     setOpen({ member, via });
@@ -297,7 +299,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       if (event.key !== "Escape" || event.isComposing || !event.composedPath().includes(surface)) return;
       event.stopPropagation();
       event.preventDefault();
-      if (event.composedPath().includes(el)) anchor.current?.focus({ preventScroll: true });
+      if (event.composedPath().includes(el)) returnFocus(from.current, el, store.keys, detail.current);
       close();
     };
     el.ownerDocument.addEventListener("pointerdown", outside, true);

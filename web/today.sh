@@ -1,8 +1,8 @@
 #!/bin/sh
 # Record the current browser scene or one of its focused captures.
 set -eu
-usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels|--avatars|--member-bar|--titlebar|--activity|--queue|--usage]' >&2; exit 2; }
-case "$#:${2:-}" in 1:|2:--rail|2:--panels|2:--avatars|2:--member-bar|2:--titlebar|2:--activity|2:--queue|2:--usage) ;; *) usage ;; esac
+usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels|--avatars|--member-bar|--titlebar|--activity|--queue|--usage|--focus]' >&2; exit 2; }
+case "$#:${2:-}" in 1:|2:--rail|2:--panels|2:--avatars|2:--member-bar|2:--titlebar|2:--activity|2:--queue|2:--usage|2:--focus) ;; *) usage ;; esac
 shots=$1
 shift
 case $shots in /*) ;; *) shots=$PWD/$shots ;; esac
@@ -13,7 +13,7 @@ trap 'exit 1' HUP INT TERM
 scene=paper_kite_live_scene
 if [ "${1:-}" = --avatars ]; then scene=paper_kite_avatar_scenes; fi
 case "${1:-}" in
-  --member-bar|--titlebar) scene=paper_kite_member_bar_scenes ;;
+  --member-bar|--titlebar|--focus) scene=paper_kite_member_bar_scenes ;;
   --activity) scene=paper_kite_stream_activity_scenes ;;
   --queue) scene=queued::paper_kite_queued_scene ;;
   --usage) scene=usage::paper_kite_usage_chart_scene ;;

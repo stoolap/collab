@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { classes, localButton, text, type NodeView } from "../common";
+import { opener, returnFocus } from "../input/return-focus";
+import { useStore } from "../view";
 import { Icon } from "./symbols";
 
 const closeDelay = 160;
@@ -60,6 +62,7 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
   const output = useRef({ canAct, emit });
   output.current = { canAct, emit };
   const popupId = useId();
+  const store = useStore();
   const surface = open ? button.current?.closest<HTMLElement>(".cb-surface") : null;
   const change = (next: Open) => {
     const before = mode.current;
@@ -79,6 +82,7 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
     if (!surface || !anchor || !card) return;
     const scope = surface.getRootNode();
     const doc = surface.ownerDocument;
+    const from = opener(anchor);
     const viewport = anchor.closest<HTMLElement>(".cb-main-viewport");
     const dock = surface.querySelector<HTMLElement>(":scope > .cb-dock");
     const place = () => {
@@ -103,7 +107,7 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       key.preventDefault();
       key.stopPropagation();
       change(null);
-      anchor.focus({ preventScroll: true });
+      returnFocus(from, anchor, store?.keys, card);
     };
     place();
     const sizes = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);

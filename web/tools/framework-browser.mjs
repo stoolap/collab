@@ -84,8 +84,8 @@ async function runChecks() {
   }
   if (family === "today") {
     assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage"].includes(kinds[0]),
-      "The today capture accepts only --rail, --panels, --avatars, --member-bar, --titlebar, --activity, --queue or --usage after the screenshot directory.");
+    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus"].includes(kinds[0]),
+      "The today capture accepts only --rail, --panels, --avatars, --member-bar, --titlebar, --activity, --queue, --usage or --focus after the screenshot directory.");
     const { chromium } = await import("playwright-core");
     if (kinds[0] === "--titlebar") {
       assert.ok(process.platform === "linux" && process.env.DISPLAY, "--titlebar needs Linux Chromium on an X11 display (use Xvfb for an isolated display)");
@@ -108,6 +108,10 @@ async function runChecks() {
     if (kinds[0] === "--queue") {
       const { verifyQueue } = await import("./queue-browser.mjs");
       return verifyQueue(base, browser, corpus, shots);
+    }
+    if (kinds[0] === "--focus") {
+      const { verifyFocusReturn } = await import("./focus-browser.mjs");
+      return verifyFocusReturn(base, browser, corpus, shots);
     }
     const { captureToday } = await import("./today-browser.mjs");
     return captureToday(base, browser, corpus, shots, kinds[0]);

@@ -2,6 +2,8 @@ import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CS
 import { createPortal } from "react-dom";
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
+import { opener, returnFocus } from "../input/return-focus";
+import { useStore } from "../view";
 import { BackgroundDetail, BackgroundJobs, BackgroundRow } from "./background-jobs";
 import { useClipboard } from "./clipboard";
 import { HiddenDiff } from "./diff";
@@ -327,6 +329,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const hoverEnd = useRef<number>(undefined);
   const pill = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
+  const store = useStore();
   const surface = anchored ? hudTarget ?? hoverTarget : null;
   const open = anchored ? !!surface : reminderOpen;
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
@@ -343,6 +346,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const button = pill.current, card = popup.current;
     if (!button || !card || !surface) return;
     const scope = surface.getRootNode();
+    const from = opener(button);
     const place = () => {
       const frame = surface.getBoundingClientRect(), anchor = button.getBoundingClientRect();
       card.style.bottom = `${frame.bottom - anchor.top + 8}px`;
@@ -368,7 +372,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       if (key.key !== "Escape" || key.isComposing || !key.composedPath().includes(surface)) return;
       key.preventDefault();
       dismiss();
-      button.focus();
+      returnFocus(from, button, store?.keys, card);
     };
     if (!top) scope.addEventListener("scroll", place, true);
     scope.addEventListener("keydown", escape, true);

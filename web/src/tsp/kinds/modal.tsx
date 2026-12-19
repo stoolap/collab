@@ -1,16 +1,17 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { opener, returnFocus } from "../input/return-focus";
 import type { ViewStore } from "../store";
 
 /**
  * A local modal window: it opens as it mounts, keeps Tab inside, closes on Esc or a press
- * and release outside its content, and gives the focus back to what held it when it unmounts.
+ * and release outside its content, and gives the keys back with returnFocus when it unmounts.
  */
 export function Modal({ store, className, labelledBy, close, returnTo, dialog, outside, onKey, children }: {
   store: ViewStore;
   className: string;
   labelledBy: string;
   close(): void;
-  /** Takes the focus back on close; else what held it when the window opened. */
+  /** The opener; else what held the focus when the window opened. */
   returnTo?: HTMLElement | null;
   dialog?: RefObject<HTMLDialogElement | null>;
   /** More targets than the backdrop that count as outside. */
@@ -25,18 +26,12 @@ export function Modal({ store, className, labelledBy, close, returnTo, dialog, o
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (!back.current) {
-      const focus = (el.getRootNode() as ShadowRoot | Document).activeElement;
-      back.current = focus instanceof HTMLElement ? focus : null;
-    }
+    const from = opener(back.current ?? (el.getRootNode() as ShadowRoot | Document).activeElement);
     el.showModal();
     el.querySelector<HTMLElement>("[data-autofocus]")?.focus({ preventScroll: true });
     return () => {
-      const root = el.getRootNode() as ShadowRoot | Document;
       el.close();
-      if (back.current?.isConnected) back.current.focus({ preventScroll: true });
-      const focus = root.activeElement;
-      if (!focus || focus === el.ownerDocument.body || focus === el) store.keys?.();
+      returnFocus(from, el, store.keys, el);
       back.current = null;
     };
   }, [ref, store]);

@@ -142,7 +142,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await wait("projectCalls.includes('existing-image:/tmp/preview.png')");
     await harness("key", "Escape");
     await evaluate("projectCalls.length = 0");
-    await clickKind("folder");
+    // The keyboard opens the tree: Escape gives the keys back to the trigger, and Enter opens it again.
+    await evaluate(`${trigger}.focus()`);
+    await harness("key", "Enter");
     await wait(node(row("docs")));
     assert.deepEqual(await evaluate("projectCalls"), ["list:"]);
     await evaluate(`${node(row("docs"))}.focus()`);
@@ -214,7 +216,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       await clickKind("folder");
       await wait(node(".cb-file-card"));
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x: 340, y: 100, button: "left", clickCount: 1 });
-      await wait(`!${node(".cb-file-card")} && ${root}.activeElement === ${trigger}`);
+      // A pointer opened and closed it: the trigger takes no focus, so Enter does not open it again.
+      await wait(`!${node(".cb-file-card")} && ${root}.activeElement !== ${trigger}`);
     }
     assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action' || event.k !== undefined)"), []);
     if (shots) await capture(`project-markdown-stream-${name}`);
@@ -471,8 +474,9 @@ async function verifyFileTreeMotion({ evaluate, send, shots, capture }, { harnes
     if (shots) await capture(`${name}-close-start`);
     assert.ok(await evaluate(`(() => {
       const exit = ${leaving}.parentElement;
-      return exit.inert && exit.getAttribute('aria-hidden') === 'true' && !exit.querySelector('[id], [role]') && ${root}.activeElement === ${trigger};
-    })()`), "the exit is inert and only the trigger keeps focus");
+      const active = ${root}.activeElement;
+      return exit.inert && exit.getAttribute('aria-hidden') === 'true' && !exit.querySelector('[id], [role]') && !exit.contains(active) && active !== ${trigger};
+    })()`), "the exit is inert and keeps no focus; a trigger the keyboard did not reach does not take it");
     const exit = await sample(leaving, .16);
     assert.ok(exit.x < 0);
     if (shots) await capture(`${name}-close-middle`);

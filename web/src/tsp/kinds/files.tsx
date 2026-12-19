@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { classes, localButton, plain, type NodeView, type Renderer } from "../common";
 import type { LoadImagePath } from "../content/blobs";
 import { fileIconName } from "../content/source-colors";
+import { opener, returnFocus, type Opener } from "../input/return-focus";
+import { useStore } from "../view";
 import { Segment } from "./chrome";
 import { useClipboard } from "./clipboard";
 import { FileLinks, FileTreeNavigation } from "./file-link";
@@ -225,6 +227,8 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
   const navigation = useContext(FileTreeNavigation);
   const [layer, setLayer] = useState<Element | null>(null);
   const trigger = useRef<HTMLDivElement>(null);
+  const from = useRef<Opener>(null);
+  const store = useStore();
   const panel = useRef<HTMLDivElement>(null);
   const motion = useRef<SheetMotion>(null);
   const enter = useRef(false);
@@ -261,10 +265,11 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
     if (panel.current) motion.current?.dismiss(id, panel.current);
     showFolder(undefined);
     save({ ...pref, shown: false });
-    trigger.current?.focus({ preventScroll: true });
+    if (trigger.current) returnFocus(from.current, trigger.current, store?.keys, panel.current);
   }
   function toggle() {
     if (pref.shown) return close();
+    from.current = opener(trigger.current);
     save({ ...pref, shown: true });
     if (view.rail) showFolder(rootPath);
   }

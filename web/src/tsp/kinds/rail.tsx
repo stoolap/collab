@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, u
   type RefObject } from "react";
 import { object } from "../../engine";
 import { localButton, number, plain, text, tone, type NodeView } from "../common";
+import { opener, returnFocus } from "../input/return-focus";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
 import { Icon } from "./symbols";
 
@@ -32,22 +33,19 @@ export function railCount(value: unknown) {
   return plain(value).match(/(?:^| · )([1-9]\d*) (?:new|members?)$/)?.[1];
 }
 
-// Program panels take the IME keys. Return those keys to their opener when Escape dismisses the panel.
-export function watchRailPanel(opener: HTMLElement, layer: HTMLElement) {
+// Program panels take the IME keys. Give the keys back with returnFocus when the panel closes.
+export function watchRailPanel(door: HTMLElement, layer: HTMLElement, keys: (() => void) | undefined) {
   const current = () => layer.querySelector(":scope > :is(.cb-overlay, .cb-picker):not(.cb-file-sheet, .cb-hidden, .cb-sheet-exit, [inert])");
   const before = current();
+  const from = opener(door);
   let panel: Element | null = null;
-  let escape = false;
-  const surface = layer.parentElement!;
-  const key = (event: KeyboardEvent) => { escape = !!panel && event.key === "Escape"; };
-  const pointer = () => { escape = false; };
   const observer = new MutationObserver(() => {
     const next = current();
     if (!panel && next === before) { observe(); return; }
     if (!panel && next) { panel = next; observe(); return; }
     if (panel === next) return;
-    stop();
-    if (!next && escape && opener.isConnected) opener.focus({ preventScroll: true });
+    observer.disconnect();
+    if (!next) returnFocus(from, layer, keys, panel);
   });
   function observe() {
     observer.disconnect();
@@ -55,14 +53,7 @@ export function watchRailPanel(opener: HTMLElement, layer: HTMLElement) {
     for (const child of layer.children) observer.observe(child, { attributes: true, attributeFilter: ["class", "inert"] });
   }
   observe();
-  surface.addEventListener("keydown", key, true);
-  surface.addEventListener("pointerdown", pointer, true);
-  function stop() {
-    observer.disconnect();
-    surface.removeEventListener("keydown", key, true);
-    surface.removeEventListener("pointerdown", pointer, true);
-  }
-  return stop;
+  return () => observer.disconnect();
 }
 
 const closed = 48, open = 232;

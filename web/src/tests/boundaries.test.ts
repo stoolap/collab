@@ -84,7 +84,7 @@ function misplacedFiles(files: string[]): string[] {
     "tsp/index.tsx", "tsp/view.tsx", "tsp/store.ts", "tsp/common.tsx", "tsp/parts.ts", "tsp/effects.ts",
     "tsp/terminal.ts", "tsp/sheet.ts", "tsp/theme.css", "tsp/TERN-LICENSE.txt",
     "tsp/role-names.ts", "tsp/role-prefixes.txt",
-    "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/scroll-intent.ts", "tsp/input/tray-keys.ts",
+    "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/return-focus.ts", "tsp/input/scroll-intent.ts", "tsp/input/tray-keys.ts",
     "tsp/content/blobs.ts", "tsp/content/highlight.tsx", "tsp/content/markdown-tokens.ts", "tsp/content/svg.ts",
     "tsp/content/line-lexer.ts", "tsp/content/source-color-worker.ts", "tsp/content/source-colors.ts",
     "tsp/content/source-grammar.ts", "tsp/content/source-syntax.tsx",

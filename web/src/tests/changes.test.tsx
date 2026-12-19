@@ -100,7 +100,8 @@ test("the count is its own button: it opens the recorded diffs and leaves the st
   expect([dialog.isConnected, dialog.querySelector(".cb-changes-path")?.textContent, count()]).toEqual([true, "demo/report.ts", "2/3"]);
   await user.keyboard("{Escape}");
   expect(shadow.querySelector("dialog")).toBeNull();
-  expect(shadow.activeElement).toBe(stats[0]);
+  // A pointer opened it: the keys go to the page's keyboard field, not back to the count.
+  expect(shadow.activeElement).toBe(shadow.querySelector(".cb-ime"));
   expect(sent).toHaveLength(before);
   // The finished edit is now the working run's recorded change.
   await user.click(shadow.querySelectorAll<HTMLButtonElement>(".cb-changes-stat")[2]);
