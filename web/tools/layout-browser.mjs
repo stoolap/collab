@@ -944,15 +944,18 @@ function rhythmScenes() {
 
 async function verifyBubbleFills({ evaluate, send, shots, capture }) {
   const text = "A [link](https://example.com), `inline code` and @cedar.\n\n> Quoted text\n\n```text\nA sample line\n```";
-  const message = (id, own) => ({ id, k: "message", p: own ? { side: "end" } : { side: "start", variant: "bubble", author: "@cedar" }, c: [
-    { id: `${id}.body`, k: "md", p: { text } },
+  const message = (id, own, continued = false) => ({ id, k: "message", p: own ? { side: "end" } : {
+    side: "start", variant: "bubble", author: "@cedar", continued, ...(continued ? {} : { avatar: `${id}.av` }),
+  }, c: [
+    ...(!own && !continued ? [{ id: `${id}.av`, k: "avatar", p: { text: "cedar" } }] : []),
+    { id: `${id}.body`, k: "md", p: { text: continued ? "Continued reply." : text } },
   ] });
   const region = (id, c) => ["add", id, "fills", null, { id, k: "col", c }];
-  for (const width of [1100, 360]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 670, deviceScaleFactor: 1, mobile: false });
+  for (const width of [1100, 390]) for (const deviceScaleFactor of [1, 2]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 670, deviceScaleFactor, mobile: false });
     for (const dark of [false, true]) {
       for (const panel of [false, true]) {
-        const messages = [message("own", true), message("other", false)];
+        const messages = [message("own", true), message("other", false), message("continued", false, true)];
         const records = [
           { dir: "out", verb: "o", body: { id: "fills", mode: "inline" } },
           { dir: "out", verb: "f", body: { sf: "fills", s: 1, ops: [region("main", panel ? [] : messages), ...(panel ? [region("layer", [
@@ -966,20 +969,51 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
           const layout = id => {
             const message = root.querySelector('[data-id="' + id + '"]');
             const body = message.querySelector('.cb-msg-body');
-            const style = getComputedStyle(body);
+            const style = getComputedStyle(body), tail = getComputedStyle(body, '::before');
             const { left, right } = body.getBoundingClientRect(), row = message.getBoundingClientRect();
             const grid = getComputedStyle(message), columns = grid.gridTemplateColumns.split(' ');
             const columnStart = columns.length === 2 ? parseFloat(columns[0]) + parseFloat(grid.columnGap) : 0;
-            return { fill: style.backgroundColor, pad: style.padding, start: style.borderEndStartRadius,
-              end: style.borderEndEndRadius, left: left - row.left - columnStart, right: row.right - right };
+            const avatar = message.querySelector('.cb-msg-pic')?.getBoundingClientRect();
+            return { fill: style.backgroundColor, pad: style.padding, x: left, left: left - row.left - columnStart, right: row.right - right,
+              avatarGap: avatar ? left - avatar.right : null,
+              corners: ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft'].map(corner => style['border' + corner + 'Radius']),
+              tail: { content: tail.content, fill: tail.backgroundColor, left: tail.left, right: tail.right,
+                height: tail.height, width: tail.width, path: tail.clipPath, transform: tail.transform } };
           };
-          return { own: layout('own'), other: layout('other'), contrast: (${visibleContrast})(root) };
+          const rows = [...root.querySelectorAll('.cb-message')];
+          const geometry = () => rows.flatMap(row => [row, ...row.querySelectorAll('.cb-msg-body, .cb-msg-body > *')]
+            .map(el => el.getBoundingClientRect().toJSON()));
+          const port = rows[0].closest('.cb-ov-body, .cb-main-viewport');
+          const result = { own: layout('own'), other: layout('other'), continued: layout('continued'),
+            contrast: (${visibleContrast})(root), overflow: port.scrollWidth - port.clientWidth, before: geometry() };
+          const off = document.createElement('style');
+          off.textContent = '.cb-message > .cb-msg-body::before { content: none !important }';
+          root.append(off);
+          result.after = geometry();
+          off.remove();
+          return result;
         })()`);
-        const name = `bubble-fills-${width}-${dark ? "dark" : "light"}${panel ? "-reply" : ""}`;
+        const name = `bubble-fills-${width}-${dark ? "dark" : "light"}${panel ? "-reply" : ""}${deviceScaleFactor === 2 ? "-2x" : ""}`;
         if (shots) await capture(name);
         assert.equal(sample.own.fill, sample.other.fill, `${name}: both sides have the same fill`);
         assert.notEqual(sample.own.fill, "rgba(0, 0, 0, 0)", `${name}: the fill is visible`);
-        assert.deepEqual([sample.own.start, sample.own.end, sample.other.start, sample.other.end], ["24px", "6px", "6px", "24px"], name);
+        assert.deepEqual(sample.own.corners, ["12px", "0px", "12px", "12px"], name);
+        assert.deepEqual(sample.other.corners, ["0px", "12px", "12px", "12px"], name);
+        assert.deepEqual(sample.continued.corners, Array(4).fill("12px"), name);
+        assert.equal(sample.other.avatarGap, 12, `${name}: the tip leaves 6px to the avatar`);
+        assert.equal(sample.other.x, sample.continued.x, `${name}: continued bubble aligns with the first`);
+        assert.equal(sample.continued.tail.content, "none", name);
+        for (const [bubble, side, transform] of [[sample.own, "right", "matrix(-1, 0, 0, 1, 0, 0)"], [sample.other, "left", "none"]]) {
+          const { tail } = bubble;
+          assert.equal(tail.content, '""', name);
+          assert.equal(tail.fill, bubble.fill, name);
+          assert.equal(tail[side], "-6px", name);
+          assert.equal(tail.transform, transform, name);
+          assert.deepEqual([tail.width, tail.height], ["7px", "8px"], `${name}: 6px visible with a 1px overlap`);
+          assert.match(tail.path, /Q\s*5\.4\s*3\.2\s*0\s*0/, name);
+        }
+        assert.equal(sample.overflow, 0, `${name}: no horizontal scroll`);
+        assert.deepEqual(sample.before, sample.after, `${name}: the tail takes no layout space`);
         assert.equal(sample.own.right, 0, `${name}: own bubble stays at the right edge`);
         assert.ok(Math.abs(sample.other.left) <= 0.5, `${name}: the other bubble starts at the left edge of its column`);
         assert.deepEqual([sample.own.pad, sample.other.pad], ["10px 16px", "10px 16px"], name);
