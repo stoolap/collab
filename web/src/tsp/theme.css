@@ -7,6 +7,8 @@
   --theme-compose-line: 24px;
   --theme-ui-size: 14px;
   --theme-ui-line: 20px;
+  --theme-stream-activity-size: 15px;
+  --theme-stream-activity-line: 22px;
   --theme-panel-prose-size: var(--theme-ui-size);
   --theme-panel-prose-line: 22px;
   /* Markdown blocks scale with the panel prose, not the root text measure. */

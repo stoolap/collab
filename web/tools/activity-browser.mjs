@@ -29,25 +29,29 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const live = await geometry();
       assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
       console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
-      // The footer lines up with the `Worked` tool row above it, its spinner under the row's icon and its end at the row's
-      // content edge, and keeps the working row's dock type from before 2ac597d2: 14 px on a 20 px line, the time 13 px,
-      // an 18 px spinner.
+      // The footer lines up with the `Worked` tool row above it and keeps its 18 px spinner.
       const linesUp = async where => {
         const edges = await footer.evaluate(el => {
           const head = el.previousElementSibling.querySelector(".cb-tool-head"), box = head.getBoundingClientRect();
           const row = [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
           const spin = el.querySelector('[data-role="collab.spin"]');
           const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="collab.view.working"]');
-          const label = type.querySelector('[data-role="collab.view.working.label"]'), { fontSize, lineHeight } = getComputedStyle(type);
+          const label = type.querySelector('[data-role="collab.view.working.label"]');
+          const sizes = selectors => selectors.map(selector => {
+            const { fontSize, lineHeight } = getComputedStyle(el.querySelector(selector));
+            return `${fontSize}/${lineHeight}`;
+          });
           return { row, spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
-            end: last.right, fits: label.clientWidth === label.scrollWidth, fontSize, lineHeight, label: getComputedStyle(label).fontSize,
-            time: getComputedStyle(type.querySelector(".cb-elapsed")).fontSize, mark: getComputedStyle(el.querySelector(".cb-background-mark")).fontSize };
+            end: last.right, fits: label.clientWidth === label.scrollWidth,
+            labels: sizes(['[data-role="collab.view.working.label"]', '[data-role="collab.view.working.sep"]', '[data-role="collab.checks"] .cb-text', '.cb-background-mark > span:last-child']),
+            times: sizes(['[data-role="collab.view.working"] .cb-elapsed', '[data-role="collab.checks"] .cb-elapsed']) };
         });
         assert.ok(edges.fits, `the full working count fits ${where}`);
         assert.ok(Math.abs(edges.spin - edges.row[0]) <= 0.5, `the spinner starts at the stream rows' left edge ${where}: ${edges.spin} vs ${edges.row[0]}`);
         assert.ok(Math.abs(edges.end - edges.row[1]) <= 0.5, `the footer ends at the stream rows' right edge ${where}: ${edges.end} vs ${edges.row[1]}`);
-        assert.deepEqual([edges.fontSize, edges.lineHeight, edges.label, edges.time, edges.mark, edges.spinSize], ["14px", "20px", "14px", "13px", "14px", 18],
-          `the working row and the background mark keep the dock's type ${where}`);
+        assert.equal(edges.spinSize, 18, `the spinner keeps its size ${where}`);
+        assert.deepEqual(edges.labels, Array(4).fill(width === 390 ? "14px/20px" : "15px/22px"), `activity label type ${where}`);
+        assert.deepEqual(edges.times, Array(2).fill(width === 390 ? "13px/18px" : "14px/22px"), `activity elapsed type ${where}`);
         console.log(`Chromium: the stream footer spans ${edges.row[0]}–${edges.row[1]} px ${where}`);
       };
       const inbox = reader.locator('[data-id="layer.inbox"]');
@@ -61,7 +65,13 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await button.filter({ hasText: "2 background" }).waitFor();
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
-      const checkBar = await footer.locator('[data-role="collab.checks"] .track').boundingBox();
+      const checks = footer.locator('[data-role="collab.checks"]');
+      assert.match(await checks.textContent(), /2 failed/);
+      if (width === 1440) {
+        assert.ok(await checks.locator('.cb-text').evaluate(el => el.scrollWidth <= el.clientWidth),
+          "the full failed check label fits on desktop");
+      }
+      const checkBar = await checks.locator('.track').boundingBox();
       assert.ok(checkBar.width > 0 && checkBar.x + checkBar.width <= width, "check progress fits on the right");
       assert.ok(await footer.evaluate(el => el === el.parentElement.lastElementChild && el.parentElement.classList.contains("cb-main")),
         "the footer is the last stream row");

@@ -53,7 +53,11 @@ function typeErrors(root) {
     if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title')) return [16, 20, 600];
     if (within('.cb-member-name')) return weight(detail, 600);
     if (within('.cb-member-task')) return within('button') ? weight(detail, 500) : detail;
-    // The background mark keeps the working row's dock type in the stream footer (task 2572).
+    if (matchMedia('(width > 480px)').matches && within('[data-role="collab.view.stream.activity"]')) {
+      if (within(':is([data-role="collab.view.working"], [data-role="collab.view.hud.progress"]) > .cb-elapsed')) return [14, 22, 400];
+      if (within('[data-role="collab.view.working.label"], [data-role="collab.view.working.sep"], [data-role="collab.view.hud.progress"] > .cb-text')) return [15, 22, 400];
+      if (within('.cb-background-mark')) return [15, 22, 500];
+    }
     if (within('.cb-background-mark')) return weight(ui, 500);
     if (within('.cb-msg-author, .cb-ov-title, .cb-agent-name, .cb-ck-item.st-active .cb-ck-t, .cb-ck-ph .t, .cb-empty-title, .cb-picker-title .t, .cb-tape-insp-title, .cb-tape-nm, .cb-section-head .cb-head, [data-role="collab.view.tray.name"], [data-role="collab.view.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
     if (within('.cb-stat-label, .cb-ck-pill, .cb-ck-ph .n, .cb-tray-word, .cb-seg.cb-act .cb-seg-t, .cb-picker-scope .meta, .cb-picker-tab .n, .cb-picker-schip, .cb-picker-lv-step')) return weight(detail, 500);

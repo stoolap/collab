@@ -574,7 +574,7 @@ fn paper_kite_stream_activity_scenes() {
             "working" => {
                 (app.agents[3].status, app.agents[3].since) = (Status::Working, Some(now - Duration::from_secs(16)));
                 app.hub.check_start(41, "fixture");
-                app.hub.check_progress(41, "fixture", Some(crate::nextest::Progress { done: 23, total: 30, failed: 0 }));
+                app.hub.check_progress(41, "fixture", Some(crate::nextest::Progress { done: 23, total: 30, failed: 2 }));
             }
             "live" => app.agent_event(3, AgentEvent::Jobs(vec![("watch".into(), "Watch the export checks".into())])),
             "jobs" => {
