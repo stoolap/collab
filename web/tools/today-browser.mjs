@@ -9,6 +9,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   await mkdir(shots, { recursive: true });
   if (mode === "--panels") return capturePanels(base, browser, corpus, shots);
   if (mode === "--avatars") return captureAvatars(base, browser, corpus, shots);
+  if (mode === "--member-bar") return captureMemberBar(base, browser, corpus, shots);
   const withRail = mode === "--rail";
   const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
@@ -24,7 +25,8 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       }
       await fullyShown(transcript.locator(".sf-work-head").filter({ hasText: /Work(?:ed|ing)/ }), "work notice group");
       await fullyShown(reader.locator('[data-role="omp.working.label"]').filter({ hasText: /1 working.*waits for you/ }), "member activity");
-      await fullyShown(reader.locator('[data-id="dock.tray.pebble"]').filter({ hasText: /@pebble.*thinking/ }), "working member");
+      await fullyShown(reader.locator('.sf-member-capsule[data-member="pebble"][data-status="running"], [data-id="dock.tray.pebble"][data-status="running"]'),
+        "working member");
       await fullyShown(reader.locator(".sf-dock .ask-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
       await fullyShown(reader.locator('[data-id="dock.line.ed"]'), "composer");
       if (withRail) await railWidth(rail, 48);
@@ -263,8 +265,20 @@ export async function captureToday(base, browser, corpus, shots, mode) {
 async function checkRailLogo(base, browser, recording, shots) {
   await withScene(browser, base, recording, async (page, reader) => {
     const rail = reader.locator(".sf-rail"), brand = rail.locator(".sf-rail-brand"), logo = brand.locator("i");
-    const worker = reader.locator('.sf-dock [data-id="dock.tray.pebble"][data-item="agent"][data-status="running"]');
+    const worker = reader.locator('.sf-member-capsule[data-member="pebble"][data-status="running"], ' +
+      '.sf-dock [data-id="dock.tray.pebble"][data-item="agent"][data-status="running"]');
     const card = await worker.elementHandle();
+    const legacy = await worker.getAttribute("data-item") === "agent";
+    const job = legacy ? card : await card.evaluateHandle(el => {
+      const tray = document.createElement("div");
+      tray.className = "sf-tray";
+      const job = document.createElement("div");
+      job.className = "sf-tray-card";
+      Object.assign(job.dataset, { item: "job", status: "running" });
+      tray.append(job);
+      el.closest(".sf-reader").querySelector(".sf-dock").append(tray);
+      return job;
+    });
     const motion = () => logo.evaluate(async el => {
       const [turn] = el.getAnimations();
       if (!turn) return;
@@ -285,8 +299,9 @@ async function checkRailLogo(base, browser, recording, shots) {
       assert.ok((await motion()).time > start.time, "the turn advances while a member works");
       await logo.evaluate(el => { el.getAnimations()[0].currentTime = 7500; });
       // Cedar really waits for permission in this scene. Vary Pebble's rendered status to isolate each case.
-      for (const props of [{ status: "done" }, { status: "running", item: "job" }, { item: "agent", waiting: "" }]) {
-        await card.evaluate((el, props) => Object.assign(el.dataset, props), props);
+      for (const [sample, props] of [[card, { status: "done" }], [job, { status: "running", item: "job" }],
+        [card, { status: "running", waiting: "", ...(legacy ? { item: "agent" } : {}) }]]) {
+        await sample.evaluate((el, props) => Object.assign(el.dataset, props), props);
         const stopped = await motion();
         assert.equal(stopped.state, "paused", "idle, jobs and members waiting for input do not turn the logo");
         await settle(page);
@@ -415,6 +430,140 @@ async function checkTreeHover(page, rail, files) {
   await page.waitForTimeout(1100);
   assert.equal(await rail.getAttribute("data-peek"), null, "moving across tree rows must not reopen the rail");
   await page.emulateMedia({ reducedMotion: "reduce" });
+}
+
+async function captureMemberBar(base, browser, corpus, shots) {
+  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "unpeek", "panel", "unpanel"].map(async scene =>
+    [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
+  for (const scheme of ["light", "dark"]) {
+    const actions = [];
+    let send, peek = 0;
+    await withScene(browser, base, frames.closed, async (page, reader) => {
+      const bar = reader.locator(".sf-member-bar");
+      const strip = bar.locator(".sf-member-strip");
+      const member = name => bar.locator(`.sf-member-capsule[data-member="${name}"]`);
+      const worker = member("pebble"), waiting = member("cedar"), failed = member("wren");
+      const detail = bar.locator(".sf-member-detail");
+      const task = bar.getByRole("button", { name: "Tasks, 1/3" });
+      await bar.waitFor();
+      assert.deepEqual(await bar.locator(".sf-member-capsule").evaluateAll(nodes => nodes.map(el => el.dataset.member)),
+        ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"], "keep roster order");
+      for (const [name, status] of [["pebble", "running"], ["wren", "failed"], ["finch", "done"], ["moss", "queued"]]) {
+        assert.equal(await member(name).getAttribute("data-status"), status);
+        assert.equal(await member(name).innerText(), name, "capsules have no state or context text");
+        assert.equal(await member(name).locator(".av-face.av-pixel").count(), 1);
+      }
+      assert.equal(await waiting.getAttribute("data-waiting"), "true");
+      assert.match(await waiting.getAttribute("aria-label"), /@cedar.*waiting/i);
+      assert.match(await failed.getAttribute("aria-label"), /@wren.*failed/i);
+      assert.match(await worker.getAttribute("aria-label"), /@pebble.*working.*70%/i);
+      assert.equal(await worker.locator(".sf-member-meter").getAttribute("data-warn"), "true", "warn at 70% context");
+      await fullyShown(task, "top task count includes the parent but not its dropped child");
+      assert.deepEqual((await task.locator("[data-state]").evaluateAll(nodes => nodes.map(el => el.dataset.state))).sort(),
+        ["active", "done", "pending"]);
+
+      const pulse = capsule => capsule.evaluate(el => getComputedStyle(el, "::before").animationName);
+      for (const urgent of [waiting, failed]) {
+        assert.equal(await pulse(urgent), "none");
+        assert.notEqual(await urgent.locator(".sf-member-avatar").evaluate(el => getComputedStyle(el, "::after").content), "none");
+      }
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      for (const urgent of [waiting, failed]) assert.notEqual(await pulse(urgent), "none");
+      assert.equal(await pulse(worker), "none");
+      await page.emulateMedia({ reducedMotion: "reduce" });
+
+      const dock = reader.locator(".sf-dock");
+      await fullyShown(dock.locator('[data-role="omp.working.label"]'), "working row stays in the dock");
+      await fullyShown(dock.locator(".ask-card"), "decision stays in the dock");
+      await fullyShown(dock.locator('[data-item="job"]').filter({ hasText: "Watch the export check" }), "job stays in the dock");
+      assert.equal(await dock.locator('[data-item="agent"], .sf-ck-pill').count(), 0);
+      const tape = segment(reader.locator(".sf-rail-bottom"), "tape");
+      await fullyShown(tape, "Tape moved to the bottom of the rail");
+
+      await capture(page, shots, `paper-kite-member-bar-${scheme}`);
+      await worker.hover();
+      await fullyShown(detail, "detail opens below its capsule on hover");
+      await detail.getByText("headers.csv", { exact: false }).waitFor();
+      const box = await detail.boundingBox(), frame = await bar.boundingBox();
+      assert.ok(box.y >= frame.y + frame.height && box.x >= frame.x && box.x + box.width <= desktop.width);
+      assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "detail text and actions do not overflow horizontally");
+      for (const label of ["Steer", "Stop turn", "Open"]) {
+        const action = await detail.getByRole("button", { name: label, exact: true }).boundingBox();
+        assert.ok(action.x >= box.x && action.x + action.width <= box.x + box.width, `${label} fits inside the detail card`);
+      }
+      const fields = await detail.innerText();
+      for (const text of ["writer", "working", "Compare the saved batches", "Compare the headers", "fixture-model", "$0.25 over budget",
+        "headers.csv", "1 tool call", "collab/pebble"]) assert.ok(fields.includes(text), `detail shows ${text}`);
+      await fullyShown(detail.locator('[data-role="omp.tray.tail"] .sf-elapsed'), "completed tool step has a duration");
+      await capture(page, shots, `paper-kite-member-detail-${scheme}`);
+      await worker.focus();
+      await page.keyboard.press("Escape");
+      await detail.waitFor({ state: "hidden" });
+      await task.hover();
+      await fullyShown(bar.locator(".sf-member-checklist").getByText("Compare the headers", { exact: false }), "checklist opens on hover");
+      await capture(page, shots, `paper-kite-member-checklist-${scheme}`);
+      await page.mouse.move(400, 180);
+
+      const geometry = async () => [await bar.boundingBox(), await strip.boundingBox(), await worker.boundingBox(), await task.boundingBox()];
+      const before = await geometry();
+      assert.equal(before[0].height, 44);
+      const columns = await bar.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").map(parseFloat));
+      const contentWidth = columns.reduce((sum, width) => sum + width, 0);
+      assert.deepEqual(columns.map(width => Math.round(100 * width / contentWidth)), [70, 10, 20]);
+      send(frames.panel);
+      const panel = reader.locator('[data-id="layer.board"]');
+      await panelWidth(panel, 400);
+      assert.ok((await panel.locator(".sf-ov-card").boundingBox()).y >= before[0].y + before[0].height);
+      assert.deepEqual(await geometry(), before, "opening a panel does not move the bar or capsules");
+      await dragPanel(page, panel.getByRole("separator", { name: "Resize panel" }), -120);
+      await panelWidth(panel, 520);
+      assert.deepEqual(await geometry(), before, "resizing a panel does not move the bar or capsules");
+      await capture(page, shots, `paper-kite-member-panel-${scheme}`);
+      send(frames.unpanel);
+      await panel.waitFor({ state: "hidden" });
+      assert.deepEqual(await geometry(), before, "closing a panel does not move the bar or capsules");
+
+      await page.keyboard.press("Tab");
+      await worker.focus();
+      await detail.waitFor();
+      for (const label of ["Steer", "Stop turn", "Open"]) {
+        await worker.press("ArrowDown");
+        await detail.getByRole("button", { name: label, exact: true }).click();
+        await detail.waitFor({ state: "hidden" });
+      }
+      await tape.click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.equal((await bar.boundingBox()).height, 44);
+      await fullyShown(task, "task count fits at 390 px");
+      const arrow = bar.getByRole("button", { name: "Scroll members right" }).and(bar.locator('[data-severity="failed"]'));
+      await fullyShown(arrow, "hidden failed member signals on the right arrow");
+      await capture(page, shots, `paper-kite-member-overflow-${scheme}`);
+      await arrow.click();
+      const back = bar.getByRole("button", { name: "Scroll members left" }).and(bar.locator('[data-severity="waiting"]'));
+      await fullyShown(back, "hidden waiting member signals on the left arrow");
+      await back.click();
+      await back.waitFor({ state: "hidden" });
+      assert.ok(await strip.evaluate(el => el.scrollLeft <= 1), "left arrow returns to the first capsule");
+      for (const [act, value, id] of [["agent.steer", "pebble", "layer.member-bar"], ["tray.stop", "pebble", "layer.member-bar"],
+        ["tray.open", "pebble", "layer.member-bar"]]) {
+        assert.ok(actions.some(action => action.act === act && action.value === value && action.id === id), `${id} sends ${act} ${value}`);
+      }
+      assert.ok(actions.some(action => action.act === "click" && action.id === "dock.line.bar.extras.tape"), "the rail Tape button activates Tape");
+    }, scheme, 1, { onAction(action, socket) {
+      actions.push(action);
+      if (action.act !== "tray.peek" || action.id !== "layer.member-bar") return;
+      if (peek === 0 && action.value === "pebble") { socket.send(frames.detail); peek++; }
+      else if (peek === 1 && action.value === "") { socket.send(frames.unpeek); peek++; }
+    }, onConnect(socket) { send = packet => socket.send(packet); } });
+  }
+  await withScene(browser, base, frames.closed, async (page, reader) => {
+    const cedar = reader.locator('.sf-member-capsule[data-member="cedar"]');
+    await cedar.tap();
+    assert.equal(await cedar.getAttribute("aria-expanded"), "true");
+    await reader.getByRole("group", { name: "@cedar details" }).waitFor();
+    await cedar.tap();
+    assert.equal(await cedar.getAttribute("aria-expanded"), "false");
+  }, "light", 1, { hasTouch: true });
 }
 
 async function capturePanels(base, browser, corpus, shots) {
@@ -671,7 +820,7 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
 async function captureRailJoin(page, reader, edge, shots, name) {
   const bounds = await edge.boundingBox();
   const divider = bounds.x + bounds.width - 1;
-  const geometry = () => reader.locator(":is(.sf-main-area, .sf-dock, .sf-rail-brand, .sf-ov-head)").evaluateAll(nodes =>
+  const geometry = () => reader.locator(":is(.sf-main-area, .sf-dock, .sf-rail-brand, .sf-ov-head, .sf-member-bar)").evaluateAll(nodes =>
     nodes.map(el => el.getBoundingClientRect().toJSON()));
   const tab = await geometry();
   await reader.evaluate(el => el.style.setProperty("--sf-reader-window-trim", '""'));
@@ -714,8 +863,8 @@ async function dragPanel(page, handle, delta) {
   await page.mouse.move(380, 12);
 }
 
-async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1) {
-  const page = await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce" });
+async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1, { hasTouch = false, onAction, onConnect } = {}) {
+  const page = await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce", hasTouch });
   try {
     page.setDefaultTimeout(5000);
     const faults = [];
@@ -730,6 +879,13 @@ async function withScene(browser, base, recording, run, colorScheme = "light", d
         if (message === '{"t":"code","code":"123456","files":true}') {
           socket.send(JSON.stringify({ t: "open", key, files: { token: key, max_bytes: 4096 } }));
           socket.send(recording);
+          onConnect?.(socket);
+        } else if (onAction && Buffer.isBuffer(message)) {
+          const packet = message.toString();
+          if (packet.startsWith("\x1b_tsp;e;") && packet.endsWith("\x1b\\")) {
+            const event = JSON.parse(packet.slice("\x1b_tsp;e;".length, -2));
+            if (event.ev === "action") onAction(event, socket);
+          }
         }
       });
       socket.send(JSON.stringify({ t: "hello", page: key, files: true }));

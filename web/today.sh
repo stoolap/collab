@@ -1,8 +1,8 @@
 #!/bin/sh
-# Record the current browser scene, with optional toolbar, panel or avatar captures.
+# Record the current browser scene or one of its focused captures.
 set -eu
-usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels|--avatars]' >&2; exit 2; }
-case "$#:${2:-}" in 1:|2:--rail|2:--panels|2:--avatars) ;; *) usage ;; esac
+usage() { echo 'Usage: sh web/today.sh SCREENSHOT_DIRECTORY [--rail|--panels|--avatars|--member-bar]' >&2; exit 2; }
+case "$#:${2:-}" in 1:|2:--rail|2:--panels|2:--avatars|2:--member-bar) ;; *) usage ;; esac
 shots=$1
 shift
 case $shots in /*) ;; *) shots=$PWD/$shots ;; esac
@@ -12,5 +12,6 @@ trap 'rm -rf "$fixture"' EXIT
 trap 'exit 1' HUP INT TERM
 scene=paper_kite_live_scene
 if [ "${1:-}" = --avatars ]; then scene=paper_kite_avatar_scenes; fi
+if [ "${1:-}" = --member-bar ]; then scene=paper_kite_member_bar_scenes; fi
 COLLAB_WEB_TODAY_DIR="$fixture" cargo nextest run --locked -E "test(=tui::tsp::web_screen::tests::$scene)"
 sh web/browser.sh --family today "$fixture" "$shots" "$@"

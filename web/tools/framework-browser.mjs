@@ -78,8 +78,8 @@ async function runChecks() {
   }
   if (family === "today") {
     assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars"].includes(kinds[0]),
-      "The today capture accepts only --rail, --panels or --avatars after the screenshot directory.");
+    assert.ok(!kinds.length || kinds.length === 1 && ["--rail", "--panels", "--avatars", "--member-bar"].includes(kinds[0]),
+      "The today capture accepts only --rail, --panels, --avatars or --member-bar after the screenshot directory.");
     const { chromium } = await import("playwright-core");
     const { captureToday } = await import("./today-browser.mjs");
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });

@@ -280,6 +280,60 @@ fn paper_kite_avatar_scenes() {
     }
 }
 
+#[test]
+fn paper_kite_member_bar_scenes() {
+    use super::super::Panel;
+    use crate::runtime::agents::{Job, Status};
+    use crate::runtime::hub::Role;
+    use crate::tui::AgentEvent;
+
+    let (mut app, now) = paper_kite_scene(false);
+    app.tern = true;
+    app.agents[2].status = Status::NotStarted;
+    app.agent_event(6, AgentEvent::LaunchFailed("The local export checker could not start.".into()));
+    app.agent_event(3, AgentEvent::ToolUse { id: "read-headers".into(), name: "Read".into(), input: json!({"file_path":"fixtures/headers.csv"}) });
+    app.agent_event(3, AgentEvent::ToolResult { id: "read-headers".into(), is_error: false, text: "id,total".into() });
+    app.hub.set_role("pebble", Some(Role::Writer));
+    app.branches.insert("pebble".into(), (2, 1));
+    let worker = &mut app.agents[3];
+    worker.context = 70_000;
+    worker.window = 100_000;
+    worker.doing = Some("Compare the saved batches".into());
+    worker.model = Some("fixture-model".into());
+    worker.effort = Some("high".into());
+    worker.plan = Some("2/3 · Compare the headers".into());
+    worker.over.push((42, 0.25));
+    worker.jobs.push(Job { id: "fixture".into(), what: "Watch the export check".into(), since: now, show_progress: false });
+    app.hub.write(|store| {
+        assert!(store.review(41, true, "Headers match.").unwrap());
+        store.add_task(42, "Compare the saved batches", "robin", None, None).unwrap();
+        assert!(store.claim(42, "pebble", &mut String::new()).unwrap().is_none());
+        store.add_task(43, "Compare the headers", "robin", Some(42), None).unwrap();
+        store.add_task(44, "Compare the retired format", "robin", Some(42), None).unwrap();
+        assert!(store.drop_task(44, "robin", "Format retired.", &mut String::new()).unwrap().is_none());
+    });
+    let root = Path::new("/projects/paper-kite");
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
+    for (scene, panel, peek, marker) in [
+        ("closed", None, "", "layer.member-bar"),
+        ("detail", None, "pebble", "omp.tray.peek"),
+        ("unpeek", None, "", "peek"),
+        ("panel", Some((Panel::Tasks, 0)), "", "layer.board"),
+        ("unpanel", None, "", "layer.board"),
+    ] {
+        app.panel = panel;
+        browser.state.member_bar_peek = (!peek.is_empty()).then(|| (peek.into(), false));
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, marker);
+        let wire = String::from_utf8_lossy(&stream);
+        let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+        let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = frame["s"].as_u64().unwrap();
+        tab.ack(&frame);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+        save_paper_kite(&format!("paper-kite-member-bar-{scene}"), &stream);
+    }
+}
+
 fn save_paper_kite(name: &str, stream: &[u8]) {
     if let Some(dir) = std::env::var_os("COLLAB_WEB_TODAY_DIR") {
         let dir = Path::new(&dir).canonicalize().unwrap();
@@ -368,19 +422,28 @@ fn paper_kite_scene(stress: bool) -> (App, Instant) {
 }
 
 fn record_paper_kite(app: &mut App, now: Instant, root: &Path) -> Vec<u8> {
+    let (mut browser, tab, _) = paper_kite_tab(app, root);
+    paper_kite_frame(&mut browser, &tab, app, now, "")
+}
+
+fn paper_kite_tab(app: &mut App, root: &Path) -> (Browser, Tab, Receiver<()>) {
     let inbox = WebScreenInbox::default();
     let (mut browser, events) = browser_for(&inbox, root);
     let (tab, terminal, wake) = Tab::with_features("collab-web", 128, 100, false, &["dock", "styles", "scroll", "tray"]);
     assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
     wake_loop(&mut browser, app, &events, |b, _| b.wants_ticks());
+    (browser, tab, events)
+}
+
+fn paper_kite_frame(browser: &mut Browser, tab: &Tab, app: &mut App, now: Instant, marker: &str) -> Vec<u8> {
     assert!(browser.draw(app, true, now));
 
     let deadline = Instant::now() + WAIT;
     let mut stream = Vec::new();
     loop {
-        let packet = tab.output.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+        let packet = tab.output.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("Waiting for {marker}: {e}"));
         stream.extend_from_slice(&packet);
-        if packet.starts_with(b"\x1b_tsp;f;") {
+        if packet.starts_with(b"\x1b_tsp;f;") && String::from_utf8_lossy(&packet).contains(marker) {
             break;
         }
     }
