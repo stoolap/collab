@@ -1747,6 +1747,57 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
   await evaluate(`window.recording.dispose()`);
 }
 
+async function verifyDecisionPermission({ corpus, evaluate, send, shots, capture }) {
+  if (!corpus) return;
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const card = `${root}.querySelector('.cb-dock > .cb-decision-card')`;
+  for (const width of [1440, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const theme of ["light", "dark"]) for (const kind of ["command", "mcp", "once"]) {
+      const name = `decision-permission-${kind}-${width}-${theme}`;
+      await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, `browser-permission-${kind}`))}, null, ${theme === "dark"}, true)`);
+      const got = await evaluate(`(() => {
+        const card = ${card}, root = ${root}, band = card.lastElementChild;
+        const box = el => el.getBoundingClientRect(), composer = root.querySelector('[data-composer-part="composer"]');
+        const status = band.firstElementChild, actions = band.lastElementChild, body = card.querySelector('.cb-decision-body');
+        const buttons = [...band.querySelectorAll('button')], samples = [];
+        const { low } = (${visibleContrast})(root, '.cb-decision-band *', samples);
+        return { fill: getComputedStyle(band).backgroundColor, radius: getComputedStyle(card).borderRadius,
+          status: status.textContent, key: band.querySelector('.kbd')?.textContent, count: card.querySelector('small')?.textContent ?? null,
+          avatar: box(card.querySelector('.cb-avatar')).width, aligned: [box(card).left - box(composer).left, box(card).right - box(composer).right],
+          below: box(composer).top >= box(card).bottom, flush: box(card).bottom === box(band).bottom,
+          secondLine: box(actions).top >= box(status).bottom, right: box(band).right - box(actions).right,
+          overflow: Math.max(...[card, band, body, ...buttons].map(el => el.scrollWidth - el.clientWidth)),
+          scroll: body.scrollHeight > body.clientHeight, rule: body.querySelector('.cb-decision-detail pre code')?.textContent ?? null, low, samples,
+          buttons: buttons.map(b => [b.querySelector('.cb-btn-label').textContent, box(b).height, getComputedStyle(b).borderRadius]) };
+      })()`);
+      const labels = kind === "once" ? ["Deny", "Allow once"] : ["Deny", "Always allow", "Allow once"];
+      assert.equal(got.fill, theme === "dark" ? "rgb(227, 179, 65)" : "rgb(242, 199, 68)", name);
+      assert.deepEqual([got.radius, got.avatar, got.status, got.count], ["14px", 20, "Needs your permission", kind === "command" ? "+2 more" : null], name);
+      assert.deepEqual(got.buttons, labels.map(label => [label, 30, "8px"]), name);
+      assert.ok(got.aligned.every(delta => Math.abs(delta) < 1) && got.below && got.flush, `${name}: card and band edges`);
+      assert.ok(got.overflow <= 1 && got.right === 14, `${name}: fits and aligns right`);
+      assert.equal(got.secondLine, width === 390, name);
+      assert.equal(got.scroll, kind === "mcp", `${name}: only long content scrolls`);
+      if (kind === "once") assert.match(got.rule, /"file_path": "notes.txt"/, `${name}: the once-only rule keeps its formatted detail`);
+      assert.deepEqual(got.low, [], name);
+      const ratios = Object.fromEntries(got.samples);
+      for (const label of [got.status, ...labels, got.key]) assert.ok(ratios[label] >= 4.5, `${name}: ${label}: ${JSON.stringify(ratios)}`);
+      console.log(`Chromium: ${name}: ${JSON.stringify(ratios)}`);
+      if (shots) await capture(name);
+    }
+  }
+  const allow = `${card}.querySelector('.cb-decision-band button:last-child')`;
+  await evaluate(`${allow}.focus(); window.recordingSent.length = 0`);
+  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  const enter = await evaluate(`(() => {
+    const style = getComputedStyle(${allow});
+    return [window.recordingSent.filter(m => m.body.ev === 'action').map(m => m.body.act), style.outlineStyle, style.outlineColor];
+  })()`);
+  assert.deepEqual(enter, [["allow"], "solid", "rgb(31, 35, 40)"]);
+  await evaluate(`window.recording.dispose()`);
+}
+
 export async function verifyDockPermissionCommand({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features -- --test-threads 4 && cargo clippy --all-targets -- -D warnings && sh web/check.sh";
   const note = "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny";
@@ -1887,6 +1938,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   await verifyWorkDisclosure({ evaluate, send });
   await verifyApprovalCard({ evaluate, send, shots, capture });
   await verifyApprovalBubble({ corpus, evaluate, send, shots, capture });
+  await verifyDecisionPermission({ corpus, evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
   await verifyDockPermissionInsets({ evaluate, send, shots, capture });
   await verifyDockPermissionShadow({ evaluate, send, shots, capture });

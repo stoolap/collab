@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::tui::layout::{Decision, DecisionFrame};
-use crate::tui::{AGY_COMMAND_WARNING, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
+use crate::tui::{AGY_COMMAND_WARNING, Entry, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 pub(super) const INVITE_SHEET: &str = "[data-role='collab.web.code'] { font-size: 28px; font-variant-numeric: tabular-nums; }";
 
@@ -370,8 +370,55 @@ impl App {
         }
     }
 
+    fn web_permission_card(&self, e: &Entry) -> Node<Msg> {
+        use std::borrow::Cow;
+
+        let (title, target) = e.text.split_once('\n').unwrap_or((&e.text, ""));
+        let body = e.detail.strip_prefix(&e.text).and_then(|s| s.strip_prefix("\n\n")).unwrap_or_default();
+        let answers = self.answers();
+        let mut detail = String::new();
+        let (request, literal) = if e.ask.as_ref().is_some_and(|a| a.mcp) {
+            let (explanation, args) = body.rsplit_once("\nArguments: ").unwrap_or((body, ""));
+            // Keep the pinned destination above the arguments, even when they fill the scroll pane.
+            let (destination, explanation) = explanation.split_once('\n').unwrap_or((explanation, ""));
+            detail.push_str(explanation);
+            (format!("wants to call {title}"), Cow::Owned(format!("{destination}\n{args}")))
+        } else {
+            let line = tool_line(&e.text);
+            let command = e.tool_style.unwrap_or_else(|| ToolStyle::from_heading(line.name, &e.text)).target_kind() == "command";
+            let literal = if command && target.is_empty() { line.target } else { target };
+            if answers.len() != RULE_ANSWERS.len() {
+                if e.ask.as_ref().is_some_and(|a| a.group_commands) {
+                    detail.push_str(answers[1].0);
+                    detail.push('\n');
+                    detail.push_str(AGY_COMMAND_WARNING);
+                } else {
+                    detail.push_str("Always allow applies to every member.");
+                }
+            }
+            if !body.is_empty() {
+                if !detail.is_empty() {
+                    detail.push('\n');
+                }
+                detail.push_str(body);
+            }
+            (if command { "wants to run a command".into() } else { format!("wants to use {title}") }, Cow::Borrowed(literal))
+        };
+        ui::node("tool")
+            .key(format!("ask{}", e.serial))
+            .prop("status", "ask")
+            .prop("permission", serde_json::json!({ "member": e.who, "request": request, "more": self.asks.len() - 1, "literal": literal, "detail": detail }))
+            .prop("ask", serde_json::json!({ "always": answers.len() != RULE_ANSWERS.len() }))
+            .child(self.member_avatar(&e.who).key("avatar"))
+            .on_action("allow", Msg::Answer(e.serial, true, false))
+            .on_action("always", Msg::Answer(e.serial, true, true))
+            .on_action("deny", Msg::Answer(e.serial, false, false))
+    }
+
     fn decision_cards(&self, dock: &mut Vec<Node<Msg>>) -> (bool, Option<Decision>) {
-        if let Some(&i) = self.asks.front() {
+        if let Some(&i) = self.asks.front().filter(|_| self.surface.browser) {
+            dock.push(self.web_permission_card(&self.entries[i]));
+        } else if let Some(&i) = self.asks.front() {
             let e = &self.entries[i];
             // the asks behind it are counted, as the ratatui bar does
             let more = match self.asks.len() {

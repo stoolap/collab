@@ -32,7 +32,7 @@
 .cb-dock [data-composer-part="composer"] .cb-editor.capped .cb-ed-scroll { max-height: min(calc(var(--cb-ed-lines) * var(--cb-lh)), 40cqh); }
 /* Keep the prompt and decision buttons visible above a long draft in a short pane. */
 @media (height <= 480px) {
-  .cb-reader .cb-dock:has(> .cb-tool.ask-card) [data-composer-part="composer"] .cb-editor.capped .cb-ed-scroll {
+  .cb-reader .cb-dock:has(> :is(.cb-tool.ask-card, .cb-decision-card)) [data-composer-part="composer"] .cb-editor.capped .cb-ed-scroll {
     max-height: min(calc(var(--cb-ed-lines) * var(--cb-lh)), var(--theme-permission-draft-cap));
   }
 }

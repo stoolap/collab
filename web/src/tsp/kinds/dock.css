@@ -18,7 +18,7 @@
   .cb-reader .cb-dock > [data-composer-part="composer"] > .cb-editor { flex-grow: 1; }
 }
 /* Let raised dock surfaces paint outside the clip without changing the dock's size. */
-.cb-reader .cb-dock:has(> :is([data-composer-part="composer"], .cb-tool.card.ask-card)) {
+.cb-reader .cb-dock:has(> :is([data-composer-part="composer"], .cb-tool.card.ask-card, .cb-decision-card)) {
   overflow-clip-margin: var(--theme-space-24);
 }
 @media (max-width: 480px) {

@@ -64,6 +64,32 @@ test("changing the permission scope during a press sends no decision", async () 
   expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id: "main.scopes", sf: "s1", act: "allow", value: "once" } });
 });
 
+test("Web permission has one decision band with scoped actions and shortcut titles", async () => {
+  const { node, frame, sent } = fixture(tool);
+  const id = "main.card";
+  const props = { member: "ann", more: 2, literal: "printf 'hello'", detail: "Always allow applies to every member." };
+  frame(2, [["set", id, { permission: { ...props, request: "wants to run a command" }, ask: { always: true } }]]);
+  const card = () => within(node(id));
+  expect(card().getByText("@ann")).toBeTruthy();
+  expect(card().getByText("wants to run a command")).toBeTruthy();
+  expect(card().getByText("+2 more")).toBeTruthy();
+  expect(card().getByText("Needs your permission")).toBeTruthy();
+  expect(card().queryByText("Needs your approval")).toBeNull();
+  const user = userEvent.setup();
+  for (const [label, key, act] of [["Deny", "Ctrl+N", "deny"], ["Always allow", "Ctrl+A", "always"], ["Allow once", "Ctrl+Y", "allow"]]) {
+    const button = card().getByRole("button", { name: label });
+    expect(button.title).toContain(key);
+    await user.click(button);
+    expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id, sf: "s1", act } });
+  }
+  for (const [i, request] of ["wants to call docs · search", "wants to use Read a file"].entries()) {
+    frame(i + 3, [["set", id, { permission: { ...props, request, more: 0 }, ask: { always: false } }]]);
+    expect(card().getByText(request)).toBeTruthy();
+    expect(card().queryByText("+2 more")).toBeNull();
+    expect(card().queryByRole("button", { name: "Always allow" })).toBeNull();
+  }
+});
+
 test("agent collapse, checklist HUD and block tabs only send their documented events", async () => {
   const a = fixture(agent);
   const c = fixture(checklist);

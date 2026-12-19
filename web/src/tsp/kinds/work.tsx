@@ -1,13 +1,15 @@
-import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
+import { splitBlocks } from "../content/markdown-tokens";
 import { opener, returnFocus } from "../input/return-focus";
 import { useStore } from "../view";
 import { BackgroundDetail, BackgroundJobs, BackgroundRow } from "./background-jobs";
 import { useClipboard } from "./clipboard";
 import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
+import { markdownBlocks } from "./markdown";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
 import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
@@ -67,6 +69,50 @@ const scopesDefault = [
   { id: "once", label: "Only this time" }, { id: "session", label: "For this session" }, { id: "always", label: "Always" },
 ];
 
+function approvalButton(view: NodeView, look: string, act: string, label: string, scope?: string, title?: string) {
+  const resolve = (node: NodeView["node"]) => {
+    const current = object(node.props.ask) ? node.props.ask : {};
+    if (node.props.status !== "ask" || (node.props.confirm ?? "card") !== (view.node.props.confirm ?? "card") ||
+      (act === "always" && (look !== "card" || current.always === false))) return;
+    return JSON.stringify([act, current.scope, current.scopes, current[act], current.text, node.props.command, node.props.target, node.props.permission]);
+  };
+  const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(scope !== undefined && { value: scope }) }));
+  return <button type="button" className="cb-button cb-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : title ? "default" : undefined}
+    data-size={look === "strip" ? "sm" : undefined} title={title}
+    {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
+    <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
+}
+
+export function DecisionCard({ view, member, request, more, status, tone, children, actions }: { view: NodeView; member: string; request: string;
+  more?: string; status: string; tone: "yellow" | "blue"; children: ReactNode; actions: ReactNode }) {
+  const avatar = view.node.children[0];
+  return <div {...view.attrs} className={classes(view.attrs.className, "cb-decision-card")}>
+    <div className="cb-decision-head">{avatar && view.child(avatar)}<strong>@{member}</strong><span>{request}</span>{more && <small>{more}</small>}</div>
+    <div className="cb-decision-body">{children}</div>
+    <div className="cb-decision-band" data-tone={tone}><span className="cb-decision-status">{status}</span><div className="cb-decision-actions">{actions}</div></div>
+  </div>;
+}
+
+const PermissionDetail = memo(function PermissionDetail({ detail }: { detail: string }) {
+  return <div className="cb-md cb-decision-detail">{markdownBlocks(splitBlocks(detail).tokens, false, false)}</div>;
+});
+
+function Permission(view: NodeView, permission: Record<string, unknown>) {
+  const ask = object(view.node.props.ask) ? view.node.props.ask : {};
+  const more = number(permission.more) ?? 0;
+  const literal = text(permission.literal);
+  const detail = text(permission.detail);
+  return <DecisionCard view={view} member={text(permission.member) ?? ""} request={text(permission.request) ?? ""}
+    more={more > 0 ? `+${more} more` : undefined} status="Needs your permission" tone="yellow" actions={<>
+      {approvalButton(view, "card", "deny", "Deny", undefined, "Deny (Ctrl+N)")}
+      {ask.always === true && approvalButton(view, "card", "always", "Always allow", undefined, "Always allow (Ctrl+A)")}
+      {approvalButton(view, "card", "allow", "Allow once", undefined, "Allow once (Ctrl+Y or Enter)")}
+    </>}>
+    {literal && <pre className="cb-decision-literal">{literal}</pre>}
+    {detail && <PermissionDetail detail={detail} />}
+  </DecisionCard>;
+}
+
 function ToolApproval({ view, look }: { view: NodeView; look: string }) {
   const ask = object(view.node.props.ask) ? view.node.props.ask : {};
   const scopes = look === "scopes" ? Array.isArray(ask.scopes) ? records(ask.scopes) : scopesDefault : [];
@@ -75,19 +121,7 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
   if (selection.offered !== offered) setSelection({ offered, value: offered });
   const value = selection.offered === offered ? selection.value : offered;
   const sentScope = scopes.length ? scopes.some(scope => scope.id === value) ? value : offered : text(ask.scope);
-  const control = (act: string, label: string) => {
-    const resolve = (node: NodeView["node"]) => {
-      const current = object(node.props.ask) ? node.props.ask : {};
-      if (node.props.status !== "ask" || (node.props.confirm ?? "card") !== (view.node.props.confirm ?? "card") ||
-        (act === "always" && (look !== "card" || current.always === false))) return;
-      return JSON.stringify([act, current.scope, current.scopes, current[act], current.text, node.props.command, node.props.target]);
-    };
-    const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(sentScope !== undefined && { value: sentScope }) }));
-    return <button type="button" className="cb-button cb-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : undefined}
-      data-size={look === "strip" ? "sm" : undefined}
-      {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
-      <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
-  };
+  const control = (act: string, label: string) => approvalButton(view, look, act, label, sentScope);
   const question = text(ask.text) ?? (look === "card" ? undefined : look === "strip" ? "Allow this command?" : "Allow this?");
   return <div className={`cb-tool-ask ${look}`}>
     {look === "strip" ? <div className="cb-tool-ask-text">
@@ -455,7 +489,10 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
 
 export const work = {
   tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent", "access",
-    "frame", "collapsible", "collapsed", "preview", "command", "tools", "confirm", "ask", "approved"], View: Tool },
+    "frame", "collapsible", "collapsed", "preview", "command", "tools", "confirm", "ask", "approved", "permission"], View: (view: NodeView) => {
+      const { permission, status } = view.node.props;
+      return status === "ask" && object(permission) ? Permission(view, permission) : <Tool {...view} />;
+    } },
   agent: { props: ["name", "agent", "badges", "task", "status", "model", "thinking", "stats", "tool", "retry", "depth", "collapsible", "collapsed", "open"], View: Agent },
   "background-jobs": { props: ["open", "states"], View: BackgroundJobs, ownClick: true },
   "background-detail": { props: ["label", "status", "command", "path", "exitCode", "log"], View: BackgroundDetail, ownClick: true },

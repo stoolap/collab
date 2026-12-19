@@ -116,6 +116,8 @@
   --theme-message-bubble-padding: var(--theme-space-10) var(--theme-space-16);
   --theme-decision-button-height: 30px;
   --theme-decision-button-radius: 8px;
+  --theme-decision-card-radius: 14px;
+  --theme-decision-body-cap: min(30vh, 240px);
   --theme-icon-action-size: 22px;
   --theme-icon-action-touch-size: 24px;
   --theme-icon-action-glyph: 13px;
@@ -208,6 +210,7 @@
   --theme-plan-approval-band: light-dark(#f2c744, #e3b341);
   --theme-plan-approval-ink: #1f2328;
   --theme-decision-band-blue: color-mix(in srgb, var(--theme-accent) 22%, var(--theme-panel));
+  --theme-decision-blue-button-ink: light-dark(var(--theme-on-accent), var(--theme-page));
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);

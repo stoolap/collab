@@ -16,6 +16,8 @@ mod approval;
 mod filter;
 #[path = "web_screens/member_sheet.rs"]
 mod member_sheet;
+#[path = "web_screens/permission.rs"]
+mod permission;
 
 fn peer() -> Fake {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
@@ -727,6 +729,11 @@ fn sdk_web_screen_corpus() {
     }
     let name = "browser-approval-multiple";
     save(name, record_as(&temp.path().join(name), &mut approval::browser_multiple(), SurfaceOptions::inline()), "Check the second plan.");
+    for (kind, name) in [("command", "browser-permission-command"), ("mcp", "browser-permission-mcp"), ("once", "browser-permission-once")] {
+        let mut app = permission::scene(kind);
+        app.surface.browser = true;
+        save(name, record_as(&temp.path().join(name), &mut app, SurfaceOptions::inline()), "\"permission\":");
+    }
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
     let mut app = staged("group").unwrap();

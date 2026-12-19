@@ -57,36 +57,42 @@
 .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] {
   margin-inline: calc(-1 * var(--approval-gutter)); padding: var(--theme-space-8) var(--approval-gutter);
   border-radius: 0 0 var(--theme-radius-card) var(--theme-radius-card);
-  flex-wrap: wrap; gap: var(--theme-space-6) var(--theme-space-8);
-  color: var(--theme-plan-approval-ink); background: var(--theme-plan-approval-band);
 }
-.cb-reader .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] > .cb-text {
+:where(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) {
+  --decision-ink: var(--theme-plan-approval-ink); --decision-fill: var(--theme-plan-approval-band);
+  --decision-primary-fill: var(--theme-plan-approval-ink); --decision-primary-ink: var(--theme-white);
+}
+:is(.cb-msg-body > .cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) {
+  flex-wrap: wrap; gap: var(--theme-space-6) var(--theme-space-8);
+  color: var(--decision-ink); background: var(--decision-fill);
+}
+.cb-reader :is(.cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] > .cb-text, .cb-decision-status) {
   display: flex; align-items: center; gap: var(--theme-space-6);
   font-size: var(--theme-detail-size); font-weight: var(--theme-semibold); white-space: nowrap;
 }
-.cb-row[data-role="collab.view.plan.approval"] > .cb-text::before {
+:is(.cb-row[data-role="collab.view.plan.approval"] > .cb-text, .cb-decision-status)::before {
   content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor;
 }
-.cb-row[data-role="collab.view.plan.approval"] > .cb-row {
+:is(.cb-row[data-role="collab.view.plan.approval"] > .cb-row, .cb-decision-actions) {
   flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-inline-start: auto; gap: var(--theme-space-8);
 }
-.cb-row[data-role="collab.view.plan.approval"] .cb-button {
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button {
   height: var(--theme-decision-button-height); min-height: var(--theme-decision-button-height);
   padding: 0 var(--theme-space-10); border-radius: var(--theme-decision-button-radius);
   font-size: var(--theme-ui-size); color: inherit; background: transparent;
 }
-.cb-row[data-role="collab.view.plan.approval"] .cb-button[data-variant="default"] { box-shadow: inset 0 0 0 1px currentColor; }
-.cb-row[data-role="collab.view.plan.approval"] .cb-button:is(:hover, :active) {
-  background: color-mix(in srgb, var(--theme-plan-approval-ink) 12%, transparent);
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="default"] { box-shadow: inset 0 0 0 1px currentColor; }
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button:is(:hover, :active) {
+  background: color-mix(in srgb, var(--decision-ink) 12%, transparent);
 }
-.cb-row[data-role="collab.view.plan.approval"] .cb-button:focus-visible { outline: 2px solid var(--theme-plan-approval-ink); outline-offset: 2px; }
-.cb-row[data-role="collab.view.plan.approval"] .cb-button[data-variant="primary"] {
-  color: var(--theme-white); background: var(--theme-plan-approval-ink); font-weight: var(--theme-semibold);
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button:focus-visible { outline: 2px solid var(--decision-ink); outline-offset: 2px; }
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"] {
+  color: var(--decision-primary-ink); background: var(--decision-primary-fill); font-weight: var(--theme-semibold);
 }
-.cb-row[data-role="collab.view.plan.approval"] .cb-button[data-variant="primary"]:is(:hover, :active) {
-  background: color-mix(in srgb, var(--theme-plan-approval-ink) 85%, var(--theme-white));
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"]:is(:hover, :active) {
+  background: color-mix(in srgb, var(--decision-primary-fill) 85%, var(--decision-primary-ink));
 }
-.cb-row[data-role="collab.view.plan.approval"] .cb-kbd { color: inherit; }
+:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-kbd { color: inherit; }
 @container (width <= 345px) {
   .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] > .cb-text { flex-basis: 100%; }
   .cb-row[data-role="collab.view.plan.approval"] > .cb-row { gap: var(--theme-space-6); }
