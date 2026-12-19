@@ -162,13 +162,23 @@ impl App {
         let chosen = self.surface.member_bar_peek.as_ref().and_then(|(name, show)| members.clone().find(|(_, a)| &a.name == name).map(|(i, a)| (i, a, *show)));
         let peek = chosen.map(|(_, a, _)| self.member_bar_detail(a, board));
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+        // A member whose plan waits for the person's approval also waits for them.
+        let plans: Vec<&str> = self
+            .review
+            .formal_plans
+            .iter()
+            .filter(|&(_, &waits)| waits)
+            .filter_map(|(&post, _)| self.entries.iter().rfind(|e| e.post == post && super::super::is_plan(e)).map(|e| e.who.as_str()))
+            .collect();
         ui::col()
             .key("member-bar")
             .role("collab.member-bar")
             .prop("peek", chosen.and_then(|(_, a, show)| show.then_some(&a.name)))
-            .children(
-                members.map(|(i, a)| tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a)).child(self.member_avatar(&a.name).key("avatar"))),
-            )
+            .children(members.map(|(i, a)| {
+                let card = tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a));
+                let card = if plans.contains(&a.name.as_str()) { card.prop("waiting", true) } else { card };
+                card.child(self.member_avatar(&a.name).key("avatar"))
+            }))
             .children(self.checklist(board, "topbar"))
             .children(peek)
             .on_action_with("tray.peek", move |a| Msg::MemberBarPeek { name: value(a), show: false })

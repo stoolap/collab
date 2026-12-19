@@ -473,14 +473,35 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.deepEqual(await task.locator("[data-state]").evaluateAll(nodes => nodes.map(el => el.dataset.state)),
         ["done", "active", "pending"]);
 
+      const plan = member("juniper");
+      assert.equal(await plan.getAttribute("data-waiting"), "true", "a plan that waits for the user marks its author");
+      assert.match(await plan.getAttribute("aria-label"), /^@juniper, waiting for you/);
       const pulse = capsule => capsule.evaluate(el => getComputedStyle(el, "::before").animationName);
-      for (const urgent of [waiting, failed]) {
+      const tint = async capsule => Number((await capsule.evaluate(el => getComputedStyle(el, "::before").backgroundColor)).match(/([\d.]+)\)$/)[1]);
+      for (const urgent of [waiting, plan, failed]) {
         assert.equal(await pulse(urgent), "none");
+        assert.ok(Math.abs(await tint(urgent) - .14) < .005, "with reduced motion the tint stays at 14%");
         assert.notEqual(await urgent.locator(".sf-member-avatar").evaluate(el => getComputedStyle(el, "::after").content), "none");
       }
       await page.emulateMedia({ reducedMotion: "no-preference" });
-      for (const urgent of [waiting, failed]) assert.notEqual(await pulse(urgent), "none");
+      for (const urgent of [waiting, plan, failed]) assert.notEqual(await pulse(urgent), "none");
       assert.equal(await pulse(worker), "none");
+      // Hold the plan's pulse at its high and low points.
+      const hold = at => plan.evaluate((el, at) => {
+        const [animation] = el.getAnimations({ subtree: true }).filter(a => a.animationName === "sf-member-pulse");
+        const timing = animation.effect.getComputedTiming();
+        animation.pause();
+        animation.currentTime = at * timing.duration;
+        return [timing.duration, timing.direction, getComputedStyle(el, "::before").animationTimingFunction];
+      }, at);
+      const [duration, direction, easing] = await hold(0);
+      assert.deepEqual([direction, easing], ["alternate", "ease-in-out"]);
+      assert.ok(2 * duration >= 2400, "one full pulse takes at least 2.4 s");
+      assert.ok(Math.abs(await tint(plan) - .14) < .005, "the pulse starts at 14%");
+      await capture(page, shots, `paper-kite-member-pulse-high-${scheme}`);
+      await hold(1);
+      assert.ok(Math.abs(await tint(plan) - .07) < .005, "the pulse eases down to 7%, never to no tint");
+      await capture(page, shots, `paper-kite-member-pulse-low-${scheme}`);
       await page.emulateMedia({ reducedMotion: "reduce" });
 
       const dock = reader.locator(".sf-dock");

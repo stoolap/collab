@@ -319,6 +319,11 @@ fn paper_kite_member_bar_scenes() {
         store.add_task(44, "Compare the retired format", "robin", Some(42), None).unwrap();
         assert!(store.drop_task(44, "robin", "Format retired.", &mut String::new()).unwrap().is_none());
     });
+    // juniper's plan waits for the person's approval
+    let text = "1. Compare the archived headers";
+    let plan = app.entry("juniper", None, crate::tui::Kind::Post { to_me: true }, format!("[plan] {text}"), text.into());
+    app.entries[plan].post = 900;
+    app.review.formal_plans.insert(900, true);
     let root = Path::new("/projects/paper-kite");
     let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
     for (scene, panel, peek, marker) in [

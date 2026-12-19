@@ -73,11 +73,9 @@
 .sf-member-capsule::before {
   content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
 }
-.sf-member-capsule:is([data-status="running"], [data-status="failed"])::before {
+.sf-member-capsule:is([data-status="running"], [data-status="failed"], [data-waiting])::before {
   background: color-mix(in srgb, var(--member-ink) 14%, transparent);
 }
-.sf-member-bar .sf-member-capsule:is([data-waiting], [data-status="failed"]) { background: color-mix(in srgb, var(--member-ink) 8%, transparent); }
-.sf-member-capsule:is([data-waiting], [data-status="failed"])::before { background: color-mix(in srgb, var(--member-ink) 7%, transparent); }
 .sf-member-capsule:is(:hover, [aria-expanded="true"]) { box-shadow: inset 0 0 0 1px var(--member-ink); }
 .sf-member-capsule:is([data-status="stopped"], [data-status="queued"]) .sf-member-name { color: var(--theme-muted); }
 .sf-member-avatar { position: relative; flex: none; }
@@ -90,7 +88,8 @@
   .sf-member-capsule:is([data-waiting], [data-status="failed"])::before,
   .sf-member-edge-mark i::before { animation: sf-member-pulse var(--theme-motion-breathe) ease-in-out infinite alternate; }
 }
-@keyframes sf-member-pulse { to { opacity: 0; } }
+/* A gentle pulse: the tint eases between 14% and 7% and never fades out. */
+@keyframes sf-member-pulse { to { background: color-mix(in srgb, var(--member-ink) 7%, transparent); } }
 .sf-member-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-member-meter {
   display: block; inline-size: 36px; flex: none; block-size: var(--theme-space-6); border-radius: var(--theme-meter-radius);

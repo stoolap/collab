@@ -7117,6 +7117,24 @@ fn web_member_bar_moves_only_members_and_the_board_pill() {
 }
 
 #[test]
+fn web_member_bar_marks_a_plan_that_waits_for_the_person() {
+    let mut app = queued_tray();
+    let plan = app.entry("idle", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+    app.entries[plan].post = 7;
+    let waiting = |app: &App| -> Vec<String> {
+        let bar = app.member_bar("").to_json();
+        bar["c"].as_array().unwrap().iter().filter(|card| card["p"]["waiting"] == true).map(|card| card["p"]["ref"].as_str().unwrap().to_owned()).collect()
+    };
+    app.review.formal_plans.insert(7, true);
+    assert_eq!(waiting(&app), ["idle"]);
+    // Tern's tray keeps its cards as before
+    assert!(tray_cards(&app).iter().all(|card| card["p"].get("waiting").is_none()));
+    // its verdict ends the wait
+    app.review.formal_plans.insert(7, false);
+    assert!(waiting(&app).is_empty());
+}
+
+#[test]
 fn web_member_peek_does_not_change_the_tern_frame() {
     use serde_json::json;
 
