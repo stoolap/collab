@@ -160,7 +160,7 @@ function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeVi
       </div>}
     </div>
     {(cost !== undefined || branch) && <div className="sf-member-detail-foot">
-      {branch && <span>{text(branch.name)}{ahead || behind ? ` · ${ahead} ahead, ${behind} behind` : " · up to date"}</span>}
+      {branch && <span className="sf-member-branch"><span aria-hidden="true"><Icon name="git-branch" /></span>{text(branch.name)}{ahead || behind ? ` · ${ahead} ahead, ${behind} behind` : " · up to date"}</span>}
       {cost !== undefined && <span>${cost.toFixed(2)}</span>}
     </div>}
   </>;

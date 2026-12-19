@@ -152,6 +152,8 @@
 .sf-member-detail-body:empty { display: none; }
 .sf-member-detail-section { padding: var(--theme-space-8) var(--theme-space-14); }
 .sf-member-detail-section + .sf-member-detail-section, .sf-member-detail-foot { border-block-start: var(--theme-panel-divider); }
+.sf-member-branch { display: inline-flex; align-items: center; gap: var(--theme-space-4); min-inline-size: 0; }
+.sf-member-branch .ico { flex: none; inline-size: 1em; block-size: 1em; }
 .sf-member-detail-heading {
   display: flex; justify-content: space-between; gap: var(--theme-task-label-gap);
   color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); font-weight: var(--theme-semibold);

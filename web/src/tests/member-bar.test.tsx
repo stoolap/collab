@@ -83,6 +83,7 @@ test("the member card says what the member does in its head and parts the rest i
   expect(card.querySelectorAll(".sf-member-effort i[data-lit]")).toHaveLength(3);
   expect(within(card).getByText("Thinking").hasAttribute("data-thinking")).toBe(true);
   expect(card.querySelector(".sf-member-detail-foot")?.textContent).toBe("collab/cedar · 2 ahead, 1 behind$12.40");
+  expect(card.querySelector(".sf-member-branch > [aria-hidden='true'] svg")).not.toBeNull();
   expect([...card.querySelectorAll(".sf-member-actions button")].map(el => el.getAttribute("aria-label")))
     .toEqual(["Steer @cedar's current turn", "Open @cedar's conversation", "Stop @cedar's current turn"]);
 });

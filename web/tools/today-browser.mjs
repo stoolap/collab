@@ -548,6 +548,11 @@ async function captureMemberBar(base, browser, corpus, shots) {
       for (const text of ["writer", "· fixture-model", "Compare the saved batches", "Compare the headers", "$0.25 over budget", "STEP 2/3",
         "RECENT ACTIVITY", "headers.csv", "1 CALL", "collab/pebble", "$12.40", "70% · 70k of 100k", "warm", "high"]) assert.ok(fields.includes(text), `detail shows ${text}`);
       assert.equal(await detail.locator(".sf-member-detail-section").count(), 3, "gauges, task and recent activity each have a section");
+      assert.ok(await detail.locator(".sf-member-branch .ico").evaluate(icon => {
+        const foot = icon.closest(".sf-member-detail-foot"), size = parseFloat(getComputedStyle(foot).fontSize);
+        return Math.abs(icon.getBoundingClientRect().height - size) < 1 && getComputedStyle(icon).color === getComputedStyle(foot).color
+          && icon.closest("[aria-hidden='true']") !== null;
+      }), "a git branch icon at the text's height and in the foot's colour stands before the branch, hidden from screen readers");
       assert.ok(await detail.locator(".sf-member-effort i[data-lit]").first().evaluate(el =>
         getComputedStyle(el).backgroundColor === getComputedStyle(el.closest(".sf-member-detail").querySelector(".sf-member-detail-meter i")).backgroundColor),
       "effort steps are lit in the context bar's colour");
