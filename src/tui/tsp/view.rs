@@ -563,6 +563,7 @@ impl App {
             Some((Panel::Inbox, _)) if let Some(i) = self.reply_index() => {
                 // its whole conversation, oldest first: what it answers and
                 // the answers to it, the person's own at the other side
+                let narrow = self.surface.cols != 0 && super::transcript::phone(self.surface.cols);
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
                     let m = ui::message().key(e.serial).prop("time", time).prop("chatPart", "reply");
@@ -571,8 +572,7 @@ impl App {
                         _ => super::transcript::with_copy(m)
                             .prop("author", format!("@{}", e.who))
                             .prop("side", "start")
-                            // the md sheet is narrow: each post takes the line
-                            .variant(ui::MessageVariant::Auto)
+                            .variant(if web { super::transcript::member_variant(e, narrow, || &body) } else { ui::MessageVariant::Auto })
                             .avatar(self.member_avatar(&e.who)),
                     };
                     let m = m.child(ui::md(body).key("t"));

@@ -487,9 +487,20 @@ fn sdk_web_screen_corpus() {
         save(name, record(&temp.path().join(name), &mut app), marker);
     }
 
-    let mut browser = staged("message").unwrap();
-    browser.surface.browser = true;
-    save("browser-reply", record_as(&temp.path().join("browser-reply"), &mut browser, SurfaceOptions::inline()), "\"ref\":\"reply:");
+    for (name, cols) in [("browser-reply", 180), ("browser-reply-phone", 48), ("browser-reply-table", 180)] {
+        let mut app = staged("message").unwrap();
+        app.tern = true;
+        app.surface.browser = true;
+        app.surface.cols = cols;
+        if name == "browser-reply-table" {
+            let entry = app.entries.iter_mut().find(|e| e.post == 3).unwrap();
+            let table = "@robin Saved export:\n\n| Batch | Rows |\n| --- | --- |\n| North | 16 |\n| South | 28 |";
+            entry.text = format!("[review] {table}");
+            entry.detail = table.into();
+        }
+        let log = record_view(&temp.path().join(name), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+        save(name, log, "\"ref\":\"reply:");
+    }
     let mut browser = staged("group").unwrap();
     browser.surface.browser = true;
     browser.input.set("@".into());

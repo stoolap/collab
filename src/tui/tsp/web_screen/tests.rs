@@ -229,6 +229,14 @@ fn paper_kite_live_scene() {
     // My messages by keys from an empty composer: ↓ picks the second row, Enter opens it, Esc goes back to the list.
     use crossterm::event::{KeyCode, KeyEvent};
     let (mut app, now) = paper_kite_scene(true);
+    app.posted(crate::runtime::hub::Posted {
+        id: 901,
+        author: "finch".into(),
+        kind: "finding".into(),
+        body: "@robin The export headers match the comparison report.".into(),
+        mentions: vec!["robin".into()],
+        about: Default::default(),
+    });
     app.input.set(String::new());
     app.panel = Some((Panel::Inbox, 0));
     assert!(app.inbox().len() >= 2, "My messages needs two rows");

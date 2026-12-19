@@ -2,3 +2,11 @@
  * gets too, draws the choice card's row line in its own ink; the Web uses its one line colour. The
  * extra class outweighs the program sheet's selector. */
 .cb-host [data-role="collab.choice"] > .cb-row { border-top-color: var(--theme-line); }
+
+.cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-variant="bubble"][data-side="start"] > .cb-msg-body {
+  max-width: 100%;
+}
+/* Keep the outgoing tail inside the thread's scrollport. */
+.cb-reader [data-role="collab.inbox"] .cb-scroll-view:has(> .cb-message[data-chat-part="reply"][data-side="end"]) {
+  padding-inline-end: var(--theme-space-6);
+}

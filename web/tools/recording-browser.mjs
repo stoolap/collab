@@ -125,7 +125,7 @@ export async function verifyReaderTypography({ corpus, shots, capture, evaluate,
     for (const record of records) if (record.verb === "o") record.body.mode = "inline";
     for (const [width, dark] of [[1440, false], [1440, true], [360, false], [360, true]]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, { liveMemberBar: ${name === "browser-reply"} })`);
       if (shots) await capture(`reader-type-${name}-${width}-${dark ? "dark" : "light"}`);
       const actual = await evaluate(`(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -160,42 +160,64 @@ export async function verifyReaderTypography({ corpus, shots, capture, evaluate,
 
 export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send }) {
   if (!corpus) return;
-  const records = withoutClose(join(corpus, "browser-reply.jsonl"));
-  const layer = records.flatMap(r => r.verb === "f" ? r.body.ops : []).find(op => op[0] === "add" && op[1] === "layer")[4];
-  const panel = layer.c.find(n => n.id === "layer.inbox");
-  const thread = panel.c.find(n => n.id === "layer.inbox.thread");
   const path = "/fixtures/attachments/" + "a79d".repeat(20) + "/Screenshot 2026-12-17 at 22.05.48.png";
-  const own = (key, text) => {
-    const id = `${thread.id}.${key}`;
-    return { id, k: "message", p: { key, author: "you", side: "end", chatPart: "reply", time: "21:08" },
-      c: [{ id: `${id}.t`, k: "md", p: { text } }] };
-  };
-  thread.c[0].c.find(n => n.k === "md").p.text = `> ${path}\n\nI checked the alignment. The message below is the next reply.`;
-  thread.c.unshift(own("before", `Check the alignment in ${path}.`));
-  thread.c.push(own("after", "The next message uses the same reply composer."));
   try {
-    for (const width of [360, 1440]) {
+    for (const { name, width, min, table } of [
+      { name: "desktop", width: 1440 }, { name: "minimum", width: 1440, min: true },
+      { name: "phone", width: 390 }, { name: "table", width: 1440, table: true },
+    ]) {
+      const suffix = table ? "-table" : width === 390 ? "-phone" : "";
+      const records = withoutClose(join(corpus, `browser-reply${suffix}.jsonl`));
+      const layer = records.flatMap(r => r.verb === "f" ? r.body.ops : []).find(op => op[0] === "add" && op[1] === "layer")[4];
+      const panel = layer.c.find(n => n.id === "layer.inbox");
+      const thread = panel.c.find(n => n.id === "layer.inbox.thread");
+      const own = (key, text) => {
+        const id = `${thread.id}.${key}`;
+        return { id, k: "message", p: { key, author: "you", side: "end", chatPart: "reply", time: "21:08" },
+          c: [{ id: `${id}.t`, k: "md", p: { text } }] };
+      };
+      if (!table) thread.c[0].c.find(n => n.k === "md").p.text = `> ${path}\n\nI checked the alignment. The message below is the next reply.`;
+      thread.c.unshift(own("before", `Check the alignment in ${path}.`));
+      thread.c.push(own("after", "The next message uses the same reply composer."));
       await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
       for (const dark of [false, true]) {
-        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
-        if (shots) await capture(`reply-rhythm-${width}-${dark ? "dark" : "light"}`);
+        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, { liveMemberBar: true })`);
         const actual = await evaluate(`(() => {
           const root = document.querySelector('.tsp-surface').shadowRoot;
           const panel = root.querySelector('[data-id="layer.inbox"]');
+          const card = panel.querySelector('.cb-ov-card');
+          if (${Boolean(min)}) panel.style.setProperty('--ov-size', '320px');
           const view = panel.querySelector('.cb-scroll-view');
           const port = view.getBoundingClientRect();
-          const [, member, next] = view.querySelectorAll('.cb-msg-body');
-          const range = document.createRange();
-          range.selectNodeContents(member.querySelector('blockquote p'));
-          const lines = [...range.getClientRects()];
           const box = el => el.getBoundingClientRect();
+          const [, member, next] = view.querySelectorAll('.cb-msg-body');
+          const quote = member.querySelector('blockquote p');
+          const range = document.createRange();
+          if (quote) range.selectNodeContents(quote);
+          const lines = quote ? [...range.getClientRects()] : [];
+          const row = member.parentElement;
+          const avatar = box(row.querySelector('.cb-msg-pic'));
+          const body = box(member);
+          const style = getComputedStyle(member);
+          const tail = getComputedStyle(member, '::before');
           const editor = box(panel.querySelector('.cb-ov-foot .cb-editor'));
-          return { quoteFits: lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
+          return { variant: row.dataset.variant, panelWidth: Math.round(box(card).width),
+            quoteFits: !quote || lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
             overflow: view.scrollWidth - view.clientWidth, gap: box(next).top - box(member).bottom,
-            composerFits: editor.height > 0 && editor.top >= port.bottom && editor.bottom <= box(panel.querySelector('.cb-ov-card')).bottom };
+            pageOverflow: document.documentElement.scrollWidth - innerWidth,
+            composerFits: editor.height > 0 && editor.top >= port.bottom && editor.bottom <= box(card).bottom,
+            hasTable: Boolean(member.querySelector('table')),
+            usesColumn: Math.abs(body.right - box(row).right) < 1,
+            tail: tail.content === 'none' ? null : [tail.left, tail.height, tail.backgroundColor === style.backgroundColor, body.left - 6 >= port.left],
+            shape: row.dataset.variant === 'bubble' ? [avatar.width, body.left - avatar.right, style.borderRadius] : null };
         })()`);
-        // The same member reply and next bubble are 46 px apart in Tern.
-        assert.deepEqual(actual, { quoteFits: true, overflow: 0, gap: 46, composerFits: true }, `reply rhythm at ${width}px, ${dark ? "dark" : "light"}`);
+        const bubble = !table && width !== 390;
+        const label = `${name}, ${dark ? "dark" : "light"}`;
+        assert.deepEqual(actual, { variant: bubble ? "bubble" : "auto", panelWidth: min ? 320 : Math.min(width, 400),
+          quoteFits: true, overflow: 0, gap: 46, pageOverflow: 0, composerFits: true, hasTable: Boolean(table), usesColumn: true,
+          tail: bubble ? ["-6px", "8px", true, true] : null,
+          shape: bubble ? [28, 12, "0px 12px 12px"] : null }, label);
+        if (shots) await capture(`inbox-bubbles-${name}-${dark ? "dark" : "light"}`);
       }
     }
   } finally {
