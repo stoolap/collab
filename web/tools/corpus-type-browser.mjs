@@ -50,6 +50,10 @@ function typeErrors(root) {
     if (within('.cb-picker-pv .cb-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .cb-button')) return [12, 18, 500];
     // The approval card's question is medium, as in Tern's chat.
     if (within('.st-ask .cb-tool-title')) return weight(ui, 500);
+    if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title')) return [16, 20, 600];
+    if (within('.cb-member-name')) return weight(detail, 600);
+    if (within('.cb-member-task')) return within('button') ? weight(detail, 500) : detail;
+    if (within('.cb-background-mark')) return weight(detail, 500);
     if (within('.cb-msg-author, .cb-ov-title, .cb-agent-name, .cb-ck-item.st-active .cb-ck-t, .cb-ck-ph .t, .cb-empty-title, .cb-picker-title .t, .cb-tape-insp-title, .cb-tape-nm, .cb-section-head .cb-head, [data-role="omp.tray.name"], [data-role="omp.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
     if (within('.cb-stat-label, .cb-ck-pill, .cb-ck-ph .n, .cb-tray-word, .cb-seg.cb-act .cb-seg-t, .cb-picker-scope .meta, .cb-picker-tab .n, .cb-picker-schip, .cb-picker-lv-step')) return weight(detail, 500);
     if (within('.cb-tape-time, .cb-tape-eyebrow, .cb-tape-axis-h, .cb-picker-gl, .cb-picker-sgh')) return weight(detail, 600);
@@ -136,7 +140,7 @@ export async function verifyCorpusTypography({ corpus, evaluate, send, shots }) 
       for (const record of records) if (record.verb === 'o') record.body.mode = 'inline';
       for (const [width, dark] of [[1440, false], [1440, true], [360, false], [360, true]]) {
         await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
-        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, { liveMemberBar: true })`);
         const actual = await evaluate(`(${typeErrors})(document.querySelector('.tsp-surface').shadowRoot)`);
         if (actual.length) errors.push({ name, width, dark, elements: actual });
       }

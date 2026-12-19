@@ -407,6 +407,7 @@ export async function verifyContent(evaluate) {
 export async function installRecordingPage(evaluate) {
   await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
+    const { memberBar } = await import('/src/tsp/kinds/member-bar.tsx');
     const { Surfaces } = await import('/src/engine/surfaces.ts');
     const { scopeSheet } = await import('/src/tsp/sheet.ts');
     const host = document.createElement('main');
@@ -502,11 +503,12 @@ export async function installRecordingPage(evaluate) {
       for (const id of surface.roots) visit(id);
       return errors;
     }
-    window.drawRecording = async (records, sheetText, dark = false, reader = false) => {
+    window.drawRecording = async (records, sheetText, dark = false, reader = false, { liveMemberBar = false } = {}) => {
       window.recording?.dispose();
       let kinds;
       window.recordingSent = [];
-      window.recording = mountTsp(host, { dark, reader, send: message => {
+      const roles = liveMemberBar ? { 'collab.member-bar': memberBar } : undefined;
+      window.recording = mountTsp(host, { dark, reader, roles, send: message => {
         window.recordingSent.push(message);
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });
