@@ -458,6 +458,15 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.match(await failed.getAttribute("aria-label"), /@wren.*failed/i);
       assert.match(await worker.getAttribute("aria-label"), /@pebble.*working.*70%/i);
       assert.equal(await worker.locator(".sf-member-meter").getAttribute("data-warn"), "true", "warn at 70% context");
+      for (const [name, percent] of [["finch", 0], ["juniper", 40], ["reed", 75], ["wren", 95]]) {
+        const capsule = member(name), meter = capsule.locator(".sf-member-meter");
+        const { width, height } = await meter.boundingBox();
+        assert.deepEqual([width, height], [36, 6]);
+        assert.equal(await meter.getAttribute("data-warn"), percent >= 70 ? "true" : null);
+        assert.equal(await meter.getAttribute("data-error"), percent >= 90 ? "true" : null);
+        assert.ok(Math.abs((await meter.locator("i").boundingBox()).width - (width - 2) * percent / 100) < 0.1);
+        if (percent > 0) assert.match(await capsule.getAttribute("aria-label"), new RegExp(`context ${percent}%$`));
+      }
       await fullyShown(task, "top task count includes the parent but not its dropped child");
       assert.deepEqual((await task.locator("[data-state]").evaluateAll(nodes => nodes.map(el => el.dataset.state))).sort(),
         ["active", "done", "pending"]);
@@ -499,9 +508,21 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await worker.focus();
       await page.keyboard.press("Escape");
       await detail.waitFor({ state: "hidden" });
-      await task.hover();
-      await fullyShown(bar.locator(".sf-member-checklist").getByText("Compare the headers", { exact: false }), "checklist opens on hover");
-      await capture(page, shots, `paper-kite-member-checklist-${scheme}`);
+      const checkTaskList = async size => {
+        await task.hover();
+        const list = bar.locator(".sf-member-checklist");
+        await fullyShown(list.getByText("Compare the headers", { exact: false }), "checklist opens on hover");
+        const [popup, anchor, frame] = await Promise.all([list.boundingBox(), task.boundingBox(), bar.boundingBox()]);
+        assert.ok(Math.abs(popup.x + popup.width - anchor.x - anchor.width) <= 1, "checklist ends at the right edge of the task area");
+        assert.ok(Math.abs(popup.y - frame.y - frame.height) <= 1, "checklist starts at the bottom of the bar");
+        assert.ok(popup.x >= 0 && popup.x + popup.width <= page.viewportSize().width, "checklist fits the viewport");
+        assert.deepEqual(await task.evaluate(button => {
+          const style = getComputedStyle(button);
+          return [style.paddingInlineStart, style.paddingInlineEnd, style.whiteSpace];
+        }), ["8px", "8px", "nowrap"]);
+        await capture(page, shots, `paper-kite-member-checklist${size}-${scheme}`);
+      };
+      await checkTaskList("");
       await page.mouse.move(400, 180);
 
       const geometry = async () => [await bar.boundingBox(), await strip.boundingBox(), await worker.boundingBox(), await task.boundingBox()];
@@ -535,6 +556,9 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await page.setViewportSize({ width: 390, height: 844 });
       assert.equal((await bar.boundingBox()).height, 44);
       await fullyShown(task, "task count fits at 390 px");
+      await checkTaskList("-narrow");
+      await page.mouse.move(200, 180);
+      await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
       const arrow = bar.getByRole("button", { name: "Scroll members right" }).and(bar.locator('[data-severity="failed"]'));
       await fullyShown(arrow, "hidden failed member signals on the right arrow");
       await capture(page, shots, `paper-kite-member-overflow-${scheme}`);

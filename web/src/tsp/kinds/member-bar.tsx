@@ -18,7 +18,7 @@ function Capsule({ card, child, useNodeValue, ...attrs }: Pick<NodeView, "child"
   return <button {...attrs} className="sf-member-capsule" type="button" data-member={card.ref} data-status={card.status}
     data-waiting={card.waiting || undefined} aria-label={name}>
     <span className="sf-member-avatar">{child(part(card, "avatar"))}</span><span className="sf-member-name">{card.ref}</span>
-    <span className="sf-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined}>
+    <span className="sf-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>
       <i style={{ "--sf-member-share": Math.min(1, value ?? 0) } as CSSProperties} /></span>
   </button>;
 }

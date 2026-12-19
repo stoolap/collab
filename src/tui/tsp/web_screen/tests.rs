@@ -290,6 +290,10 @@ fn paper_kite_member_bar_scenes() {
     let (mut app, now) = paper_kite_scene(false);
     app.tern = true;
     app.agents[2].status = Status::NotStarted;
+    for (index, context) in [(1, 0), (4, 40_000), (5, 75_000), (6, 95_000)] {
+        app.agents[index].context = context;
+        app.agents[index].window = 100_000;
+    }
     app.agent_event(6, AgentEvent::LaunchFailed("The local export checker could not start.".into()));
     app.agent_event(3, AgentEvent::ToolUse { id: "read-headers".into(), name: "Read".into(), input: json!({"file_path":"fixtures/headers.csv"}) });
     app.agent_event(3, AgentEvent::ToolResult { id: "read-headers".into(), is_error: false, text: "id,total".into() });
