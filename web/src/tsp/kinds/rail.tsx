@@ -122,6 +122,7 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const count = entry.count ? railCount(value) : undefined;
   const name = count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
   const title = attrs.title ?? text(p.title);
+  const description = title && title !== name ? `${name} · ${title}` : name;
   const state = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
   return <div {...attrs} className={`${attrs.className} sf-rail-item`} ref={element} tabIndex={0} aria-label={name}
     role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state}
@@ -129,6 +130,9 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
     <Icon name={p.icon ?? entry.icon} />
     <span className="sf-rail-label" aria-hidden="true">{label}</span>
     {count && <span className="sf-rail-count" aria-hidden="true">{count}</span>}
-    <span id={tip} className="sf-rail-tip" role="tooltip">{name}{title && title !== name ? ` · ${title}` : ""}</span>
+    <span id={tip} className="sf-rail-tip" role="tooltip" aria-label={description}>
+      <strong>{label}{count ? ` · ${count}` : ""}</strong>
+      {title && title !== label && title !== name ? <span className="sf-rail-tip-detail">{title}</span> : null}
+    </span>
   </div>;
 }

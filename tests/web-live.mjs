@@ -423,11 +423,33 @@ async function verifyProjectFolder() {
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await until("Project files moves to the closed rail", () => dom(`${rail}?.contains(${folder}) && ${rail}.offsetWidth === 48`));
   assert.equal(await dom(`${root}.querySelectorAll('[data-id="${id}"]').length`), 1);
+  const tooltipFits = item => dom(`(() => {
+    const tip = ${item}.querySelector('[role="tooltip"]');
+    const box = tip.getBoundingClientRect(), edge = ${rail}.getBoundingClientRect().right;
+    return tip.checkVisibility() && Math.abs(box.left - edge - 8) < 1 &&
+      box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight && !${item}.hasAttribute('title');
+  })()`);
   await dom(`${folder}.focus()`);
+  const firstTipFits = await tooltipFits(folder);
   await key("Tab", 9);
   assert.equal(await dom(`${root}.activeElement?.getAttribute('aria-label')`), "Members, 2");
-  assert(await dom(`${root}.activeElement.querySelector('[role="tooltip"]').checkVisibility() &&
-    ${root}.activeElement.querySelector('[role="tooltip"]').textContent.includes('Ctrl+O')`));
+  const member = `${root}.activeElement`;
+  for (const scheme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    await shot(`web-rail-members-tooltip-${scheme}`);
+  }
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  assert(firstTipFits, "The first rail tooltip floats inside the window when closed");
+  assert(await tooltipFits(member));
+  assert(await dom(`(() => {
+    const [name, detail] = ${member}.querySelector('[role="tooltip"]').children;
+    return name.textContent === 'Members · 2' && detail.textContent.includes('Ctrl+O') &&
+      name.getBoundingClientRect().bottom <= detail.getBoundingClientRect().top &&
+      detail.offsetHeight === parseFloat(getComputedStyle(detail).lineHeight);
+  })()`));
+  const { nodes: accessible } = await send("Accessibility.getFullAXTree");
+  const memberButton = accessible.find(node => node.role?.value === "button" && node.name?.value === "Members, 2");
+  assert.match(memberButton?.description?.value ?? "", /^Members, 2 · Each member's model and effort\s+Ctrl\+O$/);
   const expand = `${rail}.querySelector('button[aria-label="Expand toolbar"]')`;
   const expandTip = `${expand}.querySelector('[role="tooltip"]')`;
   const tipVisible = `${expandTip}?.checkVisibility() && ${expandTip}.textContent === 'Expand toolbar'`;
@@ -441,10 +463,18 @@ async function verifyProjectFolder() {
   assert(!(await dom(tipVisible)), "The hint hides when the pointer leaves");
   for (let i = 0; i < 3; i++) await key("Tab", 9); // Spend, branch, then the toggle.
   assert(await dom(`${tipVisible} && ${root}.activeElement === ${expand}`), "Tab shows the Expand toolbar hint");
+  assert(await tooltipFits(expand), "The last rail tooltip floats inside the window when closed");
   await shot("web-rail-expand-tooltip");
   await click(expand);
   await until("the rail expands without overlaying the composer", () => dom(`${rail}.offsetWidth === 232 &&
     ${rail}.getBoundingClientRect().right <= ${root}.querySelector('[data-composer-part="composer"]').getBoundingClientRect().left`));
+  assert(await tooltipFits(`${rail}.querySelector('button[aria-label="Collapse toolbar"]')`), "The last tooltip fits when open");
+  await dom(`${folder}.focus()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 24, y: 65 });
+  assert(await tooltipFits(folder), "The first tooltip fits when open");
+  assert.equal(await dom(`getComputedStyle(${rail}.querySelector('.sf-rail-brand b')).fontSize`), "16px");
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 380, y: 12 });
+  await shot("web-rail-expanded-wordmark");
   await click(folder);
   const panel = `${root}?.querySelector('.sf-file-sheet:not(.sf-sheet-exit) .sf-file-card')`;
   const copy = `${panel}?.querySelector('button[aria-label="Copy project path"]')`;
@@ -603,6 +633,13 @@ async function manualUpdates(baseline, live) {
   const inbox = `${root}?.querySelector('.sf-overlay.side-right[data-id="layer.inbox"][data-beside]')`;
   await click(messages);
   await until("My messages opens beside the conversation", () => dom(`Boolean(${inbox})`));
+  for (const scheme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    const fills = await dom(`[${root}.querySelector('.sf-rail'), ${inbox}.querySelector('.sf-ov-card')].map(node => getComputedStyle(node).backgroundColor)`);
+    assert.equal(fills[0], fills[1], `Rail matches the docked panel in ${scheme} theme`);
+    await shot(`web-rail-and-messages-${scheme}`);
+  }
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await key("Escape", 27);
   await until("My messages closes and returns focus", () => dom(`!${inbox} && ${root}.activeElement === ${messages}`));
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
