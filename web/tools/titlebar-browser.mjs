@@ -42,6 +42,16 @@ async function installApp(base, context, withOverlay) {
   return appPage;
 }
 
+async function toggleOverlay(page, active) {
+  // Click the Linux Chromium control outside the web contents. Override its inset for other builds.
+  const inset = Number(process.env.TITLEBAR_TOGGLE_INSET ?? 168);
+  const [x, y] = await page.evaluate(inset => [screenX + outerWidth - inset, screenY + 14], inset);
+  await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y}`, "click", "1"], { timeout: 5000 });
+  await page.waitForFunction(([query, active]) => matchMedia(query).matches === active && navigator.windowControlsOverlay.visible === active,
+    [overlay, active]);
+  await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y + 440}`], { timeout: 5000 });
+}
+
 export async function verifyTitlebar(base, context, corpus, shots) {
   await mkdir(shots, { recursive: true });
   const [closed, detail, unpeek, panel] = await Promise.all(["closed", "detail", "unpeek", "panel"].map(scene =>
@@ -57,16 +67,6 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     const worker = bar.locator('[data-member="pebble"]');
     const state = () => page.evaluate(query => ({ active: matchMedia(query).matches,
       visible: navigator.windowControlsOverlay.visible, rect: navigator.windowControlsOverlay.getTitlebarAreaRect().toJSON() }), overlay);
-    const toggle = async active => {
-      // Click the Linux Chromium control outside the web contents. The inset is
-      // for the test window at scale 1; set TITLEBAR_TOGGLE_INSET for other Chrome builds.
-      const inset = Number(process.env.TITLEBAR_TOGGLE_INSET ?? 168);
-      const [x, y] = await page.evaluate(inset => [screenX + outerWidth - inset, screenY + 14], inset);
-      await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y}`, "click", "1"], { timeout: 5000 });
-      await page.waitForFunction(([query, active]) => matchMedia(query).matches === active && navigator.windowControlsOverlay.visible === active,
-        [overlay, active]);
-      await exec("xdotool", ["mousemove", "--sync", `${x}`, `${y + 440}`], { timeout: 5000 });
-    };
     const bounds = async rect => {
       const box = await bar.boundingBox();
       assert.equal(box.height, 44);
@@ -132,7 +132,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       off.set(scheme, await bar.screenshot());
       await captureWindow(page, shots, `off-${scheme}`);
     }
-    await toggle(true);
+    await toggleOverlay(page, true);
     await page.waitForFunction(bar => {
       const rect = navigator.windowControlsOverlay.getTitlebarAreaRect();
       return bar.getBoundingClientRect().right <= rect.right + 1;
@@ -156,7 +156,7 @@ export async function verifyTitlebar(base, context, corpus, shots) {
     await bar.locator(".sf-member-checklist").waitFor();
     await page.mouse.click(700, 175);
     await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
-    await toggle(false);
+    await toggleOverlay(page, false);
     assert.equal(await page.evaluate(() => performance.timeOrigin), documentId, "the Chromium button does not reload Paper Kite");
     assert.deepEqual(await railBox(), offRail, "the off-mode rail returns to its original bounds");
     for (const scheme of ["light", "dark"]) {
@@ -265,5 +265,118 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       }
     }, "light", 1, { appPage });
     console.log("Standalone member bar matches the baseline in both themes.");
+  }
+  await verifyModalTitlebar(base, context, corpus, shots, closed);
+}
+
+const frames = recording => Array.from(recording.toString().matchAll(/\x1b_tsp;f;([^\x1b]+)\x1b\\/g), match => JSON.parse(match[1]));
+
+async function verifyModalTitlebar(base, context, corpus, shots, closed) {
+  const panels = await Promise.all([['usage', 'spend'], ['help', 'keys'], ['picker', 'members']].map(async ([name, key]) => {
+    const recording = await readFile(join(corpus, `paper-kite-titlebar-${name}.tsp`));
+    const layer = frames(recording).flatMap(frame => frame.ops).find(op => op[0] === "add" && op[1] === "layer")[4];
+    return [name, layer.c.find(node => node.id === `layer.${key}`)];
+  }));
+  const baseFrame = frames(closed).at(-1);
+  const url = process.env.TITLEBAR_MODAL_BASELINE_URL;
+  const collect = async (base, before) => {
+    const boxes = {};
+    const app = await installApp(base, context, true);
+    for (const appPage of [app, await context.newPage()]) {
+      const installed = appPage === app;
+      const cdp = await context.newCDPSession(appPage);
+      const { windowId } = await cdp.send("Browser.getWindowForTarget");
+      const resize = async (width, height) => {
+        await cdp.send("Browser.setWindowBounds", { windowId, bounds: { width, height } });
+        await appPage.waitForFunction(([w, h]) => outerWidth === w && outerHeight === h, [width, height]);
+      };
+      const readme = "# Paper Kite\n\n" + "- Compare the saved export.\n".repeat(48);
+      await appPage.route("**/file", async route => {
+        assert.deepEqual(route.request().postDataJSON(), { path: "README.md" });
+        await route.fulfill({ contentType: "text/plain", headers: { "Content-Length": `${readme.length}` }, body: readme });
+      });
+      let socket, open, seq = baseFrame.s;
+      const send = (...ops) => socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: baseFrame.sf, s: ++seq, ops })}\x1b\\`));
+      await withScene(context, base, closed, async (page, reader) => {
+        const bar = reader.locator(".sf-member-bar");
+        const folder = reader.locator('[data-id="dock.line.bar.extras.folder"]');
+        const file = reader.locator('dialog.sf-file-viewer');
+        for (const mode of installed ? ["standalone", "overlay"] : ["tab"]) {
+          const active = mode === "overlay";
+          if (active) await toggleOverlay(page, true);
+          await page.waitForFunction(mode => matchMedia(`(display-mode: ${mode})`).matches,
+            active ? "window-controls-overlay" : installed ? "standalone" : "browser");
+          for (const [size, height] of [["short", 600], ["tall", 850]]) {
+            await resize(1000, height);
+            for (const [name, node] of [...panels, ["file"]]) {
+              if (node) {
+                open = node.id;
+                send(["add", node.id, "layer", null, node]);
+              } else {
+                await folder.click();
+                await reader.getByRole("treeitem", { name: "README.md" }).click();
+                await file.getByText("Compare the saved export.").last().waitFor({ state: "attached" });
+              }
+              const card = node ? reader.locator(`[data-id="${node.id}"]`).getByRole("dialog") : file;
+              await card.waitFor();
+              const box = await card.boundingBox();
+              boxes[`${mode}-${size}-${name}`] = box;
+              if (active) {
+                const title = await bar.boundingBox();
+                if (before && name === "usage" && size === "short") {
+                  assert.ok(box.y < title.y + title.height, "baseline Usage reproduces the titlebar overlap");
+                } else if (!before) {
+                  assert.ok(box.y >= title.y + title.height && box.y + box.height <= await page.evaluate(() => innerHeight),
+                  `${name} fits below the titlebar in the ${size} window: ${JSON.stringify(box)}`);
+                  assert.equal(await card.evaluate(el => getComputedStyle(el).getPropertyValue("app-region")), "no-drag");
+                  if (size === "short" && name !== "picker") {
+                    const scrolled = await card.locator(name === "file" ? ".sf-file-content" : ".sf-ov-body")
+                      .evaluate(el => { el.scrollTop = el.scrollHeight; const bottom = el.scrollTop; el.scrollTop = 0; return bottom; });
+                    assert.ok(scrolled > 0, `${name} scrolls inside its card`);
+                  }
+                }
+              }
+              if (active && name !== "help") for (const scheme of size === "short" ? ["light", "dark"] : ["light"]) {
+                await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
+                await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
+                await captureWindow(page, shots, `modal-${before ? "before" : "after"}-${name}-${size}-${scheme}`);
+              }
+              if (active && before) {
+                if (node) { send(["del", open]); open = undefined; }
+                else await page.keyboard.press("Escape");
+              } else await card.getByRole("button", { name: /^Close/ }).click();
+              await card.waitFor({ state: "hidden" });
+              if (!node) await folder.click();
+            }
+          }
+          if (active) {
+            await resize(1000, 260);
+            const job = reader.locator('.sf-tray-card[data-item="job"]');
+            await job.click({ button: "right", position: { x: 12, y: 5 } });
+            const menu = reader.locator(".sf-tray-menu");
+            const backdrop = reader.locator(".sf-tray-backdrop");
+            await menu.waitFor();
+            const title = await bar.boundingBox();
+            const edge = title.y + title.height;
+            assert.equal((await backdrop.boundingBox()).y, before ? 0 : edge, "the transparent tray backdrop leaves the caption free");
+            assert.ok((await menu.boundingBox()).y >= edge, "the tray menu starts below the titlebar");
+            await page.mouse.click(600, 100);
+            await menu.waitFor({ state: "hidden" });
+          }
+        }
+      }, "light", 1, { appPage, onConnect(value) { socket = value; }, onAction(action) {
+        if (open && (action.id === `${open}.end` && action.act === "click" || action.id === open && action.act === "close")) {
+          send(["del", open]);
+          open = undefined;
+        }
+      } });
+      await appPage.close();
+    }
+    return boxes;
+  };
+  const before = url && await collect(url, true);
+  const after = await collect(base, false);
+  if (before) for (const [scene, box] of Object.entries(after)) {
+    if (!scene.startsWith("overlay-")) assert.deepEqual(box, before[scene], `${scene} keeps the same rectangle`);
   }
 }

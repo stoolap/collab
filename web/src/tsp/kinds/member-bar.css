@@ -32,6 +32,32 @@
     & > .sf-layer > .sf-file-sheet {
       top: var(--sf-member-bar-height);
     }
+    /* Keep full-window controls below the caption without moving their dim. */
+    & > .sf-layer > :is(.sf-overlay:not(.at-node, .at-caret, .at-side), .sf-picker) {
+      top: var(--sf-member-bar-height);
+      & > :is(.sf-ov-dim, .pk-dim) {
+        top: calc(-1 * var(--sf-member-bar-height));
+        /* The caption spans the rail, but the page dim starts beside it. */
+        &::before {
+          content: ""; position: absolute; top: 0; right: 100%; pointer-events: none;
+          width: var(--sf-rail-width, 0px); height: var(--sf-member-bar-height); background: inherit;
+        }
+      }
+      /* A top sheet must not slide out through the caption. */
+      &.at-top { --sf-sheet-offset: scale(.96); }
+      & > :is(.sf-ov-card, .pk-sheet) { app-region: no-drag; }
+    }
+    /* Native dialogs sit in the top layer and use the viewport, not .sf-layer. */
+    & dialog:is(.sf-img-preview, .sf-changes) {
+      top: var(--sf-member-bar-height);
+      max-height: calc(100% - var(--sf-member-bar-height) - 2 * var(--sf-title-dialog-margin, 0px));
+      app-region: no-drag;
+      &.sf-file-question { overflow: auto; }
+      @media (width > 640px) {
+        &.sf-changes { --sf-title-dialog-margin: var(--theme-changes-margin); }
+      }
+    }
+    & > .sf-tray-backdrop { top: var(--sf-member-bar-height); }
   }
   .sf-member-bar {
     top: var(--sf-title-y);

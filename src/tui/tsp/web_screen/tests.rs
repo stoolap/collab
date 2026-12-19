@@ -401,6 +401,17 @@ fn paper_kite_member_bar_scenes() {
     let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.tail");
     save_paper_kite("paper-kite-member-bar-long", &stream);
 
+    // Give Usage a chart so its card must scroll in the short titlebar window.
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 19).unwrap();
+    app.days = (0..7).rev().map(|offset| (day - chrono::Days::new(offset), offset as f64 + 1.0)).collect();
+    for (scene, panel, marker) in [("usage", Panel::Spend, "layer.spend"), ("help", Panel::Keys, "layer.keys"), ("picker", Panel::Members, "layer.members")] {
+        app.panel = Some((panel, 0));
+        let stream = record_paper_kite(&mut app, now, root);
+        assert!(String::from_utf8_lossy(&stream).contains(marker));
+        save_paper_kite(&format!("paper-kite-titlebar-{scene}"), &stream);
+    }
+    app.panel = None;
+
     for name in ["tamarack", "longleaf", "cottonwood", "silver-maple", "ponderosa"] {
         app.agents.push(crate::runtime::agents::Agent::new(name, root.into(), None, None));
     }

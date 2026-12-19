@@ -402,6 +402,10 @@ emulated geometry; they do not test macOS or Windows window managers. The
 check verifies the drag regions, not physical window movement. To compare the
 off state with a pre-overlay build, serve that build with Vite and set
 `TITLEBAR_BASELINE_URL` to its loopback address.
+To capture dialogs on a build with Window Controls Overlay but without the
+dialog inset, serve that build with Vite and set `TITLEBAR_MODAL_BASELINE_URL`
+to its loopback address. This also compares dialog rectangles with the overlay
+off and in a browser tab.
 
 On Linux, run `node tests/web-lifecycle.mjs /path/to/collab` with the same
 `CHROMIUM` setting to check process and workspace cleanup after `SIGKILL`.
