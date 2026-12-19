@@ -1,4 +1,5 @@
-import { createContext, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref, type RefObject } from "react";
+import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
+  type RefObject } from "react";
 import { object } from "../../engine";
 import { localButton, plain, text, tone, type NodeView } from "../common";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
@@ -76,6 +77,15 @@ function shownWidth(rail: HTMLElement | null) {
   return rail.getBoundingClientRect().width - (clip ? parseFloat(clip[1]) : 0);
 }
 
+// The rail keeps its open box while it moves; a clip shows it grow or shrink from the width the eye saw.
+function clipRail(rail: HTMLElement, start: number, end: number) {
+  rail.dataset.moving = end === open ? "open" : "close";
+  const motion = rail.animate([{ clipPath: `inset(0 ${open - start}px 0 0)` }, { clipPath: `inset(0 ${open - end}px 0 0)` }], sheetTiming(rail, "slide"));
+  motion.onfinish = () => delete rail.dataset.moving;
+  return motion;
+}
+const animates = (el: HTMLElement | null | undefined): el is HTMLElement => !!el && typeof el.animate === "function" && !reduceSheetMotion(el);
+
 export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string) {
   const [expanded, setExpanded] = useState(() => {
     if (!storageKey) return false;
@@ -105,14 +115,12 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     const rail = el?.querySelector<HTMLElement>(".sf-rail");
     if (!el || !start || !rail) return;
     const timing = sheetTiming(el, "slide");
-    rail.dataset.moving = width === open ? "open" : "close";
-    const moving = [rail.animate([{ clipPath: `inset(0 ${open - start.rail}px 0 0)` }, { clipPath: `inset(0 ${open - width}px 0 0)` }], timing),
+    const moving = [clipRail(rail, start.rail, width),
       ...start.main ? slideReader(el, start.main, timing) : [],
       ...start.panels.flatMap(([panel, before]) => {
         const dx = before.left - panel.getBoundingClientRect().left;
         return Math.abs(dx) < 1 ? [] : [panel.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing)];
       })];
-    moving[0].onfinish = () => delete rail.dataset.moving;
     return () => {
       moving.forEach(motion => motion.cancel());
       delete rail.dataset.moving;
@@ -121,13 +129,52 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
   return { width, expanded: width === open, canExpand: max === open, toggle() {
     if (!storageKey) return;
     const el = surface.current;
-    if (el && typeof el.animate === "function" && !reduceSheetMotion(el)) {
+    if (animates(el)) {
       from.current = { rail: shownWidth(el.querySelector(".sf-rail")) ?? width, main: el.querySelector(".sf-main")?.getBoundingClientRect(),
         panels: Array.from(el.querySelectorAll<HTMLElement>(":scope > .sf-layer > .sf-overlay.side-left:not(.sf-hidden)"), panel => [panel, panel.getBoundingClientRect()]) };
     }
     const next = !expanded;
     setExpanded(next);
     try { localStorage.setItem(storageKey, next ? "open" : "closed"); } catch { /* Optional preference. */ }
+  } };
+}
+
+// A closed rail opens for a moment when the pointer rests on it, over the conversation: nothing beside it moves and the
+// stored choice stays. A press before the delay ends, a held button or touch opens nothing; the toggle pins it.
+const peekDelay = 600, leaveDelay = 200;
+function usePeek(expanded: boolean) {
+  const nav = useRef<HTMLElement>(null);
+  const [peek, setPeek] = useState(false);
+  const timer = useRef<number>(undefined);
+  const from = useRef<number>(undefined);
+  const shown = peek && !expanded;
+  const later = (delay?: number, next?: boolean) => {
+    window.clearTimeout(timer.current);
+    timer.current = delay === undefined ? undefined : window.setTimeout(() => {
+      if (animates(nav.current)) from.current = shownWidth(nav.current);
+      setPeek(next!);
+    }, delay);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useLayoutEffect(() => {
+    const rail = nav.current, start = from.current;
+    from.current = undefined;
+    if (!rail || start === undefined) return;
+    const motion = clipRail(rail, start, shown ? open : closed);
+    return () => {
+      motion.cancel();
+      delete rail.dataset.moving;
+    };
+  }, [shown]);
+  return { nav, peek: shown, events: {
+    onPointerEnter(event: ReactPointerEvent) {
+      if (!expanded && event.pointerType !== "touch" && !event.buttons) later(shown ? undefined : peekDelay, true);
+    },
+    onPointerLeave() { later(shown ? leaveDelay : undefined, false); },
+    onPointerDown() { if (!shown) later(); },
+  }, pin() {
+    later();
+    setPeek(false);
   } };
 }
 
@@ -142,7 +189,9 @@ export function Rail({ options, ids, item, version, project, expanded, canExpand
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
   const name = expanded ? "Collapse toolbar" : "Expand toolbar";
-  return <nav className="sf-rail" aria-label="Workspace tools" data-expanded={expanded || undefined} style={{ "--sf-rail-open": `${open}px` } as CSSProperties}
+  const { nav, peek, events, pin } = usePeek(expanded);
+  return <nav className="sf-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
+    style={{ "--sf-rail-open": `${open}px` } as CSSProperties} {...events}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
     <div className="sf-rail-brand" role="group" aria-label={options.name} tabIndex={brandDetail ? 0 : undefined}
       aria-describedby={brandDetail ? brandTip : undefined}>
@@ -156,7 +205,7 @@ export function Rail({ options, ids, item, version, project, expanded, canExpand
     <div className="sf-rail-doors">{grouped("doors")}</div>
     <div className="sf-rail-status">{grouped("status")}</div>
     <div className="sf-rail-bottom">{grouped("bottom")}
-      <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(toggle)}>
+      <button className="sf-rail-item sf-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded} disabled={!canExpand} {...localButton(() => { pin(); toggle(); })}>
         <Icon name="columns" /><span className="sf-rail-label" aria-hidden="true">{name}</span>
         <span id={tip} className="sf-rail-tip" role="tooltip">{name}</span>
       </button>

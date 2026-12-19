@@ -48,6 +48,9 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.keyboard.press("Shift+Tab");
     await fullyShown(closedTip, "keyboard focus shows the closed logo tooltip");
     await capture(page, shots, "paper-kite-rail-brand-tooltip");
+    await page.waitForTimeout(700);
+    assert.equal(await rail.getAttribute("data-peek"), null, "keyboard focus opens no peek");
+    await checkPeek(page, reader, shots);
     // The opening, stopped at a tenth and at half its time (the easing does most of the move early): the rail grows,
     // the words fade in, and the conversation and the dock slide along.
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -102,6 +105,13 @@ export async function captureToday(base, browser, corpus, shots, mode) {
 
     await files.locator(".sf-file-card").getByRole("button", { name: "Close project files" }).click();
     await reader.locator(".sf-file-sheet").waitFor({ state: "hidden" });
+    // Too narrow to pin the open rail, still wide enough for the closed one: the peek still opens.
+    await page.setViewportSize({ width: 900, height: 900 });
+    await rail.getByRole("button", { name: "Expand toolbar", disabled: true }).waitFor();
+    await segment(rail, "crew").hover();
+    await railWidth(rail, 232, false);
+    await page.mouse.move(380, 12);
+    await railWidth(rail, 48);
     await page.setViewportSize({ width: 680, height: 900 });
     await rail.waitFor({ state: "hidden" });
     for (const key of ["folder", "unread", "head", "crew"]) {
@@ -163,6 +173,71 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-stress");
   });
+}
+
+// The closed rail opens for a moment under a resting pointer, over the conversation, and closes when it leaves.
+async function checkPeek(page, reader, shots) {
+  const rail = reader.locator(".sf-rail"), door = segment(rail, "crew"), away = () => page.mouse.move(380, 12);
+  const mainLeft = () => reader.locator(".sf-main").evaluate(el => el.getBoundingClientRect().left);
+  const peeking = async () => await rail.getAttribute("data-peek") !== null;
+  const left = await mainLeft();
+  await rail.locator(".sf-rail-brand").blur();
+  await away();
+  await door.hover();
+  await page.waitForTimeout(300);
+  await fullyShown(door.getByRole("tooltip"), "the tooltip shows while the pointer waits");
+  assert.equal(await peeking(), false, "no peek before the delay");
+  await away();
+  await page.waitForTimeout(500);
+  assert.equal(await peeking(), false, "a pass shorter than the delay opens nothing");
+  await door.hover();
+  await rail.and(page.locator("[data-peek]")).waitFor();
+  await railWidth(rail, 232, false);
+  assert.equal(await door.getByRole("tooltip").isVisible(), false, "the labels show, so the tooltip goes");
+  assert.equal(await mainLeft(), left, "the conversation keeps its place under a peek");
+  await capture(page, shots, "paper-kite-rail-peek");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+  await capture(page, shots, "paper-kite-rail-peek-dark");
+  await page.emulateMedia({ colorScheme: "light" });
+  await reader.and(page.locator('[data-theme="light"]')).waitFor();
+  // Back within the leave delay keeps it open; a longer leave closes it.
+  await away();
+  await page.waitForTimeout(80);
+  await door.hover();
+  await page.waitForTimeout(300);
+  assert.equal(await peeking(), true, "coming back in time keeps the peek");
+  await away();
+  await railWidth(rail, 48);
+  // A press before the delay, or a held button, opens nothing.
+  await rail.locator(".sf-rail-brand").hover();
+  await page.mouse.down();
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  assert.equal(await peeking(), false, "a press before the delay cancels the peek");
+  await away();
+  await page.mouse.down();
+  await door.hover();
+  await page.waitForTimeout(800);
+  assert.equal(await peeking(), false, "a pass with a button held opens nothing");
+  await page.mouse.up();
+  await away();
+  // With motion, only the rail's clip moves; the toggle then pins the open rail and the conversation moves beside it.
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await door.hover();
+  await rail.and(page.locator("[data-peek][data-moving]")).waitFor();
+  assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".sf-rail, .sf-main-area, .sf-dock"), part => part.getAnimations().length)), [1, 0, 0],
+    "a peek moves only the rail");
+  await railWidth(rail, 232, false);
+  await rail.getByRole("button", { name: "Expand toolbar" }).click();
+  await railWidth(rail, 232);
+  assert.equal(await peeking(), false);
+  await reader.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity).map(motion => motion.finished)));
+  assert.ok(await mainLeft() > left, "the pinned rail moves the conversation");
+  await rail.getByRole("button", { name: "Collapse toolbar" }).click();
+  await away();
+  await railWidth(rail, 48);
+  await page.emulateMedia({ reducedMotion: "reduce" });
 }
 
 async function capturePanels(base, browser, corpus, shots) {
@@ -289,8 +364,9 @@ async function railAt(reader, part) {
   }, part);
 }
 
-async function railWidth(rail, width) {
-  await rail.and(rail.page().locator(width === 232 ? "[data-expanded]" : ":not([data-expanded])")).and(rail.page().locator(":not([data-moving])")).waitFor();
+async function railWidth(rail, width, pinned = width === 232) {
+  const state = pinned ? "[data-expanded]" : width === 232 ? "[data-peek]:not([data-expanded])" : ":not([data-expanded], [data-peek])";
+  await rail.and(rail.page().locator(state)).and(rail.page().locator(":not([data-moving])")).waitFor();
   await rail.evaluate(el => Promise.all(el.getAnimations().map(motion => motion.finished)));
   assert.equal((await rail.boundingBox()).width, width);
 }

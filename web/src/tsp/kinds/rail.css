@@ -14,7 +14,7 @@
 .sf-rail-project { color: var(--theme-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-rail > * { flex: none; }
 /* The open rail lays out at its full width while it grows; the rail's edge clips it, so no label wraps mid-way. */
-.sf-rail:is([data-expanded], [data-moving="close"]) > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
+.sf-rail:is([data-expanded], [data-peek], [data-moving="close"]) > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
 .sf-rail-doors, .sf-rail-status, .sf-rail-bottom { display: flex; flex-direction: column; gap: var(--theme-space-2); }
 .sf-rail-status { margin-top: auto; }
 .sf-rail-bottom { border-top: var(--theme-panel-divider); padding-top: var(--theme-space-4); margin-top: var(--theme-space-4); }
@@ -29,9 +29,9 @@
 .sf-rail-item:disabled { opacity: .48; }
 .sf-rail-label { min-width: 0; max-height: calc(2 * var(--theme-detail-line)); overflow: hidden; overflow-wrap: anywhere; }
 .sf-rail-count { margin-inline-start: auto; font-weight: var(--theme-semibold); }
-.sf-rail:not([data-expanded]) :is(.sf-rail-label, .sf-rail-brand-copy) { display: none; }
-.sf-rail:not([data-expanded]) .sf-rail-count { display: none; }
-.sf-rail:not([data-expanded]) [data-id$=".unread"] .sf-rail-count {
+.sf-rail:not([data-expanded], [data-peek]) :is(.sf-rail-label, .sf-rail-brand-copy) { display: none; }
+.sf-rail:not([data-expanded], [data-peek]) .sf-rail-count { display: none; }
+.sf-rail:not([data-expanded], [data-peek]) [data-id$=".unread"] .sf-rail-count {
   display: block; position: absolute; inset: 0 0 auto auto; min-width: 14px; padding-inline: var(--theme-space-3);
   border-radius: var(--theme-radius-round); color: var(--theme-warning-on-tint); background: var(--theme-docked-panel);
   font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); text-align: center;
@@ -56,3 +56,8 @@
 .sf-rail[data-moving="open"] .sf-rail-count { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
 .sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-copy) { animation-direction: reverse; }
 @keyframes sf-rail-fade { from { opacity: 0; } }
+/* A peek (rail.tsx usePeek) opens the rail over the conversation and its side panels, which keep their place; its
+   labels show, so no tooltip does. A moving rail also lies over the panels, so a closing peek stays whole. */
+.sf-rail[data-peek] { width: var(--sf-rail-open); box-shadow: var(--theme-elevation-raised); }
+.sf-rail:is([data-peek], [data-moving]) { z-index: 4; }
+.sf-rail[data-peek] .sf-rail-tip { display: none; }
