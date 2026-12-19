@@ -69,7 +69,7 @@ use text::*;
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, prepared, tool_line};
 // the TUI's tray reads a member's cache and a shell's output as tern's
 pub(super) use cards::{job_ref, with_cache_state};
-pub(super) use text::{closing, done_task, measure, presence, shot_of, thought_head};
+pub(super) use text::{closing, done_task, measure, presence, reply_parts, shot_of, thought_head};
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
 pub(super) use text::{answers, subject, task_named};
 pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};

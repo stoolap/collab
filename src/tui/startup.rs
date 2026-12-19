@@ -731,7 +731,9 @@ impl StatusMsg {
 fn unread_line(e: &Entry, n: usize, out: &mut String) {
     use std::fmt::Write as _;
     const SHOWN: usize = 120;
-    let s = prose_lines(&e.detail).map(said).find(|s| !s.is_empty() && !s.starts_with('|')).unwrap_or("");
+    // a reply's head goes before the fence scan: a table or fence may follow it on its line
+    let body = tsp::reply_parts(&e.detail).map_or(e.detail.as_str(), |(_, _, body)| body);
+    let s = prose_lines(body).map(said).find(|s| !s.is_empty() && !s.starts_with('|')).unwrap_or("");
     let _ = write!(out, "@{}: ", e.who);
     let mut chars = notice_chars(s);
     out.extend(chars.by_ref().take(SHOWN));

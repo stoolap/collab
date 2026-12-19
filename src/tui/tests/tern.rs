@@ -141,6 +141,9 @@ fn program_status_skips_a_replys_table_and_code() {
     assert_eq!(post(&mut app, table), "@bob: The comparison is ready.");
     let code = "@robin re #1:\n~~~md\n```\n$ cargo test\n~~~\nIt passes.";
     assert_eq!(post(&mut app, code), "@bob: It passes.");
+    // a table or fence on the head's own line
+    assert_eq!(post(&mut app, "@robin re #1: | Batch | Result |\nDone."), "@bob: Done.");
+    assert_eq!(post(&mut app, "@robin re #1 (\"Keep\"): ```sh\ncommand\n```\nDone."), "@bob: Done.");
 }
 
 #[test]

@@ -444,7 +444,7 @@ pub(super) fn unheaded(text: &str) -> &str {
 }
 
 /// An explicit one-name reply head and its body, for Web's quote row.
-pub(super) fn reply_parts(text: &str) -> Option<(i64, Option<&str>, &str)> {
+pub(in crate::tui) fn reply_parts(text: &str) -> Option<(i64, Option<&str>, &str)> {
     let (id, rest) = reply_address(text)?;
     let id = id.parse().ok()?;
     let (quote, body) = match quote_end(rest).filter(|&at| at >= 3) {
