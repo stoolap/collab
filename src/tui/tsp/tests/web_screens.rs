@@ -18,6 +18,8 @@ mod filter;
 mod member_sheet;
 #[path = "web_screens/permission.rs"]
 mod permission;
+#[path = "web_screens/question.rs"]
+mod question;
 
 fn peer() -> Fake {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
@@ -733,6 +735,12 @@ fn sdk_web_screen_corpus() {
         let mut app = permission::scene(kind);
         app.surface.browser = true;
         save(name, record_as(&temp.path().join(name), &mut app, SurfaceOptions::inline()), "\"permission\":");
+    }
+    for kind in ["single", "multi", "other", "second"] {
+        let name = format!("browser-question-{kind}");
+        let mut app = question::scene(kind);
+        app.surface.browser = true;
+        save(&name, record_as(&temp.path().join(&name), &mut app, SurfaceOptions::inline()), "dock.question");
     }
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 

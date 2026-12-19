@@ -27,7 +27,7 @@ import { overlay } from "./kinds/overlay";
 import { panes } from "./kinds/panes";
 import { picker } from "./kinds/picker";
 import type { RailOptions } from "./kinds/rail";
-import { questionKinds } from "./kinds/questions";
+import { questionKinds, questionRoles } from "./kinds/questions";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type Program, type SurfaceEvent } from "./store";
 import { symbols } from "./kinds/symbols";
@@ -73,7 +73,7 @@ export const rendererFamilies = {
   motion, meter, chart,
 } satisfies Record<string, Renderers>;
 /** Roles with their own props, and those drawn by their own views. */
-export const roleFamilies = { tray: trayRoles, tape: tapeRoles, work: workRoles, controls: composerRoles } satisfies Record<string, Roles>;
+export const roleFamilies = { tray: trayRoles, tape: tapeRoles, work: workRoles, controls: composerRoles, questions: questionRoles } satisfies Record<string, Roles>;
 const roleViews: Roles = Object.assign({}, ...Object.values(roleFamilies));
 const builtInRenderers: Renderers = Object.assign({}, ...Object.values(rendererFamilies));
 

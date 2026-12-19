@@ -77,7 +77,7 @@ fn thought_text(text: &str, who: &str) -> String {
 }
 
 impl App {
-    pub(super) fn member_avatar(&self, name: &str) -> ui::Avatar<Msg> {
+    pub(in crate::tui) fn member_avatar(&self, name: &str) -> ui::Avatar<Msg> {
         let avatar = ui::avatar(name).seed(name).size(ui::AvatarSize::Sm);
         if !self.surface.browser {
             return avatar;

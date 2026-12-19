@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { files } from "./image-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
+import { visibleContrast } from "./theme-browser.mjs";
 
 const css = readFileSync(join(files, "collab.css"), "utf8");
 const questions = "dock.question.body.options0";
@@ -38,7 +39,7 @@ const seen = `((card, el) => {
   return [r.top + 2, r.bottom - 2].every(y => on(r.left + 8, y) && on(r.right - 8, y)) ? 'whole' : 'covered';
 })`;
 
-export async function verifyQuestionCard({ evaluate, send, shots, capture }) {
+export async function verifyQuestionCard({ corpus, evaluate, send, shots, capture }) {
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const look = `(() => {
     const card = ${root}.querySelector("[data-role='collab.choice']"), find = text => [...card.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(text));
@@ -58,6 +59,50 @@ export async function verifyQuestionCard({ evaluate, send, shots, capture }) {
   // What the card sent to collab since `from`, as {ev, item, act, value}.
   const sentSince = async from => JSON.parse(JSON.stringify((await evaluate(`window.recordingSent.slice(${from})`))
     .map(({ body: { ev, item, act, value } }) => ({ ev, item, act, value }))));
+  if (corpus) {
+    const card = `${root}.querySelector('[data-role="collab.view.ask"]')`;
+    for (const width of [1440, 390]) for (const dark of [false, true]) for (const kind of ["single", "multi", "other", "second"]) {
+      const label = `decision-ask-${kind}-${width}-${dark ? "dark" : "light"}`;
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, `browser-question-${kind}`))}, null, ${dark}, true)`);
+      const got = await evaluate(`(() => {
+        const card = ${card}, editor = card.querySelector('[data-id="dock.question.body.other"]');
+        if (editor) card.querySelector('.cb-decision-body').scrollTop = editor.offsetTop;
+        const band = card.querySelector('.cb-decision-band'), status = band.firstElementChild, actions = band.lastElementChild;
+        const box = el => el.getBoundingClientRect(), primary = actions.querySelector('[data-variant="primary"]'), samples = [];
+        const { low } = (${visibleContrast})(${root}, '[data-role="collab.view.ask"] .cb-decision-band *', samples);
+        return { head: card.querySelector('strong').textContent, avatar: box(card.querySelector('.cb-avatar')).width,
+          progress: card.querySelector('small')?.textContent ?? null, status: status.textContent, tone: band.dataset.tone,
+          secondLine: box(actions).top >= box(status).bottom, lastRow: [...card.querySelectorAll('.q-label')].at(-1).textContent,
+          multi: card.querySelectorAll('[role="checkbox"]').length > 0, editor: editor?.previousElementSibling.className ?? null,
+          overflow: Math.max(...[card, band, card.querySelector('.cb-decision-body')].map(el => el.scrollWidth - el.clientWidth)),
+          disabled: primary.getAttribute('aria-disabled'), primary: primary.textContent, low, samples };
+      })()`);
+      assert.deepEqual([got.head, got.avatar, got.progress, got.status, got.tone, got.lastRow],
+        ["@alice", 20, kind === "second" ? "2 of 2" : null, "Needs your answer", "blue", "Other…"], label);
+      assert.equal(got.disabled, ["single", "second"].includes(kind) ? "true" : null, label);
+      assert.equal(got.secondLine, width === 390, label);
+      assert.equal(got.multi, ["multi", "second"].includes(kind), label);
+      assert.equal(got.editor, kind === "other" ? "q-choices" : null, label);
+      assert.match(got.primary, kind === "other" ? /Save answer.*⏎/ : /Send answers.*⏎/, label);
+      assert.ok(got.overflow <= 1 && !got.low.length && Object.fromEntries(got.samples)[got.status] >= 4.5, JSON.stringify({ label, got }));
+      if (shots) await capture(label);
+      if (kind === "single") {
+        const from = await evaluate(`(${card}.querySelector('.q-choice').focus(), window.recordingSent.length)`);
+        await key("ArrowDown", "ArrowDown", 40);
+        const focused = await evaluate(`(() => { const el = ${root}.activeElement;
+          return [el.querySelector('.q-label')?.textContent, el.matches(':focus-visible'), getComputedStyle(el).outlineStyle]; })()`);
+        assert.deepEqual(focused, ["Database", true, "solid"], label);
+        assert.deepEqual(await sentSince(from), [], label);
+        await key("Enter", "Enter", 13);
+        assert.deepEqual(await sentSince(from), [{ ev: "change", item: "0", value: "1" }], label);
+        await evaluate(`${card}.querySelector('.cb-decision-band [data-variant="primary"]').focus()`);
+        await key("Enter", "Enter", 13);
+        assert.deepEqual((await sentSince(from)).at(-1), { ev: "action", act: "submit", value: { "0": "1" } }, label);
+      }
+    }
+    console.log("Chromium: the blue Ask band, inline Other, focus, Enter, contrast and narrow wrapping passed in both themes");
+  }
   for (const [width, height] of [[1100, 760], [768, 760], [360, 640]]) for (const [name, items, step] of [["one"], ["many", many, 2]]) {
     for (const dark of [false, true]) {
       const label = `question-${name}-${width}x${height}-${dark ? "dark" : "light"}`;

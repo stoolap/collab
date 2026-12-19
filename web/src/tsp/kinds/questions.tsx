@@ -1,11 +1,34 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { object, type Node, type Props } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
+import { classes, number, ownClick, pick, text, type NodeView, type Renderers, type Roles } from "../common";
 import { Icon, Keys } from "./symbols";
+import { DecisionCard } from "./work";
 
 type Answer = string | string[];
 type Choice = { value: string; label: string; detail?: string };
 type Question = { id: string; prompt: string; description?: string; choices: Choice[]; multi: boolean; required: boolean; other: boolean };
+const questionDecision = createContext<{ actions: HTMLElement | null; other?: string } | null>(null);
+
+function AskCard(view: NodeView) {
+  const [actions, setActions] = useState<HTMLDivElement | null>(null);
+  const { node, useNodeValue, child } = view;
+  const member = useNodeValue(node.children[0] ?? "", avatar => avatar?.kind === "avatar" ? text(avatar.props.text) : undefined);
+  const body = useNodeValue(`${node.id}.body`, n => n?.children);
+  const options = body?.find(id => id.startsWith(`${node.id}.body.options`));
+  const more = useNodeValue(options ?? "", n => {
+    const items = n?.props.items;
+    if (Array.isArray(items) && items.length > 1) return `${stepOf(n?.props.step, items.length) + 1} of ${items.length}`;
+  });
+  const other = body?.find(id => id === `${node.id}.body.other`);
+  const foot = node.children.find(id => id === `${node.id}.foot`);
+  return <DecisionCard view={view} member={member ?? ""} request="asks you" more={more} status="Needs your answer" tone="blue"
+    actionHost={setActions} actions={foot && child(foot)}>
+    <questionDecision.Provider value={{ actions, other }}>
+      {body?.map(id => id !== other && child(id))}
+    </questionDecision.Provider>
+  </DecisionCard>;
+}
 
 function questions(value: unknown): Question[] {
   if (!Array.isArray(value)) return [];
@@ -54,6 +77,7 @@ function OtherSlot({ view, question, active }: { view: NodeView; question: Quest
 export function Questions(view: NodeView) {
   const { node, attrs, canAct, emit, press } = view;
   const p = node.props;
+  const decision = useContext(questionDecision);
   const items = useMemo(() => questions(p.items), [p.items]);
   const variant = pick(p.variant, ["inline", "list"]) ?? "steps";
   const initial = stepOf(p.step, items.length);
@@ -102,12 +126,12 @@ export function Questions(view: NodeView) {
       }, () => {
         const old = Array.isArray(selected) ? selected : selected === undefined ? [] : [selected];
         const next = current.multi ? on ? old.filter(v => v !== value) : [...old, value] : value;
-        const edits = new Map(state.edits).set(current.id, next);
-        setLocal({ ...state, edits });
+        // Opening the editor does not select an answer. Only a saved Other does.
+        if (!decision || value !== "other") setLocal({ ...state, edits: new Map(state.edits).set(current.id, next) });
         emit({ ev: "change", item: current.id, value: next });
       });
       return <button key={value} type="button" className={classes("q-choice", variant !== "steps" && "q-chip", on && "on")}
-        role={current.multi ? "checkbox" : "radio"} aria-checked={on} {...pressChoice}>
+        role={current.multi ? "checkbox" : "radio"} aria-checked={on} disabled={!!decision?.other} {...pressChoice}>
         {variant === "steps" && <span className={classes("q-mark", current.multi ? "q-box" : "q-dot")} aria-hidden="true">
           {on && (current.multi ? <Icon name="check" /> : <i className="q-pip" />)}</span>}
         <span className="q-text"><span className="q-label">{label}</span>{variant === "steps" && detail && <span className="q-detail">{detail}</span>}</span>
@@ -117,12 +141,13 @@ export function Questions(view: NodeView) {
     })}
   </div>;
   const heading = (item: Question) => <div className="q-head"><span className="q-prompt">
-    {variant === "inline" && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && <span className="q-req" aria-label="required">*</span>}
+    {variant === "inline" && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && !decision && <span className="q-req" aria-label="required">*</span>}
     {variant === "inline" && items.length > 1 && <span className="q-count">{step + 1}/{items.length}</span>}</span>
     {item.description && <span className="q-desc">{item.description}</span>}</div>;
   const footButton = (act: string, label: string, allowed: boolean, primary: boolean, run: () => void) => <button type="button" className="cb-button"
     data-variant={primary ? "primary" : "quiet"} aria-disabled={!allowed || undefined}
-    {...control(n => allowed && readQuestion(n, current.id) ? JSON.stringify([act, n.props.step, n.props.answers, current.id]) : undefined, run)}>{label}</button>;
+    {...control(n => allowed && readQuestion(n, current.id) ? JSON.stringify([act, n.props.step, n.props.answers, current.id]) : undefined, run)}>
+    {label}{decision && primary && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
   const stepButton = (act: "back" | "skip" | "next", label: string, allowed = true) => footButton(act, label, allowed, act === "next", () => {
     const edits = new Map(state.edits);
     if (act === "skip") edits.set(current.id, current.multi ? [] : "");
@@ -134,6 +159,13 @@ export function Questions(view: NodeView) {
     const values = { ...sent, ...Object.fromEntries(state.edits) };
     emit({ ev: "action", act: "submit", value: values });
   });
+  const stepActions = () => <>{step > 0 && stepButton("back", "Back")}{!decision && <span className="q-fill" />}
+    {!current.required && step < items.length - 1 && stepButton("skip", "Skip")}
+    {step === items.length - 1 ? submit() : stepButton("next", "Next", !current.required || has(selected))}</>;
+  if (decision) return <div {...attrs} role="form" data-variant={variant}>
+    <div className="q-body">{heading(current)}{choiceControls}{decision.other && view.child(decision.other)}</div>
+    {!decision.other && decision.actions && createPortal(stepActions(), decision.actions)}
+  </div>;
   return <div {...attrs} role="form" data-variant={variant}>
     {variant === "list" ? <><div className="q-body">{items.map((item, i) =>
       <div className={classes("q-q", i === step ? "open" : has(valueOf(item.id)) && "done")} key={item.id} role="group" aria-label={item.prompt}>
@@ -151,9 +183,7 @@ export function Questions(view: NodeView) {
         {heading(current)}{choiceControls}{items.filter(item => item.other).map(item => <OtherSlot key={item.id} view={view} question={item} active={current.id === item.id} />)}
         {variant === "inline" ? <div className="q-hint">{text(p.hint) ?? [current.choices.length > 0 ? `1–${Math.min(9, current.choices.length)} picks` : "",
           current.other && "or type an answer", !current.required && "skip to leave it"].filter(Boolean).join(" · ")}</div> :
-          <div className="q-foot">{step > 0 && stepButton("back", "Back")}<span className="q-fill" />
-            {!current.required && step < items.length - 1 && stepButton("skip", "Skip")}
-            {step === items.length - 1 ? submit() : stepButton("next", "Next", !current.required || has(selected))}</div>}
+          <div className="q-foot">{stepActions()}</div>}
       </div>}
   </div>;
 }
@@ -161,3 +191,7 @@ export function Questions(view: NodeView) {
 export const questionKinds = {
   questions: { View: Questions, props: ["items", "answers", "step", "variant", "hint", "submit"] },
 } satisfies Renderers;
+
+export const questionRoles = {
+  "collab.view.ask": { View: AskCard, props: [] },
+} satisfies Roles;

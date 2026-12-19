@@ -41,13 +41,18 @@ impl App {
         let question = &pending.questions[page];
         let answer = draft.and_then(|d| d.answers.get(page));
         let msg = |action| Msg::Question(id, page, action);
-        let card = choice_card("question", format!("@{} asks", pending.member));
+        let web = self.surface.browser;
+        let card = if web {
+            ui::col().key("question").role("collab.view.ask").child(self.member_avatar(&pending.member).key("avatar"))
+        } else {
+            choice_card("question", format!("@{} asks", pending.member))
+        };
         let mut body = ui::col()
             .key("body")
             .role("collab.choice.body")
             .gap(ui::Gap::Sm)
             .child(ui::text(question.header.as_str()).key("header").role("collab.question.heading"));
-        if let Some((_, _, prompt)) = state.edit.as_ref().filter(|(who, at, _)| (*who, *at) == (id, page)) {
+        let other = if let Some((_, _, prompt)) = state.edit.as_ref().filter(|(who, at, _)| (*who, *at) == (id, page)) {
             let cursor = prompt.text()[..prompt.cursor()].encode_utf16().count();
             let mut editor = ui::editor()
                 .key("other")
@@ -60,22 +65,24 @@ impl App {
                 .on_send(move |text| Msg::Question(id, page, Action::Other(text.to_owned())))
                 .on_focus(Msg::FocusField(OTHER))
                 .on_edit(move |e| Msg::Question(id, page, Action::EditText { from: e.from, to: e.to, text: e.text.clone(), cursor: e.cursor, len: e.len }));
-            if self.surface.browser {
+            if web {
                 editor = editor.prop("ref", format!("question:{id}:{page}"));
             }
             if prompt.all() && !prompt.text().is_empty() {
                 editor = editor.anchor(0usize);
             }
-            return Some(
-                card.child(body.child(ui::text(question.question.as_str()).key("prompt")).child(editor))
-                    .child(choice_footer().child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(primary(
-                        "save",
-                        "Save answer",
-                        msg(Action::SaveOther),
-                    )))
-                    .into(),
-            );
-        }
+            let mut save = primary("save", "Save answer", msg(Action::SaveOther));
+            if web {
+                save = save.keys(["enter"]);
+            }
+            let foot = choice_footer().child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(save);
+            if !web {
+                return Some(card.child(body.child(ui::text(question.question.as_str()).key("prompt")).child(editor)).child(foot).into());
+            }
+            Some((editor, foot))
+        } else {
+            None
+        };
         let multi = question.multi;
         let other_saved = answer.is_some_and(|a| !a.other.trim().is_empty());
         let items = pending.questions.iter().enumerate().map(|(at, q)| {
@@ -113,6 +120,9 @@ impl App {
         body = body.child(rows);
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             body = body.child(ui::text(ui::span(error).style(ui::Token::Error)).key("error"));
+        }
+        if let Some((editor, foot)) = other {
+            return Some(card.child(body.child(editor)).child(foot).into());
         }
         let mut foot = choice_footer();
         // Tern does not emit a change when the selected radio is clicked again.

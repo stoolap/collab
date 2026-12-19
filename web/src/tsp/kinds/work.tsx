@@ -1,4 +1,4 @@
-import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
@@ -83,13 +83,13 @@ function approvalButton(view: NodeView, look: string, act: string, label: string
     <span className="cb-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "cb-kbd" }} /></span>}</button>;
 }
 
-export function DecisionCard({ view, member, request, more, status, tone, children, actions }: { view: NodeView; member: string; request: string;
-  more?: string; status: string; tone: "yellow" | "blue"; children: ReactNode; actions: ReactNode }) {
+export function DecisionCard({ view, member, request, more, status, tone, children, actions, actionHost }: { view: NodeView; member: string; request: string;
+  more?: string; status: string; tone: "yellow" | "blue"; children: ReactNode; actions: ReactNode; actionHost?: Ref<HTMLDivElement> }) {
   const avatar = view.node.children[0];
   return <div {...view.attrs} className={classes(view.attrs.className, "cb-decision-card")}>
     <div className="cb-decision-head">{avatar && view.child(avatar)}<strong>@{member}</strong><span>{request}</span>{more && <small>{more}</small>}</div>
     <div className="cb-decision-body">{children}</div>
-    <div className="cb-decision-band" data-tone={tone}><span className="cb-decision-status">{status}</span><div className="cb-decision-actions">{actions}</div></div>
+    <div className="cb-decision-band" data-tone={tone}><span className="cb-decision-status">{status}</span><div className="cb-decision-actions" ref={actionHost}>{actions}</div></div>
   </div>;
 }
 
