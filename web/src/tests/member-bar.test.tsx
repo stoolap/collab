@@ -18,6 +18,7 @@ test("member details open before history arrives and preserve the member action 
     ] },
   ] }]]);
   const activity = within(shadow.querySelector<HTMLElement>(".cb-member-bar")!);
+  expect(activity.getByRole("group", { name: "Tasks, none" }).textContent).toBe("No tasks");
   const user = userEvent.setup();
   const capsule = activity.getByRole("button", { name: "@cedar, waiting for you, context 71%" });
   expect(capsule.textContent).toBe("cedar");
@@ -186,6 +187,38 @@ test("the open member card shows compaction until the next context measurement",
     ["set", peek, { detail: { context: { used: 40_000, limit: 200_000 } } }]]);
   expect(card.queryByText("compacted")).toBeNull();
   expect(card.getByText("20% · 40k of 200k")).toBeTruthy();
+});
+
+test("the top task strip has no action until the first task arrives", async () => {
+  const { activity, section, frame, sent } = activityFixture();
+  const update = (s: number, items: unknown[]) => frame(s, [["set", "dock.hud", { phases: [{ id: "tasks", items }] }]]);
+  const user = userEvent.setup();
+  const name = "Tasks, none";
+  update(4, [{ id: "old", text: "Dropped task", status: "dropped" }]);
+  const empty = activity.getByRole("group", { name });
+  expect(empty.textContent).toBe("No tasks");
+  expect(section.querySelector(".cb-member-task-bars")).toBeNull();
+  expect(activity.queryByRole("button", { name: /^Tasks/ })).toBeNull();
+  const count = sent.length;
+  await user.hover(empty);
+  await user.click(empty);
+  expect(sent).toHaveLength(count);
+  expect(empty.tabIndex).toBe(-1);
+  await user.keyboard("{Enter} ");
+  expect(section.querySelector(".cb-member-checklist")).toBeNull();
+
+  const items = [{ id: "first", text: "First task", status: "pending" }];
+  update(5, items);
+  const task = activity.getByRole("button", { name: "Tasks, 0/1" });
+  expect(section.querySelectorAll(".cb-member-task-bars i")).toHaveLength(1);
+  task.focus();
+  await user.keyboard("{Enter}");
+  expect(activity.getByText("First task")).toBeTruthy();
+  update(6, []);
+  expect(activity.getByRole("group", { name })).toBeTruthy();
+  expect(section.querySelector(".cb-member-checklist")).toBeNull();
+  update(7, items);
+  expect(activity.getByRole("button", { name: "Tasks, 0/1", expanded: false })).toBeTruthy();
 });
 
 test("top task status counts the task rows, not their heading or dropped parts", async () => {

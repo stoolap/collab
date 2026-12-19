@@ -581,8 +581,8 @@ async function checkTreeHover(page, rail, files, folderIcon) {
   await page.emulateMedia({ reducedMotion: "reduce" });
 }
 
-// A theme token's colour as the member card computes it, in the card's colour scheme.
-const themeColor = (page, token) => page.locator(".cb-member-detail").evaluate((card, token) => {
+// A theme token's colour in the element's colour scheme.
+const themeColor = (page, token, target = page.locator(".cb-member-detail")) => target.evaluate((card, token) => {
   const probe = card.appendChild(document.createElement("i"));
   probe.style.color = `var(${token})`;
   const color = getComputedStyle(probe).color;
@@ -689,10 +689,61 @@ async function captureStreamFilter(base, browser, corpus, shots) {
   }
 }
 
+async function captureTaskStrip(base, browser, recording, shots, scheme) {
+  let send;
+  await withScene(browser, base, recording, async (page, reader) => {
+    const bar = reader.locator(".cb-member-bar");
+    const strip = bar.locator(".cb-member-task");
+    const capsule = bar.locator('[data-member="cedar"]');
+    const empty = bar.getByRole("group", { name: "Tasks, none" });
+    const geometry = () => Promise.all([strip.boundingBox(), capsule.boundingBox()]);
+    const update = (s, items) => send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s,
+      ops: [["set", "layer.member-bar.tasks.topbar", { phases: [{ id: "tasks", items }] }]] })}\x1b\\`));
+    const checkFit = async () => {
+      const bounds = await empty.evaluate(el => {
+        const range = el.ownerDocument.createRange();
+        range.selectNodeContents(el);
+        const { left, right } = range.getBoundingClientRect();
+        return { left, right, members: el.closest(".cb-member-bar").querySelector(".cb-member-strip").getBoundingClientRect().right,
+          strip: el.getBoundingClientRect().right };
+      });
+      assert.ok(bounds.left >= bounds.members && bounds.right <= bounds.strip, `No tasks fits: ${JSON.stringify(bounds)}`);
+    };
+    await bar.getByRole("button", { name: "Tasks, 1/3" }).waitFor();
+    const before = await geometry();
+    await capture(page, shots, `paper-kite-task-strip-populated-${scheme}`);
+    update(2, []);
+    await empty.waitFor();
+    assert.equal(await empty.innerText(), "No tasks");
+    assert.deepEqual(await geometry(), before, "empty tasks keep the strip and capsules in place");
+    assert.equal(await empty.evaluate(el => getComputedStyle(el).color), await themeColor(page, "--theme-muted", empty));
+    const fill = () => empty.evaluate(el => getComputedStyle(el).backgroundColor);
+    const idle = await fill();
+    await empty.hover();
+    await empty.click();
+    assert.equal(await fill(), idle, "an empty task strip has no hover fill");
+    assert.equal(await bar.locator(".cb-member-checklist").count(), 0);
+    await checkFit();
+    await capture(page, shots, `paper-kite-task-strip-empty-${scheme}`);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await checkFit();
+    await capture(page, shots, `paper-kite-task-strip-empty-narrow-${scheme}`);
+    await page.mouse.move(200, 400);
+    const narrow = await geometry();
+    update(3, [{ id: "first", text: "First task", status: "pending" }]);
+    const task = bar.getByRole("button", { name: "Tasks, 0/1" });
+    await task.waitFor();
+    assert.deepEqual(await geometry(), narrow, "the first task does not shift the strip or capsules at 390 px");
+    await task.press("Enter");
+    await bar.locator(".cb-member-checklist").getByText("First task").waitFor();
+  }, scheme, 1, { onConnect(socket) { send = packet => socket.send(packet); } });
+}
+
 async function captureMemberBar(base, browser, corpus, shots) {
   const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "idle", "long", "unpeek", "panel", "unpanel", "sheet", "unsheet", "overflow"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
   for (const scheme of ["light", "dark"]) {
+    await captureTaskStrip(base, browser, frames.closed, shots, scheme);
     const actions = [];
     let send, peek = 0, sheet = false;
     await withScene(browser, base, frames.closed, async (page, reader) => {
@@ -778,7 +829,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const dock = reader.locator(".cb-dock");
       const activity = reader.locator('[data-role="collab.view.stream.activity"]');
       await fullyShown(activity.locator('[data-role="collab.view.working.label"]'), "working row ends the stream");
-      await fullyShown(dock.locator(".ask-card"), "decision stays in the dock");
+      await fullyShown(dock.locator(".cb-decision-card"), "decision stays in the dock");
       await fullyShown(activity.getByRole("button", { name: "1 background" }), "jobs have a mark at the stream end");
       assert.equal(await dock.locator('[data-item="agent"], [data-item="job"], .cb-ck-pill').count(), 0);
       const tape = segment(reader.locator(".cb-rail"), "tape");

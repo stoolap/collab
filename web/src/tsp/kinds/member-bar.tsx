@@ -6,6 +6,7 @@ import { useStore } from "../view";
 import { clamp01, useNow } from "./motion";
 import { Icon } from "./symbols";
 import { useTrayChildren } from "./tray";
+import { EmptyTaskStrip } from "./work";
 
 type Card = ReturnType<typeof useTrayChildren>["cards"][number];
 const empty = { first: 0, last: Infinity };
@@ -369,8 +370,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       {moreLeft && edgeMark("left", cards.slice(0, range.first))}
       {moreRight && edgeMark("right", cards.slice(range.last))}
     </div>
-    {checklist ? child(checklist) : <span className="cb-member-task" role="group" aria-label="Tasks, 0/0">
-      <Icon name="list-checks" /><span className="cb-member-task-bars" /><span className="n">0/0</span></span>}
+    {checklist ? child(checklist) : <EmptyTaskStrip />}
     {card && <div ref={detail} className="cb-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>

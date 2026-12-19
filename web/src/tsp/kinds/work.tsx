@@ -345,6 +345,10 @@ function Ring({ done, total }: { done: number; total: number }) {
 
 const taskProgressOrder = (state: unknown) => state === "done" ? 0 : state === "active" ? 1 : 2;
 
+export function EmptyTaskStrip() {
+  return <span className="cb-member-task" role="group" aria-label="Tasks, none"><Icon name="list-checks" />No tasks</span>;
+}
+
 function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const p = node.props;
   const mode = pick(p.mode, ["hud", "reminder", "topbar"]) ?? "full";
@@ -353,6 +357,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const items = phases.flatMap(phase => itemsOf(phase.items));
   const done = items.filter(settled).length;
   const tasks = top ? items.filter(item => item.status !== "dropped").sort((a, b) => taskProgressOrder(a.status) - taskProgressOrder(b.status)) : [];
+  const emptyTop = top && tasks.length === 0;
   const completed = top ? tasks.filter(item => item.status === "done").length : done;
   const [reminderOpen, setReminderOpen] = useState(false);
   const [hudTarget, setHudTarget] = useState<HTMLElement | null>(null);
@@ -361,7 +366,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const pill = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const store = useStore();
-  const surface = anchored ? hudTarget ?? hoverTarget : null;
+  const surface = anchored && !emptyTop ? hudTarget ?? hoverTarget : null;
   const open = anchored ? !!surface : reminderOpen;
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
@@ -373,6 +378,12 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   };
   const hud = ownClick(press(currentNode => currentNode.props.mode === mode ? "hud" : undefined, activate));
   useEffect(() => () => window.clearTimeout(hoverEnd.current), []);
+  useEffect(() => {
+    if (!emptyTop) return;
+    window.clearTimeout(hoverEnd.current);
+    setHoverTarget(null);
+    setHudTarget(null);
+  }, [emptyTop]);
   useLayoutEffect(() => {
     const button = pill.current, card = popup.current;
     if (!button || !card || !surface) return;
@@ -429,6 +440,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       {!closed && <Items items={group} />}
     </div>;
   });
+  if (emptyTop) return <div {...attrs} className={classes(attrs.className, mode)}><EmptyTaskStrip /></div>;
   return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}
     onPointerEnter={top ? event => {
       window.clearTimeout(hoverEnd.current);
