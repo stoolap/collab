@@ -68,10 +68,11 @@ function El({ node, attrs, children }: NodeView) {
     ref.current?.toggleAttribute("disabled", off);
   }, [control, checked, off]);
 
-  const own = (text(p.class) ?? "").split(/\s+/).filter(name => name && !/^sf(-|$)/.test(name));
+  // Tern keeps its own `sf` classes from a program; the Web keeps its `cb` ones too.
+  const own = (text(p.class) ?? "").split(/\s+/).filter(name => name && !/^(sf|cb)(-|$)/.test(name));
   const props: Record<string, unknown> = {
     ...allowed(p.attrs, control), ...attrs, ref,
-    className: classes("sf", "cb-el", ...own, p.hidden === true && "cb-hidden", attrs.style?.maxHeight !== undefined && "cb-clip", !!attrs.onClick && "cb-act"),
+    className: classes("cb", "cb-el", ...own, p.hidden === true && "cb-hidden", attrs.style?.maxHeight !== undefined && "cb-clip", !!attrs.onClick && "cb-act"),
   };
   if (control) {
     let label = store.node(node.parent);

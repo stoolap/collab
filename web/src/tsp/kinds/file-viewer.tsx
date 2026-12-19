@@ -139,7 +139,7 @@ function Source({ source, lines, path, line, syntax }: { source: string; lines: 
       <button type="button" disabled={end === lines.length} onClick={() => setPage(page + 1)}>Next lines</button>
     </nav>}
     <div ref={bodyRef}><CodeView colors={colors} rowOffset={offset} node={{ props: { text: body, path, start: offset + 1, numbers: true, wrap: false,
-      marks: selected === undefined ? undefined : [{ line: selected }] } }} attrs={{ className: "sf cb-code" }} /></div>
+      marks: selected === undefined ? undefined : [{ line: selected }] } }} attrs={{ className: "cb cb-code" }} /></div>
   </>;
 }
 

@@ -28,7 +28,7 @@ function mount(nodes: Tree[], open: Record<string, unknown> = {}) {
 
 test("an el draws only documented tags, attributes and classes, and reports an unknown tag once per version", () => {
   const view = mount([
-    el("doc", { tag: "article", class: "note sf cb-x keep", attrs: {
+    el("doc", { tag: "article", class: "note sf sf-x cb cb-x keep", attrs: {
       "data-ok": "kept", "data-n": 2, "aria-hidden": true, role: "note", colspan: 2, "data-id": "x", "aria-label": "x", onclick: "alert(1)",
       style: "color:red", href: "https://example.invalid", "data-Bad": "x", "data-list": ["no"],
     }, text: "<b>text</b>" }, [el("doc.s", { tag: "strong", text: "child" })]),
@@ -39,14 +39,14 @@ test("an el draws only documented tags, attributes and classes, and reports an u
   ]);
   const doc = view.node("doc");
   expect(doc.tagName).toBe("ARTICLE");
-  expect(doc.className).toBe("sf cb-el note keep");
+  expect(doc.className).toBe("cb cb-el note keep");
   expect([...doc.attributes].map(a => `${a.name}=${a.value}`).sort()).toEqual([
-    "aria-hidden=true", "class=sf cb-el note keep", "colspan=2", "data-id=doc", "data-n=2", "data-ok=kept", "role=note"]);
-  expect(doc.innerHTML).toBe('&lt;b&gt;text&lt;/b&gt;<strong class="sf cb-el" data-id="doc.s">child</strong>');
+    "aria-hidden=true", "class=cb cb-el note keep", "colspan=2", "data-id=doc", "data-n=2", "data-ok=kept", "role=note"]);
+  expect(doc.innerHTML).toBe('&lt;b&gt;text&lt;/b&gt;<strong class="cb cb-el" data-id="doc.s">child</strong>');
   expect(view.node("bad").tagName).toBe("DIV");
   expect(view.node("bad").textContent).toBe("alert(1)kept");
-  expect(view.node("field").outerHTML).toBe('<div class="sf cb-el" data-id="field"></div>');
-  expect(view.node("rule").outerHTML).toBe('<hr class="sf cb-el" data-id="rule">');
+  expect(view.node("field").outerHTML).toBe('<div class="cb cb-el" data-id="field"></div>');
+  expect(view.node("rule").outerHTML).toBe('<hr class="cb cb-el" data-id="rule">');
   expect(view.node("ok").tagName).toBe("DIV");
   const errors = () => view.sent.filter(e => e.ev === "error");
   expect(errors()).toEqual([

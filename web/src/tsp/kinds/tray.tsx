@@ -138,7 +138,7 @@ function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entr
 
 function Head({ id, state, viewed, useNodeValue, child }: { id: string; state: Status; viewed: boolean } & Pick<NodeView, "useNodeValue" | "child">) {
   const ids = useNodeValue(id, node => node?.children);
-  return <div data-id={id} className="sf cb-row gap-none" data-role="omp.tray.head">
+  return <div data-id={id} className="cb cb-row gap-none" data-role="omp.tray.head">
     <i className="cb-fg cb-deco cb-tray-g" data-g={state} />
     {viewed && <span className="cb-tray-eye"><Icon name="eye" /></span>}
     {ids?.map(child)}
@@ -207,7 +207,7 @@ function TrayCard({ card, selected, viewed, line, kill, onClick, onOpen, onMenu,
   const p = node.props;
   return <div data-id={card.id} data-role="omp.tray.card" data-status={card.status} data-item={card.item} data-tone={text(p.tone)}
     data-look={card.look ? undefined : "false"} data-waiting={card.waiting ? "" : undefined} aria-selected={selected} aria-label={text(p.aria)}
-    title={text(p.title)} className={classes("sf cb-col gap-none cb-tray-card cb-act", line && "line", kill && "kill", viewed && "viewed")}
+    title={text(p.title)} className={classes("cb cb-col gap-none cb-tray-card cb-act", line && "line", kill && "kill", viewed && "viewed")}
     onClick={() => onClick(card)} onDoubleClick={() => onOpen(card)} onContextMenu={e => onMenu(card, e)}>
     {node.children.map(id => id === head ? <Head key={id} id={id} state={card.status} viewed={viewed} useNodeValue={useNodeValue} child={child} /> : child(id))}
     {card.look && <span className="cb-deco cb-tray-cue"><Icon name="chev" /></span>}

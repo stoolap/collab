@@ -58,7 +58,7 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
     await start();
     const scrolled = await wheel();
     const before = await context();
-    assert.match(before.focus, /\bsf-ime\b/, "the composer held focus before the return");
+    assert.match(before.focus, /\bcb-ime\b/, "the composer held focus before the return");
     await move(outside);
     await delay(1000);
     assert.equal(await offset(), scrolled, "leaving does not immediately move the strip");

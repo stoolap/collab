@@ -90,7 +90,7 @@ export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): No
     minWidth: extent(min.w), minHeight: extent(min.h), maxWidth: extent(max.w), maxHeight,
   };
   return {
-    className: classes("sf", implemented ? `cb-${kind}` : "cb-unsupported", text(p.class), p.hidden === true && "cb-hidden", !!maxHeight && "cb-clip"),
+    className: classes("cb", implemented ? `cb-${kind}` : "cb-unsupported", text(p.class), p.hidden === true && "cb-hidden", !!maxHeight && "cb-clip"),
     "data-id": id, "data-role": text(p.role), "data-tone": tone(p.tone),
     ...{ "data-mark": text(p.mark), "data-href": text(p.href) },
     ...partsFor(p),

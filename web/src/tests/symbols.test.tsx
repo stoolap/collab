@@ -207,10 +207,10 @@ test("the framework registers symbols, preserves common attrs and keeps the avat
   const shadow = host.firstElementChild!.shadowRoot!;
   const node = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   expect(sent[0]).toMatchObject({ r: "hello", kinds: expect.arrayContaining(["badge", "kbd", "icon", "avatar"]) });
-  expect(node("badge").outerHTML).toBe('<span class="sf cb-badge" data-id="badge" data-tone="success">passed</span>');
+  expect(node("badge").outerHTML).toBe('<span class="cb cb-badge" data-id="badge" data-tone="success">passed</span>');
   expect(node("kbd").getAttribute("aria-label")).toBe("Replay");
   expect(node("kbd").hasAttribute("role")).toBe(false);
-  expect(node("icon").outerHTML).toBe('<span class="sf cb-icon" data-id="icon" aria-hidden="true"></span>');
+  expect(node("icon").outerHTML).toBe('<span class="cb cb-icon" data-id="icon" aria-hidden="true"></span>');
   const face = () => node("avatar").querySelector<HTMLElement>(".av-face")!;
   const hue = face().style.getPropertyValue("--av-h");
   expect(hue).not.toBe("");

@@ -216,7 +216,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       content.className = "cb-host";
       shadow.append(style, content);
       const store = new ViewStore(surface, renderers, send, program, roles, options.files);
-      view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map(), reveal: { current: null } };
+      view = { host: container, shadow, store, root: createRoot(content), scope: `cb${++nextScope}`, sheets: new Map(), reveal: { current: null } };
       mounted.set(surface.id, view);
       host.append(container);
       render(view);

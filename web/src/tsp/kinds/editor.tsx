@@ -8,7 +8,7 @@ import { useStore } from "../view";
 
 type Decor = { from: number; to: number; tokens: string[]; fx?: string };
 
-// Span tokens draw as Tern's stable `cb-t-<token>` classes.
+// Span tokens draw as `cb-t-<token>` classes, Tern's stable `sf-t-<token>`.
 const tokenClasses = (s: unknown) => (text(s)?.split(/\s+/) ?? []).map(token).filter(Boolean).map(name => `cb-t-${name}`);
 
 function runs(value: unknown): ReactNode {

@@ -7,6 +7,7 @@ import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { isPaneReport } from "./tsp-fixture";
 import { hits } from "../tsp/kinds/controls";
+import { webNames } from "../tsp/sheet";
 
 const kinds = "fixtures/kinds/";
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
@@ -30,7 +31,7 @@ test.each(["button", "buttons", "list", "item", "el", "tray"])("%s sends the eve
   for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
     const [gesture, id] = line.split(/ (.*)/s);
     // A target that starts with `.` or `[` is a CSS selector: a menu row the view draws itself.
-    const target = /^[.[]/.test(id) ? view.shadow().querySelector<HTMLElement>(id)! : view.node(id);
+    const target = /^[.[]/.test(id) ? view.shadow().querySelector<HTMLElement>(webNames(id))! : view.node(id);
     if (gesture === "menu") await user.pointer({ keys: "[MouseRight]", target });
     else await user[gesture === "dblclick" ? "dblClick" : "click"](target);
   }
@@ -210,7 +211,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   });
   const go = view.node("go");
   expect(go.tagName).toBe("BUTTON");
-  expect(go.className).toBe("sf cb-button cb-act");
+  expect(go.className).toBe("cb cb-button cb-act");
   expect(go.dataset).toMatchObject({ variant: "primary", size: "md" });
   expect(go.title).toBe("Deploy  cmd enter");
   expect([...go.children].map(child => child.className)).toEqual(["cb-btn-ic", "cb-btn-label", "cb-kbd kbds"]);
@@ -225,7 +226,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(view.node("more").dataset.variant).toBe("default");
   // Tern's "esc" close cap draws an X here; the title keeps the key.
   const esc = view.node("esc");
-  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "sf cb-button cb-act only-ic", "quiet", "md"]);
+  expect([esc.textContent, esc.className, esc.dataset.variant, esc.dataset.size]).toEqual(["", "cb cb-button cb-act only-ic", "quiet", "md"]);
   expect([esc.title, esc.getAttribute("aria-label"), !!esc.querySelector(".cb-btn-ic svg.ico")]).toEqual(["Close (Esc)", "Close (Esc)", true]);
   // A labeled button draws no esc key cap either; its title still names the key.
   expect([view.node("back").textContent, view.node("back").querySelector(".kbds"), view.node("back").title]).toEqual(["Back", null, "Back  esc"]);
@@ -281,7 +282,7 @@ test("a field names its control, shows the note its state picks and sends nothin
     ])] }));
   });
   const port = view.node("port");
-  expect(port.className).toBe("sf cb-field bad req");
+  expect(port.className).toBe("cb cb-field bad req");
   expect(port.dataset.variant).toBe("stacked");
   const byId = (id: string | null) => [...port.querySelectorAll("[id]")].find(el => el.id === id)!;
   expect(byId(port.getAttribute("aria-labelledby")).textContent).toBe("Port*");
@@ -290,7 +291,7 @@ test("a field names its control, shows the note its state picks and sends nothin
   expect(note.textContent).toBe("Must be 1–65535");
   expect(note.querySelector(".cb-field-ic svg.ico")).not.toBeNull();
   const plain = view.node("plain");
-  expect(plain.className).toBe("sf cb-field bad nolbl nonote");
+  expect(plain.className).toBe("cb cb-field bad nolbl nonote");
   expect(plain.getAttribute("aria-describedby")).toBeNull();
   expect(plain.style.getPropertyValue("--cb-field-lw")).toBe("calc(12 * var(--cb-cw))");
   fireEvent.click(port.querySelector(".cb-field-lbl")!);

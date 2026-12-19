@@ -77,17 +77,17 @@ test("editor and input draw Tern's DOM and state classes from the fixtures", () 
     const shadow = host.firstElementChild!.shadowRoot!;
     const el = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
     if (kind === "editor") {
-      expect(el("main.empty").className).toBe("sf cb-editor empty");
+      expect(el("main.empty").className).toBe("cb cb-editor empty");
       expect(el("main.empty").querySelector(".cb-ed-ph")!.textContent).toBe("Empty: the placeholder shows");
       expect(el("main.ghost").querySelector(".cb-ed-prompt")!.textContent).toBe("$ ");
       expect(el("main.ghost").querySelector(".cb-ed-text")!.textContent).toBe("$ git status --short");
       expect(el("main.ghost").querySelector(".cb-ed-ghost")!.textContent).toBe("tus --short");
       expect(el("main.select").querySelector(".cb-ed-sel")!.textContent).toBe("word");
-      expect(el("main.code").className).toBe("sf cb-editor readonly code");
-      expect(el("main.capped").className).toBe("sf cb-editor capped");
+      expect(el("main.code").className).toBe("cb cb-editor readonly code");
+      expect(el("main.capped").className).toBe("cb cb-editor capped");
       expect(el("main.decor").querySelector(".cb-t-typo")!.textContent).toBe("typo");
       expect(el("main.decor").querySelector(".cb-ed-virt")!.textContent).toBe("  1 problem");
-      expect(el("dock.composer").className).toBe("sf cb-editor focused capped");
+      expect(el("dock.composer").className).toBe("cb cb-editor focused capped");
       expect(el("dock.composer").dataset.variant).toBe("field");
       // The focused composer is read from the text area that holds the keys, not a second time from its box.
       expect(el("dock.composer").getAttribute("role")).toBeNull();
@@ -100,7 +100,7 @@ test("editor and input draw Tern's DOM and state classes from the fixtures", () 
       expect(el("main.empty").getAttribute("aria-label")).toBe("Search members");
       expect(el("main.empty").getAttribute("aria-multiline")).toBe("false");
       expect(el("main.picked").querySelector(".cb-ed-sel")!.textContent).toBe("select all of this");
-      expect(el("main.mono").className).toBe("sf cb-input readonly nowrap mono");
+      expect(el("main.mono").className).toBe("cb cb-input readonly nowrap mono");
       expect(el("main.masked").querySelector(".cb-in-suf")!.textContent).toBe("10 characters");
     }
     act(() => tsp.dispose());

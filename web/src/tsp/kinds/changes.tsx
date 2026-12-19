@@ -164,7 +164,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
           </span>}
         </div>
         <div ref={pane} className="cb-changes-diff" tabIndex={0} aria-label={`Changes in ${file.path}`}>
-          {count > 0 ? <Diff props={props} attrs={{ className: "sf cb-diff" }} /> : <p className="cb-diff-empty">Moved from {file.from}. No line changes.</p>}
+          {count > 0 ? <Diff props={props} attrs={{ className: "cb cb-diff" }} /> : <p className="cb-diff-empty">Moved from {file.from}. No line changes.</p>}
         </div>
       </section>
       <nav className="cb-changes-files" aria-label="Files">

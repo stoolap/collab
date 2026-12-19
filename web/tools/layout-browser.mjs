@@ -1073,7 +1073,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     ${quietMore}
     const items = [...main.children].filter(el => el.checkVisibility() && box(el).height);
     const gaps = items.slice(1).map((el, i) => ({ gap: Math.round((box(el).top - box(items[i]).bottom) * 10) / 10,
-      pair: [items[i], el].map(e => String(e.className).split(' ').filter(c => c !== 'sf').slice(0, 2).join('.')).join(' > '),
+      pair: [items[i], el].map(e => String(e.className).split(' ').filter(c => c !== 'cb').slice(0, 2).join('.')).join(' > '),
       work: el.matches('.cb-work-line, .cb-work-step') }));
     const md = main.querySelector('.cb-message .cb-md'), line = md && px(md, 'lineHeight');
     const blocks = md ? [...md.children] : [];

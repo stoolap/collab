@@ -476,7 +476,7 @@ export async function verifyStyles({ evaluate, requests }) {
     assert.deepEqual(width, { inset: [10, 10, 6], dock: [10, 10, 0], layer: [10, 10, 10], scrolls: true });
   }
   assert.equal(new Set(result.styled.animation).size, 2);
-  assert.ok(result.styled.animation.every(name => name.startsWith("sf")));
+  assert.ok(result.styled.animation.every(name => name.startsWith("cb")));
   assert.equal(result.unseen, result.styled.color);
   assert.equal(result.shown, "rgb(22, 32, 42)");
   assert.equal(result.removed, "rgb(255, 0, 0)");

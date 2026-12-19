@@ -46,7 +46,7 @@
   --theme-numbers: tabular-nums;
   --theme-avatar-xs: 8px;
   --theme-avatar-sm: 9px;
-  /* A message avatar's initials and status dot, as parts of its edge (Tern's .cb-msg-pic). */
+  /* A message avatar's initials and status dot, as parts of its edge (.cb-msg-pic, Tern's .sf-msg-pic). */
   --theme-avatar-letter-ratio: 0.39;
   --theme-avatar-dot-ratio: 0.3;
   --theme-avatar-tracking: 0.02em;

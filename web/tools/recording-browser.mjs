@@ -235,7 +235,7 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
       const draw = dark => evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)}, ${dark})`);
       const result = await draw(false);
       for (const [selector, matched] of result.selectors) {
-        const key = selector.replace(/\[data-scope="sf\d+"\]/g, "[surface]");
+        const key = selector.replace(/\[data-scope="cb\d+"\]/g, "[surface]");
         used.set(key, Math.max(used.get(key) ?? 0, matched));
       }
       assert.deepEqual(result.dropped, [], `${file}: rejected stylesheet rules`);

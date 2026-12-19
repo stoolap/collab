@@ -131,7 +131,7 @@
 .cb-picker.pv-hide .cb-picker-pv { display: none; }
 .cb-picker-pv-empty { margin: auto; color: var(--cb-t3); }
 .cb-picker-pv-slot { display: flex; flex-direction: column; gap: var(--theme-space-12); min-width: 0; font: var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans); }
-.cb-picker-pv-slot > .sf { min-width: 0; }
+.cb-picker-pv-slot > .cb { min-width: 0; }
 .cb-picker-pv .cb-buttons:is([aria-label="Effort"], [aria-label="Role"]) { box-shadow: none; }
 .cb-picker-pv .cb-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .cb-button { font-size: var(--theme-badge-size); }
 .cb-picker-pv .cb-buttons[aria-label="Role"] > .cb-button { color: var(--cb-t3); }

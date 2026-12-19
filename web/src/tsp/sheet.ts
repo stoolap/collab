@@ -1,3 +1,12 @@
+// Tern names its class hooks `.sf` and `.sf-<kind>`, the picker's parts `.pk-<part>` and its
+// variables `--sf-<name>`. The Web names its own `cb`. A program sheet, which Tern gets too, and
+// the selectors in Tern's recordings map here once, as they arrive. Quoted strings stay as written.
+const web: Record<string, string> = { ".sf": ".cb", ".pk-": ".cb-picker-", "--sf-": "--cb-" };
+const tern = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\.sf(?![\w])|\.pk-|(?<=(?:^|;|var\()\s*)--sf-/g;
+
+/** A selector, or a declaration list's text, written with Tern's names, with the Web's. */
+export const webNames = (text: string) => text.replace(tern, name => web[name] ?? name);
+
 export interface SheetReport {
   css: string;
   selectors: string[];
@@ -49,7 +58,7 @@ export function scopeSheet(css: string, scope: string, identity: number): SheetR
     if (typeof CSSContainerRule !== "undefined" && rule instanceof CSSContainerRule) return `@container ${rule.conditionText}`;
     if (typeof CSSLayerBlockRule !== "undefined" && rule instanceof CSSLayerBlockRule) return `@layer ${rule.name}`;
     if (typeof CSSStartingStyleRule !== "undefined" && rule instanceof CSSStartingStyleRule) return "@starting-style";
-    if (typeof CSSScopeRule !== "undefined" && rule instanceof CSSScopeRule) return `@scope ${rule.start ?? ""}${rule.end ? ` to ${rule.end}` : ""}`;
+    if (typeof CSSScopeRule !== "undefined" && rule instanceof CSSScopeRule) return webNames(`@scope ${rule.start ?? ""}${rule.end ? ` to ${rule.end}` : ""}`);
   };
   const collect = (rules: CSSRuleList) => {
     for (const rule of rules) {
@@ -73,13 +82,13 @@ export function scopeSheet(css: string, scope: string, identity: number): SheetR
       const renamed = split(animation, ",").map(name => names.get(decoded(name.replace(/^(["'])(.*)\1$/, "$2"))) ?? name).join(", ");
       if (renamed !== animation) style.setProperty("animation-name", renamed, style.getPropertyPriority("animation-name"));
     }
-    return style.cssText;
+    return webNames(style.cssText);
   };
 
   const render = (rules: CSSRuleList, nested = false): string => Array.from(rules, rule => {
     if (rule instanceof CSSStyleRule) {
-      const list = split(rule.selectorText, ",");
-      const selector = nested ? rule.selectorText : list.map(item => prefix(scope) + item).join(", ");
+      const text = webNames(rule.selectorText);
+      const selector = nested ? text : split(text, ",").map(item => prefix(scope) + item).join(", ");
       const content = declarations(rule.style) + render(rule.cssRules, true);
       if (content) selectors.push(selector);
       return content ? `${selector}{${content}}` : "";

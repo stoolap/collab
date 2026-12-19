@@ -6,6 +6,7 @@ import { expect, test } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { axisStep, clock, duration } from "../tsp/kinds/tape";
+import { webNames } from "../tsp/sheet";
 import { isPaneReport } from "./tsp-fixture";
 
 const kinds = "fixtures/kinds/";
@@ -41,7 +42,7 @@ test("the Tape sends the events Tern recorded for the same gestures", async () =
     const [gesture, arg] = line.split(/ (.*)/s);
     if (gesture === "key") view.key(arg);
     else if (gesture === "type") for (const ch of arg) view.key(ch);
-    else await user[gesture === "dblclick" ? "dblClick" : "click"](view.$(arg)!);
+    else await user[gesture === "dblclick" ? "dblClick" : "click"](view.$(webNames(arg))!);
   }
   const tern = readFileSync(`${kinds}events/tape.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
   expect(view.sent).toEqual(tern);

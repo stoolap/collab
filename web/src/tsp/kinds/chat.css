@@ -21,7 +21,7 @@
 .cb-message[data-variant="bubble"] { --msg-av: 28px; --msg-av-grid: 20px; }
 .cb-message[data-variant="flat"]:hover { background: var(--theme-hover-fill); }
 .cb-msg-av { grid-area: avatar; align-self: start; }
-.cb-msg-pic, .cb-msg-pic > .sf { height: var(--msg-av); width: var(--msg-av); }
+.cb-msg-pic, .cb-msg-pic > .cb { height: var(--msg-av); width: var(--msg-av); }
 /* The face, its initials, icon and status dot all scale with the message's avatar edge; the initials never go below the small avatar's. */
 .cb-msg-pic > .cb-avatar.cb-avatar {
   --av: var(--msg-av); --av-fs: max(var(--theme-avatar-sm), calc(var(--theme-avatar-letter-ratio) * var(--msg-av)));

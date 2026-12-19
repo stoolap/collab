@@ -269,7 +269,7 @@ Not done yet, with the reason:
 `el.tsx` draws `el` as `tern docs elements/el` describes it: only the
 documented tags, `attrs` from the allowlist (`data-*`, `aria-*`, `role`,
 `colspan`, `rowspan`) without the names Tern owns, and the program's classes
-without `sf` and `cb-*`. `text` is a text node before the children. A `form`
+without `sf`, `sf-*`, `cb` and `cb-*`. `text` is a text node before the children. A `form`
 is a `div` and an `el` `button` has `type="button"`, so nothing submits. An
 unknown tag, or an `input` that is not a checkbox or radio, draws as a `div`
 and sends `error` (`unknown el tag …`) once per version of the node.
@@ -358,7 +358,10 @@ row's ID. Unchanged results do not redraw the row.
 Each surface has separate sheets, a shadow root and zero-specificity selector
 prefixes. Constructable stylesheets parse the CSS off the document. The library
 drops external resource functions, fixed or indirect positioning and unsupported
-at-rules, and rewrites literal animation names owned by the sheet. Programs
+at-rules, and rewrites literal animation names owned by the sheet. A sheet
+names Tern's classes and variables (`.sf-*`, `.pk-*`, `--sf-*`); the library
+maps them to its own (`.cb-*`, `.cb-picker-*`, `--cb-*`) in selectors, custom
+property names and `var()` values, not in strings. Programs
 should use literal animation names rather than pass private names through custom
 properties. The demo also blocks subresource loads and form submission with a
 CSP; a consumer should set its own equivalent policy.

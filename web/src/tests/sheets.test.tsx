@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
+import { webNames } from "../tsp/sheet";
 import { isPaneReport } from "./tsp-fixture";
 
 const kinds = "fixtures/kinds/";
@@ -32,6 +33,18 @@ function mount() {
   return { tsp, sent, shadow, $, node, play, done };
 }
 
+test("a selector written for Tern names the Web's classes, and other names stay", () => {
+  expect(webNames(".sf-row > .sf-text:first-child, .sf, .pk-dim, .foo.sf-tray, .sf.sf-tray")).toBe(
+    ".cb-row > .cb-text:first-child, .cb, .cb-picker-dim, .foo.cb-tray, .cb.cb-tray");
+  expect(webNames(".sfx, .my-sf-row, [data-role='omp.sf-x'], [title=\".sf-y\"], .cb-row")).toBe(
+    ".sfx, .my-sf-row, [data-role='omp.sf-x'], [title=\".sf-y\"], .cb-row");
+});
+
+test("a declaration list written for Tern keeps its order and strings, with the Web's variables", () => {
+  expect(webNames('--sf-pad: 2px; padding-left: var(--sf-pad); padding: 0; color: var(--a, var( --sf-c-accent)); content: "var(--sf-x)"; --my-sf-x: 1px;'))
+    .toBe('--cb-pad: 2px; padding-left: var(--cb-pad); padding: 0; color: var(--a, var( --cb-c-accent)); content: "var(--sf-x)"; --my-sf-x: 1px;');
+});
+
 test.each(["overlay", "picker", "side"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
   view.play(kind);
@@ -41,7 +54,7 @@ test.each(["overlay", "picker", "side"])("%s sends the events Tern recorded for 
     const target = rest.join(" ");
     // Key commands and their bytes are checked in Chromium (framework-browser.mjs).
     if (gesture !== "click" && gesture !== "dblclick") continue;
-    const el = /^\d/.test(target) ? view.$(points[`${kind} ${target}`]) : /^[.[]/.test(target) ? view.$(target) : view.node(target);
+    const el = /^\d/.test(target) ? view.$(points[`${kind} ${target}`]) : /^[.[]/.test(target) ? view.$(webNames(target)) : view.node(target);
     await user[gesture === "dblclick" ? "dblClick" : "click"](el);
   }
   const tern = readFileSync(`${kinds}events/${kind}.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
@@ -53,8 +66,8 @@ test("an overlay draws Tern's DOM and a modal one covers main and the dock until
   const view = mount();
   view.play("overlay");
   const pop = view.node("layer.pop"), dialog = view.node("layer.dialog");
-  expect(pop.className).toBe("sf cb-overlay sz-sm at-node");
-  expect(dialog.className).toBe("sf cb-overlay sz-md at-center modal");
+  expect(pop.className).toBe("cb cb-overlay sz-sm at-node");
+  expect(dialog.className).toBe("cb cb-overlay sz-md at-center modal");
   const card = dialog.querySelector(".cb-ov-card")!;
   expect(card.className).toBe("cb-ov-card foot");
   expect(card.getAttribute("aria-modal")).toBe("true");
@@ -88,7 +101,7 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
       { id: "h", k: "overlay", p: { head: "", meta: "3 rows", end: "h.end" }, c: [{ id: "h.end", k: "text", p: { text: "esc" } }] },
     ])] }));
   });
-  const cls = (id: string) => view.node(id).className.replace("sf cb-overlay ", "");
+  const cls = (id: string) => view.node(id).className.replace("cb cb-overlay ", "");
   expect(["a", "b", "c", "d", "e", "f", "g"].map(cls)).toEqual([
     "sz-md at-side side-right", "at-side side-bottom inset", "sz-md at-top", "sz-lg at-bottom", "sz-sm at-caret", "sz-md at-center", "sz-full at-center",
   ]);
@@ -174,7 +187,7 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   const view = mount();
   view.play("picker");
   const picker = view.node("layer.models");
-  expect(picker.className).toBe("sf cb-picker sz-lg lay-rows pv-side has-cur");
+  expect(picker.className).toBe("cb cb-picker sz-lg lay-rows pv-side has-cur");
   expect(view.$(".cb-picker-title").textContent).toBe("Modelfor the next turn");
   expect(picker.hasAttribute("title")).toBe(false);
   expect(view.$(".cb-picker-sheet").getAttribute("aria-label")).toBe("Model");
@@ -280,7 +293,7 @@ test("a picker's empty state, tabs, strip, level and bar send Tern's actions", a
     level: { label: "Effort", steps: [{ id: "low", label: "low" }, { id: "high", label: "high" }], value: "low" },
     actions: [{ id: "close", label: "Cancel", keys: ["esc"] }, { id: "off", label: "Off", disabled: "Not now" }],
   });
-  expect(view.node("pk").className).toBe("sf cb-picker sz-md lay-rows pv-none");
+  expect(view.node("pk").className).toBe("cb cb-picker sz-md lay-rows pv-none");
   expect(view.$(".cb-picker-count").textContent).toBe("0 of 1,200");
   expect(view.$(".cb-picker-empty").textContent).toBe("No files match “zz”Clear search");
   expect(view.$(".cb-picker-esc")).toBeNull();

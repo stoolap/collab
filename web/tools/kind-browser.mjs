@@ -40,6 +40,7 @@ function gestures(evaluate, send) {
 export async function installKindPage({ evaluate, send }) {
   await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
+    const { webNames } = await import('/src/tsp/sheet.ts');
     const host = document.createElement('main');
     host.style.height = '700px';
     document.body.replaceChildren(host);
@@ -60,12 +61,13 @@ export async function installKindPage({ evaluate, send }) {
     };
     const root = () => host.querySelector('.tsp-surface').shadowRoot;
     const element = id => [...root().querySelectorAll('[data-id]')].find(el => el.dataset.id === id);
-    // A gesture names a node id, a CSS selector, or a point in Tern's window, whose layer starts at 11,50.
+    // A gesture names a node id, a CSS selector (Tern's recordings name Tern's classes), or a point
+    // in Tern's window, whose layer starts at 11,50.
     window.centerOf = target => {
       const point = target.match(/^(\\d+) (\\d+)$/);
       const layer = root().querySelector('.cb-layer').getBoundingClientRect();
       if (point) return { x: layer.x + Number(point[1]) - 11, y: layer.y + Number(point[2]) - 50 };
-      const el = /^[.[]/.test(target) ? root().querySelector(target) : element(target);
+      const el = /^[.[]/.test(target) ? root().querySelector(webNames(target)) : element(target);
       if (!el) throw new Error("No element " + target);
       // As Tern's harness does, a target out of its scroller's view (a tray card) comes into view first.
       el.scrollIntoView({ block: "nearest", inline: "nearest" });
