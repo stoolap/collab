@@ -182,7 +182,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
     <button type="button" tabIndex={-1} aria-label="Close project files" className="cb-ov-dim cb-file-away" {...localButton(close)} />
     <aside ref={card} id={id} className="cb-ov-card cb-file-card" aria-label="Project files" tabIndex={-1}>
       <header className="cb-ov-head">
-        <span className="cb-ov-ic"><Icon name="folder" /></span><span className="cb-ov-title" title={root}>{rootName}</span>
+        <span className="cb-ov-ic"><Icon name="folder-open" /></span><span className="cb-ov-title" title={root}>{rootName}</span>
         <span className="cb-ov-end">
           <button type="button" aria-label={copyStatus ?? "Copy project path"} title={copyStatus ?? "Copy project path"} {...localButton(() => write(root))}>
             <Icon name={copyStatus === "Copied" ? "check" : "copy"} />
@@ -205,7 +205,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
             onFocus={() => focus(row.path)} onKeyDown={event => keys(event, row, at)} onPointerDown={e => e.stopPropagation()}
             onClick={e => { e.stopPropagation(); choose(row, e.currentTarget); }}>
             <span className="cb-file-chevron">{row.entry.dir && <Icon name={isOpen ? "chevron-down" : "chevron-right"} />}</span>
-            <Icon name={row.icon} /><span className="cb-file-name">{row.entry.name}</span>
+            <Icon name={isOpen ? "folder-open" : row.icon} /><span className="cb-file-name">{row.entry.name}</span>
             {recorded && <span className="cb-file-changed" title="Recorded changes"><Icon name="diff" /></span>}
           </button>;
         })}
@@ -281,7 +281,8 @@ function ProjectFolder({ view, root, provider, storageKey }: { view: NodeView; r
       e.preventDefault(); e.stopPropagation();
       toggle();
     } };
-  return <><Segment {...view} attrs={attrs} element={trigger} node={{ ...view.node, props: { ...view.node.props, min: { w: "4ch" } } }} />
+  return <><Segment {...view} attrs={attrs} element={trigger} node={{ ...view.node,
+    props: { ...view.node.props, min: { w: "4ch" }, icon: pref.shown ? "folder-open" : "folder" } }} />
     {pref.shown && layer && createPortal(<FileTree id={id} panel={panel} root={root} provider={provider} folders={pref.expanded}
       onExpanded={expanded => save({ ...pref, expanded })} showing={showing} onShown={() => showFolder(undefined)} close={close} />, layer)}
   </>;

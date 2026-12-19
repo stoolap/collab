@@ -6,6 +6,7 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const node = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
   const row = name => `.cb-file-row[title=${JSON.stringify(name)}]`;
+  const folderIcon = name => evaluate(`${node(`${row(name)} > svg`)}.innerHTML`);
   const wait = async assertion => assert.ok(await evaluate(`(async () => {
     for (let i = 0; i < 90; i++) {
       if (${assertion}) return true;
@@ -147,9 +148,14 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await harness("key", "Enter");
     await wait(node(row("docs")));
     assert.deepEqual(await evaluate("projectCalls"), ["list:"]);
+    const closedFolder = await folderIcon("docs");
+    const openFolder = await evaluate(`${node(".cb-file-card .cb-ov-ic > svg")}.innerHTML`);
+    assert.notEqual(openFolder, closedFolder, "the listed root uses a different glyph from a closed folder");
     await evaluate(`${node(row("docs"))}.focus()`);
     await harness("key", "ArrowRight");
     await wait(node(row("README.md")));
+    assert.equal(await folderIcon("docs"), openFolder);
+    assert.equal(await folderIcon("slow"), closedFolder);
     await harness("key", "ArrowRight");
     assert.equal(await evaluate(`${root}.activeElement.title`), "README.md");
     await harness("key", "ArrowLeft");
@@ -205,10 +211,16 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await harness("key", "Escape");
     await draw(dark); // Restore the panel and nested folder from storage, as on reload.
     await wait(node(row("README.md")));
+    assert.equal(await folderIcon("docs"), openFolder, "restoring the open folder restores its icon");
+    assert.equal(await evaluate(`${trigger}.querySelector('svg').innerHTML`), openFolder, "restoring the tree restores its trigger icon");
     await clickKind('.cb-file-card [aria-label="Refresh folders"]');
     await wait("projectCalls.filter(call => call === 'list:docs').length === 4");
+    await clickKind(row("docs"));
+    await wait(`!${node(row("README.md"))}`);
+    assert.equal(await folderIcon("docs"), closedFolder);
     await clickKind(row("slow"));
     await wait("projectCalls.includes('list:slow')");
+    assert.equal(await folderIcon("slow"), openFolder, "an expanded folder shows the open icon while loading");
     await clickKind('.cb-file-card [aria-label="Close project files"]');
     await wait("projectCalls.includes('cancel:slow')");
     assert.equal(await evaluate(`!!${node(".cb-file-card")}`), false);

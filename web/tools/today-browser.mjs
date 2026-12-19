@@ -125,6 +125,9 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await railWidth(rail, 48);
     await expand.blur();
     await checkPeek(page, reader, shots);
+    const folder = segment(rail, "folder");
+    const folderIcon = () => folder.locator(".ico").evaluate(icon => icon.innerHTML);
+    const folderClosed = await folderIcon();
     // The opening, stopped at a tenth and at half its time (the easing does most of the move early): the rail grows,
     // the words fade in, and the conversation and the dock slide along.
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -166,9 +169,13 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
 
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    await segment(rail, "folder").click();
+    assert.equal(await folderIcon(), folderClosed, "the closed tree keeps its icon in the expanded rail");
+    await folder.click();
     const files = reader.locator(".cb-file-sheet[data-beside]");
     await files.waitFor();
+    const folderOpen = await files.locator(".cb-file-card .cb-ov-ic > svg").evaluate(icon => icon.innerHTML);
+    assert.notEqual(folderOpen, folderClosed);
+    assert.equal(await folderIcon(), folderOpen, "the rail and the listed root use the open icon");
     const dividerTiming = await rail.evaluate(el => {
       const ends = el.getAnimations({ subtree: true }).filter(motion => motion.transitionProperty === "transform");
       return { actual: ends.map(end => end.effect.getTiming().duration),
@@ -197,8 +204,9 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await reader.evaluate(el => el.getAnimations({ subtree: true }).forEach(motion => motion.effect.getComputedTiming().endTime !== Infinity && motion.finish()));
     await railWidth(rail, 48);
     await settle(page);
+    assert.equal(await folderIcon(), folderOpen, "collapsing the rail does not close the tree or change its icon");
     const closedDoor = await checkRailEdge(rail, 12);
-    await checkTreeHover(page, rail, files);
+    await checkTreeHover(page, rail, files, folderIcon);
     await capture(page, shots, "paper-kite-rail-files-closed-dark");
     await captureRailJoin(page, reader, files.locator(".cb-file-card"), shots, "tree-dark");
     await page.emulateMedia({ colorScheme: "light" });
@@ -212,12 +220,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
 
     await files.locator(".cb-file-card").getByRole("button", { name: "Close project files" }).click();
     await reader.locator(".cb-file-sheet").waitFor({ state: "hidden" });
+    assert.equal(await folderIcon(), folderClosed, "closing the tree restores the closed icon");
     assert.deepEqual(await checkRailEdge(rail, 0), closedDoor, "closing the tree leaves the door in place");
     // Too narrow to pin the open rail, still wide enough for the closed one: the peek still opens.
     await page.setViewportSize({ width: 900, height: 900 });
     await rail.getByRole("button", { name: "Expand toolbar", disabled: true }).waitFor();
     await segment(rail, "crew").hover();
     await railWidth(rail, 232, false);
+    assert.equal(await folderIcon(), folderClosed, "peeking at the rail does not change the closed icon");
     await page.mouse.move(380, 12);
     await railWidth(rail, 48);
     // A stored open rail, narrowed, peeks; a wider window pins it and ends the peek, so narrowing again shows it closed.
@@ -541,9 +551,10 @@ async function checkPeek(page, reader, shots) {
   await page.emulateMedia({ reducedMotion: "reduce" });
 }
 
-async function checkTreeHover(page, rail, files) {
+async function checkTreeHover(page, rail, files, folderIcon) {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   const row = files.locator('.cb-file-row[title="fixtures"]');
+  const before = await folderIcon();
   const { x, y, width, height } = await row.boundingBox();
   const middle = y + height / 2;
   // Leave the rail for the tree before the 1 s delay expires. Cross the tree's narrow gutter on the way.
@@ -557,6 +568,7 @@ async function checkTreeHover(page, rail, files) {
   // The same tree receives the pointer when it leaves a deliberate peek.
   await page.mouse.move(x - 18, middle);
   await railWidth(rail, 232, false);
+  assert.equal(await folderIcon(), before, "the tree keeps its open icon while the rail peeks");
   await page.mouse.move(x + width - 1, middle, { steps: 6 });
   await railWidth(rail, 48);
   await page.mouse.move(x + 1, middle, { steps: 6 });
