@@ -35,6 +35,19 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     if (!withRail) return;
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
+    const brand = rail.locator(".sf-rail-brand");
+    const closedTip = brand.getByRole("tooltip");
+    await brand.hover();
+    await fullyShown(closedTip, "closed logo tooltip");
+    assert.match(await closedTip.textContent(), /^collab v\S+ · paper-kite$/);
+    assert.equal(await brand.locator(".sf-rail-brand-copy").isVisible(), false);
+    await page.mouse.move(380, 12);
+    await brand.focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await closedTip.isVisible(), false);
+    await page.keyboard.press("Shift+Tab");
+    await fullyShown(closedTip, "keyboard focus shows the closed logo tooltip");
+    await capture(page, shots, "paper-kite-rail-brand-tooltip");
     // The opening, stopped at a tenth and at half its time (the easing does most of the move early): the rail grows,
     // the words fade in, and the conversation and the dock slide along.
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -60,6 +73,10 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       "reduced motion opens the rail at once");
     await railWidth(rail, 232);
     await page.mouse.move(380, 12);
+    const project = brand.locator(".sf-rail-project"), version = brand.locator(".sf-rail-version");
+    await fullyShown(project, "short project name");
+    assert.equal(await project.textContent(), "paper-kite");
+    assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
     await capture(page, shots, "paper-kite-rail-expanded");
     await page.emulateMedia({ colorScheme: "dark" });
     await reader.and(page.locator('[data-theme="dark"]')).waitFor();
@@ -93,6 +110,36 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await capture(page, shots, "paper-kite-rail-narrow");
   });
   if (!withRail) return;
+
+  const long = await readFile(join(corpus, "paper-kite-rail-long.tsp"));
+  const older = (await readFile(join(corpus, "paper-kite-rail-unnamed.tsp"), "utf8")).replace(/,"ver":"[^"]+"/, "");
+  let folderTop;
+  await withScene(browser, base, long, async (page, reader) => {
+    const rail = reader.locator(".sf-rail");
+    await rail.getByRole("button", { name: "Expand toolbar" }).click();
+    await railWidth(rail, 232);
+    folderTop = (await segment(rail, "folder").boundingBox()).y;
+    const project = rail.locator(".sf-rail-project");
+    assert(await project.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
+    await page.mouse.move(380, 12);
+    await capture(page, shots, "paper-kite-rail-long-light");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+    await project.hover();
+    const tip = rail.locator(".sf-rail-brand").getByRole("tooltip");
+    await fullyShown(tip, "long project tooltip");
+    assert.equal(await tip.textContent(), "paper-kite-export-comparison-workspace");
+    await capture(page, shots, "paper-kite-rail-long-dark");
+  });
+  await withScene(browser, base, Buffer.from(older), async (page, reader) => {
+    const rail = reader.locator(".sf-rail"), brand = rail.locator(".sf-rail-brand");
+    await brand.hover();
+    assert.equal(await brand.getByRole("tooltip").textContent(), "collab");
+    await rail.getByRole("button", { name: "Expand toolbar" }).click();
+    await railWidth(rail, 232);
+    assert.equal(await brand.locator(".sf-rail-project, .sf-rail-version").count(), 0);
+    assert.equal((await segment(rail, "folder").boundingBox()).y, folderTop, "missing name must not move the doors");
+  });
 
   const stress = await readFile(join(corpus, "paper-kite-rail-stress.tsp"));
   await withScene(browser, base, stress, async (page, reader) => {

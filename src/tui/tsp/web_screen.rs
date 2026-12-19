@@ -431,18 +431,19 @@ impl Browser {
     pub(super) fn new(inbox: WebScreenInbox, notify: Wake, root: &Path, tern_hour12: Option<bool>) -> Self {
         inbox.notify(Some(notify.clone()));
         let path = root.display().to_string();
+        let folder = ui::seg(path.clone())
+            .key("folder")
+            .prop("role", "collab.project-folder")
+            .prop("icon", "folder")
+            .prop("priority", -1)
+            .prop("max", serde_json::json!({"w": "28ch"}))
+            .prop("title", format!("Copy path: {path}"))
+            .on_click(Msg::CopyProjectPath);
+        let folder = if let Some(name) = crate::web::project_name(root) { folder.prop("project", name) } else { folder };
         Self {
             inbox,
             notify,
-            bar: [ui::seg(path.clone())
-                .key("folder")
-                .prop("role", "collab.project-folder")
-                .prop("icon", "folder")
-                .prop("priority", -1)
-                .prop("max", serde_json::json!({"w": "28ch"}))
-                .prop("title", format!("Copy path: {path}"))
-                .on_click(Msg::CopyProjectPath)
-                .into()],
+            bar: [folder.into()],
             worker: None,
             state: ScreenState::default(),
             tern_hour12,

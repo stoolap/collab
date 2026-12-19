@@ -131,16 +131,28 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
   } };
 }
 
-export function Rail({ options, ids, item, expanded, canExpand, toggle }: {
+export function Rail({ options, ids, item, version, project, expanded, canExpand, toggle }: {
   options: RailOptions; ids: readonly string[]; item(id: string): ReactNode; expanded: boolean; canExpand: boolean; toggle(): void;
+  version?: string; project?: string;
 }) {
   const tip = useId();
+  const brandTip = `${tip}-brand`;
+  const release = version ? `v${version}` : undefined;
+  const brandDetail = expanded ? project : `${options.name}${release ? ` ${release}` : ""}${project ? ` · ${project}` : ""}`;
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
   const name = expanded ? "Collapse toolbar" : "Expand toolbar";
   return <nav className="sf-rail" aria-label="Workspace tools" data-expanded={expanded || undefined} style={{ "--sf-rail-open": `${open}px` } as CSSProperties}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
-    <div className="sf-rail-brand"><i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} /><b>{options.name}</b></div>
+    <div className="sf-rail-brand" role="group" aria-label={options.name} tabIndex={brandDetail ? 0 : undefined}
+      aria-describedby={brandDetail ? brandTip : undefined}>
+      <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
+      <div className="sf-rail-brand-copy">
+        <div className="sf-rail-brand-line"><b>{options.name}</b>{release && <span className="sf-rail-version">{release}</span>}</div>
+        {project && <div className="sf-rail-project">{project}</div>}
+      </div>
+      {brandDetail && <span id={brandTip} className="sf-rail-tip" role="tooltip">{brandDetail}</span>}
+    </div>
     <div className="sf-rail-doors">{grouped("doors")}</div>
     <div className="sf-rail-status">{grouped("status")}</div>
     <div className="sf-rail-bottom">{grouped("bottom")}

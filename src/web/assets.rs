@@ -21,11 +21,15 @@ pub struct Assets {
     files: BTreeMap<String, Vec<u8>>,
 }
 
-pub(super) fn app_name(root: &std::path::Path) -> String {
+pub(crate) fn project_name(root: &std::path::Path) -> Option<String> {
     let name = root.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
     let name: String = name.trim().chars().filter(|ch| !ch.is_control()).take(40).collect();
     let name = name.trim();
-    if name.is_empty() { "Collab".into() } else { format!("Collab · {name}") }
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+pub(super) fn app_name(root: &std::path::Path) -> String {
+    project_name(root).map_or_else(|| "Collab".into(), |name| format!("Collab · {name}"))
 }
 
 fn invalid(message: &str) -> io::Error {

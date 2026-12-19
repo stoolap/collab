@@ -122,6 +122,10 @@ fn wake_loop(browser: &mut Browser, app: &mut App, events: &Receiver<()>, until:
 }
 
 fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
+    browser_for(inbox, Path::new(PROJECT))
+}
+
+fn browser_for(inbox: &WebScreenInbox, root: &Path) -> (Browser, Receiver<()>) {
     let (tx, rx) = mpsc::sync_channel(1);
     (
         Browser::new(
@@ -129,7 +133,7 @@ fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
             Arc::new(move || {
                 let _ = tx.try_send(());
             }),
-            Path::new(PROJECT),
+            root,
             None,
         ),
         rx,
@@ -166,18 +170,26 @@ fn hash_picker_web_fixture() {
 fn paper_kite_live_scene() {
     use super::super::Panel;
 
-    for (name, stress, panel) in [
-        ("paper-kite-live", false, None),
-        ("paper-kite-rail-stress", true, None),
-        ("paper-kite-inbox", true, Some((Panel::Inbox, "layer.inbox"))),
-        ("paper-kite-tasks", false, Some((Panel::Tasks, "layer.board"))),
+    for (name, stress, panel, root) in [
+        ("paper-kite-live", false, None, "/projects/paper-kite"),
+        ("paper-kite-rail-stress", true, None, "/projects/paper-kite"),
+        ("paper-kite-inbox", true, Some((Panel::Inbox, "layer.inbox")), "/projects/paper-kite"),
+        ("paper-kite-tasks", false, Some((Panel::Tasks, "layer.board")), "/projects/paper-kite"),
+        ("paper-kite-rail-long", false, None, "/projects/paper-kite-export-comparison-workspace"),
+        ("paper-kite-rail-unnamed", false, None, "/"),
     ] {
         let (mut app, now) = paper_kite_scene(stress);
         if let Some((panel, _)) = panel {
             app.panel = Some((panel, 0));
         }
-        let stream = record_paper_kite(&mut app, now);
+        let stream = record_paper_kite(&mut app, now, Path::new(root));
         let wire = String::from_utf8_lossy(&stream);
+        assert!(wire.contains(concat!(r#""ver":""#, env!("CARGO_PKG_VERSION"), "\"")));
+        if let Some((_, project)) = root.rsplit_once('/').filter(|(_, project)| !project.is_empty()) {
+            assert!(wire.contains(&format!(r#""project":"{project}""#)));
+        } else {
+            assert!(!wire.contains("\"project\":"));
+        }
         for marker in
             [r#""mode":"inline""#, "Keep the queue comparison", "@cedar", "@finch", "@pebble", "dock.line.bar.extras.folder", "dock.tray.pebble", "7 members"]
         {
@@ -288,9 +300,9 @@ fn paper_kite_scene(stress: bool) -> (App, Instant) {
     (app, now)
 }
 
-fn record_paper_kite(app: &mut App, now: Instant) -> Vec<u8> {
+fn record_paper_kite(app: &mut App, now: Instant, root: &Path) -> Vec<u8> {
     let inbox = WebScreenInbox::default();
-    let (mut browser, events) = browser(&inbox);
+    let (mut browser, events) = browser_for(&inbox, root);
     let (tab, terminal, wake) = Tab::with_features("collab-web", 128, 100, false, &["dock", "styles", "scroll", "tray"]);
     assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
     wake_loop(&mut browser, app, &events, |b, _| b.wants_ticks());
@@ -340,6 +352,7 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
     assert!(segments.iter().take(4).map(|seg| seg["id"].as_str().unwrap().rsplit('.').next().unwrap()).eq(["folder", "unread", "head", "crew"]));
     assert!(!frame.to_string().contains("collab.notify"));
     assert_eq!(folder["p"]["text"], PROJECT);
+    assert_eq!(folder["p"]["project"], "collab");
     assert_eq!(folder["p"]["icon"], "folder");
     assert_eq!(folder["p"]["title"], format!("Copy path: {PROJECT}"));
     assert_eq!(segments.iter().filter(|v| v["id"] == FOLDER).count(), 1);

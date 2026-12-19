@@ -138,6 +138,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const appearance = doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)");
   let dark = options.dark ?? appearance?.matches ?? false;
   let app: string | undefined;
+  let version: string | undefined;
   let greeted = false;
   let listening = 0;
   let position = options.position;
@@ -153,7 +154,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <ImagePathLoader.Provider value={options.imagePath}>
-      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} rail={options.rail}
+      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} version={version} fold={fold} reveal={view.reveal} reader={options.reader} rail={options.rail}
         panelWidthKey={options.panelWidthKey} fileView={options.fileView} />
     </ImagePathLoader.Provider>
     {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
@@ -271,6 +272,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
     hello: body => {
       if (!object(body) || body.q !== "hello") return;
       app = text(body.app);
+      version = text(body.ver)?.trim();
       // Each hello replaces the program features of the last one.
       program.features = new Set(Array.isArray(body.features) ? body.features.filter(f => typeof f === "string") : []);
       for (const view of mounted.values()) render(view);

@@ -111,10 +111,13 @@ function readerDockChildren(children: readonly string[], lookup: ViewStore["node
   return [...children.slice(0, tray), ...children.slice(tray + 1, composer), children[tray]!, ...children.slice(composer)];
 }
 
-function ReaderRail({ store, surface, options, expanded, canExpand, toggle }: {
-  store: ViewStore; surface: RefObject<HTMLDivElement | null>; options: RailOptions; expanded: boolean; canExpand: boolean; toggle(): void;
+const projectName = (node: Node | undefined) => text(node?.props.project);
+
+function ReaderRail({ store, surface, options, version, expanded, canExpand, toggle }: {
+  store: ViewStore; surface: RefObject<HTMLDivElement | null>; options: RailOptions; version?: string; expanded: boolean; canExpand: boolean; toggle(): void;
 }) {
   const ids = useSelection(store, options.extras, node => node?.children ?? noChildren);
+  const project = useSelection(store, `${options.extras}.folder`, projectName);
   const watched = useRef<() => void>(undefined);
   useLayoutEffect(() => () => watched.current?.(), []);
   const opened = useCallback((id: string) => {
@@ -124,7 +127,7 @@ function ReaderRail({ store, surface, options, expanded, canExpand, toggle }: {
     const trigger = layer && el && byData(el, "id", id);
     watched.current = trigger && layer && !trigger.closest(".sf-rail-status") ? watchRailPanel(trigger, layer) : undefined;
   }, [surface]);
-  return <Rail options={options} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
+  return <Rail options={options} version={version} project={project} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
     expanded={expanded} canExpand={canExpand} toggle={toggle} />;
 }
 
@@ -238,8 +241,8 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
   };
 }
 
-export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, rail, panelWidthKey, fileView }: {
-  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean; rail?: RailOptions;
+export function SurfaceView({ store, scope, app, version, dark, fold, reveal, reader, rail, panelWidthKey, fileView }: {
+  store: ViewStore; scope: string; app?: string; version?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean; rail?: RailOptions;
   panelWidthKey?: string;
   fileView?: FileViewOptions;
 }) {
@@ -356,7 +359,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, rai
   const regions = <>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-    {rail && !!toolbar.width && <ReaderRail store={store} surface={surface} options={rail} {...toolbar} />}
+    {rail && !!toolbar.width && <ReaderRail store={store} surface={surface} options={rail} version={version} {...toolbar} />}
     <div className="sf-main-area">
       <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
         <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>

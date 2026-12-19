@@ -28,6 +28,7 @@ mod tree;
 mod wire;
 
 pub use assets::Assets;
+pub(crate) use assets::project_name;
 use auth::{Auth, Credential, Pair, hex, unhex};
 pub use restart::{RestartGuard, RestartState, take_restart};
 use terminal::{Peer, Wake};

@@ -36,7 +36,7 @@
     "rule": ["chatPart","key","label","time"],
     "scroll": ["gap","grow","key","stick"],
     "section": ["author","chatPart","collapsed","collapsible","head","key","live","role","took"],
-    "seg": ["actions","hovercard","icon","key","max","priority","role","side","spans","text","title","tone"],
+    "seg": ["actions","hovercard","icon","key","max","priority","project","role","side","spans","text","title","tone"],
     "shimmer": ["key","mode","palette","role","text"],
     "spacer": ["grow"],
     "spinner": ["key","style"],
