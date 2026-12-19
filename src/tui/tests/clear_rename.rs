@@ -307,6 +307,9 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     app.hub.rename_member("ann", "bea").unwrap();
     assert_eq!(finish_rename(&paths, &app.hub).unwrap(), Some(("ann".into(), "bea".into())));
     assert_eq!(app.hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
+    let palette = app.hub.write(|s| s.sync_member_palette(&["bob".into(), "bea".into()])).unwrap();
+    assert_eq!(palette["bea"], app.member_palette["alice"]);
+    assert_eq!(palette["bob"], app.member_palette["bob"]);
     assert_eq!(paths.last_members().as_deref(), Some("bea,bob"));
     assert_eq!(paths.picks("bea"), (Some("opus".into()), Some("high".into())));
     let mut log = String::new();

@@ -883,7 +883,7 @@ impl App {
             if let (Some(_), Some((n, _, _))) = (holds, reviews) {
                 item.badges.push(badge(format!("reviews {n}"), Tone::Info));
             }
-            item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
+            item.mark = Some(self.member_mark(&a.name));
             let (ahead, behind) = self.branches.get(&a.name).copied().unwrap_or_default();
             if ahead > 0 {
                 item.badges.push(badge(format!("↑{ahead}"), Tone::Success));

@@ -730,6 +730,7 @@ struct App {
     paths: Paths,
     opts: Options,
     agents: Vec<Agent>,
+    member_palette: HashMap<String, u8>,
     entries: Vec<Entry>,
     next_entry_serial: u64,
     /// Open tool calls: tool_use id → entry. A call the model still writes

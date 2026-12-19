@@ -25,7 +25,7 @@ fn panel_stream(key: &str) -> ui::Scroll<Msg> {
     ui::scroll().key(key).stick(ui::Stick::End).gap(ui::Gap::Sm).prop("grow", true)
 }
 
-fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, member: Option<&str>) -> ui::Overlay<Msg> {
+fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, portrait: Option<ui::Avatar<Msg>>) -> ui::Overlay<Msg> {
     let back = ui::button("")
         .key("back")
         .size(ui::ButtonSize::Sm)
@@ -37,8 +37,8 @@ fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, member: Option<&str>) -> ui:
     let close = close_x(false).key("x").prop("title", "Close").prop("aria", "Close");
     if web {
         let mut start = buttons_row("head-start").prop("align", "center").child(back);
-        if let Some(name) = member {
-            start = start.child(ui::html::el("span").key("portrait").attr("aria-hidden", true).child(super::transcript::member_avatar(name)));
+        if let Some(portrait) = portrait {
+            start = start.child(ui::html::el("span").key("portrait").attr("aria-hidden", true).child(portrait));
         }
         panel.prop("headStart", "head-start").child(start).end(buttons_row("nav").child(close))
     } else {
@@ -564,7 +564,7 @@ impl App {
                             .prop("side", "start")
                             // the md sheet is narrow: each post takes the line
                             .variant(ui::MessageVariant::Auto)
-                            .avatar(super::transcript::member_avatar(&e.who)),
+                            .avatar(self.member_avatar(&e.who)),
                     };
                     let m = m.child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
@@ -612,7 +612,8 @@ impl App {
                     reply = reply.prop("ref", format!("reply:{}", e.post));
                 }
                 let body = if waiting.is_empty() { posts.into() } else { ui::col().key("conversation").children(waiting).child(posts).into() };
-                layer.push(inbox_detail(inbox(format!("@{}", e.who), body), self.surface.browser, Some(&e.who)).foot(reply).into());
+                let portrait = self.surface.browser.then(|| self.member_avatar(&e.who));
+                layer.push(inbox_detail(inbox(format!("@{}", e.who), body), self.surface.browser, portrait).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -716,12 +717,21 @@ impl App {
                 list.iter().map(|(item, _)| PickTarget::Completion(item.clone())).collect()
             };
             let gh = (self.searching.is_none() && self.input.word().starts_with('#')).then(|| self.gh_refs.borrow());
+            let member_marks = self.surface.browser && self.searching.is_none();
             let items = list.into_iter().enumerate().map(|(n, (a, b))| {
                 let item = if let Some((icon, name, tone)) = gh.as_ref().and_then(|gh| super::super::refs::picker(&a, &gh.refs)) {
                     let item = ui::item(name).prop("icon", icon);
                     if let Some(tone) = tone { item.prop("tone", tone) } else { item }
                 } else {
                     ui::item(marked(&a, &words))
+                };
+                let item = if member_marks
+                    && let Some(name) = a.strip_prefix('@').filter(|&name| name != "all")
+                    && self.agents.iter().any(|a| !a.removed && a.name == name)
+                {
+                    item.prop("mark", self.member_mark(name))
+                } else {
+                    item
                 };
                 item.key(n).detail(b)
             });

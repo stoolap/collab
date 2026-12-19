@@ -215,6 +215,7 @@ fn run_inner(
         paths,
         opts,
         agents,
+        member_palette: HashMap::new(),
         entries: Vec::new(),
         next_entry_serial: 0,
         tools: HashMap::new(),

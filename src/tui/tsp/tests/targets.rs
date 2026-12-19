@@ -89,6 +89,40 @@ fn the_other_picker_rows_keep_their_labels_details_and_plain_style() {
 }
 
 #[test]
+fn web_member_faces_share_a_palette_across_messages_members_and_mentions() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    let i = app.entry("bob", None, Kind::Post { to_me: false }, "Ready.".into(), String::new());
+    let expected = serde_json::json!({"text": "bob", "seed": "bob", "variant": "pixel", "palette": 1});
+    for browser in [false, true] {
+        app.surface.browser = browser;
+        let message = app.node(i, false, false).to_json();
+        let avatar = &keyed(&message, "avatar")["p"];
+        assert_eq!(avatar["seed"], "bob");
+        assert_eq!(avatar["variant"].as_str(), browser.then_some("pixel"));
+        assert_eq!(avatar["palette"].as_u64(), browser.then_some(1));
+
+        let picker = app.members_picker().to_json();
+        let scope = picker["p"]["scopes"].as_array().unwrap().iter().find(|scope| scope["id"] == "bob").unwrap();
+        assert_eq!(scope["mark"], if browser { expected.clone() } else { serde_json::json!({"text": "bob"}) });
+
+        app.input.set("@".into());
+        let rows = completion_rows(app.view());
+        let find = |name| {
+            let label = serde_json::to_value(marked(name, &[])).unwrap();
+            rows.iter().find(|row| row["p"]["label"] == label).unwrap()
+        };
+        let bob = find("@bob");
+        let all = find("@all");
+        assert_eq!(bob["p"]["mark"], if browser { expected.clone() } else { Value::Null });
+        assert!(all["p"].get("mark").is_none());
+    }
+    let without_slot: Node<Msg> = app.member_avatar("extra").into();
+    assert_eq!(without_slot.props()["variant"], "pixel");
+    assert!(without_slot.props().get("palette").is_none());
+}
+
+#[test]
 fn the_hash_picker_still_filters_and_inserts_the_written_reference() {
     let mut app = hash_fixture();
     app.input.set("#4".into());

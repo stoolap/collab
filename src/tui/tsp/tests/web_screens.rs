@@ -490,6 +490,10 @@ fn sdk_web_screen_corpus() {
     let mut browser = staged("message").unwrap();
     browser.surface.browser = true;
     save("browser-reply", record_as(&temp.path().join("browser-reply"), &mut browser, SurfaceOptions::inline()), "\"ref\":\"reply:");
+    let mut browser = staged("group").unwrap();
+    browser.surface.browser = true;
+    browser.input.set("@".into());
+    save("browser-mentions", record_as(&temp.path().join("browser-mentions"), &mut browser, SurfaceOptions::inline()), "\"mark\":");
     let mut browser = staged("spend").unwrap();
     browser.surface.browser = true;
     save("browser-spend", record_as(&temp.path().join("browser-spend"), &mut browser, SurfaceOptions::inline()), "layer.spend");

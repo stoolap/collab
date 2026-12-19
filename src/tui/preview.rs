@@ -40,12 +40,14 @@ impl App {
         let db = stoolap::Database::open_in_memory().map_err(io::Error::other)?;
         crate::store::init_schema(&db).map_err(io::Error::other)?;
         let session = crate::store::Session::new(db).map_err(io::Error::other)?;
+        let member_palette = session.sync_member_palette(&names.iter().map(|&name| name.to_owned()).collect::<Vec<_>>()).map_err(io::Error::other)?;
         let hub = Arc::new(Hub::new(session).map_err(io::Error::other)?);
         Ok(App {
             hub,
             paths,
             opts: Options { model: None, permission_mode: None, human: "robin".into(), resume: Vec::new(), name: None, hub: None },
             agents: names.iter().map(|n| Agent::new(n, root.clone(), None, None)).collect(),
+            member_palette,
             entries: Vec::new(),
             next_entry_serial: 0,
             tools: HashMap::new(),

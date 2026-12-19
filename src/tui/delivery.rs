@@ -1026,8 +1026,12 @@ impl App {
 
     /// Tells the hub who the members are, for picking reviewers, and keeps
     /// them for the next start.
-    pub(super) fn sync_roster(&self) {
+    pub(super) fn sync_roster(&mut self) {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+        match self.hub.write(|s| s.sync_member_palette(&names)) {
+            Ok(palette) => self.member_palette = palette,
+            Err(e) => crate::log!("collab: could not keep member colours: {e}"),
+        }
         // a convenience: without it `collab` alone starts the first three
         let _ = self.paths.keep_members(&names);
         self.hub.set_roster(names);

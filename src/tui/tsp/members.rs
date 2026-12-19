@@ -518,7 +518,7 @@ impl App {
                 Scope {
                     id: a.name.clone(),
                     label: format!("@{}", a.name),
-                    mark: Some(serde_json::json!({ "text": a.name })),
+                    mark: Some(if self.surface.browser { self.member_mark(&a.name) } else { serde_json::json!({ "text": a.name }) }),
                     dot: Some(dot),
                     ..Default::default()
                 }

@@ -5057,9 +5057,14 @@ fn both_inbox_details_draw_one_accessible_back_action() {
             if web && !failure {
                 assert_eq!(portrait["p"]["attrs"]["aria-hidden"], true);
                 assert_eq!(portrait["c"][0]["p"]["seed"], "bob");
-                assert_eq!(keyed(&panel["c"][0]["c"][0], "avatar")["p"]["seed"], "bob");
+                for avatar in [&portrait["c"][0], keyed(&panel["c"][0]["c"][0], "avatar")] {
+                    assert_eq!(avatar["p"]["seed"], "bob");
+                    assert_eq!(avatar["p"]["variant"], "pixel");
+                    assert_eq!(avatar["p"]["palette"], 0);
+                }
             } else {
                 assert!(portrait.is_null());
+                assert!(!panel.to_string().contains("\"palette\""));
             }
             if web {
                 assert!(keyed(end, "back").is_null());

@@ -22,10 +22,6 @@ pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
     m.prop("actions", serde_json::json!([{"act": "copy"}]))
 }
 
-pub(super) fn member_avatar(name: &str) -> ui::Avatar<Msg> {
-    ui::avatar(name).seed(name).size(ui::AvatarSize::Sm)
-}
-
 /// A pane of fewer than 56 columns (448 px at Tern's default 8 px cell) is a
 /// phone's. Columns do not scale with pixel density, unlike the cell width
 /// in Tern's capabilities.
@@ -81,6 +77,29 @@ fn thought_text(text: &str, who: &str) -> String {
 }
 
 impl App {
+    pub(super) fn member_avatar(&self, name: &str) -> ui::Avatar<Msg> {
+        let avatar = ui::avatar(name).seed(name).size(ui::AvatarSize::Sm);
+        if !self.surface.browser {
+            return avatar;
+        }
+        let avatar = avatar.prop("variant", "pixel");
+        match self.member_palette.get(name) {
+            Some(&slot) => avatar.prop("palette", slot),
+            None => avatar,
+        }
+    }
+
+    pub(super) fn member_mark(&self, name: &str) -> serde_json::Value {
+        let mut mark = serde_json::json!({"text": name, "seed": name});
+        if self.surface.browser {
+            mark["variant"] = "pixel".into();
+            if let Some(&slot) = self.member_palette.get(name) {
+                mark["palette"] = slot.into();
+            }
+        }
+        mark
+    }
+
     /// A tool call's card carries its output: it is among the last
     /// WITH_OUTPUT entries, or the person opened it.
     pub(super) fn carries(&self, i: usize) -> bool {
@@ -272,7 +291,7 @@ impl App {
             let m = with_copy(m);
             let m = if latest { m.prop("reveal", "always") } else { m };
             // the person's own messages need no face
-            if continued || e.kind == Kind::Mine { m } else { m.avatar(member_avatar(&e.who)) }
+            if continued || e.kind == Kind::Mine { m } else { m.avatar(self.member_avatar(&e.who)) }
         };
         let reply = |variant| head(ui::message(), "reply").prop("side", "start").variant(variant);
         let narrow = self.surface.cols != 0 && phone(self.surface.cols);

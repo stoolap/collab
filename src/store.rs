@@ -33,6 +33,7 @@ use crate::openai_accounting::{Usage, pricing::Ledger};
 
 mod asks;
 mod mcp_offers;
+mod member_palette;
 pub(crate) use mcp_offers::{ACP_CALL, acp_scope};
 pub use mcp_offers::{Offered, mcp_calls, move_calls};
 mod openai;
@@ -1158,6 +1159,9 @@ impl Session {
         db.execute("BEGIN", ())?;
         let moved = [
             "UPDATE agents SET name = $2 WHERE name = $1",
+            // The destination may have a dormant colour without a read or session.
+            "DELETE FROM member_palette WHERE name = $2 AND name <> $1",
+            "UPDATE member_palette SET name = $2 WHERE name = $1",
             "UPDATE sessions SET name = $2 WHERE name = $1",
             "UPDATE mcp_offers SET name = $2 WHERE name = $1",
             "UPDATE tasks SET owner = $2 WHERE owner = $1",

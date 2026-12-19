@@ -438,7 +438,7 @@ impl App {
             .iter()
             .map(|a| {
                 let mut item = PickerItem::new(&a.name, format!("@{}", a.name));
-                item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
+                item.mark = Some(self.member_mark(&a.name));
                 if a.window > 0 {
                     item.detail = Some(format!("{} tokens", super::super::of_window(a)).into());
                 }

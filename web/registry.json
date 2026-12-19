@@ -2,7 +2,7 @@
   "kinds": {
     "agent": ["agent","badges","key","name","stats","status","task","tool"],
     "ansi": ["key","text"],
-    "avatar": ["key","seed","size","text"],
+    "avatar": ["key","palette","seed","size","text","variant"],
     "badge": ["key","shrink","text","tone"],
     "block": ["cmd","key","lens","line"],
     "button": ["actions","aria","disabled","icon","key","keys","on","role","shrink","size","text","title","tone","variant"],
@@ -22,7 +22,7 @@
     "icon": ["key","name","tone"],
     "image": ["alt","blob","h","key","path","role","w"],
     "input": ["actions","cursor","key","mono","placeholder","readonly","suffix","text"],
-    "item": ["actions","detail","disabled","icon","key","label","tone","value"],
+    "item": ["actions","detail","disabled","icon","key","label","mark","tone","value"],
     "kbd": ["actions","key","keys","role","title"],
     "list": ["grow","key","max","role","selected"],
     "md": ["key","role","stream","text"],
