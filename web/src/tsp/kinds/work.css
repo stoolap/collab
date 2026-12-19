@@ -265,10 +265,11 @@
   display: flex; flex-direction: column; min-height: 100%;
   > .cb-main { flex: 1; }
 }
+/* The stream's last row: it spans the stream rows' width, its spinner at their left edge, in the working row's dock size. */
 .cb-reader .cb-main > [data-role="omp.stream.activity"] {
-  align-self: center; width: min(100%, var(--cb-reader-column)); margin-block-start: auto;
-  gap: var(--theme-space-6); color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
-  > :has(> [data-role="omp.hud.progress"]) { min-width: 0; max-width: min(50%, 36ch); margin-inline-start: auto; }
+  align-self: stretch; margin-block-start: auto; gap: var(--theme-space-6); color: var(--theme-muted);
+  [data-role="omp.working"] { padding-inline-start: 0; }
+  > :has(> [data-role="omp.hud.progress"]) { min-width: 0; max-width: min(50%, 36ch); margin-inline: auto 0; }
   > .cb-background-jobs { flex: none; }
   .cb-progress { max-inline-size: min(18ch, 12vw); }
   [data-role="omp.hud.progress"] > :last-child { width: auto; }
@@ -276,9 +277,10 @@
 @media (max-width: 480px) {
   .cb-reader .cb-main > [data-role="omp.stream.activity"] {
     gap: var(--theme-space-4);
-    [data-role="omp.working"] { padding-inline-start: 0; gap: var(--theme-space-4); }
+    [data-role="omp.working"] { gap: var(--theme-space-4); }
     [data-role="omp.working.sep"] { display: none; }
-    .cb-background-mark { gap: var(--theme-space-4); padding-inline: var(--theme-space-4); }
+    /* The bars and the count name the jobs; the list icon gives its room to the 14 px working count. */
+    .cb-background-mark { gap: var(--theme-space-4); padding-inline: var(--theme-space-4); > svg { display: none; } }
     > :has(> [data-role="omp.hud.progress"]) { max-width: 22%; }
     .cb-progress { width: 26px; min-width: 0; }
     .cb-progress .track { min-width: 0; }

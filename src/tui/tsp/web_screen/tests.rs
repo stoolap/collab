@@ -545,10 +545,15 @@ fn paper_kite_stream_activity_scenes() {
     (app.agents[3].status, app.agents[3].since) = (Status::Idle, None);
     let root = Path::new("/projects/paper-kite");
     let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
-    for scene in ["rest", "working", "live", "jobs", "open", "detail", "closed", "idle"] {
+    for scene in ["rest", "working", "live", "panel", "jobs", "open", "detail", "closed", "idle"] {
         let mut marker = "main.stream-activity";
+        app.panel = None;
         match scene {
             "rest" => marker = "dock.line",
+            "panel" => {
+                app.panel = Some((super::super::Panel::Inbox, 0));
+                marker = "layer.inbox";
+            }
             "working" => {
                 (app.agents[3].status, app.agents[3].since) = (Status::Working, Some(now - Duration::from_secs(16)));
                 app.hub.check_start(41, "fixture");

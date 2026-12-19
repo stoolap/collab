@@ -5,7 +5,7 @@ import { withScene } from "./today-browser.mjs";
 
 export async function verifyActivity(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
-  const frames = Object.fromEntries(await Promise.all(["rest", "working", "live", "jobs", "open", "detail", "closed", "idle"].map(async name =>
+  const frames = Object.fromEntries(await Promise.all(["rest", "working", "live", "jobs", "panel", "open", "detail", "closed", "idle"].map(async name =>
     [name, await readFile(join(corpus, `paper-kite-stream-${name}.tsp`))])));
   for (const [scheme, width] of [["light", 1440], ["dark", 1440], ["light", 390], ["dark", 390]]) {
     const suffix = width === 390 ? `narrow-${scheme}` : scheme;
@@ -29,11 +29,35 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const live = await geometry();
       assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
       console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
+      // The footer lines up with the stream row above it and keeps the working row's dock type from before 2ac597d2:
+      // 14 px on a 20 px line, the time 13 px, an 18 px spinner.
+      const linesUp = async where => {
+        const edges = await footer.evaluate(el => {
+          const row = el.previousElementSibling.getBoundingClientRect(), spin = el.querySelector('[data-role="collab.spin"]');
+          const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="omp.working"]');
+          const label = type.querySelector('[data-role="omp.working.label"]'), { fontSize, lineHeight } = getComputedStyle(type);
+          return { row: [row.left, row.right], spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
+            end: last.right, fits: label.clientWidth === label.scrollWidth, fontSize, lineHeight, label: getComputedStyle(label).fontSize,
+            time: getComputedStyle(type.querySelector(".cb-elapsed")).fontSize, mark: getComputedStyle(el.querySelector(".cb-background-mark")).fontSize };
+        });
+        assert.ok(edges.fits, `the full working count fits ${where}`);
+        assert.ok(Math.abs(edges.spin - edges.row[0]) <= 0.5, `the spinner starts at the stream rows' left edge ${where}: ${edges.spin} vs ${edges.row[0]}`);
+        assert.ok(Math.abs(edges.end - edges.row[1]) <= 0.5, `the footer ends at the stream rows' right edge ${where}: ${edges.end} vs ${edges.row[1]}`);
+        assert.deepEqual([edges.fontSize, edges.lineHeight, edges.label, edges.time, edges.mark, edges.spinSize], ["14px", "20px", "14px", "13px", "14px", 18],
+          `the working row and the background mark keep the dock's type ${where}`);
+        console.log(`Chromium: the stream footer spans ${edges.row[0]}–${edges.row[1]} px ${where}`);
+      };
+      const inbox = reader.locator('[data-id="layer.inbox"]');
+      if (width > 390) {
+        send(frames.panel);
+        await inbox.waitFor();
+        await linesUp("with My messages open");
+        await page.screenshot({ path: join(shots, `paper-kite-activity-panel-${suffix}.png`) });
+      }
       send(frames.jobs);
       await button.filter({ hasText: "2 background" }).waitFor();
-      const label = footer.locator('[data-role="omp.working.label"]');
-      const [seen, full] = await label.evaluate(el => [el.clientWidth, el.scrollWidth]);
-      assert.equal(seen, full, "the full working count fits");
+      await inbox.waitFor({ state: "detached" });
+      await linesUp(`at ${width}px`);
       const checkBar = await footer.locator('[data-role="collab.checks"] .track').boundingBox();
       assert.ok(checkBar.width > 0 && checkBar.x + checkBar.width <= width, "check progress fits on the right");
       assert.ok(await footer.evaluate(el => el === el.parentElement.lastElementChild && el.parentElement.classList.contains("cb-main")),
@@ -43,6 +67,17 @@ export async function verifyActivity(base, browser, corpus, shots) {
       assert.deepEqual(await geometry(), rest, "another job does not move the composer");
       assert.equal(await popup.count(), 0, "no popup opens by itself");
       assert.equal(await button.locator('i[data-state="failed"]').count(), 1);
+      if (width > 390) {
+        const rail = reader.locator(".cb-rail");
+        await rail.getByRole("button", { name: "Expand toolbar" }).click();
+        await rail.getByRole("button", { name: "Collapse toolbar" }).waitFor();
+        await linesUp("with the rail open");
+        await rail.getByRole("button", { name: "Collapse toolbar" }).click();
+        await rail.getByRole("button", { name: "Expand toolbar" }).waitFor();
+        await page.setViewportSize({ width: 1024, height: 900 });
+        await linesUp("at 1024px");
+        await page.setViewportSize({ width, height: 900 });
+      }
 
       const stream = reader.locator(".cb-main-viewport"), jump = reader.getByRole("button", { name: "Jump to end" });
       const footerInView = () => footer.evaluate(el => {
