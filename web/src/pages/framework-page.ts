@@ -2,6 +2,7 @@ import { object } from "../engine";
 import { parseRecording, type RecordedMessage } from "../link/recording";
 import { mountTsp, type Message } from "../tsp";
 import { webReplayRoles } from "../tsp/role-names";
+import { legacyNotifyRoles } from "./notify-switch";
 import programCss from "./program.css?inline";
 
 const host = document.querySelector<HTMLElement>("#surface")!;
@@ -24,7 +25,7 @@ function show(messages: Iterable<Message>) {
   surface?.dispose();
   // The log shows what was sent, never what was typed: keys and an edit's text (a secret's too) show as their length.
   // Collab's recordings play here with the live page's rules for collab's roles.
-  surface = mountTsp(host, { dark, reader, css: programCss, send: message => {
+  surface = mountTsp(host, { dark, reader, css: programCss, roles: legacyNotifyRoles, send: message => {
     const body = message.verb === "k" ? { k: `${message.body.data.length} units` }
       : message.verb === "e" && message.body.ev === "edit" ? { ...message.body, text: `${String(message.body.text).length} units` } : message.body;
     events.value = JSON.stringify(body);

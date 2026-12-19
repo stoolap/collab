@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
   type RefObject } from "react";
 import { object } from "../../engine";
 import { localButton, number, plain, text, tone, type NodeView } from "../common";
@@ -6,8 +6,10 @@ import { opener, returnFocus } from "../input/return-focus";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
 import { Icon } from "./symbols";
 
-export type RailOptions = { extras: string; name: string; logo: string; storageKey: string };
+type NotificationSwitch = ComponentType<{ compact?: boolean }>;
+export type RailOptions = { extras: string; name: string; logo: string; storageKey: string; notificationSwitch?: NotificationSwitch };
 export const RailExtras = createContext<string | undefined>(undefined);
+export const NarrowNotificationSwitch = createContext<NotificationSwitch | undefined>(undefined);
 const RailVersion = createContext<string | undefined>(undefined);
 type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; icon?: string; count?: boolean };
 const entries: readonly Entry[] = [
@@ -188,8 +190,11 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
 }) {
   const tip = useId();
   const { nav, peek, events } = usePeek(expanded);
-  const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
-    .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
+  const Switch = options.notificationSwitch;
+  const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group).flatMap(entry => {
+    const children = ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item);
+    return entry.key === "keys" && Switch ? [<Switch key="notifications" />, ...children] : children;
+  });
   const name = expanded ? "Collapse toolbar" : peek && canExpand ? "Keep toolbar open" : "Expand toolbar";
   return <nav className="cb-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
     style={{ "--cb-rail-open": `${open}px` } as CSSProperties} {...events}

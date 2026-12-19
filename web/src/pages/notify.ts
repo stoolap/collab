@@ -8,8 +8,9 @@ const loud = new Set(["blocked", "error", "done"]);
 const bodyLimit = 120;
 
 export const texts = {
-  offer: "Get a notification when a member needs you and this tab is in the background. You can also turn on notifications in Help.",
+  offer: "Get a notification when a member needs you and this tab is in the background.",
   denied: "Blocked by the browser. Allow notifications for this page in its site settings.",
+  dismissed: "The browser did not grant permission. Try again to turn on notifications.",
   unsupported: "This browser does not support notifications.",
 };
 
@@ -113,7 +114,7 @@ export class SystemNotices {
     }
     if (permission === "granted") write(this.env.local, choiceKey, "on");
     this.#changed();
-    return permission === "granted" ? undefined : permission === "denied" ? texts.denied : undefined;
+    return permission === "granted" ? undefined : permission === "denied" ? texts.denied : texts.dismissed;
   }
 
   turnOff() {

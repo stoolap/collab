@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
+import { useContext, useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { object, type Node } from "../../engine";
 import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { useStore } from "../view";
 import { useNoticeCover } from "./notices";
+import { NarrowNotificationSwitch } from "./rail";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -59,6 +60,7 @@ function place(root: HTMLElement, card: HTMLElement, anchor: Anchor, field: bool
 
 function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
+  const Switch = useContext(NarrowNotificationSwitch);
   const store = useStore();
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -121,7 +123,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     const keeps = (e: Event) => {
       const path = e.composedPath();
       if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open ||
-        n instanceof HTMLButtonElement && n.matches(".cb-main-jump, .cb-rail-toggle"))) return true;
+        n instanceof HTMLButtonElement && n.matches(".cb-main-jump, .cb-rail-toggle, .cb-notify-switch"))) return true;
       const dock = surface.querySelector(".cb-dock");
       return surface.dataset.sheet === "beside" && !!dock && path.includes(dock);
     };
@@ -162,6 +164,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
         <span className={classes("cb-ov-ic", !icon && "cb-hidden")} aria-hidden="true"><Icon name={icon} /></span>
         <span className="cb-ov-title">{spans(head)}</span>
         <span className="cb-ov-meta">{spans(p.meta)}</span>
+        {Switch && p.role === "collab.view.overlay.hotkeys" && <Switch compact />}
         {endId && <div className="cb-ov-end">{child(endId)}</div>}
       </div>}
       <div className="cb-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>

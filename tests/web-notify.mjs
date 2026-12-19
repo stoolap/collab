@@ -33,19 +33,18 @@ export const fakeNotifications = `(() => {
 })();`;
 
 export async function verifyNotifications({ root, send, dom, click, key, until, shot, post }) {
-  const bell = `${root}?.querySelector('[data-role="collab.notify"]')`;
+  const bell = `${root}?.querySelector('.cb-rail .cb-notify-switch')`;
+  const state = () => dom(`${bell}?.getAttribute('aria-checked')`);
   const notes = () => dom("JSON.parse(sessionStorage.getItem('fake notes') ?? '[]')");
   const seen = text => until(`the tab saw "${text}"`, async () => (await dom("sessionStorage.getItem('collab-web.1 status') ?? ''")).includes(text));
   const clearOfComposer = label => until(label, () => dom(`(() => {
     const offer = document.querySelector('#offer').getBoundingClientRect();
-    const dock = ${root}.querySelector('.sf-dock').getBoundingClientRect();
+    const dock = ${root}.querySelector('.cb-dock').getBoundingClientRect();
     return !document.querySelector('#offer').hidden && offer.height > 0 && offer.bottom <= dock.top && offer.top >= 0;
   })()`));
 
-  await until("the notifications switch in the composer bar", () => dom(`${bell}?.getAttribute('aria-pressed') === 'false'`));
-  assert.equal(await dom(`${bell}.title`), "Notifications: off");
-  const bellColor = () => dom(`getComputedStyle(${bell}.querySelector('svg')).color`);
-  const off = await bellColor();
+  await until("the notifications switch in the rail is off", async () => await state() === "false");
+  assert.equal(await dom(`${bell}.querySelector('[role="tooltip"]').textContent`), "System notifications · Off");
   await shot("notify-switch-1120");
 
   // Tern shows the surface and the person last pressed there: the tab keeps quiet.
@@ -87,22 +86,21 @@ export async function verifyNotifications({ root, send, dom, click, key, until, 
     return steady;
   });
   await click("document.querySelector('#offer-on')");
-  await until("the switch on and the offer gone", () => dom(`${bell}?.getAttribute('aria-pressed') === 'true' && document.querySelector('#offer').hidden`));
-  assert.equal(await dom(`${bell}.title`), "Notifications: on");
-  assert.notEqual(await bellColor(), off, "the bell takes the accent color while on");
-  // With unread messages the bar is full: the folder gives way first, the switch stays.
+  await until("the switch on and the offer gone", async () => await state() === "true" && await dom("document.querySelector('#offer').hidden"));
+  assert.equal(await dom(`${bell}.querySelector('[role="tooltip"]').textContent`), "System notifications · On");
   for (const dark of [false, true]) {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
-    await until("the switch shows in a full bar", () => dom(`(() => { const r = ${bell}?.getBoundingClientRect(); return !!r && r.width > 0 && r.right <= innerWidth; })()`));
+    await until("the switch fits in the rail", () => dom(`(() => { const r = ${bell}?.getBoundingClientRect(); return !!r && r.width > 0 && r.right <= innerWidth; })()`));
     await shot(`notify-switch-on-1120${dark ? "-dark" : ""}`);
   }
-  // Narrow, it gives way before Help, after the folder.
+  // The narrow screen has no rail. Help's head keeps the notification setting reachable.
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
-  await until("Help stays in the narrow bar", () => dom(`(() => {
-    const help = [...${root}.querySelectorAll('.sf-seg')].find(seg => seg.textContent.includes('Help'));
-    return !!help && help.getBoundingClientRect().width > 0;
-  })()`));
+  const help = `${root}?.querySelector('[data-id="dock.line.bar.extras.keys"]')`;
+  await until("Help stays in the narrow bar", () => dom(`${help}?.getBoundingClientRect().width > 0`));
+  await click(help);
+  await until("narrow Help has the bell in its head", () => dom(`${root}?.querySelector('.cb-ov-head .cb-notify-switch')?.getAttribute('aria-checked') === 'true'`));
   await shot("notify-switch-on-360-dark");
+  await key("Escape", 27);
   await send("Emulation.setEmulatedMedia", { features: [] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
 
@@ -127,7 +125,8 @@ export async function verifyNotifications({ root, send, dom, click, key, until, 
   await dom("setView(false, false), null");
   post("@robin Third notice fixture");
   await until("a notification for the third message", async () => (await notes()).length === 2);
-  await dom("setView(false, true), fakeNotes.at(-1).onclick(), null");
+  // The notification click brings the tab forward; a focus event before the click closes the notice.
+  await dom("fakeNotes.at(-1).onclick(), setView(false, true), null");
   await until("the clicked notice opens its message", () => dom(`${root}?.querySelector('[data-id^="layer.inbox"]')?.textContent.includes('Third notice fixture') ?? false`));
   await shot("notify-opened-1120");
 

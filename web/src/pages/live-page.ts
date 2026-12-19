@@ -9,7 +9,7 @@ import { projectFiles, projectFolderNode, projectFolderRole } from "../link/file
 import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
-import { notifySwitch } from "./notify-switch";
+import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
 import programCss from "./program.css?inline";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
@@ -210,12 +210,13 @@ const link = new LiveLink(endpoint, saved, {
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
     const roles: Record<string, Renderers[string]> = {
-      "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, hideOffer), "collab.member-bar": memberBar,
+      ...legacyNotifyRoles, "collab.spin": passiveImage, "collab.member-bar": memberBar,
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
     const term = mountTsp(surface, { position, reader: true, roles, css: programCss,
-      rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail" },
+      rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail",
+        notificationSwitch: notifySwitch(notices, hideOffer) },
       panelWidthKey: "collab-web.1 panel widths",
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       fileView: provider && { folder: projectFolderNode, provider },

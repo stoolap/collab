@@ -1103,7 +1103,7 @@ fn the_web_rail_tasks_segment_counts_live_tasks_and_toggles_the_panel() {
 }
 
 #[test]
-fn the_notifications_switch_is_only_in_web_help_and_does_not_send_an_action() {
+fn help_sends_the_same_sections_to_web_and_tern() {
     let now = Instant::now();
     let mut app = app();
     app.tern = true;
@@ -1114,10 +1114,6 @@ fn the_notifications_switch_is_only_in_web_help_and_does_not_send_an_action() {
     let web = app.view_for_web(None, now, &browser.bar);
     let mut web_help = web.regions()[2].unwrap().to_json();
     web_help["c"].as_array_mut().unwrap().retain(|node| node["p"]["key"] != "member-bar");
-    let groups = web_help["c"][0]["c"][0]["c"].as_array_mut().unwrap();
-    let switch = groups.remove(0);
-    assert_eq!(switch["p"]["role"], "collab.notify");
-    assert!(switch["p"].get("actions").is_none());
     let expected = help.to_string().replace(concat!("\"role\":\"", env!("COLLAB_TERN_ROLE_PREFIX")), concat!("\"role\":\"", env!("COLLAB_WEB_ROLE_PREFIX")));
     assert_eq!(web_help.to_string(), expected);
     assert_eq!(app.local_tern_view(None, now).regions()[2].unwrap().to_json().to_string(), help.to_string());

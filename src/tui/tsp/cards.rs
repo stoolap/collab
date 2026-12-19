@@ -80,8 +80,7 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
         let keys = keys.iter().map(|(ks, what)| (ks.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), *what)).collect();
         ui::section().key(head.to_lowercase()).head(*head).role(screen_role!(web, "hotkeys.group")).child(rows(keys).role("collab.keys")).into()
     });
-    // The browser draws this row and handles its action. Tern does not get it.
-    let mut groups: Vec<Node<Msg>> = web.then(|| ui::row().key("notify").role("collab.notify").into()).into_iter().chain(keys).collect();
+    let mut groups: Vec<Node<Msg>> = keys.collect();
     // what a rule is, one to show its form, and where the two files are, for the person to edit; plain words, not
     // the rules file's own dense line; beside A member asks, so the commands start a row
     let example = vec![Span::new("Bash | git stash pop | Never pop the shared stash").style(ui::Token::Code)];

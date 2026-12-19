@@ -51,7 +51,7 @@
   text-align: start;
 }
 .cb-rail-item > .ico { width: 16px; height: 16px; }
-.cb-rail-item:is(button:not(:disabled), [role="button"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
+.cb-rail-item:is(button:not(:disabled, [aria-disabled="true"]), [role="button"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
 .cb-rail .cb-rail-item:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .cb-rail-item:disabled { opacity: .48; }
 .cb-rail .cb-rail-toggle { grid-area: 1 / 3; justify-content: center; width: 28px; min-height: 28px; padding: 0; }
@@ -83,6 +83,21 @@
 .cb-rail-tip kbd { margin-inline-start: var(--theme-space-8); color: var(--theme-muted); }
 .cb-rail-tip-detail { display: block; color: var(--theme-muted); }
 .cb-rail-item:is(:hover, :focus-visible) > .cb-rail-tip { display: block; }
+.cb-notify-switch { font: inherit; }
+.cb-notify-switch[aria-checked="false"] > .ico { color: var(--theme-muted); }
+.cb-notify-switch[aria-disabled="true"] > :not(.cb-rail-tip) { opacity: .48; }
+.cb-ov-head:has(> .cb-notify-head) { position: relative; overflow: visible; }
+.cb-notify-head {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border: 0; border-radius: var(--theme-radius-small); color: inherit; background: transparent;
+}
+.cb-notify-head > .ico { width: 16px; height: 16px; }
+.cb-notify-head:not([aria-disabled="true"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
+.cb-notify-head > .cb-rail-tip {
+  position: absolute; inset: calc(100% + var(--theme-space-8)) var(--theme-space-14) auto auto;
+  max-width: min(320px, calc(100% - 2 * var(--theme-space-14))); text-align: start; white-space: normal;
+}
+.cb-notify-head:is(:hover, :focus-visible) > .cb-rail-tip, .cb-notify-switch > .cb-rail-tip[data-notify-failed] { display: block; }
 /* While the rail moves (rail.tsx useRailWidth), it keeps its open width under a moving clip, the words fade in or out
    and no tooltip shows. */
 .cb-rail[data-moving] { width: var(--cb-rail-open); }
@@ -95,5 +110,5 @@
 /* A peek opens over the conversation and its panels. Show tips only for the project name and the pin control. */
 .cb-rail[data-peek] { width: var(--cb-rail-open); box-shadow: var(--theme-elevation-raised); }
 .cb-rail:is([data-peek], [data-moving]) { z-index: 4; }
-.cb-rail[data-peek] :not([data-project-door], .cb-rail-toggle) > .cb-rail-tip { display: none; }
-.cb-rail[data-peek] :is([data-project-door], .cb-rail-toggle) > .cb-rail-tip { inset-inline-start: calc(var(--cb-rail-open) + var(--theme-space-8)); }
+.cb-rail[data-peek] :not([data-project-door], .cb-rail-toggle, .cb-notify-switch[aria-disabled="true"]) > .cb-rail-tip:not([data-notify-failed]) { display: none; }
+.cb-rail[data-peek] .cb-rail-tip { inset-inline-start: calc(var(--cb-rail-open) + var(--theme-space-8)); }

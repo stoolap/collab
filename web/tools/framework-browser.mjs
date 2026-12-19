@@ -21,6 +21,7 @@ import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpe
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMessageActions } from "./message-actions-browser.mjs";
+import { verifyNotificationSwitch } from "./notify-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { verifyQuestionCard } from "./question-browser.mjs";
@@ -212,6 +213,7 @@ async function chromiumChecks() {
       await verifyReviewHeader(ctx, gestures);
       await verifySpendLayout(ctx, gestures);
       await verifyMembersPicker(ctx, gestures);
+      await verifyNotificationSwitch(ctx, gestures);
       await verifyBranchSplit(ctx, gestures);
       await verifyComposerLayout(ctx, gestures);
       await verifySheetMotion(ctx, gestures);

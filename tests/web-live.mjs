@@ -688,8 +688,14 @@ async function manualUpdates(baseline, live) {
     console.log("Live web: first thought chunk, continued display and streamed thought appearance verified.");
     return;
   }
-  await verifyFonts();
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
+  if (notify) {
+    await verifyNotifications({ root, send, dom, click, key, until, shot,
+      post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
+        { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 12000 }) });
+    return;
+  }
+  await verifyFonts();
   if (attachments) {
     await verifyAttachments({ url, root, dir, group, send, dom, key, click, until, shot,
       post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
@@ -699,12 +705,6 @@ async function manualUpdates(baseline, live) {
           options: [{ label: "None", description: "No screenshot" }, { label: "Later", description: "Send it later" }] }] })]),
       read: () => request(collab, ["read", "-n", "25"]),
     });
-    return;
-  }
-  if (notify) {
-    await verifyNotifications({ root, send, dom, click, key, until, shot,
-      post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
-        { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 12000 }) });
     return;
   }
   await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
