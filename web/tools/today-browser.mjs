@@ -1247,23 +1247,22 @@ async function capturePanels(base, browser, corpus, shots) {
       const question = panel.getByRole("option").filter({ hasText: "Needs answer" });
       assert.equal(await panel.locator(".cb-inbox-item-tag[data-state=review]").innerText(), "Needs review");
       assert.equal(await plan.locator(".cb-inbox-item-count").innerText(), "2");
-      const checkHead = async narrow => {
+      const checkHead = async () => {
         for (const row of [plan, question]) {
           const head = row.locator(".cb-inbox-item-head");
           const coords = await head.evaluate(el => {
             const box = selector => el.querySelector(selector).getBoundingClientRect();
             const time = box(".cb-inbox-item-time"), tag = box(".cb-inbox-item-tag");
-            const name = el.querySelector(".cb-inbox-item-name");
             return { overflow: el.scrollWidth - el.clientWidth, align: Math.abs((time.top + time.bottom - tag.top - tag.bottom) / 2),
-              cut: name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === "ellipsis" };
+              unread: box(".cb-inbox-item-unread").width };
           });
           assert.equal(coords.overflow, 0, "the time and the tag fit on the first line");
           assert.ok(coords.align < 1, "the tag and time have the same center line");
-          if (narrow && row === plan) assert.ok(coords.cut, "the long name is cut first at minimum width");
+          assert.equal(coords.unread, 7);
         }
       };
       // every row is as tall as a two-line preview, whatever its text fills
-      // at 320 px every preview of the scene wraps: one row gets a short text
+      // Make sure the 320 px scene has a one-line preview.
       const checkRows = async short => {
         if (short) await panel.locator(".cb-inbox-item-preview").last().evaluate(el => { el.textContent = "Done."; });
         const rows = await panel.locator(".cb-inbox-item").evaluateAll(items => items.map(item => {
@@ -1281,6 +1280,7 @@ async function capturePanels(base, browser, corpus, shots) {
         assert.ok(Math.max(...tops) - Math.min(...tops) < 1 && tops[0] < 18, `the preview text stays at the top: ${tops}`);
       };
       await checkRows();
+      await checkHead();
       await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
       await capturePanelSeam(page, reader, panel, handle, shots, scheme);
 
@@ -1288,7 +1288,7 @@ async function capturePanels(base, browser, corpus, shots) {
       assert.ok(max > 400 + 184, "the wide panel must fit beside the expanded rail");
       await dragPanel(page, handle, 400 - max);
       await panelWidth(panel, max);
-      await checkHead(false);
+      await checkHead();
       await capture(page, shots, `paper-kite-inbox-wide-${scheme}`);
 
       await rail.getByRole("button", { name: "Expand toolbar" }).press("Enter");
@@ -1310,11 +1310,38 @@ async function capturePanels(base, browser, corpus, shots) {
       await panelWidth(panel, max);
       await dragPanel(page, handle, max - 300);
       await panelWidth(panel, 320);
-      await checkHead(true);
+      await checkHead();
       await checkRows(true);
+      assert.equal(await panel.getByRole("option", { name: /@finch question Needs answer/ }).count(), 1);
+      assert.equal(await panel.getByRole("option", { name: /@paper-kite-report-reviewer plan Needs approval/ }).count(), 1);
+      const widths = (row, sample) => row.locator(".cb-inbox-item-name").evaluate((el, sample) => {
+        const original = el.textContent;
+        if (sample) el.textContent = sample;
+        const width = { content: el.scrollWidth, visible: el.clientWidth };
+        if (sample) el.textContent = original;
+        return width;
+      }, sample);
+      const checkNames = async width => {
+        for (const [row, name] of [[question, "@finch"], [plan, "@paper-kite"]]) {
+          const { content, visible } = await widths(row, row === plan ? name : undefined);
+          assert.ok(visible >= content, `${name} fits before the tag at ${width} px (${visible}/${content})`);
+        }
+      };
+      await checkNames(320);
+      const longName = await widths(plan);
+      assert.ok(longName.visible < longName.content, "a name that cannot fit alone still truncates");
+      assert.equal((await plan.locator(".cb-inbox-item-kind").boundingBox()).width, 0, "the kind gives up its space first");
       assert.equal((await plan.locator(".cb-inbox-item-preview").boundingBox()).height, 36);
       await page.mouse.move(12, 108);
       await capture(page, shots, `paper-kite-inbox-minimum-${scheme}`);
+      let previous = 320;
+      for (const width of [341, 360, 399]) {
+        await dragPanel(page, handle, previous - width);
+        await panelWidth(panel, width);
+        await checkHead();
+        await checkNames(width);
+        previous = width;
+      }
     }, scheme);
     if (scheme === "light") await verifyInboxKeys(base, browser, corpus, shots);
 

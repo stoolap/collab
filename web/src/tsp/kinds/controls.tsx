@@ -127,8 +127,10 @@ function InboxItem({ row, detail, mark }: { row: Record<string, unknown>; detail
     {mark}
     <div className="cb-inbox-item-body">
       <div className="cb-inbox-item-head">
-        <span className="cb-inbox-item-name">@{text(row.name)}</span>
-        {kind && <span className="cb-inbox-item-kind">{kind}</span>}
+        <span className="cb-inbox-item-author">
+          <span className="cb-inbox-item-name">@{text(row.name)}</span>
+          {kind && <span className="cb-inbox-item-kind">{kind}</span>}
+        </span>
         {decision && <span className="cb-inbox-item-tag" data-state={decision}>{inboxDecisions[decision]}</span>}
         <span className="cb-inbox-item-time">
           {row.unread === true && <span className="cb-inbox-item-unread" role="img" aria-label="Unread" />}
