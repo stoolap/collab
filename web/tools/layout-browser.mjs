@@ -1884,7 +1884,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const card = root.querySelector('.sf-ck-pop');
       const pop = card.getBoundingClientRect(), label = pill.getBoundingClientRect();
       const max = () => parseFloat(getComputedStyle(card).maxHeight);
-      const capped = max() === 420;
+      // The theme caps the list at 420px; a taller composer can leave less room above the label.
+      const capped = max() === Math.min(420, parseFloat(card.style.getPropertyValue('--ck-room')));
       card.style.setProperty('--theme-task-list-height', '40px');
       const themed = max() === 40;
       card.style.setProperty('--theme-task-list-height', '10000px');

@@ -244,9 +244,10 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     .every(card => card.getAnimations().every(animation => !animation.pending && animation.playState !== 'running'))`);
   const verifyTopLine = async (state, moving = false) => {
     if (!moving) await settled();
+    // Read the strip above the conversation: below it, scrolled conversation text may show.
     const clip = await evaluate(`(() => {
       const {x, y, width} = ${node(".sf-reader")}.getBoundingClientRect();
-      return {x, y, width, height: 13, scale: 1};
+      return {x, y, width, height: Math.min(13, ${node(".sf-main-area")}.getBoundingClientRect().top - y), scale: 1};
     })()`);
     const panels = await evaluate(`[...${root}.querySelectorAll('.sf-overlay[data-beside]:not(.inset) > .sf-ov-card')].map(card => {
       const {left, right} = card.getBoundingClientRect();
@@ -280,7 +281,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         if (!same(x, 0, seam ? expected : panel?.color ?? expected)) return { top: x };
         if (!${moving}) {
           const below = seam ? expected : panel?.color ?? page;
-          if (!same(x, 1, below) || !same(x, 12, below)) return { below: x };
+          if (!same(x, 1, below) || !same(x, image.height - 1, below)) return { below: x };
         }
       }
       return null;
