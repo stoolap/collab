@@ -10,7 +10,7 @@ type Card = ReturnType<typeof useTrayChildren>["cards"][number];
 const empty = { first: 0, last: Infinity };
 const statusName = { failed: "failed", running: "working", done: "idle", queued: "not started", stopped: "stopped" } as const;
 const statusText = (card: Card) => card.waiting ? "waiting for you" : statusName[card.status];
-const severity = (cards: Card[]) => cards.some(card => card.status === "failed") ? "failed" : cards.some(card => card.waiting) ? "waiting" : undefined;
+const urgentMember = (cards: Card[]) => cards.find(card => card.status === "failed") ?? cards.find(card => card.waiting);
 const part = (card: Card, key: string) => `${card.id}.${key}`;
 
 function Capsule({ card, child, useNodeValue, ...attrs }: Pick<NodeView, "child" | "useNodeValue"> &
@@ -205,8 +205,9 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     if (!viewport || !track) return;
     const { scrollLeft, scrollWidth, clientWidth } = viewport;
     const kids = Array.from(track.children) as HTMLElement[];
-    const first = scrollLeft < 1 ? 0 : kids.findIndex(el => el.offsetLeft >= scrollLeft);
-    const hiddenRight = scrollLeft + clientWidth < scrollWidth - 1 ? kids.findIndex(el => el.offsetLeft + el.offsetWidth > scrollLeft + clientWidth) : -1;
+    const visibleLeft = scrollLeft < 1 ? 0 : kids.findIndex(el => el.offsetLeft >= scrollLeft - 1);
+    const first = visibleLeft < 0 ? kids.length : visibleLeft;
+    const hiddenRight = scrollLeft + clientWidth < scrollWidth - 1 ? kids.findIndex(el => el.offsetLeft + el.offsetWidth > scrollLeft + clientWidth + 1) : -1;
     const last = hiddenRight < 0 ? Infinity : hiddenRight;
     setRange(previous => previous.first === first && previous.last === last ? previous : { first, last });
     place();
@@ -229,6 +230,24 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     window.clearTimeout(delay.current);
     window.clearTimeout(leave.current);
   }, []);
+  const moreLeft = range.first > 0, moreRight = range.last < cards.length;
+  const overflowing = moreLeft || moreRight;
+  useEffect(() => {
+    const viewport = strip.current;
+    if (!viewport || !overflowing) return;
+    const wheel = (event: WheelEvent) => {
+      const { deltaMode, deltaX, deltaY } = event;
+      if (event.defaultPrevented || event.ctrlKey || event.shiftKey || deltaX || !deltaY) return;
+      const { scrollLeft, clientWidth, scrollWidth } = viewport;
+      if (deltaY < 0 ? scrollLeft <= 1 : scrollLeft + clientWidth >= scrollWidth - 1) return;
+      const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? clientWidth
+        : deltaMode === WheelEvent.DOM_DELTA_LINE ? parseFloat(getComputedStyle(viewport).lineHeight) : 1;
+      event.preventDefault();
+      viewport.scrollBy({ left: deltaY * unit });
+    };
+    viewport.addEventListener("wheel", wheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", wheel);
+  }, [overflowing]);
   useEffect(() => {
     const el = bar.current, surface = el?.closest(".sf-surface");
     if (!card || !el || !surface) return;
@@ -249,16 +268,16 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       surface.getRootNode().removeEventListener("keydown", escape as EventListener, true);
     };
   }, [open, card?.ref]);
-  const scroll = (direction: -1 | 1) => {
-    const viewport = strip.current;
-    close();
-    viewport?.scrollBy({ left: viewport.clientWidth * .75 * direction });
-  };
-  const arrow = (direction: "left" | "right", hidden: Card[]) => {
-    const urgent = severity(hidden);
-    return <button className="sf-member-overflow" type="button" data-direction={direction} data-severity={urgent}
-      aria-label={`Scroll members ${direction}`} aria-description={urgent === "failed" ? "A hidden member failed" : urgent === "waiting" ? "A hidden member waits for you" : undefined}
-      onClick={() => scroll(direction === "left" ? -1 : 1)}><Icon name="chev" /></button>;
+  const edgeMark = (edge: "left" | "right", hidden: Card[]) => {
+    const member = urgentMember(hidden);
+    if (!member) return null;
+    const failed = member.status === "failed";
+    return <button className="sf-member-edge-mark" type="button" data-edge={edge} data-severity={failed ? "failed" : "waiting"}
+      aria-label={failed ? "A hidden member failed" : "A hidden member waits for you"}
+      onClick={() => {
+        close();
+        if (row.current) byData(row.current, "member", member.ref)?.scrollIntoView?.({ block: "nearest", inline: "center" });
+      }}><i aria-hidden="true" /></button>;
   };
   const command = (action: string) => {
     if (card) act(action, card.ref);
@@ -271,13 +290,17 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     }}
     onBlur={event => { if (open?.via !== "hover" && !bar.current?.contains(event.relatedTarget)) close(); }}>
     <div className="sf-member-strip-wrap">
-      <div ref={strip} className="sf-member-strip" onScroll={measure}>
+      <div ref={strip} className="sf-member-strip" data-more-left={moreLeft || undefined} data-more-right={moreRight || undefined} onScroll={measure}>
         <div ref={row} className="sf-member-row">{cards.map(member => <Capsule key={member.id} card={member} child={child} useNodeValue={useNodeValue}
           aria-expanded={card === member}
           aria-controls={card === member ? detailId : undefined}
           onPointerEnter={event => { if (event.pointerType === "mouse" && open?.via !== "press") show(event.currentTarget, member.ref, "hover"); }}
           onPointerLeave={leaveHover}
-          onFocus={event => { if (event.currentTarget.matches(":focus-visible")) show(event.currentTarget, member.ref, "focus"); }}
+          onFocus={event => {
+            if (!event.currentTarget.matches(":focus-visible")) return;
+            event.currentTarget.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+            show(event.currentTarget, member.ref, "focus");
+          }}
           onKeyDown={event => {
             if (event.key !== "ArrowDown") return;
             event.preventDefault();
@@ -293,8 +316,8 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
             }
           }} />)}</div>
       </div>
-      {range.first > 0 && arrow("left", cards.slice(0, range.first))}
-      {range.last < cards.length && arrow("right", cards.slice(range.last))}
+      {moreLeft && edgeMark("left", cards.slice(0, range.first))}
+      {moreRight && edgeMark("right", cards.slice(range.last))}
     </div>
     {checklist ? child(checklist) : <span className="sf-member-task" role="group" aria-label="Tasks, 0/0">
       <Icon name="list-checks" /><span className="sf-member-task-bars" /><span className="n">0/0</span></span>}

@@ -358,6 +358,14 @@ fn paper_kite_member_bar_scenes() {
     browser.state.member_bar_peek = Some(("pebble".into(), true));
     let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.tail");
     save_paper_kite("paper-kite-member-bar-long", &stream);
+
+    for name in ["tamarack", "longleaf", "cottonwood", "silver-maple", "ponderosa"] {
+        app.agents.push(crate::runtime::agents::Agent::new(name, root.into(), None, None));
+    }
+    app.agents[11].status = Status::Asking;
+    let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
+    let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "ponderosa");
+    save_paper_kite("paper-kite-member-bar-overflow", &stream);
 }
 
 fn save_paper_kite(name: &str, stream: &[u8]) {

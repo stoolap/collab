@@ -433,7 +433,7 @@ async function checkTreeHover(page, rail, files) {
 }
 
 async function captureMemberBar(base, browser, corpus, shots) {
-  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "long", "unpeek", "panel", "unpanel"].map(async scene =>
+  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "long", "unpeek", "panel", "unpanel", "overflow"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
   for (const scheme of ["light", "dark"]) {
     const actions = [];
@@ -447,6 +447,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const actionsInHead = ["Steer @pebble's current turn", "Stop @pebble's current turn", "Open @pebble's conversation"];
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       await bar.waitFor();
+      assert.equal(await strip.evaluate(el => getComputedStyle(el).maskImage), "none", "a strip that fits does not fade");
       assert.deepEqual(await bar.locator(".sf-member-capsule").evaluateAll(nodes => nodes.map(el => el.dataset.member)),
         ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"], "keep roster order");
       for (const [name, status] of [["pebble", "running"], ["wren", "failed"], ["finch", "done"], ["moss", "queued"]]) {
@@ -580,15 +581,6 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await checkTaskList("-narrow");
       await page.mouse.move(200, 180);
       await bar.locator(".sf-member-checklist").waitFor({ state: "hidden" });
-      const arrow = bar.getByRole("button", { name: "Scroll members right" }).and(bar.locator('[data-severity="failed"]'));
-      await fullyShown(arrow, "hidden failed member signals on the right arrow");
-      await capture(page, shots, `paper-kite-member-overflow-${scheme}`);
-      await arrow.click();
-      const back = bar.getByRole("button", { name: "Scroll members left" }).and(bar.locator('[data-severity="waiting"]'));
-      await fullyShown(back, "hidden waiting member signals on the left arrow");
-      await back.click();
-      await back.waitFor({ state: "hidden" });
-      assert.ok(await strip.evaluate(el => el.scrollLeft <= 1), "left arrow returns to the first capsule");
       for (const [act, value, id] of [["agent.steer", "pebble", "layer.member-bar"], ["tray.stop", "pebble", "layer.member-bar"],
         ["tray.open", "pebble", "layer.member-bar"]]) {
         assert.ok(actions.some(action => action.act === act && action.value === value && action.id === id), `${id} sends ${act} ${value}`);
@@ -643,6 +635,63 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.ok(narrow.x + narrow.width <= 390, `the entire card stays inside the narrow window: ${JSON.stringify(narrow)}`);
       assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth), "no row overflows horizontally in the narrow card");
     }, scheme, 1);
+    await withScene(browser, base, frames.overflow, async (page, reader) => {
+      const bar = reader.locator(".sf-member-bar");
+      const strip = bar.locator(".sf-member-strip");
+      const task = bar.getByRole("button", { name: "Tasks, 1/3" });
+      const waiting = bar.getByRole("button", { name: "A hidden member waits for you" });
+      const failed = bar.getByRole("button", { name: "A hidden member failed" });
+      const position = async (left, right) => {
+        await bar.locator(`.sf-member-strip${left ? '[data-more-left="true"]' : ':not([data-more-left])'}${right ? '[data-more-right="true"]' : ':not([data-more-right])'}`).waitFor();
+        const mask = await strip.evaluate(el => getComputedStyle(el).maskImage);
+        assert.equal(mask.startsWith("linear-gradient(to right, rgba(0, 0, 0, 0),"), left);
+        assert.equal(mask.endsWith(", rgba(0, 0, 0, 0))"), right);
+        assert.equal(mask.match(/40px/g)?.length, Number(left) + Number(right));
+      };
+      const scroll = async (x, y) => {
+        const box = await strip.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + 1);
+        await page.mouse.wheel(x, y);
+        await page.mouse.move(200, 180);
+      };
+      const withinStrip = async (member, message) => {
+        const [box, viewport] = await Promise.all([member.boundingBox(), strip.boundingBox()]);
+        assert.ok(box.x >= viewport.x - 1 && box.x + box.width <= viewport.x + viewport.width + 1, message);
+      };
+      assert.equal(await strip.locator(".sf-member-capsule").count(), 12);
+      assert.equal(await bar.locator(".sf-member-overflow").count(), 0);
+      await position(false, true);
+      await fullyShown(waiting.and(bar.locator('[data-edge="right"]')), "waiting member signals through the right fade");
+      assert.deepEqual(await waiting.locator("i").evaluate(el => [el.offsetWidth, el.offsetHeight, getComputedStyle(el, "::before").animationName]), [6, 6, "none"]);
+      await capture(page, shots, `paper-kite-member-overflow-start-${scheme}`);
+      const stream = reader.locator(".sf-main-viewport");
+      const streamScroll = await stream.evaluate(el => el.scrollTop);
+      await scroll(0, 160);
+      await position(true, true);
+      assert.equal(await stream.evaluate(el => el.scrollTop), streamScroll, "the vertical wheel scrolls only the strip");
+      await capture(page, shots, `paper-kite-member-overflow-middle-${scheme}`);
+      await scroll(2400, 0);
+      await position(true, false);
+      assert.ok(await strip.evaluate(el => el.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }))),
+        "the strip does not consume a vertical wheel event that would scroll beyond its end");
+      await capture(page, shots, `paper-kite-member-overflow-end-${scheme}`);
+      await waiting.and(bar.locator('[data-edge="left"]')).click();
+      await position(false, true);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.mouse.move(200, 180);
+      await fullyShown(task, "the task count remains beside the narrow strip");
+      assert.equal((await bar.boundingBox()).height, 44);
+      await fullyShown(failed.and(bar.locator('[data-edge="right"]')), "error wins over waiting on the same hidden edge");
+      await capture(page, shots, `paper-kite-member-overflow-${scheme}`);
+      await failed.click();
+      await position(true, true);
+      await withinStrip(strip.locator('[data-member="wren"]'), "clicking the error mark reveals the failed member");
+      await page.keyboard.press("Tab");
+      const last = strip.locator('[data-member="ponderosa"]');
+      await last.focus();
+      await position(true, false);
+      await withinStrip(last, "the focused capsule scrolls into view");
+    }, scheme, 1);
   }
   await withScene(browser, base, frames.closed, async (page, reader) => {
     const cedar = reader.locator('.sf-member-capsule[data-member="cedar"]');
@@ -651,6 +700,20 @@ async function captureMemberBar(base, browser, corpus, shots) {
     await reader.getByRole("group", { name: "@cedar details" }).waitFor();
     await cedar.tap();
     assert.equal(await cedar.getAttribute("aria-expanded"), "false");
+  }, "light", 1, { hasTouch: true });
+  await withScene(browser, base, frames.overflow, async (page, reader) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const strip = reader.locator(".sf-member-strip");
+    const box = await strip.boundingBox();
+    const session = await page.context().newCDPSession(page);
+    const y = box.y + box.height / 2;
+    const touch = (type, x) => session.send("Input.dispatchTouchEvent", { type, touchPoints: x === undefined ? [] : [{ x, y }] });
+    const start = box.x + box.width - 40;
+    await touch("touchStart", start);
+    for (let dx = 20; dx <= 160; dx += 20) await touch("touchMove", start - dx);
+    await touch("touchEnd");
+    await reader.locator('.sf-member-strip[data-more-left="true"]').waitFor();
+    assert.ok(await strip.evaluate(el => el.scrollLeft > 0), "touch drag scrolls the capsules");
   }, "light", 1, { hasTouch: true });
 }
 
