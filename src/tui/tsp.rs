@@ -121,8 +121,6 @@ pub(super) struct ScreenState {
     /// keys. Tern sends raw keys whichever field has them, so they go to
     /// the command, not to the composer (#27492).
     pub(super) check_keys: bool,
-    /// The person expanded My messages during this session.
-    inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.
     pub(super) copied: Option<(usize, String)>,
     /// A done's screenshot by path: Tern's blob and size, if it loaded.
@@ -430,8 +428,6 @@ pub(super) enum Msg {
     /// A row of My messages: its post whole in the sheet; none, the list.
     Read(Option<usize>),
     OpenTaskQuestion(i64, i64),
-    /// Switch My messages between its normal and wide sizes.
-    InboxWidth,
     /// An option of a poll card: the poll, the option's number.
     Vote(i64, String),
     /// A poll card's Vote: sends the composer's /vote once it has the why.

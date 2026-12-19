@@ -404,8 +404,6 @@ impl App {
                 self.read(i);
                 focus_editor = true;
             }
-            Msg::InboxWidth if inbox::can_expand(self.surface.cols) => self.surface.inbox_wide = !self.surface.inbox_wide,
-            Msg::InboxWidth => {}
             // with a vote's why in its card, the composer shows none
             // and sending is Vote, not the TUI's /vote
             Msg::ComposerSend(..) | Msg::Send(_) | Msg::Submit(_) | Msg::Edit(..) if self.tern_question_editing() => {}

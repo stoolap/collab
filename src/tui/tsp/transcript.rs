@@ -22,9 +22,16 @@ pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
     m.prop("actions", serde_json::json!([{"act": "copy"}]))
 }
 
+/// A pane of fewer than 56 columns (448 px at Tern's default 8 px cell) is a
+/// phone's. Columns do not scale with pixel density, unlike the cell width
+/// in Tern's capabilities.
+pub(super) fn phone(cols: u32) -> bool {
+    cols < 56
+}
+
 /// Give a table the available line width, without widening ordinary replies.
-/// Tern's bubble keeps ~78% of the row: where the row is `narrow` (the md
-/// My messages panel, a phone) every member post takes the whole line.
+/// Tern's bubble keeps ~78% of the row: where the row is `narrow` (a phone)
+/// every member post takes the whole line.
 pub(super) fn member_variant<'a>(e: &super::super::Entry, narrow: bool, body: impl FnOnce() -> &'a str) -> ui::MessageVariant {
     if narrow {
         return ui::MessageVariant::Auto;
@@ -264,7 +271,7 @@ impl App {
             if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
         };
         let reply = |variant| head(ui::message(), "reply").prop("side", "start").variant(variant);
-        let narrow = self.surface.cols != 0 && !inbox::can_expand(self.surface.cols);
+        let narrow = self.surface.cols != 0 && phone(self.surface.cols);
         let recap_row = |title: &str, icon: &str| {
             ui::row()
                 .key(e.serial)

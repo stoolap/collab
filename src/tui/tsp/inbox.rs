@@ -18,19 +18,10 @@
 use super::super::startup::{notice_chars, notice_line};
 use super::*;
 
-pub(super) const WIDE_FRACTION: f64 = 0.9;
-
 /// My messages' picked row of `len`: the last one when the list shrank
 /// under the pick, so the mark and Enter fall on the same row.
 pub(in crate::tui) fn picked(scroll: u16, len: usize) -> usize {
     (scroll as usize).min(len.saturating_sub(1))
-}
-
-pub(super) fn can_expand(cols: u32) -> bool {
-    // At Tern's default cell width (8 logical px), 56 columns is the first
-    // width where 90% exceeds the 400 px Md panel. Columns do not scale with
-    // pixel density, unlike the cell width in Tern's capabilities.
-    cols >= 56
 }
 
 impl App {

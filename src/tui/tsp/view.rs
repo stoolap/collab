@@ -472,8 +472,6 @@ impl App {
         // scrolling thread and the controls in the head. Not modal, as the
         // Tasks sheet: a modal one pauses every animation in the stream
         // beside it (Tern's .sf-covered), so new posts stay hidden.
-        let can_expand = inbox::can_expand(self.surface.cols);
-        let wide = self.surface.inbox_wide && can_expand;
         let inbox = |head: String, body: Node<Msg>, nav: ui::Row<Msg>, close: ui::Button<Msg>| {
             let panel = ui::overlay()
                 .key("inbox")
@@ -482,11 +480,9 @@ impl App {
                 .side(ui::OverlaySide::Right)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
+                .size(ui::OverlaySize::Md)
                 .child(body);
-            let panel = if wide { panel.prop("size", inbox::WIDE_FRACTION) } else { panel.size(ui::OverlaySize::Md) };
-            let toggle =
-                ui::button(if wide { "Restore" } else { "Expand" }).key("width").size(ui::ButtonSize::Sm).disabled(!can_expand).on_click(Msg::InboxWidth);
-            panel.end(nav.child(toggle).child(close.key("x")))
+            panel.end(nav.child(close.key("x")))
         };
         match self.panel {
             Some((Panel::Tasks, _)) => {
@@ -548,7 +544,8 @@ impl App {
                         _ => super::transcript::with_copy(m)
                             .prop("author", format!("@{}", e.who))
                             .prop("side", "start")
-                            .variant(super::transcript::member_variant(e, !wide, || &body))
+                            // the md sheet is narrow: each post takes the line
+                            .variant(ui::MessageVariant::Auto)
                             .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
                     };
                     let m = m.child(ui::md(body).key("t"));

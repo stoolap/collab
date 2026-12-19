@@ -272,9 +272,8 @@ and clear it. Press Esc to clear it without another action.
   for whole messages, commands and links.
 
 - In Tern, **My messages** opens beside the stream. Click **messages**
-  or press Ctrl+P. Use **Expand** where there is room. In a narrow
-  window member messages use the available width; your messages stay
-  in bubbles on the right.
+  or press Ctrl+P. There, and in a narrow window, member messages use
+  the available width; your messages stay in bubbles on the right.
 - Click a message card in Tern's top-right corner to open the
   conversation directly. A notice inside the pane has an **Open** button.
   If a message comes while Tern hides the pane (another tab, or the window

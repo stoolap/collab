@@ -4711,9 +4711,9 @@ fn tern_group_and_reply_editors_keep_their_own_targets() {
 }
 
 #[test]
-fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
-    assert!(!inbox::can_expand(55));
-    assert!(inbox::can_expand(56));
+fn tern_inbox_is_md_without_a_width_button_and_keeps_the_thread_and_drafts() {
+    assert!(super::transcript::phone(55));
+    assert!(!super::transcript::phone(56));
     let mut app = app();
     app.tern = true;
     let table = "| Module | Provider |\n| --- | --- |\n| Terminal | Tern |";
@@ -4733,26 +4733,19 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     let inbox = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json();
     assert_eq!(inbox(&app)["p"]["size"], "md");
     assert_eq!(inbox(&app)["p"]["head"], "My messages");
-    assert_eq!(keyed(keyed(&inbox(&app), "end"), "width")["p"]["text"], "Expand");
-    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.width","act":"click"}"#, "\x1b\\");
-    let fake = Fake(Default::default(), vec![event.as_bytes().to_vec(); 2]);
-    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
-    let sf = session.open(SurfaceOptions::inline()).unwrap();
-    session.render(sf, app.view()).unwrap();
-    let Some(Input::Msg(Msg::InboxWidth, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no Expand action") };
-    app.on_msg(Msg::InboxWidth);
-    assert_eq!(inbox(&app)["p"]["size"], 0.9);
     assert!(inbox(&app)["p"]["modal"].is_null());
-    app.surface.cols = 47;
-    let narrow = inbox(&app);
-    assert_eq!(narrow["p"]["size"], "md");
-    assert_eq!(keyed(keyed(&narrow, "end"), "width")["p"]["disabled"], true);
-    app.on_msg(Msg::InboxWidth);
-    app.surface.cols = 95;
-    assert_eq!(inbox(&app)["p"]["size"], 0.9);
+    // the head keeps Close and no width button, at every width
+    for cols in [47, 56, 95, 150] {
+        app.surface.cols = cols;
+        let panel = inbox(&app);
+        assert_eq!(panel["p"]["size"], "md", "at {cols} columns");
+        let end = keyed(&panel, "end");
+        assert_eq!(keyed(end, "x")["p"]["key"], "x", "at {cols} columns");
+        assert!(keyed(end, "width").is_null(), "at {cols} columns");
+    }
     app.on_msg(Msg::ClosePanel);
     app.on_msg(Msg::Inbox);
-    assert_eq!(inbox(&app)["p"]["size"], 0.9);
+    assert_eq!(inbox(&app)["p"]["size"], "md");
     app.tern_key(KeyEvent::from(KeyCode::Enter));
     assert!(app.reading.is_some());
     let thread = inbox(&app);
@@ -4760,33 +4753,18 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     let stream = keyed(&thread, "thread");
     assert_eq!(stream["p"]["gap"], "sm");
     let posts = &stream["c"];
-    assert_eq!(posts[0]["p"]["variant"], "bubble");
-    assert_eq!(posts[1]["p"]["variant"], "auto");
+    // in the md panel each member post takes the line, not a bubble's ~78%
+    assert_eq!((&posts[0]["p"]["variant"], &posts[1]["p"]["variant"]), (&"auto".into(), &"auto".into()));
     assert_eq!(posts[1]["p"]["actions"][0]["act"], "copy");
     assert_eq!(keyed(&posts[1], "t")["p"]["text"], table);
-    assert_eq!(keyed(keyed(&thread, "end"), "width")["p"]["text"], "Restore");
-    app.input.set("Thread draft".into());
-    session.render(sf, app.view()).unwrap();
-    let Some(Input::Msg(Msg::InboxWidth, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no Restore action") };
-    app.on_msg(Msg::InboxWidth);
-    assert_eq!(app.input.text(), "Thread draft");
-    assert_eq!(inbox(&app)["p"]["size"], "md");
-    // in the narrow panel each member post takes the line, not a bubble's ~78%
-    let narrow = inbox(&app);
-    let posts = &keyed(&narrow, "thread")["c"];
-    assert_eq!((&posts[0]["p"]["variant"], &posts[1]["p"]["variant"]), (&"auto".into(), &"auto".into()));
-    // a phone's pane cannot expand: narrow too
-    app.surface.inbox_wide = true;
-    app.surface.cols = 47;
-    assert_eq!(keyed(&inbox(&app), "thread")["c"][0]["p"]["variant"], "auto");
-    app.surface.inbox_wide = false;
+    assert!(keyed(keyed(&thread, "end"), "width").is_null());
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.reading.is_none() && app.panel.is_some());
     assert_eq!(app.input.text(), "Group draft");
 }
 
 #[test]
-fn image_pastes_keep_their_paths_through_inbox_expand_and_recall() {
+fn image_pastes_keep_their_paths_through_the_inbox_and_recall() {
     let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let mut app = app();
     app.tern = true;
@@ -4803,8 +4781,6 @@ fn image_pastes_keep_their_paths_through_inbox_expand_and_recall() {
     let full = full.join("");
     app.surface.cols = 150;
     app.on_msg(Msg::Inbox);
-    app.on_msg(Msg::InboxWidth);
-    assert!(app.surface.inbox_wide);
     app.on_msg(Msg::ClosePanel);
     let draft = app.input.text().to_owned();
     assert_eq!(app.prepare_input(&draft), full);
