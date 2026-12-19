@@ -137,6 +137,75 @@ fn inbox_head_frame_cost() {
     println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
 }
 
+fn task_rows_app() -> App {
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.tern = true;
+    let entry = app.entry("cedar", Some(0), Kind::Text, "The export is ready to review.".into(), String::new());
+    app.entries[entry].at = "09:05".into();
+    let add = |title, parent| app.hub.add_task(title, "robin", parent, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+    let parent = add("Review the export", None);
+    add("Check the headers", Some(parent));
+    add("Compare the totals", Some(parent));
+    add("Write the release notes", None);
+    app
+}
+
+#[test]
+fn task_row_counts_match_the_web_and_tern_checklists() {
+    fn prop<'a>(node: &'a Node<Msg>, key: &str, name: &str) -> Option<&'a Value> {
+        if node.props().get("key").and_then(Value::as_str) == Some(key) {
+            return node.props().get(name);
+        }
+        node.child_nodes().iter().find_map(|child| prop(child, key, name))
+    }
+
+    let mut app = task_rows_app();
+    app.panel = Some((Panel::Tasks, 0));
+    let tern = app.view_for_tern(None, Instant::now());
+    app.surface.browser = true;
+    let web = app.view_for_web(None, Instant::now(), &[]);
+    let phases = prop(tern.regions()[2].unwrap(), "tasks.full", "phases").unwrap();
+    assert_eq!(Some(phases), prop(web.regions()[2].unwrap(), "tasks.topbar", "phases"));
+    assert_eq!(phases[0]["id"], "1");
+    let rows: usize = phases.as_array().unwrap().iter().map(|phase| phase["items"].as_array().unwrap().len()).sum();
+    assert_eq!(rows, 3);
+    assert_eq!(prop(web.regions()[1].unwrap(), "tasks", "count"), Some(&json!(rows)));
+    assert_eq!(prop(tern.regions()[1].unwrap(), "tasks", "text"), Some(&json!(format!("Tasks · {rows}"))));
+}
+
+#[test]
+#[ignore = "export the Tasks segment and sheet for Tern screenshots"]
+fn task_rows_tern_capture() {
+    let dir = Path::new(&std::env::var_os("COLLAB_TASK_ROWS_TERN").unwrap()).canonicalize().unwrap();
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(dir.starts_with(&temp) && dir != temp);
+    let mut app = task_rows_app();
+    for (file, panel) in [("task-seg", None), ("task-sheet", Some((Panel::Tasks, 0)))] {
+        app.panel = panel;
+        let _ = record(&dir.join(format!("{file}.jsonl")), &mut app);
+    }
+}
+
+#[test]
+#[ignore = "measure a task board Web frame on a quiet core"]
+fn task_rows_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use tern_sdk::reconcile::Doc;
+
+    let mut app = task_rows_app();
+    app.surface.browser = true;
+    let now = Instant::now();
+    let frame = || Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    std::hint::black_box(frame());
+    let loops: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..loops {
+        std::hint::black_box(frame());
+    }
+    println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, start.elapsed().as_nanos());
+}
+
 fn composer_suggestions_app() -> App {
     let mut app = App::offline(&["cedar", "finch", "pebble"]);
     app.tern = true;
@@ -777,10 +846,12 @@ fn sdk_web_screen_corpus() {
         }
         out
     };
-    // The recording predates the label change. Keep testing that the old wire ID works.
+    // Keep replaying the old wire ID and the dock from before Tern had a Tasks segment.
     let recorded = include_str!("../../../../web/fixtures/dock.jsonl")
         .replace(r#""id":"dock.line.bar.extras.spend","k":"seg","p":{"text":"spend""#, r#""id":"dock.line.bar.extras.spend","k":"seg","p":{"text":"usage""#);
-    let same = ageless(&dock) == ageless(&recorded);
+    let tasks = r#",{"id":"dock.line.bar.extras.tasks","k":"seg","p":{"text":"Tasks · 2","key":"tasks","icon":"list-checks","title":"Tasks  Ctrl+T","actions":{"click":"click"}}}"#;
+    assert!(dock.contains(tasks), "the new dock shows two tasks");
+    let same = ageless(&dock.replacen(tasks, "", 1)) == ageless(&recorded);
     save("dock", dock, "omp.hud.activity");
     assert!(same, "web/fixtures/dock.jsonl is not this dock: copy a fresh export over it");
 

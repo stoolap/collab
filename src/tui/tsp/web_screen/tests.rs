@@ -364,6 +364,7 @@ fn paper_kite_member_bar_scenes() {
         store.add_task(43, "Compare the headers", "robin", Some(42), None).unwrap();
         store.add_task(44, "Compare the retired format", "robin", Some(42), None).unwrap();
         assert!(store.drop_task(44, "robin", "Format retired.", &mut String::new()).unwrap().is_none());
+        store.add_task(45, "Write the release notes", "robin", None, None).unwrap();
     });
     // juniper's plan waits for the person's approval
     let text = "1. Compare the archived headers";
@@ -965,7 +966,7 @@ fn the_web_rail_tasks_segment_counts_live_tasks_and_toggles_the_panel() {
         v.as_array().or_else(|| v["c"].as_array())?.iter().find_map(find)
     }
 
-    for count in [None, Some(2)] {
+    for count in [None, Some(1)] {
         let mut app = app();
         app.tern = true;
         if count.is_some() {
@@ -980,7 +981,7 @@ fn the_web_rail_tasks_segment_counts_live_tasks_and_toggles_the_panel() {
         let now = Instant::now();
         let tern_dock = |app: &App| app.view_for_tern(None, now).regions()[1].unwrap().to_json().to_string();
         let before = tern_dock(&app);
-        assert!(!before.contains("Tasks  Ctrl+T"));
+        assert_eq!(before.contains("Tasks · 1"), count.is_some());
 
         let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));
         assert!(browser.draw(&mut app, true, now));

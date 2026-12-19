@@ -633,9 +633,9 @@ async function captureMemberBar(base, browser, corpus, shots) {
         assert.ok(Math.abs((await meter.locator("i").boundingBox()).width - (width - 2) * percent / 100) < 0.1);
         if (percent > 0) assert.match(await capsule.getAttribute("aria-label"), new RegExp(`context ${percent}%$`));
       }
-      await fullyShown(task, "top task count includes the parent but not its dropped child");
+      await fullyShown(task, "top task count includes only task rows that are not dropped");
       assert.deepEqual(await task.locator("[data-state]").evaluateAll(nodes => nodes.map(el => el.dataset.state)),
-        ["done", "active", "pending"]);
+        ["done", "pending", "pending"]);
 
       const plan = member("juniper");
       assert.equal(await plan.getAttribute("data-waiting"), "true", "a plan that waits for the user marks its author");
@@ -760,6 +760,12 @@ async function captureMemberBar(base, browser, corpus, shots) {
         await task.hover();
         const list = bar.locator(".cb-member-checklist");
         await fullyShown(list.getByText("Compare the headers", { exact: false }), "checklist opens on hover");
+        const openRows = await list.locator(".cb-ck-item:is(.st-active, .st-pending)").count();
+        assert.equal(openRows, 3 - 1, "unfinished task rows match the progress counter");
+        if (!size) {
+          const badge = await segment(reader.locator(".cb-rail"), "tasks").locator(".cb-rail-count").textContent();
+          assert.equal(Number(badge), openRows, "unfinished task rows match the rail count");
+        }
         const popup = await list.boundingBox();
         assert.ok(Math.abs(popup.x + popup.width - anchor.x - anchor.width) <= 1, "checklist ends at the right edge of the task area");
         assert.ok(Math.abs(popup.y - frame.y - frame.height) <= 1, "checklist starts at the bottom of the bar");
@@ -775,6 +781,12 @@ async function captureMemberBar(base, browser, corpus, shots) {
         assert.equal(await task.getAttribute("aria-expanded"), "true", "the checklist stays open when the pointer crosses the gap into it");
       };
       await checkTaskList("");
+      const rail = reader.locator(".cb-rail");
+      await rail.getByRole("button", { name: "Expand toolbar" }).click();
+      await task.hover();
+      await fullyShown(segment(rail, "tasks").locator(".cb-rail-count"), "Tasks count in the expanded rail");
+      await capture(page, shots, `paper-kite-task-counts-${scheme}`);
+      await rail.getByRole("button", { name: "Collapse toolbar" }).click();
       await page.mouse.move(400, 180);
 
       const geometry = async () => [await bar.boundingBox(), await strip.boundingBox(), await worker.boundingBox(), await task.boundingBox()];
@@ -839,7 +851,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       assert.equal((await bar.boundingBox()).height, 44);
       await fullyShown(task, "task count fits at 390 px");
       await checkTaskList("-narrow");
-      await page.mouse.move(200, 180);
+      await page.mouse.move(200, 400);
       await bar.locator(".cb-member-checklist").waitFor({ state: "hidden" });
       for (const [act, value, id] of [["agent.steer", "pebble", "layer.member-bar"], ["tray.stop", "pebble", "layer.member-bar"],
         ["tray.open", "pebble", "layer.member-bar"]]) {

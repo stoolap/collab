@@ -1073,10 +1073,11 @@ impl App {
         // omp puts its status line there: no row of their own, and tern
         // drops the lowest priority first when the bar runs out of room
         let mut facts: Vec<Node<Msg>> = Vec::new();
-        if web {
-            let count = board.lines().filter_map(board_item).count();
-            let tasks = ui::seg("Tasks").key("tasks").prop("icon", "list-checks").title("Tasks  Ctrl+T").on_click(Msg::Tasks);
-            facts.push(if count == 0 { tasks } else { tasks.prop("count", count) }.into());
+        let count = self.open_task_rows(board);
+        if web || count > 0 {
+            let label = if web { ui::Text::from("Tasks") } else { format!("Tasks · {count}").into() };
+            let tasks = ui::seg(label).key("tasks").prop("icon", "list-checks").title("Tasks  Ctrl+T").on_click(Msg::Tasks);
+            facts.push(if web && count > 0 { tasks.prop("count", count) } else { tasks }.into());
         }
         // a narrowed stream says so, or what is not shown seems gone
         let only = match self.filter {

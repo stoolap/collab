@@ -318,10 +318,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const phases = records(p.phases);
   const items = phases.flatMap(phase => itemsOf(phase.items));
   const done = items.filter(settled).length;
-  const tasks = top ? phases.flatMap(phase => [
-    ...(phase.taskStatus ? [{ id: `phase:${text(phase.id)}`, status: phase.taskStatus }] : []),
-    ...itemsOf(phase.items).filter(item => item.status !== "dropped"),
-  ]).sort((a, b) => taskProgressOrder(a.status) - taskProgressOrder(b.status)) : [];
+  const tasks = top ? items.filter(item => item.status !== "dropped").sort((a, b) => taskProgressOrder(a.status) - taskProgressOrder(b.status)) : [];
   const completed = top ? tasks.filter(item => item.status === "done").length : done;
   const [reminderOpen, setReminderOpen] = useState(false);
   const [hudTarget, setHudTarget] = useState<HTMLElement | null>(null);
@@ -388,7 +385,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const id = text(phase.id) ?? "";
     const group = itemsOf(phase.items);
     const count = group.filter(settled).length;
-    const complete = (!top || !phase.taskStatus) && group.length > 0 && count === group.length;
+    const complete = group.length > 0 && count === group.length;
     // A lone phase whose title is null draws no header, as in Tern.
     const titled = phases.length !== 1 || (phase.title !== null && phase.title !== undefined);
     const closed = titled && (folds.get(id) ?? (typeof phase.collapsed === "boolean" ? phase.collapsed : complete));

@@ -2924,6 +2924,7 @@ fn the_board_lists_the_last_tasks_done_under_finished() {
     // a part done stays under its task; only the one done alone is finished
     assert_eq!(titles, ["task 2 · open · Docs", "finished"]);
     assert_eq!(phases[1]["items"], serde_json::json!([{ "id": "1", "text": "1 · Lexer: the EOF case", "status": "done", "note": "@alice" }]));
+    assert_eq!(app.open_task_rows(&board), 0, "an open parent with all parts done stays a heading");
     // with nothing open, the finished ones still show
     assert_eq!(app.board_phases("").unwrap()[0]["title"], "finished");
 }
@@ -2963,6 +2964,7 @@ fn task_groups_show_open_parts_before_closed_parts() {
     assert!(items[2]["note"].as_str().unwrap().starts_with("scheduled for "));
     assert_eq!(items[3]["status"], "pending");
     assert_eq!(items[18]["status"], "dropped");
+    assert_eq!(app.open_task_rows(&board), 4, "the scheduled part counts, but the heading and settled parts do not");
 
     for mode in ["full", "hud"] {
         assert_eq!(app.checklist(&board, mode).unwrap().props()["phases"], phases);
@@ -7133,7 +7135,6 @@ fn web_member_bar_keeps_the_members_and_board_above_the_stream() {
     let tasks = bar.child_nodes().iter().find(|node| node.kind() == "checklist").unwrap();
     let phase = &tasks.props()["phases"][0];
     assert_eq!(phase["id"], "1");
-    assert_eq!(phase["taskStatus"], "pending");
     assert_eq!(phase["items"][0]["id"], "2");
     let bar = bar.to_json().to_string();
     assert!(bar.contains(screen_role!(true, "tray.stats")) && bar.contains("Compare the export"));

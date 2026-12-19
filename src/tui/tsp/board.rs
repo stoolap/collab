@@ -22,21 +22,29 @@ impl App {
     /// ring counts the parts already done), the tasks without parts one
     /// untitled phase.
     pub(super) fn checklist(&self, board: &str, mode: &str) -> Option<Node<Msg>> {
+        let phases = self.checklist_phases(board).clone()?;
+        Some(ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", phases))
+    }
+
+    fn checklist_phases(&self, board: &str) -> std::cell::Ref<'_, Option<serde_json::Value>> {
         let mut cache = self.phases.borrow_mut();
         if cache.0 != board {
             *cache = (board.to_owned(), self.board_phases(board));
         }
-        let mut phases = cache.1.clone()?;
-        if mode == "topbar" {
-            // The checklist shows a parent as a heading, but the Web bar counts it as a task too.
-            for phase in phases.as_array_mut().into_iter().flatten().filter(|phase| number(&phase["id"]).is_some()) {
-                let id = phase["id"].as_str();
-                if let Some((_, state, _)) = board.lines().filter_map(board_item).find(|(task, ..)| Some(*task) == id) {
-                    phase["taskStatus"] = if state == "open" { "pending" } else { "active" }.into();
-                }
-            }
-        }
-        Some(ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", phases))
+        drop(cache);
+        std::cell::Ref::map(self.phases.borrow(), |cache| &cache.1)
+    }
+
+    /// Count only unfinished task rows. Phase headings and history do not count.
+    pub(super) fn open_task_rows(&self, board: &str) -> usize {
+        self.checklist_phases(board)
+            .as_ref()
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|phase| phase["items"].as_array().into_iter().flatten())
+            .filter(|item| matches!(item["status"].as_str(), Some("pending" | "active")))
+            .count()
     }
 
     pub(in crate::tui) fn board_phases(&self, board: &str) -> Option<serde_json::Value> {

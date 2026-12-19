@@ -188,15 +188,25 @@ test("the open member card shows compaction until the next context measurement",
   expect(card.getByText("20% · 40k of 200k")).toBeTruthy();
 });
 
-test("top task status counts parents and parts but not dropped tasks", async () => {
+test("top task status counts the task rows, not their heading or dropped parts", async () => {
   const { frame, node } = fixture(checklist);
   const phases = [{ id: "42", title: "Parent", taskStatus: "active", items: [
-    { id: "43", text: "Done part", status: "done" }, { id: "44", text: "Dropped part", status: "dropped" },
+    { id: "43", text: "Done part", status: "done" }, { id: "44", text: "Open part", status: "active" },
+  ] }, { id: "tasks", title: "Other tasks", items: [
+    { id: "45", text: "Lone task", status: "pending" }, { id: "46", text: "Dropped task", status: "dropped" },
   ] }];
   frame(3, [["set", "dock.hud", { mode: "topbar", phases }]]);
   const tasks = node("dock.hud");
-  expect([...tasks.querySelectorAll<HTMLElement>(".cb-member-task-bars i")].map(el => el.dataset.state)).toEqual(["done", "active"]);
-  const button = within(tasks).getByRole("button", { name: "Tasks, 1/2" });
+  expect([...tasks.querySelectorAll<HTMLElement>(".cb-member-task-bars i")].map(el => el.dataset.state)).toEqual(["done", "active", "pending"]);
+  const button = within(tasks).getByRole("button", { name: "Tasks, 1/3" });
   await userEvent.setup().click(button);
-  expect(within(tasks.querySelector<HTMLElement>(".cb-member-checklist")!).getByText("Done part")).toBeTruthy();
+  const list = tasks.querySelector<HTMLElement>(".cb-member-checklist")!;
+  expect(list.querySelectorAll(".cb-ck-item:is(.st-active, .st-pending)")).toHaveLength(2);
+  expect(within(list).getByText("Done part")).toBeTruthy();
+  frame(4, [["set", "dock.hud", { mode: "topbar", phases: [
+    { ...phases[0], items: phases[0].items.map(item => ({ ...item, status: "done" })) },
+  ] }]]);
+  expect(within(tasks).getByRole("button", { name: "Tasks, 2/2" })).toBeTruthy();
+  const heading = within(list).getByRole("button", { name: /^Parent\s*2\/2$/, expanded: false });
+  expect(heading.querySelector(".cb-ring .fl")?.getAttribute("stroke-dasharray")).toBe("1 1");
 });
