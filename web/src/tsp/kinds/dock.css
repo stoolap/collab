@@ -73,11 +73,11 @@
   paint-order: stroke fill;
   -webkit-text-stroke: var(--theme-check-text-stroke) var(--page);
 }
-/* The editor and its controls share one raised surface. The tray sits behind its top edge. */
+/* The editor and its controls share one surface. The tray sits behind its top edge. */
 .sf-reader [data-composer-part="composer"] {
   /* Keep the edge inside the dock's clip when the folded grid is as wide as the composer. */
-  border-color: var(--theme-raised-surface-edge);
-  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-depth);
+  border-color: color-mix(in srgb, var(--theme-border), var(--theme-page));
+  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill);
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
 }

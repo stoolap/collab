@@ -1913,27 +1913,27 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     const dock = root.querySelector('.sf-dock');
     const probe = dock.appendChild(document.createElement('i'));
     probe.style.boxShadow = 'var(--theme-raised-surface-shadow)';
-    probe.style.color = 'var(--theme-raised-surface-edge)';
+    probe.style.color = 'color-mix(in srgb, var(--theme-border), var(--theme-page))';
     const trayShadow = getComputedStyle(probe).boxShadow;
     const edge = getComputedStyle(probe).color;
     probe.style.boxShadow = 'var(--theme-raised-surface-depth)';
-    const composerShadow = getComputedStyle(probe).boxShadow;
+    const depth = getComputedStyle(probe).boxShadow;
     probe.remove();
     const surface = selector => {
       const style = getComputedStyle(dock.querySelector(selector));
       return { border: style.borderTopColor, width: style.borderTopWidth, shadow: style.boxShadow };
     };
-    return { trayShadow, edge, composerShadow, tray: surface('.sf-tray:not(.tier-dots)'),
+    return { trayShadow, edge, depth, tray: surface('.sf-tray:not(.tier-dots)'),
       composer: surface('[data-composer-part="composer"]') };
   })()`);
   for (const dark of [false, true]) {
     await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
-    const { trayShadow, edge, composerShadow, tray, composer } = await dockSurfaces();
-    assert.ok(trayShadow !== "none" && composerShadow !== "none" && trayShadow !== composerShadow);
+    const { trayShadow, edge, depth, tray, composer } = await dockSurfaces();
+    assert.ok(trayShadow !== "none" && depth !== "none" && trayShadow !== depth);
     assert.deepEqual(tray, { border: "rgba(0, 0, 0, 0)", width: "1px", shadow: trayShadow },
       "the open tray draws its edge and depth together as a shadow");
-    assert.deepEqual(composer, { border: edge, width: "1px", shadow: composerShadow },
-      "the composer draws its edge in the border and keeps the depth shadow");
+    assert.deepEqual(composer, { border: edge, width: "1px", shadow: "none" },
+      "the composer draws a faint edge without a shadow");
     const colors = await evaluate(`(async () => {
       const extras = 'dock.line.bar.extras';
       window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
@@ -2254,7 +2254,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   }
   await evaluate(`window.recording.dispose()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
-  console.log("Chromium: the raised composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
+  console.log("Chromium: the composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
 }
 
 async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords) {

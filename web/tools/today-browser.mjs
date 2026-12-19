@@ -14,6 +14,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
     const rail = reader.locator(".sf-rail");
+    const composer = reader.locator('[data-composer-part="composer"]');
     for (const scheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme: scheme });
       await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
@@ -29,15 +30,34 @@ export async function captureToday(base, browser, corpus, shots, mode) {
         "working member");
       await fullyShown(reader.locator(".sf-dock .ask-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
       await fullyShown(reader.locator('[data-id="dock.line.ed"]'), "composer");
+      const chrome = await composer.evaluate(el => {
+        const style = getComputedStyle(el);
+        return [style.boxShadow, ...["top", "right", "bottom", "left"].map(side => style.getPropertyValue(`border-${side}-width`))];
+      });
+      assert.deepEqual(chrome, ["none", "1px", "1px", "1px", "1px"], "the composer has a 1 px border and no shadow");
       if (withRail) await railWidth(rail, 48);
       for (const chip of ["folder", "unread", "head", "crew"]) {
         await fullyShown(segment(withRail ? rail : reader, chip), `${chip} chip`);
       }
+      const input = reader.locator("textarea.sf-ime");
+      if (!withRail) await input.blur();
       if (withRail) await sameDoorInk(rail, `in the closed ${scheme} rail`);
       await capture(page, shots, `paper-kite-today-${scheme}`);
       if (withRail) await captureRailJoin(page, reader, rail, shots, `rail-${scheme}`);
+      else {
+        const rest = await composer.boundingBox();
+        await composer.locator(".sf-editor").click();
+        await reader.locator("textarea.sf-ime:focus").waitFor({ state: "attached" });
+        assert.deepEqual(await composer.boundingBox(), rest, "focus does not move or resize the composer");
+        await capture(page, shots, `paper-kite-composer-focused-${scheme}`);
+        await input.blur();
+      }
     }
-    if (!withRail) return;
+    if (!withRail) {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await capture(page, shots, "paper-kite-composer-narrow");
+      return;
+    }
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
     const brand = rail.locator(".sf-rail-brand");
