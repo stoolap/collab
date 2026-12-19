@@ -668,7 +668,7 @@ fn a_hidden_turn_error_is_sent_once_until_opened_in_my_messages() {
     assert!(output[3].contains("7501;state=error:") && !output[3].contains("\x1b_tsp;f;"));
     assert!(output.iter().any(|chunk| chunk.contains("@alice · turn failed")));
     let opened = output.iter().position(|chunk| chunk.contains("Raw provider account: fixture-123")).unwrap();
-    assert!(output[opened].contains("7501;state=idle:") && output[opened].contains("← Back"));
+    assert!(output[opened].contains("7501;state=idle:") && output[opened].contains(r#""aria":"Back""#));
     assert!(app.surface.unseen_failures.is_empty());
 }
 

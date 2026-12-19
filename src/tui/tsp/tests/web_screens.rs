@@ -55,6 +55,60 @@ fn record(path: &Path, app: &mut App) -> String {
 }
 
 #[test]
+#[ignore = "capture the My messages conversation in Tern or export browser frames"]
+fn inbox_head_fixture() {
+    if let Some(dir) = std::env::var_os("COLLAB_INBOX_CAPTURES") {
+        let dir = Path::new(&dir).canonicalize().unwrap();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(dir.starts_with(&temp) && dir != temp);
+        for (file, scene) in [("conversation", "message"), ("list", "messages"), ("tasks", "tasks"), ("long-name", "message")] {
+            let mut app = staged(scene).unwrap();
+            app.surface.browser = true;
+            if file == "long-name" {
+                for entry in app.entries.iter_mut().filter(|e| e.who == "bob") {
+                    entry.who = "bob-with-an-exceptionally-long-name-in-the-messages-panel".into();
+                }
+            }
+            let _ = record_as(&dir.join(format!("{file}.jsonl")), &mut app, SurfaceOptions::inline());
+        }
+    } else {
+        let mut app = staged("message").unwrap();
+        app.tern = true;
+        let (mut session, _) = super::super::connect_counted().expect("run in a Tern pane");
+        let sf = session.open(SurfaceOptions::screen()).unwrap();
+        session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+        session.render(sf, app.view_for_tern(None, Instant::now())).unwrap();
+        while let Some(input) = session.next(None).unwrap() {
+            if let Input::Key(key) = input
+                && let Some(key) = super::super::key_event(&key)
+            {
+                app.tern_key(key);
+                session.render(sf, app.view_for_tern(None, Instant::now())).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "measure the browser conversation on a quiet core"]
+fn inbox_head_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = staged("message").unwrap();
+    app.tern = true;
+    app.surface.browser = true;
+    let now = Instant::now();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    drop(app.view_for_web(None, now, &[]));
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(app.view_for_web(None, now, &[])));
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
+#[test]
 #[ignore = "export tool icon screenshots outside the worktree"]
 fn tool_icon_shot_fixture() {
     use crate::tui::AgentEvent;

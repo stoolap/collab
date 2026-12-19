@@ -300,7 +300,6 @@ const TAPE_TASKS: usize = 12;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EntryAction {
-    Goto,
     Read,
     /// The toast's Open: My messages opens on the message.
     Open,
@@ -527,7 +526,6 @@ pub(super) fn button(m: &Msg) -> Option<String> {
         Msg::Cast(_) => "/vote",
         Msg::BranchMerge => "/merge",
         Msg::PlanDelegation(..) => "/plan-delegate",
-        Msg::Entry(_, EntryAction::Goto) => "GotoEntry",
         Msg::Entry(_, EntryAction::Read) => "Read",
         Msg::Entry(_, EntryAction::Open) => "OpenMessage",
         Msg::Entry(_, EntryAction::Retry) => "Retry",

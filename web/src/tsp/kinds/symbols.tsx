@@ -1,6 +1,6 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  Activity03Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
+  Activity03Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowLeft02Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
   ArrowUp01Icon, ArrowUpRight01Icon, BracesIcon, Brain02Icon, BubbleChatIcon, Cancel01Icon, CancelCircleIcon, CheckListIcon,
   ChipIcon, CircleDotIcon, Clock01Icon, ComputerTerminal01Icon, Copy01Icon, DashboardSpeed01Icon, Download01Icon,
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
@@ -16,7 +16,7 @@ import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } fr
 
 // Keep the accepted names and aliases explicit so the bundle only carries these icons.
 const icons: Record<string, typeof Activity03Icon> = {
-  activity: Activity03Icon, braces: BracesIcon, "file-plus": FilePlusIcon, "file-text": File02Icon, globe: Globe02Icon,
+  activity: Activity03Icon, "arrow-left": ArrowLeft02Icon, braces: BracesIcon, "file-plus": FilePlusIcon, "file-text": File02Icon, globe: Globe02Icon,
   "file-archive": FileZipIcon, "file-code": FileScriptIcon, "file-cog": FileManagementIcon, "file-image": FileImageIcon, "file-lock": FileLockedIcon,
   "file-music": FileAudioIcon, "file-play": FileVideoIcon, "file-terminal": FileTerminalIcon,
   plug: Plug01Icon, python: PythonIcon, "square-terminal": ComputerTerminal01Icon, zap: ZapIcon,

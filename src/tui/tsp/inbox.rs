@@ -196,7 +196,7 @@ impl App {
     }
 
     /// The message opened unread, while its conversation still shows.
-    /// Back, ×, Esc, Show in stream or another panel ends it (#22912).
+    /// Back, ×, Esc or another panel ends it (#22912).
     pub(in crate::tui) fn holding(&self) -> Option<usize> {
         self.surface.held.and_then(|s| self.reply_index().filter(|&r| self.entries[r].serial == s))
     }

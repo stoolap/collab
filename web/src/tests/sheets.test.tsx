@@ -112,7 +112,7 @@ test("a headStart child draws in the head before the title and nowhere else; a l
   act(() => {
     view.tsp.accept(out("o", { id: "s" }));
     view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("layer", "s", "col", {}, [
-      { id: "a", k: "overlay", p: { side: "right", head: "@bob", role: "collab.inbox.conversation", headStart: "head-start", end: "a.x" }, c: [
+      { id: "a", k: "overlay", p: { side: "right", head: "@bob", headStart: "head-start", end: "a.x" }, c: [
         { id: "a.head-start", k: "row", p: { key: "head-start", gap: "sm" }, c: [back("a.head-start.back"),
           { id: "a.head-start.portrait", k: "el", p: { key: "portrait", tag: "span", attrs: { "aria-hidden": "true" } }, c: [
             { id: "a.head-start.portrait.avatar", k: "avatar", p: { text: "bob", seed: "bob", size: "sm", key: "avatar" } }] }] },
@@ -127,7 +127,7 @@ test("a headStart child draws in the head before the title and nowhere else; a l
   });
   const head = view.$('[data-id="a"] .sf-ov-head');
   expect([...head.children].map(n => n.className.split(" ")[0])).toEqual(["sf-ov-start", "sf-ov-ic", "sf-ov-title", "sf-ov-meta", "sf-ov-end"]);
-  expect([...head.querySelectorAll("button")].map(b => b.getAttribute("aria-label"))).toEqual(["Back", null]);
+  expect([...head.querySelectorAll("button")].map(b => [b.getAttribute("aria-label"), b.tabIndex])).toEqual([["Back", 0], [null, 0]]);
   expect(head.querySelector(".sf-ov-start .sf-avatar")).not.toBeNull();
   expect(view.$('[data-id="a"] .sf-ov-body').textContent).toBe("thread");
   expect(view.$('[data-id="a"] .sf-ov-body [data-id="a.head-start"]')).toBeNull();

@@ -43,7 +43,7 @@ impl App {
         }
         if let Some((Panel::Inbox, scroll)) = self.panel {
             match (self.reading, k.code) {
-                // Esc in a conversation goes back to the list, as ← Back
+                // Esc in a conversation goes back to the list, as Back
                 // does; on the list it closes the window
                 (Some(_), KeyCode::Esc) => self.read(None),
                 // on the list ↑↓ pick a conversation and Enter opens it, in
@@ -64,7 +64,7 @@ impl App {
                 }
                 // the rest are tern's buttons and clicks
                 _ if self.tern => return false,
-                // Ctrl+G shows it in the stream, as Show in stream does
+                // Ctrl+G shows it in the stream in the ratatui terminal
                 (Some(i), KeyCode::Char('g')) if ctrl => {
                     self.goto(i);
                     self.sel = Some(i);

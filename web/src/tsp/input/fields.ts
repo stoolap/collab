@@ -166,9 +166,10 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   const area = view?.closest(".sf-main-area") ?? view;
   // In a resizable panel, Tab reaches the separator instead of going to the program.
   if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.sf-ov-card[data-panel-resize]')?.querySelector('.sf-panel-resize:not([hidden])')) return true;
-  // Rows above the tray contain native controls, not the composer's input or the tray's own keys.
+  // Rows above the tray and sheet heads with start actions contain native controls.
   if (!area?.contains(target) && (!target.closest(".sf-reader > .sf-dock") ||
-    target.closest(".sf-tray, [data-composer-part='composer']"))) return false;
+    target.closest(".sf-tray, [data-composer-part='composer']")) &&
+    !target.closest(".sf-ov-head:has(> .sf-ov-start)")) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.

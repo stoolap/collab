@@ -25,6 +25,27 @@ fn panel_stream(key: &str) -> ui::Scroll<Msg> {
     ui::scroll().key(key).stick(ui::Stick::End).gap(ui::Gap::Sm).prop("grow", true)
 }
 
+fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, member: Option<&str>) -> ui::Overlay<Msg> {
+    let back = ui::button("")
+        .key("back")
+        .size(ui::ButtonSize::Sm)
+        .variant(ui::ButtonVariant::Quiet)
+        .icon("arrow-left")
+        .prop("title", "Back")
+        .prop("aria", "Back")
+        .on_click(Msg::Read(None));
+    let close = close_x(false).key("x").prop("title", "Close").prop("aria", "Close");
+    if web {
+        let mut start = buttons_row("head-start").prop("align", "center").child(back);
+        if let Some(name) = member {
+            start = start.child(ui::html::el("span").key("portrait").attr("aria-hidden", true).child(super::transcript::member_avatar(name)));
+        }
+        panel.prop("headStart", "head-start").child(start).end(buttons_row("nav").child(close))
+    } else {
+        panel.end(buttons_row("nav").child(back).child(close))
+    }
+}
+
 fn browser_invite(invite: &crate::tui::browser_link::Window) -> Node<Msg> {
     use crate::tui::browser_link::Window;
 
@@ -472,8 +493,8 @@ impl App {
         // scrolling thread and the controls in the head. Not modal, as the
         // Tasks sheet: a modal one pauses every animation in the stream
         // beside it (Tern's .sf-covered), so new posts stay hidden.
-        let inbox = |head: String, body: Node<Msg>, nav: ui::Row<Msg>, close: ui::Button<Msg>| {
-            let panel = ui::overlay()
+        let inbox = |head: String, body: Node<Msg>| {
+            ui::overlay()
                 .key("inbox")
                 .head(head)
                 .role("collab.inbox")
@@ -481,8 +502,7 @@ impl App {
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
                 .size(ui::OverlaySize::Md)
-                .child(body);
-            panel.end(nav.child(close.key("x")))
+                .child(body)
         };
         match self.panel {
             Some((Panel::Tasks, _)) => {
@@ -528,11 +548,9 @@ impl App {
             // A failure is not a post to answer. Open its existing card even
             // if it has scrolled out of the transcript's rendered window.
             Some((Panel::Inbox, _)) if let Some(i) = self.reply_index().filter(|&i| self.inbox_failure(i)) => {
-                let nav = buttons_row("nav").child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)));
-                layer.push(inbox("My messages".into(), self.node(i, false, false), nav, close_x(false)).into());
+                layer.push(inbox_detail(inbox("My messages".into(), self.node(i, false, false)), self.surface.browser, None).into());
             }
-            // a post read whole in the sheet: back to the list,
-            // or to where it is in the stream
+            // A post read whole in the sheet. Escape returns to the list.
             Some((Panel::Inbox, _)) if let Some(i) = self.reply_index() => {
                 // its whole conversation, oldest first: what it answers and
                 // the answers to it, the person's own at the other side
@@ -546,7 +564,7 @@ impl App {
                             .prop("side", "start")
                             // the md sheet is narrow: each post takes the line
                             .variant(ui::MessageVariant::Auto)
-                            .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
+                            .avatar(super::transcript::member_avatar(&e.who)),
                     };
                     let m = m.child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
@@ -568,16 +586,6 @@ impl App {
                 let waiting: Vec<Node<Msg>> = waiting.collect();
                 // the reply answers its newest post not the person's
                 let e = self.replying().unwrap_or(&self.entries[i]);
-                // in the head, so a long post needs no scroll back up to them
-                let nav = buttons_row("nav")
-                    // Esc goes back here, so the × draws no keycap
-                    .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
-                    .child(
-                        ui::button("Show in stream")
-                            .key(format!("goto-{}", self.entries[i].serial))
-                            .size(ui::ButtonSize::Sm)
-                            .on_click(Msg::Entry(self.entries[i].serial, EntryAction::Goto)),
-                    );
                 // under it the reply, written in the composer's text: tern
                 // sends the keys, not which field has them
                 let text = self.input.text();
@@ -604,7 +612,7 @@ impl App {
                     reply = reply.prop("ref", format!("reply:{}", e.post));
                 }
                 let body = if waiting.is_empty() { posts.into() } else { ui::col().key("conversation").children(waiting).child(posts).into() };
-                layer.push(inbox(format!("@{}", e.who), body, nav, close_x(false)).foot(reply).into());
+                layer.push(inbox_detail(inbox(format!("@{}", e.who), body), self.surface.browser, Some(&e.who)).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -639,7 +647,7 @@ impl App {
                 } else {
                     ui::list().key("posts").selected(picked).children(mine).into()
                 };
-                layer.push(inbox("My messages".into(), body, buttons_row("nav"), close_x(true)).into());
+                layer.push(inbox("My messages".into(), body).end(buttons_row("nav").child(close_x(true).key("x"))).into());
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),

@@ -4075,13 +4075,11 @@ fn a_message_for_the_person_stands_out() {
     assert!(!app.unread.contains(&newest) && app.unread.len() == 1);
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
     let s = sheet.to_string();
-    for want in [r#""text":"← Back""#, r#""text":"Show in stream""#, r#""author":"@bob""#, "question", "@robin and this?"] {
+    for want in [r#""author":"@bob""#, "question", "@robin and this?"] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
     // Keep the controls in the head and the reply below the scrolling thread.
     assert_eq!(sheet["p"]["side"], "right");
-    let end = keyed(&sheet, "end").to_string();
-    assert!(end.contains("← Back") && end.contains("Show in stream") && end.contains(r#""icon":"x""#), "{end}");
     assert_eq!(keyed(&sheet, "thread")["k"], "scroll");
     assert_eq!(keyed(&sheet, "foot")["p"]["placeholder"], "Reply to @bob");
     let wire = tern_sdk::reconcile::Doc::from_view(app.view()).unwrap();
@@ -4095,7 +4093,7 @@ fn a_message_for_the_person_stands_out() {
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
     assert_eq!(keyed(&sheet, "foot")["p"]["placeholder"], "⇥ Tab  either way");
     app.ghosts.clear();
-    // Back is the list again; Show in stream shows it there, the inbox closed
+    // Back returns to the list.
     app.read(None);
     assert!(app.view().regions()[2].unwrap().to_json().to_string().contains(r#""label":[{"t":"@bob · question","s":"muted"}]"#));
     app.goto(newest);
@@ -4160,7 +4158,7 @@ fn a_message_for_the_person_stands_out() {
     // a post left unanswered gives the draft back too
     app.read(Some(newest));
     app.key(KeyEvent::from(KeyCode::Char('x')));
-    // Esc in it goes back to the list, as ← Back does
+    // Esc in it goes back to the list, as Back does
     assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Esc)).caret, Some(EDITOR));
     assert!(app.reading.is_none() && app.panel == Some((Panel::Inbox, 0)));
     assert_eq!(app.input.text(), "half a draft");
@@ -4398,7 +4396,7 @@ fn a_clicked_system_notice_shows_what_the_status_told_of() {
 /// and takes it back once it no longer waits (#22912). A message read
 /// there keeps collab's wait, with the same text, while its conversation
 /// shows: typing, scrolling or a click keep it; a reply, Back, ×, Esc,
-/// Show in stream, another panel or the pane hidden end it.
+/// Another panel or the pane hidden ends it.
 #[test]
 fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
     let status = |app: &mut App, msg: &mut crate::tui::startup::StatusMsg| {
@@ -5029,47 +5027,58 @@ fn a_failed_turn_offers_retry_once() {
 }
 
 #[test]
-fn an_inbox_stream_link_uses_its_drawn_entry_after_a_trim() {
-    for survives in [true, false] {
-        let mut app = App::offline(&["bob", "robin"]);
-        app.tern = true;
-        if survives {
-            while app.entries.len() < crate::tui::MAX_ENTRIES - 10 {
-                app.info("ordinary entry".into());
+fn both_inbox_details_draw_one_accessible_back_action() {
+    for web in [false, true] {
+        for failure in [false, true] {
+            let mut app = App::offline(&["bob"]);
+            app.tern = true;
+            app.surface.browser = web;
+            let kind = if failure { Kind::Error } else { Kind::Post { to_me: true } };
+            let i = app.entry("bob", Some(7), kind, "Which way?".into(), String::new());
+            app.panel = Some((Panel::Inbox, 0));
+            app.read(Some(i));
+            let view = app.view();
+            let panel = view.regions()[2].unwrap().child_nodes()[0].to_json();
+            let end = keyed(&panel, "end");
+            let back_key = if web { "head-start" } else { "end" };
+            let start = keyed(&panel, back_key);
+            let back = &keyed(start, "back")["p"];
+            assert_eq!(back["text"], "");
+            assert_eq!(back["icon"], "arrow-left");
+            assert_eq!(back["variant"], "quiet");
+            assert_eq!(back["aria"], "Back");
+            assert_eq!(back["title"], "Back");
+            assert!(back["keys"].is_null());
+            assert_eq!(keyed(end, "x")["p"]["icon"], "x");
+            assert!(!end.to_string().contains("goto-"));
+            assert!(!panel.to_string().contains("Show in stream"));
+            assert_eq!(panel["p"]["headStart"].as_str(), web.then_some("head-start"));
+            let portrait = keyed(start, "portrait");
+            if web && !failure {
+                assert_eq!(portrait["p"]["attrs"]["aria-hidden"], true);
+                assert_eq!(portrait["c"][0]["p"]["seed"], "bob");
+                assert_eq!(keyed(&panel["c"][0]["c"][0], "avatar")["p"]["seed"], "bob");
+            } else {
+                assert!(portrait.is_null());
             }
-        }
-        app.posted(crate::runtime::hub::Posted {
-            id: 3,
-            author: "bob".into(),
-            kind: "question".into(),
-            body: "Which way?".into(),
-            mentions: vec![app.opts.human.clone()],
-            about: Default::default(),
-        });
-        let target = app.entries.iter().position(|e| e.post == 3).unwrap();
-        app.panel = Some((Panel::Inbox, 0));
-        app.read(Some(target));
-        let id = format!("layer.inbox.end.goto-{}", app.entries[target].serial);
-        let ev = serde_json::json!({"ev":"action","sf":"s1","id":id,"act":"click"});
-        let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{ev}\x1b\\").into_bytes()]);
-        let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
-        let sf = session.open(SurfaceOptions::inline()).unwrap();
-        session.render(sf, app.view()).unwrap();
-        while app.entries.len() < crate::tui::MAX_ENTRIES {
-            app.info("ordinary entry".into());
-        }
-        app.info("newest".into());
-        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for Show in stream") };
-        let panel = app.panel;
-        let fx = app.on_msg(msg);
-        if survives {
-            let new_target = target - crate::tui::MAX_ENTRIES / 2;
-            assert_eq!(fx.reveal, Some(app.entries[new_target].serial));
-            assert_eq!(app.entries[new_target].post, 3);
-            assert!(app.panel.is_none());
-        } else {
-            assert!(fx.reveal.is_none());
-            assert!(app.panel == panel);
+            if web {
+                assert!(keyed(end, "back").is_null());
+            }
+            let event = serde_json::json!({"ev":"action","sf":"s1","id":format!("layer.inbox.{back_key}.back"),"act":"click"});
+            let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
+            let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+            let sf = session.open(SurfaceOptions::inline()).unwrap();
+            session.render(sf, view).unwrap();
+            let Some(Input::Msg(msg @ Msg::Read(None), _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no Back route") };
+            app.on_msg(msg);
+            let list = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
+            assert_eq!(list["p"]["head"], "My messages");
+            assert!(list["p"]["headStart"].is_null());
+            assert!(app.reading.is_none());
+            app.read(Some(i));
+            app.tern_key(KeyEvent::from(KeyCode::Esc));
+            assert!(app.reading.is_none());
+            assert!(matches!(app.panel, Some((Panel::Inbox, _))));
         }
     }
 }
@@ -5088,7 +5097,7 @@ fn a_pending_stream_reveal_keeps_its_target_through_a_trim() {
         while app.entries.len() < crate::tui::MAX_ENTRIES {
             app.info("ordinary entry".into());
         }
-        let pending = app.on_msg(Msg::Entry(serial, EntryAction::Goto)).reveal.unwrap();
+        let pending = app.on_msg(Msg::Goto(i)).reveal.unwrap();
         let id = format!("main.{serial}");
         assert_eq!(app.reveal_target(pending).as_deref(), Some(id.as_str()));
         // The event loop drains incoming entries after the click and before it draws.

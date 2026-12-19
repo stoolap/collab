@@ -164,7 +164,6 @@ impl App {
                     || e.agent.is_some_and(|a| self.surface.unseen_failures.get(&a).is_some_and(|&(j, _)| j == i))
             };
             match action {
-                EntryAction::Goto => true,
                 EntryAction::Read => matches!(self.panel, Some((Panel::Inbox, _))) && listed(),
                 EntryAction::Open => self.can_open() && listed(),
                 EntryAction::Retry => e.can_retry(),
@@ -174,7 +173,6 @@ impl App {
         });
         if target.is_none() {
             let label = match action {
-                EntryAction::Goto => "goto",
                 EntryAction::Read => "read",
                 EntryAction::Open => "open",
                 EntryAction::Retry => "retry",
@@ -348,10 +346,6 @@ impl App {
             Msg::Entry(serial, action) => {
                 if let Some(i) = self.entry_action_index(serial, action) {
                     match action {
-                        EntryAction::Goto => {
-                            self.goto(i);
-                            fx.reveal = Some(serial);
-                        }
                         EntryAction::Read => {
                             self.read(Some(i));
                             focus_editor = true;

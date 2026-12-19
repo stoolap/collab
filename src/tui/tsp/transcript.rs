@@ -22,6 +22,10 @@ pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
     m.prop("actions", serde_json::json!([{"act": "copy"}]))
 }
 
+pub(super) fn member_avatar(name: &str) -> ui::Avatar<Msg> {
+    ui::avatar(name).seed(name).size(ui::AvatarSize::Sm)
+}
+
 /// A pane of fewer than 56 columns (448 px at Tern's default 8 px cell) is a
 /// phone's. Columns do not scale with pixel density, unlike the cell width
 /// in Tern's capabilities.
@@ -268,7 +272,7 @@ impl App {
             let m = with_copy(m);
             let m = if latest { m.prop("reveal", "always") } else { m };
             // the person's own messages need no face
-            if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
+            if continued || e.kind == Kind::Mine { m } else { m.avatar(member_avatar(&e.who)) }
         };
         let reply = |variant| head(ui::message(), "reply").prop("side", "start").variant(variant);
         let narrow = self.surface.cols != 0 && phone(self.surface.cols);
