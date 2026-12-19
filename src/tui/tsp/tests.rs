@@ -6058,6 +6058,30 @@ fn cmd_a_selects_the_composers_text() {
 }
 
 #[test]
+fn the_toast_previews_the_answer_not_its_reply_head() {
+    use super::inbox::preview_line;
+    assert_eq!(preview_line("@robin re #10 (\"Make the new…\"): The preview is ready\nmore"), "The preview is ready");
+    assert_eq!(preview_line("@robin re #10: **Done**, see below"), "**Done**, see below");
+    assert_eq!(preview_line("\n## Result\nbody"), "Result");
+    assert_eq!(preview_line("@robin re #10: | State | Result |\n|---|---|\n| a | b |\n\nAll green."), "All green.");
+    assert_eq!(preview_line("@robin re #10:\n```sh\n$ cargo test\n```\nIt passes."), "It passes.");
+    assert_eq!(preview_line("@robin re #10: | State |\n|---|"), "");
+    // a head it does not know is text, and a post with no head keeps its first line
+    assert_eq!(preview_line("@robin re ten: hi"), "@robin re ten: hi");
+    assert_eq!(preview_line("@robin re #10 missing colon"), "@robin re #10 missing colon");
+    assert_eq!(preview_line("| a | b |\nafter"), "| a | b |");
+    // only a fence of the open one's mark and length closes it
+    assert_eq!(preview_line("@robin re #10:\n~~~md\n```\nstill code\n~~~\nAfter the block."), "After the block.");
+    assert_eq!(preview_line("@robin re #10:\n````\n```\ncode\n````\nDone."), "Done.");
+
+    let mut app = app();
+    let i = app.entry("robin", None, Kind::Post { to_me: true }, "@robin re #10: | State | Result |\n\nAll green.".into(), String::new());
+    app.unread.push(i);
+    let (at, head, line, tone, message) = app.toast().unwrap();
+    assert_eq!((at, head.as_str(), line.as_str(), tone, message), (i, "@robin wrote to you", "All green.", "info", true));
+}
+
+#[test]
 fn polls_and_news_use_the_same_window_as_native_tool_steps() {
     let mut app = app();
     let poll = app.entry("robin", None, Kind::Mine, "@all poll 1: Sub-agents?".into(), String::new());

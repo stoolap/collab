@@ -24,6 +24,35 @@ pub(in crate::tui) fn picked(scroll: u16, len: usize) -> usize {
     (scroll as usize).min(len.saturating_sub(1))
 }
 
+/// The toast's glimpse of a message: its first line that says something.
+/// A reply's is the first plain text line after its head, past table rows
+/// and code; empty when it has none.
+pub(super) fn preview_line(body: &str) -> &str {
+    let Some((_, _, reply)) = text::reply_parts(body) else {
+        return body.lines().map(str::trim_start).map(notice_line).find(|s| !s.is_empty()).unwrap_or_default();
+    };
+    // the open fence's mark and length: only a fence as long, of the same mark, closes it
+    let mut fence: Option<(u8, usize)> = None;
+    reply
+        .lines()
+        .map(str::trim_start)
+        .find_map(|l| {
+            let mark = l.bytes().next().filter(|&b| b == b'`' || b == b'~');
+            let run = mark.map_or(0, |m| l.bytes().take_while(|&b| b == m).count());
+            match (fence, mark) {
+                (None, Some(m)) if run >= 3 => fence = Some((m, run)),
+                (Some((open, len)), Some(m)) if m == open && run >= len && l[run..].trim().is_empty() => fence = None,
+                (None, _) => {
+                    let l = notice_line(l);
+                    return (!l.is_empty() && !l.starts_with('|')).then_some(l);
+                }
+                _ => {}
+            }
+            None
+        })
+        .unwrap_or_default()
+}
+
 impl App {
     pub(in crate::tui) fn unseen_failures(&self) -> impl Iterator<Item = (usize, usize, &'static str)> + '_ {
         self.surface.unseen_failures.iter().filter_map(|(&member, &(entry, why))| {
@@ -45,7 +74,7 @@ impl App {
         if let Some(i) = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n)) {
             let e = &self.entries[i];
             let (_, body) = e.post_kind();
-            let line = body.lines().map(str::trim_start).map(notice_line).find(|s| !s.is_empty()).unwrap_or_default();
+            let line = preview_line(body);
             let mut preview = String::with_capacity(line.len());
             preview.extend(notice_chars(line));
             return Some((i, format!("@{} wrote to you", e.who), preview, "info", true));
