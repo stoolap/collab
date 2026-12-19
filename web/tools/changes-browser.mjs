@@ -102,6 +102,9 @@ export async function verifyRecordedChanges({ evaluate, send, capture, shots }, 
   assert.equal(await evaluate(`${root}.querySelector('dialog.cb-changes').contains(${root}.activeElement)`), true, "Tab stays in the window");
   // The stream goes on: a conversation read above its end keeps its place and the window its file.
   await key("Escape");
+  await settle();
+  now = await state();
+  assert.deepEqual([now.open, now.focus], [false, "Program keys"], "Esc closes a window a mouse press opened and gives the keys to the composer");
   await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 500, y: 300, deltaX: 0, deltaY: -60 });
   await new Promise(r => setTimeout(r, 300));
   await evaluate(`(() => { ${root}.querySelector('.cb-changes-stat').click(); })()`);
@@ -123,7 +126,16 @@ export async function verifyRecordedChanges({ evaluate, send, capture, shots }, 
   await key("Escape");
   await settle();
   now = await state();
-  assert.deepEqual([now.open, now.focus], [false, "Recorded changes: 16 added, 5 removed"], "Esc closes and gives the focus back");
+  assert.deepEqual([now.open, now.focus], [false, "Program keys"], "Esc closes a window a pointer opened and gives the keys to the composer");
+  // A window the keyboard opened gives the focus back to its opener.
+  await evaluate(`${root}.querySelector('.cb-changes-stat').focus()`);
+  await key("Enter");
+  await settle();
+  assert.equal((await state()).open, true, "Enter on the count opens the window");
+  await key("Escape");
+  await settle();
+  now = await state();
+  assert.deepEqual([now.open, now.focus], [false, "Recorded changes: 16 added, 5 removed"], "Esc closes a window the keyboard opened and focuses its opener");
   await key("Shift+Tab");
   await key("Tab");
   now = await state();
