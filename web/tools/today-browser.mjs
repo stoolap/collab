@@ -16,6 +16,8 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   const withRail = mode === "--rail";
   const recording = await readFile(join(corpus, "paper-kite-live.tsp"));
   await withScene(browser, base, recording, async (page, reader) => {
+    // Leave room for the permission header and decision band as well as the full sample stream.
+    await page.setViewportSize({ ...desktop, height: 924 });
     const rail = reader.locator(".cb-rail");
     const composer = reader.locator('[data-composer-part="composer"]');
     for (const scheme of ["light", "dark"]) {
@@ -31,7 +33,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       await fullyShown(reader.locator('[data-role="collab.view.working.label"]').filter({ hasText: /1 working.*waits for you/ }), "member activity");
       await fullyShown(reader.locator('.cb-member-capsule[data-member="pebble"][data-status="running"], [data-id="dock.tray.pebble"][data-status="running"]'),
         "working member");
-      await fullyShown(reader.locator(".cb-dock .ask-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
+      await fullyShown(reader.locator(".cb-dock .cb-decision-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
       await fullyShown(reader.locator('[data-id="dock.line.ed"]'), "composer");
       const chrome = await composer.evaluate(el => {
         const style = getComputedStyle(el);
