@@ -125,7 +125,10 @@ test.each([
 
 test("existing, emitted, and recorded icon names have a drawing", () => {
   const names = new Set([
-    // Public names and aliases accepted before Lucide.
+    // Public names and aliases, independent of the package that draws them.
+    "activity", "braces", "file-plus", "file-text", "globe", "file-archive", "file-code", "file-cog", "file-image", "file-lock",
+    "file-music", "file-play", "file-terminal", "plug", "python", "square-terminal", "zap", "chevron-down", "chevron-left",
+    "chevron-right", "chevron-up", "columns", "diff", "funnel-x", "git-commit", "git-pull-request", "lines", "minus", "pause", "pen", "plus",
     "bell", "bold", "brain", "branch", "check", "chev", "clock", "copy", "cpu", "corner-down-right", "eye", "file", "folder", "gauge",
     "history", "inbox", "info", "italic", "keyboard", "link", "list", "list-checks", "message", "open", "repeat", "search", "send", "server",
     "sliders", "sparkle", "square", "terminal", "user", "users", "warn", "x", "x-circle", "success", "done", "error", "failed", "warning",
@@ -159,9 +162,13 @@ test("existing, emitted, and recorded icon names have a drawing", () => {
   }
   // The fixtures exercise unknown names and a provider without a mark.
   const absent = ["no-such-icon", "provider:no-such-provider"];
-  const { container } = render(<>{[...names].sort().map(name => <span key={name} data-name={name}><Icon name={name} /></span>)}</>);
-  expect([...container.children].filter(node => !node.querySelector("svg") && !absent.includes(node.getAttribute("data-name")!))
+  const { container } = render(<>{[...new Set([...names, ...absent])].sort().map(name => <span key={name} data-name={name}><Icon name={name} /></span>)}</>);
+  expect([...container.children].filter(node => Boolean(node.querySelector("svg > :is(path, circle)")) === absent.includes(node.getAttribute("data-name")!))
     .map(node => node.getAttribute("data-name"))).toEqual([]);
+  const glyphs = [...container.querySelectorAll("svg.ico:not(.brand)")];
+  expect(glyphs.every(svg => svg.getAttribute("stroke") === "currentColor" && svg.getAttribute("stroke-width") === "1.75")).toBe(true);
+  expect(container.querySelector("svg.ico:not(.brand) > :is([stroke], [stroke-width], [key])")).toBeNull();
+  expect(container.querySelector('[data-name="minus"] path')?.getAttribute("stroke-linecap")).toBe("round");
 });
 
 test("the framework registers symbols, preserves common attrs and keeps the avatar seed stable on rename", () => {

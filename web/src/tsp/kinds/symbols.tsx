@@ -1,48 +1,46 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDot, CircleX, Clock, Code, Columns2, Copy,
-  CornerDownRight, Cpu, Diff, Download, Eye, File, FileArchive, FileCode, FileCog, FileImage, FileLock, FileMusic, FilePlay, FilePlus, FileTerminal, FileText,
-  Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
-  History, Image, Inbox, Info, Italic, Keyboard, Link, List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plug, Plus, Repeat, Reply, Search,
-  Send, Server, Settings, SlidersHorizontal, Sparkles, Square, SquareTerminal, StickyNote, Terminal, TextAlignJustify, TriangleAlert, User, Users, X, Zap, type IconNode,
-} from "lucide";
+  Activity03Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
+  ArrowUp01Icon, ArrowUpRight01Icon, BracesIcon, Brain02Icon, BubbleChatIcon, Cancel01Icon, CancelCircleIcon, CheckListIcon,
+  ChipIcon, CircleDotIcon, Clock01Icon, ComputerTerminal01Icon, Copy01Icon, DashboardSpeed01Icon, Download01Icon,
+  File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
+  FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterRemoveIcon, Folder01Icon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
+  GitPullRequestIcon, Globe02Icon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
+  LeftToRightListBulletIcon, Link04Icon, MinusSignIcon, Note01Icon, Notification03Icon, PauseIcon, PencilEdit01Icon, Plug01Icon,
+  PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SlidersHorizontalIcon, SourceCodeIcon,
+  SparklesIcon, SquareLock02Icon, StopIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
+  UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
+} from "@hugeicons/core-free-icons";
 import { useBlob } from "../content/blobs";
 import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
 
-// Tern uses the two-snake Python mark. Lucide has no Python glyph.
-const pythonHalf = "M6 7V5a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-3a3 3 0 0 0-3 3v3H5a3 3 0 0 1-3-3v-4a4 4 0 0 1 4-4h5";
-const python: IconNode = [
-  ["path", { d: pythonHalf }],
-  ["path", { d: pythonHalf, transform: "rotate(180 12 12)" }],
-  ["path", { d: "M10 5h.01m4 14h.01" }],
-];
-
 // Keep the accepted names and aliases explicit so the bundle only carries these icons.
-const icons: Record<string, IconNode> = {
-  activity: Activity, braces: Braces, "file-plus": FilePlus, "file-text": FileText, globe: Globe,
-  "file-archive": FileArchive, "file-code": FileCode, "file-cog": FileCog, "file-image": FileImage, "file-lock": FileLock,
-  "file-music": FileMusic, "file-play": FilePlay, "file-terminal": FileTerminal,
-  plug: Plug, python, "square-terminal": SquareTerminal, zap: Zap,
-  bell: Bell, bold: Bold, brain: Brain, branch: GitBranch, check: Check, chev: ChevronDown, "chevron-down": ChevronDown,
-  "chevron-left": ChevronLeft, "chevron-right": ChevronRight, "chevron-up": ChevronUp,
-  "circle-dot": CircleDot, clock: Clock, code: Code, columns: Columns2, commit: GitCommitHorizontal, copy: Copy, cpu: Cpu,
-  "corner-down-right": CornerDownRight, diff: Diff, download: Download, eye: Eye, file: File, folder: Folder, "funnel-x": FunnelX,
-  gauge: Gauge, "git-branch": GitBranch, "git-commit": GitCommitHorizontal, "git-pull-request": GitPullRequest,
-  history: History, image: Image, inbox: Inbox, info: Info, italic: Italic, keyboard: Keyboard, lines: TextAlignJustify, link: Link,
-  list: List, "list-checks": ListChecks, lock: Lock, message: MessageSquare, minus: Minus, note: StickyNote, open: ArrowUpRight,
-  pause: Pause, pen: Pen, plus: Plus, repeat: Repeat, reply: Reply, search: Search, send: Send, server: Server, settings: Settings,
-  sliders: SlidersHorizontal, sparkle: Sparkles, sparkles: Sparkles, square: Square, terminal: Terminal, user: User,
-  users: Users, warn: TriangleAlert, x: X, "x-circle": CircleX,
-  success: Check, done: Check, error: X, failed: X, warning: TriangleAlert, pending: Clock, time: Clock,
-  git: GitBranch, host: Server, agent: User, agents: User, session: History, bash: Terminal, shell: Terminal,
-  interaction: Keyboard, memory: Brain, thinking: Sparkles, model: Sparkles, advisor: Sparkles,
-  tasks: List, plan: List, path: Folder, providers: Server,
+const icons: Record<string, typeof Activity03Icon> = {
+  activity: Activity03Icon, braces: BracesIcon, "file-plus": FilePlusIcon, "file-text": File02Icon, globe: Globe02Icon,
+  "file-archive": FileZipIcon, "file-code": FileScriptIcon, "file-cog": FileManagementIcon, "file-image": FileImageIcon, "file-lock": FileLockedIcon,
+  "file-music": FileAudioIcon, "file-play": FileVideoIcon, "file-terminal": FileTerminalIcon,
+  plug: Plug01Icon, python: PythonIcon, "square-terminal": ComputerTerminal01Icon, zap: ZapIcon,
+  bell: Notification03Icon, bold: TextBoldIcon, brain: Brain02Icon, branch: GitBranchIcon, check: Tick02Icon,
+  chev: ArrowDown01Icon, "chevron-down": ArrowDown01Icon, "chevron-left": ArrowLeft01Icon, "chevron-right": ArrowRight01Icon, "chevron-up": ArrowUp01Icon,
+  "circle-dot": CircleDotIcon, clock: Clock01Icon, code: SourceCodeIcon, columns: LayoutTwoColumnIcon, commit: GitCommitIcon, copy: Copy01Icon, cpu: ChipIcon,
+  "corner-down-right": ArrowMoveDownRightIcon, diff: GitCompareIcon, download: Download01Icon, eye: ViewIcon, file: File01Icon, folder: Folder01Icon, "funnel-x": FilterRemoveIcon,
+  gauge: DashboardSpeed01Icon, "git-branch": GitBranchIcon, "git-commit": GitCommitIcon, "git-pull-request": GitPullRequestIcon,
+  history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon, keyboard: KeyboardIcon,
+  lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
+  lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
+  pause: PauseIcon, pen: PencilEdit01Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon,
+  send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon,
+  square: StopIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
+  success: Tick02Icon, done: Tick02Icon, error: Cancel01Icon, failed: Cancel01Icon, warning: Alert02Icon, pending: Clock01Icon, time: Clock01Icon,
+  git: GitBranchIcon, host: ServerIcon, agent: UserIcon, agents: UserIcon, session: HistoryIcon, bash: TerminalIcon, shell: TerminalIcon,
+  interaction: KeyboardIcon, memory: Brain02Icon, thinking: SparklesIcon, model: SparklesIcon, advisor: SparklesIcon,
+  tasks: LeftToRightListBulletIcon, plan: LeftToRightListBulletIcon, path: Folder01Icon, providers: ServerIcon,
 };
 // React elements are immutable. Aliases and separate surfaces can share the same drawing.
 const glyphs = new Map([...new Set(Object.values(icons))].map(nodes => [nodes,
   <svg className="ico" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    {nodes.map(([tag, attrs], key) => createElement(tag, { ...attrs, key }))}
+    strokeWidth="1.75">
+    {nodes.map(([tag, { stroke, strokeWidth, ...attrs }], key) => createElement(tag, { ...attrs, key }))}
   </svg>,
 ]));
 
@@ -181,7 +179,7 @@ function Avatar({ node: { props: p }, attrs }: NodeView) {
   const square = p.variant === "square";
   const logo = Icon({ name: p.icon });
   const blank = !initials && !logo;
-  const fallback = logo ?? (blank ? glyphs.get(User) : square ? initials : initials.toUpperCase());
+  const fallback = logo ?? (blank ? glyphs.get(UserIcon) : square ? initials : initials.toUpperCase());
   const status = pick(p.status, ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]);
   return <div {...attrs} className={classes(attrs.className, square ? "square" : "circle", `s-${pick(p.size, ["xs", "sm", "md", "lg"]) ?? "md"}`, !!logo && "logo", blank && "blank")}
     role="img" aria-label={attrs["aria-label"] ?? (label || "Avatar")} title={label || undefined}>
