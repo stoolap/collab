@@ -466,7 +466,7 @@ async function verifyProjectFolder() {
   assert(await tooltipFits(expand), "The last rail tooltip floats inside the window when closed");
   await shot("web-rail-expand-tooltip");
   await click(expand);
-  await until("the rail expands without overlaying the composer", () => dom(`${rail}.offsetWidth === 232 &&
+  await until("the rail expands without overlaying the composer", () => dom(`${rail}.offsetWidth === 232 && !${rail}.hasAttribute('data-moving') &&
     ${rail}.getBoundingClientRect().right <= ${root}.querySelector('[data-composer-part="composer"]').getBoundingClientRect().left`));
   assert(await tooltipFits(`${rail}.querySelector('button[aria-label="Collapse toolbar"]')`), "The last tooltip fits when open");
   await dom(`${folder}.focus()`);

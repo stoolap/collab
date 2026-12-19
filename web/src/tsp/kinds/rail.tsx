@@ -69,6 +69,13 @@ export function readerFits(css: CSSStyleDeclaration, width: number) {
   return readerRoom(css, width) >= 0;
 }
 
+// The width the eye sees: the rail's box less the clip of a motion under way.
+function shownWidth(rail: HTMLElement | null) {
+  if (!rail) return undefined;
+  const clip = /^inset\(\S+ ([\d.]+)px/.exec(getComputedStyle(rail).clipPath);
+  return rail.getBoundingClientRect().width - (clip ? parseFloat(clip[1]) : 0);
+}
+
 export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?: string) {
   const [expanded, setExpanded] = useState(() => {
     if (!storageKey) return false;
@@ -88,8 +95,9 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     return () => sizes.disconnect();
   }, [storageKey, surface]);
   const width = storageKey && max ? expanded && max === open ? open : closed : 0;
-  // Only a click moves the rail: it grows or shrinks, and the conversation, the dock and a left panel slide along by
-  // transform. Each start is where the eye sees it, so a second click mid-way turns back from there.
+  // Only a click moves the rail, with no layout on each frame: the rail keeps its open width and a clip shows it grow or
+  // shrink, and the conversation, the dock and a left panel slide along by transform. Each start is where the eye sees
+  // it, so a second click mid-way turns back from there.
   const from = useRef<{ rail: number; main?: DOMRect; panels: [HTMLElement, DOMRect][] }>(undefined);
   useLayoutEffect(() => {
     const el = surface.current, start = from.current;
@@ -97,13 +105,13 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     const rail = el?.querySelector<HTMLElement>(".sf-rail");
     if (!el || !start || !rail) return;
     const timing = sheetTiming(el, "slide");
-    const moving = [rail.animate([{ width: `${start.rail}px` }, { width: `${width}px` }], timing),
+    rail.dataset.moving = width === open ? "open" : "close";
+    const moving = [rail.animate([{ clipPath: `inset(0 ${open - start.rail}px 0 0)` }, { clipPath: `inset(0 ${open - width}px 0 0)` }], timing),
       ...start.main ? slideReader(el, start.main, timing) : [],
       ...start.panels.flatMap(([panel, before]) => {
         const dx = before.left - panel.getBoundingClientRect().left;
         return Math.abs(dx) < 1 ? [] : [panel.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing)];
       })];
-    rail.dataset.moving = width === open ? "open" : "close";
     moving[0].onfinish = () => delete rail.dataset.moving;
     return () => {
       moving.forEach(motion => motion.cancel());
@@ -114,7 +122,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     if (!storageKey) return;
     const el = surface.current;
     if (el && typeof el.animate === "function" && !reduceSheetMotion(el)) {
-      from.current = { rail: el.querySelector(".sf-rail")?.getBoundingClientRect().width ?? width, main: el.querySelector(".sf-main")?.getBoundingClientRect(),
+      from.current = { rail: shownWidth(el.querySelector(".sf-rail")) ?? width, main: el.querySelector(".sf-main")?.getBoundingClientRect(),
         panels: Array.from(el.querySelectorAll<HTMLElement>(":scope > .sf-layer > .sf-overlay.side-left:not(.sf-hidden)"), panel => [panel, panel.getBoundingClientRect()]) };
     }
     const next = !expanded;

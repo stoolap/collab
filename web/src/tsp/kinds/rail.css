@@ -42,7 +42,9 @@
 .sf-rail-tip strong { font-weight: var(--theme-semibold); }
 .sf-rail-tip-detail { display: block; color: var(--theme-muted); }
 .sf-rail-item:is(:hover, :focus-visible) > .sf-rail-tip { display: block; }
-/* While the rail moves (rail.tsx useRailWidth), the words fade in or out and no tooltip shows. */
+/* While the rail moves (rail.tsx useRailWidth), it keeps its open width under a moving clip, the words fade in or out
+   and no tooltip shows. */
+.sf-rail[data-moving] { width: var(--sf-rail-open); }
 .sf-rail[data-moving] .sf-rail-tip { display: none; }
 .sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand b) { display: initial; }
 .sf-rail[data-moving] :is(.sf-rail-label, .sf-rail-brand b) { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }

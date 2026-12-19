@@ -53,7 +53,8 @@
 /* --sf-reader-column is the composer's column; a side panel sits beside the conversation only where it fits whole (view.tsx fitReaderPanels). */
 .sf-reader {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  --sf-reader-start: calc(var(--sf-rail-width, 0px) + var(--sf-reader-left, 0px));  font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
+  --sf-reader-start: calc(var(--sf-rail-width, 0px) + var(--sf-reader-left, 0px));
+  font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
   font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px;
   /* The app window draws the top edge and its junctions; a browser tab already has a toolbar edge. */
   @media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {

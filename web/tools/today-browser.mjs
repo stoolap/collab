@@ -43,13 +43,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     let half;
     for (const [part, name] of [[10, "start"], [2, "middle"]]) {
       half = await railAt(reader, part);
-      assert.ok(half.count >= 3 && half.rail > 48 && half.rail < 232, `the rail, the conversation and the dock must animate open: ${JSON.stringify(half)}`);
+      assert.ok(half.count >= 3 && half.box === 232 && half.rail > 48 && half.rail < 232,
+        `the rail's clip, the conversation and the dock must animate open, with no width to lay out: ${JSON.stringify(half)}`);
       await page.screenshot({ path: join(shots, `paper-kite-rail-opening-${name}.png`) });
     }
     // A second press mid-way turns back from where the rail is.
     await rail.getByRole("button", { name: "Collapse toolbar" }).focus();
     await page.keyboard.press("Enter");
-    const back = await rail.evaluate(el => el.getAnimations().map(motion => parseFloat(motion.effect.getKeyframes()[0].width)));
+    const back = await rail.evaluate(el => el.getAnimations().map(motion => 232 - parseFloat(/inset\(\S+ ([\d.]+)px/.exec(motion.effect.getKeyframes()[0].clipPath)[1])));
     assert.equal(back.length, 1);
     assert.ok(Math.abs(back[0] - half.rail) < 1, `the closing must start at ${half.rail} px, not ${back[0]} px`);
     await railWidth(rail, 48);
@@ -73,6 +74,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     assert.ok(fileBox.x >= railBox.x + railBox.width - 1, "file tree must sit beside the rail");
     await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-files");
+    // The open file tree slides with the closing rail.
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await rail.getByRole("button", { name: "Collapse toolbar" }).click();
+    assert.ok(await reader.locator(".sf-file-sheet").evaluate(el => el.getAnimations().some(motion => motion.effect.getKeyframes()[0].transform?.startsWith("translateX"))),
+      "the file tree must slide with the rail");
+    await reader.evaluate(el => el.getAnimations({ subtree: true }).forEach(motion => motion.effect.getComputedTiming().endTime !== Infinity && motion.finish()));
+    await railWidth(rail, 48);
+    await page.emulateMedia({ reducedMotion: "reduce" });
 
     await files.locator(".sf-file-card").getByRole("button", { name: "Close project files" }).click();
     await reader.locator(".sf-file-sheet").waitFor({ state: "hidden" });
@@ -227,12 +236,14 @@ async function railAt(reader, part) {
       motion.pause();
       motion.currentTime = motion.effect.getTiming().duration / part;
     }
-    return { count: moving.length, rail: el.querySelector(".sf-rail").getBoundingClientRect().width };
+    // The rail keeps its open box and a clip shows the part the eye sees.
+    const rail = el.querySelector(".sf-rail"), clip = /^inset\(\S+ ([\d.]+)px/.exec(getComputedStyle(rail).clipPath);
+    return { count: moving.length, box: rail.getBoundingClientRect().width, rail: rail.getBoundingClientRect().width - (clip ? parseFloat(clip[1]) : 0) };
   }, part);
 }
 
 async function railWidth(rail, width) {
-  await rail.and(rail.page().locator(width === 232 ? "[data-expanded]" : ":not([data-expanded])")).waitFor();
+  await rail.and(rail.page().locator(width === 232 ? "[data-expanded]" : ":not([data-expanded])")).and(rail.page().locator(":not([data-moving])")).waitFor();
   await rail.evaluate(el => Promise.all(el.getAnimations().map(motion => motion.finished)));
   assert.equal((await rail.boundingBox()).width, width);
 }
