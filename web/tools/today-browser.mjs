@@ -42,8 +42,8 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     const closedTip = brand.getByRole("tooltip");
     await brand.hover();
     await fullyShown(closedTip, "closed logo tooltip");
-    assert.match(await closedTip.textContent(), /^collab v\S+ · paper-kite$/);
-    assert.equal(await brand.locator(".sf-rail-brand-copy").isVisible(), false);
+    assert.match(await closedTip.textContent(), /^collab v\S+$/);
+    assert.equal(await brand.locator(".sf-rail-brand-line").isVisible(), false);
     await page.mouse.move(380, 12);
     await brand.focus();
     await page.keyboard.press("Tab");
@@ -79,15 +79,13 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       "reduced motion opens the rail at once");
     await railWidth(rail, 232);
     await page.mouse.move(380, 12);
-    const project = brand.locator(".sf-rail-project"), version = brand.locator(".sf-rail-version");
-    await fullyShown(project, "short project name");
-    assert.equal(await project.textContent(), "paper-kite");
-    assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
+    await checkRailBrand(rail, "paper-kite");
     await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
     const expandedDoor = await checkRailEdge(rail, 0);
     await page.emulateMedia({ colorScheme: "dark" });
     await reader.and(page.locator('[data-theme="dark"]')).waitFor();
+    await checkRailBrand(rail, "paper-kite");
     await sameDoorInk(rail, "in the open dark rail");
     await capture(page, shots, "paper-kite-rail-expanded-dark");
     await page.emulateMedia({ colorScheme: "light" });
@@ -170,34 +168,70 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   });
   if (!withRail) return;
 
-  const long = await readFile(join(corpus, "paper-kite-rail-long.tsp"));
   const older = (await readFile(join(corpus, "paper-kite-rail-unnamed.tsp"), "utf8")).replace(/,"ver":"[^"]+"/, "");
-  let folderTop;
-  await withScene(browser, base, long, async (page, reader) => {
-    const rail = reader.locator(".sf-rail");
-    await rail.getByRole("button", { name: "Expand toolbar" }).click();
-    await railWidth(rail, 232);
-    folderTop = (await segment(rail, "folder").boundingBox()).y;
-    const project = rail.locator(".sf-rail-project");
-    assert(await project.evaluate(el => el.scrollWidth > el.clientWidth && getComputedStyle(el).textOverflow === "ellipsis"));
-    await page.mouse.move(380, 12);
-    await capture(page, shots, "paper-kite-rail-long-light");
-    await page.emulateMedia({ colorScheme: "dark" });
-    await reader.and(page.locator('[data-theme="dark"]')).waitFor();
-    await project.hover();
-    const tip = rail.locator(".sf-rail-brand").getByRole("tooltip");
-    await fullyShown(tip, "long project tooltip");
-    assert.equal(await tip.textContent(), "paper-kite-export-comparison-workspace");
-    await capture(page, shots, "paper-kite-rail-long-dark");
-  });
+  const longName = "paper-kite-export-comparison-workspace-x";
+  assert.equal(longName.length, 40);
+  for (const [name, scene] of [["collab", "collab"], ["paper-kite", "short"], [longName, "long"]]) {
+    const named = recording.toString().replaceAll('"project":"paper-kite"', `"project":"${name}"`);
+    await withScene(browser, base, Buffer.from(named), async (page, reader) => {
+      const rail = reader.locator(".sf-rail"), door = segment(rail, "folder");
+      const tip = door.getByRole("tooltip"), label = door.locator(".sf-rail-label");
+      const geometry = () => rail.evaluate(el => [el.querySelector(".sf-rail-brand").offsetHeight,
+        el.querySelector(".sf-rail-brand i").getBoundingClientRect().x,
+        ...Array.from(el.querySelectorAll(".sf-rail-doors > .sf-rail-item"), door => door.getBoundingClientRect().y)]);
+      const closed = await geometry();
+      for (const scheme of ["light", "dark"]) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
+        await railWidth(rail, 48);
+        assert.equal(await door.getAttribute("aria-label"), `Project files: ${name}`);
+        await page.keyboard.press("Tab");
+        await door.focus();
+        await fullyShown(tip, "closed project tooltip on keyboard focus");
+        assert.equal(await tip.textContent(), `Project files · ${name}`);
+        await capture(page, shots, `paper-kite-rail-project-closed-${scene}-${scheme}`);
+        await rail.getByRole("button", { name: "Expand toolbar" }).click();
+        await railWidth(rail, 232);
+        assert.deepEqual(await geometry(), closed, "the logo and the doors keep their positions");
+        await checkRailBrand(rail, name);
+        assert.equal(await label.evaluate(el => el.scrollWidth > el.clientWidth), name === longName);
+        await page.mouse.move(380, 12);
+        await capture(page, shots, `paper-kite-rail-project-open-${scene}-${scheme}`);
+        if (name === longName) {
+          await label.hover();
+          await fullyShown(tip, "long project tooltip on hover");
+          await page.mouse.move(380, 12);
+          await page.keyboard.press("Tab");
+          await door.focus();
+          await fullyShown(tip, "long project tooltip on keyboard focus");
+          assert.equal(await tip.textContent(), `Project files · ${name}`);
+        }
+        await rail.getByRole("button", { name: "Collapse toolbar" }).click();
+        if (name === longName) {
+          await door.hover();
+          await railWidth(rail, 232, false);
+          assert.deepEqual(await geometry(), closed, "the logo and the doors keep their positions in the peek");
+          await fullyShown(tip, "long project tooltip while the rail peeks");
+          assert.ok((await tip.boundingBox()).x > (await rail.boundingBox()).width);
+          await page.mouse.move(380, 12);
+          await railWidth(rail, 48);
+        }
+      }
+    });
+  }
   await withScene(browser, base, Buffer.from(older), async (page, reader) => {
-    const rail = reader.locator(".sf-rail"), brand = rail.locator(".sf-rail-brand");
+    const rail = reader.locator(".sf-rail");
+    const brand = rail.locator(".sf-rail-brand");
+    const door = segment(rail, "folder");
+    const folderTop = (await door.boundingBox()).y;
     await brand.hover();
     assert.equal(await brand.getByRole("tooltip").textContent(), "collab");
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
     await railWidth(rail, 232);
-    assert.equal(await brand.locator(".sf-rail-project, .sf-rail-version").count(), 0);
-    assert.equal((await segment(rail, "folder").boundingBox()).y, folderTop, "missing name must not move the doors");
+    assert.equal(await brand.locator(".sf-rail-version").count(), 0);
+    assert.equal(await door.locator(".sf-rail-label").textContent(), "Project files");
+    assert.equal(await door.getAttribute("aria-label"), "Project files");
+    assert.equal((await door.boundingBox()).y, folderTop, "missing name must not move the doors");
   });
 
   const stress = await readFile(join(corpus, "paper-kite-rail-stress.tsp"));
@@ -265,6 +299,7 @@ async function checkPeek(page, reader, shots) {
   await rail.and(page.locator("[data-peek]")).waitFor();
   assert.ok(Date.now() - entered >= 1000, `the peek opens after 1000 ms, not ${Date.now() - entered} ms`);
   await railWidth(rail, 232, false);
+  await checkRailBrand(rail, "paper-kite");
   assert.equal(await door.getByRole("tooltip").isVisible(), false, "the labels show, so the tooltip goes");
   assert.equal(await mainLeft(), left, "the conversation keeps its place under a peek");
   await sameDoorInk(rail, "in the light peek");
@@ -665,6 +700,30 @@ async function railAt(reader, part) {
 async function sameDoorInk(rail, where) {
   const ink = key => segment(rail, key).evaluate(el => [el, el.querySelector(".ico"), el.querySelector(".sf-rail-label")].map(part => getComputedStyle(part).color));
   assert.deepEqual(await ink("spend"), await ink("folder"), `Usage must draw in the ink of Project files ${where}`);
+}
+
+async function checkRailBrand(rail, project) {
+  const brand = rail.locator(".sf-rail-brand"), door = segment(rail, "folder"), label = door.locator(".sf-rail-label");
+  const parts = await brand.evaluate(el => Array.from(el.querySelectorAll("i, b, .sf-rail-version"), part => {
+    const { x, y, width, height } = part.getBoundingClientRect();
+    return { x, center: y + height / 2, width, height };
+  }));
+  assert.equal(parts.length, 3);
+  const [logo, wordmark, version] = parts;
+  assert.equal(logo.width, 24);
+  assert.equal(logo.height, 24);
+  assert.ok(logo.x < wordmark.x && wordmark.x < version.x && parts.every(part => Math.abs(part.center - logo.center) <= 1),
+    "logo, wordmark and version sit on the same line");
+  assert.equal(await brand.locator(".sf-rail-version").evaluate(el => getComputedStyle(el).fontSize), "12px");
+  assert.equal(await brand.getAttribute("tabindex"), null);
+  assert.equal(await brand.getByRole("tooltip", { includeHidden: true }).count(), 0);
+  await fullyShown(label, "project door label");
+  assert.equal(await label.textContent(), project);
+  assert.equal(await door.getAttribute("aria-label"), `Project files: ${project}`);
+  assert.deepEqual(await label.evaluate(el => {
+    const style = getComputedStyle(el), wordmark = getComputedStyle(el.closest("nav").querySelector(".sf-rail-brand b"));
+    return [style.whiteSpace, style.textOverflow, style.color === wordmark.color, style.fontWeight === wordmark.fontWeight];
+  }), ["nowrap", "ellipsis", true, true]);
 }
 
 async function railWidth(rail, width, pinned = width === 232) {

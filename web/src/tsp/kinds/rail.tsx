@@ -181,18 +181,18 @@ function usePeek(expanded: boolean) {
   } };
 }
 
-export function Rail({ options, ids, item, version, project, expanded, canExpand, toggle }: {
+export function Rail({ options, ids, item, version, expanded, canExpand, toggle }: {
   options: RailOptions; ids: readonly string[]; item(id: string): ReactNode; expanded: boolean; canExpand: boolean; toggle(): void;
-  version?: string; project?: string;
+  version?: string;
 }) {
   const tip = useId();
   const brandTip = `${tip}-brand`;
   const release = version ? `v${version}` : undefined;
-  const brandDetail = expanded ? project : `${options.name}${release ? ` ${release}` : ""}${project ? ` · ${project}` : ""}`;
+  const { nav, peek, events } = usePeek(expanded);
+  const brandDetail = !expanded && !peek ? `${options.name}${release ? ` ${release}` : ""}` : undefined;
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group)
     .flatMap(entry => ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item));
   const name = expanded ? "Collapse toolbar" : "Expand toolbar";
-  const { nav, peek, events } = usePeek(expanded);
   return <nav className="sf-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}
     style={{ "--sf-rail-open": `${open}px` } as CSSProperties} {...events}
     onKeyDown={event => { if (event.key === "Tab") event.stopPropagation(); }}>
@@ -200,10 +200,7 @@ export function Rail({ options, ids, item, version, project, expanded, canExpand
       <div className="sf-rail-brand" role="group" aria-label={options.name} tabIndex={brandDetail ? 0 : undefined}
         aria-describedby={brandDetail ? brandTip : undefined}>
         <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
-        <div className="sf-rail-brand-copy">
-          <div className="sf-rail-brand-line"><b>{options.name}</b>{release && <span className="sf-rail-version">{release}</span>}</div>
-          {project && <div className="sf-rail-project">{project}</div>}
-        </div>
+        <div className="sf-rail-brand-line"><b>{options.name}</b>{release && <span className="sf-rail-version">{release}</span>}</div>
         {brandDetail && <span id={brandTip} className="sf-rail-tip" role="tooltip">{brandDetail}</span>}
       </div>
       <div className="sf-rail-doors">{grouped("doors")}</div>
@@ -223,23 +220,24 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const entry = entryFor(keyOf(node.parent, node.id))!;
   const p = node.props;
   const value = p.spans ?? p.text;
-  const label = entry.label ?? plain(value);
+  const project = entry.key === "folder" ? text(p.project) : undefined;
+  const label = project || entry.label || plain(value);
   const count = entry.count ? railCount(value) : undefined;
-  const name = count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
+  const name = project ? `Project files: ${project}` : count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
   const title = attrs.title ?? text(p.title);
-  const description = title && title !== name ? `${name} · ${title}` : name;
+  const description = project ? `Project files · ${project}` : title && title !== name ? `${name} · ${title}` : name;
   const given = attrs["data-tone"] ?? (Array.isArray(value) && object(value[0]) ? tone(value[0].s) : undefined);
   // Tern's bar keeps a quiet seg pale; in the rail every door draws in the same ink.
   const state = entry.group === "doors" && given === "muted" ? undefined : given;
   return <div {...attrs} className={`${attrs.className} sf-rail-item`} ref={element} tabIndex={0} aria-label={name}
-    role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state}
+    role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state} data-project-door={project ? "" : undefined}
     onPointerUp={event => event.stopPropagation()}>
     <Icon name={p.icon ?? entry.icon} />
     <span className="sf-rail-label" aria-hidden="true">{label}</span>
     {count && <span className="sf-rail-count" aria-hidden="true">{count}</span>}
     <span id={tip} className="sf-rail-tip" role="tooltip" aria-label={description}>
-      <strong>{label}{count ? ` · ${count}` : ""}</strong>
-      {title && title !== label && title !== name ? <span className="sf-rail-tip-detail">{title}</span> : null}
+      <strong>{project ? description : label}{count ? ` · ${count}` : ""}</strong>
+      {!project && title && title !== label && title !== name ? <span className="sf-rail-tip-detail">{title}</span> : null}
     </span>
   </div>;
 }

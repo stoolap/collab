@@ -111,13 +111,10 @@ function readerDockChildren(children: readonly string[], lookup: ViewStore["node
   return [...children.slice(0, tray), ...children.slice(tray + 1, composer), children[tray]!, ...children.slice(composer)];
 }
 
-const projectName = (node: Node | undefined) => text(node?.props.project);
-
 function ReaderRail({ store, surface, options, version, expanded, canExpand, toggle }: {
   store: ViewStore; surface: RefObject<HTMLDivElement | null>; options: RailOptions; version?: string; expanded: boolean; canExpand: boolean; toggle(): void;
 }) {
   const ids = useSelection(store, options.extras, node => node?.children ?? noChildren);
-  const project = useSelection(store, `${options.extras}.folder`, projectName);
   const watched = useRef<() => void>(undefined);
   useLayoutEffect(() => () => watched.current?.(), []);
   const opened = useCallback((id: string) => {
@@ -127,7 +124,7 @@ function ReaderRail({ store, surface, options, version, expanded, canExpand, tog
     const trigger = layer && el && byData(el, "id", id);
     watched.current = trigger && layer && !trigger.closest(".sf-rail-status") ? watchRailPanel(trigger, layer) : undefined;
   }, [surface]);
-  return <Rail options={options} version={version} project={project} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
+  return <Rail options={options} version={version} ids={ids} item={id => <Item key={id} id={id} store={store} rail={opened} />}
     expanded={expanded} canExpand={canExpand} toggle={toggle} />;
 }
 

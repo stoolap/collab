@@ -29,10 +29,8 @@
 .sf-rail:not([data-expanded], [data-peek], [data-moving]) .sf-rail-brand { padding-inline-end: var(--theme-space-6); }
 .sf-rail-brand i { width: 24px; height: 24px; flex: none; background: var(--theme-brand); mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
 .sf-rail-brand b { color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
-.sf-rail-brand-copy { flex: 1; min-width: 0; }
-.sf-rail-brand-line { display: flex; align-items: baseline; justify-content: space-between; gap: var(--theme-space-4); white-space: nowrap; }
+.sf-rail-brand-line { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: space-between; gap: var(--theme-space-4); white-space: nowrap; }
 .sf-rail-version { color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); }
-.sf-rail-project { color: var(--theme-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-rail-scroll > * { flex: none; }
 /* The open rail lays out at its full width while it grows; the rail's edge clips it, so no label wraps mid-way. */
 .sf-rail:is([data-expanded], [data-peek], [data-moving="close"]) .sf-rail-scroll > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
@@ -49,8 +47,9 @@
 .sf-rail :is(.sf-rail-item, .sf-rail-brand):focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .sf-rail-item:disabled { opacity: .48; }
 .sf-rail-label { min-width: 0; max-height: calc(2 * var(--theme-detail-line)); overflow: hidden; overflow-wrap: anywhere; }
+.sf-rail-item[data-project-door] > .sf-rail-label { color: var(--t1); font-weight: var(--theme-semibold); text-overflow: ellipsis; white-space: nowrap; }
 .sf-rail-count { margin-inline-start: auto; font-weight: var(--theme-semibold); }
-.sf-rail:not([data-expanded], [data-peek]) :is(.sf-rail-label, .sf-rail-brand-copy) { display: none; }
+.sf-rail:not([data-expanded], [data-peek]) :is(.sf-rail-label, .sf-rail-brand-line) { display: none; }
 .sf-rail:not([data-expanded], [data-peek]) .sf-rail-count { display: none; }
 .sf-rail:not([data-expanded], [data-peek]) [data-id$=".unread"] .sf-rail-count {
   display: block; position: absolute; inset: 0 0 auto auto; min-width: 14px; padding-inline: var(--theme-space-3);
@@ -72,13 +71,14 @@
    and no tooltip shows. */
 .sf-rail[data-moving] { width: var(--sf-rail-open); }
 .sf-rail[data-moving] .sf-rail-tip { display: none; }
-.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-copy) { display: initial; }
-.sf-rail[data-moving] :is(.sf-rail-label, .sf-rail-brand-copy) { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
+.sf-rail[data-moving="close"] .sf-rail-label { display: initial; }
+.sf-rail[data-moving="close"] .sf-rail-brand-line { display: flex; }
+.sf-rail[data-moving] :is(.sf-rail-label, .sf-rail-brand-line) { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
 .sf-rail[data-moving="open"] .sf-rail-count { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
-.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-copy) { animation-direction: reverse; }
+.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand-line) { animation-direction: reverse; }
 @keyframes sf-rail-fade { from { opacity: 0; } }
-/* A peek (rail.tsx usePeek) opens the rail over the conversation and its side panels, which keep their place; its
-   labels show, so no tooltip does. A moving rail also lies over the panels, so a closing peek stays whole. */
+/* A peek opens over the conversation and its panels. Only the project name can need a tooltip when labels show. */
 .sf-rail[data-peek] { width: var(--sf-rail-open); box-shadow: var(--theme-elevation-raised); }
 .sf-rail:is([data-peek], [data-moving]) { z-index: 4; }
-.sf-rail[data-peek] .sf-rail-tip { display: none; }
+.sf-rail[data-peek] :not([data-project-door]) > .sf-rail-tip { display: none; }
+.sf-rail[data-peek] [data-project-door] > .sf-rail-tip { inset-inline-start: calc(var(--sf-rail-open) + var(--theme-space-8)); }
