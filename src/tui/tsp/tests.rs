@@ -5,7 +5,7 @@ use super::*;
 use crate::runtime::agents::TurnRetry::{Never, ProviderText};
 use crate::tui::{AgentEvent, Value};
 
-mod targets;
+pub(super) mod targets;
 mod waiting;
 mod web_roles;
 

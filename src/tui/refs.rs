@@ -250,8 +250,21 @@ pub(super) fn chip(scheme: &str, n: u64) -> (&'static str, String) {
         "task" => ("list-checks", format!("task {n}")),
         "pr" => ("git-pull-request", format!("PR #{n}")),
         "issue" => ("circle-dot", format!("issue #{n}")),
-        _ => ("reply", format!("re #{n}")),
+        _ => ("undo", format!("re #{n}")),
     }
+}
+
+/// Display metadata for a completion's written reference, not its pick value.
+pub(super) fn picker(item: &str, gh: &[GhRef]) -> Option<(&'static str, String, Option<&'static str>)> {
+    let (scheme, digits) = item.split_once("://")?;
+    if !SCHEMES.contains(&scheme) {
+        return None;
+    }
+    let n = digits.parse().ok()?;
+    let (icon, name) = chip(scheme, n);
+    // `link` is a text style, not an item tone. Keep the default icon colour.
+    let tone = style(scheme, n, gh).strip_prefix("strong ").filter(|&t| t != "link");
+    Some((icon, name, tone))
 }
 
 /// What a reference's hover card says: its title, and one line of where it

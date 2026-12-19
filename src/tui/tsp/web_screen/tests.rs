@@ -137,6 +137,32 @@ fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
 }
 
 #[test]
+#[ignore = "capture a reference picker on the live web page"]
+fn hash_picker_web_fixture() {
+    let mut app = crate::tui::tsp::tests::targets::hash_fixture();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::with_features("collab-web", 128, 100, false, &["dock", "styles", "scroll", "tray"]);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    let dir = Path::new(&std::env::var_os("COLLAB_REF_CAPTURE_DIR").unwrap()).canonicalize().unwrap();
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(dir.starts_with(&temp) && dir != temp);
+    let deadline = Instant::now() + WAIT;
+    let mut stream = Vec::new();
+    loop {
+        let packet = tab.output.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+        stream.extend_from_slice(&packet);
+        if packet.starts_with(b"\x1b_tsp;f;") {
+            break;
+        }
+    }
+    assert!(String::from_utf8_lossy(&stream).contains("layer.ac.sel.list"));
+    std::fs::write(dir.join("hash-picker.tsp"), stream).unwrap();
+}
+
+#[test]
 fn paper_kite_live_scene() {
     use crate::runtime::{agents::Status, hub::SYSTEM};
     use crate::store::About;

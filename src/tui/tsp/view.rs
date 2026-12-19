@@ -710,7 +710,16 @@ impl App {
             } else {
                 list.iter().map(|(item, _)| PickTarget::Completion(item.clone())).collect()
             };
-            let items = list.into_iter().enumerate().map(|(n, (a, b))| ui::item(marked(&a, &words)).key(n).detail(b));
+            let gh = (self.searching.is_none() && self.input.word().starts_with('#')).then(|| self.gh_refs.borrow());
+            let items = list.into_iter().enumerate().map(|(n, (a, b))| {
+                let item = if let Some((icon, name, tone)) = gh.as_ref().and_then(|gh| super::super::refs::picker(&a, &gh.refs)) {
+                    let item = ui::item(name).prop("icon", icon);
+                    if let Some(tone) = tone { item.prop("tone", tone) } else { item }
+                } else {
+                    ui::item(marked(&a, &words))
+                };
+                item.key(n).detail(b)
+            });
             let list = ui::list().key("list").selected(picked).max_lines(LIST_LINES).children(items).on_select(move |id| {
                 id.rsplit('.').next().and_then(|n| n.parse::<usize>().ok()).and_then(|n| targets.get(n)).cloned().map_or(Msg::Ignore, Msg::PickTarget)
             });

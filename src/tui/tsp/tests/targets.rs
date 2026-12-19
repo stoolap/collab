@@ -13,6 +13,135 @@ fn select(app: &App, list: &str, index: usize) -> Msg {
     routed(app, serde_json::json!({"ev":"select", "sf":"s1", "id":list, "item":format!("{list}.{index}")}))
 }
 
+pub(in crate::tui::tsp) fn hash_fixture() -> App {
+    use crate::tui::refs::GhRef;
+
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.head = "main".into();
+    app.hub.write(|store| store.add_task(2486, "Move the composer tools", "robin", None, None)).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    app.gh_refs.borrow_mut().refs = [
+        ("PR", 40, "open", "Move the page controls"),
+        ("PR", 41, "merged", "Draw web icons"),
+        ("PR", 42, "closed", "Use a second composer"),
+        ("issue", 20, "open", "Keep the keyboard selection visible"),
+        ("issue", 21, "closed", "Align the draft box"),
+    ]
+    .into_iter()
+    .map(|(kind, number, state, title)| GhRef { kind, number, state: state.into(), title: title.into(), author: "alice".into(), updated: now })
+    .collect();
+    let ix = app.entry("bob", None, Kind::Post { to_me: false }, "Please show the reference state.".into(), String::new());
+    app.entries[ix].post = 33001;
+    app.input.set("#".into());
+    app
+}
+
+fn completion_rows(view: View<Msg>) -> Vec<Value> {
+    let layer = view.regions()[2].unwrap();
+    let list = &layer.child_nodes().iter().find(|n| n.props()["key"] == "ac").unwrap().child_nodes()[0].child_nodes()[0];
+    list.child_nodes().iter().map(Node::to_json).collect()
+}
+
+#[test]
+fn hash_picker_displays_each_reference_with_its_chip_name_icon_and_state() {
+    let app = hash_fixture();
+    let now = Instant::now();
+    for view in [app.view_for_tern(None, now), app.view_for_web(None, now, &[])] {
+        let expected = [
+            ("task 2486", "list-checks", "warning", "open · Move"),
+            ("PR #40", "git-pull-request", "success", "open · Move"),
+            ("PR #41", "git-pull-request", "accent", "merged · Draw"),
+            ("PR #42", "git-pull-request", "error", "closed · Use"),
+            ("issue #20", "circle-dot", "success", "open · Keep"),
+            ("issue #21", "circle-dot", "error", "closed · Align"),
+            ("re #33001", "undo", "info", "@bob · Please"),
+        ];
+        let rows = completion_rows(view);
+        assert_eq!(rows.len(), expected.len());
+        for (row, (name, icon, tone, detail)) in rows.iter().zip(expected) {
+            let p = &row["p"];
+            assert_eq!(p["label"], name, "{row}");
+            assert_eq!(p["icon"], icon, "{row}");
+            assert_eq!(p["tone"], tone, "{row}");
+            assert!(p["detail"].as_str().unwrap().starts_with(detail), "{row}");
+        }
+    }
+}
+
+#[test]
+fn the_other_picker_rows_keep_their_labels_details_and_plain_style() {
+    let mut app = hash_fixture();
+    app.sent = vec!["review this".into(), "pr://41".into()];
+    for (typed, history) in [("/mo", false), ("@ali", false), ("review", true), ("41", true)] {
+        app.input.set(typed.into());
+        app.searching = history.then(String::new);
+        let words: Vec<_> = if history { vec![typed] } else { Vec::new() };
+        let expected: Vec<_> = app
+            .list()
+            .into_iter()
+            .enumerate()
+            .map(|(n, (label, detail))| Node::<Msg>::from(ui::item(marked(&label, &words)).key(n).detail(detail)).to_json())
+            .collect();
+        assert!(!expected.is_empty());
+        assert_eq!(completion_rows(app.view()), expected);
+    }
+}
+
+#[test]
+fn the_hash_picker_still_filters_and_inserts_the_written_reference() {
+    let mut app = hash_fixture();
+    app.input.set("#4".into());
+    assert_eq!(completion_rows(app.view()).len(), 3);
+    app.tern_key(KeyCode::Down.into());
+    app.tern_key(KeyCode::Down.into());
+    app.tern_key(KeyCode::Up.into());
+    app.tern_key(KeyCode::Enter.into());
+    assert_eq!(crate::tui::refs::written(app.input.text()), "pr://41 ");
+
+    app.input.set("#selection".into());
+    assert_eq!(completion_rows(app.view()).len(), 1);
+    let pick = select(&app, LIST, 0);
+    app.on_msg(pick);
+    assert_eq!(crate::tui::refs::written(app.input.text()), "issue://20 ");
+}
+
+#[test]
+#[ignore = "run with tests/bench-compare.sh"]
+fn hash_picker_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let app = hash_fixture();
+    let now = Instant::now();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    drop(app.view_for_tern(None, now));
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(app.view_for_tern(None, now)));
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
+#[test]
+#[ignore = "run in a Tern pane"]
+fn hash_picker_tern_fixture() {
+    let mut app = hash_fixture();
+    let (mut session, _) = super::super::connect_counted().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::screen()).unwrap();
+    session.stylesheet(sf, "collab", Some(super::super::SHEET)).unwrap();
+    session.render(sf, app.view_for_tern(None, Instant::now())).unwrap();
+    while let Some(input) = session.next(None).unwrap() {
+        if let Input::Key(key) = input
+            && let Some(key) = super::super::key_event(&key)
+        {
+            app.tern_key(key);
+            session.render(sf, app.view_for_tern(None, Instant::now())).unwrap();
+        }
+    }
+}
+
 #[test]
 fn a_delayed_autocomplete_select_tracks_the_original_item_not_its_index() {
     let mut app = app();

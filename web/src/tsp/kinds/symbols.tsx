@@ -28,7 +28,7 @@ const icons: Record<string, typeof Activity03Icon> = {
   history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon, keyboard: KeyboardIcon,
   lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
   lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
-  pause: PauseIcon, pen: PencilEdit01Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon,
+  pause: PauseIcon, pen: PencilEdit01Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
   send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon,
   square: StopIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
   success: Tick02Icon, done: Tick02Icon, error: Cancel01Icon, failed: Cancel01Icon, warning: Alert02Icon, pending: Clock01Icon, time: Clock01Icon,
