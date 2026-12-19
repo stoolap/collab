@@ -156,9 +156,10 @@
   display: flex; align-items: center; gap: var(--theme-space-6); inline-size: 100%; min-inline-size: 0;
   padding: var(--theme-space-4) var(--theme-space-8); white-space: nowrap; color: var(--theme-muted);
 }
+.cb-member-bar span.cb-member-task { justify-content: flex-end; }
 @media (width <= 480px) {
   /* Use the gap before the task column without moving the member strip. */
-  .cb-member-bar span.cb-member-task { justify-content: flex-end; gap: var(--theme-space-4); }
+  .cb-member-bar span.cb-member-task { gap: var(--theme-space-4); }
 }
 .cb-member-task .n { flex: none; font-variant-numeric: var(--theme-numbers); }
 .cb-member-task-bars { display: flex; flex: 1; min-width: 0; gap: var(--theme-space-2); overflow: hidden; }

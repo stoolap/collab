@@ -691,16 +691,18 @@ async function captureStreamFilter(base, browser, corpus, shots) {
   }
 }
 
-async function captureTaskStrip(base, browser, recording, shots, scheme) {
+async function captureTaskStrip(base, browser, frames, shots, scheme) {
   let send;
-  await withScene(browser, base, recording, async (page, reader) => {
+  await withScene(browser, base, frames.closed, async (page, reader) => {
     const bar = reader.locator(".cb-member-bar");
     const strip = bar.locator(".cb-member-task");
     const capsule = bar.locator('[data-member="cedar"]');
     const empty = bar.getByRole("group", { name: "Tasks, none" });
     const geometry = () => Promise.all([strip.boundingBox(), capsule.boundingBox()]);
-    const update = (s, items) => send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s,
-      ops: [["set", "layer.member-bar.tasks.topbar", { phases: [{ id: "tasks", items }] }]] })}\x1b\\`));
+    const items = [{ id: "first", text: "First task", status: "pending" }];
+    const task = bar.getByRole("button", { name: "Tasks, 0/1" });
+    const update = (s, items, ...ops) => send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s,
+      ops: [["set", "layer.member-bar.tasks.topbar", { phases: [{ id: "tasks", items }] }], ...ops] })}\x1b\\`));
     const checkFit = async () => {
       const bounds = await empty.evaluate(el => {
         const range = el.ownerDocument.createRange();
@@ -710,11 +712,18 @@ async function captureTaskStrip(base, browser, recording, shots, scheme) {
           strip: el.getBoundingClientRect().right };
       });
       assert.ok(bounds.left >= bounds.members && bounds.right <= bounds.strip, `No tasks fits: ${JSON.stringify(bounds)}`);
+      return bounds.right;
     };
     await bar.getByRole("button", { name: "Tasks, 1/3" }).waitFor();
+    const panel = reader.locator('[data-id="layer.board"]');
+    send(frames.panel);
+    await panelWidth(panel.and(page.locator("[data-beside]")), 400);
     const before = await geometry();
+    update(10, items);
+    await task.waitFor();
+    const countRight = await task.locator(".n").evaluate(el => el.getBoundingClientRect().right);
     await capture(page, shots, `paper-kite-task-strip-populated-${scheme}`);
-    update(2, []);
+    update(11, []);
     await empty.waitFor();
     assert.equal(await empty.innerText(), "No tasks");
     assert.deepEqual(await geometry(), before, "empty tasks keep the strip and capsules in place");
@@ -725,15 +734,17 @@ async function captureTaskStrip(base, browser, recording, shots, scheme) {
     await empty.click();
     assert.equal(await fill(), idle, "an empty task strip has no hover fill");
     assert.equal(await bar.locator(".cb-member-checklist").count(), 0);
-    await checkFit();
+    assert.ok(Math.abs(await checkFit() - countRight) <= 1, "No tasks ends at the same x as the count");
     await capture(page, shots, `paper-kite-task-strip-empty-${scheme}`);
+    // Close the panel before exercising the mobile task popup.
+    update(12, [], ["del", "layer.board"]);
+    await panel.waitFor({ state: "hidden" });
     await page.setViewportSize({ width: 390, height: 844 });
     await checkFit();
     await capture(page, shots, `paper-kite-task-strip-empty-narrow-${scheme}`);
     await page.mouse.move(200, 400);
     const narrow = await geometry();
-    update(3, [{ id: "first", text: "First task", status: "pending" }]);
-    const task = bar.getByRole("button", { name: "Tasks, 0/1" });
+    update(13, items);
     await task.waitFor();
     assert.deepEqual(await geometry(), narrow, "the first task does not shift the strip or capsules at 390 px");
     await task.press("Enter");
@@ -745,7 +756,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
   const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "idle", "long", "unpeek", "panel", "unpanel", "sheet", "unsheet", "overflow"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
   for (const scheme of ["light", "dark"]) {
-    await captureTaskStrip(base, browser, frames.closed, shots, scheme);
+    await captureTaskStrip(base, browser, frames, shots, scheme);
     const actions = [];
     let send, peek = 0, sheet = false;
     await withScene(browser, base, frames.closed, async (page, reader) => {
