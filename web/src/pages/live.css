@@ -41,7 +41,7 @@ body { margin: 0; background-color: var(--page); }
   padding: var(--theme-connection-padding);
   background: var(--floating);
   border-radius: var(--theme-radius-card);
-  box-shadow: var(--theme-raised-surface-shadow);
+  box-shadow: var(--theme-light-card-shadow);
 }
 .connection-logo svg { display: block; width: var(--connection-logo); height: auto; margin: 0 auto var(--theme-connection-logo-space); color: var(--theme-brand); }
 #title { margin: 0; font-size: var(--theme-title-size); line-height: var(--theme-title-line); font-weight: var(--theme-semibold); letter-spacing: var(--theme-tracking-heading); }

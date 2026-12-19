@@ -89,7 +89,7 @@
 .cb-msg-copy-result { position: absolute; inset: auto auto 100% 0; pointer-events: none; white-space: nowrap; z-index: 1; }
 .cb-msg-copy-result:not(:empty) {
   padding: var(--theme-space-2) var(--theme-space-6); border-radius: var(--theme-radius-small);
-  color: var(--theme-text); background: var(--theme-floating); box-shadow: var(--theme-raised-surface-shadow);
+  color: var(--theme-text); background: var(--theme-floating); box-shadow: var(--theme-light-card-shadow);
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .cb-msg-react { padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-round); display: flex; align-items: center; gap: var(--theme-space-4); }
@@ -218,7 +218,7 @@
   pointer-events: auto; margin: 0 auto var(--theme-space-12);
   display: flex; align-items: center; gap: var(--theme-space-10); padding: var(--theme-space-10) var(--theme-space-12);
   width: max-content; max-width: min(var(--theme-toast-width), calc(100% - 2 * max(0px, var(--theme-space-16) - var(--cb-pane-inset))));
-  background: var(--card); border-radius: var(--theme-radius-card); box-shadow: var(--theme-raised-surface-shadow);
+  background: var(--card); border-radius: var(--theme-radius-card); box-shadow: var(--theme-light-card-shadow);
 }
 .cb-main-area:has(+ .cb-dock:empty) .cb-toast-layer > .toast { margin-block-end: var(--theme-toast-empty-bottom); }
 .toast > .ico { width: var(--theme-toast-icon-size); height: var(--theme-toast-icon-size); color: var(--work-good); }

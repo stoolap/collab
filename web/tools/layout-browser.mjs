@@ -2011,9 +2011,9 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       card.style.setProperty('--theme-task-list-height', '10000px');
       const placed = max() === parseFloat(card.style.getPropertyValue('--ck-room')) && max() < 700;
       card.style.removeProperty('--theme-task-list-height');
-      // As Tern's pop: no border, the card radius, and the tray's raised shadow.
+      // The painted line does not add a layout border to the card.
       const probe = card.appendChild(document.createElement('i'));
-      probe.style.boxShadow = 'var(--theme-raised-surface-shadow)';
+      probe.style.boxShadow = 'var(--theme-light-card-shadow)';
       probe.style.borderRadius = 'var(--theme-radius-card)';
       const style = getComputedStyle(card), want = getComputedStyle(probe);
       const edge = style.borderTopWidth === '0px' && style.boxShadow === want.boxShadow && style.borderRadius === want.borderRadius;

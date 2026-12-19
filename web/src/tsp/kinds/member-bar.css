@@ -166,7 +166,7 @@
   left: clamp(0px, var(--cb-member-detail-anchor, 0px), max(0px, 100% - var(--theme-member-detail-width)));
   max-height: min(var(--theme-member-detail-height), calc(100dvh - var(--cb-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-16)));
   display: flex; flex-direction: column; border-radius: var(--theme-radius-card); background: var(--theme-floating);
-  box-shadow: var(--theme-raised-surface-shadow); overflow-wrap: anywhere;
+  box-shadow: var(--theme-light-card-shadow); overflow-wrap: anywhere;
 }
 .cb-member-detail-head {
   position: relative; flex: none; display: flex; align-items: start; justify-content: space-between;
