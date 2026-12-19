@@ -79,6 +79,7 @@
 .cb-picker-fact.cb-picker-fh { overflow: visible; font: var(--theme-semibold) var(--theme-badge-size) / var(--theme-badge-line) var(--cb-sans); color: var(--cb-t3); }
 .cb-picker-list { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cb-picker-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: var(--theme-space-2) 0 var(--theme-space-8); }
+.cb-picker.no-query .cb-picker-head ~ .cb-picker-body .cb-picker-main > .cb-picker-list:first-child > .cb-picker-scroll { padding-top: var(--theme-space-8); }
 .cb-picker-rows { position: relative; margin: 0 var(--theme-space-8); }
 .cb-picker-row { position: relative; display: flex; align-items: center; gap: var(--theme-space-10); height: 36px; padding: 0 var(--theme-space-10) 0 var(--theme-space-12); border-radius: var(--theme-radius-small); white-space: nowrap; }
 .cb-picker.lay-cards .cb-picker-row:not(.grp) { height: 54px; }

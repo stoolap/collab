@@ -145,12 +145,24 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
   })()`);
   const count = () => evaluate(`${root}.querySelector('.cb-picker-count').textContent`);
   const draw = (dark = false) => evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
-  for (const width of [1100, 390, 360]) for (const dark of [false, true]) {
+  const topGap = () => evaluate(`(() => {
+    const root = ${root}, rect = s => root.querySelector(s).getBoundingClientRect();
+    return rect('.cb-picker-row').top - rect('.cb-picker-head').bottom;
+  })()`);
+  for (const width of [1440, 390, 360]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await move(0, 0);
     await draw(dark);
     const scheme = dark ? "dark" : "light";
-    if (width === 1100) {
+    assert.equal(await topGap(), 8, `Members ${width}px ${scheme}: gap below the head`);
+    assert.equal(await evaluate(`(() => {
+      const root = ${root}, scroller = root.querySelector('.cb-picker-scroll');
+      scroller.scrollTop = scroller.scrollHeight;
+      const gap = scroller.getBoundingClientRect().bottom - root.querySelector('.cb-picker-row:last-child').getBoundingClientRect().bottom;
+      scroller.scrollTop = 0;
+      return gap;
+    })()`), 8, `Members ${width}px ${scheme}: gap after the last row at the end of the list`);
+    if (width === 1440) {
       assert.equal(await count(), "24 models");
       assert.equal((await fill())[0], "rgba(0, 0, 0, 0)", "Close has no fill at rest");
       if (shots) await capture(`members-head-${scheme}`);
@@ -169,7 +181,7 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
         return getComputedStyle(root.querySelector('.cb-picker-count')).display === 'none'
           && title.scrollWidth <= title.clientWidth && close.right <= sheet.right;
       })()`), "the narrow picker hides the count before cutting the title or Close");
-      if (shots && width === 390 && !dark) await capture("members-head-390");
+      if (shots && width === 390) await capture(`members-head-390-${scheme}`);
       await clickKind(".cb-picker-scopebtn");
     }
     const got = await evaluate(measure);
@@ -178,8 +190,8 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
     assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
     assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
     assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);
-    if (width === 1100) assert.ok(got.preview === 340 && got.fit, where);
-    if (width === 1100) {
+    if (width === 1440) assert.ok(got.preview === 340 && got.fit, where);
+    if (width === 1440) {
       // Focus stays in the wide rail after choosing a member, while the narrow menu closes.
       await clickKind('.cb-picker-scopes [data-v="w2"]');
       await harness("key", "Escape");
@@ -197,6 +209,7 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
   Object.assign(members.p, { title: "Model", query: "GPT", total: 24, items: models.slice(1, 4), scopes: [], size: "md" });
   await draw();
   assert.equal(await count(), "3 of 24 models");
+  assert.equal(await topGap(), 2, "Model with search keeps its gap");
   if (shots) await capture("model-head-filtered");
   Object.assign(members.p, { query: undefined, total: undefined, items: models.slice(1, 2) });
   for (const [noun, singular] of [["models", "model"], ["levels", "level"], ["messages", "message"], ["members", "member"],
@@ -207,9 +220,10 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
   }
   Object.assign(members.p, { title: "Branches", noun: "branches", items: [{ id: "main", label: "main" }] });
   await draw();
+  assert.equal(await topGap(), 8, "Branches without search has the same gap as Members");
   if (shots) await capture("branches-head-singular");
   members.p.state = "loading";
   await draw();
   assert.equal(await count(), "…");
-  console.log("Chromium: picker counts, Close hover, narrow layout, rail and preview; picker actions unchanged");
+  console.log("Chromium: picker spacing, counts, Close hover, narrow layout, rail and preview; picker actions unchanged");
 }
