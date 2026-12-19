@@ -21,6 +21,7 @@
     --sf-title-y: env(titlebar-area-y, 0px);
     --sf-title-width: env(titlebar-area-width, 100vw);
     --sf-member-bar-height: calc(var(--sf-title-y) + var(--theme-member-bar-height));
+    --sf-reader-window-trim: none;
     /* The line spans the window, not just the safe area used by the bar. */
     &::after {
       content: ""; position: absolute; inset: 0 0 auto; box-sizing: border-box; height: var(--sf-member-bar-height);
@@ -34,15 +35,15 @@
   }
   .sf-member-bar {
     top: var(--sf-title-y);
-    left: max(var(--sf-reader-left, 0px), var(--sf-title-x) - var(--sf-rail-width, 0px));
-    /* The layer already starts after the rail; the native rectangle uses viewport coordinates. */
-    right: max(0px, 100% + var(--sf-rail-width, 0px) - var(--sf-title-x) - var(--sf-title-width));
+    /* Cancel the layer's rail offset. The native rectangle does not follow either panel. */
+    left: calc(var(--sf-title-x) - var(--sf-rail-width, 0px));
+    right: auto;
+    width: var(--sf-title-width);
     grid-template-columns: minmax(0, 7fr) minmax(var(--theme-space-16), 1fr) minmax(var(--theme-member-task-overlay-min), 2fr);
     border-block-end-color: transparent;
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .sf-member-bar::before { content: none; }
   .sf-member-bar > :is(.sf-member-strip-wrap, .sf-member-task, .sf-checklist, .sf-member-detail) {
     -webkit-app-region: no-drag;
     app-region: no-drag;

@@ -78,31 +78,45 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       return box;
     };
     const divider = async () => {
-      const { x, y, width, color, topRule } = await reader.evaluate(el => {
+      const { x, y, width, color, topRules, panels } = await reader.evaluate(el => {
         const area = el.getBoundingClientRect();
         const bar = el.querySelector(".sf-member-bar");
+        const tree = el.querySelector(".sf-file-sheet[data-beside]:not(.sf-hidden) .sf-file-card");
+        const panels = tree ? [el.querySelector(".sf-rail"), tree].filter(Boolean).map(panel => {
+          const { left, width } = panel.getBoundingClientRect();
+          return { x: Math.floor(left - area.x + width / 2), fill: getComputedStyle(panel).backgroundColor };
+        }) : [];
         return { x: area.x, y: bar.getBoundingClientRect().bottom - 1, width: area.width,
-          color: getComputedStyle(el, "::after").borderBottomColor, topRule: getComputedStyle(bar, "::before").content };
+          color: getComputedStyle(el, "::after").borderBottomColor,
+          topRules: [el, bar].map(part => getComputedStyle(part, "::before").content), panels };
       });
-      assert.equal(topRule, "none", "the app does not add a rule at the top of the caption");
-      const line = await page.screenshot({ clip: { x, y, width, height: 1 }, scale: "css" });
-      const mismatch = await page.evaluate(async ({ png, color }) => {
+      assert.deepEqual(topRules, ["none", "none"], "the app does not add a rule at the top of the caption");
+      const line = await page.screenshot({ clip: { x, y, width, height: 2 }, scale: "css" });
+      const mismatch = await page.evaluate(async ({ png, color, panels }) => {
         const image = new Image();
         image.src = `data:image/png;base64,${png}`;
         await image.decode();
         const canvas = document.createElement("canvas");
         canvas.width = image.width;
-        canvas.height = 2;
+        canvas.height = 3;
         const ctx = canvas.getContext("2d");
         ctx.drawImage(image, 0, 0);
         ctx.fillStyle = color;
-        ctx.fillRect(0, 1, canvas.width, 1);
-        const expected = ctx.getImageData(0, 1, 1, 1).data;
+        ctx.fillRect(0, 2, 1, 1);
+        const expected = ctx.getImageData(0, 2, 1, 1).data;
         const data = ctx.getImageData(0, 0, canvas.width, 1).data;
         const i = data.findIndex((value, i) => value !== expected[i % 4]);
-        return i === -1 ? null : { x: Math.floor(i / 4), actual: [...data.slice(i - i % 4, i - i % 4 + 4)], expected: [...expected] };
-      }, { png: line.toString("base64"), color });
-      assert.equal(mismatch, null, `the bottom rule spans the window: ${JSON.stringify(mismatch)}`);
+        if (i !== -1) return { row: 0, x: Math.floor(i / 4), actual: [...data.slice(i - i % 4, i - i % 4 + 4)], expected: [...expected] };
+        for (const { x, fill } of panels) {
+          ctx.fillStyle = fill;
+          ctx.fillRect(0, 2, 1, 1);
+          const expected = [...ctx.getImageData(0, 2, 1, 1).data];
+          const actual = [...ctx.getImageData(x, 1, 1, 1).data];
+          if (actual.some((value, i) => value !== expected[i])) return { row: 1, x, actual, expected };
+        }
+        return null;
+      }, { png: line.toString("base64"), color, panels });
+      assert.equal(mismatch, null, `one bottom rule spans the window: ${JSON.stringify(mismatch)}`);
     };
     const theme = async scheme => {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "reduce" });
@@ -180,22 +194,34 @@ export async function verifyTitlebar(base, context, corpus, shots) {
       await divider();
       await capture(page, shots, `emulated-${platform.toLowerCase()}-narrow`);
     }
-    await page.setViewportSize(desktop);
-    const macWidth = desktop.width - mac.reserved - captionGutter;
+    const expandedDesktop = { ...desktop, width: 1280 };
+    await page.setViewportSize(expandedDesktop);
+    const macWidth = expandedDesktop.width - mac.reserved - captionGutter;
     await reader.evaluate((el, width) => el.style.setProperty("--sf-title-width", `${width}px`), macWidth);
+    const desktopMac = { ...mac, width: macWidth };
+    const steadyBar = await bounds(desktopMac);
+    const toolbar = reader.locator(".sf-rail");
+    await toolbar.getByRole("button", { name: "Expand toolbar" }).click();
+    assert.deepEqual(await bounds(desktopMac), steadyBar, "expanding the toolbar does not move the titlebar");
     const folder = reader.locator('[data-id="dock.line.bar.extras.folder"]');
     await folder.click();
     const files = reader.locator(".sf-file-sheet[data-beside]");
     await files.locator('.sf-file-row[title="fixtures"]').waitFor();
-    const barWithFiles = await bounds({ ...mac, width: macWidth });
+    const barWithFiles = await bounds(desktopMac);
+    assert.deepEqual(barWithFiles, steadyBar, "opening the project tree does not move the titlebar");
     const dividerBottom = barWithFiles.y + barWithFiles.height;
     assert.equal((await railBox()).y, dividerBottom, "the rail starts below the divider with left caption controls");
     assert.equal((await files.boundingBox()).y, dividerBottom,
       "the project tree starts below the member bar divider");
-    await divider();
-    await capture(page, shots, "emulated-mac-files");
+    for (const scheme of ["light", "dark"]) {
+      await theme(scheme);
+      await divider();
+      await capture(page, shots, `emulated-mac-files-${scheme}`);
+    }
     await folder.click();
     await files.waitFor({ state: "hidden" });
+    await toolbar.getByRole("button", { name: "Collapse toolbar" }).click();
+    assert.deepEqual(await bounds(desktopMac), steadyBar, "closing both panels does not move the titlebar");
     await worker.hover();
     const card = bar.getByRole("group", { name: "@pebble details" });
     await card.getByText("headers.csv", { exact: false }).waitFor();
