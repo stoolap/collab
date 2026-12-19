@@ -10,7 +10,7 @@
 .sf-rail-brand b { color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
 .sf-rail > * { flex: none; }
 /* The open rail lays out at its full width while it grows; the rail's edge clips it, so no label wraps mid-way. */
-.sf-rail[data-expanded] > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
+.sf-rail:is([data-expanded], [data-moving="close"]) > * { min-width: calc(var(--sf-rail-open) - 2 * var(--theme-space-6)); }
 .sf-rail-doors, .sf-rail-status, .sf-rail-bottom { display: flex; flex-direction: column; gap: var(--theme-space-2); }
 .sf-rail-status { margin-top: auto; }
 .sf-rail-bottom { border-top: var(--theme-panel-divider); padding-top: var(--theme-space-4); margin-top: var(--theme-space-4); }
@@ -42,3 +42,10 @@
 .sf-rail-tip strong { font-weight: var(--theme-semibold); }
 .sf-rail-tip-detail { display: block; color: var(--theme-muted); }
 .sf-rail-item:is(:hover, :focus-visible) > .sf-rail-tip { display: block; }
+/* While the rail moves (rail.tsx useRailWidth), the words fade in or out and no tooltip shows. */
+.sf-rail[data-moving] .sf-rail-tip { display: none; }
+.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand b) { display: initial; }
+.sf-rail[data-moving] :is(.sf-rail-label, .sf-rail-brand b) { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
+.sf-rail[data-moving="open"] .sf-rail-count { animation: sf-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
+.sf-rail[data-moving="close"] :is(.sf-rail-label, .sf-rail-brand b) { animation-direction: reverse; }
+@keyframes sf-rail-fade { from { opacity: 0; } }

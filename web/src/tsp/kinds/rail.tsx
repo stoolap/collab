@@ -88,22 +88,34 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     return () => sizes.disconnect();
   }, [storageKey, surface]);
   const width = storageKey && max ? expanded && max === open ? open : closed : 0;
-  // A click opens or closes the rail with motion: the rail grows or shrinks, and the conversation slides along.
-  const from = useRef<{ rail: number; main?: DOMRect }>(undefined);
+  // Only a click moves the rail: it grows or shrinks, and the conversation, the dock and a left panel slide along by
+  // transform. Each start is where the eye sees it, so a second click mid-way turns back from there.
+  const from = useRef<{ rail: number; main?: DOMRect; panels: [HTMLElement, DOMRect][] }>(undefined);
   useLayoutEffect(() => {
     const el = surface.current, start = from.current;
     from.current = undefined;
     const rail = el?.querySelector<HTMLElement>(".sf-rail");
     if (!el || !start || !rail) return;
     const timing = sheetTiming(el, "slide");
-    const moving = [rail.animate([{ width: `${start.rail}px` }, { width: `${width}px` }], timing), ...start.main ? slideReader(el, start.main, timing) : []];
-    return () => moving.forEach(motion => motion.cancel());
+    const moving = [rail.animate([{ width: `${start.rail}px` }, { width: `${width}px` }], timing),
+      ...start.main ? slideReader(el, start.main, timing) : [],
+      ...start.panels.flatMap(([panel, before]) => {
+        const dx = before.left - panel.getBoundingClientRect().left;
+        return Math.abs(dx) < 1 ? [] : [panel.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing)];
+      })];
+    rail.dataset.moving = width === open ? "open" : "close";
+    moving[0].onfinish = () => delete rail.dataset.moving;
+    return () => {
+      moving.forEach(motion => motion.cancel());
+      delete rail.dataset.moving;
+    };
   }, [surface, width]);
   return { width, expanded: width === open, canExpand: max === open, toggle() {
     if (!storageKey) return;
     const el = surface.current;
     if (el && typeof el.animate === "function" && !reduceSheetMotion(el)) {
-      from.current = { rail: width, main: el.querySelector(".sf-main")?.getBoundingClientRect() };
+      from.current = { rail: el.querySelector(".sf-rail")?.getBoundingClientRect().width ?? width, main: el.querySelector(".sf-main")?.getBoundingClientRect(),
+        panels: Array.from(el.querySelectorAll<HTMLElement>(":scope > .sf-layer > .sf-overlay.side-left:not(.sf-hidden)"), panel => [panel, panel.getBoundingClientRect()]) };
     }
     const next = !expanded;
     setExpanded(next);

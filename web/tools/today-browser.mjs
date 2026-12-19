@@ -35,23 +35,30 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     if (!withRail) return;
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
+    // The opening, stopped at a tenth and at half its time (the easing does most of the move early): the rail grows,
+    // the words fade in, and the conversation and the dock slide along.
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
-    // Stop the opening early (the easing does most of the move in the first half): the rail grows and the conversation follows it.
-    const half = await reader.evaluate(el => {
-      const moving = el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity);
-      for (const motion of moving) {
-        motion.pause();
-        motion.currentTime = motion.effect.getTiming().duration / 10;
-      }
-      return { count: moving.length, rail: el.querySelector(".sf-rail").getBoundingClientRect().width };
-    });
-    assert.ok(half.count >= 3 && half.rail > 48 && half.rail < 232, `the rail, the conversation and the dock must animate open: ${JSON.stringify(half)}`);
     await page.mouse.move(380, 12);
-    await page.screenshot({ path: join(shots, "paper-kite-rail-opening.png") });
-    await reader.evaluate(el => el.getAnimations({ subtree: true }).forEach(motion => motion.playState === "paused" && motion.finish()));
+    let half;
+    for (const [part, name] of [[10, "start"], [2, "middle"]]) {
+      half = await railAt(reader, part);
+      assert.ok(half.count >= 3 && half.rail > 48 && half.rail < 232, `the rail, the conversation and the dock must animate open: ${JSON.stringify(half)}`);
+      await page.screenshot({ path: join(shots, `paper-kite-rail-opening-${name}.png`) });
+    }
+    // A second press mid-way turns back from where the rail is.
+    await rail.getByRole("button", { name: "Collapse toolbar" }).focus();
+    await page.keyboard.press("Enter");
+    const back = await rail.evaluate(el => el.getAnimations().map(motion => parseFloat(motion.effect.getKeyframes()[0].width)));
+    assert.equal(back.length, 1);
+    assert.ok(Math.abs(back[0] - half.rail) < 1, `the closing must start at ${half.rail} px, not ${back[0]} px`);
+    await railWidth(rail, 48);
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await rail.getByRole("button", { name: "Expand toolbar" }).click();
+    assert.deepEqual(await reader.evaluate(el => Array.from(el.querySelectorAll(".sf-rail, .sf-main-area, .sf-dock"), part => part.getAnimations().length)), [0, 0, 0],
+      "reduced motion opens the rail at once");
     await railWidth(rail, 232);
+    await page.mouse.move(380, 12);
     await capture(page, shots, "paper-kite-rail-expanded");
     await page.emulateMedia({ colorScheme: "dark" });
     await reader.and(page.locator('[data-theme="dark"]')).waitFor();
@@ -210,6 +217,18 @@ async function capture(page, shots, scene) {
   await page.screenshot({ path });
   const { width, height } = page.viewportSize();
   console.log(`Chromium: ${path} (live inline, ${width}×${height})`);
+}
+
+// Holds every finite motion under the reader at 1/part of its time.
+async function railAt(reader, part) {
+  return reader.evaluate((el, part) => {
+    const moving = el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity);
+    for (const motion of moving) {
+      motion.pause();
+      motion.currentTime = motion.effect.getTiming().duration / part;
+    }
+    return { count: moving.length, rail: el.querySelector(".sf-rail").getBoundingClientRect().width };
+  }, part);
 }
 
 async function railWidth(rail, width) {
