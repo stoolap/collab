@@ -666,7 +666,7 @@ impl App {
             Some((Panel::Spend, _)) => layer.push(
                 ui::overlay()
                     .key("spend")
-                    .head("Spend")
+                    .head("Usage")
                     .size(ui::OverlaySize::Lg)
                     .modal(true)
                     .prop("actions", serde_json::json!({"outside": "close"}))
@@ -1260,7 +1260,7 @@ impl App {
                     .on_click(Msg::Members),
             );
         }
-        place = place.child(ui::seg("spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
+        place = place.child(ui::seg("usage").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
         let end: Option<Node<Msg>> = if self.stop_button_visible() {
             Some(ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into())
         } else if self.replying().is_none() {

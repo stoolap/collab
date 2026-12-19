@@ -571,7 +571,7 @@ impl App {
         let members_w = width(&members);
         let mut tail = Vec::with_capacity(4);
         if area.width == 0 || area.width.saturating_sub(members_w + 6) >= 5 {
-            tail.push(Span::styled("spend", dim));
+            tail.push(Span::styled("usage", dim));
             tail.push(Span::styled(" · ", dim));
         }
         let spend_w = width(&tail);

@@ -3372,7 +3372,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     let sheet = |app: &App| {
         let view = app.view();
         let mut o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
-        assert_eq!((&o["p"]["head"], &o["p"]["actions"]["outside"]), (&serde_json::json!("Spend"), &serde_json::json!("close")));
+        assert_eq!((&o["p"]["head"], &o["p"]["actions"]["outside"]), (&serde_json::json!("Usage"), &serde_json::json!("close")));
         // the provider sections are spend_puts_each_provider_under_its_heading's
         if let Some(c) = o["c"].as_array_mut() {
             c.retain(|n| !n["p"]["key"].as_str().is_some_and(|k| k.starts_with("limits-")));
@@ -8141,13 +8141,13 @@ fn the_spend_sheet_keeps_totals_off_both_footers() {
     let text = |width| app.status_line(Rect::new(0, 0, width, 1)).spans.iter().map(|s| s.content.as_ref()).collect::<String>();
     let bar = app.composer_bar(true, Vec::new(), None).to_json().to_string();
     // in lower case, as the bar's other words
-    assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#) && bar.contains(r#""text":"spend""#), "{bar}");
+    assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#) && bar.contains(r#""text":"usage""#), "{bar}");
     for words in [&text(100), &bar] {
-        assert!(words.contains("spend") && !words.contains("Spend") && !words.contains('$') && !words.contains("tok"), "{words}");
+        assert!(words.contains("usage") && !words.contains("Usage") && !words.contains('$') && !words.contains("tok"), "{words}");
     }
     let narrow = text(26);
-    assert!(narrow.width() <= 26 && narrow.contains("spend"), "{narrow}");
-    assert!(!text(10).contains("spend") && !text(4).contains("spend"));
+    assert!(narrow.width() <= 26 && narrow.contains("usage"), "{narrow}");
+    assert!(!text(10).contains("usage") && !text(4).contains("usage"));
     let sheet = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     for want in ["Reported USD", "Recorded tokens", "Unmeasured", "12.4M in (98% cached) · 88k out"] {
         assert!(sheet.contains(want), "{want}: {sheet}");

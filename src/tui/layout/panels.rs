@@ -37,7 +37,7 @@ impl App {
                     lines = self.keys_lines(area.width.saturating_sub(2) as usize);
                     " Help · ↑↓ scroll · Esc closes "
                 }
-                // what the group spent, as tern's Spend window: the totals,
+                // what the group spent, as Tern's Usage window: the totals,
                 // the account's limits, costs over time and daily turns
                 Panel::Spend => {
                     let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
@@ -46,7 +46,7 @@ impl App {
                     self.spend_panel_totals(w, &members, &merges, &tasks, &mut lines);
                     self.spend_panel_charts(area, &merges, &mut lines, &mut context_hits);
                     self.spend_panel_members(w, &members, &mut lines, &mut spend_hits);
-                    " Spend · ↑↓ scroll · Esc closes · ←→ show usage · Enter hides usage · click a chart name to filter "
+                    " Usage · ↑↓ scroll · Esc closes · ←→ show details · Enter hides details · click a chart name to filter "
                 }
                 Panel::Members
                 | Panel::Member(_)

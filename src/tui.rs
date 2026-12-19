@@ -1291,7 +1291,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "clear every member's context, the stream and the board (open, claimed and scheduled tasks are dropped); /clear @ann: only ann's context. A member in a turn is cleared after it; tasks in review, finished tasks, branches and spend stay",
     ),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
-    ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
+    ("/usage", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
     ("/web", "open this group in a browser"),
 ];

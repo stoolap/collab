@@ -265,6 +265,7 @@ fn spend_draws_the_costs_the_limits_and_activity() {
     let text = screen("spend", 80, 70, false).unwrap();
     assert!(!text.contains("tool calls per 10 minutes"), "{text}");
     for said in [
+        "Usage · ↑↓ scroll · Esc closes · ←→ show details · Enter hides details",
         "Usage · $8.60 · 3.5M tok",
         "Reported USD per merge · $3.15 (mean of 4)",
         "│OpenAI   ",

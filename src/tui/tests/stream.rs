@@ -1062,12 +1062,12 @@ fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
         let x = line[..line.find(label).unwrap()].chars().count() as u16;
         app.handle(Ev::Click(x + 1, y as u16));
     };
-    // the members and the spend are the status line's, at the top
+    // Members and Usage are in the status line at the top.
     click(&mut app, "Ctrl+O members");
     assert!(matches!(app.panel, Some((Panel::Members, _))));
     app.panel = None;
     app.agents[0].on_turn_end(Some(1.75), 0);
-    click(&mut app, "spend");
+    click(&mut app, "usage");
     assert!(matches!(app.panel, Some((Panel::Spend, _))));
     app.panel = None;
     click(&mut app, "✉ messages");

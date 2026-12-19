@@ -38,7 +38,7 @@ const GRID_INSET: u32 = 78;
 const WEEKDAYS: [&str; 7] = ["M", "", "W", "", "F", "", ""];
 const METRIC: &str = "Recorded member turns per local day";
 const LOADING: &str = "Loading activity history…";
-const UNAVAILABLE: &str = "Could not read activity history. Reopen Spend to retry.";
+const UNAVAILABLE: &str = "Could not read activity history. Reopen Usage to retry.";
 
 type Counts = BTreeMap<NaiveDate, u64>;
 
@@ -86,7 +86,7 @@ impl Activity {
         *self.0.get_mut() = match store.activity_days(first_day(today, WEEKS), today, &Local) {
             Ok(counts) => History::Ready { counts, cache: None },
             Err(e) => {
-                crate::log!("Could not read Spend activity: {e}");
+                crate::log!("Could not read Usage activity: {e}");
                 History::Unavailable(UNAVAILABLE)
             }
         };

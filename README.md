@@ -127,7 +127,7 @@ Use `!@name` to interrupt one member before writing to it. Enter
 ### Follow a turn
 
 - The turn receipt shows elapsed time and, when known, tokens and cost.
-  The [Spend section](#providers-and-sign-in) explains what the cost covers.
+  The [Usage section](#providers-and-sign-in) explains what the cost covers.
 - After 20 seconds without progress, the member line shows what collab
   knows. An OpenAI retry can show the reason and a countdown. Other
   providers can show a general wait message. Work may still be running.
@@ -226,7 +226,7 @@ compact between turns to limit context growth.
 | `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
 | `/restart` | rebuild collab (in its own repository) and start the members again |
-| `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |
+| `/usage`, `/tape` | open Usage (`/spend` and `/cost` also work); open the Work Tape of calls and task stages |
 | `/export 12`, `/export` | write task 12's thread or all messages to Markdown |
 | `/copy`, `/uses` | copy from a message or show command use |
 | `/recap` | write one line on the current work, its progress and the next step |
@@ -296,7 +296,7 @@ stands, and gives one next step if known. It comes once until there is news agai
 model writes it (else the first member whose model can) from a short,
 masked list of the group's records, in one request of a few hundred
 tokens with no tools and no member's conversation; the request counts
-in `/spend`. With no such member, or when the request fails, collab
+in `/usage`. With no such member, or when the request fails, collab
 writes the line from the records itself. `/stop` and your next message
 stop a recap under way. Set
 `COLLAB_RECAP=0` to turn it off, or `COLLAB_RECAP_IDLE` to a number of
@@ -312,7 +312,7 @@ time, also when it is off. Only you see the line: no member reads it.
   failures that need attention, then working members. Idle, queued and
   exited members come after those. Equal priorities keep the group
   order. Tray cards can show a short reason for a failure.
-- Tern's **spend** button opens Spend. Member notices stay
+- Tern's **usage** button opens Usage. Member notices stay
   visible between tool calls. Buttons with a supported shortcut show
   its key. Poll and effort colors follow the active theme. The task
   checklist above the composer shows only while an open, held,
@@ -469,7 +469,7 @@ default model or the first listed model if there is no default. Later,
 **Claude Code.** collab starts Claude Code (`claude -p`) for each member.
 Claude Code uses its own sign-in: a Claude subscription, a Console
 account or `ANTHROPIC_API_KEY`. collab finds which one it uses and shows
-it in Spend.
+it in Usage.
 
 **OpenAI.** collab runs OpenAI members in its own harness. Enter
 `/login openai` and choose **Sign in with ChatGPT** or
@@ -549,7 +549,7 @@ prefix. A move between providers or between saved endpoints starts a new
 conversation.
 `/effort @name high` sets how hard a member thinks.
 
-**Spend.** `/spend` separates USD reported by active providers from
+**Usage.** `/usage` separates USD reported by active providers from
 recorded tokens for members without a dollar report. Reported USD is an
 API-equivalent estimate, not a bill, and the USD total covers only the
 members that report it. Historical dollar charts are also partial. Each
@@ -557,7 +557,7 @@ provider's section shows the current sign-in, with plan limits or separate
 API usage details. Turn receipts do not estimate a dollar cost for
 subscription or quota usage. An OpenAI receipt counts the turn's
 requests, not its suggestion or `/btw` requests.
-For a ChatGPT plan, Spend shows the plan's limits when an installed `codex`
+For a ChatGPT plan, Usage shows the plan's limits when an installed `codex`
 program is signed in to the same ChatGPT account. Otherwise it shows a link
 to the ChatGPT usage page. collab does not need `codex`.
 For Antigravity, it shows how much of each weekly quota is used and when
@@ -565,8 +565,8 @@ it resets, if reported. The stream warns when a quota group goes above
 80% and again when it runs out. Open an Antigravity member's row to see
 its input, cached, and output tokens across recorded Antigravity turns.
 The total excludes older turns with no provider and turns on another
-provider. Spend does not estimate dollars for Antigravity. For Others
-members, Spend shows tokens, not a cost. The context
+provider. Usage does not estimate dollars for Antigravity. For Others
+members, Usage shows tokens, not a cost. The context
 chart shows members from all providers on one axis.
 [docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
 

@@ -490,6 +490,9 @@ fn sdk_web_screen_corpus() {
     let mut browser = staged("message").unwrap();
     browser.surface.browser = true;
     save("browser-reply", record_as(&temp.path().join("browser-reply"), &mut browser, SurfaceOptions::inline()), "\"ref\":\"reply:");
+    let mut browser = staged("spend").unwrap();
+    browser.surface.browser = true;
+    save("browser-spend", record_as(&temp.path().join("browser-spend"), &mut browser, SurfaceOptions::inline()), "layer.spend");
     save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
     let mut app = staged("group").unwrap();
@@ -636,7 +639,10 @@ fn sdk_web_screen_corpus() {
         }
         out
     };
-    let same = ageless(&dock) == ageless(include_str!("../../../../web/fixtures/dock.jsonl"));
+    // The recording predates the label change. Keep testing that the old wire ID works.
+    let recorded = include_str!("../../../../web/fixtures/dock.jsonl")
+        .replace(r#""id":"dock.line.bar.extras.spend","k":"seg","p":{"text":"spend""#, r#""id":"dock.line.bar.extras.spend","k":"seg","p":{"text":"usage""#);
+    let same = ageless(&dock) == ageless(&recorded);
     save("dock", dock, "omp.hud.activity");
     assert!(same, "web/fixtures/dock.jsonl is not this dock: copy a fresh export over it");
 

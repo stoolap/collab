@@ -12,7 +12,7 @@ const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
   { key: "unread", group: "doors", label: "Messages", count: true },
   { key: "crew", group: "doors", label: "Members", count: true },
-  { key: "spend", group: "doors", label: "Spend" },
+  { key: "spend", group: "doors", label: "Usage" },
   { key: /^poll\d+$/, group: "status" },
   { key: "paused", group: "status" },
   { key: /^context\..+$/, group: "status", icon: "brain" },
