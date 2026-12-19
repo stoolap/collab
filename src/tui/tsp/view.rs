@@ -640,7 +640,18 @@ impl App {
                             false => vec![ui::span(who).style(ui::Token::Muted)],
                         };
                         let serial = e.serial;
-                        ui::item(who).key(serial).detail(first).value(when).on_select(move |_| Msg::Entry(serial, EntryAction::Read)).into()
+                        let mut item = ui::item(who).key(serial).detail(first).value(when).on_select(move |_| Msg::Entry(serial, EntryAction::Read));
+                        if web {
+                            let member = match e.kind {
+                                Kind::Post { .. } => Some(e.who.as_str()),
+                                Kind::Info | Kind::Error => e.agent.and_then(|a| self.agents.get(a)).map(|a| a.name.as_str()),
+                                _ => None,
+                            };
+                            if let Some(name) = member {
+                                item = item.prop("mark", self.member_mark(name));
+                            }
+                        }
+                        item.into()
                     })
                     .collect();
                 let body: Node<Msg> = if mine.is_empty() {

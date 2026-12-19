@@ -92,7 +92,10 @@ fn the_other_picker_rows_keep_their_labels_details_and_plain_style() {
 fn web_member_faces_share_a_palette_across_messages_members_and_mentions() {
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
-    let i = app.entry("bob", None, Kind::Post { to_me: false }, "Ready.".into(), String::new());
+    let i = app.entry("bob", None, Kind::Post { to_me: true }, "Ready.".into(), String::new());
+    let old = app.entry("departed", None, Kind::Post { to_me: true }, "Earlier.".into(), String::new());
+    let failure = app.entry("collab", Some(0), Kind::Error, "Alice did not start.".into(), String::new());
+    app.surface.unseen_failures.insert(0, (failure, "The member did not start."));
     let expected = serde_json::json!({"text": "bob", "seed": "bob", "variant": "pixel", "palette": 1});
     for browser in [false, true] {
         app.surface.browser = browser;
@@ -105,6 +108,22 @@ fn web_member_faces_share_a_palette_across_messages_members_and_mentions() {
         let picker = app.members_picker().to_json();
         let scope = picker["p"]["scopes"].as_array().unwrap().iter().find(|scope| scope["id"] == "bob").unwrap();
         assert_eq!(scope["mark"], if browser { expected.clone() } else { serde_json::json!({"text": "bob"}) });
+
+        app.panel = Some((Panel::Inbox, 0));
+        let now = Instant::now();
+        let view = if browser { app.view_for_web(None, now, &[]) } else { app.view_for_tern(None, now) };
+        let layer = view.regions()[2].unwrap().child_nodes()[0].to_json();
+        let list = keyed(&layer, "posts");
+        for (index, mark) in [
+            (i, expected.clone()),
+            (old, serde_json::json!({"text": "departed", "seed": "departed", "variant": "pixel"})),
+            (failure, serde_json::json!({"text": "alice", "seed": "alice", "variant": "pixel", "palette": 0})),
+        ] {
+            let row = list["c"].as_array().unwrap().iter().find(|row| row["p"]["key"] == app.entries[index].serial).unwrap();
+            assert_eq!(row["k"], "item");
+            assert_eq!(row["p"]["mark"], if browser { mark } else { Value::Null });
+        }
+        app.panel = None;
 
         app.input.set("@".into());
         let rows = completion_rows(app.view());

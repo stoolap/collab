@@ -402,6 +402,13 @@ async function capturePanels(base, browser, corpus, shots) {
       const handle = card.getByRole("separator", { name: "Resize panel" });
       await railWidth(rail, 48);
       await panelWidth(panel, 400);
+      const cedar = panel.getByRole("option", { selected: true }).filter({ hasText: "@cedar" });
+      const face = cedar.locator(".av-pixel-mark");
+      await fullyShown(face, "My messages row avatar");
+      assert.equal((await face.boundingBox()).width, 16);
+      assert.equal(await face.getAttribute("data-avatar-palette"), "0");
+      assert.equal(await face.getAttribute("aria-hidden"), "true");
+      assert.match(await cedar.locator(".sf-item-value").innerText(), /new · (09:16|9:16)/);
       await capture(page, shots, `paper-kite-inbox-default-${scheme}`);
       await capturePanelSeam(page, reader, panel, handle, shots, scheme);
 
