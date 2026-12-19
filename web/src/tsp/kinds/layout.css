@@ -56,7 +56,7 @@
   --sf-reader-start: calc(var(--sf-rail-width, 0px) + var(--sf-reader-left, 0px));
   font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
   font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px;
-  /* The app window draws the top edge and its junctions; a browser tab already has a toolbar edge. */
+  /* The app window draws the top edge; a browser tab already has a toolbar edge. */
   @media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
     --sf-reader-window-trim: "";
   }
@@ -66,7 +66,7 @@
   content: var(--sf-reader-window-trim, none); position: absolute; top: 0; left: var(--sf-reader-start); right: var(--sf-reader-right, 0px);
   border-top: var(--theme-panel-divider); pointer-events: none;
 }
-/* Keep the rule under a moving panel. The panel draws its junction at its visible edge. */
+/* Keep the rule under a moving panel. Its border meets the rule at the visible edge. */
 .sf-reader:has(> .sf-layer > .sf-file-sheet[data-beside]:not(.sf-hidden))::before { left: var(--sf-rail-width, 0px); }
 .sf-reader:has(> .sf-layer > .sf-overlay.side-right[data-beside]:not(.modal, .inset, .sf-hidden))::before { right: 0; }
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }

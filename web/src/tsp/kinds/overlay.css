@@ -98,27 +98,12 @@
 .sf-overlay.at-side.inset > .sf-ov-card { border-radius: var(--theme-radius-card); }
 /* A flush panel beside the Reader has a single seam, not a floating frame. */
 .sf-overlay[data-beside]:not(.modal, .inset):is(.sf-file-sheet, .side-right) {
-  --sf-junction-radius: var(--theme-reader-corner-radius);
-  & > .sf-ov-card { box-shadow: none; }
+  & > .sf-ov-card { box-shadow: none; background: var(--theme-docked-panel); }
   &.side-left > .sf-ov-card { border-right: var(--theme-panel-divider); }
   &.side-right > .sf-ov-card { border-left: var(--theme-panel-divider); }
   & > .sf-ov-card > .sf-ov-head { box-shadow: none; }
-  /* Extend the panel's surface behind the Reader's corner. Both parts follow the sliding card. */
-  & > .sf-ov-card::before, & > .sf-ov-card::after {
-    content: var(--sf-reader-junction-trim, var(--sf-reader-window-trim, none)); position: absolute; top: 0; width: var(--sf-junction-radius); height: var(--sf-junction-radius);
-    pointer-events: none;
-  }
-  & > .sf-ov-card, & > .sf-ov-card::before { background: var(--theme-docked-panel); }
-  & > .sf-ov-card::after { background: var(--page); border-top: var(--theme-panel-divider); }
-  &.side-left > .sf-ov-card {
-    &::before, &::after { left: 100%; }
-    &::after { border-left: var(--theme-panel-divider); border-top-left-radius: var(--sf-junction-radius); }
-  }
   &.side-right > .sf-ov-card {
-    &::before, &::after { right: 100%; }
-    &::after { border-right: var(--theme-panel-divider); border-top-right-radius: var(--sf-junction-radius); }
-    /* Draw the active grip on the card's border, below the window junction. */
-    &[data-panel-resize]::before, &[data-panel-resize]::after { z-index: 2; }
+    /* Draw the active grip on the card's border. */
     & > .sf-panel-resize > .sf-split-grip { position: absolute; top: 0; left: calc(var(--theme-space-3) - var(--theme-space-1)); }
     & > .sf-panel-resize:not(:hover, :focus-visible, .held) > .sf-split-grip { visibility: hidden; }
     @media (forced-colors: none) {

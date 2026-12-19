@@ -33,6 +33,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       }
       if (withRail) await sameDoorInk(rail, `in the closed ${scheme} rail`);
       await capture(page, shots, `paper-kite-today-${scheme}`);
+      if (withRail) await captureRailJoin(page, reader, rail, shots, `rail-${scheme}`);
     }
     if (!withRail) return;
     await page.emulateMedia({ colorScheme: "light" });
@@ -126,9 +127,11 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await settle(page);
     const closedDoor = await checkRailEdge(rail, 12);
     await capture(page, shots, "paper-kite-rail-files-closed-dark");
+    await captureRailJoin(page, reader, files.locator(".sf-file-card"), shots, "tree-dark");
     await page.emulateMedia({ colorScheme: "light" });
     await reader.and(page.locator('[data-theme="light"]')).waitFor();
     await capture(page, shots, "paper-kite-rail-files-closed-light");
+    await captureRailJoin(page, reader, files.locator(".sf-file-card"), shots, "tree-light");
     await page.setViewportSize({ ...desktop, height: 260 });
     assert.ok(await rail.locator(".sf-rail-scroll").evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop > 0; }), "the short rail scrolls");
     await checkRailEdge(rail, 12);
@@ -524,15 +527,22 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
     const [corner, rest] = await strips(shot("rest"));
     assert.deepEqual(rest.slice(8), [...divider, ...fill, ...fill], "only the card border shows at rest");
     assert.deepEqual(rest.slice(0, 4), rest.slice(4, 8), "no line on the conversation side of the border");
-    assert.deepEqual(corner.slice(8), trim ? [...fill, ...fill, ...fill] : rest.slice(8), "the corner masks the card border only in the app window");
+    assert.deepEqual(corner.slice(8), rest.slice(8), "the straight border reaches the top of the card");
     const active = [...rest.slice(0, 8), ...accent, ...rest.slice(12)];
     const checkActive = async state => {
       const [top, seam] = await strips(shot(state));
       assert.deepEqual(seam, active, `${state} draws the accent on the border and nowhere else`);
-      assert.deepEqual(top, trim ? corner : active, `${state} leaves the app-window corner clear`);
+      assert.deepEqual(top, active, `${state} reaches the top without adding a second line`);
     };
     await handle.hover();
     await checkActive("hover");
+    await page.mouse.down();
+    try {
+      assert.ok(await handle.evaluate(el => el.classList.contains("held")));
+      await checkActive("drag");
+    } finally {
+      await page.mouse.up();
+    }
     await page.mouse.move(380, 12);
     await page.keyboard.press("Tab");
     await handle.focus();
@@ -546,6 +556,37 @@ async function capturePanelSeam(page, reader, panel, handle, shots, scheme) {
   await handle.press("ArrowRight");
   await panelWidth(panel, 400);
   await handle.blur();
+}
+
+async function captureRailJoin(page, reader, edge, shots, name) {
+  const bounds = await edge.boundingBox();
+  const divider = bounds.x + bounds.width - 1;
+  const geometry = () => reader.locator(":is(.sf-main-area, .sf-dock, .sf-rail-brand, .sf-ov-head)").evaluateAll(nodes =>
+    nodes.map(el => el.getBoundingClientRect().toJSON()));
+  const tab = await geometry();
+  await reader.evaluate(el => el.style.setProperty("--sf-reader-window-trim", '""'));
+  try {
+    await settle(page);
+    assert.deepEqual(await geometry(), tab, `${name}: the top line does not change layout`);
+    const image = await page.screenshot({ clip: { x: divider - 16, y: 0, width: 32, height: 16 },
+      path: join(shots, `paper-kite-join-${name}.png`) });
+    const rows = await reader.evaluate(async (el, png) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(image, 0, 0);
+      return [0, 1].map(y => [...ctx.getImageData(15, y, 3, 1).data]);
+    }, image.toString("base64"));
+    const [top, below] = rows;
+    const [panel, line, body] = [below.slice(0, 4), below.slice(4, 8), below.slice(8)];
+    assert.notDeepEqual(line, panel, `${name}: the line is visible against the panel`);
+    assert.notDeepEqual(line, body, `${name}: the line is visible against the conversation`);
+    assert.deepEqual(top, [...panel, ...line, ...line], `${name}: the top line meets the 1 px seam`);
+  } finally {
+    await reader.evaluate(el => el.style.removeProperty("--sf-reader-window-trim"));
+  }
 }
 
 async function panelWidth(panel, width) {

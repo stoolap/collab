@@ -262,6 +262,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       ctx.fillStyle = getComputedStyle(${node(".sf-reader")}, '::before').borderTopColor;
       ctx.fillRect(0, 0, 1, 1);
       const expected = ctx.getImageData(0, 0, 1, 1).data;
+      ctx.fillStyle = getComputedStyle(${node(".sf-reader")}).backgroundColor;
+      ctx.fillRect(0, 0, 1, 1);
+      const page = ctx.getImageData(0, 0, 1, 1).data;
       const same = (x, y, color) => color.every((channel, i) => pixels[4 * (y * image.width + x) + i] === channel);
       const panels = ${JSON.stringify(panels)};
       for (const panel of panels) {
@@ -270,14 +273,14 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         panel.color = ctx.getImageData(0, 0, 1, 1).data;
       }
       for (let x = 0; x < image.width; x++) {
-        if (panels.some(panel => Math.abs(x - panel.seam) <= 11)) continue;
+        if (${moving} && panels.some(panel => Math.abs(x - panel.seam) <= 1)) continue;
         const panel = panels.find(panel => x >= panel.left && x < panel.right);
-        if (!same(x, 0, panel?.color ?? expected)) return { top: x };
-      }
-      for (const panel of panels) {
-        const x = Math.round(panel.seam);
-        if (${!moving} && !same(x, 0, panel.color)) return { square: x };
-        if (${!moving} && !same(x, 12, expected)) return { missingDivider: x };
+        const seam = panel && x === panel.seam;
+        if (!same(x, 0, seam ? expected : panel?.color ?? expected)) return { top: x };
+        if (!${moving}) {
+          const below = seam ? expected : panel?.color ?? page;
+          if (!same(x, 1, below) || !same(x, 12, below)) return { below: x };
+        }
       }
       return null;
     })()`);
@@ -296,6 +299,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       else await evaluate(`kind.accept(${JSON.stringify(smallMessages)})`);
       const card = side === "left" ? node(".sf-file-card") : messageCard;
       await wait(`${card}?.parentElement.hasAttribute('data-beside')`);
+      let tabBoxes;
       for (const mode of ["browser", "standalone"]) {
         const installed = mode !== "browser";
         if (installed) await emulateInstalled();
@@ -306,15 +310,17 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
           return { browser: matchMedia('(display-mode: browser)').matches,
             line: getComputedStyle(reader, '::before').content, backing: backing.content, corner: corner.content,
             fill: panel.backgroundColor, page: page.backgroundColor,
-            backingFill: backing.backgroundColor, radius: corner.${side === "left" ? "borderTopLeftRadius" : "borderTopRightRadius"},
+            boxes: [card, card.querySelector('.sf-ov-head'), reader.querySelector('.sf-main-area'), reader.querySelector('.sf-dock'), ${trigger}]
+              .map(el => el.getBoundingClientRect().toJSON()),
             divider: panel.${side === "left" ? "borderRightWidth" : "borderLeftWidth"} };
         })()`);
         assert.equal(look.browser, true, "Chromium runs as a browser tab");
         const content = installed ? '""' : "none";
-        assert.deepEqual([look.line, look.backing, look.corner], [content, content, content], `${mode}, ${side} panel`);
+        assert.deepEqual([look.line, look.backing, look.corner], [content, "none", "none"], `${mode}, ${side} panel`);
         assert.notEqual(look.fill, look.page);
         assert.equal(look.divider, "1px");
-        if (installed) assert.deepEqual([look.backingFill, look.radius], [look.fill, "10px"]);
+        if (installed) assert.deepEqual(look.boxes, tabBoxes, "the app-window edge does not shift content");
+        else tabBoxes = look.boxes;
         if (shots) await capture(`project-${side}-1100-${mode}-${dark ? "dark" : "light"}`);
       }
     }
@@ -338,9 +344,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         return { surface: [css.backgroundColor, css.borderRadius], shadow: css.boxShadow,
           border: [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
           edge: card.classList.contains('sf-file-card') ? css.borderRightColor : css.borderLeftColor,
-          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow],
-          cornerFill: getComputedStyle(card, '::before').backgroundColor,
-          corner: getComputedStyle(card, '::after')[card.classList.contains('sf-file-card') ? 'borderTopLeftRadius' : 'borderTopRightRadius'] };
+          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow] };
       };
       const files = ${node(".sf-file-card")}, messages = ${messageCard};
       const surface = ${node(".sf-reader")};
@@ -355,10 +359,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.deepEqual(panels.files.surface, panels.messages.surface, "the tree and Messages share the surface and radius");
     const dockedFill = panels.files.surface[0];
     assert.notEqual(dockedFill, panels.page, "the docked surface differs from the Reader");
-    assert.deepEqual([panels.files.cornerFill, panels.messages.cornerFill], [dockedFill, dockedFill]);
     assert.deepEqual(panels.files.heading, panels.messages.heading, "the panel heading lines align and match");
     assert.deepEqual(panels.files.heading.slice(1), ["0px", "none"], "docked panel headings have no horizontal divider");
-    assert.deepEqual([panels.files.corner, panels.messages.corner], ["10px", "10px"]);
     assert.equal(panels.files.edge, panels.messages.edge);
     assert.deepEqual(panels.line, ["absolute", "0px", "0px", "0px", "1px", panels.files.edge, "none"],
       "the rule sits at the Reader's very top and does not use any space or capture presses");

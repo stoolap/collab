@@ -102,22 +102,14 @@ async function verifyWindowTrim(page, engine, check, shots) {
           const corner = getComputedStyle(card, "::after");
           const backing = getComputedStyle(card, "::before");
           const panel = getComputedStyle(card);
-          return [corner.content, backing.content, left ? corner.borderTopLeftRadius : corner.borderTopRightRadius,
+          return [corner.content, backing.content,
             left ? panel.borderRightWidth : panel.borderLeftWidth];
         }) };
       }, installed);
-      const paint = installed && engine !== "webkit" ? '""' : "none";
-      const panel = [paint, paint, "10px", "1px"];
+      const panel = ["none", "none", "1px"];
       assert.deepEqual(look, { line: [installed ? '""' : "none", "1px"], panels: [panel, panel] }, `${engine} ${scheme} ${mode}: window trim`);
       await check(true, scheme);
-      if (shots) {
-        const shot = label => capture(page, join(shots, `trim-${engine}-${scheme}-${mode}-${label}.png`));
-        await shot("after");
-        // Restore the former shared trim rule for a before image of the same frame.
-        await page.evaluate(() => document.documentElement.removeAttribute("data-desktop-apple-webkit"));
-        await shot("before");
-        if (engine === "webkit") await page.evaluate(() => document.documentElement.setAttribute("data-desktop-apple-webkit", ""));
-      }
+      if (shots) await capture(page, join(shots, `trim-${engine}-${scheme}-${mode}.png`));
     }
   }
 }
@@ -136,7 +128,7 @@ async function captureSafariBody(page, shots) {
       await page.emulateMedia({ colorScheme: scheme });
       const shot = label => capture(page, join(shots, `safari-body-${width}-${scheme}-${label}.png`));
       await shot("after");
-      // Restore only the old body color. Leave Safari's window trim in place.
+      // Restore only the old body color.
       await page.evaluate(() => { document.body.style.backgroundColor = "var(--theme-docked-panel)"; });
       await shot("before");
       await page.evaluate(() => document.body.style.removeProperty("background-color"));
