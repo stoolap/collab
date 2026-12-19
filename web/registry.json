@@ -11,7 +11,7 @@
     "chart": ["cells","cols","key","kind","last","marks","role","rows","series","size","summary","tips","unit"],
     "checklist": ["key","mode","phases","role"],
     "code": ["actions","key","lang","numbers","text","tone"],
-    "col": ["actions","align","at","chatPart","follow","gap","grow","hidden","item","key","kind","look","meta","name","now","peek","quiet","ref","role","start","status","tone","waiting"],
+    "col": ["actions","align","at","chatPart","detail","follow","gap","grow","hidden","item","key","kind","look","meta","name","now","peek","quiet","ref","role","start","status","tone","waiting"],
     "diff": ["hunks","key","path","text"],
     "editor": ["anchor","aria","cursor","decor","ghost","key","maxLines","placeholder","readonly","ref","role","sendable","text","variant"],
     "effort": ["key","level","shrink","title"],

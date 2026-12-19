@@ -125,7 +125,7 @@ impl App {
         let quiet = self.quiet();
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|(_, a, _)| a.name == n) {
-            Some((_, a, failure)) => Some(self.peek_at(a, board, *failure, Msg::Peek(String::new()))),
+            Some((_, a, failure)) => Some(self.peek_at(a, board, *failure)),
             None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.job_tail(n))),
         });
         let mut tray = ui::col()
@@ -160,7 +160,7 @@ impl App {
     pub(super) fn member_bar(&self, board: &str) -> Node<Msg> {
         let members = self.agents.iter().enumerate().filter(|(_, a)| !a.removed);
         let chosen = self.surface.member_bar_peek.as_ref().and_then(|(name, show)| members.clone().find(|(_, a)| &a.name == name).map(|(i, a)| (i, a, *show)));
-        let peek = chosen.map(|(i, a, _)| self.peek_at(a, board, self.member_failure(i, a), Msg::MemberBarPeek { name: String::new(), show: false }));
+        let peek = chosen.map(|(_, a, _)| self.member_bar_detail(a, board));
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         ui::col()
             .key("member-bar")
@@ -248,7 +248,7 @@ impl App {
     /// The closer look at a member's card, inside the tray: its name, what
     /// it holds, its turn's time and its buttons, then the task it holds
     /// and its last tool calls, the running one timed live.
-    fn peek_at(&self, a: &Agent, board: &str, failure: Option<&str>, close: Msg) -> Node<Msg> {
+    fn peek_at(&self, a: &Agent, board: &str, failure: Option<&str>) -> Node<Msg> {
         let (status, _) = tray_status(a, failure.is_some());
         let working = matches!(a.status, Status::Working | Status::Asking);
         let me = format!("@{}", a.name);
@@ -283,7 +283,7 @@ impl App {
             head = head.child(ui::button("Steer").key("steer").on_click(Msg::Steer(a.name.clone())));
             head = head.child(ui::button("Stop turn").key("stop").on_click(Msg::Stop(a.name.clone())));
         }
-        head = head.child(ui::button("×").key("close").on_click(close));
+        head = head.child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
         let mut peek = ui::col().key("peek").role("omp.tray.peek").prop("ref", a.name.clone()).child(head);
         let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
         if let Some((id, _, title)) = owned {
@@ -292,8 +292,7 @@ impl App {
             );
         }
         // its last calls, newest first: the one at work shows unscrolled
-        let i = crate::runtime::agents::find(&self.agents, &a.name);
-        let all: Vec<usize> = (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_))).collect();
+        let (count, tail) = self.member_tool_tail(a);
         // what it has cost so far, as an inspector would say it (poll 11):
         // its tokens of its window, its spend, its calls in the stream, its
         // branch against the main checkout
@@ -304,8 +303,8 @@ impl App {
         facts.extend(self.member_usage(a).map(super::super::MemberUsage::detail));
         facts.extend(super::super::requests(a));
         facts.extend(self.openai_limits(a).map(|text| self.surface.web_clock_suffix(text)));
-        if !all.is_empty() {
-            facts.push(format!("{} tool call{}", all.len(), if all.len() == 1 { "" } else { "s" }));
+        if count > 0 {
+            facts.push(format!("{count} tool call{}", if count == 1 { "" } else { "s" }));
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(format!("collab/{} {}", a.name, super::super::ahead_behind(ahead, behind)));
@@ -315,9 +314,59 @@ impl App {
             let facts = ui::span(facts.join(" · ")).style(ui::Token::Dim);
             peek = peek.child(ui::text(facts).key("facts").prop("wrap", "none").prop("truncate", "end"));
         }
-        let calls: Vec<usize> = all.into_iter().take(PEEK_CALLS).collect();
-        if !calls.is_empty() {
-            let rows = calls.into_iter().map(|n| {
+        peek.children(tail).into()
+    }
+
+    fn member_bar_detail(&self, a: &Agent, board: &str) -> Node<Msg> {
+        let owner = format!("@{}", a.name);
+        let task = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(owner.as_str())).map(|(id, _, title)| {
+            let over = id.parse::<i64>().ok().and_then(|id| a.over.iter().find_map(|(task, cost)| (*task == id).then_some(cost)));
+            serde_json::json!({"id": id, "title": part_of(title).1, "overBudget": over})
+        });
+        let cache = if a.harness.features().records_requests {
+            let [input, cached, ..] = a.last;
+            (a.last_at.is_some() && input > 0).then(|| serde_json::json!({"state": "cached", "share": cached.min(input) as f64 / input as f64}))
+        } else {
+            a.cache.map(|(since, ttl)| {
+                let elapsed = since.elapsed();
+                let expires_at = crate::harness::now_ms().saturating_sub(elapsed.as_millis() as i64).saturating_add(ttl.as_millis() as i64);
+                serde_json::json!({"state": "warm", "expiresAt": expires_at / 1000, "ttlSeconds": ttl.as_secs()})
+            })
+        };
+        let cost = self.member_usage(a).and_then(|usage| match usage {
+            super::super::MemberUsage::Usd(usd) => Some(usd),
+            super::super::MemberUsage::Tokens(_) => None,
+        });
+        let branch =
+            self.branches.get(&a.name).map(|&(ahead, behind)| serde_json::json!({"name": format!("collab/{}", a.name), "ahead": ahead, "behind": behind}));
+        let (calls, tail) = self.member_tool_tail(a);
+        ui::col()
+            .key("peek")
+            .role("omp.tray.peek")
+            .prop("ref", &a.name)
+            .prop(
+                "detail",
+                serde_json::json!({
+                    "task": task, "context": (a.context > 0).then(|| serde_json::json!({"used": a.context, "limit": a.window})),
+                    "cache": cache, "cost": cost, "calls": calls, "branch": branch,
+                }),
+            )
+            .children(tail)
+            .into()
+    }
+
+    fn member_tool_tail(&self, a: &Agent) -> (usize, Option<Node<Msg>>) {
+        let i = crate::runtime::agents::find(&self.agents, &a.name);
+        let calls = (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_)));
+        let mut count = 0;
+        let rows = calls
+            .filter(|_| {
+                count += 1;
+                count <= PEEK_CALLS
+            })
+            .collect::<Vec<_>>();
+        let tail = (!rows.is_empty()).then(|| {
+            let rows = rows.into_iter().map(|n| {
                 let e = &self.entries[n];
                 let Kind::Tool(state) = e.kind else { unreachable!() };
                 let line = tool_line(&e.text);
@@ -343,9 +392,9 @@ impl App {
                     )
                     .child(time)
             });
-            peek = peek.child(ui::col().key("tail").role("omp.tray.tail").children(rows));
-        }
-        peek.into()
+            ui::col().key("tail").role("omp.tray.tail").children(rows).into()
+        });
+        (count, tail)
     }
 
     /// A tray card's click: that member's sheet, or none when it already

@@ -3,6 +3,7 @@
   "agent.tool": "The member panel has no simultaneous tool in flight.",
   "card.end": "The closing-note card has no attached review controls; the corpus records review controls in the separate Diff panel.",
   "card.tone": "The folded closing note has no tone; the corpus does not include the loud notice variant.",
+  "col.detail": "Only the Web member bar sends structured detail for a selected member. The Paper Kite Web scene covers it.",
   "col.look": "The corpus does not open a background job as a separate tray card.",
   "col.peek": "The corpus opens members as a panel, not as a floating tray preview.",
   "editor.aria": "Only the project check's command field names itself, and the corpus does not open that card.",

@@ -433,7 +433,7 @@ async function checkTreeHover(page, rail, files) {
 }
 
 async function captureMemberBar(base, browser, corpus, shots) {
-  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "unpeek", "panel", "unpanel"].map(async scene =>
+  const frames = Object.fromEntries(await Promise.all(["closed", "detail", "waiting", "failed", "long", "unpeek", "panel", "unpanel"].map(async scene =>
     [scene, await readFile(join(corpus, `paper-kite-member-bar-${scene}.tsp`))])));
   for (const scheme of ["light", "dark"]) {
     const actions = [];
@@ -444,6 +444,7 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const member = name => bar.locator(`.sf-member-capsule[data-member="${name}"]`);
       const worker = member("pebble"), waiting = member("cedar"), failed = member("wren");
       const detail = bar.locator(".sf-member-detail");
+      const actionsInHead = ["Steer @pebble's current turn", "Stop @pebble's current turn", "Open @pebble's conversation"];
       const task = bar.getByRole("button", { name: "Tasks, 1/3" });
       await bar.waitFor();
       assert.deepEqual(await bar.locator(".sf-member-capsule").evaluateAll(nodes => nodes.map(el => el.dataset.member)),
@@ -468,8 +469,8 @@ async function captureMemberBar(base, browser, corpus, shots) {
         if (percent > 0) assert.match(await capsule.getAttribute("aria-label"), new RegExp(`context ${percent}%$`));
       }
       await fullyShown(task, "top task count includes the parent but not its dropped child");
-      assert.deepEqual((await task.locator("[data-state]").evaluateAll(nodes => nodes.map(el => el.dataset.state))).sort(),
-        ["active", "done", "pending"]);
+      assert.deepEqual(await task.locator("[data-state]").evaluateAll(nodes => nodes.map(el => el.dataset.state)),
+        ["done", "active", "pending"]);
 
       const pulse = capsule => capsule.evaluate(el => getComputedStyle(el, "::before").animationName);
       for (const urgent of [waiting, failed]) {
@@ -496,15 +497,22 @@ async function captureMemberBar(base, browser, corpus, shots) {
       const box = await detail.boundingBox(), frame = await bar.boundingBox();
       assert.ok(box.y >= frame.y + frame.height && box.x >= frame.x && box.x + box.width <= desktop.width);
       assert.ok(await detail.evaluate(el => el.scrollWidth <= el.clientWidth), "detail text and actions do not overflow horizontally");
-      for (const label of ["Steer", "Stop turn", "Open"]) {
-        const action = await detail.getByRole("button", { name: label, exact: true }).boundingBox();
+      for (const label of actionsInHead) {
+        const action = await detail.locator(".sf-member-detail-head").getByRole("button", { name: label, exact: true }).boundingBox();
         assert.ok(action.x >= box.x && action.x + action.width <= box.x + box.width, `${label} fits inside the detail card`);
       }
       const fields = await detail.innerText();
       for (const text of ["writer", "working", "Compare the saved batches", "Compare the headers", "fixture-model", "$0.25 over budget",
-        "headers.csv", "1 tool call", "collab/pebble"]) assert.ok(fields.includes(text), `detail shows ${text}`);
+        "headers.csv", "1 tool call", "collab/pebble", "$12.40", "70k of 100k", "warm", "high"]) assert.ok(fields.includes(text), `detail shows ${text}`);
+      for (const pattern of [/Compare the saved batches/g, /70%/g]) assert.equal(fields.match(pattern)?.length, 1, `${pattern} is drawn once`);
+      assert.equal((await detail.locator(".sf-member-detail-avatar .av-face").boundingBox()).width, 40);
+      assert.equal(await detail.getByRole("status", { name: "Loading tool history" }).count(), 0);
       await fullyShown(detail.locator('[data-role="omp.tray.tail"] .sf-elapsed'), "completed tool step has a duration");
       await capture(page, shots, `paper-kite-member-detail-${scheme}`);
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert.ok(await detail.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth), "detail fits at 390 px");
+      await capture(page, shots, `paper-kite-member-detail-narrow-${scheme}`);
+      await page.setViewportSize(desktop);
       await worker.focus();
       await page.keyboard.press("Escape");
       await detail.waitFor({ state: "hidden" });
@@ -557,9 +565,12 @@ async function captureMemberBar(base, browser, corpus, shots) {
       await page.keyboard.press("Tab");
       await worker.focus();
       await detail.waitFor();
-      for (const label of ["Steer", "Stop turn", "Open"]) {
+      for (const label of actionsInHead) {
         await worker.press("ArrowDown");
-        await detail.getByRole("button", { name: label, exact: true }).click();
+        const action = detail.getByRole("button", { name: label, exact: true });
+        await action.hover();
+        await fullyShown(action.getByRole("tooltip", { name: label }), "the action explains what it does");
+        await action.click();
         await detail.waitFor({ state: "hidden" });
       }
       await tape.click();
@@ -589,6 +600,35 @@ async function captureMemberBar(base, browser, corpus, shots) {
       if (peek === 0 && action.value === "pebble") { socket.send(frames.detail); peek++; }
       else if (peek === 1 && action.value === "") { socket.send(frames.unpeek); peek++; }
     }, onConnect(socket) { send = packet => socket.send(packet); } });
+    for (const [scene, name, status] of [["waiting", "cedar", "waiting for you"], ["failed", "wren", "Could not start"]]) {
+      await withScene(browser, base, frames[scene], async (page, reader) => {
+        const detail = reader.getByRole("group", { name: `@${name} details` });
+        await fullyShown(detail.getByText(status, { exact: false }), `${name} shows its state or failure`);
+        assert.equal(await detail.locator(".sf-member-history").count(), 0, "no tool history draws no band");
+        assert.equal(await detail.getByRole("button").count(), scene === "failed" ? 1 : 3);
+        if (scene === "waiting") {
+          await fullyShown(detail.getByText("compacted", { exact: true }), "unknown context retains its compaction state");
+          assert.doesNotMatch(await detail.innerText(), /0 of 200k/);
+        }
+        await capture(page, shots, `paper-kite-member-detail-${scene}-${scheme}`);
+      }, scheme, 1);
+    }
+    await withScene(browser, base, frames.long, async (page, reader) => {
+      const detail = reader.getByRole("group", { name: "@pebble details" });
+      const body = detail.locator(".sf-member-detail-body"), header = detail.locator(".sf-member-detail-head");
+      await detail.locator('[data-role="omp.tray.ev"]').first().waitFor();
+      assert.ok((await detail.boundingBox()).height <= 480, "long history stays inside the desktop height limit");
+      assert.ok(await body.evaluate(el => el.scrollHeight > el.clientHeight), "long history scrolls inside the card");
+      const top = await header.boundingBox();
+      await body.evaluate(el => { el.scrollTop = el.scrollHeight; });
+      assert.deepEqual(await header.boundingBox(), top, "scrolling the body leaves header actions in place");
+      await capture(page, shots, `paper-kite-member-detail-long-${scheme}`);
+      await page.setViewportSize({ width: 390, height: 360 });
+      const narrow = await detail.boundingBox();
+      assert.ok(narrow.y + narrow.height <= 360 - 16, `long history leaves 16 px beneath the card: ${JSON.stringify(narrow)}`);
+      assert.ok(narrow.x + narrow.width <= 390, `the entire card stays inside the narrow window: ${JSON.stringify(narrow)}`);
+      assert.ok(await body.evaluate(el => el.scrollWidth <= el.clientWidth), "no row overflows horizontally in the narrow card");
+    }, scheme, 1);
   }
   await withScene(browser, base, frames.closed, async (page, reader) => {
     const cedar = reader.locator('.sf-member-capsule[data-member="cedar"]');

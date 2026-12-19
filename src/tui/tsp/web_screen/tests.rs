@@ -306,6 +306,9 @@ fn paper_kite_member_bar_scenes() {
     worker.model = Some("fixture-model".into());
     worker.effort = Some("high".into());
     worker.plan = Some("2/3 · Compare the headers".into());
+    worker.harness = crate::harness::Kind::Claude;
+    worker.cache = Some((now, Duration::from_secs(3600)));
+    worker.reported_usd = Some(12.40);
     worker.over.push((42, 0.25));
     worker.jobs.push(Job { id: "fixture".into(), what: "Watch the export check".into(), since: now, show_progress: false });
     app.hub.write(|store| {
@@ -336,6 +339,25 @@ fn paper_kite_member_bar_scenes() {
         wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
         save_paper_kite(&format!("paper-kite-member-bar-{scene}"), &stream);
     }
+    app.agents[0].harness = crate::harness::Kind::OpenAi;
+    app.agents[0].window = 200_000;
+    app.agents[0].last_compact = true;
+    for (scene, name) in [("waiting", "cedar"), ("failed", "wren")] {
+        let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
+        browser.state.member_bar_peek = Some((name.into(), true));
+        let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.peek");
+        save_paper_kite(&format!("paper-kite-member-bar-{scene}"), &stream);
+    }
+    for i in 0..super::super::PEEK_CALLS {
+        let id = format!("read-export-{i}");
+        let path = format!("fixtures/{i}/{}headers.csv", "saved-export-comparison/".repeat(12));
+        app.agent_event(3, AgentEvent::ToolUse { id: id.clone(), name: "Read".into(), input: json!({"file_path":path}) });
+        app.agent_event(3, AgentEvent::ToolResult { id, is_error: false, text: "id,total".into() });
+    }
+    let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
+    browser.state.member_bar_peek = Some(("pebble".into(), true));
+    let stream = paper_kite_frame(&mut browser, &tab, &mut app, now, "omp.tray.tail");
+    save_paper_kite("paper-kite-member-bar-long", &stream);
 }
 
 fn save_paper_kite(name: &str, stream: &[u8]) {

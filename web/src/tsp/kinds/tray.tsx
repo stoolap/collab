@@ -532,7 +532,7 @@ export const trayRoles = {
   "omp.tray": { View: Tray, props: ["main", "quiet", "focus", "peek", "readonly"] },
   "omp.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting"] },
   "omp.tray.dot": { props: ["status"] },
-  "omp.tray.peek": { props: ["ref"] },
+  "omp.tray.peek": { props: ["ref", "detail"] },
   "omp.tray.time": { View: TrayElapsed, props: [] },
   "omp.tray.runs": { View: ModelName, props: [] },
   "omp.tray.ev": { View: Stated, props: ["state"] },

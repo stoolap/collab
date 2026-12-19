@@ -45,7 +45,7 @@ export function formatElapsed(ms: number, format: "short" | "clock" | "compact")
 }
 
 // The view's own clock: it waits while the document is hidden and reads the time again when it shows.
-function useNow(next: (now: number) => number | undefined) {
+export function useNow(next: (now: number) => number | undefined) {
   const [now, setNow] = useState(() => Date.now());
   const wait = next(now);
   useEffect(() => {

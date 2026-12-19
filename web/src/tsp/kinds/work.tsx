@@ -306,6 +306,8 @@ function Ring({ done, total }: { done: number; total: number }) {
   </svg>;
 }
 
+const taskProgressOrder = (state: unknown) => state === "done" ? 0 : state === "active" ? 1 : 2;
+
 function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const p = node.props;
   const mode = pick(p.mode, ["hud", "reminder", "topbar"]) ?? "full";
@@ -316,7 +318,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const tasks = top ? phases.flatMap(phase => [
     ...(phase.taskStatus ? [{ id: `phase:${text(phase.id)}`, status: phase.taskStatus }] : []),
     ...itemsOf(phase.items).filter(item => item.status !== "dropped"),
-  ]) : [];
+  ]).sort((a, b) => taskProgressOrder(a.status) - taskProgressOrder(b.status)) : [];
   const completed = top ? tasks.filter(item => item.status === "done").length : done;
   const [reminderOpen, setReminderOpen] = useState(false);
   const [hudTarget, setHudTarget] = useState<HTMLElement | null>(null);

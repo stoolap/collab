@@ -7118,11 +7118,16 @@ fn web_member_bar_moves_only_members_and_the_board_pill() {
 
 #[test]
 fn web_member_peek_does_not_change_the_tern_frame() {
+    use serde_json::json;
+
     let mut app = queued_tray();
     app.entry("robin", None, Kind::Mine, "Check the export".into(), String::new());
     let mut body = String::new();
     app.hub.add_task("Read the export", "robin", None, &[], i64::MAX, &mut body).unwrap();
     app.hub.write(|store| store.claim(1, "working", &mut body)).unwrap();
+    app.agents[2].context = 40_000;
+    app.agents[2].window = 100_000;
+    app.agents[2].over.push((1, 0.25));
     app.peek = Some("idle".into());
     let now = Instant::now();
     let bytes = |view: &View<Msg>| serde_json::to_vec(&view.regions().map(|node| node.map(Node::to_json))).unwrap();
@@ -7130,9 +7135,12 @@ fn web_member_peek_does_not_change_the_tern_frame() {
     let tern = std::mem::replace(&mut app.surface.screen, ScreenState { browser: true, ..Default::default() });
     app.on_msg(Msg::MemberBarPeek { name: "working".into(), show: false });
     let view = app.view_for_web(None, now, &[]);
-    let text = view.regions()[2].unwrap().to_json().to_string();
-    assert!(text.contains("omp.tray.peek") && text.contains("\"ref\":\"working\""));
-    assert!(text.contains("omp.tray.peek.task"));
+    let bar = view.regions()[2].unwrap().child_nodes().iter().find(|node| node.props().get("role") == Some(&json!("collab.member-bar"))).unwrap();
+    let peek = bar.child_nodes().iter().find(|node| node.props().get("role") == Some(&json!("omp.tray.peek"))).unwrap();
+    assert_eq!(peek.props()["ref"], "working");
+    assert_eq!(peek.props()["detail"]["context"], json!({"limit": 100_000, "used": 40_000}));
+    assert_eq!(peek.props()["detail"]["task"], json!({"id": "1", "overBudget": 0.25, "title": "Read the export"}));
+    assert!(peek.child_nodes().is_empty());
     let dock = view.regions()[1].unwrap().to_json().to_string();
     assert!(!dock.contains("\"role\":\"omp.tray\""), "A Web dock without jobs has no tray: {dock}");
     let web = std::mem::replace(&mut app.surface.screen, tern);
@@ -7148,6 +7156,27 @@ fn web_member_peek_does_not_change_the_tern_frame() {
     assert!(!app.view_for_web(None, now, &[]).regions()[2].unwrap().to_json().to_string().contains("omp.tray.peek"));
     app.surface.screen = tern;
     assert_eq!(bytes(&app.view_for_tern(None, now)), before);
+}
+
+#[test]
+fn web_member_context_stays_unknown_until_the_next_measurement() {
+    let mut app = queued_tray();
+    let member = &mut app.agents[2];
+    member.harness = crate::harness::Kind::OpenAi;
+    member.window = 200_000;
+    member.context = 0;
+    member.last_compact = true;
+    app.surface.member_bar_peek = Some(("working".into(), false));
+    let bar = app.member_bar("").to_json();
+    assert!(bar.to_string().contains("compacted"));
+    let context = |bar: serde_json::Value| {
+        bar["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == "omp.tray.peek").unwrap()["p"]["detail"]["context"].clone()
+    };
+    assert!(context(bar).is_null());
+    app.agents[2].context = 40_000;
+    let bar = app.member_bar("").to_json();
+    assert!(!bar.to_string().contains("compacted"));
+    assert_eq!(context(bar), serde_json::json!({"used": 40_000, "limit": 200_000}));
 }
 
 #[test]

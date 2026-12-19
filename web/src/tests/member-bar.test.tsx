@@ -26,7 +26,7 @@ test("member details open before history arrives and preserve the member action 
   await user.click(capsule);
   expect(activity.getByRole("group", { name: "@cedar details" })).toBeTruthy();
   expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id: bar, sf: "s1", act: "tray.peek", value: "cedar" } });
-  await user.click(activity.getByRole("button", { name: "Steer" }));
+  await user.click(activity.getByRole("button", { name: "Steer @cedar's current turn" }));
   expect(sent.slice(-2)).toEqual([
     { verb: "e", body: { ev: "action", id: bar, sf: "s1", act: "agent.steer", value: "cedar" } },
     { verb: "e", body: { ev: "action", id: bar, sf: "s1", act: "tray.peek", value: "" } },
@@ -91,6 +91,36 @@ test("when a pinned member leaves, another member can open on hover", async () =
   await waitFor(() => expect(sent.at(-1)).toEqual(peek("maple")));
 });
 
+test("only a reply for the selected member resolves its history placeholder", async () => {
+  const { frame, activity, cedar, bar } = activityFixture();
+  const history = () => activity.queryByRole("status", { name: "Loading tool history" });
+  await userEvent.setup().click(cedar);
+  expect(history()?.children).toHaveLength(3);
+  const peek = { id: `${bar}.peek`, k: "col", p: { role: "omp.tray.peek", ref: "maple", detail: { calls: 0 } } };
+  frame(4, [["add", peek.id, bar, null, peek]]);
+  expect(history()).not.toBeNull();
+  frame(5, [["set", peek.id, { ref: "cedar" }]]);
+  expect(history()).toBeNull();
+  expect(activity.getByRole("group", { name: "@cedar details" }).querySelector(".sf-member-history")).toBeNull();
+});
+
+test("the open member card shows compaction until the next context measurement", async () => {
+  const { frame, activity, cedar, bar } = activityFixture();
+  await userEvent.setup().click(cedar);
+  const card = within(activity.getByRole("group", { name: "@cedar details" }));
+  const member = `${bar}.cedar`, meta = `${member}.meta`, stats = `${meta}.stats`, peek = `${bar}.peek`;
+  frame(4, [["add", peek, bar, null, { id: peek, k: "col", p: { role: "omp.tray.peek", ref: "cedar", detail: { context: null } } }]]);
+  expect(card.queryByText("Context")).toBeNull();
+  frame(5, [["add", meta, member, null, { id: meta, k: "row" }],
+    ["add", stats, meta, null, { id: stats, k: "text", p: { role: "omp.tray.stats", text: "compacted" } }]]);
+  expect(card.getByText("compacted")).toBeTruthy();
+  expect(card.queryByText(/of 200k/)).toBeNull();
+  frame(6, [["del", stats], ["add", stats, meta, null, { id: stats, k: "meter", p: { role: "omp.tray.stats", value: .2 } }],
+    ["set", peek, { detail: { context: { used: 40_000, limit: 200_000 } } }]]);
+  expect(card.queryByText("compacted")).toBeNull();
+  expect(card.getByText("20% 40k of 200k")).toBeTruthy();
+});
+
 test("top task status counts parents and parts but not dropped tasks", async () => {
   const { frame, node } = fixture(checklist);
   const phases = [{ id: "42", title: "Parent", taskStatus: "active", items: [
@@ -98,7 +128,7 @@ test("top task status counts parents and parts but not dropped tasks", async () 
   ] }];
   frame(3, [["set", "dock.hud", { mode: "topbar", phases }]]);
   const tasks = node("dock.hud");
-  expect([...tasks.querySelectorAll<HTMLElement>(".sf-member-task-bars i")].map(el => el.dataset.state)).toEqual(["active", "done"]);
+  expect([...tasks.querySelectorAll<HTMLElement>(".sf-member-task-bars i")].map(el => el.dataset.state)).toEqual(["done", "active"]);
   const button = within(tasks).getByRole("button", { name: "Tasks, 1/2" });
   await userEvent.setup().click(button);
   expect(within(tasks.querySelector<HTMLElement>(".sf-member-checklist")!).getByText("Done part")).toBeTruthy();

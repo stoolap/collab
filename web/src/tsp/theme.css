@@ -138,6 +138,9 @@
   --theme-member-bar-height: 44px;
   --theme-member-capsule-width: 176px;
   --theme-member-detail-width: 480px;
+  --theme-member-detail-height: 480px;
+  --theme-member-detail-avatar: 40px;
+  --theme-member-detail-avatar-grid: 30px;
   --theme-chart-cell-delay: 8ms;
   --theme-chart-bar-delay: 20ms;
   --theme-chart-line-delay: 90ms;

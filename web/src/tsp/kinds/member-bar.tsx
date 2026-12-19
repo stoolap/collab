@@ -1,6 +1,8 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties } from "react";
-import { byData, number, text, type NodeView, type Renderer } from "../common";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
+import { object } from "../../engine";
+import { byData, number, plain, text, type NodeView, type Renderer } from "../common";
 import { useStore } from "../view";
+import { clamp01, useNow } from "./motion";
 import { Icon } from "./symbols";
 import { useTrayChildren } from "./tray";
 
@@ -23,18 +25,104 @@ function Capsule({ card, child, useNodeValue, ...attrs }: Pick<NodeView, "child"
   </button>;
 }
 
-function MemberDetails({ card, peek, child, useNodeValue }: Pick<NodeView, "child" | "useNodeValue"> & { card: Card; peek?: string }) {
-  const head = useNodeValue(part(card, "head"), node => node?.children);
-  const kids = useNodeValue(card.id, node => node?.children);
+const percent = (share: number) => `${Math.round(share * 100)}%`;
+const shortCount = (value: number) => value < 1000 ? String(value)
+  : value < 1_000_000 ? `${Math.round(value / 100) / 10}k` : `${Math.round(value / 100_000) / 10}m`;
+
+function DetailRow({ icon, label, children, value }: { icon: string; label?: string; children?: ReactNode; value?: ReactNode }) {
+  return <div className="sf-member-detail-row">
+    <span className="sf-member-row-mark" aria-hidden="true"><Icon name={icon} /></span>
+    <span className="sf-member-row-label">{label && <strong>{label}</strong>}{children}</span>
+    {value !== undefined && <span className="sf-member-row-value">{value}</span>}
+  </div>;
+}
+
+function Gauge({ label, icon, share, children }: { label: string; icon: string; share?: number; children: ReactNode }) {
+  return <DetailRow label={label} icon={icon} value={children}>{share === undefined ? null :
+    <span className="sf-member-detail-meter" aria-hidden="true" style={{ "--sf-member-share": clamp01(share) } as CSSProperties}><i /></span>}
+  </DetailRow>;
+}
+
+function CacheGauge({ cache }: { cache: Record<string, unknown> }) {
+  const expiresAt = number(cache.expiresAt), ttl = number(cache.ttlSeconds);
+  const now = useNow(at => {
+    if (expiresAt === undefined) return;
+    const left = expiresAt * 1000 - at;
+    return left > 0 ? left % 60_000 || 60_000 : undefined;
+  });
+  const left = expiresAt === undefined ? undefined : Math.max(0, expiresAt - now / 1000);
+  const share = number(cache.share) ?? (left !== undefined && ttl ? left / ttl : undefined);
+  return <Gauge label="Cache" icon="clock" share={share}>{left === undefined ? <>{text(cache.state)} {share === undefined ? "" : percent(share)}</>
+    : left > 0 ? <>warm {Math.ceil(left / 60)}m left</> : "cold"}</Gauge>;
+}
+
+const effortLevels = ["minimal", "low", "medium", "high", "xhigh", "max"];
+
+function DetailAction({ icon, label, onClick, stop }: { icon: string; label: string; onClick: () => void; stop?: boolean }) {
+  return <button type="button" aria-label={label} data-stop={stop || undefined} onClick={onClick}>
+    <Icon name={icon} /><span className="sf-rail-tip" role="tooltip">{label}</span>
+  </button>;
+}
+
+function MemberDetails({ card, peek, child, useNodeValue, actions }: Pick<NodeView, "child" | "useNodeValue"> &
+  { card: Card; peek?: string; actions: ReactNode }) {
+  const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "omp.tray.role"));
+  const elapsed = useNodeValue(part(card, "head.time"), node => node?.id);
+  const model = useNodeValue(part(card, "meta.runs"), node => text(node?.props.title));
+  const stats = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value) ?? plain(node?.props.text));
+  const context = number(stats);
+  const effort = useNodeValue(part(card, "meta.effort"), node => text(node?.props.level));
+  const doing = useNodeValue(part(card, "doing.call"), node => {
+    const value = node?.props.text;
+    // The tray appends its cache summary as a second span. This card has a separate gauge.
+    return plain(Array.isArray(value) ? value.slice(0, 1) : value);
+  });
+  const plan = useNodeValue(part(card, "plan.plan"), node => node?.id);
+  const failure = useNodeValue(part(card, "why"), node => node?.id);
+  const detail = useNodeValue(peek ?? "", node => object(node?.props.detail) ? node.props.detail : undefined);
+  const tail = useNodeValue(peek ? `${peek}.tail` : "", node => node?.id);
+  const task = object(detail?.task) ? detail.task : undefined;
+  const branch = object(detail?.branch) ? detail.branch : undefined;
+  const usage = object(detail?.context) ? detail.context : undefined;
+  const cache = object(detail?.cache) ? detail.cache : undefined;
+  const used = number(usage?.used), limit = number(usage?.limit);
+  const cost = number(detail?.cost), overBudget = number(task?.overBudget), calls = number(detail?.calls);
+  const title = text(task?.title);
+  const status = statusText(card);
   return <>
     <div className="sf-member-detail-head">
-      <span className="sf-member-detail-avatar">{child(part(card, "avatar"))}</span>
-      <div><div className="sf-member-detail-title"><strong>@{card.ref}</strong>
-        {head?.filter(id => id !== part(card, "head.dot") && id !== part(card, "head.name")).map(child)}</div>
-        <div className="sf-member-detail-status">{statusText(card)}</div></div>
+      <div className="sf-member-detail-member">
+        <span className="sf-member-detail-avatar">{child(part(card, "avatar"))}</span>
+        <div className="sf-member-detail-identity">
+          <div className="sf-member-detail-title"><strong>@{card.ref}</strong>{role && child(role)}</div>
+          {model && <div>{model}</div>}
+          <div className="sf-member-detail-status">{status}{elapsed && <> · {child(elapsed)}</>}</div>
+        </div>
+      </div>
+      {actions}
     </div>
-    {kids?.filter(id => id !== part(card, "head") && id !== part(card, "avatar")).map(child)}
-    <div className="sf-member-history">{peek && child(peek)}</div>
+    <div className="sf-member-detail-body">
+      {(context !== undefined || used !== undefined) && <Gauge label="Context" icon="gauge" share={context}>
+        {context === undefined ? "" : percent(context)}{used === undefined ? "" : ` ${shortCount(used)}${limit ? ` of ${shortCount(limit)}` : " tokens"}`}
+      </Gauge>}
+      {context === undefined && used === undefined && stats && <DetailRow label="Context" icon="gauge" value={stats} />}
+      {cache && <CacheGauge cache={cache} />}
+      {effort && <DetailRow label="Effort" icon="brain" value={effort}><span className="sf-member-effort" aria-hidden="true">
+        {effortLevels.map((level, i) => <i key={level} data-lit={i <= effortLevels.indexOf(effort) || effort === "persistent" || undefined} />)}
+      </span></DetailRow>}
+      {task && <DetailRow icon="tasks" label={`#${text(task.id)}`} value={overBudget === undefined ? undefined : <span data-over-budget>${overBudget.toFixed(2)} over budget</span>}>{title}</DetailRow>}
+      {doing && doing !== title && doing.toLowerCase() !== status && !(card.waiting && doing === "asks you") && <DetailRow icon="activity">{doing}</DetailRow>}
+      {plan && <DetailRow icon="plan">{child(plan)}</DetailRow>}
+      {failure && <DetailRow icon="warn">{child(failure)}</DetailRow>}
+      {tail ? <div className="sf-member-history">{child(tail)}</div> : !peek && <div className="sf-member-history" aria-label="Loading tool history" role="status">
+        {[0, 1, 2].map(row => <div className="sf-member-history-placeholder" key={row} aria-hidden="true"><i /><i /><i /></div>)}
+      </div>}
+      {(!!calls || cost !== undefined || branch) && <div className="sf-member-footer-facts">
+        {!!calls && <span>{calls} tool {calls === 1 ? "call" : "calls"}</span>}
+        {cost !== undefined && <span>${cost.toFixed(2)}</span>}
+        {branch && <span>{text(branch.name)}{branch.ahead || branch.behind ? ` +${number(branch.ahead) ?? 0}/−${number(branch.behind) ?? 0}` : " · up to date"}</span>}
+      </div>}
+    </div>
   </>;
 }
 
@@ -97,8 +185,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const place = () => {
     if (!bar.current || !detail.current || !anchor.current) return;
     const frame = bar.current.getBoundingClientRect(), target = anchor.current.getBoundingClientRect();
-    const x = Math.max(0, Math.min(target.left - frame.left, frame.width - detail.current.offsetWidth));
-    detail.current.style.left = `${x}px`;
+    detail.current.style.setProperty("--sf-member-detail-anchor", `${target.left - frame.left}px`);
   };
   const measure = () => {
     const viewport = strip.current, track = row.current;
@@ -201,12 +288,13 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     {card && <div ref={detail} className="sf-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
-      <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} />
-      <div className="sf-member-actions">
-        {card.status === "running" && <><button type="button" onClick={() => command("agent.steer")}>Steer</button>
-          <button className="sf-member-stop" type="button" onClick={() => command("tray.stop")}>Stop turn</button></>}
-        <button type="button" onClick={() => command("tray.open")}>Open</button>
-      </div>
+      <MemberDetails card={card} peek={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="sf-member-actions">
+        {card.status === "running" && <>
+          <DetailAction icon="corner-down-right" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />
+          <DetailAction icon="square" label={`Stop @${card.ref}'s current turn`} onClick={() => command("tray.stop")} stop />
+        </>}
+        <DetailAction icon="message" label={`Open @${card.ref}'s conversation`} onClick={() => command("tray.open")} />
+      </div>} />
     </div>}
   </section>;
 }
