@@ -1,5 +1,6 @@
-//! Validate a complete live-page package once, then serve those same bytes.
+//! Validate a complete live-page package and render its install name.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 
@@ -12,6 +13,7 @@ const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MANIFEST: usize = 65536;
 pub(super) const INSTALL_MANIFEST: &str = "/assets/manifest.webmanifest";
 pub(super) const MANIFEST_MIME: &str = "application/manifest+json";
+pub(super) const APP_NAME: &str = "collab";
 
 #[cfg(feature = "embedded-web")]
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
@@ -29,7 +31,26 @@ pub(crate) fn project_name(root: &std::path::Path) -> Option<String> {
 }
 
 pub(super) fn app_name(root: &std::path::Path) -> String {
-    project_name(root).map_or_else(|| "Collab".into(), |name| format!("Collab · {name}"))
+    project_name(root).map_or_else(|| APP_NAME.into(), |name| format!("{name} · {APP_NAME}"))
+}
+
+/// Fill the two naming slots in live.html without changing the verified package bytes.
+pub(super) fn live_page<'a>(bytes: &'a [u8], name: &str) -> Cow<'a, [u8]> {
+    let Ok(html) = std::str::from_utf8(bytes) else { return Cow::Borrowed(bytes) };
+    if name == APP_NAME {
+        return Cow::Borrowed(bytes);
+    }
+    let text = name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let attr = text.replace('"', "&quot;");
+    Cow::Owned(
+        html.replacen("<title>collab</title>", &format!("<title>{text}</title>"), 1)
+            .replacen(
+                "<meta name=\"apple-mobile-web-app-title\" content=\"collab\">",
+                &format!("<meta name=\"apple-mobile-web-app-title\" content=\"{attr}\">"),
+                1,
+            )
+            .into_bytes(),
+    )
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -192,14 +213,15 @@ pub(super) mod tests {
 
     #[test]
     fn install_names_drop_controls_and_bound_the_project_name() {
-        assert_eq!(app_name(std::path::Path::new("/")), "Collab");
-        assert_eq!(app_name(std::path::Path::new("/private/\t\u{7f}")), "Collab");
+        assert_eq!(app_name(std::path::Path::new("/")), "collab");
+        assert_eq!(app_name(std::path::Path::new("/private/\t\u{7f}")), "collab");
         let name = "é".repeat(42);
-        assert_eq!(app_name(std::path::Path::new(&format!("/private/a\tb{name}"))), format!("Collab · ab{}", "é".repeat(38)));
+        assert_eq!(app_name(std::path::Path::new(&format!("/private/a\tb{name}"))), format!("ab{} · collab", "é".repeat(38)));
     }
 
     pub(in crate::web) fn fixture() -> (String, [(&'static str, &'static [u8]); 2]) {
-        let files: [(&str, &[u8]); 2] = [("licenses.txt", b"License"), ("live.html", b"<title>Collab</title>")];
+        let files: [(&str, &[u8]); 2] =
+            [("licenses.txt", b"License"), ("live.html", b"<title>collab</title>\n<meta name=\"apple-mobile-web-app-title\" content=\"collab\">")];
         (files.iter().map(|(path, bytes)| format!("{}  {path}\n", hex(&sha(bytes)))).collect(), files)
     }
 

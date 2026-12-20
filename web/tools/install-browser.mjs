@@ -1,4 +1,4 @@
-// CHROMIUM=/path/to/chrome node web/tools/install-browser.mjs PORT 'Collab · project'
+// CHROMIUM=/path/to/chrome node web/tools/install-browser.mjs PORT 'project · collab'
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
@@ -32,6 +32,9 @@ for (const host of ["127.0.0.1", "localhost"]) {
     assert.equal(new URL(manifest.url).origin, new URL(address).origin);
     const app = JSON.parse(manifest.data);
     assert.equal(app.name, name);
+    assert.equal(app.short_name, name);
+    assert.equal(await evaluate("document.title"), name);
+    assert.equal(await evaluate(`document.querySelector('meta[name="apple-mobile-web-app-title"]').content`), name);
     assert.deepEqual((await page("Page.getInstallabilityErrors")).installabilityErrors, []);
 
     for (const scheme of ["light", "dark"]) {

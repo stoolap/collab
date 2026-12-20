@@ -49,8 +49,8 @@ export function installManifest(theme?: string) {
   const { page, dockedPanel } = installColors(theme);
   return {
     id: "/",
-    name: "Collab",
-    short_name: "Collab",
+    name: "collab",
+    short_name: "collab",
     start_url: "/",
     scope: "/",
     display: "standalone",

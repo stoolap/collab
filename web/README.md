@@ -40,7 +40,7 @@ theme. To check the packaged page, run a disposable group with `collab web
 serve` and pass its port and app name to the Chromium check:
 
 ```sh
-CHROMIUM=/path/to/chrome node web/tools/install-browser.mjs 48123 'Collab · example'
+CHROMIUM=/path/to/chrome node web/tools/install-browser.mjs 48123 'example · collab'
 ```
 
 The check uses both loopback hostnames and both theme colors. It does not pair

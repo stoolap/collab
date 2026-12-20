@@ -182,29 +182,49 @@ fn an_old_package_returns_no_content_for_the_favicon_fallback() {
 
 #[test]
 fn the_install_manifest_names_only_the_local_project_before_pairing() {
-    let (hashes, files) = assets::tests::fixture();
-    let template = br#"{"name":"Collab","short_name":"Collab","id":"/","start_url":"/","scope":"/"}"#;
+    let template = br#"{"name":"collab","short_name":"collab","id":"/","start_url":"/","scope":"/"}"#;
     let path = assets::INSTALL_MANIFEST.trim_start_matches('/');
-    let hash = auth::hex(ring::digest::digest(&ring::digest::SHA256, template).as_ref());
-    let hashes = format!("{hash}  {path}\n{hashes}");
-    for (root, expected) in [("/private/group \"<one>\"", "Collab · group \"<one>\""), ("/private/group-two", "Collab · group-two")] {
-        let assets = Assets::embedded(hashes.as_bytes(), &[(path, template), files[0], files[1]]).unwrap();
-        let (server, _) = server_with_assets(assets, None, Path::new(root));
+    let files: [(&str, &[u8]); 3] = [(path, template), ("licenses.txt", b"License"), ("live.html", include_bytes!("../../web/live.html"))];
+    let hashes: String =
+        files.iter().map(|(path, bytes)| format!("{}  {path}\n", auth::hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref()))).collect();
+    for (root, name, title, meta) in [
+        (
+            "/private/group \"<one>\" & two",
+            "group \"<one>\" & two · collab",
+            "group \"&lt;one&gt;\" &amp; two · collab",
+            "group &quot;&lt;one&gt;&quot; &amp; two · collab",
+        ),
+        ("/", "collab", "collab", "collab"),
+    ] {
+        let assets = Assets::embedded(hashes.as_bytes(), &files).unwrap();
+        let (send, _inbox) = mpsc::channel();
+        let allowed = AllowedOrigin::parse(HTTPS_ORIGIN).unwrap();
+        let server = Server::start_with_origin(assets, Arc::new(TestInbox(Mutex::new(0), send)), None, Path::new(root), Some(allowed), None).unwrap();
         let port = server.port().unwrap();
-        let (headers, body) = get(port, assets::INSTALL_MANIFEST);
-        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
-        assert!(headers.contains("Content-Type: application/manifest+json\r\n"));
-        assert!(headers.contains("Cache-Control: no-cache\r\n"));
-        assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
-            json!({
-                "name": expected, "short_name": expected, "id": "/", "start_url": "/", "scope": "/"
-            })
-        );
-        let (headers, body) = get(port, "/");
-        assert!(headers.contains("manifest-src 'self';"));
-        assert!(headers.contains("Cache-Control: no-store\r\n"));
-        assert_eq!(body, files[1].1);
+        for proxy in [false, true] {
+            let request = |path| if proxy { files_response(proxy_head(port, "GET", path, HTTPS_HOST, None, "")) } else { get(port, path) };
+            let (name, title, meta) = if proxy { ("collab", "collab", "collab") } else { (name, title, meta) };
+            let (headers, body) = request(assets::INSTALL_MANIFEST);
+            assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+            assert!(headers.contains("Content-Type: application/manifest+json\r\n"));
+            assert!(headers.contains("Cache-Control: no-cache\r\n"));
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                json!({"name": name, "short_name": name, "id": "/", "start_url": "/", "scope": "/"})
+            );
+            for path in ["/", "/live.html"] {
+                let (headers, body) = request(path);
+                assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+                assert!(headers.contains("manifest-src 'self';"));
+                assert!(headers.contains("Cache-Control: no-store\r\n"));
+                let html = std::str::from_utf8(&body).unwrap();
+                assert!(html.contains(&format!("<title>{title}</title>")));
+                assert!(html.contains(&format!("<meta name=\"apple-mobile-web-app-title\" content=\"{meta}\">")));
+                if proxy {
+                    assert!(!html.contains("&lt;one&gt;"));
+                }
+            }
+        }
         assert!(get(port, "/assets/not-listed.png").0.starts_with("HTTP/1.1 404 "));
     }
 }

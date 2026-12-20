@@ -387,11 +387,16 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     }
     let assets = shared.lock().assets.clone();
     if request.path != "/live" {
+        let name = if wire::loopback_host(&request.host) { &shared.app_name } else { assets::APP_NAME };
         if request.path == assets::INSTALL_MANIFEST {
-            if let Some(body) = assets.install_manifest(&shared.app_name) {
+            if let Some(body) = assets.install_manifest(name) {
                 return wire::response(input.get_mut(), "200 OK", assets::MANIFEST_MIME, request.site(), &body);
             }
         } else if let Some((mime, bytes)) = assets.serve(&request.path) {
+            if matches!(request.path.as_str(), "/" | "/live.html") {
+                let body = assets::live_page(bytes, name);
+                return wire::response(input.get_mut(), "200 OK", mime, request.site(), &body);
+            }
             return wire::response(input.get_mut(), "200 OK", mime, request.site(), bytes);
         } else if request.path == "/favicon.ico" {
             return wire::response(input.get_mut(), "204 No Content", "image/svg+xml", request.site(), b"");
