@@ -19,14 +19,22 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     { id: 12, title: "Review the milestone notes", state: "review", needsYou: true, owner: cedar },
     { id: 13, parent: 2, title: "Review the panel design", state: "approved", owner: pine, since: at },
   ];
-  const merged = { id: 7, title: "Keep the composer visible", state: "merged", owner: pine, since: at };
-  const dropped = { id: 9, title: "Remove the unused task", state: "dropped", since: at };
+  const merged = { id: 7, title: "Keep the composer visible (from #181)", state: "merged", owner: pine, since: at };
+  const dropped = { id: 9, title: "Remove the unused task (from #99)", state: "dropped", since: at };
   const done = { id: 14, title: "Measure the reader layout", state: "done", owner: cedar, since: at };
-  const detail = (row, end = "Merged") => ({
-    row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: 2 },
-    stages: ["Added", "In work", "Check", "Review", end].map((label, i) => ({ label, at: i <= (row.state === "merged" ? 4 : row.state === "review" ? 3 : 1) ? at - (4 - i) * 60 : null })),
+  const detail = row => ({
+    row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: row.state === "merged" ? 0 : 2 },
+    commit: row.state === "merged" ? "fedcba9876" : undefined,
+    stages: ["Added", "In work", "Check", "Review", row.state === "dropped" ? "Dropped" : "Merged"].map((label, i) => ({ label,
+      at: i <= (row.state === "merged" ? 4 : row.state === "review" ? 3 : 1) || (i === 4 && row.state === "dropped") ? at - (4 - i) * 60 : null })),
     now: row.state === "work" ? { label: "Edit src/tui/tsp/board.rs", at: at + 60, steps: 41, requests: 38, input: 3_700_000, output: 9000 } : undefined,
-    accept: [{ line: "Keep the Tern frame the same." }, { line: "$ cargo nextest run", passed: row.state === "merged" }],
+    accept: row.state === "merged" ? [
+      { line: "Keep `--theme-success-on-tint` with `[redacted]`. Do not render **bold** or <em>HTML</em>." },
+      { line: "Wrap `--a-deliberately-long-theme-token-that-does-not-fit-on-a-line-in-a-narrow-panel-without-wrapping` only when needed." },
+      { line: "$ cargo nextest run --workspace --all-targets --features example", passed: true },
+    ] : [{ line: "Keep the Tern frame the same." }, { line: "$ cargo nextest run" }],
+    note: row.state === "merged" ? "Verified with `cargo nextest run`." : undefined,
+    handoff: row.state === "dropped" ? "Moved to `#42`." : undefined,
     history: [
       ...(row.state === "merged" ? [{ id: 20, at, sentence: "collab merged it", ref: "fedcba9" }] : []),
       { id: 19, actor: "cedar", step: "claim", sentence: "cedar claimed the task", at },
@@ -118,21 +126,23 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
       await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       if (shots && width === 1440) await capture(`tasks-needs-you-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
 
-      const scenes = width === 1440 ? [["work", list[2]], ["review", list[5]], ["merged", merged], ["parent", list[1]]] : [["work", list[2]]];
+      const scenes = [["work", list[2]], ["merged", merged], ["dropped", dropped], ...(width === 1440 ? [["review", list[5]], ["parent", list[1]]] : [])];
       for (const [scene, row] of scenes) {
         await draw(detail(row), dark);
         assert.deepEqual(await evaluate(`(() => {
           const scroll = ${root}.querySelector('.cb-tasks-scroll'), track = scroll.querySelector('.cb-task-stages');
           return [scroll.scrollWidth === scroll.clientWidth, track.children.length, track.scrollWidth === track.clientWidth];
         })()`), [true, 5, true], `${width}px ${theme} ${scene}`);
-        const activeStage = scene === "merged" ? 4 : scene === "review" ? 3 : 1;
+        const final = scene === "merged" || scene === "dropped";
+        const activeStage = final ? 4 : scene === "review" ? 3 : 1;
+        const reached = i => scene === "dropped" ? i < 2 || i === 4 : i <= activeStage;
         assert.deepEqual(await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-stages li')).map((stage, i, steps) => {
           const dot = getComputedStyle(stage.firstElementChild), line = getComputedStyle(stage, '::after');
           return [stage.getAttribute('aria-current'), dot.backgroundColor === 'rgba(0, 0, 0, 0)',
             stage === steps.at(-1) ? null : line.backgroundColor === dot.backgroundColor,
             getComputedStyle(stage.querySelector('strong')).fontWeight];
-        })`), Array.from({ length: 5 }, (_, i) => [i === activeStage ? "step" : null, i >= activeStage,
-          i === 4 ? null : i < activeStage, i === activeStage ? "600" : "400"]));
+        })`), Array.from({ length: 5 }, (_, i) => [!final && i === activeStage ? "step" : null, !reached(i) || (!final && i === activeStage),
+          i === 4 ? null : i < activeStage && reached(i) && reached(i + 1), i === activeStage ? "600" : "400"]));
         const history = await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-history li > div'), el => el.textContent)`);
         assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : []),
           "cedar claimed the task", "maple added the task from #181", "maple old.unrecognized"]);
@@ -141,7 +151,38 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
           assert.match(part, /In work.*cedar/);
           assert.doesNotMatch(part, /no owner/);
         }
+        if (scene === "merged" || scene === "dropped" || scene === "work") {
+          const presentation = await evaluate(`(() => {
+            const root = ${root}, detail = root.querySelector('.cb-task-detail');
+            const code = [...detail.querySelectorAll('.cb-task-prose code')];
+            const fields = Object.fromEntries([...detail.querySelectorAll('dl > div')].map(el => [el.firstChild.textContent, el.lastChild.textContent]));
+            return { title: detail.querySelector('h2').textContent, meta: detail.querySelector('.cb-task-line').textContent,
+              fields, code: code.map(el => el.textContent), shortCodeFits: code[0]?.offsetHeight <= parseFloat(getComputedStyle(code[0]).lineHeight) + 1,
+              html: !!detail.querySelector('.cb-task-prose em, .cb-task-prose strong'), passed: !!detail.querySelector('[aria-label="Check passed"] svg') };
+          })()`);
+          assert.equal(presentation.title, scene === "merged" ? "Keep the composer visible" : row.title);
+          assert.match(presentation.meta, final ? new RegExp(`${scene} .* ago · added .* ago`) : / in this state · added .* ago/);
+          assert.equal(presentation.fields["Added by"], "maple · from #181");
+          assert.equal(presentation.fields.Branch, scene === "merged" ? undefined : "collab/cedar · 2 commits ahead");
+          assert.equal(presentation.fields.Commit, scene === "merged" ? "fedcba9" : undefined);
+          assert.equal(presentation.html, false);
+          assert.equal(presentation.passed, scene === "merged");
+          if (scene === "work") assert.equal(presentation.fields.Owner, "cedar · writer");
+          if (scene === "dropped") assert.deepEqual(presentation.code, ["$ cargo nextest run", "#42"]);
+          if (scene === "merged") {
+            assert.equal(presentation.shortCodeFits, true);
+            assert.deepEqual(presentation.code, ["--theme-success-on-tint", "[redacted]",
+              "--a-deliberately-long-theme-token-that-does-not-fit-on-a-line-in-a-narrow-panel-without-wrapping",
+              "$ cargo nextest run --workspace --all-targets --features example", "cargo nextest run"]);
+          }
+        }
         if (shots) await capture(`tasks-${scene}-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+        if (scene === "work") {
+          await clickKind('.cb-tasks button[aria-label="More task actions"]');
+          await wait();
+          assert.equal(await evaluate(`!!${root}.querySelector('button[aria-label="More task actions"][aria-expanded="true"] svg')`), true);
+          if (shots) await capture(`tasks-menu-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+        }
       }
       if (width === 1440) {
         await draw(undefined, dark, false, false);

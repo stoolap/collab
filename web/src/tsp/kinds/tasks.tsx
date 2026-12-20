@@ -18,6 +18,7 @@ const time = (at: unknown) => number(at) === undefined ? undefined : clock.forma
 const labels: Record<string, string> = { open: "Open", work: "In work", check: "Check", review: "In review", scheduled: "Scheduled", approved: "Approved", merged: "Merged", done: "Done", dropped: "Dropped" };
 const stageLabels: Record<string, string> = { open: "Added", work: labels.work, check: labels.check, review: "Review", approved: labels.approved, merged: labels.merged, dropped: labels.dropped };
 const chip = (row: Row) => row.plan ? "Plan waits for you" : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
+const finalState = (row: Row) => row.state === "done" || row.state === "dropped" || row.state === "merged" || row.state === "approved";
 const waiting = (row: Row) => !row.plan && !!(row.question || row.wait);
 const filters = [
   ["All", (_row: Row) => true],
@@ -71,9 +72,10 @@ function TaskForm({ form, detail, error, waiting, close, submit }: {
   </form>;
 }
 
-function Person({ value }: { value: unknown }) {
+function Person({ value, role }: { value: unknown; role?: string }) {
   if (!object(value)) return <span>no owner</span>;
-  return <span className="cb-task-person">{object(value.mark) && pixelMark(value.mark)}{text(value.name)}</span>;
+  return <span className="cb-task-person">{object(value.mark) && pixelMark(value.mark)}{role
+    ? <span>{text(value.name)}<span className="cb-task-role"> · {role}</span></span> : text(value.name)}</span>;
 }
 
 function State({ row }: { row: Row }) {
@@ -168,7 +170,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
     buttons[index + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
   };
   const all = rows(p.rows);
-  const active = all.filter(row => row.state !== "done" && row.state !== "dropped" && row.state !== "merged" && row.state !== "approved");
+  const active = all.filter(row => !finalState(row));
   const polls = rows(p.polls), finished = rows(p.finished);
   const chosen = filters[filter] && active.some(filters[filter][1]) ? filter : 0;
   const filtered = active.filter(filters[chosen][1]);
@@ -195,7 +197,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
           {has("edit") && <button ref={edit} type="button" {...localButton(() => { if (!form) start("edit"); })}>Edit</button>}
           {has("approve") && <button type="button" {...localButton(() => go("approve"))}>Approve</button>}
           {has("send-back") && <button type="button" {...localButton(() => go("send-back"))}>Send back</button>}
-          {has("export") && <button ref={more} type="button" aria-label="More task actions" aria-expanded={menu} {...localButton(() => { if (!form) setMenu(!menu); })}>⋯</button>}
+          {has("export") && <button ref={more} type="button" aria-label="More task actions" aria-expanded={menu} {...localButton(() => { if (!form) setMenu(!menu); })}><Icon name="more-horizontal" /></button>}
           {menu && <span className="cb-task-menu">{has("export") && <button type="button" {...localButton(() => { setMenu(false); go("export"); })}>Export</button>}
             {has("copy") && <button type="button" {...localButton(() => { setMenu(false); go("copy"); })}>Copy id</button>}
             {has("drop") && <button type="button" {...localButton(() => start("drop"))}>Drop</button>}
@@ -233,21 +235,33 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
   </section>;
 }
 
+function taskProse(value: string | undefined) {
+  return value?.split(/`([^`\n]+)`/).map((part, i) => i % 2 ? <code key={i}>{part}</code> : part);
+}
+
 function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row; now: number; go(act: string): void; renderRow(row: Row, indent?: boolean): React.ReactNode }) {
   const current = object(detail.now) ? detail.now : undefined;
   const branch = object(detail.branch) ? detail.branch : undefined;
+  const final = finalState(row);
+  const commit = text(detail.commit);
+  const source = number(detail.source);
+  const title = text(row.title);
+  const tail = ` (from #${source})`;
+  const state = text(row.state) ?? "";
+  const since = age(row.since, now), added = age(detail.added, now);
   const panels = [
-    ["Owner", object(row.owner) && <><Person value={row.owner} />{text(detail.role) && ` · ${text(detail.role)}`}</>],
+    ["Owner", object(row.owner) && <Person value={row.owner} role={text(detail.role)} />],
     ["Reviewer", object(row.reviewer) && <Person value={row.reviewer} />],
-    ["Added by", text(detail.author) && <>{text(detail.author)}{number(detail.source) !== undefined && ` · from #${detail.source}`}</>],
+    ["Added by", (text(detail.author) || source !== undefined) && <>{text(detail.author)}{source !== undefined && `${text(detail.author) ? " · " : ""}from #${source}`}</>],
     ["Part of", number(row.parent) !== undefined && `#${row.parent}`],
-    ["Branch", branch && <><code>{text(branch.name)}</code> · {number(branch.ahead)} commits ahead</>],
+    ["Branch", branch && !(final && number(branch.ahead) === 0) && <><code>{text(branch.name)}</code> · {number(branch.ahead)} commits ahead</>],
+    ["Commit", commit && <code>{commit.slice(0, 7)}</code>],
     ["PR", number(detail.pr) !== undefined && `#${detail.pr}`],
     ["Wait", row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
   ] as const;
   const criteria = rows(detail.accept), parts = rows(detail.parts), events = rows(detail.history);
   const stages = rows(detail.stages);
-  const stateStage = stageLabels[text(row.state) ?? ""];
+  const stateStage = stageLabels[state];
   let latest = -1, latestAt = -Infinity;
   for (const [i, stage] of stages.entries()) {
     const at = number(stage.at);
@@ -258,11 +272,12 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
   }
   const measurements = Array.isArray(detail.measurements) ? detail.measurements.filter((s): s is string => typeof s === "string") : [];
   return <article className="cb-task-detail" data-task-target>
-    <h2>{text(row.title)}</h2>
-    <div className="cb-task-line"><State row={row} />{age(row.since, now) && <span>{age(row.since, now)} in this state</span>}
-      {age(detail.added, now) && <span>added {age(detail.added, now)} ago</span>}</div>
-    <ol className="cb-task-stages">{stages.map((stage, i) => <li key={text(stage.label)} aria-current={i === latest ? "step" : undefined}
-      data-stage={i !== latest && number(stage.at) !== undefined ? "done" : undefined}>
+    <h2>{source !== undefined && title?.endsWith(tail) ? title.slice(0, -tail.length) : title}</h2>
+    <div className="cb-task-line"><State row={row} />{(since || added) && <span>
+      {since && (final ? `${state} ${since} ago` : `${since} in this state`)}{since && added && " · "}{added && `added ${added} ago`}
+    </span>}</div>
+    <ol className="cb-task-stages">{stages.map((stage, i) => <li key={text(stage.label)} aria-current={!final && i === latest ? "step" : undefined}
+      data-stage={i === latest && final ? state === "dropped" ? "dropped" : "finished" : i !== latest && number(stage.at) !== undefined ? "done" : undefined}>
       <span aria-hidden="true" /><strong>{text(stage.label)}</strong><time>{time(stage.at)}</time>
     </li>)}</ol>
     {current && <section><h3>Now</h3><div className="cb-task-now"><strong><Person value={row.owner} /></strong>
@@ -271,10 +286,13 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
         number(current[key]) !== undefined && <span key={key}>{counts.format(Number(current[key]))} {label}</span>)}</div>
       <button type="button" {...localButton(() => go("tape"))}>Open in Work Tape <span aria-hidden="true">→</span></button></div></section>}
     <dl>{panels.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-    {criteria.length > 0 && <section><h3>Accept</h3><ul>{criteria.map((criterion, i) => <li key={i}>{criterion.passed === true && <span aria-label="Check passed">✓ </span>}
-      {text(criterion.line)?.startsWith("$ ") ? <code>{text(criterion.line)}</code> : text(criterion.line)}</li>)}</ul></section>}
-    {!!text(detail.note) && <section><h3>Done note</h3><p>{text(detail.note)}</p></section>}
-    {!!text(detail.handoff) && <section><h3>Handoff</h3><p>{text(detail.handoff)}</p></section>}
+    {criteria.length > 0 && <section className="cb-task-prose"><h3>Accept</h3><ul>{criteria.map((criterion, i) => {
+      const line = text(criterion.line);
+      return <li key={i}>{criterion.passed === true && <span className="cb-task-passed" role="img" aria-label="Check passed"><Icon name="check" /></span>}
+        {line?.startsWith("$ ") ? <code>{line}</code> : taskProse(line)}</li>;
+    })}</ul></section>}
+    {!!text(detail.note) && <section className="cb-task-prose"><h3>Done note</h3><p>{taskProse(text(detail.note))}</p></section>}
+    {!!text(detail.handoff) && <section className="cb-task-prose"><h3>Handoff</h3><p>{taskProse(text(detail.handoff))}</p></section>}
     {measurements.length > 0 && <section><h3>Measurements</h3><ul>{measurements.map((measurement, i) => <li key={i}>{measurement}</li>)}</ul></section>}
     {parts.length > 0 && <section><h3>Parts</h3>{parts.map(part => renderRow(part, true))}</section>}
     {events.length > 0 && <section><h3>History</h3><ol className="cb-task-history">{events.map(event => <li key={number(event.id)}>

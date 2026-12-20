@@ -12,7 +12,8 @@
   display:inline-flex; align-items:center; gap:var(--theme-space-4); padding:var(--theme-space-4) var(--theme-space-8);
   border:1px solid var(--theme-line); background:none; border-radius:var(--theme-radius-small);
 }
-.cb-tasks-head button:is(:last-child[aria-label="Close"], [aria-label="Back to Tasks"]) { border-color:transparent; }
+.cb-tasks-head button:is([aria-label="Close"], [aria-label="More task actions"], .cb-task-crumb > button) { border-color:transparent; }
+.cb-tasks-head .cb-task-crumb > button { padding-inline:0; }
 .cb-task-menu { position:absolute; z-index:2; inset-inline-end:var(--theme-space-14); inset-block-start:100%; display:grid; gap:var(--theme-space-4);
   background:var(--theme-docked-panel); border:1px solid var(--theme-line); border-radius:var(--theme-radius-card); padding:var(--theme-space-4); }
 .cb-task-filters button, .cb-task-chip { background:var(--theme-hover-fill); border:0; border-radius:var(--theme-radius-round); padding:var(--theme-space-2) var(--theme-space-8); white-space:nowrap; font-size:var(--theme-detail-size); }
@@ -67,17 +68,24 @@
 .cb-task-form-actions { display:flex; gap:var(--theme-space-6); }
 .cb-task-detail dl { margin-block:var(--theme-space-14); }
 .cb-task-detail dl > div { display:grid; grid-template-columns:minmax(5.5em,auto) 1fr; gap:var(--theme-space-8); margin-block:var(--theme-space-4); }
-.cb-task-detail dt, .cb-task-stages time, .cb-task-history time, .cb-task-history-ref { color:var(--theme-muted); }
+.cb-task-detail dt, .cb-task-role, .cb-task-stages time, .cb-task-history time, .cb-task-history-ref { color:var(--theme-muted); }
 .cb-task-detail dd, .cb-task-detail p { margin:0; white-space:pre-wrap; }
+.cb-task-detail dd code { font-family:var(--theme-mono); font-size:inherit; }
+.cb-task-prose code { display:inline-block; max-inline-size:100%; box-sizing:border-box; white-space:pre-wrap; overflow-wrap:anywhere;
+  padding-inline:var(--theme-space-2); border-radius:var(--theme-radius-small); background:var(--theme-inline-code-fill); font-size:var(--theme-inline-code-size); }
+.cb-task-passed { display:inline-flex; inline-size:var(--theme-space-16); vertical-align:top; margin-inline-end:var(--theme-space-4); color:var(--theme-success); }
+.cb-task-passed + code { max-inline-size:calc(100% - var(--theme-space-16) - var(--theme-space-4)); }
 .cb-task-stages { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:0; margin:var(--theme-space-14) 0; list-style:none; text-align:center; }
 .cb-task-stages li { position:relative; display:grid; justify-items:center; align-content:start; color:var(--theme-muted); }
 .cb-task-stages li:not(:last-child)::after { content:""; top:var(--theme-space-5); left:calc(50% + var(--theme-space-9)); right:calc(-50% + var(--theme-space-9)); height:1px; position:absolute; background:var(--theme-line); }
 .cb-task-stages li > span { inline-size:10px; block-size:10px; margin-block-end:var(--theme-space-4); border:2px solid currentColor; border-radius:50%; box-sizing:border-box; }
-.cb-task-stages li:not([aria-current]) > strong { font-weight:var(--theme-regular); }
+.cb-task-stages li:not([aria-current], [data-stage="finished"], [data-stage="dropped"]) > strong { font-weight:var(--theme-regular); }
 .cb-task-stages li[aria-current] { color:var(--theme-accent-on-tint); }
 .cb-task-stages li[data-stage="done"] { color:var(--theme-text); }
 .cb-task-stages li[data-stage="done"] > span { color:var(--theme-success); background:currentColor; }
-.cb-task-stages li[data-stage="done"]:has(+ li:is([data-stage="done"],[aria-current]))::after { background:var(--theme-success); }
+.cb-task-stages li[data-stage="finished"] { color:var(--theme-purple-on-tint); }
+.cb-task-stages li:is([data-stage="finished"], [data-stage="dropped"]) > span { background:currentColor; }
+.cb-task-stages li[data-stage="done"]:has(+ li:is([data-stage],[aria-current]))::after { background:var(--theme-success); }
 .cb-task-now { border:1px solid var(--theme-line); border-radius:var(--theme-radius-card); padding:var(--theme-space-8); background:var(--theme-decision-band-blue); }
 .cb-task-now button { color:var(--theme-accent-on-tint); border:0; background:none; padding:var(--theme-space-4) 0; }
 .cb-task-detail ul { padding-inline-start:var(--theme-space-18); margin-block:0; }

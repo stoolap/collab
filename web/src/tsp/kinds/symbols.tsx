@@ -6,7 +6,7 @@ import {
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
   FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterIcon, FilterRemoveIcon, Folder01Icon, FolderOpenIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
   GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
-  LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
+  LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, MoreHorizontalIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
   SparklesIcon, SquareLock02Icon, StarIcon, StopIcon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
@@ -28,7 +28,7 @@ const icons: Record<string, typeof Activity03Icon> = {
   gauge: DashboardSpeed01Icon, "git-branch": GitBranchIcon, "git-commit": GitCommitIcon, "git-pull-request": GitPullRequestIcon,
   help: HelpCircleIcon, history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon,
   lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
-  lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
+  lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, "more-horizontal": MoreHorizontalIcon, note: Note01Icon, open: ArrowUpRight01Icon,
   // Hugeicons names these for the panel state, not for the arrow direction.
   "rail-expand": PanelLeftCloseIcon, "rail-collapse": PanelLeftOpenIcon, "panel-right": SidebarRightIcon,
   "rail-messages": MessagesSquareIcon, "rail-tape": TapeMeasureIcon, "rail-usage": DashboardSpeed02Icon,
