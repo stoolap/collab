@@ -74,6 +74,6 @@
       "collab.view.tray.id", "collab.view.tray.meta", "collab.view.tray.model", "collab.view.tray.name", "collab.view.tray.out", "collab.view.tray.peek", "collab.view.tray.peek.head",
       "collab.view.tray.peek.meta", "collab.view.tray.peek.task", "collab.view.tray.role", "collab.view.tray.runs", "collab.view.tray.stats", "collab.view.tray.tail", "collab.view.tray.time", "collab.view.tray.why",
       "collab.view.usage.activity.foot", "collab.view.usage.legend", "collab.view.usage.section", "collab.view.usage.section.meta", "collab.view.usage.section.title",
-      "collab.view.usage.stat.label", "collab.view.uses", "collab.view.uses.rank", "collab.view.working", "collab.view.working.label", "collab.view.working.sep"
+      "collab.view.usage.stat.label", "collab.view.uses", "collab.view.uses.rank", "collab.view.working", "collab.view.working.label", "collab.view.working.mark", "collab.view.working.sep"
   ]
 }

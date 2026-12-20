@@ -148,7 +148,6 @@ pub(super) struct Opened {
     pub(super) pace: bool,
     pub(super) cols: u32,
     pub(super) logo: Option<String>,
-    pub(super) spin: Option<String>,
 }
 
 pub(super) enum Notice {
@@ -315,7 +314,6 @@ impl Drive {
         let sf = session.open(SurfaceOptions::inline().title(title).role(screen_role!(true, "session")))?;
         session.stylesheet(sf, "collab", Some(super::SHEET))?;
         let logo = super::logo_blob(&mut session);
-        let spin = session.blob(super::SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
         let surface = session.surface_id(sf).to_owned();
         let caps = session.caps();
         let credits = u64::from(caps.credits);
@@ -326,7 +324,6 @@ impl Drive {
             pace: caps.has_feature("pace"),
             cols: caps.cols,
             logo,
-            spin,
         })) {
             return Ok(());
         }
@@ -551,7 +548,6 @@ impl Browser {
                     app.surface.pace = open.pace;
                     app.surface.cols = open.cols;
                     app.surface.logo = open.logo;
-                    app.surface.spin = open.spin;
                     self.visible = true;
                     self.dirty = true;
                 }

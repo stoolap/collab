@@ -982,11 +982,14 @@ impl App {
                 label.push(format!("{} {} for you", asking.join(", "), if asking.len() == 1 { "waits" } else { "wait" }));
             }
             let label = label.join(" · ");
-            // the spinner is collab's bloom in pixels; tern's ring
-            // until the blob is there
-            let spin: Node<Msg> = match &self.surface.spin {
-                Some(blob) => ui::image().blob(blob.clone()).w(18.0).h(18.0).alt("working").key("spin").role("collab.spin").into(),
-                None => ui::spinner().key("spin").style(ui::SpinnerStyle::Orbit).into(),
+            let spin: Node<Msg> = if web {
+                ui::col().key("spin").role(screen_role!(true, "working.mark")).prop("quiet", working == 0).into()
+            } else {
+                // Tern's ring stays until the pixel bloom is available.
+                match &self.surface.spin {
+                    Some(blob) => ui::image().blob(blob.clone()).w(18.0).h(18.0).alt("working").key("spin").role("collab.spin").into(),
+                    None => ui::spinner().key("spin").style(ui::SpinnerStyle::Orbit).into(),
+                }
             };
             let working = ui::row()
                 .key("working")

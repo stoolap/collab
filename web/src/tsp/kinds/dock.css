@@ -38,6 +38,17 @@
 .cb-reader [data-role="collab.view.working"] { padding-inline-start: var(--theme-dock-row-inset); gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted); }
 .cb-reader [data-role="collab.view.working.label"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cb-reader [data-role="collab.view.working.sep"] { color: var(--theme-faint); }
+[data-role="collab.view.working.mark"] { flex: none; color: var(--theme-accent); }
+[data-theme="dark"] [data-role="collab.view.working.mark"] { color: var(--theme-brand); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-role="collab.view.working.mark"][data-active] circle {
+    --mark-cycle: 1300ms;
+    animation: cb-mark-light var(--mark-cycle) steps(10, end) infinite;
+    animation-delay: calc(var(--mark-phase) * var(--mark-cycle) / 18);
+  }
+  /* Ten fade steps on the shared 18-step cycle, then hold until the next turn. */
+  @keyframes cb-mark-light { 0% { fill-opacity: 1; } 55.5555555556%, 100% { fill-opacity: .2; } }
+}
 .cb-reader [data-role="collab.view.hud.todo"] { flex: none; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
 .cb-reader [data-role="collab.view.hud.todo"] > .cb-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
   padding: 0 var(--theme-dock-row-inset); gap: var(--theme-task-label-gap); border: 0;

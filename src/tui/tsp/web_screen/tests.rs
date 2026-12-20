@@ -563,6 +563,68 @@ fn finish_background_job(app: &mut App, id: String, outcome: crate::runtime::age
 }
 
 #[test]
+fn web_working_mark_changes_only_when_work_starts_or_stops() {
+    use crate::runtime::agents::Status;
+    use tern_sdk::reconcile::Doc;
+
+    const MARK: &str = screen_role!(true, "working.mark");
+    const ID: &str = "main.stream-activity.status.working.spin";
+    fn mark(node: &Value) -> Option<&Value> {
+        if node["id"] == ID { Some(node) } else { node["c"].as_array()?.iter().find_map(mark) }
+    }
+    let (mut app, now) = paper_kite_scene(false);
+    for agent in &mut app.agents[..3] {
+        (agent.status, agent.since) = (Status::Working, Some(now + Duration::from_secs(30)));
+    }
+    app.agents[0].status = Status::Idle;
+    app.agents[3].status = Status::Asking;
+    app.agents[3].since = app.agents[1].since;
+    app.surface.spin = Some("local-spin".into());
+    let bytes = |view: tern_sdk::View<Msg>| serde_json::to_vec(&view.regions().map(|node| node.map(tern_sdk::Node::to_json))).unwrap();
+    let terminal = bytes(app.view_at(now));
+    app.tern = true;
+    let tern = bytes(app.view_for_tern(None, now));
+    for local in [&terminal, &tern] {
+        assert!(String::from_utf8_lossy(local).contains(r#""blob":"local-spin""#));
+        assert!(!String::from_utf8_lossy(local).contains(MARK));
+    }
+
+    let web = app.view_for_web(None, now, &[]);
+    super::super::web_registry::check(&web, Some(true));
+    let doc = Doc::from_view(web).unwrap();
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));
+    let first = paper_kite_frame(&mut browser, &tab, &mut app, now, MARK);
+    let wire = String::from_utf8_lossy(&first);
+    let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+    let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+    let spin = frame["ops"].as_array().unwrap().iter().filter_map(|op| op.get(4)).find_map(mark).unwrap();
+    assert_eq!(spin["k"], "col");
+    assert_eq!(spin["p"], json!({"role":MARK,"key":"spin","quiet":false}));
+    assert!(!frame.to_string().contains("collab.spin"));
+    // The only SVG packet at startup is the logo, not the old pixel spinner.
+    assert_eq!(wire.matches("\x1b_tsp;b;mime=image/svg+xml;").count(), 1);
+    tab.ack(&frame);
+    let seq = frame["s"].as_u64().unwrap();
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+    assert_eq!(bytes(app.view_for_tern(None, now)), tern);
+    app.tern = false;
+    assert_eq!(bytes(app.view_at(now)), terminal);
+
+    app.agents[0].status = Status::Working;
+    let next = Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    let ops = serde_json::to_string(&doc.ops(&next, "s1")).unwrap();
+    assert!(ops.contains("3 working"));
+    assert!(!ops.contains(ID), "the mark is unchanged: {ops}");
+
+    for agent in &mut app.agents[..3] {
+        agent.status = Status::Idle;
+    }
+    let waiting = paper_kite_frame(&mut browser, &tab, &mut app, now, "@pebble waits for you");
+    assert!(String::from_utf8_lossy(&waiting).contains(&format!(r#"["set","{ID}",{{"quiet":true}}]"#)));
+    save_paper_kite("paper-kite-working-mark", &[first, waiting].concat());
+}
+
+#[test]
 fn web_stream_activity_acknowledges_failures_without_changing_tern() {
     use crate::runtime::agents::{JobOutcome, Status};
     use crate::tui::AgentEvent;

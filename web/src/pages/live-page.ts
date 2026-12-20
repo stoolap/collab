@@ -11,6 +11,7 @@ import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
 import { connectionLogo, connectionPanel } from "./connection";
+import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
@@ -22,7 +23,9 @@ const panel = document.querySelector<HTMLElement>("#connection")!;
 const reconnect = document.querySelector<HTMLDialogElement>("#reconnect")!;
 const reconnectTime = document.querySelector<HTMLElement>("#reconnect-time")!;
 const reconnectLogo = reconnect.querySelector<HTMLElement>(".connection-logo")!;
-reconnectLogo.append(panel.querySelector(".connection-logo svg")!.cloneNode(true));
+const connectionSvg = panel.querySelector<SVGSVGElement>(".connection-logo svg")!;
+const workMark = workingMark(connectionSvg);
+reconnectLogo.append(connectionSvg.cloneNode(true));
 connectionLogo(reconnectLogo);
 reconnect.addEventListener("cancel", event => event.preventDefault());
 const notice = document.querySelector<HTMLElement>("#notice")!;
@@ -234,6 +237,7 @@ const link = new LiveLink(endpoint, saved, {
     drawLogo();
     const roles: Record<string, Renderers[string]> = {
       ...legacyNotifyRoles, "collab.spin": passiveImage, "collab.member-bar": memberBar,
+      "collab.view.working.mark": workMark,
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
