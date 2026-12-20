@@ -113,8 +113,8 @@ fn read_log(path: &Path, lines: usize, stopped: impl Fn() -> bool) -> io::Result
     };
     let mut tail = vec![0; (len - tail_start) as usize];
     file.read_exact(&mut tail)?;
-    count += tail.iter().filter(|&&b| b == b'\n').count();
-    count += usize::from(tail.last().is_some_and(|&b| b != b'\n'));
+    let tail_lines = tail.iter().filter(|&&b| b == b'\n').count() + usize::from(tail.last().is_some_and(|&b| b != b'\n'));
+    count += tail_lines;
     let mut text = format!("\nLines in file: {count}.");
     if len == FILE_MAX {
         text.push_str(" Log reached its file size limit.");
@@ -132,7 +132,7 @@ fn read_log(path: &Path, lines: usize, stopped: impl Fn() -> bool) -> io::Result
     }
     let shown = String::from_utf8_lossy(shown);
     let from = shown.ceil_char_boundary(shown.len().saturating_sub(MAX_BYTES));
-    if byte_cut || from != 0 {
+    if byte_cut || from != 0 || tail_lines < lines.min(count) {
         text.push_str(" Last lines cut to 8 KiB.");
     }
     text.push('\n');
@@ -160,6 +160,14 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn job_log_marks_a_whole_line_omitted_by_the_byte_limit() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), format!("first\n{}", "x".repeat(MAX_BYTES))).unwrap();
+        assert!(read_log(file.path(), 2, || false).unwrap().contains("Lines in file: 2. Last lines cut to 8 KiB."));
+        assert!(!read_log(file.path(), 1, || false).unwrap().contains("cut"));
     }
 
     #[cfg(unix)]
