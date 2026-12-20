@@ -20,7 +20,7 @@ function ImageAlt({ href, alt }: { href: string; alt: string }) {
   return render?.(href, alt) ?? <span className="md-img-alt" title={href}>▧ {alt || href}</span>;
 }
 
-function PathLink({ path }: { path: string }) {
+function PathLink({ path, children }: { path: string; children?: ReactNode }) {
   const open = useContext(OpenPathPreview);
   const name = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
   return <span className="cb-link cb-t-path cb-path-image" role="link" tabIndex={0} title={path} onPointerDown={e => e.stopPropagation()}
@@ -29,7 +29,17 @@ function PathLink({ path }: { path: string }) {
       e.stopPropagation();
       e.preventDefault();
       open?.(path, e.currentTarget);
-    }}><Icon name="image" /><span className="dir">{path.slice(0, name)}</span><strong>{path.slice(name)}</strong></span>;
+    }}><Icon name="image" />{children ?? <><span className="dir">{path.slice(0, name)}</span><strong>{path.slice(name)}</strong></>}</span>;
+}
+
+function MarkdownLink({ href, children }: { href: string; children: ReactNode }) {
+  const open = useContext(OpenPathPreview);
+  if (open) {
+    let path = href;
+    try { path = decodeURIComponent(href); } catch { /* Keep an unescaped percent sign. */ }
+    if (isImagePath(path)) return <PathLink path={path}>{children}</PathLink>;
+  }
+  return <ProseLink href={href}>{children}</ProseLink>;
 }
 
 const PathText = memo(function PathText({ value, code }: { value: string; code?: boolean }) {
@@ -85,7 +95,8 @@ function phrase(part: Token, paths = false, document?: DocumentMarkdown): ReactN
     case "link": {
       const { href, tokens } = part as Tokens.Link;
       if (document) return document.link(href, inline(tokens, false, document));
-      return <ProseLink href={href}>{inline(tokens)}</ProseLink>;
+      const label = inline(tokens);
+      return paths && isImagePath(href) ? <MarkdownLink href={href}>{label}</MarkdownLink> : <ProseLink href={href}>{label}</ProseLink>;
     }
     case "image": {
       const { href, text: alt } = part as Tokens.Image;

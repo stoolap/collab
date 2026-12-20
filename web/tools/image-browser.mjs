@@ -37,7 +37,9 @@ const attachedPath = "/home/member/.cache/attachments/Screenshot at 01.15.08.png
 const notePath = "~/shots/changes.webp";
 const missingPath = "/tmp/missing.png";
 const waitPath = "/tmp/wait.png";
-const pathText = `[image: ${attachedPath} (open it with Read)] Screenshot from the review.\n\nAlso see \`${notePath}\`, ${missingPath}, and ${waitPath}.\n\nKeep src/web.rs, /tmp/vector.svg, and [/tmp/link.png](https://example.com).`;
+const worktreePath = "/home/member/worktrees/review/shots/Connect screen.png";
+const scratchPath = "/tmp/collab-scratch/connect.png";
+const pathText = `[image: ${attachedPath} (open it with Read)] Screenshot from the review.\n\nAlso see \`${notePath}\`, ${missingPath}, and ${waitPath}.\n\nCompare [D–G](${encodeURI(worktreePath)}) with [A ve C](${scratchPath}).\n\nKeep src/web.rs, /tmp/vector.svg, and [/tmp/link.png](https://example.com).`;
 
 export function pathRecording(panel) {
   const message = (id, who) => ({ id, k: "message", p: who ? { author: "@member" } : { side: "end", variant: "bubble" },
@@ -52,7 +54,7 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const query = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
   const attachment = id => `[data-id=${id}] .cb-path-image`;
-  const selector = id => `${attachment(id)} strong`;
+  const labelled = (id, path) => `${attachment(id)}[role="link"][title=${JSON.stringify(path)}]`;
   await evaluate(`(async () => {
     const { readImagePreview } = await import('/src/link/image-preview.ts');
     const fetchOriginal = window.fetch;
@@ -93,10 +95,10 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       await draw(false, dark);
       assert.equal(await requestCount(), requests, "drawing the stream requests no image");
       const links = await evaluate(`Array.from(${root}.querySelectorAll('[data-id=mine] .cb-path-image'), node => node.textContent)`);
-      assert.deepEqual(links, [attachedPath, notePath, missingPath, waitPath]);
+      assert.deepEqual(links, [attachedPath, notePath, missingPath, waitPath, "D–G", "A ve C"]);
       assert.equal(await evaluate(`${query("[data-id=member] a")}?.href`), "https://example.com/");
       const { x, y } = await evaluate(`(() => {
-        const name = ${query(selector("mine"))};
+        const name = ${query(labelled("mine", worktreePath))};
         const root = name.getRootNode();
         name.scrollIntoView({ block: 'nearest' });
         for (const rect of name.getClientRects()) {
@@ -112,14 +114,14 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
       assert.equal(await requestCount(), requests + 1, `click requests the image at ${width}px`);
       await imagesReady(evaluate, "dialog[open] img", 1);
-      assert.deepEqual(await evaluate("window.pathRequests.at(-1)"), { url: "/image-preview", method: "POST", token: "a".repeat(64), path: attachedPath, aborted: false });
+      assert.deepEqual(await evaluate("window.pathRequests.at(-1)"), { url: "/image-preview", method: "POST", token: "a".repeat(64), path: worktreePath, aborted: false });
       if (capture) await capture(`${stem}-open`);
       await harness("key", "Escape");
       await imagesReady(evaluate, "dialog[open]", 0);
       assert.ok(await evaluate(`${root}.activeElement?.matches('.cb-ime')`), "closing an image opened by pointer returns focus to the key field");
       const beforeReply = await requestCount();
       await draw(true, dark);
-      await imagesReady(evaluate, "[data-id=reply] .cb-path-image", 4);
+      await imagesReady(evaluate, "[data-id=reply] .cb-path-image", 6);
       assert.equal(await requestCount(), beforeReply, "drawing the reply panel requests no image");
       const replyPoint = await evaluate(`window.centerOf(${JSON.stringify("[data-id=reply] code .cb-path-image")})`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...replyPoint });
@@ -132,6 +134,13 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       await harness("key", "Escape");
       await imagesReady(evaluate, "dialog[open]", 0);
       assert.equal(await evaluate(`${root}.activeElement?.textContent`), notePath);
+      await evaluate(`${query(labelled("reply", scratchPath))}.focus()`);
+      await harness("key", "Enter");
+      await imagesReady(evaluate, "dialog[open] img", 1);
+      assert.equal(await evaluate("window.pathRequests.at(-1).path"), scratchPath);
+      await harness("key", "Escape");
+      await imagesReady(evaluate, "dialog[open]", 0);
+      assert.equal(await evaluate(`${root}.activeElement?.textContent`), "A ve C");
       assert.deepEqual(await evaluate("window.kindEvents"), [], "the image link sends nothing to the program");
     }
     await evaluate(`${query(`[title=${JSON.stringify(missingPath)}]`)}.focus()`);
