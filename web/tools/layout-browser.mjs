@@ -171,14 +171,10 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const sub = get('.cb-notice-preview'), action = get('.cb-notice-open');
     const dock = get('.cb-dock'), row = get('[data-role="collab.view.hud.activity"]'), label = get('[data-role="collab.view.working.label"]');
     const pill = get('.cb-ck-pill'), count = pill.querySelector('.n');
-    // The band's light is the palette's high color, as collab sends it ("accent"), not the default text color.
-    const probe = label.appendChild(document.createElement('span'));
-    probe.style.color = 'var(--cb-ink-accent)';
-    const accent = getComputedStyle(probe).color;
-    probe.remove();
-    const band = getComputedStyle(label.querySelector('.cb-fx-shimmer')).backgroundImage;
+    const ink = getComputedStyle(label.firstElementChild);
     const oneLine = el => el && box(el).height === parseFloat(getComputedStyle(el).lineHeight);
-    return { light: band.includes(accent) ? 'accent' : band,
+    return { staticLabel: ink.backgroundImage === 'none' && ink.color === getComputedStyle(label.parentElement).color &&
+        label.getAnimations({ subtree: true }).length === 0,
       clear: box(notice).bottom <= box(dock).top, width: box(notice).width, area: box(area).width, gutter: box(area).right - box(notice).right,
       top: box(notice).top - box(area).top, headLine: oneLine(head), lines: sub && box(sub).height / parseFloat(getComputedStyle(sub).lineHeight),
       stacked: !!head && !!sub && box(head).bottom <= box(sub).top && box(head).left === box(sub).left && box(icon).right <= box(head).left,
@@ -201,7 +197,7 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
       assert.deepEqual([notice.top, notice.gutter], [12, 12]);
       assert.ok(notice.clear && !notice.spill && notice.status && notice.ring, `notice and status fit at ${width}px`);
       assert.equal(notice.statusTip, status);
-      assert.equal(notice.light, "accent", `the working label's light is the palette's accent at ${width}px`);
+      assert.ok(notice.staticLabel, `the working label stays still and uses the working row's ink at ${width}px`);
       assert.equal(notice.time, "1m 12s");
       assert.equal(notice.count, "0/1");
       assert.equal(notice.role, "status");
