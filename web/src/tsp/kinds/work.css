@@ -292,6 +292,7 @@
 .cb-ck-items { display: grid; padding-inline: calc(var(--theme-space-6) + var(--theme-task-indent)) var(--theme-space-6); }
 .cb-ck-item { display: grid; grid-template-columns: var(--theme-task-ring-size) minmax(0, 1fr); grid-template-rows: minmax(var(--theme-task-row-height), auto);
   column-gap: var(--theme-task-label-gap); align-items: center; color: var(--theme-muted); }
+.cb-checklist [data-task-target] { background: var(--theme-hover-fill); }
 .cb-ck-t, .cb-ck-note { overflow-wrap: anywhere; }
 .cb-ck-note { grid-column: 2; color: var(--theme-faint); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .cb-ck-item:is(.st-done, .st-dropped) .cb-ck-t { color: var(--theme-faint); }

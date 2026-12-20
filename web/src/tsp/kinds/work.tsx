@@ -327,10 +327,10 @@ const itemStates = ["pending", "active", "done", "dropped", "blocked"];
 const settled = (item: Record<string, unknown>) => item.status === "done" || item.status === "dropped";
 const itemsOf = (value: unknown) => records(value).filter(item => typeof item.id === "string");
 
-function Items({ items }: { items: Record<string, unknown>[] }) {
+function Items({ items, target }: { items: Record<string, unknown>[]; target?: string }) {
   return <div className="cb-ck-items">{items.map(item => {
     const state = pick(item.status, itemStates) ?? "pending";
-    return <div className={`cb-ck-item st-${state}`} key={text(item.id)}><span className="cb-ck-g" role="img" aria-label={state}>
+    return <div className={`cb-ck-item st-${state}`} key={text(item.id)} data-task-target={item.id === target || undefined}><span className="cb-ck-g" role="img" aria-label={state}>
       {state === "active" ? <i className="dot" /> : <Icon name={itemIcon[state]} />}</span>
       <span className="cb-ck-t">{spans(item.text)}</span>{item.note !== undefined && <div className="cb-ck-note">{spans(item.note)}</div>}</div>;
   })}</div>;
@@ -353,6 +353,11 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const mode = pick(p.mode, ["hud", "reminder", "topbar"]) ?? "full";
   const top = mode === "topbar", anchored = top || mode === "hud";
   const phases = records(p.phases);
+  const target = mode === "full" ? phases.map(phase => text(phase.target)).find(Boolean) : undefined;
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (target) listRef.current?.querySelector<HTMLElement>("[data-task-target]")?.scrollIntoView?.({ block: "nearest" });
+  }, [target]);
   const items = phases.flatMap(phase => itemsOf(phase.items));
   const done = items.filter(settled).length;
   const tasks = top ? items.filter(item => item.status !== "dropped").sort((a, b) => taskProgressOrder(a.status) - taskProgressOrder(b.status)) : [];
@@ -432,15 +437,16 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const complete = group.length > 0 && count === group.length;
     // A lone phase whose title is null draws no header, as in Tern.
     const titled = phases.length !== 1 || (phase.title !== null && phase.title !== undefined);
-    const closed = titled && (folds.get(id) ?? (typeof phase.collapsed === "boolean" ? phase.collapsed : complete));
+    const contains = !!target && (id === target || group.some(item => item.id === target));
+    const closed = titled && (folds.get(id) ?? (!contains && (typeof phase.collapsed === "boolean" ? phase.collapsed : complete)));
     return <div className={classes("cb-ck-phase", complete && "done", closed && "folded")} key={`${id}:${i}`}>
-      {titled && <button className="cb-ck-ph" type="button" aria-expanded={!closed} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>
+      {titled && <button className="cb-ck-ph" type="button" aria-expanded={!closed} data-task-target={id === target || undefined} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>
         <Ring done={count} total={group.length} /><span className="t">{spans(phase.title)}</span><span className="n">{count}/{group.length}</span></button>}
-      {!closed && <Items items={group} />}
+      {!closed && <Items items={group} target={target} />}
     </div>;
   });
   if (emptyTop) return <div {...attrs} className={classes(attrs.className, mode)}><EmptyTaskStrip /></div>;
-  return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}
+  return <div {...attrs} ref={listRef} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}
     onPointerEnter={top ? event => {
       window.clearTimeout(hoverEnd.current);
       if (event.pointerType === "mouse" && !hudTarget) setHoverTarget(event.currentTarget.closest<HTMLElement>(".cb-surface"));

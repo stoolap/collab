@@ -23,6 +23,20 @@
 .cb-task-tape-ranges button[aria-pressed="true"] { background: var(--tape-worked); color: var(--theme-accent-on-tint); font-weight: var(--theme-semibold); }
 .cb-task-tape-close { padding: 0 var(--theme-space-2); }
 .cb-task-tape-close:hover, .cb-task-tape-ranges button:hover { background: var(--theme-hover-fill); }
+.cb-task-tape-roster { flex: none; max-height: 34%; overflow: auto; padding: var(--theme-space-6) var(--theme-space-14); border-bottom: 1px solid var(--tape-line); }
+.cb-task-tape-roster > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: var(--theme-space-4); }
+.cb-task-tape-roster h2 { margin: 0; font: var(--theme-semibold) var(--theme-badge-size)/var(--theme-ui-line) var(--cb-sans); color: var(--theme-muted); }
+.cb-task-tape-member { display: flex; align-items: center; min-width: 0; border-radius: var(--theme-radius-small); background: var(--theme-hover-fill); }
+.cb-task-tape-member[data-idle] { color: var(--theme-muted); }
+.cb-task-tape-member[data-decision="approve"] { color: var(--theme-warning-on-tint); background: var(--theme-permission-badge-fill); }
+.cb-task-tape-member[data-decision="ask"] { color: var(--theme-accent-on-tint); background: var(--tape-worked); }
+.cb-task-tape-member-open { display: flex; flex: 1; min-width: 0; align-items: center; gap: var(--theme-space-5); text-align: left; }
+.cb-task-tape-member-open b, .cb-task-tape-member-open > span:not([class]) { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cb-task-tape-member-open b { flex: none; max-width: 40%; }
+.cb-task-tape-member-open time { margin-left: auto; }
+.cb-task-tape-member button, .cb-task-tape-story button { padding: var(--theme-space-3) var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small); background: transparent; }
+.cb-task-tape-member button:hover, .cb-task-tape-story button:hover { background: var(--theme-hover-fill); }
+.cb-task-tape-door, .cb-task-tape-story button { text-decoration: underline; white-space: nowrap; }
 .cb-task-tape-grid, .cb-task-tape-list { flex: 1; min-height: 0; overflow: auto; }
 .cb-task-tape-grid { touch-action: pan-y; }
 .cb-task-tape-lane, .cb-task-tape-axis { display: grid; grid-template-columns: var(--tape-gutter) minmax(0, 1fr); border-bottom: 1px solid var(--tape-line); }
@@ -42,6 +56,7 @@
 }
 .cb-task-tape .cb-task-tape-block { color: var(--theme-accent-on-tint); }
 .cb-task-tape .cb-task-tape-block[data-running] { background: var(--cb-c-accent-fill); color: var(--theme-on-accent); }
+.cb-task-tape .cb-task-tape-block[data-waiting]:not([data-parent]) { background: var(--theme-permission-badge-fill); color: var(--theme-warning-on-tint); box-shadow: inset 0 0 0 1px var(--theme-warning); }
 .cb-task-tape .cb-task-tape-block[aria-pressed="true"] { outline: 1px solid var(--theme-accent); }
 .cb-task-tape-block[data-parent] { top: var(--theme-space-2); height: 6px; background: transparent; }
 .cb-task-tape .cb-task-tape-block[data-parent] { background: linear-gradient(transparent 2px, var(--theme-accent) 2px 4px, transparent 4px); }
@@ -50,7 +65,7 @@
 @container (min-width: 44px) { .cb-task-tape-no { display: block; } }
 .cb-task-tape-return, .cb-task-tape-review { position: absolute; width: 2px; background: var(--theme-muted); pointer-events: none; }
 .cb-task-tape-return { inset-block: 0; }
-.cb-task-tape-review { bottom: var(--theme-space-3); height: 5px; }
+.cb-task-tape-review { bottom: var(--theme-space-3); height: 8px; }
 .cb-task-tape-return, .cb-task-tape-review[data-back] { background: var(--theme-error); }
 .cb-task-tape-block:has(.cb-task-tape-hint) { z-index: 2; }
 .cb-task-tape-hint {
@@ -63,8 +78,17 @@
 .cb-task-tape-legend { display: flex; gap: var(--theme-space-12); flex-wrap: wrap; color: var(--theme-muted); }
 .cb-task-tape-legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: var(--theme-space-4); border-radius: var(--theme-radius-small); background: var(--tape-worked); }
 .cb-task-tape-legend span:nth-child(2)::before { background: var(--theme-accent); }
-.cb-task-tape-legend span:nth-child(3)::before { width: 2px; background: var(--theme-muted); }
-.cb-task-tape-legend span:nth-child(4)::before { width: 2px; background: var(--theme-error); }
+.cb-task-tape-legend span:nth-child(3)::before { background: var(--theme-warning); }
+.cb-task-tape-legend span:nth-child(4)::before { height: 2px; vertical-align: middle; background: var(--theme-accent); }
+.cb-task-tape-legend span:nth-child(5)::before { width: 2px; background: var(--theme-muted); }
+.cb-task-tape-legend span:nth-child(6)::before { width: 2px; background: var(--theme-error); }
+.cb-task-tape-story { flex: none; max-height: 45%; overflow: auto; overflow-wrap: anywhere; user-select: text; }
+.cb-task-tape-story-head, .cb-task-tape-parts { display: flex; align-items: center; flex-wrap: wrap; gap: var(--theme-space-6); }
+.cb-task-tape-story-meta, .cb-task-tape-story time, .cb-task-tape-story small { color: var(--theme-muted); }
+.cb-task-tape-story small { display: block; }
+.cb-task-tape-story ol { margin: var(--theme-space-4) 0; padding-left: var(--theme-space-18); }
+.cb-task-tape-stages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--theme-space-4); margin-block: var(--theme-space-6); }
+.cb-task-tape-stages > span { display: flex; flex-direction: column; padding: var(--theme-space-4) var(--theme-space-7); background: var(--theme-hover-fill); }
 .cb-task-tape-list h2 { margin: 0; padding: var(--theme-space-6) var(--theme-space-12); font: var(--theme-semibold) var(--theme-badge-size)/var(--theme-badge-line) var(--cb-sans); color: var(--theme-muted); }
 .cb-task-tape-list button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; width: 100%; align-items: center; gap: var(--theme-space-8); text-align: left; padding: var(--theme-space-8) var(--theme-space-12); background: transparent; border: 0; border-bottom: 1px solid var(--tape-line); }
 .cb-task-tape-list button:hover, .cb-task-tape-list button[aria-pressed="true"] { background: var(--theme-hover-fill); }

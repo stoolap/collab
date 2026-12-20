@@ -13,6 +13,7 @@ type Task = { id: number; title: string; owner: string; from: number; to?: numbe
 type Lane = { owner: string; blocks: { task: Task; row: number }[]; parents: Task[]; reviews: Tick[]; rows: number };
 const displayTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const stamp = (at: number) => displayTime.format(at);
+const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 
 const midnight = (now: number) => new Date(now).setHours(0, 0, 0, 0);
 
@@ -70,18 +71,26 @@ function model(node: Node, nodes: readonly Node[]) {
   const lookup = new Map(nodes.map(n => [n.id, n]));
   const history = lookup.get(`${node.id}.history`);
   const members = lookup.get(`${node.id}.members`);
-  const avatars = new Map(members?.children.map(id => [text(lookup.get(id)?.props.seed), id]));
+  const nowRows = members?.props.detail;
+  const roster = (members?.children ?? []).flatMap(id => {
+    const name = text(lookup.get(id)?.props.seed);
+    const detail = name && object(nowRows) ? nowRows[name] : undefined;
+    return name ? [{ id, name, detail: object(detail) ? detail : undefined }] : [];
+  });
+  const avatars = new Map(roster.map(({ name, id }) => [name, id]));
+  const waiting = new Set(roster.flatMap(({ detail }) => typeof detail?.waitingTask === "number" ? [detail.waitingTask] : []));
   const tasks = history?.children.flatMap(id => {
     const task = readTask(lookup.get(id)?.props.detail);
     return task ? [task] : [];
   }).sort((a, b) => a.from - b.from || a.id - b.id) ?? [];
-  return { day: number(history?.props.start), avatars, tasks };
+  const detail = history?.props.detail;
+  return { day: number(history?.props.start), avatars, roster, waiting, tasks, detail: object(detail) ? detail : undefined };
 }
 
 export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly Node[] }) {
   const { node, attrs, child, emit } = source;
   const store = useStore();
-  const { day: receivedDay, avatars, tasks } = useMemo(() => model(node, nodes), [node, nodes]);
+  const { day: receivedDay, avatars, roster, waiting, tasks, detail } = useMemo(() => model(node, nodes), [node, nodes]);
   const [now, setNow] = useState(Date.now);
   const [range, setRange] = useState<Range>("4 h");
   const [right, setRight] = useState<number>();
@@ -108,6 +117,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   const { lanes, visible } = useMemo(() => taskLanes(tasks, from, to), [tasks, from, to]);
   const recent = useMemo(() => [...visible].reverse(), [visible]);
   const story = tasks.find(task => task.id === selected);
+  const storyDetail = selected === detail?.task ? detail : undefined;
   const length = Math.max(1, to - from);
   const where = (at: number) => 100 * (at - from) / length;
   const open = (id: number) => { chosen.current = id; setSelected(id); action("story", id); };
@@ -187,13 +197,15 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   }, [narrow]);
 
   const duration = (task: Task) => span(Math.max(0, (task.to ?? now) - task.from));
-  const label = (task: Task) => task.to === undefined ? "working now" : "worked";
+  const waits = (task: Task) => task.to === undefined && waiting.has(task.id);
+  const label = (task: Task) => task.to !== undefined ? "worked" : waits(task) ? "waits for you" : "working now";
   const summary = (task: Task) => `#${task.id} ${task.title} · ${task.owner} · ${label(task)} · ${duration(task)}`;
   const focusTask = (id: number) => { chosen.current = id; setHint(id); };
   const block = (task: Task, row: number) => {
     const left = Math.max(0, where(task.from)), end = Math.min(100, where(task.to ?? now));
     return <button key={task.id} type="button" className="cb-task-tape-block" data-task={task.id} data-parent={task.parent || undefined}
-      data-running={task.to === undefined || undefined} data-side={left > 72 ? "right" : undefined} aria-label={summary(task)} aria-pressed={task.id === selected}
+      data-running={task.to === undefined || undefined} data-waiting={waits(task) || undefined} data-side={left > 72 ? "right" : undefined}
+      aria-label={summary(task)} aria-pressed={task.id === selected}
       style={{ left: `${left}%`, width: `${Math.max(0, end - left)}%`, "--tape-row": row } as CSSProperties}
       onMouseEnter={() => setHint(task.id)} onMouseLeave={() => setHint(undefined)} onFocus={() => focusTask(task.id)} onBlur={() => setHint(undefined)} onClick={() => open(task.id)}>
       <span className="cb-task-tape-no" aria-hidden="true">#{task.id}</span>
@@ -218,6 +230,23 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
       </div>
       <button type="button" className="cb-task-tape-close" onClick={closeTape} aria-label="Close" title="Close"><Icon name="x" /></button>
     </header>
+    {roster.some(({ detail }) => detail) && <section className="cb-task-tape-roster" aria-label="Now">
+      <h2>Now</h2>
+      <div>{roster.map(({ name, detail }) => {
+        if (!detail) return null;
+        const [decision, door] = Array.isArray(detail.decision) ? detail.decision.map(text) : [];
+        const task = number(detail.task);
+        const since = number(detail.since);
+        return <div key={name} className="cb-task-tape-member" data-idle={!door && detail.idle === true || undefined}
+          data-decision={door ? decision === "Answer" || decision === "Vote" ? "ask" : "approve" : undefined}>
+          <button type="button" className="cb-task-tape-member-open" aria-label={`Open @${name}`} onClick={() => action("member", name)}>
+            {avatar(name)} <b>{name}</b>{task !== undefined && <small>#{task}</small>}
+            <span title={text(detail.last)}>{text(detail.last)}</span><time>{since === undefined ? "—" : span(Math.max(0, now - since))}</time>
+          </button>
+          {decision && door && <button type="button" className="cb-task-tape-door" onClick={() => action("decision", door)}>{decision}</button>}
+        </div>;
+      })}</div>
+    </section>}
     {narrow ? (recent.length === 0 ? <p className="cb-task-tape-empty">No task moved in this range</p>
       : <div className="cb-task-tape-list"><h2>Tasks · newest first</h2>{recent.map(task =>
         <button key={task.id} type="button" data-task={task.id} onFocus={() => focusTask(task.id)} onClick={() => open(task.id)} aria-pressed={task.id === selected}>
@@ -239,7 +268,36 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
           </div>
         </div>)}
       </div>}
-    {!narrow && lanes.length > 0 && <div className="cb-task-tape-legend"><span>Worked</span><span>Working now</span><span>Review</span><span>Sent back</span></div>}
-    {story && <section className="cb-task-tape-story" aria-label="Task story"><b>#{story.id}</b> {story.title}</section>}
+    {!narrow && lanes.length > 0 && <div className="cb-task-tape-legend"><span>Worked</span><span>Working now</span><span>Waits for you</span>
+      <span>Holds a task with parts</span><span>Review</span><span>Sent back</span></div>}
+    {story && <TaskStory task={story} detail={storyDetail} now={now} openTask={id => action("task", id)} showSteps={() => action("steps", story.id)} />}
   </div>;
+}
+
+const stages = ["Work", "Check", "Review", "Merge"];
+const events: Record<string, string> = { done: "Delivered", "check-back": "Check sent it back", "review-back": "Review sent it back",
+  approved: "Approved", merged: "Merged", dropped: "Dropped" };
+
+function TaskStory({ task, detail, now, openTask, showSteps }: {
+  task: Task; detail?: Record<string, unknown>; now: number; openTask(id: number): void; showSteps(): void;
+}) {
+  const totals = records(detail?.stages), marks = records(detail?.marks);
+  const parts = Array.isArray(detail?.parts) ? detail.parts.flatMap(part => typeof part === "number" ? [part] : []) : [];
+  const steps = Array.isArray(detail?.steps) ? detail.steps.flatMap(step => Array.isArray(step) ? [step.map(text)] : []) : [];
+  const count = number(detail?.stepCount) ?? 0;
+  return <section className="cb-task-tape-story" aria-label="Task story">
+    <div className="cb-task-tape-story-head"><b>#{task.id} {task.title}</b><button type="button" onClick={() => openTask(task.id)}>Open task</button></div>
+    <div className="cb-task-tape-story-meta">@{task.owner} · Start {stamp(task.from)} · End {task.to === undefined ? "—" : stamp(task.to)} · Total {span(Math.max(0, (task.to ?? now) - task.from))}</div>
+    {detail && <>
+      <div className="cb-task-tape-stages">{stages.map((stage, index) => {
+        const active = detail.activeStage === index ? Math.max(0, now - (number(detail.stageSince) ?? now)) : 0;
+        return <span key={stage}><b>{stage}</b><span>{span((number(totals[index]?.millis) ?? 0) + active)} · ×{number(totals[index]?.count) ?? 0}</span></span>;
+      })}</div>
+      {marks.length > 0 && <ol>{marks.map((mark, i) => <li key={i}><time>{stamp(number(mark.at) ?? task.from)}</time> {events[text(mark.kind) ?? ""]}
+        {text(mark.actor) && <> · @{text(mark.actor)}</>}{text(mark.finding) && <small>{text(mark.finding)}</small>}</li>)}</ol>}
+      {parts.length > 0 && <div className="cb-task-tape-parts"><b>Parts</b>{parts.map(id => <button type="button" key={id} onClick={() => openTask(id)}>#{id}</button>)}</div>}
+      {count > 0 && <button type="button" aria-expanded={steps.length > 0} onClick={showSteps}>{steps.length > 0 ? "Hide steps" : `Show ${count} steps`}</button>}
+      {steps.length > 0 && <ol aria-label="Tool steps">{steps.map(([at, label], i) => <li key={i}><time>{at}</time> {label}</li>)}</ol>}
+    </>}
+  </section>;
 }

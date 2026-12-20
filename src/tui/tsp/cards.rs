@@ -82,12 +82,18 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool, selected: u1
         (name, intro, rows.collect())
     } else if let Some(&(name, intro, entries)) = COMMAND_GROUPS.get(usize::from(selected) - KEYS.len()) {
         let rows = entries.iter().enumerate().map(|(i, &(_, label, what))| {
+            let tape = web && label == "/tape";
             let mut label = label.splitn(2, ' ');
             let mut spans = vec![Span::new(label.next().unwrap_or_default()).style(ui::Token::Code)];
             if let Some(args) = label.next() {
                 spans.push(Span::new(format!(" {args}")).style(ui::Token::Muted));
             }
-            row(i, spans, what.short, what.detail, true).into()
+            let detail = if tape {
+                "Left and Right move between tasks. Up and Down change lanes. Enter opens the task story. Esc closes the story, then the Tape."
+            } else {
+                what.detail
+            };
+            row(i, spans, if tape { "Show member activity and task history" } else { what.short }, detail, true).into()
         });
         (name, intro, rows.collect())
     } else {

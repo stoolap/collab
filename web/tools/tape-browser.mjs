@@ -61,12 +61,23 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
     }
     console.log("Chromium: the narrow Work Tape fits and time and steps respond to mouse, touch, and keyboard in both themes");
     const day = new Date(2026, 11, 20).getTime(), min = 60_000, now = day + 12 * 60 * min;
-    const tape = "layer.tape.t", history = `${tape}.history`;
+    const tape = "layer.tape.t", history = `${tape}.history`, members = `${tape}.members`;
+    const roster = {
+      cedar: { task: 19, last: "Needs your permission", since: now - 6 * min, decision: ["Allow", "permission:32"] },
+      finch: { task: 20, last: "Checks the report", since: now - 11 * min }, pebble: { idle: true, last: "Reviewed the proof", since: now - 22 * min },
+    };
     const task = (id, owner, from, to, rest = {}) => ({ id: `${history}.${id}`, k: "col", p: {
       detail: { task: id, owner, title: `Keep the saved report columns in their original order`, from: now + from * min, to: to === undefined ? undefined : now + to * min, ...rest },
     } });
     const frame = { dir: "out", verb: "f", body: { sf: "s1", s: 2, ops: [
-      ["set", tape, { detail: "task-timeline" }], ["add", history, tape, null, { id: history, k: "col", p: { start: day }, c: [
+      ["set", tape, { detail: "task-timeline" }],
+      ["add", members, tape, null, { id: members, k: "col", p: { detail: roster }, c: Object.keys(roster).map(name =>
+        ({ id: `${members}.${name}`, k: "avatar", p: { seed: name, text: name, variant: "pixel" } })) }],
+      ["add", history, tape, null, { id: history, k: "col", p: { start: day, detail: {
+        task: 17, stages: [{ millis: 28 * min, count: 2 }, { millis: 4 * min, count: 2 }, { millis: 11 * min, count: 2 }, { millis: 2 * min, count: 1 }],
+        marks: [{ at: now - 22 * min, kind: "review-back", actor: "pebble", finding: "Keep the saved report columns in their original order." },
+          { at: now - 15 * min, kind: "merged", actor: "cedar" }], parts: [], stepCount: 2,
+      } }, c: [
         task(17, "cedar", -60, -15, { ticks: [[now - 22 * min, "review-back", "pebble"]] }),
         task(18, "cedar", -45, -43), task(19, "cedar", -44), task(20, "finch", -100, -60, { hasParts: true }), task(21, "finch", -380, -362),
       ] }],
@@ -98,11 +109,21 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hover.x, y: hover.y });
         assert.match(await evaluate(`${root}.querySelector('.cb-task-tape-hint')?.textContent`), /^#18 .* · cedar · worked · 2m$/);
         if (shots && !dark) await capture("task-tape-hover-1440-light");
+        await clickKind('[data-task="17"]');
+        assert.match(await evaluate(`${root}.querySelector('.cb-task-tape-story')?.textContent`), /Review sent it back .*pebble/);
+        assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-member[data-decision="approve"]')`), true);
+        if (shots) await capture(`task-tape-story-1440-${dark ? "dark" : "light"}`);
+        await evaluate(`${root}.querySelector('[data-task="17"]').focus()`);
+        await harness("key", "Escape");
+        await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+        assert.deepEqual(await evaluate("window.kindEvents.filter(e => e.act === 'story').map(e => e.value)"), [17, 0]);
+        assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-story')`), false);
       }
       const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
       await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
       await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: start.x + 280, y: start.y });
+      await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
       assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-nowline')`), false, "drag pans away from Now");
       assert.equal(await evaluate("window.kindEvents.filter(e => e.act === 'range').length"), 1, "pan stays in the browser");
       await draw(390, false);

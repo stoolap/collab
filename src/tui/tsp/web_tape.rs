@@ -24,7 +24,48 @@ const HOUR: i64 = 3_600_000;
 pub(super) struct History {
     midnight: Option<i64>,
     selected: Option<i64>,
+    steps: bool,
+    pub(super) task_target: Option<i64>,
+    pub(super) question_target: Option<i64>,
     day: std::cell::RefCell<Day>,
+    clock: std::cell::OnceCell<(Instant, i64)>,
+    post_times: std::cell::RefCell<BTreeMap<i64, Option<i64>>>,
+}
+
+#[derive(Clone, Copy)]
+enum Door {
+    Plan(i64),
+    Question(i64),
+    Reply(i64, i64),
+    Permission(u64),
+    Poll(i64),
+}
+
+impl Door {
+    fn link(self) -> (&'static str, String) {
+        match self {
+            Self::Plan(id) => ("Review plan", format!("plan:{id}")),
+            Self::Question(id) => ("Answer", format!("question:{id}")),
+            Self::Reply(task, id) => ("Answer", format!("reply:{task}:{id}")),
+            Self::Permission(id) => ("Allow", format!("permission:{id}")),
+            Self::Poll(id) => ("Vote", format!("poll:{id}")),
+        }
+    }
+
+    fn read(value: &str) -> Option<Self> {
+        let (kind, id) = value.split_once(':')?;
+        Some(match kind {
+            "plan" => Self::Plan(id.parse().ok()?),
+            "question" => Self::Question(id.parse().ok()?),
+            "reply" => {
+                let (task, post) = id.split_once(':')?;
+                Self::Reply(task.parse().ok()?, post.parse().ok()?)
+            }
+            "permission" => Self::Permission(id.parse().ok()?),
+            "poll" => Self::Poll(id.parse().ok()?),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -104,25 +145,47 @@ struct Story<'a> {
     active_stage: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stage_since: Option<i64>,
+    parts: Vec<i64>,
+    step_count: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    steps: Vec<(&'a str, &'a str)>,
 }
 
 impl History {
+    fn timestamp(&self, at: Instant) -> i64 {
+        // Keep the conversion stable across frames; sampling the two clocks
+        // separately on each draw would change a settled node by a millisecond.
+        let &(base, utc) = self.clock.get_or_init(|| (Instant::now(), chrono::Utc::now().timestamp_millis()));
+        utc + at.saturating_duration_since(base).as_millis() as i64 - base.saturating_duration_since(at).as_millis() as i64
+    }
+
     pub(super) fn set_midnight(&mut self, at: i64) {
         let now = chrono::Utc::now().timestamp_millis();
         let midnight = valid_midnight(at, now);
         if self.midnight != midnight {
             self.midnight = midnight;
             self.selected = None;
+            self.steps = false;
             *self.day.get_mut() = Day::default();
         }
     }
 
     pub(super) fn select(&mut self, id: i64) {
         self.selected = self.day.get_mut().tasks.get(&id).and_then(|task| task.start.map(|_| id));
+        self.steps = false;
+    }
+
+    pub(super) fn show_steps(&mut self, id: i64) {
+        if self.selected == Some(id) {
+            self.steps = !self.steps;
+        }
     }
 
     pub(super) fn clear_range(&mut self) {
-        *self = Self::default();
+        self.midnight = None;
+        self.selected = None;
+        self.steps = false;
+        *self.day.get_mut() = Day::default();
     }
 }
 
@@ -252,19 +315,213 @@ impl Task {
 }
 
 impl App {
-    pub(super) fn web_task_tape(&self) -> Node<Msg> {
+    pub(super) fn web_task_tape(&self, board: &str) -> Node<Msg> {
         let number = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(serde_json::Value::as_i64).unwrap_or_default();
-        let members = ui::col().key("members").children(self.agents.iter().filter(|a| !a.removed).map(|a| self.member_avatar(&a.name).key(&a.name)));
+        let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
         let tape = ui::col()
             .key("tape")
             .role("collab.view.tape")
             .prop("detail", "task-timeline")
             .child(self.web_tape_history(chrono::Utc::now().timestamp_millis()))
-            .child(members)
+            .child(self.web_tape_now(board))
             .on_action_with("range", move |a| Msg::TapeMidnight(number(a)))
             .on_action_with("story", move |a| Msg::TapeStory(number(a)))
+            .on_action_with("steps", move |a| Msg::TapeSteps(number(a)))
+            .on_action_with("task", move |a| Msg::TapeTask(number(a)))
+            .on_action_with("member", move |a| Msg::TapeMember(value(a)))
+            .on_action_with("decision", move |a| Msg::TapeDecision(value(a)))
             .on_action("fleet.tape", Msg::Tape(false));
         ui::overlay().key("tape").role("collab.view.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
+    }
+
+    fn web_tape_now(&self, board: &str) -> Node<Msg> {
+        let timestamp = |t| self.surface.web_tape.timestamp(t);
+        let mut doors = BTreeMap::new();
+        let mut permission_times = BTreeMap::new();
+        for &i in &self.asks {
+            let e = &self.entries[i];
+            doors.entry(e.who.clone()).or_insert(Door::Permission(e.serial));
+            permission_times.insert(e.serial, timestamp(e.since));
+        }
+        let mut latest = BTreeMap::new();
+        let mut plans = BTreeMap::new();
+        let mut polls = BTreeMap::new();
+        for (i, e) in self.entries.iter().enumerate().rev() {
+            if !e.inbox_only && !e.who.is_empty() && matches!(e.kind, Kind::Tool(_) | Kind::Text | Kind::Thinking | Kind::Post { .. } | Kind::Ask(_)) {
+                latest.entry(e.who.as_str()).or_insert(e);
+            }
+            if self.plan_waiting(i) && self.closed_plan(e.post).is_none() {
+                doors.entry(e.who.clone()).or_insert(Door::Plan(e.post));
+            }
+            if e.about.step.as_deref() == Some(crate::runtime::server::PLAN_WAITS)
+                && let Some(plan) = super::super::delivery::waiting_plan_post(&e.text)
+            {
+                plans.entry(plan).or_insert(e.post);
+            }
+            if e.text.starts_with("[poll] ")
+                && let Some(poll) = opened(&e.text)
+            {
+                polls.entry(poll).or_insert(e.post);
+            }
+        }
+        for question in &self.questions {
+            doors.entry(question.member.clone()).or_insert(Door::Question(question.id));
+        }
+        let mut held = BTreeMap::new();
+        for (id, state, title) in board.lines().filter_map(board_item) {
+            let Ok(task) = id.parse::<i64>() else { continue };
+            if let Some(owner) = state.split([',', ' ']).next().and_then(|s| s.strip_prefix('@')) {
+                held.entry(owner).and_modify(|id: &mut i64| *id = (*id).max(task)).or_insert(task);
+            }
+            if let Some(post) = super::super::task_wait_question(title)
+                && let Some((author, _, _)) = self.hub.try_read(|s| s.wait_question(post)).and_then(Result::ok).flatten()
+            {
+                doors.entry(author).or_insert(Door::Reply(task, post));
+            }
+        }
+        for (id, _, _) in board.lines().filter_map(poll_item) {
+            if let Ok(id) = id.parse()
+                && let Some(author) = self.hub.open_poll_author(id)
+                && !doors.contains_key(&author)
+                && self.hub.ballot(id, &self.opts.human, &mut Vec::new()).unwrap_or(false)
+            {
+                doors.insert(author, Door::Poll(id));
+            }
+        }
+        let post = |door| match door {
+            Door::Plan(id) => Some(plans.get(&id).copied().unwrap_or(id)),
+            Door::Question(id) | Door::Reply(_, id) => Some(id),
+            Door::Poll(id) => polls.get(&id).copied(),
+            Door::Permission(_) => None,
+        };
+        let idle = |a: &Agent| !matches!(a.status, Status::Working | Status::Asking) && a.doing_since.is_none();
+        let mut members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
+        let mut posts: Vec<_> = doors.values().filter_map(|&door| post(door)).collect();
+        posts.extend(
+            members.iter().filter(|a| idle(a) && !doors.contains_key(&a.name)).filter_map(|a| latest.get(a.name.as_str()).map(|e| e.post).filter(|&id| id > 0)),
+        );
+        let mut times = self.surface.web_tape.post_times.borrow_mut();
+        times.retain(|id, _| posts.contains(id));
+        posts.retain(|id| !times.contains_key(id));
+        if !posts.is_empty()
+            && self
+                .hub
+                .try_read(|s| {
+                    s.inbox_posts(&posts, |message| {
+                        times.insert(message.id, message.at.map(|at| at.timestamp_millis()));
+                        true
+                    })
+                })
+                .is_some_and(|result| result.is_ok())
+        {
+            for id in posts {
+                times.entry(id).or_insert(None);
+            }
+        }
+        members.sort_by_key(|a| {
+            (
+                if doors.contains_key(&a.name) {
+                    0
+                } else if idle(a) {
+                    2
+                } else {
+                    1
+                },
+                &a.name,
+            )
+        });
+        let detail: BTreeMap<_, _> = members
+            .iter()
+            .map(|a| {
+                let entry = latest.get(a.name.as_str());
+                let door = doors.get(&a.name).copied();
+                let waiting_task = match door {
+                    Some(Door::Reply(task, _)) => Some(task),
+                    _ => None,
+                };
+                let is_idle = idle(a);
+                let action = if let Some(door) = door {
+                    match door {
+                        Door::Plan(_) => "Needs your approval",
+                        Door::Permission(_) => "Needs your permission",
+                        Door::Question(_) | Door::Reply(..) => "Asked a question",
+                        Door::Poll(_) => "Opened a poll",
+                    }
+                    .to_owned()
+                } else if is_idle {
+                    match entry.map(|e| e.kind) {
+                        Some(Kind::Tool(_)) => "Ran a tool",
+                        Some(Kind::Post { .. }) => "Posted a message",
+                        Some(Kind::Text | Kind::Thinking) => "Finished a turn",
+                        _ => "Idle",
+                    }
+                    .to_owned()
+                } else {
+                    super::super::secrets::mask(&activity(a))
+                };
+                let since = match door {
+                    Some(Door::Permission(id)) => permission_times.get(&id).copied(),
+                    Some(door) => post(door).and_then(|id| times.get(&id).copied().flatten()),
+                    None if is_idle => entry.map(|e| {
+                        times.get(&e.post).copied().flatten().unwrap_or_else(|| timestamp(e.remote_start.unwrap_or(e.since) + e.took.unwrap_or_default()))
+                    }),
+                    None => a
+                        .doing_since
+                        .or_else(|| entry.filter(|e| e.kind == Kind::Tool(ToolState::Running)).map(|e| e.remote_start.unwrap_or(e.since)))
+                        .or_else(|| a.doing_for())
+                        .map(timestamp),
+                };
+                (
+                    a.name.as_str(),
+                    serde_json::json!({
+                            "task": waiting_task.or_else(|| held.get(a.name.as_str()).copied()), "waitingTask": waiting_task,
+                            "last": action, "since": since, "idle": is_idle, "decision": door.map(Door::link),
+                    }),
+                )
+            })
+            .collect();
+        ui::col().key("members").prop("detail", detail).children(members.into_iter().map(|a| self.member_avatar(&a.name).key(&a.name))).into()
+    }
+
+    pub(super) fn web_tape_decision(&mut self, value: &str) {
+        match Door::read(value) {
+            Some(Door::Plan(id)) if self.closed_plan(id).is_none() => {
+                let Some(i) = self.entries.iter().enumerate().rfind(|(i, e)| e.post == id && self.plan_waiting(*i)).map(|(i, _)| i) else { return };
+                self.open_plan(i);
+            }
+            Some(Door::Reply(task, id)) => {
+                if !self.open_task_question(task, id) {
+                    return;
+                }
+            }
+            Some(Door::Permission(id)) => {
+                let Some(pos) = self.asks.iter().position(|&i| self.entries[i].serial == id) else { return };
+                if let Some(i) = self.asks.remove(pos) {
+                    self.asks.push_front(i);
+                }
+                self.web_tape_show_dock();
+            }
+            Some(Door::Question(id)) => {
+                let Some(pos) = self.questions.iter().position(|q| q.id == id) else { return };
+                let question = self.questions.remove(pos);
+                self.questions.insert(0, question);
+                self.surface.web_tape.question_target = Some(id);
+                self.web_tape_show_dock();
+            }
+            Some(Door::Poll(id)) if self.hub.ballot(id, &self.opts.human, &mut Vec::new()).unwrap_or(false) => {
+                self.bring(id);
+                self.web_tape_show_dock();
+            }
+            _ => return,
+        }
+        self.tape = false;
+    }
+
+    fn web_tape_show_dock(&mut self) {
+        if matches!(self.panel, Some((Panel::Plan | Panel::Diff, _))) {
+            self.close_review_panel();
+        }
+        self.panel = None;
     }
 
     fn web_tape_history(&self, now: i64) -> Node<Msg> {
@@ -302,7 +559,23 @@ impl App {
         }));
         if let Some(id) = history.selected
             && let Some(task) = day.tasks.get(&id)
+            && let Some(from) = task.start
         {
+            let mut parts = Vec::new();
+            if task.has_parts {
+                self.hub.try_read(|s| s.all_parts(id, &mut parts));
+            }
+            let mut step_count = 0;
+            let mut steps = Vec::new();
+            for e in self.entries.iter().filter(|e| e.who == task.owner && matches!(e.kind, Kind::Tool(_))) {
+                let at = now.saturating_sub(e.remote_start.unwrap_or(e.since).elapsed().as_millis() as i64);
+                if (from..=task.end.unwrap_or(now)).contains(&at) {
+                    step_count += 1;
+                    if history.steps {
+                        steps.push((e.at.as_str(), e.text.lines().next().unwrap_or_default()));
+                    }
+                }
+            }
             node = node.prop(
                 "detail",
                 Story {
@@ -311,6 +584,9 @@ impl App {
                     marks: &task.marks,
                     active_stage: task.active.map(|(stage, _)| stage.index()),
                     stage_since: task.active.map(|(_, since)| since),
+                    parts: parts.into_iter().map(|part| part.id).collect(),
+                    step_count,
+                    steps,
                 },
             );
         }
@@ -321,6 +597,196 @@ impl App {
 mod tests {
     use super::*;
     use crate::runtime::hub::{About, SYSTEM};
+
+    #[test]
+    fn tape_now_marks_the_exact_waiting_task_and_uses_the_decision_time() {
+        let mut app = App::offline(&["alice"]);
+        let post = app.hub.post("alice", "question", "Should I keep the current heading?").unwrap();
+        app.hub
+            .write(|s| {
+                for (id, title) in [(7, "Report"), (8, "Proofread")] {
+                    s.add_task(id, title, "alice", None, None)?;
+                    s.claim(id, "alice", &mut String::new())?;
+                }
+                s.set_task_wait(7, crate::store::TaskWait::Reply(post))?;
+                Ok::<_, stoolap::Error>(())
+            })
+            .unwrap();
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        let row = |app: &App| app.web_tape_now(&board).to_json()["p"]["detail"]["alice"].clone();
+        let linked = row(&app);
+        assert_eq!(linked["task"], 7);
+        assert_eq!(linked["waitingTask"], 7);
+        assert_eq!(linked["decision"], serde_json::json!(["Answer", format!("reply:7:{post}")]));
+        assert!(linked["since"].as_i64().is_some());
+        assert_eq!(row(&app), linked);
+
+        let ask = app.entry("alice", Some(0), Kind::Ask(AskState::Pending), "Read report".into(), String::new());
+        app.asks.push_back(ask);
+        let unlinked = row(&app);
+        assert_eq!(unlinked["task"], 8);
+        assert!(unlinked["waitingTask"].is_null());
+        assert_eq!(unlinked["decision"][0], "Allow");
+        assert_eq!(unlinked["since"], app.surface.web_tape.timestamp(app.entries[ask].since));
+    }
+
+    #[test]
+    fn tape_now_uses_the_active_action_start_and_the_idle_last_action_end() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let start = Instant::now() - Duration::from_secs(20);
+        let work = app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Read report".into(), String::new());
+        app.entries[work].since = start;
+        app.agents[0].status = Status::Working;
+        app.agents[0].since = Some(start - Duration::from_secs(10));
+        let end = Duration::from_secs(3);
+        let done = app.entry("bob", Some(1), Kind::Tool(ToolState::Ok), "Read draft".into(), String::new());
+        app.entries[done].since = start;
+        app.entries[done].took = Some(end);
+        let draw = || app.web_tape_now("").to_json();
+        let now = draw();
+        let rows = &now["p"]["detail"];
+        let timestamp = |at| app.surface.web_tape.timestamp(at);
+        assert_eq!(rows["alice"]["since"], timestamp(start));
+        assert_eq!(rows["bob"]["since"], timestamp(start + end));
+        assert_eq!(rows["bob"]["idle"], true);
+        assert_eq!(draw(), now);
+    }
+
+    #[test]
+    fn tape_doors_open_exact_decisions_without_answering_or_losing_the_draft() {
+        use crate::tui::AgentEvent;
+        use serde_json::{Value, json};
+
+        let mut app = App::offline(&["alice", "bob"]);
+        app.surface.browser = true;
+        app.input.set("a draft".into());
+        let click = |app: &mut App, door: Door| {
+            app.tape = true;
+            app.on_msg(Msg::TapeDecision(door.link().1));
+            assert!(!app.tape);
+            assert_eq!(app.input.text(), "a draft");
+        };
+        let dock = |app: &App| app.view_for_web(None, Instant::now(), &[]).regions()[1].unwrap().to_json().to_string();
+        let plan = app.entry("alice", None, Kind::Post { to_me: true }, "[plan] Review this report".into(), "Review this report".into());
+        app.entries[plan].post = 100;
+        app.review.formal_plans.insert(100, true);
+        click(&mut app, Door::Plan(100));
+        assert!(matches!(app.panel, Some((Panel::Plan, 0))));
+        assert!(app.plan_waiting(plan));
+        app.on_msg(Msg::ClosePanel);
+
+        for (i, name) in ["first", "second"].into_iter().enumerate() {
+            app.agent_event(
+                i,
+                AgentEvent::Ask {
+                    request_id: name.into(),
+                    tool: "Bash".into(),
+                    input: json!({"command": format!("echo {name}")}),
+                    suggestions: Value::Null,
+                    why: String::new(),
+                },
+            );
+        }
+        let serial = app.entries[app.asks[1]].serial;
+        click(&mut app, Door::Permission(serial));
+        assert_eq!(app.asks.len(), 2);
+        assert_eq!(app.ask_serial(), Some(serial));
+        assert!(dock(&app).contains("echo second"));
+        assert!(!dock(&app).contains("echo first"));
+
+        for (id, member) in [(101, "alice"), (102, "bob")] {
+            let mut questions: Vec<crate::store::questions::Question> = serde_json::from_str(include_str!("../question-example.json")).unwrap();
+            questions[0].question = format!("Question {id}");
+            app.questions.push(crate::store::questions::PendingQuestion { id, member: member.into(), questions });
+        }
+        click(&mut app, Door::Question(102));
+        assert_eq!(app.questions.len(), 2);
+        assert!(dock(&app).contains("Question 102"));
+        assert!(!dock(&app).contains("Question 101"));
+
+        app.hub.set_person(&app.opts.human);
+        app.hub.set_roster(vec!["alice".into(), "bob".into()]);
+        for prompt in ["First ballot?", "Second ballot?"] {
+            app.hub.open_poll("alice", prompt, &["yes", "no"], i64::MAX, &mut String::new()).unwrap();
+        }
+        click(&mut app, Door::Poll(2));
+        assert!(app.hub.ballot(2, &app.opts.human, &mut Vec::new()).unwrap());
+        let view = app.view_for_web(None, Instant::now(), &[]);
+        let ballot = view.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "ballot").unwrap();
+        assert_eq!(ballot.props()["poll"]["id"], 2);
+        assert!(ballot.to_json().to_string().contains("Second ballot?"));
+
+        for stale in [Door::Plan(99), Door::Permission(99), Door::Question(99), Door::Poll(99), Door::Reply(99, 100)] {
+            app.tape = true;
+            app.on_msg(Msg::TapeDecision(stale.link().1));
+            assert!(app.tape);
+            assert_eq!(app.input.text(), "a draft");
+        }
+    }
+
+    #[test]
+    fn tape_story_sends_held_step_text_only_on_request_and_omits_empty_steps() {
+        let mut app = super::super::super::tests::app();
+        app.tape = true;
+        app.surface.browser = true;
+        app.hub.write(|s| s.add_task(7, "Report", "alice", None, None)).unwrap();
+        app.hub.write(|s| s.add_task(8, "Proofread", "alice", Some(7), None)).unwrap();
+        app.hub.post_about(SYSTEM, "claim", "@alice claimed task 7", &About::of("alice", Some(7), None)).unwrap();
+        let read = |app: &App| app.web_tape_history(chrono::Utc::now().timestamp_millis()).to_json();
+        read(&app);
+        app.on_msg(Msg::TapeStory(7));
+        let story = |app: &App| read(app)["p"]["detail"].clone();
+        assert_eq!(story(&app)["parts"], serde_json::json!([8]));
+        assert_eq!(story(&app)["stepCount"], 0);
+        assert!(story(&app).get("steps").is_none());
+        app.entry("bob", None, Kind::Tool(ToolState::Ok), "Not Alice's step".into(), String::new());
+        app.entry("alice", Some(0), Kind::Tool(ToolState::Failed), "Read report".into(), String::new());
+        assert_eq!(story(&app)["stepCount"], 1);
+        assert!(story(&app).get("steps").is_none());
+        app.on_msg(Msg::TapeSteps(8));
+        assert!(story(&app).get("steps").is_none());
+        app.on_msg(Msg::TapeSteps(7));
+        assert_eq!(story(&app)["steps"][0][1], "Read report");
+        assert!(story(&app)["marks"].as_array().unwrap().is_empty());
+        app.on_msg(Msg::TapeStory(0));
+        assert!(read(&app)["p"].get("detail").is_none());
+    }
+
+    #[test]
+    fn tape_task_target_expires_when_tasks_closes_and_help_is_web_only() {
+        let mut app = super::super::super::tests::app();
+        app.surface.browser = true;
+        app.tape = true;
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let session = crate::store::Session::new(db.clone()).unwrap();
+        for id in 1..=20 {
+            session.add_task(id, &format!("Record {id}"), "alice", None, None).unwrap();
+        }
+        db.execute("UPDATE tasks SET status = 'done', done_at = NOW()", ()).unwrap();
+        session.add_task(21, "Open task", "alice", None, None).unwrap();
+        app.hub = std::sync::Arc::new(crate::runtime::hub::Hub::new(session).unwrap());
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        app.on_msg(Msg::TapeTask(1));
+        assert!(!app.tape);
+        assert!(matches!(app.panel, Some((Panel::Tasks, 0))));
+        let list = app.tasks_panel_list(&board).unwrap().to_json();
+        let finished = list["p"]["phases"].as_array().unwrap().iter().find(|p| p["id"] == "finished").unwrap();
+        assert_eq!(finished["target"], "1");
+        assert!(finished["items"].as_array().unwrap().iter().any(|item| item["id"] == "1" && item["status"] == "done"));
+        app.on_msg(Msg::ClosePanel);
+        app.on_msg(Msg::Tasks);
+        let list = app.tasks_panel_list(&board).unwrap().to_json();
+        let finished = list["p"]["phases"].as_array().unwrap().iter().find(|p| p["id"] == "finished").unwrap();
+        assert!(finished.get("target").is_none());
+        assert!(finished["items"].as_array().unwrap().iter().all(|item| item["id"] != "1"));
+        let help = |web| (0..HELP_SECTIONS).map(|section| keys_panel(String::new(), String::new(), web, section).to_json().to_string()).collect::<String>();
+        assert!(help(true).contains("Esc closes the story, then the Tape."));
+        assert!(!help(true).contains("Select a member's name to open its stream."));
+        assert!(help(false).contains("Select a member's name to open its stream."));
+    }
 
     #[test]
     fn web_tape_reopens_yesterdays_task_and_updates_an_unclaimed_child() {

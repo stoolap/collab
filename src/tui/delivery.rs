@@ -16,7 +16,7 @@
 
 use super::*;
 
-fn waiting_plan_post(body: &str) -> Option<i64> {
+pub(super) fn waiting_plan_post(body: &str) -> Option<i64> {
     body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 

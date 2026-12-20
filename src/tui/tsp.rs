@@ -412,6 +412,10 @@ pub(super) enum Msg {
     Tape(bool),
     TapeMidnight(i64),
     TapeStory(i64),
+    TapeSteps(i64),
+    TapeTask(i64),
+    TapeMember(String),
+    TapeDecision(String),
     /// A click on a tray card: its closer look in the tray; empty closes it.
     Peek(String),
     BackgroundOpen(bool),

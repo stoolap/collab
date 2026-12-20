@@ -243,7 +243,7 @@ impl App {
         self.dock_status(&mut dock, &board, web.then_some(&mut stream_end));
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width, folder);
         if self.tape {
-            layer.push(self.tape());
+            layer.push(if self.surface.browser { self.web_task_tape(&board) } else { self.tape() });
         }
         if let Some(group) = &self.sign_in {
             layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
@@ -501,6 +501,13 @@ impl App {
         } else if let Some(card) = self.question_card() {
             dock.push(card);
         }
+        if self.surface.browser
+            && !self.asks.is_empty()
+            && self.questions.first().is_some_and(|q| Some(q.id) == self.surface.web_tape.question_target)
+            && let Some(card) = self.question_card()
+        {
+            dock.push(card);
+        }
         // Keep the oldest pending poll above the composer. The other polls
         // stay in the footer bar.
         let mut why_shown = false;
@@ -599,7 +606,7 @@ impl App {
         match self.panel {
             Some((Panel::Tasks, _)) => {
                 let mut rows: Vec<Node<Msg>> = Vec::new();
-                if let Some(list) = self.checklist(board, "full") {
+                if let Some(list) = self.tasks_panel_list(board) {
                     rows.push(list);
                 }
                 rows.extend(self.task_question_links(board));

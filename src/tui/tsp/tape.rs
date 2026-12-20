@@ -206,9 +206,6 @@ fn step_said(kind: &str, body: &str) -> &'static str {
 impl App {
     /// tern's Work Tape over the whole view, its lanes `tape_lanes`'.
     pub(super) fn tape(&self) -> Node<Msg> {
-        if self.surface.browser {
-            return self.web_task_tape();
-        }
         let (start, now, lanes) = self.tape_lanes();
         let lanes = lanes.into_iter().map(|l| -> Node<Msg> {
             let spans = l.spans.into_iter().map(|s| -> Node<Msg> {

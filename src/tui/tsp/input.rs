@@ -273,6 +273,9 @@ impl App {
             return fx;
         }
         let had_reply = self.tern && self.reply_index().is_some();
+        if !matches!(self.panel, Some((Panel::Tasks, _))) {
+            self.surface.web_tape.task_target = None;
+        }
         let mut focus_editor = false;
         match m {
             Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
@@ -342,6 +345,7 @@ impl App {
             Msg::InboxSearchOpen(revision, root) => self.inbox_search_open(revision, root),
             Msg::InboxSearchFocus | Msg::InboxSearchEdit(..) | Msg::InboxSearchClear => {}
             Msg::Tasks => {
+                self.surface.web_tape.task_target = None;
                 self.panel = (!matches!(self.panel, Some((Panel::Tasks, _)))).then_some((Panel::Tasks, 0));
             }
             Msg::Members => {
@@ -563,6 +567,22 @@ impl App {
                     self.surface.web_tape.select(id);
                 }
             }
+            Msg::TapeSteps(id) if self.tape && self.surface.browser => self.surface.web_tape.show_steps(id),
+            Msg::TapeTask(id) if self.tape && self.surface.browser => {
+                if self.hub.read(|s| s.task(id)).is_ok_and(|task| task.is_some()) {
+                    self.tape = false;
+                    self.surface.web_tape.task_target = Some(id);
+                    self.panel = Some((Panel::Tasks, 0));
+                }
+            }
+            Msg::TapeMember(name) if self.tape && self.surface.browser => {
+                if let Some(i) = crate::runtime::agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) {
+                    self.tape = false;
+                    self.panel = Some((Panel::Member(i), 0));
+                }
+            }
+            Msg::TapeDecision(value) if self.tape && self.surface.browser => self.web_tape_decision(&value),
+            Msg::TapeSteps(_) | Msg::TapeTask(_) | Msg::TapeMember(_) | Msg::TapeDecision(_) => {}
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
             Msg::BackgroundOpen(open) => self.set_background_open(open),
             Msg::BackgroundPeek(name) => self.surface.background.peek = Some(name).filter(|n| !n.is_empty()),
@@ -574,6 +594,7 @@ impl App {
                 }
             }
             Msg::ClosePanel => {
+                self.surface.web_tape.task_target = None;
                 if self.review.cancel_plan.take().is_some() {
                     return fx;
                 }

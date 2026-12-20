@@ -37,7 +37,7 @@ function mount() {
   return { sent, keys, replies, frame, $, key, text, shadow, done };
 }
 
-test("the task Tape stacks three overlapping tasks, keeps marks in their lane, and moves focus", () => {
+test("the task Tape moves focus through three overlaps and Esc closes the story before the Tape", () => {
   const view = mount();
   const day = new Date(2026, 11, 20).getTime(), now = day + 12 * 60 * minute;
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
@@ -90,6 +90,58 @@ test("the task Tape stacks three overlapping tasks, keeps marks in their lane, a
   } finally { view.done(); clock.mockRestore(); }
 });
 
+test("Now opens the member or the exact decision, and a story shows only held steps", () => {
+  const view = mount();
+  const day = new Date(2026, 11, 20).getTime(), now = day + 12 * 60 * minute;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const root = "layer.tape.t", history = `${root}.history`, members = `${root}.members`;
+    const roster = {
+      alice: { task: 7, waitingTask: 7, last: "Asked a question", since: now - minute, decision: ["Answer", "reply:7:83"] },
+      bob: { task: 8, decision: ["Allow", "permission:82"] }, carol: {}, dan: { idle: true },
+    };
+    const task = { task: 7, title: "Release notes", owner: "alice", from: now - 30 * minute };
+    view.frame(["set", root, { detail: "task-timeline" }],
+      ["add", members, root, null, { id: members, k: "col", p: { detail: roster }, c: Object.keys(roster).map(name =>
+        ({ id: `${members}.${name}`, k: "avatar", p: { text: name, seed: name } })) }],
+      ["add", history, root, null, { id: history, k: "col", p: { start: day }, c: [
+        { id: `${history}.7`, k: "col", p: { detail: task } },
+        { id: `${history}.8`, k: "col", p: { detail: { ...task, task: 8, owner: "bob" } } },
+      ] }]);
+    const tape = view.$(".cb-task-tape")!;
+    const button = (name: string) => [...tape.querySelectorAll("button")].find(b => b.textContent === name)!;
+    expect([...tape.querySelectorAll(".cb-task-tape-member-open")].map(b => b.getAttribute("aria-label"))).toEqual(["Open @alice", "Open @bob", "Open @carol", "Open @dan"]);
+    expect(button("Allow").parentElement?.dataset.decision).toBe("approve");
+    expect(button("Answer").parentElement?.dataset.decision).toBe("ask");
+    expect(tape.querySelector('[data-task="7"]')?.getAttribute("aria-label")).toContain("waits for you");
+    expect(tape.querySelector('[data-task="8"]')?.getAttribute("aria-label")).toContain("working now");
+    for (const [name, value] of [["Allow", "permission:82"], ["Answer", "reply:7:83"]]) {
+      fireEvent.click(button(name));
+      expect(view.sent.at(-1)).toMatchObject({ act: "decision", value });
+    }
+    fireEvent.click(tape.querySelector('[aria-label="Open @dan"]')!);
+    expect(view.sent.at(-1)).toMatchObject({ act: "member", value: "dan" });
+
+    fireEvent.click(tape.querySelector('[data-task="7"]')!);
+    const detail = { task: 7, stages: [{ millis: 16 * minute, count: 2 }], parts: [12], stepCount: 0,
+      marks: [{ at: now - minute, kind: "review-back", actor: "bob", finding: "Keep the heading" }] };
+    view.frame(["set", history, { detail }]);
+    expect(view.text(".cb-task-tape-story")).toContain("Keep the heading");
+    expect(view.text(".cb-task-tape-stages")).toContain("Work16m · ×2");
+    expect(view.text(".cb-task-tape-story-meta")).toContain("Total 30m");
+    expect(view.text(".cb-task-tape-story")).not.toContain("steps");
+    fireEvent.click(button("#12"));
+    expect(view.sent.at(-1)).toMatchObject({ act: "task", value: 12 });
+    fireEvent.click(button("Open task"));
+    expect(view.sent.at(-1)).toMatchObject({ act: "task", value: 7 });
+    view.frame(["set", history, { detail: { ...detail, stepCount: 1 } }]);
+    fireEvent.click(button("Show 1 steps"));
+    expect(view.sent.at(-1)).toMatchObject({ act: "steps", value: 7 });
+    view.frame(["set", history, { detail: { ...detail, stepCount: 1, steps: [["11:59", "Read report"]] } }]);
+    expect(tape.querySelector('[aria-label="Tool steps"]')?.textContent).toBe("11:59 Read report");
+  } finally { view.done(); clock.mockRestore(); }
+});
+
 test("an empty narrow task Tape ignores arrows and Enter but still closes", () => {
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 600px)", addEventListener() {}, removeEventListener() {} }));
   const view = mount();
@@ -107,6 +159,28 @@ test("an empty narrow task Tape ignores arrows and Enter but still closes", () =
     fireEvent.keyDown(tape, { key: "Escape" });
     expect(view.sent.at(-1)).toMatchObject({ act: "fleet.tape", value: "off" });
   } finally { view.done(); vi.unstubAllGlobals(); }
+});
+
+test("Now advances elapsed time locally and clamps a browser 90 seconds behind to zero", () => {
+  vi.useFakeTimers();
+  const start = new Date(2026, 11, 20, 12).getTime();
+  vi.setSystemTime(start - 90_000);
+  const view = mount();
+  try {
+    const root = "layer.tape.t", members = `${root}.members`;
+    view.frame(["set", root, { detail: "task-timeline" }], ["add", members, root, null, {
+      id: members, k: "col", p: { detail: { alice: { since: start, last: "Reads the report" } } },
+      c: [{ id: `${members}.alice`, k: "avatar", p: { seed: "alice", text: "alice" } }],
+    }]);
+    const elapsed = () => view.text(".cb-task-tape-member-open time");
+    expect(elapsed()).toBe("0s");
+    const before = view.sent.length;
+    act(() => vi.advanceTimersByTime(91_000));
+    expect(elapsed()).toBe("1s");
+    act(() => vi.advanceTimersByTime(4_000));
+    expect(elapsed()).toBe("5s");
+    expect(view.sent).toHaveLength(before);
+  } finally { view.done(); vi.useRealTimers(); }
 });
 
 test("the task Tape clamps panning at midnight and at the live edge", () => {
