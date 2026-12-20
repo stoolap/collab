@@ -1,7 +1,7 @@
 import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { object, type Delta, type Surface } from "../engine";
+import { object, type Delta, type Effect, type Surface } from "../engine";
 import { Surfaces, type Message } from "../engine/surfaces";
 import { ansi } from "./kinds/ansi";
 import { BlobContext, Blobs, ImagePathLoader, type LoadImagePath } from "./content/blobs";
@@ -128,6 +128,8 @@ interface Mounted {
   sheets: Map<string, { css: string; identity: number; sheet: CSSStyleSheet }>;
   receipt?: ReturnType<typeof frameReceipt>;
   reveal: { current: RevealFold | null };
+  geometry?: { frame: number; effects: (readonly Effect[])[]; firstDraw?: boolean; drawn?: number };
+  whenDrawn(version: number): void;
   firstFocusSeen?: boolean;
   restoredFocus?: HTMLElement;
 }
@@ -142,6 +144,7 @@ function FirstDraw({ draw }: { draw(): void }) {
 /** Mount one program. The caller owns TSP transport, not region layout. */
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
+  const win = doc.defaultView!;
   const mounted = new Map<string, Mounted>();
   const fold: FoldOptions = { foldWork: options.foldWork ?? true, foldThinking: options.foldThinking ?? false };
   const blobs = new Blobs();
@@ -173,6 +176,10 @@ export function mountTsp(host: HTMLElement, options: Options) {
     const focus = restorePosition(view.shadow, view.store, saved);
     if (focus && !view.firstFocusSeen) view.restoredFocus = focus;
   };
+  const finishFrame = (view: Mounted, drawn: number) => {
+    if (view.receipt?.current() !== drawn) return;
+    try { restore(view); } finally { view.receipt.flush(drawn); }
+  };
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <ImagePathLoader.Provider value={options.imagePath}>
       <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} version={version} fold={fold} reveal={view.reveal} reader={options.reader} rail={options.rail}
@@ -180,12 +187,9 @@ export function mountTsp(host: HTMLElement, options: Options) {
     </ImagePathLoader.Provider>
     {firstDraw && view.store.surface.sequence > 0 && <FirstDraw draw={() => {
       if (!firstDraw || !view.host.isConnected) return;
-      const ready = firstDraw;
-      firstDraw = undefined;
-      ready();
-      restore(view);
+      queueGeometry(view).firstDraw = true;
     }} />}
-    {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => restore(view) : undefined} />}
+    {view.receipt && <FrameCommit receipt={view.receipt} whenDrawn={view.whenDrawn} />}
   </BlobContext.Provider>);
   const theme = (value: boolean) => {
     if (dark === value) return;
@@ -198,12 +202,35 @@ export function mountTsp(host: HTMLElement, options: Options) {
     const view = mounted.get(id);
     if (!view) return;
     mounted.delete(id);
+    if (view.geometry) win.cancelAnimationFrame(view.geometry.frame);
     view.receipt?.cancel();
     view.store.close();
     view.root.unmount();
     view.host.remove();
   };
   let nextSheet = 0;
+  const queueGeometry = (view: Mounted) => {
+    if (!view.geometry) view.geometry = { effects: [], frame: win.requestAnimationFrame(() => {
+      const pending = view.geometry;
+      view.geometry = undefined;
+      if (!pending) return;
+      try {
+        if (pending.firstDraw && firstDraw && view.host.isConnected) {
+          const ready = firstDraw;
+          firstDraw = undefined;
+          ready();
+          restore(view);
+        }
+        applyEffects(view.shadow, pending.effects, id => {
+          const open = view.reveal.current;
+          if (open) flushSync(() => open(id));
+        });
+      } finally {
+        if (pending.drawn !== undefined) finishFrame(view, pending.drawn);
+      }
+    }) };
+    return view.geometry;
+  };
   const styles = (surface: Surface) => {
     const view = mounted.get(surface.id);
     if (!view) return;
@@ -237,7 +264,12 @@ export function mountTsp(host: HTMLElement, options: Options) {
       content.className = "cb-host";
       shadow.append(style, content);
       const store = new ViewStore(surface, renderers, send, program, roles, options.files);
-      view = { host: container, shadow, store, root: createRoot(content), scope: `cb${++nextScope}`, sheets: new Map(), reveal: { current: null } };
+      const created: Mounted = { host: container, shadow, store, root: createRoot(content), scope: `cb${++nextScope}`,
+        sheets: new Map(), reveal: { current: null }, whenDrawn(version) {
+          if (created.geometry || position?.surface === surface.id) queueGeometry(created).drawn = version;
+          else finishFrame(created, version);
+        } };
+      view = created;
       mounted.set(surface.id, view);
       host.append(container);
       render(view);
@@ -248,8 +280,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
     }
     const store = view.store;
     const receipt = view.receipt;
-    // Effects act on the drawn frame, so a frame with effects is drawn at once, with the view itself
-    // when it opened in this frame or one before it that has not been drawn yet.
+    // Commit focus and its target together. Placement effects read the committed DOM later.
     if (delta?.effects.length) {
       const drawn = view;
       // Initial program focus can arrive in a separate frame from the scene.
@@ -265,10 +296,8 @@ export function mountTsp(host: HTMLElement, options: Options) {
         store.update(delta);
         if (sequence !== undefined) receipt?.accept(sequence);
       });
-      applyEffects(view.shadow, delta.effects, id => {
-        const open = drawn.reveal.current;
-        if (open) flushSync(() => open(id));
-      });
+      // Target geometry runs after the receive task, once per browser frame. Keep scroll order.
+      if (delta.effects.some(effect => effect.type !== "focus")) queueGeometry(drawn).effects.push(delta.effects);
       restoreFocus?.focus({ preventScroll: true });
     } else {
       if (view.restoredFocus && sequence !== undefined) view.restoredFocus = undefined;

@@ -66,7 +66,7 @@ export function Status(view: NodeView) {
     for (const group of [...element.children].slice(0, 2)) resize.observe(group);
     mutations.observe(element, { subtree: true, childList: true, characterData: true, attributes: true,
       attributeFilter: ["data-priority", "data-min-fraction", "data-min-columns"] });
-    draw();
+    queue();
     return () => { resize.disconnect(); mutations.disconnect(); cancelAnimationFrame(queued); };
   }, []);
   return <div {...view.attrs} className={classes(view.attrs.className, view.node.props.transparent === true && "transparent")}

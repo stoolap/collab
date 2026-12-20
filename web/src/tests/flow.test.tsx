@@ -93,6 +93,67 @@ test("ACK follows commit; hiding flushes the pending credit without waiting for 
   view.dispose();
 });
 
+test("placement waits for one animation frame, holds credit, and cancels on close", async () => {
+  const callbacks = new Map<number, FrameRequestCallback>();
+  let request = 0;
+  vi.spyOn(window, "requestAnimationFrame").mockImplementation(callback => {
+    callbacks.set(++request, callback);
+    return request;
+  });
+  vi.spyOn(window, "cancelAnimationFrame").mockImplementation(id => { callbacks.delete(id); });
+  const draw = () => act(async () => {
+    const pending = [...callbacks.values()];
+    callbacks.clear();
+    pending.forEach(callback => callback(0));
+  });
+  const view = client();
+  await act(async () => { view.hello(); view.open(); view.tsp.accept(first); });
+  await draw();
+  const reveal = (s: number) => frame(s, [["reveal", "line", "start"]]);
+  await act(async () => { view.tsp.accept(reveal(2)); view.tsp.accept(text(3)); });
+  expect(view.content()).toBe("3");
+  expect(view.receipts.map(receipt => receipt.s)).toEqual([1]);
+  expect(callbacks.size).toBe(1);
+  await draw();
+  expect(view.receipts.map(receipt => receipt.s)).toEqual([1, 3]);
+
+  await act(async () => view.tsp.accept(reveal(4)));
+  expect(callbacks.size).toBe(1);
+  await act(async () => view.hidden(true));
+  expect(view.receipts.map(receipt => receipt.s)).toEqual([1, 3, 4]);
+  await act(async () => view.hidden(false));
+  await act(async () => view.tsp.accept(out("x", { id: "s" })));
+  expect(callbacks.size).toBe(0);
+  await draw();
+  expect(view.receipts.map(receipt => receipt.s)).toEqual([1, 3, 4]);
+  view.dispose();
+});
+
+test("closing before the first placement leaves firstDraw for the next connected surface", async () => {
+  vi.useFakeTimers();
+  const host = document.body.appendChild(document.createElement("main"));
+  const firstDraw = vi.fn();
+  const tsp = mountTsp(host, { firstDraw, send() {} });
+  const open = (id: string) => act(async () => {
+    tsp.accept(out("o", { id }));
+    tsp.accept(frame(1, [["add", "line", id, null, { id: "line", k: "text", p: { text: id } }], ["reveal", "line", "start"]], id));
+  });
+  try {
+    await open("s");
+    expect(firstDraw).not.toHaveBeenCalled();
+    await act(async () => tsp.accept(out("x", { id: "s" })));
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(firstDraw).not.toHaveBeenCalled();
+    await open("replacement");
+    await act(async () => vi.advanceTimersToNextFrame());
+    expect(firstDraw).toHaveBeenCalledTimes(1);
+  } finally {
+    act(() => tsp.dispose());
+    host.remove();
+    vi.useRealTimers();
+  }
+});
+
 test("operation errors return credit; discarded envelopes and non-listening surfaces do not", async () => {
   const view = client();
   act(() => { view.hello(); view.open(); view.open("passive", false); });

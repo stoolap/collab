@@ -108,16 +108,24 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
   const read = (el: HTMLElement) => {
     const up = el.scrollTop > 1;
     const down = el.scrollHeight - el.scrollTop - el.clientHeight > 1;
-    const edge = el.getBoundingClientRect().bottom;
-    const more = fade && down ? Array.from(el.children).filter(child => child.getBoundingClientRect().top >= edge).length : 0;
+    let more = 0;
+    if (fade && down) {
+      const edge = el.getBoundingClientRect().bottom;
+      for (const child of el.children) if (child.getBoundingClientRect().top >= edge) more++;
+    }
     setEdges(old => old.up === up && old.down === down && old.more === more ? old : { up, down, more });
   };
   useLayoutEffect(() => {
     const el = view.current!;
     motion.current?.cancel(false);
     pin.current.active = p.pinned !== false && !showLead;
-    if (showLead) el.scrollTop = 0;
-    if (dock && pin.current.active) pinToEnd(el, pin.current);
+    if (!showLead && (!dock || !pin.current.active)) return;
+    const win = el.ownerDocument.defaultView!;
+    const frame = win.requestAnimationFrame(() => {
+      if (showLead) el.scrollTop = 0;
+      else if (pin.current.active) pinToEnd(el, pin.current);
+    });
+    return () => win.cancelAnimationFrame(frame);
   }, [p.pinned, dock, showLead]);
   useLayoutEffect(() => {
     const el = view.current!;
@@ -128,8 +136,11 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
     };
     if (dock && !pin.current.active) setUnread(old => old + Math.max(0, children.length - baseline.current));
     baseline.current = children.length;
-    update();
-    if (typeof ResizeObserver === "undefined") return;
+    if (typeof ResizeObserver === "undefined") {
+      const win = el.ownerDocument.defaultView!;
+      const frame = win.requestAnimationFrame(update);
+      return () => win.cancelAnimationFrame(frame);
+    }
     const observer = new ResizeObserver(update);
     observer.observe(el);
     for (const child of el.children) observer.observe(child);

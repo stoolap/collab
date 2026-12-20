@@ -13,27 +13,35 @@ export const placed = (el: HTMLElement, top: number) => {
   el.dispatchEvent(new Event("scroll"));
 };
 
-/** Apply a frame's effects to the drawn surface. Call it after the frame's changes are in the DOM. */
-export function applyEffects(root: ShadowRoot, effects: readonly Effect[], beforeReveal?: (id: string) => void) {
-  // Only the latest `reveal` applies.
-  const reveal = effects.filter(effect => effect.type === "reveal").at(-1);
-  for (const effect of effects) {
-    switch (effect.type) {
-      case "focus":
-        // ViewStore moves the focus and the editor draws the caret.
-        break;
-      case "scroll":
+/** Apply placements after the frames' changes are in the DOM. ViewStore handles focus. */
+export function applyEffects(root: ShadowRoot, batches: readonly (readonly Effect[])[], beforeReveal?: (id: string) => void) {
+  type Placement = Extract<Effect, { direction: string }>;
+  let previous: Placement | undefined;
+  const place = (effect: Placement) => {
+    beforeReveal?.(effect.id);
+    const target = nodeElement(root, effect.id);
+    if (target) revealElement(target, effect.direction);
+  };
+  for (const batch of batches) {
+    let last = batch.length - 1;
+    while (last >= 0 && batch[last].type !== "reveal") last--;
+    for (let i = 0; i < batch.length; i++) {
+      const effect = batch[i];
+      if (effect.type === "scroll") {
+        if (previous) place(previous);
+        previous = undefined;
         scroll(root, effect.id, effect.direction);
-        break;
-      case "reveal":
-        if (effect === reveal) {
-          beforeReveal?.(effect.id);
-          const target = nodeElement(root, effect.id);
-          if (target) revealElement(target, effect.direction);
+      } else if (effect.type === "reveal" && i === last) {
+        if (previous) {
+          // Siblings use the same scroll containers. A second absolute placement replaces the first.
+          const parent = effect.direction === "start" && previous.direction === "start" && nodeElement(root, effect.id)?.parentElement;
+          if (!parent || parent !== nodeElement(root, previous.id)?.parentElement) place(previous);
         }
-        break;
+        previous = effect;
+      }
     }
   }
+  if (previous) place(previous);
 }
 
 // Scroll every container the node sits in, innermost first, up to the surface: in `main`

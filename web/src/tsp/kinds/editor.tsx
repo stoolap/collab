@@ -200,25 +200,32 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
 
   // Keep the caret in view, or the program's `topline` at the top; the IME composes at the caret.
   useLayoutEffect(() => {
-    const view = scroller.current, caret = view?.querySelector<HTMLElement>(".cb-caret");
-    if (!view || !caret) return;
-    const line = caret.offsetHeight || 1;
+    const view = scroller.current;
     const topline = number(p.topline);
-    if (topline !== undefined) view.scrollTop = topline * line;
-    else if (p.followCursor !== false && (focused || !input)) {
-      const at = caret.getBoundingClientRect(), area = view.getBoundingClientRect();
-      if (at.top < area.top) view.scrollTop -= area.top - at.top;
-      else if (at.bottom > area.top + view.clientHeight) view.scrollTop += at.bottom - area.top - view.clientHeight;
-      if (at.left < area.left) view.scrollLeft -= area.left - at.left + 8;
-      else if (at.right > area.left + view.clientWidth) view.scrollLeft += at.right - area.left - view.clientWidth + 8;
-    }
-    const ime = store.ime?.[keyed ? "secret" : "text"];
-    if (focused && ime) {
-      const rect = caret.getBoundingClientRect();
-      ime.style.left = `${rect.left}px`;
-      ime.style.top = `${rect.top}px`;
-      ime.style.height = `${rect.height}px`;
-    }
+    const follows = p.followCursor !== false && (focused || !input);
+    if (!view || topline === undefined && !follows && !focused) return;
+    const win = view.ownerDocument.defaultView!;
+    const frame = win.requestAnimationFrame(() => {
+      const caret = view.querySelector<HTMLElement>(".cb-caret");
+      if (!caret) return;
+      if (topline !== undefined) view.scrollTop = topline * (caret.offsetHeight || 1);
+      else if (follows) {
+        const at = caret.getBoundingClientRect(), area = view.getBoundingClientRect();
+        const bottom = area.top + view.clientHeight, right = area.left + view.clientWidth;
+        if (at.top < area.top) view.scrollTop -= area.top - at.top;
+        else if (at.bottom > bottom) view.scrollTop += at.bottom - bottom;
+        if (at.left < area.left) view.scrollLeft -= area.left - at.left + 8;
+        else if (at.right > right) view.scrollLeft += at.right - right + 8;
+      }
+      const ime = store.ime?.[keyed ? "secret" : "text"];
+      if (focused && ime) {
+        const rect = caret.getBoundingClientRect();
+        ime.style.left = `${rect.left}px`;
+        ime.style.top = `${rect.top}px`;
+        ime.style.height = `${rect.height}px`;
+      }
+    });
+    return () => win.cancelAnimationFrame(frame);
   });
 
   // A click asks for the keys when the field is not the focus; with native editing it places the caret, a drag selects.

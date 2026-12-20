@@ -54,13 +54,17 @@ function reportTrace(events) {
   const named = name => intervals.filter(e => e.name === name);
   const layouts = named("Layout");
   const forced = layouts.filter(e => (e.args?.beginData?.stackTrace ?? e.args?.data?.stackTrace)?.length);
-  const calls = named("FunctionCall").sort((a, b) => a.ts - b.ts);
-  let next = 0, active = [];
-  const nested = layouts.sort((a, b) => a.ts - b.ts).filter(layout => {
-    while (next < calls.length && calls[next].ts <= layout.ts) active.push(calls[next++]);
-    active = active.filter(call => call.ts + call.dur > layout.ts);
-    return active.some(call => call.ts + call.dur >= layout.ts + layout.dur);
-  });
+  layouts.sort((a, b) => a.ts - b.ts);
+  const inside = calls => {
+    calls.sort((a, b) => a.ts - b.ts);
+    let next = 0, active = [];
+    return layouts.filter(layout => {
+      while (next < calls.length && calls[next].ts <= layout.ts) active.push(calls[next++]);
+      active = active.filter(call => call.ts + call.dur > layout.ts);
+      return active.some(call => call.ts + call.dur >= layout.ts + layout.dur);
+    });
+  };
+  const nested = inside(named("FunctionCall"));
   const tasks = named("RunTask").sort((a, b) => a.ts - b.ts);
   assert.ok(tasks.length, "Chromium traced renderer main-thread tasks");
   let last = start.ts, busy = 0;
@@ -75,7 +79,7 @@ function reportTrace(events) {
     styleMs: sum(named("UpdateLayoutTree")), paintMs: sum(named("Paint")), mainBusyPercent: 100 * busy / window };
 }
 
-async function profile(page, base, count, seconds) {
+async function profile(page, base, count, seconds, placement, heap) {
   const { initial, nextSequence } = await fixture(count);
   let peer;
   const faults = [];
@@ -118,6 +122,9 @@ async function profile(page, base, count, seconds) {
   assert.equal(dom.messages, count);
   console.log(JSON.stringify({ host: hostname(), chromiumNodes, ...dom }));
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const interval = 16384;
+  if (heap) await client.send("HeapProfiler.startSampling", { samplingInterval: interval,
+    includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
   const events = [];
   client.on("Tracing.dataCollected", ({ value }) => events.push(...value));
   const complete = new Promise(resolve => client.once("Tracing.tracingComplete", resolve));
@@ -136,7 +143,9 @@ async function profile(page, base, count, seconds) {
       latestText = `Stream frame ${i}.`;
       op = ["set", lastId, { text: `${latestText} ${paragraph.repeat(3 + i % 5)}` }];
     }
-    peer.send(Buffer.from(frame(nextSequence + i, [op])));
+    const ops = [op];
+    if (placement && i % 2 === 0) ops.push(["reveal", `sample.${Math.max(0, count - 1 - (i % 4) * 20)}`, "start"]);
+    peer.send(Buffer.from(frame(nextSequence + i, ops)));
     await delay(Math.max(0, start + (i + 1) * 1000 / rate - performance.now()));
   }
   await page.evaluate(() => { performance.mark("stream-profile:end"); });
@@ -145,10 +154,18 @@ async function profile(page, base, count, seconds) {
   assert.ok((await lastRow.textContent()).startsWith(latestText), "the live page drew the last prose update");
   assert.deepEqual(faults, []);
   const result = reportTrace(events);
-  console.log(JSON.stringify({ frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  console.log(JSON.stringify({ placement, frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  if (heap) {
+    const { profile: { samples } } = await client.send("HeapProfiler.stopSampling");
+    // V8 reports size times its scaled allocation count, not the original object size.
+    const bytes = samples.reduce((sum, sample) => sum + sample.size, 0);
+    console.log(JSON.stringify({ samples: samples.length, estimatedJsHeapBytesPerFrame: bytes / frames }));
+  }
 }
 
-const [seconds = 60, messages = 600] = process.argv.slice(2).map(Number);
+const placement = process.argv.includes("--placement");
+const heap = process.argv.includes("--heap");
+const [seconds = 60, messages = 600] = process.argv.slice(2).filter(arg => arg !== "--placement" && arg !== "--heap").map(Number);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && Number.isSafeInteger(messages) && messages > 0);
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 try {
@@ -157,7 +174,7 @@ try {
   try {
     console.log(`Chromium ${browser.version()}; fixture uses a local WebSocket route and the live page receive path`);
     const page = await browser.newPage({ viewport: { width: 1470, height: 900 }, colorScheme: "light" });
-    await profile(page, base, messages, seconds);
+    await profile(page, base, messages, seconds, placement, heap);
   } finally {
     await browser.close();
   }

@@ -8,7 +8,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const view = get(".cb-main-viewport"), dock = get(".cb-dock"), jump = get(".cb-main-jump:not([hidden])");
   const ticks = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-  const draw = (records, dark = false, reader = false) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: ${reader} })`);
+  const draw = (records, dark = false, reader = false, rail) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: ${reader}, rail: ${JSON.stringify(rail)} })`);
   const wheel = async deltaY => {
     await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 150, y: 70, deltaX: 0, deltaY });
     await ticks();
@@ -242,6 +242,22 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   assert.ok(await evaluate(`!${panelJump}`), "reduced motion jumps to the panel end immediately");
   await send("Emulation.setEmulatedMedia", { features: [] });
   console.log("Chromium: both jumps animate; the stream caps distance, tracks new content, cancels, and respects reduced motion");
+
+  await resize(1440);
+  await draw(scrollScene(), false, true, { extras: "dock.extras", name: "collab", logo: "", storageKey: "stream unread test" });
+  await apply([add("dock.extras", "dock", { k: "status", c: [
+    { id: "dock.extras.unread", k: "seg", p: { text: "messages" } },
+  ] })]);
+  await wheel(-640);
+  const unread = get(".cb-rail [data-id='dock.extras.unread'] .cb-rail-count");
+  const beforeUnread = await state();
+  assert.ok(!beforeUnread.follows && beforeUnread.button);
+  assert.equal(await evaluate(`!!${unread}`), false);
+  await apply([["text", "row.299", "append", "\nA new message while reading"], ["set", "dock.extras.unread", { text: "messages · 1 new" }]]);
+  assert.equal((await state()).top, beforeUnread.top);
+  assert.deepEqual(await evaluate(`[${unread}.textContent, getComputedStyle(${unread}).display]`), ["1", "block"]);
+  if (shots) await capture("stream-reading-with-unread");
+  console.log("Chromium: an incoming message updates the unread badge without moving the stream reader");
 
   const side = add("side", "layer", { k: "overlay", p: { head: "Messages", side: "right", end: "close", actions: { outside: "close" } }, c: [{ id: "close", k: "button", p: { label: "Close" } }] });
   const rect = selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })()`);
@@ -891,19 +907,44 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     ])])}, false)`);
     const viewport = ".cb-main-viewport", list = ".cb-list-scroll";
     const before = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}])`);
-    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["reveal", "main.10", "start"]]))})`);
+    const settle = () => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    const reveal = targets => targets.map(([s, id]) => frame(s, [["set", "main.0", { text: `Frame ${s} changes the drawn row` }],
+      ["reveal", id, "start"]]));
+    const reads = await evaluate(`(async () => {
+      const reads = [];
+      const probes = [[Element.prototype, "getBoundingClientRect"], [Element.prototype, "getClientRects"],
+        [Element.prototype, "scrollHeight"], [Element.prototype, "clientHeight"], [HTMLElement.prototype, "offsetHeight"]];
+      const saved = probes.map(([proto, name]) => Object.getOwnPropertyDescriptor(proto, name));
+      for (const [i, [proto, name]] of probes.entries()) {
+        const descriptor = saved[i], member = descriptor.get ? "get" : "value";
+        Object.defineProperty(proto, name, { ...descriptor, [member](...args) {
+          reads.push([name, this.dataset?.id]); return descriptor[member].apply(this, args);
+        } });
+      }
+      try {
+        for (const frame of ${JSON.stringify(reveal([[2, "main.20"], [3, "main.10"]]))}) window.kind.accept(frame);
+        const receive = reads.splice(0);
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        return { receive, measuredTargets: reads.filter(([name, id]) => name === "getBoundingClientRect" && (id === "main.10" || id === "main.20")).map(([, id]) => id) };
+      }
+      finally { for (const [i, [proto, name]] of probes.entries()) Object.defineProperty(proto, name, saved[i]); }
+    })()`);
+    assert.deepEqual(reads.receive, [], "receiving two frames does not read the rendered geometry");
+    assert.deepEqual(reads.measuredTargets, ["main.10"], "draw measures only the last absolute reveal among siblings");
+    await settle();
     at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
     assert.ok(Math.abs(at["main.10"].top - at[viewport].top) < 1, "reveal start did not bring the node to the top");
     const revealed = at[viewport].scroll;
-    await evaluate(`window.kind.accept(${JSON.stringify(frame(3, [["scroll", "main.10", "page-down"]]))})`);
-    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}])`);
-    const paged = at[viewport].scroll;
-    assert.ok(paged > revealed + 100, "scroll page-down did not page main");
-    await evaluate(`window.kind.accept(${JSON.stringify(frame(4, [["reveal", "dock.list.15", "nearest"]]))})`);
+    await evaluate(`for (const frame of ${JSON.stringify([
+      frame(4, [["reveal", "main.10", "start"], ["scroll", "main.10", "page-down"]]),
+      frame(5, [["reveal", "dock.list.15", "nearest"]]),
+    ])}) window.kind.accept(frame)`);
+    await settle();
     at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}, "dock.list.15"])`);
-    assert.equal(at[viewport].scroll, paged, "a reveal in the dock moved main");
+    assert.ok(at[viewport].scroll > revealed + 100, "the relative scroll pages main after the reveal, even with a separate dock reveal");
     assert.ok(at[list].scroll > before[list].scroll && at["dock.list.15"].bottom <= at[list].bottom + 1 && at["dock.list.15"].top >= at[list].top - 1, "reveal did not scroll the dock list to the item");
-    await evaluate(`window.kind.accept(${JSON.stringify(frame(5, [["scroll", "dock.list.15", "start"]]))})`);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(6, [["scroll", "dock.list.15", "start"]]))})`);
+    await settle();
     at = await evaluate(`${boxes}([${JSON.stringify(list)}])`);
     assert.equal(at[list].scroll, 0);
     // The surface's first frame adds the node and reveals it, in the same call as `o`: the node stays in place

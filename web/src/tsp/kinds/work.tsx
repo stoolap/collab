@@ -221,7 +221,6 @@ function Tool(view: NodeView) {
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     for (const child of el.children) observer.observe(child);
-    measure();
     return () => observer.disconnect();
   }, [clamped, tail, limit, node.children]);
   const hidden = fold.closed && !limit && (!!work || p.preview !== "children");

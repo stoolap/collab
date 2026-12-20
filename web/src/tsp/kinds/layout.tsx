@@ -157,7 +157,6 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     for (const child of el.children) observer.observe(child);
-    measure();
     return () => observer.disconnect();
   }, [closed, lines, node.children]);
   const toggle = () => {

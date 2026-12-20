@@ -337,19 +337,16 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     // WebKit can report the new value for an explicit inherit but keep its consumers at zero.
     const parts = dock && host.querySelectorAll<HTMLElement>(".cb-main-viewport, .cb-main-content, .cb-main-floats, .cb-main-fade");
     let overlap = 0;
-    function syncDock() {
-      if (!dock || !parts) return;
-      const height = dock.offsetHeight;
-      if (height === overlap) return;
-      overlap = height;
-      const value = `${height}px`;
-      for (let i = 0; i < parts.length; i++) parts[i].style.setProperty("--cb-dock-height", value);
-    }
-    syncDock();
-    if (dock && view.hasAttribute("data-following")) followEnd();
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
-      syncDock();
+    const observer = new ResizeObserver(entries => {
+      const size = dock && entries.find(entry => entry.target === dock)?.borderBoxSize[0];
+      if (size && parts && size.blockSize !== overlap) {
+        overlap = size.blockSize;
+        const value = `${overlap}px`;
+        for (let i = 0; i < parts.length; i++) parts[i].style.setProperty("--cb-dock-height", value);
+        // The new padding changes the content's border box. Read its scroll range in that delivery.
+        return;
+      }
       if (motion.current) motion.current.height = view.clientHeight;
       else if (view.hasAttribute("data-following")) followEnd();
       else {
@@ -357,7 +354,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
         updateJump(view, scroll.current.end - view.scrollTop, true);
       }
     });
-    observer.observe(content);
+    observer.observe(content, { box: "border-box" });
     observer.observe(view);
     if (dock) observer.observe(dock, { box: "border-box" });
     return () => {

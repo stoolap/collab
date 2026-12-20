@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import recording from "../../fixtures/kinds/work-fold.jsonl?raw";
@@ -215,7 +216,7 @@ test("toasts stay above the run and an unknown explicit part takes precedence ov
   expect(node("first-thought").classList.contains("cb-thinking")).toBe(false);
 });
 
-test("only the last reveal opens its step before measuring the nested target", () => {
+test("only the last reveal opens its step before measuring the nested target", async () => {
   const { frame, node, shadow } = fixture(recording);
   const viewport = shadow.querySelector<HTMLElement>(".cb-main-viewport")!;
   viewport.style.overflowY = "auto";
@@ -226,6 +227,8 @@ test("only the last reveal opens its step before measuring the nested target", (
     return new DOMRect(0, 400, 100, 20);
   };
   frame(2, [["reveal", "read", "start"], ["reveal", "result", "start"]]);
+  expect(viewport.scrollTop).toBe(0);
+  await act(async () => { await new Promise(requestAnimationFrame); });
   expect(node("read").querySelector(".cb-work-line")?.getAttribute("aria-expanded")).toBe("false");
   expect(node("result")).toBe(target);
   expect(viewport.scrollTop).toBe(400);
