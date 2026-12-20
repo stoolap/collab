@@ -3000,6 +3000,68 @@ fn task_wait_scene() -> (App, i64) {
     (app, post)
 }
 
+fn held_task_wait_scene() -> (App, i64) {
+    let (mut app, question) = task_wait_scene();
+    app.sync_roster();
+    app.hub.write(|s| s.set_task_wait(1, crate::store::TaskWait::HeldReply { question, reply: None })).unwrap();
+    assert!(app.open_task_question(1, question));
+    app.submit_text("Not yet. Wait for the merge.", true);
+    let Some(crate::store::TaskWait::HeldReply { reply: Some(reply), .. }) = app.hub.read(|s| s.task_wait(1)).unwrap() else {
+        panic!("expected the held reply")
+    };
+    app.panel = Some((Panel::Tasks, 0));
+    (app, reply)
+}
+
+#[test]
+fn answered_task_waits_show_the_reply_and_author_on_all_boards() {
+    let (mut app, reply) = held_task_wait_scene();
+    let note = format!("Reply #{reply} received; waits for @alice to release");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 32)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let terminal = super::super::buffer_text(term.backend().buffer(), false);
+    assert!(terminal.contains(&note), "{terminal}");
+    app.tern = true;
+    let tern = format!("{:?}", app.view());
+    assert!(tern.contains(&note) && !tern.contains("Open question"), "{tern}");
+    app.surface.browser = true;
+    let props = |app: &App| {
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        app.web_tasks_panel(&board).to_json()["c"][0]["p"].clone()
+    };
+    let panel = props(&app);
+    let row = panel["rows"].as_array().unwrap().iter().find(|r| r["id"] == 1).unwrap();
+    assert_eq!(row["heldReply"], reply);
+    assert_eq!(row["releaseBy"], "alice");
+    assert_eq!(row["needsYou"], false);
+    assert!(row["question"].is_null());
+    app.on_msg(Msg::WebTask(web_tasks::Action::Detail(1)));
+    assert!(!props(&app)["detail"]["actions"].as_array().unwrap().iter().any(|a| a == "assign"));
+    app.agents[0].removed = true;
+    app.sync_roster();
+    assert!(props(&app)["detail"]["row"].get("releaseBy").is_none());
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(board.contains(&format!("Reply #{reply} received; waits for the user to release")), "{board}");
+}
+
+#[test]
+#[ignore = "capture the answered wait in a Tern pane"]
+fn held_task_wait_fixture() {
+    let (mut app, _) = held_task_wait_scene();
+    if std::env::var_os("COLLAB_TASK_WAIT_TERMINAL").is_some() {
+        let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
+        term.clear().unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        std::thread::sleep(Duration::from_secs(15));
+    } else {
+        let session = connect().expect("run in a Tern pane");
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+    }
+}
+
 #[test]
 fn task_waits_show_on_both_boards_and_disappear_only_for_the_right_reply() {
     let (mut app, question) = task_wait_scene();
@@ -3125,7 +3187,7 @@ fn help_opens_the_keys_panel() {
     let sections = keyed(layout, "sections")["c"].as_array().unwrap().iter().filter(|node| node["p"]["role"] == "collab.help.section").collect::<Vec<_>>();
     assert_eq!(
         sections.iter().map(|node| node["p"]["text"].as_str().unwrap()).collect::<Vec<_>>(),
-        ["Writing  9", "Panels  6", "A member asks  3", "Group  9", "Members  14", "Tasks  12", "Session  4", "Rules  5"]
+        ["Writing  9", "Panels  6", "A member asks  3", "Group  9", "Members  14", "Tasks  13", "Session  4", "Rules  5"]
     );
     assert_eq!(sections[0]["p"]["on"], true);
     let writing = keyed(layout, "detail0").to_string();

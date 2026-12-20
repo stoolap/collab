@@ -635,11 +635,11 @@ impl Session {
 
     /// Appends the open and claimed tasks to `out`; returns how many.
     pub fn board(&self, out: &mut String) -> Result<usize> {
-        self.board_for_person(out, "the user")
+        self.board_for_person(out, "the user", |_| false)
     }
 
-    pub(crate) fn board_for_person(&self, out: &mut String, person: &str) -> Result<usize> {
-        Self::write_board(self.board.query(())?, out, person)
+    pub(crate) fn board_for_person(&self, out: &mut String, person: &str, member: impl Fn(&str) -> bool) -> Result<usize> {
+        Self::write_board(self.board.query(())?, out, person, member)
     }
 
     /// Appends the stopped group's board without initializing a session.
@@ -649,7 +649,15 @@ impl Session {
             return Err(stoolap::Error::TableNotFound("task_waits".into()));
         }
         let mut board = String::new();
-        Self::write_board(db.query(BOARD, ())?, &mut board, "the user")?;
+        match db.query(BOARD, ()).and_then(|rows| Self::write_board(rows, &mut board, "the user", |_| false)) {
+            Err(stoolap::Error::ColumnNotFound(_)) => {
+                board.clear();
+                Self::write_board(db.query(BOARD_LEGACY, ())?, &mut board, "the user", |_| false)?;
+            }
+            result => {
+                result?;
+            }
+        }
         let mut polls = db.query("SELECT id, question FROM polls WHERE status = 'open' ORDER BY id", ())?;
         while polls.advance() {
             let row = polls.current_row();
@@ -666,7 +674,7 @@ impl Session {
         Ok(())
     }
 
-    fn write_board(mut rows: Rows, out: &mut String, person: &str) -> Result<usize> {
+    fn write_board(mut rows: Rows, out: &mut String, person: &str, member: impl Fn(&str) -> bool) -> Result<usize> {
         let mut n = 0;
         while rows.advance() {
             let r = rows.current_row();
@@ -705,7 +713,14 @@ impl Session {
                 let _ = write!(out, " [PR #{n}]");
             }
             let _ = write!(out, " {}", text(r, 3));
-            if let Some(wait) = wait_from(r.get(8).and_then(Value::as_int64), r.get(9).and_then(Value::as_int64), None, None) {
+            if let Some(reply) = r.get(10).and_then(Value::as_int64) {
+                let author = text(r, 11);
+                let _ = if member(author) {
+                    write!(out, " · Reply #{reply} received; waits for @{author} to release")
+                } else {
+                    write!(out, " · Reply #{reply} received; waits for the user to release")
+                };
+            } else if let Some(wait) = wait_from(r.get(8).and_then(Value::as_int64), r.get(9).and_then(Value::as_int64), None, None) {
                 let _ = write!(out, " · {}", wait.reason(person));
             }
             out.push('\n');

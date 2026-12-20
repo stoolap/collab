@@ -925,9 +925,10 @@ impl Hub {
         let mut st = self.lock();
         if !st.board_ok {
             let voters = poll_voters(&st);
-            let State { session, board, open_polls, person, .. } = &mut *st;
+            let State { session, board, open_polls, person, roster, agents, .. } = &mut *st;
             board.clear();
-            if session.board_for_person(board, person.as_deref().unwrap_or("the user"))? == 0 && open_polls.is_empty() {
+            let is_member = |name: &str| roster.as_ref().map_or_else(|| agents.iter().any(|s| s.name == name), |r| r.iter().any(|m| m == name));
+            if session.board_for_person(board, person.as_deref().unwrap_or("the user"), is_member)? == 0 && open_polls.is_empty() {
                 board.push_str("(none)\n");
             }
             for poll in open_polls {

@@ -1050,6 +1050,7 @@ impl App {
         self.hub.set_roster(names);
         self.refresh_open_questions();
         self.restore_open_questions();
+        self.surface.web_tasks.get_mut().clear();
         self.tell_pays();
     }
 

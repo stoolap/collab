@@ -425,7 +425,8 @@ impl App {
 
     pub(super) fn open_task_question(&mut self, task: i64, question: i64) -> bool {
         let record = self.hub.read(|s| {
-            if s.task_wait(task)? != Some(crate::store::TaskWait::Reply(question)) {
+            use crate::store::TaskWait;
+            if !matches!(s.task_wait(task)?, Some(TaskWait::Reply(n) | TaskWait::HeldReply { question: n, reply: None }) if n == question) {
                 return Ok(None);
             }
             s.wait_question(question)

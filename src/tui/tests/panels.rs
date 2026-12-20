@@ -671,7 +671,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     let mut app = app();
     app.submit("/help");
     assert!(app.panel == Some((Panel::Keys, 0)));
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 90)).unwrap();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 96)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     for want in [
@@ -714,7 +714,7 @@ fn help_groups_cover_each_command_once() {
     grouped.sort_unstable();
     choices.sort_unstable();
     assert_eq!(grouped, choices);
-    assert_eq!(choices.len(), 39);
+    assert_eq!(choices.len(), 40);
     assert_eq!(
         COMMANDS.iter().map(|(usage, _)| usage.split(' ').next().unwrap()).collect::<Vec<_>>(),
         [
@@ -757,6 +757,7 @@ fn help_groups_cover_each_command_once() {
             "/task-edit",
             "/task-drop",
             "/task-reopen",
+            "/task-wait",
         ]
     );
 }

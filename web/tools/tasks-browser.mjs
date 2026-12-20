@@ -22,6 +22,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   const merged = { id: 7, title: "Keep the composer visible (from #181)", state: "merged", owner: pine, since: at };
   const dropped = { id: 9, title: "Remove the unused task (from #99)", state: "dropped", since: at };
   const done = { id: 14, title: "Measure the reader layout", state: "done", owner: cedar, since: at };
+  const held = { id: 11, title: "Confirm the timing targets", state: "open", heldReply: 49, releaseBy: "maple" };
   const detail = row => ({
     row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: row.state === "merged" ? 0 : 2 },
     commit: row.state === "merged" ? "fedcba9876" : undefined,
@@ -45,7 +46,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait }) => ({ id, parent, title, state, owner, wait })) : [],
     editTitle: row.title,
     editAccept: "Keep the Tern frame the same.\n$ cargo nextest run",
-    actions: ["export", "copy", ...(row.state === "review" ? ["approve", "send-back"] : row.state === "open" && !row.wait ? ["assign"] : []),
+    actions: ["export", "copy", ...(row.state === "review" ? ["approve", "send-back"] : row.state === "open" && !row.wait && !row.heldReply ? ["assign"] : []),
       ...(["open", "work"].includes(row.state) ? ["edit", "drop"] : []), ...(["work", "dropped"].includes(row.state) ? ["reopen"] : [])],
   });
   const strip = `${layer}.member-bar.tasks`;
@@ -55,12 +56,13 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   ] }] } };
   const props = { role: "collab.view.tasks", rows: list, finished: [merged, dropped, done], finishedToday: 3, polls: [{ id: "31", question: "Which tasks need a measurement?", voted: "3 of 5" }] };
   const out = (verb, body) => ({ dir: "out", verb, body });
-  const recording = (page, many = false, showPanel = true) => [out("o", { id: sf, mode: "inline" }), out("f", { sf, s: 1, ops: [
+  const recording = (page, many = false, showPanel = true, showHeld = false) => [out("o", { id: sf, mode: "inline" }), out("f", { sf, s: 1, ops: [
     ["add", "main", sf, null, { id: "main", k: "col", c: [{ id: "main.text", k: "text", p: { text: "A quiet conversation" } }] }],
     ["add", layer, sf, null, { id: layer, k: "col", c: [
       { id: `${layer}.member-bar`, k: "col", p: { role: "collab.member-bar" }, c: [checklist] },
       ...(showPanel ? [{ id: sheet, k: "overlay", p: { side: "right", size: "md", aria: "Tasks" }, c: [{ id: panel, k: "col", p: {
-        ...props, rows: many ? [...list, ...Array.from({ length: 26 }, (_, i) => ({ id: 100 + i, state: "open", title: `Open task ${i}` }))] : list,
+        ...props, rows: showHeld ? list.map(row => row.id === held.id ? held : row)
+          : many ? [...list, ...Array.from({ length: 26 }, (_, i) => ({ id: 100 + i, state: "open", title: `Open task ${i}` }))] : list,
         ...(page ? { selected: page.row.id, detail: page } : {}),
       } }] }] : []),
     ] }],
@@ -68,7 +70,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const wait = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   const height = 840;
-  const draw = (page, dark = false, many = false, showPanel = true, viewHeight = height) => evaluate(`drawKind(${JSON.stringify(recording(page, many, showPanel))}, ${dark}, 320, { reader: true, liveMemberBar: true, height: ${viewHeight} })`);
+  const draw = (page, dark = false, many = false, showPanel = true, viewHeight = height, showHeld = false) => evaluate(`drawKind(${JSON.stringify(recording(page, many, showPanel, showHeld))}, ${dark}, 320, { reader: true, liveMemberBar: true, height: ${viewHeight} })`);
   const event = async (act, value) => {
     const last = await evaluate("window.kindEvents.filter(e => e.ev === 'action').at(-1)");
     assert.equal(last?.act, act);
@@ -185,6 +187,18 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
           if (shots) await capture(`tasks-menu-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
         }
       }
+      await draw(undefined, dark, false, true, height, true);
+      const afterReply = await evaluate(`(() => {
+        const root = ${root}, row = root.querySelector('[data-task-row="11"]'), chip = row.querySelector('.cb-task-chip');
+        return [row.closest('section').querySelector('h3').textContent, chip.dataset.state, chip.textContent,
+          row.querySelector('.cb-task-note').textContent, getComputedStyle(chip).backgroundColor === getComputedStyle(root.querySelector('[data-task-row="4"] .cb-task-chip')).backgroundColor];
+      })()`);
+      assert.deepEqual(afterReply, ["In progress", "wait", "Reply #49 received", "Waits for @maple to release", true]);
+      if (shots) await capture(`tasks-held-list-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+      await draw(detail(held), dark, false, true, height, true);
+      const holdDetail = await evaluate(`Array.from(${root}.querySelectorAll('dl > div')).find(el => el.firstChild.textContent === 'Wait').lastChild.textContent`);
+      assert.equal(holdDetail, "Waits for @maple to release. To release, run /task-wait 11.");
+      if (shots) await capture(`tasks-held-detail-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
       if (width === 1440) {
         await draw(undefined, dark, false, false);
         await clickKind('.cb-member-task');

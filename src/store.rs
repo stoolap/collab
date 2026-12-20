@@ -66,8 +66,18 @@ pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, TaskWait, WAIT_RELEASE
 pub(crate) use tasks::{PlanState, PlanStep, TapeNotice};
 pub use tasks::{TaskState, task_states};
 
-const BOARD: &str = "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \
-    WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id";
+macro_rules! board_sql {
+    ($extra:literal) => {
+        concat!(
+            "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question",
+            $extra,
+            " FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \
+             WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id"
+        )
+    };
+}
+const BOARD: &str = board_sql!(", w.reply, CASE WHEN w.reply IS NOT NULL THEN tasks.author END");
+const BOARD_LEGACY: &str = board_sql!("");
 
 /// The author of the messages collab writes itself.
 pub const SYSTEM: &str = "collab";

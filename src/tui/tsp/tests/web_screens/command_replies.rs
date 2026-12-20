@@ -39,7 +39,7 @@ fn commands_that_answer_in_the_stream_mark_their_reply() {
             "/export" => ("/export not-a-task", "command-reply"),
             "/spawn" => ("/spawn finch", "command-reply"),
             "/login" | "/stop" | "/assign" | "/poll" | "/review" | "/plan-delegate" | "/keep" | "/merge" | "/compact" | "/btw" | "/logout" | "/rename"
-            | "/restart" | "/pause" | "/resume" | "/web" | "/task-edit" | "/task-drop" | "/task-reopen" => (cmd, "command-reply"),
+            | "/restart" | "/pause" | "/resume" | "/web" | "/task-edit" | "/task-drop" | "/task-reopen" | "/task-wait" => (cmd, "command-reply"),
             _ => panic!("classify the stream response for {cmd}"),
         };
         let mut app = App::offline(&["finch"]);

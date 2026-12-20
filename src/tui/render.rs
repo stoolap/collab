@@ -201,7 +201,10 @@ pub(super) fn board_item(line: &str) -> Option<(&str, &str, &str)> {
 }
 
 pub(super) fn task_title_wait(title: &str) -> (&str, Option<&str>) {
-    title.rsplit_once(" · ").filter(|(_, reason)| reason.starts_with("Waiting for ")).map_or((title, None), |(title, reason)| (title, Some(reason)))
+    title
+        .rsplit_once(" · ")
+        .filter(|(_, reason)| reason.starts_with("Waiting for ") || (reason.starts_with("Reply #") && reason.contains(" received; waits for ")))
+        .map_or((title, None), |(title, reason)| (title, Some(reason)))
 }
 
 pub(super) fn task_wait_question(title: &str) -> Option<i64> {

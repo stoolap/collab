@@ -17,7 +17,8 @@
 use super::*;
 
 const SUMMARY: &str = "SELECT t.id, t.title, t.status, t.owner, t.reviewer, t.parent, w.target_task, w.question, t.no_commit, \
-    t.status IN ('review', 'done') AND t.check_commands IS NOT NULL AND t.check_passed IS NOT TRUE AND t.check_sha IS NOT NULL \
+    t.status IN ('review', 'done') AND t.check_commands IS NOT NULL AND t.check_passed IS NOT TRUE AND t.check_sha IS NOT NULL, \
+    w.reply, CASE WHEN w.reply IS NOT NULL THEN t.author END \
     FROM tasks t LEFT JOIN task_waits w ON w.task = t.id";
 
 const EVENT_COLUMNS: &str = "id, at, kind, step, COALESCE(actor, CASE WHEN author <> 'collab' THEN author END)";
@@ -52,6 +53,8 @@ pub struct PanelTask {
     pub parent: Option<i64>,
     pub waits_for: Option<i64>,
     pub question: Option<i64>,
+    pub held_reply: Option<i64>,
+    pub release_author: Option<String>,
     pub no_commit: bool,
     pub checking: bool,
     /// Most recent entry into each stage. Returns to work appear in history.
@@ -131,6 +134,8 @@ impl PanelTask {
             question: row.get(7).and_then(Value::as_int64),
             no_commit: row.get(8).and_then(Value::as_boolean).unwrap_or(false),
             checking: row.get(9).and_then(Value::as_boolean).unwrap_or(false),
+            held_reply: row.get(10).and_then(Value::as_int64),
+            release_author: opt_text(row, 11),
             stages: Default::default(),
             state_since: None,
             sent_back: false,

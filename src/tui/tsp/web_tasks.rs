@@ -319,10 +319,18 @@ impl App {
             (total != 0).then_some([done, total])
         });
         let note = crate::store::measured_of(metrics, task.id).iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>().join(" · ");
-        json!({ "id":task.id, "title":super::super::secrets::mask(&task.title), "parent":task.parent,
+        let question = if task.held_reply.is_none() { task.question } else { None };
+        let mut row = json!({ "id":task.id, "title":super::super::secrets::mask(&task.title), "parent":task.parent,
             "state":state, "since":task.state_since, "owner":task.owner.as_deref().map(assignee), "reviewer":task.reviewer.as_deref().map(assignee),
-            "wait":task.waits_for, "question":task.question, "plan":waiting_plan, "needsYou":needs_review || waiting_plan.is_some() || task.question.is_some(),
-            "sentBack":task.sent_back, "findings":task.findings, "progress":progress, "note":note })
+            "wait":task.waits_for, "question":question, "plan":waiting_plan, "needsYou":needs_review || waiting_plan.is_some() || question.is_some(),
+            "sentBack":task.sent_back, "findings":task.findings, "progress":progress, "note":note });
+        if let Some(reply) = task.held_reply {
+            row["heldReply"] = json!(reply);
+            if let Some(author) = task.release_author.as_deref().filter(|name| self.agents.iter().any(|a| !a.removed && a.name == *name)) {
+                row["releaseBy"] = json!(author);
+            }
+        }
+        row
     }
 
     fn web_task_detail(&self, detail: &PanelTaskDetail) -> Value {

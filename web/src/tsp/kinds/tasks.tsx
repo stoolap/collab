@@ -17,9 +17,10 @@ const counts = new Intl.NumberFormat(undefined, { notation: "compact" });
 const time = (at: unknown) => number(at) === undefined ? undefined : clock.format(Number(at) * 1000);
 const labels: Record<string, string> = { open: "Open", work: "In work", check: "Check", review: "In review", scheduled: "Scheduled", approved: "Approved", merged: "Merged", done: "Done", dropped: "Dropped" };
 const stageLabels: Record<string, string> = { open: "Added", work: labels.work, check: labels.check, review: "Review", approved: labels.approved, merged: labels.merged, dropped: labels.dropped };
-const chip = (row: Row) => row.plan ? "Plan waits for you" : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
+const chip = (row: Row) => row.plan ? "Plan waits for you" : row.heldReply ? `Reply #${row.heldReply} received` : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
+const releaseBy = (row: Row) => `Waits for ${text(row.releaseBy) ? `@${row.releaseBy}` : "you"} to release`;
 const finalState = (row: Row) => row.state === "done" || row.state === "dropped" || row.state === "merged" || row.state === "approved";
-const waiting = (row: Row) => !row.plan && !!(row.question || row.wait);
+const waiting = (row: Row) => !row.plan && !!(row.question || row.wait || row.heldReply);
 const filters = [
   ["All", (_row: Row) => true],
   ["Needs you", (row: Row) => row.needsYou === true],
@@ -90,12 +91,13 @@ function TaskRow({ row, now, indent, target, open }: { row: Row; now: number; in
   const progress = Array.isArray(row.progress) ? row.progress : [];
   return <button type="button" className="cb-task-row" data-task-row={id} data-indent={indent || undefined} data-task-target={target || undefined}
     {...localButton(() => open(id))}>
-    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : row.wait ? "wait" : text(row.state)} data-waiting={waiting(row) || undefined} aria-hidden="true" />
+    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : waiting(row) ? "wait" : text(row.state)} data-waiting={waiting(row) || undefined} aria-hidden="true" />
     <span className="cb-task-row-main"><span className="cb-task-title"><span>#{id}</span> {text(row.title)}</span>
       <span className="cb-task-line"><State row={row} />{progress.length === 2 && <span className="cb-task-progress">
         <span aria-hidden="true" style={{ "--cb-task-progress": `${100 * Number(progress[0]) / Number(progress[1])}%` } as CSSProperties} />{progress.join(" of ")} parts</span>}
         <Person value={row.owner} />{object(row.reviewer) && row.state === "review" && <>→ <Person value={row.reviewer} /></>}
         {age(row.since, now) && <span>{age(row.since, now)}</span>}</span>
+      {!!row.heldReply && <span className="cb-task-note">{releaseBy(row)}</span>}
       {!!text(row.note) && <span className="cb-task-note">{text(row.note)}</span>}
     </span>
   </button>;
@@ -257,7 +259,7 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
     ["Branch", branch && !(final && number(branch.ahead) === 0) && <><code>{text(branch.name)}</code> · {number(branch.ahead)} commits ahead</>],
     ["Commit", commit && <code>{commit.slice(0, 7)}</code>],
     ["PR", number(detail.pr) !== undefined && `#${detail.pr}`],
-    ["Wait", row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
+    ["Wait", row.heldReply ? <>{releaseBy(row)}. To release, run <code>/task-wait {number(row.id)}</code>.</> : row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
   ] as const;
   const criteria = rows(detail.accept), parts = rows(detail.parts), events = rows(detail.history);
   const stages = rows(detail.stages);

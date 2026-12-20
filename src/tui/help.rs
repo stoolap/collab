@@ -115,6 +115,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
             ),
             (37, "/task-drop 4 reason", words("Drop one task", "Give the reason on one line.")),
             (38, "/task-reopen 4 handoff", words("Return one task to the open list", "Say what the next owner needs to know.")),
+            (39, "/task-wait 4", words("Release a task wait", "Add 7 to wait for task 7. Add reply 17 to hold after the reply to #17.")),
             (14, "/review 3 ok [note]", words("Approve a task or plan, or send it back", "Use back with a reason to send it back.")),
             (15, "/plan-delegate 3 [revoke]", words("Delegate plan approval for task 3", "Includes its parts. revoke takes back approval.")),
             (12, "/poll q | a | b", words("Ask everyone to vote", "Votes stay hidden until all members vote. /poll close 3 ends it.")),
