@@ -35,7 +35,8 @@ fn a_new_member_s_first_request_is_the_kept_one() {
     if std::env::var_os("COLLAB_GOLDEN").is_some_and(|v| v == "write") {
         std::fs::write(&path, &body).unwrap();
     }
-    assert_eq!(body, std::fs::read_to_string(&path).unwrap(), "the first request changed");
+    let expected = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(body, expected.strip_suffix('\n').unwrap_or(&expected), "the first request changed");
 }
 
 #[test]
@@ -2466,6 +2467,9 @@ fn a_side_question_after_a_restart_answers_each_open_call_once() {
     answer_open(&store, "s1", &mut resumed).unwrap();
     let n = resumed.len();
     assert_eq!(resumed.iter().map(|i| i.get()).collect::<Vec<_>>(), copy[..n].iter().map(|i| i.get()).collect::<Vec<_>>());
+    answer_open(&store, "s1", &mut resumed).unwrap();
+    assert_eq!(resumed.len(), n, "a second resume added another output for a closed call");
+    assert_eq!(kept(&store), resumed.iter().map(|i| i.get()).collect::<Vec<_>>());
 }
 
 /// A refused key is a refusal the screen reads: the recap on its own

@@ -105,8 +105,12 @@ pub(in super::super) fn server_on(answers: Vec<Option<String>>, raw: bool) -> (S
 }
 
 pub(in super::super) fn calls(id: &str, name: &str, args: Value) -> String {
+    sse(&[call_item(id, name, args), done(50)])
+}
+
+fn call_item(id: &str, name: &str, args: Value) -> Value {
     let call = serde_json::json!({"type": "function_call", "call_id": id, "name": name, "arguments": args.to_string()});
-    sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(50)])
+    serde_json::json!({"type": "response.output_item.done", "item": call})
 }
 
 #[test]
@@ -629,6 +633,7 @@ fn a_full_context_is_compacted_before_the_next_request() {
     let reqs = got.lock().unwrap();
     // the compaction's request: the whole conversation, the ask last,
     // with the member's instructions, tools and cache key
+    assert_eq!(reqs[1]["parallel_tool_calls"], false);
     let input = reqs[1]["input"].as_array().unwrap();
     assert_eq!(input.last().unwrap()["content"][0]["text"], SUMMARIZE);
     assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
@@ -1027,6 +1032,7 @@ fn a_side_question_calls_no_tool_and_keeps_nothing() {
     // the member's tools and cache key, so the prompt cache serves it;
     // no tool may be used, the service's web search neither
     assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
+    assert_eq!(req["parallel_tool_calls"], false);
     assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 4);
     assert_eq!(req["tools"][1]["type"], "web_search");
     assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
@@ -1930,6 +1936,60 @@ fn a_command_runs_is_kept_and_its_output_goes_back() {
 }
 
 #[test]
+fn grouped_reads_share_one_response_and_a_failed_read_does_not_skip_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("present.txt"), "A line\n").unwrap();
+    let store = db();
+    let first = call_item("missing", "shell", serde_json::json!({"command": "cat missing.txt"}));
+    let next = call_item("present", "shell", serde_json::json!({"command": "cat present.txt"}));
+    let (url, got) = server(vec![Some(sse(&[first.clone(), next.clone(), done(50)])), Some(answer("done"))]);
+    let r = turn(&url, dir.path(), &store, "default", &AtomicBool::new(false), |event| {
+        if let AgentEvent::ToolUse { id, .. } = event {
+            let kept = kept(&store);
+            for call in [&first, &next] {
+                assert!(kept.contains(&call["item"].to_string()), "{id} ran before both calls were kept");
+            }
+        }
+    });
+    let reqs = got.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    for request in reqs.iter() {
+        assert_eq!(request["parallel_tool_calls"], true);
+        assert_eq!(request["prompt_cache_key"], "s1");
+    }
+    assert!(output(&reqs[1], "missing").contains("missing.txt"));
+    assert_eq!(output(&reqs[1], "present"), "exit code: 0\nA line\n");
+    let outputs: Vec<_> =
+        reqs[1]["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output").filter_map(|i| i["call_id"].as_str()).collect();
+    assert_eq!(outputs, ["missing", "present"]);
+    assert_eq!(kept(&store), texts(&r.items));
+}
+
+#[test]
+fn a_grouped_write_and_read_run_in_order_or_the_failed_write_skips_the_read() {
+    for mode in ["auto", "default"] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let write = call_item("write", "shell", serde_json::json!({"command": "touch made.txt"}));
+        let read = call_item("read", "shell", serde_json::json!({"command": "cat made.txt"}));
+        let (url, got) = server(vec![Some(sse(&[write, read, done(50)])), Some(answer("done"))]);
+        let run = turn(&url, dir.path(), &store, mode, &AtomicBool::new(false), |_| {});
+        let reqs = got.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(dir.path().join("made.txt").exists(), mode == "auto");
+        if mode == "auto" {
+            assert_eq!(output(&reqs[1], "write"), "exit code: 0\n");
+            assert_eq!(output(&reqs[1], "read"), "exit code: 0\n");
+        } else {
+            assert!(output(&reqs[1], "write").contains("not now"));
+            assert_eq!(output(&reqs[1], "read"), "shell not run: an earlier shell call failed.");
+            assert!(!run.events.iter().any(|e| matches!(e, AgentEvent::ToolUse { id, .. } if id == "read")));
+            assert!(store.call_of("s1", "read").unwrap().is_none());
+        }
+    }
+}
+
+#[test]
 fn a_call_already_done_is_answered_from_calls_not_run() {
     let dir = tempfile::tempdir().unwrap();
     let store = db();
@@ -2014,18 +2074,20 @@ fn native_start_safety_a_call_id_like_a_plan_s_waits_on_its_own_card() {
 /// id only, and each answer goes to its own call.
 #[test]
 fn native_start_safety_two_cards_of_one_reply_wait_one_at_a_time() {
-    let dir = tempfile::tempdir().unwrap();
+    let (_data, dir) = worktree();
+    let attachments = tempfile::tempdir().unwrap();
     let store = db();
     let live = Live::default();
     let call = |id: &str, file: &str| {
-        let args = serde_json::json!({"command": format!("touch {file}")}).to_string();
-        serde_json::json!({"type": "response.output_item.done", "item": {"type": "function_call", "call_id": id, "name": "shell", "arguments": args}})
+        let path = attachments.path().join(file);
+        std::fs::write(&path, b"\x89PNG\r\n\x1a\nimage").unwrap();
+        call_item(id, "view_image", serde_json::json!({"path": path}))
     };
     let (a, b) = (format!("{PLAN_ASK}a"), "b".to_owned());
-    let reply = sse(&[call(&a, "one"), call(&b, "two"), done(50)]);
+    let reply = sse(&[call(&a, "one.png"), call(&b, "two.png"), done(50)]);
     let (url, got) = server(vec![Some(reply), Some(answer("ok"))]);
     let mut asked = Vec::new();
-    turn_on(Vec::new(), false, &url, dir.path(), &store, "default", &AtomicBool::new(false), &live, |e| {
+    turn_on(Vec::new(), false, &url, &dir, &store, "default", &AtomicBool::new(false), &live, |e| {
         if let AgentEvent::Ask { request_id, .. } = e {
             let other = if *request_id == a { &b } else { &a };
             assert!(live.waits_on(request_id) && !live.waits_on(other), "{request_id}");
@@ -2035,7 +2097,6 @@ fn native_start_safety_two_cards_of_one_reply_wait_one_at_a_time() {
     assert_eq!(asked, [a.clone(), b.clone()]);
     let got = got.lock().unwrap();
     assert!(output(&got[1], &a).contains("not now") && output(&got[1], &b).contains("not now"));
-    assert!(!dir.path().join("one").exists() && !dir.path().join("two").exists());
 }
 
 #[test]
@@ -2358,6 +2419,38 @@ fn stop_in_the_stream_ends_the_turn_at_once() {
 }
 
 #[test]
+fn stop_before_grouped_calls_gives_each_an_output_without_running_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let stop = AtomicBool::new(false);
+    let reply = sse(&[
+        call_item("first", "shell", serde_json::json!({"command": "touch first.txt"})),
+        call_item("next", "shell", serde_json::json!({"command": "touch next.txt"})),
+        done(50),
+    ]);
+    let (url, got) = server(vec![Some(reply)]);
+    let run = turn(&url, dir.path(), &store, "auto", &stop, |event| {
+        if matches!(event, AgentEvent::ApiAttempt(ApiAttempt::Commit)) {
+            stop.store(true, Ordering::Relaxed);
+        }
+    });
+    assert_eq!(end(&run.events), (false, ""));
+    assert_eq!(got.lock().unwrap().len(), 1);
+    assert_eq!(kept(&store), texts(&run.items));
+    assert_group_stopped(&run.items, &["first", "next"]);
+    assert_eq!(dir.path().read_dir().unwrap().count(), 0);
+}
+
+fn assert_group_stopped(items: &[Box<RawValue>], ids: &[&str]) {
+    let replies: Vec<Value> = items
+        .iter()
+        .filter_map(|item| serde_json::from_str(item.get()).ok())
+        .filter(|item: &Value| item["type"] == "function_call_output" && item["output"].as_str().unwrap().contains("the turn stopped before the call"))
+        .collect();
+    assert_eq!(replies.iter().filter_map(|item| item["call_id"].as_str()).collect::<Vec<_>>(), ids);
+}
+
+#[test]
 fn stop_in_a_command_ends_its_group_and_the_turn() {
     let dir = tempfile::tempdir().unwrap();
     let store = db();
@@ -2365,7 +2458,12 @@ fn stop_in_a_command_ends_its_group_and_the_turn() {
     let outer = tempfile::tempdir().unwrap();
     let f = outer.path().join("pids");
     let cmd = format!("sleep 300 & echo $$ $! > {}; sleep 300", f.display());
-    let (url, got) = server(vec![Some(calls("c1", "shell", serde_json::json!({"command": cmd}))), Some(answer("never"))]);
+    let reply = sse(&[
+        call_item("c1", "shell", serde_json::json!({"command": cmd})),
+        call_item("later", "shell", serde_json::json!({"command": "touch later.txt"})),
+        done(50),
+    ]);
+    let (url, got) = server(vec![Some(reply), Some(answer("never"))]);
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let setter = std::thread::spawn(move || {
@@ -2384,7 +2482,9 @@ fn stop_in_a_command_ends_its_group_and_the_turn() {
     let (leader, child) = setter.join().unwrap();
     assert_eq!(end(&r.events), (false, ""));
     assert_eq!(got.lock().unwrap().len(), 1, "a request went after /stop");
-    assert!(r.items.last().unwrap().get().contains("stopped: the person stopped the turn"));
+    assert!(r.items.iter().any(|item| item.get().contains("stopped: the person stopped the turn")));
+    assert_group_stopped(&r.items, &["later"]);
+    assert!(!dir.path().join("later.txt").exists());
     // a stopped turn is kept too, its call with its output
     assert_eq!(kept(&store), texts(&r.items));
     assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(store::Call::Done { is_error: true, .. })));

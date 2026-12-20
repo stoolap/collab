@@ -404,6 +404,21 @@ fn is_user(raw: &RawValue) -> bool {
     serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "message" && it.role.as_deref() == Some("user"))
 }
 
+/// A failed call with a possible effect skips the rest of this reply.
+/// This classification never gives permission to run a call.
+fn read_only(p: &Pending) -> bool {
+    let args = || serde_json::from_str::<Value>(&p.args).ok();
+    match p.name.as_str() {
+        "query" | "view_image" | "job_status" => true,
+        "read" => args().is_some_and(|a| a["before"].is_i64()),
+        "shell" => args().is_some_and(|a| {
+            a["run_in_background"].as_bool() != Some(true)
+                && a["command"].as_str().is_some_and(|command| crate::rules::read_exception(command, "plan").is_none())
+        }),
+        _ => false,
+    }
+}
+
 impl Member<'_> {
     /// Its permission mode now, as [`Live`] says.
     fn mode(&self, fallback: &str) -> String {
@@ -569,7 +584,7 @@ impl Member<'_> {
                 input: Input { instructions: self.instructions, items, rejected_images: image_retry.projected(self.rejected_images) },
                 tools: self.specs,
                 tool_choice: "auto",
-                parallel_tool_calls: false,
+                parallel_tool_calls: true,
                 reasoning: Reasoning { effort: set.effort, summary: "auto" },
                 store: false,
                 stream: true,
@@ -812,7 +827,9 @@ impl Member<'_> {
             let called = !pending.is_empty();
             image_retry = ImageRetry::default();
             // every call the model made gets its output, run or not, or
-            // the next request is refused for a call with none
+            // the next request is refused for a call with none. Run calls
+            // one at a time, including calls that wait for approval.
+            let mut failed_call = None;
             for p in pending.drain(..) {
                 let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
                     (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
@@ -820,9 +837,15 @@ impl Member<'_> {
                     // the person's message goes first: a call after it may
                     // rest on what it says
                     (error(crate::harness::native::run::steered_out(&p.name)), None)
+                } else if let Some(name) = &failed_call {
+                    (error(format!("{} not run: an earlier {name} call failed.", p.name)), None)
                 } else {
                     let mode = self.mode(set.mode);
-                    self.run(&p, &mode, emit)
+                    let result = self.run(&p, &mode, emit);
+                    if result.0.is_error && !read_only(&p) {
+                        failed_call = Some(p.name);
+                    }
+                    result
                 };
                 // an image goes as codex's view_image gives it: the output's content
                 let output = match image {
