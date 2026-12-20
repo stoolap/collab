@@ -1,5 +1,59 @@
 use super::*;
 
+#[test]
+fn named_locks_keep_the_command_permissions() {
+    use crate::harness::native::permit::{Decision, decide};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join(FILE), "Bash | npm publish | blocked by the group\n").unwrap();
+    let native = |command: &str, mode| decide(data, ("alice", "openai"), &cwd, mode, "shell", &json!({"command":command}));
+    let hooked = |command: &str| {
+        let event = json!({"hook_event_name":"PreToolUse", "tool_name":"Bash", "tool_input":{"command":command}, "cwd":cwd});
+        hook(data, None, &event.to_string())
+    };
+    for plain in [
+        "git log -1",
+        "touch scratch",
+        "sed -i s/a/b/ f",
+        "cat f > out",
+        "cat f > /dev/null",
+        "tee out",
+        "npm publish",
+        "sh -c 'cargo fmt --check && cargo nextest run'",
+        "sh -c 'cargo build && npm publish'",
+        "sh -c 'npm publish && cargo build'",
+        "sh -c 'cargo build && sed -i s/a/b/ f'",
+        "env -S 'sed -i s/a/b/ f'",
+        "taskset -c 2 git log -1",
+        "cat f && touch scratch",
+        "sh",
+    ] {
+        let locked = format!("collab lock build -- {plain}");
+        assert_eq!(hooked(&locked), hooked(plain), "hook: {plain}");
+        for mode in ["auto", "default", "plan"] {
+            assert_eq!(native(&locked, mode), native(plain, mode), "{mode}: {plain}");
+        }
+    }
+    assert_eq!(native("collab lock build -- git log -1", "plan"), Decision::Allow);
+    assert_eq!(native("collab lock build -- touch scratch", "default"), Decision::Ask);
+    assert!(hooked("collab lock bad/name -- cat f").unwrap().contains(crate::cli::locks::NAME_ERROR));
+    for invalid in ["collab lock bad/name -- cat f", "collab lock build -- \"$PROGRAM\" f", "collab lock build --"] {
+        for mode in ["auto", "default", "plan"] {
+            assert!(matches!(native(invalid, mode), Decision::Deny(_)), "{mode}: {invalid}");
+        }
+    }
+    assert!(hooked("collab lock build -- cd /tmp; cat f > out").is_some());
+    assert!(hooked("grep collab lock build -- sh -c 'npm publish'").is_none());
+    for override_path in ["PATH=/tmp;", "COLLAB_HOME=.", "HOME=/tmp"] {
+        let command = format!("{override_path} collab lock build -- cat f");
+        assert_eq!(native(&command, "default"), Decision::Ask);
+        assert!(matches!(native(&command, "plan"), Decision::Deny(_)));
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn comparison_forms_keep_the_plain_commands_permissions() {

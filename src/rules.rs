@@ -85,20 +85,30 @@ fn said(command: &str) -> String {
     let words = shell_words(command);
     let mut out = String::new();
     let (mut shell, mut start) = (false, true);
-    for w in &words {
+    let may_lock = command.contains("lock");
+    let mut locked_shell = None;
+    for (i, w) in words.iter().enumerate() {
         match w {
             Word::Op(op) => {
                 start = starts(op);
                 if start {
                     shell = false;
+                    locked_shell = None;
                 }
                 out.push_str(op);
             }
             Word::Text(t, quoted) => {
                 if start {
-                    shell = matches!(program(t), "bash" | "sh" | "zsh" | "dash" | "eval");
+                    shell = script_runner(t);
+                    if may_lock {
+                        let end = words[i..].iter().position(|w| matches!(w, Word::Op(op) if starts(op))).map_or(words.len(), |n| i + n);
+                        let args = texts(&words[i..end]);
+                        let first = command_at(&args);
+                        locked_shell = lock_command_at(&args, first).ok().filter(|&at| at > first && script_runner(args[at])).map(|at| args[at]);
+                    }
                 }
                 start = false;
+                shell |= locked_shell.is_some_and(|runner| std::ptr::eq(runner, t.as_str()));
                 if *quoted && !shell {
                     continue;
                 }
@@ -108,6 +118,10 @@ fn said(command: &str) -> String {
         out.push(' ');
     }
     out
+}
+
+fn script_runner(word: &str) -> bool {
+    matches!(program(word), "bash" | "sh" | "zsh" | "dash" | "eval")
 }
 
 /// A command's program as written, without its directory or `.exe`.
@@ -141,6 +155,8 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
     }
     let words = shell_words(command);
     let (mut git_setting, mut cargo_setting) = (None, None);
+    let mut lock_setting = false;
+    let lock_override = |key| matches!(key, "COLLAB_HOME" | "HOME") || loads_code(key);
     for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
         let to_file = cmd.iter().enumerate().any(|(i, w)| {
             matches!(w, Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>" | ">&"))
@@ -165,16 +181,26 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
             let keys = || args.iter().filter_map(|a| a.split_once('=')).map(|(key, _)| key);
             git_setting = git_setting.or_else(|| keys().find(|key| read_override("git", key)));
             cargo_setting = cargo_setting.or_else(|| keys().find(|key| read_override("cargo", key)));
+            lock_setting |= keys().any(lock_override);
             continue;
         };
-        let name = program(first);
-        let rest = &args[start + 1..];
+        let at = match lock_command_at(&args, start) {
+            Ok(at) => at,
+            Err(why) => return Some(why.into()),
+        };
+        if at != start
+            && (*first != "collab" || args[at] == "cd" || lock_setting || args[..at].iter().any(|a| a.split_once('=').is_some_and(|(k, _)| lock_override(k))))
+        {
+            return Some(not_read());
+        }
+        let name = program(args[at]);
+        let rest = &args[at + 1..];
         let setting = match name {
             "git" => git_setting,
             "cargo" => cargo_setting,
             _ => None,
         };
-        if let Some((option, reason)) = read_option(name, &args[..start], rest).or_else(|| setting.map(|key| (key, "can change how the program runs"))) {
+        if let Some((option, reason)) = read_option(name, &args[..at], rest).or_else(|| setting.map(|key| (key, "can change how the program runs"))) {
             return Some(format!("{name} {option} is not a read: it {reason}"));
         }
         // The project's test runner needs no prompt after planning. Do not
@@ -260,7 +286,8 @@ fn waits(command: &str, inherited_stdin: bool) -> Option<String> {
             })
             .unwrap_or(piped || inherited_stdin);
         let args = texts(cmd);
-        let (first, rest) = args.get(command_at(&args)..)?.split_first()?;
+        let at = lock_command_at(&args, command_at(&args)).ok()?;
+        let (first, rest) = args.get(at..)?.split_first()?;
         let name = program(first);
         let shell = matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish");
         let (interactive, run) = if shell { shell_wait_flags(rest) } else { (false, None) };
@@ -353,7 +380,11 @@ fn texts(cmd: &[Word]) -> Vec<&str> {
 
 /// Why one command, its words `args`, is refused for what it runs.
 fn ran(args: &[&str], depth: u32, scratch: Option<&Path>) -> Option<String> {
-    let (first, rest) = args.get(command_at(args)..)?.split_first()?;
+    let at = match lock_command_at(args, command_at(args)) {
+        Ok(at) => at,
+        Err(why) => return Some(why.into()),
+    };
+    let (first, rest) = args.get(at..)?.split_first()?;
     let name = program(first);
     let in_place = match name {
         // a scratch file in /tmp is no change to review
@@ -428,6 +459,30 @@ fn command_at(args: &[&str]) -> usize {
         at += 1;
     }
     at
+}
+
+/// The executable passed to a named lock. The CLI takes argv, not shell
+/// source: do not interpret its command word as an assignment or keyword.
+fn lock_command_at(args: &[&str], mut at: usize) -> Result<usize, &'static str> {
+    use crate::cli::locks::{NAME_ERROR, valid_name};
+    while let [tool, "lock", tail @ ..] = &args[at..] {
+        if program(tool) != "collab" || matches!(tail, [] | ["--help" | "-h"]) {
+            break;
+        }
+        let [name, "--", command, ..] = tail else { return Err("Use collab lock NAME -- COMMAND [ARGS ...].") };
+        if !valid_name(name) {
+            return Err(NAME_ERROR);
+        }
+        if command.is_empty() || !command.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)) {
+            return Err("Write the command after collab lock -- as a literal executable name.");
+        }
+        at += 4;
+        at += command_at(&args[at..]);
+        if at == args.len() {
+            return Err("Write the command after collab lock -- as a literal executable name.");
+        }
+    }
+    Ok(at)
 }
 
 /// The words GNU time consumes before the command it measures. Output
@@ -936,7 +991,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             }
             continue;
         }
-        let (prefix, first, rest) = (&args[..start], args[start], &args[start + 1..]);
+        let Ok(executable) = lock_command_at(&args, start) else { continue };
+        let (prefix, first, rest) = (&args[..executable], args[executable], &args[executable + 1..]);
         step += 1;
         let name = program(first);
         // git apply's errors quote the patch it reads, from where -C puts git
@@ -1019,7 +1075,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         };
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
-            "cd" => {
+            "cd" if start == executable => {
                 let to = rest.first().map_or(home.map(Path::to_path_buf), |t| if t.starts_with('-') { None } else { at(&here, t, &vars) });
                 vars.push(("OLDPWD".into(), shown(&here)));
                 vars.push(("PWD".into(), shown(&to)));
@@ -1224,20 +1280,22 @@ fn loads_code(key: &str) -> bool {
 /// The command env's -S (--split-string) runs in a command's words `args`:
 /// its string, then the words after it.
 fn split_env(args: &[&str]) -> Option<String> {
-    let prefix = &args[..command_at(args)];
-    let env = prefix.iter().position(|a| program(a) == "env")?;
-    let mut it = args[env + 1..].iter();
-    while let Some(a) = it.next() {
-        let string = match *a {
-            "-S" | "--split-string" => it.next()?.to_string(),
-            a if a.starts_with("--split-string=") => a["--split-string=".len()..].to_owned(),
-            a if a.starts_with("-S") => a[2..].to_owned(),
-            a if a.starts_with('-') || a.contains('=') => continue,
-            _ => return None,
-        };
-        return Some(it.fold(string, |s, w| s + " " + w));
-    }
-    None
+    let start = command_at(args);
+    let at = lock_command_at(args, start).unwrap_or(start);
+    args[..at].iter().enumerate().filter(|(_, a)| program(a) == "env").find_map(|(i, _)| {
+        let mut it = args[i + 1..].iter();
+        while let Some(a) = it.next() {
+            let string = match *a {
+                "-S" | "--split-string" => it.next()?.to_string(),
+                a if a.starts_with("--split-string=") => a["--split-string=".len()..].to_owned(),
+                a if a.starts_with("-S") => a[2..].to_owned(),
+                a if a.starts_with('-') || a.contains('=') => continue,
+                _ => return None,
+            };
+            return Some(it.fold(string, |s, w| s + " " + w));
+        }
+        None
+    })
 }
 
 /// Whether sed's `args` run a command: GNU sed's `e` command or `s`'s `e`

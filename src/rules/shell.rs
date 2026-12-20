@@ -1,4 +1,4 @@
-use super::{command_at, program, texts};
+use super::{command_at, lock_command_at, program, texts};
 
 /// A shell command's words and operators, as far as a redirect's target
 /// needs: quotes keep a word whole, a heredoc's body is left out, a
@@ -136,7 +136,7 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                         }
                         let segment = out.rsplit(|w| matches!(w, Word::Op(op) if starts(op))).next().unwrap_or_default();
                         let args = texts(segment);
-                        let is_patch = args.get(command_at(&args)).is_some_and(|p| program(p) == "apply_patch");
+                        let is_patch = lock_command_at(&args, command_at(&args)).ok().and_then(|at| args.get(at)).is_some_and(|p| program(p) == "apply_patch");
                         if stdin {
                             out.push(Word::Op(if other_fd { format!("fd{op}") } else { op }));
                             out.push(Word::Text(d.clone(), true));
