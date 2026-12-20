@@ -243,15 +243,19 @@ impl Conn {
         let own = dir.canonicalize().ok();
         let mut result = shots::compare(before, after, dir, &self.data, &stopped, &mut |path, inside| {
             check(path)?;
-            if inside
-                || own.as_ref().is_some_and(|root| path.starts_with(root))
-                || path.starts_with(&scratch)
-                || ["main", "attachments"].iter().any(|name| self.data.join(name).canonicalize().is_ok_and(|root| path.starts_with(root)))
-            {
+            if inside {
                 return Ok(());
             }
-            if self.codex
-                && permit::decide(&self.data, (&self.name, provider), dir, mode, "view_image", &serde_json::json!({"path": path})) == permit::Decision::Allow
+            if self.codex {
+                return match permit::decide(&self.data, (&self.name, provider), dir, mode, "view_image", &serde_json::json!({"path": path})) {
+                    permit::Decision::Allow => Ok(()),
+                    permit::Decision::Deny(why) => Err(why),
+                    permit::Decision::Ask => Err("This path needs approval. Compare Shots does not ask for approval.".into()),
+                };
+            }
+            if own.as_ref().is_some_and(|root| path.starts_with(root))
+                || path.starts_with(&scratch)
+                || ["main", "attachments"].iter().any(|name| self.data.join(name).canonicalize().is_ok_and(|root| path.starts_with(root)))
             {
                 return Ok(());
             }

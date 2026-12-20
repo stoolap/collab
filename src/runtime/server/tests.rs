@@ -2,7 +2,7 @@ use super::*;
 use crate::runtime::hub::Pays;
 
 #[test]
-fn compare_shots_returns_two_images_or_paths_by_mcp_tool_set() {
+fn compare_shots_keeps_permissions_and_returns_images_or_paths() {
     use serde_json::{Value, json};
     fn png(path: &Path, sample: u8) {
         let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), 1, 1);
@@ -63,6 +63,19 @@ fn compare_shots_returns_two_images_or_paths_by_mcp_tool_set() {
         assert_eq!(denied["isError"], true);
         assert!(denied["content"][0]["text"].as_str().unwrap().contains("outside Collab's readable screenshot locations"));
     }
+    let native = Local::join(hub.clone(), &paths, "native").unwrap();
+    let scratch = crate::platform::scratch::root(&paths.data).unwrap();
+    let attachment = crate::platform::scratch::member_dir(&scratch, "native").unwrap().join("input.png");
+    png(&attachment, 255);
+    let args = json!({"before":a,"after":attachment});
+    let stop = AtomicBool::new(false);
+    for mode in ["default", "acceptEdits"] {
+        let why = native.compare_shots(&args, temp.path(), mode, "openai", &stop).unwrap_err();
+        assert!(why.contains("needs approval"), "{mode}: {why}");
+    }
+    let result = native.compare_shots(&args, temp.path(), "auto", "openai", &stop).unwrap();
+    assert!(result.previews.is_some());
+    drop(native);
     server.close().unwrap();
     drop(hub);
 }
