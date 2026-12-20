@@ -162,8 +162,10 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
   if (!corpus) return;
   const path = "/fixtures/attachments/" + "a79d".repeat(20) + "/Screenshot 2026-12-17 at 22.05.48.png";
   try {
-    for (const { name, width, min, table } of [
-      { name: "desktop", width: 1440 }, { name: "minimum", width: 1440, min: true },
+    for (const { name, width, panelWidth, table, rich } of [
+      { name: "desktop", width: 1440, panelWidth: 415, rich: true }, { name: "minimum", width: 1440, panelWidth: 320 },
+      { name: "last-narrow", width: 1440, panelWidth: 639 }, { name: "first-wide", width: 1440, panelWidth: 640 },
+      { name: "wide", width: 1440, panelWidth: 700, rich: true },
       { name: "narrow", width: 800 }, { name: "phone", width: 390 }, { name: "table", width: 1440, table: true },
     ]) {
       const suffix = table ? "-table" : width === 390 ? "-phone" : "";
@@ -177,20 +179,30 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
           c: [{ id: `${id}.t`, k: "md", p: { text } }] };
       };
       if (!table) thread.c[0].c.find(n => n.k === "md").p.text = `> ${path}\n\nI checked the alignment. The message below is the next reply.`;
-      thread.c.unshift(own("before", `Check the alignment in ${path}.`));
+      thread.c.unshift(own("before", rich ? "Can you check the saved exports?" : `Check the alignment in ${path}.`));
       thread.c.push(own("after", "The next message uses the same reply composer."));
+      if (rich) {
+        const member = thread.c[1];
+        member.p.forMe = true;
+        member.c.find(n => n.k === "md").p.text = "I checked the saved exports:\n\n- Compare the headers.\n- Keep the original order.\n\n```sh\nwc -l exports/*.csv\n```";
+        const id = `${thread.id}.plan`;
+        thread.c.unshift({ id, k: "message", p: { key: "plan", side: "start", approvalPending: true, author: "@cedar" },
+          c: [{ id: `${id}.t`, k: "md", p: { text: "Plan: Check the saved exports." } }] });
+      }
       await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
       for (const dark of [false, true]) {
         await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, { liveMemberBar: true })`);
-        const actual = await evaluate(`(() => {
+        const actual = await evaluate(`(async () => {
           const root = document.querySelector('.tsp-surface').shadowRoot;
           const panel = root.querySelector('[data-id="layer.inbox"]');
           const card = panel.querySelector('.cb-ov-card');
-          if (${Boolean(min)}) panel.style.setProperty('--ov-size', '320px');
+          if (${Number(panelWidth) || 0}) panel.style.setProperty('--ov-size', '${panelWidth}px');
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const view = panel.querySelector('.cb-scroll-view');
           const port = view.getBoundingClientRect();
           const box = el => el.getBoundingClientRect();
-          const [, member, next] = view.querySelectorAll('.cb-msg-body');
+          const member = view.querySelector('.cb-message[data-side="start"]:not(.approval-pending) > .cb-msg-body');
+          const next = view.querySelector('[data-id$=".after"] > .cb-msg-body');
           const quote = member.querySelector('blockquote p');
           const range = document.createRange();
           if (quote) range.selectNodeContents(quote);
@@ -201,6 +213,7 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
           const style = getComputedStyle(member);
           const tail = getComputedStyle(member, '::before');
           const editor = box(panel.querySelector('.cb-ov-foot .cb-editor'));
+          const bubble = el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
           return { variant: row.dataset.variant, panelWidth: Math.round(box(card).width),
             quoteFits: !quote || lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
             overflow: view.scrollWidth - view.clientWidth, gap: box(next).top - box(member).bottom,
@@ -210,15 +223,21 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
             usesColumn: Math.abs(body.right - box(row).right) < 1,
             tail: tail.content === 'none' ? null : [tail.left, tail.height, tail.backgroundColor === style.backgroundColor, body.left - 6 >= port.left],
             fullLine: Math.abs(body.left - box(row).left) < 1 && avatar.bottom <= body.top,
-            shape: style.backgroundColor === 'rgba(0, 0, 0, 0)' ? null : [avatar.width, body.left - avatar.right, style.borderRadius] };
+            shape: bubble(member) ? [avatar.width, body.left - avatar.right, style.borderRadius] : null,
+            rich: ${Boolean(rich)} ? { list: member.querySelectorAll('li').length, code: Boolean(member.querySelector('pre')),
+              own: bubble(next) && Math.abs(box(next).right - box(next.parentElement).right) <= 1 && getComputedStyle(next, '::before').content !== 'none',
+              plan: bubble(view.querySelector('.approval-pending > .cb-msg-body')),
+              narrow: avatar.width === 20 && style.padding === '0px' && Math.abs(box(member.firstElementChild).left - port.left) <= 1 &&
+                port.left - box(card).left <= 16 && box(card).right - body.right <= 16 + view.offsetWidth - view.clientWidth } : null };
         })()`);
-        // collab sends the bubble above 56 columns; a window of 800 px or less draws it as the full line
-        const bubble = !table && width !== 390, drawn = bubble && width > 800;
+        // collab sends a bubble above 56 columns; the panel draws it only when at least 640 px wide.
+        const bubble = !table && width !== 390, drawn = bubble && panelWidth >= 640;
         const label = `${name}, ${dark ? "dark" : "light"}`;
-        assert.deepEqual(actual, { variant: bubble ? "bubble" : "auto", panelWidth: min ? 320 : Math.min(width, 400),
-          quoteFits: true, overflow: 0, gap: 46, pageOverflow: 0, composerFits: true, hasTable: Boolean(table), usesColumn: true,
+        assert.deepEqual(actual, { variant: bubble ? "bubble" : "auto", panelWidth: panelWidth ?? Math.min(width, 400),
+          quoteFits: true, overflow: 0, gap: 46, pageOverflow: 0, composerFits: true, hasTable: Boolean(table), usesColumn: !rich || !drawn,
           tail: drawn ? ["-6px", "8px", true, true] : null, fullLine: !drawn,
-          shape: drawn ? [28, 12, "0px 12px 12px"] : null }, label);
+          shape: drawn ? [28, 12, "0px 12px 12px"] : null,
+          rich: rich ? { list: 2, code: true, own: true, plan: true, narrow: !drawn } : null }, label);
         if (shots) await capture(`inbox-bubbles-${name}-${dark ? "dark" : "light"}`);
       }
     }
