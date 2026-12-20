@@ -151,6 +151,10 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   await event("assign");
 
   const sentBack = detail(list[5]);
+  sentBack.row = { ...sentBack.row, state: "work", sentBack: true };
+  sentBack.stages[1].at = sentBack.stages[3].at;
+  await draw(sentBack);
+  assert.match(await evaluate(`${root}.querySelector('.cb-task-stages [aria-current="step"]').textContent`), /^In work/);
   sentBack.stages[1].at = at + 60;
   sentBack.stages[2].at = null;
   await draw(sentBack);

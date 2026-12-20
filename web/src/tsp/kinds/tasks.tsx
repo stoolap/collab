@@ -16,6 +16,7 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-d
 const counts = new Intl.NumberFormat(undefined, { notation: "compact" });
 const time = (at: unknown) => number(at) === undefined ? undefined : clock.format(Number(at) * 1000);
 const labels: Record<string, string> = { open: "Open", work: "In work", check: "Check", review: "In review", scheduled: "Scheduled", approved: "Approved", merged: "Merged", done: "Done", dropped: "Dropped" };
+const stageLabels: Record<string, string> = { open: "Added", work: labels.work, check: labels.check, review: "Review", approved: labels.approved, merged: labels.merged, dropped: labels.dropped };
 const chip = (row: Row) => row.plan ? "Plan waits for you" : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
 const filters = [
   ["All", (_row: Row) => true],
@@ -245,10 +246,11 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
   ] as const;
   const criteria = rows(detail.accept), parts = rows(detail.parts), events = rows(detail.history);
   const stages = rows(detail.stages);
+  const stateStage = stageLabels[text(row.state) ?? ""];
   let latest = -1, latestAt = -Infinity;
   for (const [i, stage] of stages.entries()) {
     const at = number(stage.at);
-    if (at !== undefined && at >= latestAt) {
+    if (at !== undefined && (at > latestAt || (at === latestAt && stages[latest]?.label !== stateStage))) {
       latest = i;
       latestAt = at;
     }
