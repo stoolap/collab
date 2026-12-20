@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::runtime::hub::git_out_within;
+pub(super) use crate::store::DeliveryCommands as Checks;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::Instant;
@@ -30,14 +31,6 @@ fn check_command(data: &Path) -> Option<String> {
     let line = std::fs::read_to_string(path).ok()?;
     let line = line.trim();
     (!line.is_empty()).then(|| line.to_owned())
-}
-
-/// The delivery's commands or a preparation error. An error enters the check
-/// queue so the normal failure path reports it and withholds approval.
-#[derive(serde::Serialize, Deserialize)]
-pub(super) enum Checks {
-    Commands { project: Option<String>, accept: String },
-    Unreadable(String),
 }
 
 impl Checks {

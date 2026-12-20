@@ -77,6 +77,13 @@ pub(crate) const WAIT_RELEASE: &str = "task.wait.release";
 pub(crate) const IDLE_TASK_WAKE: &str = "task.idle.wake";
 pub(crate) const IDLE_TASK_ADVISOR: &str = "task.idle.advisor";
 
+/// The commands (or the preparation error) saved with a delivery.
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) enum DeliveryCommands {
+    Commands { project: Option<String>, accept: String },
+    Unreadable(String),
+}
+
 #[derive(Debug)]
 pub(crate) struct WaitTarget {
     pub id: i64,

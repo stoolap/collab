@@ -48,6 +48,7 @@ pub(crate) mod questions;
 mod refusals;
 mod report;
 mod schema;
+mod task_panel;
 mod tasks;
 pub(crate) use openai_migration::backup::BACKUP;
 pub(crate) use plan_delegation::PLAN_MEMBER;
@@ -57,6 +58,8 @@ pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
+pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
+pub(crate) use tasks::DeliveryCommands;
 pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, TaskWait, WAIT_RELEASE, WaitTarget};
 pub(crate) use tasks::{PlanState, PlanStep, TapeNotice};
 pub use tasks::{TaskState, task_states};
@@ -1665,7 +1668,10 @@ impl Session {
     /// Each task's measurements by name: its first and last value, the
     /// last one's unit, how many, and all of them.
     pub fn metrics(&self, out: &mut Vec<Measured>) -> Result<()> {
-        let mut rows = self.metric_all.query(())?;
+        Self::read_metrics(self.metric_all.query(())?, out)
+    }
+
+    fn read_metrics(mut rows: Rows, out: &mut Vec<Measured>) -> Result<()> {
         while rows.advance() {
             let r = rows.current_row();
             let (task, name, value) = (int(r, 0), text(r, 1), r.get(2).and_then(Value::as_float64).unwrap_or(0.0));
