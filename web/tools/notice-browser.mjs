@@ -85,6 +85,16 @@ export async function verifySignalCards({ corpus, evaluate, send, shots, capture
   await draw(1440, true);
   assert.equal(await evaluate(`getComputedStyle(${stack}.querySelector('.cb-notice-life')).animationName`), "none");
   await send("Emulation.setEmulatedMedia", { features: [] });
+  const longTitle = "Keep every saved export column in its original order when reopening a report";
+  await frame(s + 1, [["add", "dock.long-task", "dock", null, { id: "dock.long-task", k: "toast", p: {
+    text: "Finished", sub: longTitle, tone: "success",
+    signal: { kind: "task", task: 2652, event: "finished", member: "finch" },
+  } }]]);
+  await tick();
+  assert.equal((await inspect()).more, "1 more");
+  const duration = 2000 + 55 * ("Task 2652".length + "finished · finch".length + longTitle.length);
+  assert.equal(await evaluate(`${stack}.querySelector('.cb-notice-life').style.getPropertyValue('--notice-duration')`), `${duration}ms`);
+  if (shots) await capture("signal-stack-long-task-1440-dark");
   const pwa = await evaluate(`(() => {
     const root = ${root}, stack = ${stack}, surface = root.querySelector('.cb-surface');
     const sheets = [...root.styleSheets, ...root.adoptedStyleSheets];

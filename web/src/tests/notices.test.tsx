@@ -11,29 +11,47 @@ const captions = (layer: HTMLElement) => Array.from(layer.querySelectorAll(".cb-
 const tick = (n: number) => act(() => vi.advanceTimersByTime(n));
 afterEach(() => vi.useRealTimers());
 
+test.each([
+  ["short task", { text: "Finished", signal: { kind: "task", task: 1, member: "Ann", event: "finished" } }, 4000],
+  ["long preview", { text: "OK", sub: "a".repeat(100) }, 7610],
+  ["long notice cap", { text: "OK", sub: "a".repeat(200) }, 10000],
+  ["error", { text: "Error", tone: "error" }, 6000],
+  ["sent-back task", { text: "Sent back", signal: { kind: "task", task: 1, member: "Ann", event: "sent back" } }, 6000],
+  ["copy", { text: "Copied", signal: { kind: "copy" } }, 2200],
+  ["node override", { text: "Error", tone: "error", ttl: 1000 }, 1000],
+] as const)("gives a %s the same visible duration and life line", (_name, props, duration) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const { shadow, frame } = fixture(start);
+  const layer = shadow.querySelector<HTMLElement>(".cb-toast-layer")!;
+  frame(2, [add("a", props)]);
+  expect(layer.querySelector<HTMLElement>(".cb-notice-life")?.style.getPropertyValue("--notice-duration")).toBe(`${duration}ms`);
+  tick(duration - 1);
+  expect(layer.hidden).toBe(false);
+  tick(1);
+  expect(layer.hidden).toBe(true);
+});
+
 test("each notice keeps its time, pauses on stack hover, and returns from the overflow count", () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   const { shadow, frame } = fixture(start);
   const layer = shadow.querySelector<HTMLElement>(".cb-toast-layer")!;
-  frame(2, [add("a", { text: "Info", tone: "info" })]);
-  tick(200);
-  frame(3, [add("b", { text: "Success", tone: "success" }), add("c", { text: "Error", tone: "error" }),
-    add("d", { text: "Message", action: "open", signal: { kind: "message", member: "Luna", postKind: "answer" } })]);
-  expect(captions(layer)).toEqual(["Luna → you · answer", "Error", "Success"]);
+  frame(2, [add("a", { text: "Info" }), add("b", { text: "Error", tone: "error" }),
+    add("c", { text: "Long", sub: "a".repeat(200) }), add("d", { text: "Longer", sub: "b".repeat(200) })]);
+  expect(captions(layer)).toEqual(["Longer", "Long", "Error"]);
   expect(layer.querySelector(".cb-notice-more")?.textContent).toBe("1 more");
   tick(1000);
   fireEvent.pointerEnter(layer);
   expect(layer.hasAttribute("data-paused")).toBe(true);
   tick(10000);
-  expect(captions(layer)).toEqual(["Luna → you · answer", "Error", "Success"]);
+  expect(captions(layer)).toEqual(["Longer", "Long", "Error"]);
   fireEvent.pointerLeave(layer);
-  tick(1199);
-  expect(captions(layer)).toContain("Success");
+  tick(4999);
+  expect(captions(layer)).toContain("Error");
   tick(1);
-  expect(captions(layer)).toEqual(["Luna → you · answer", "Error", "Info"]);
-  tick(3000);
-  expect(captions(layer)).toEqual(["Luna → you · answer"]);
-  tick(800);
+  expect(captions(layer)).toEqual(["Longer", "Long", "Info"]);
+  tick(3999);
+  expect(captions(layer)).toContain("Info");
+  tick(1);
   expect(layer.hidden).toBe(true);
 });
 

@@ -113,15 +113,15 @@ export function ToastLayer() {
   const limit = narrow ? 1 : 3;
   return <div className="cb-toast-layer" hidden={!showing} data-narrow={narrow || undefined} data-paused={paused || undefined} data-over-cover={covered || undefined}
     onPointerEnter={e => { if (e.pointerType !== "touch") setHover(true); }} onPointerLeave={() => setHover(false)}>
-    {notices.map(notice => <NoticeTimer key={notice.key} notice={notice} paused={paused || (covered && !notice.copy)} />)}
     {showing && visible.slice(0, limit).map(notice => <div key={notice.key} className="cb-notice">
+      <NoticeTimer notice={notice} paused={paused} />
       {notice.body}<NoticeLife notice={notice} />
     </div>)}
     {showing && visible.length > limit && <div className="cb-notice-more">{visible.length - limit} more</div>}
   </div>;
 }
 
-type Signal = { caption: string; suffix?: string; appearance: string; icon: ReactNode; preview: string | undefined; time: string | undefined };
+type Signal = { caption: string; suffix?: string; appearance: string; sentBack?: boolean; icon: ReactNode; preview: string | undefined; time: string | undefined };
 function signalFor({ node, children }: NodeView): Signal {
   const p = node.props;
   const signal = object(p.signal) ? p.signal : {};
@@ -134,12 +134,20 @@ function signalFor({ node, children }: NodeView): Signal {
   const event = pick(signal.event, ["finished", "approved", "merged", "sent back"]);
   const task = number(signal.task);
   if (signal.kind === "task" && task !== undefined && member && event) return {
-    caption: `Task ${task}`, suffix: `${event} · ${member}`, appearance: tone, icon: <Icon name={tone === "error" ? "x" : "check"} />, preview, time,
+    caption: `Task ${task}`, suffix: `${event} · ${member}`, appearance: tone, sentBack: event === "sent back",
+    icon: <Icon name={tone === "error" ? "x" : "check"} />, preview, time,
   };
   if (signal.kind === "copy") return { caption: "Copied", appearance: "copy", icon: <Icon name="copy" />, preview, time };
   const caption = text(p.text) ?? "";
   return { caption, appearance: tone, icon: <Icon name="info" />, preview,
     time: time ?? (caption ? new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : undefined) };
+}
+
+function readingTime({ caption, suffix, preview, appearance, sentBack }: Signal) {
+  if (appearance === "copy") return 2200;
+  const length = [...`${caption}${suffix ?? ""}${preview ?? ""}`].length;
+  const minimum = appearance === "error" || sentBack ? 6000 : 4000;
+  return Math.min(10000, Math.max(minimum, 2000 + 55 * length));
 }
 
 const actionOf = (node: NodeView["node"] | undefined) => text(node?.props.action);
@@ -175,10 +183,9 @@ export function Toast(source: NodeView) {
   useEffect(() => {
     if (!host || !(head || sub)) return;
     if (document.hidden) return host.receive(key);
-    const action = actionOf(node);
     const signal = signalFor(source);
-    const ttl = Math.min(number(duration) ?? Infinity, action || signal.appearance === "message" ? 6000 : tone === "success" || tone === undefined ? 2200 : 5200);
-    if (!ttl) return;
+    const ttl = Math.min(number(duration) ?? Infinity, readingTime(signal));
+    if (ttl <= 0) return;
     return host.receive(key, { key, ttl, remaining: ttl, copy: signal.appearance === "copy",
       body: <NoticeCard signal={signal} source={source} dismiss={() => host.hide(key)} /> });
   }, [host, key, head, sub, tone, duration]);
