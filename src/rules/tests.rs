@@ -209,6 +209,20 @@ fn in_place_sed_only_accepts_simple_scripts_on_real_scratch_paths() {
 }
 
 #[test]
+fn sed_writes_a_file_named_with_or_without_a_blank() {
+    for (script, file) in [("wout", "out"), ("1wout", "out"), ("Wout", "out"), ("s/a/b/wout", "out"), ("1p;w  out", "out"), ("/x/w out\np", "out")] {
+        assert_eq!(sed_written(&["-n", script, "x"]), [file], "{script}");
+        assert!(!reads_only(&format!("cd ../../main && sed -n '{script}' x")), "{script}");
+    }
+    assert_eq!(sed_written(&["-n", "-e", "p", "-e", "wout", "x"]), ["out"]);
+    // a w in an address, a regex, replacement text or a label writes nothing
+    for script in ["/word/p", "s/w/W/", "s/a/wide/g", "/w/,/W/d", "y/w/W/", "bw", "s/a/b/;p", r"\%w%p", "a w text"] {
+        assert!(sed_written(&["-n", script, "x"]).is_empty(), "{script}");
+        assert!(reads_only(&format!("cd ../../main && sed -n '{script}' x")), "{script}");
+    }
+}
+
+#[test]
 #[ignore = "measure alone on a pinned core"]
 fn shell_verdict_cost() {
     use std::sync::atomic::Ordering::Relaxed;
