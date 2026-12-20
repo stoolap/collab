@@ -2,13 +2,13 @@ import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
   Activity03Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowLeft02Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
   ArrowUp01Icon, ArrowUpRight01Icon, BracesIcon, Brain02Icon, BubbleChatIcon, Cancel01Icon, CancelCircleIcon, CheckListIcon,
-  ChipIcon, CircleDotIcon, Clock01Icon, CornerUpRightIcon, ComputerTerminal01Icon, Copy01Icon, DashboardSpeed01Icon, Download01Icon,
+  ChipIcon, CircleDotIcon, Clock01Icon, CornerUpRightIcon, ComputerTerminal01Icon, Copy01Icon, DashboardSpeed01Icon, DashboardSpeed02Icon, Download01Icon,
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
   FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterIcon, FilterRemoveIcon, Folder01Icon, FolderOpenIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
   GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
-  LeftToRightListBulletIcon, Link04Icon, MessageMultiple01Icon, MinusSignIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
+  LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
-  SparklesIcon, SquareLock02Icon, StopIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
+  SparklesIcon, SquareLock02Icon, StopIcon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
 } from "@hugeicons/core-free-icons";
 import { useBlob } from "../content/blobs";
@@ -29,9 +29,9 @@ const icons: Record<string, typeof Activity03Icon> = {
   help: HelpCircleIcon, history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon,
   lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
   lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
-  "rail-messages": MessageMultiple01Icon,
   // Hugeicons names these for the panel state, not for the arrow direction.
   "rail-expand": PanelLeftCloseIcon, "rail-collapse": PanelLeftOpenIcon, "panel-right": SidebarRightIcon,
+  "rail-messages": MessagesSquareIcon, "rail-tape": TapeMeasureIcon, "rail-usage": DashboardSpeed02Icon,
   pause: PauseIcon, pen: PencilEdit01Icon, "pencil-edit": PencilEdit02Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
   send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon,
   square: StopIcon, steer: CornerUpRightIcon, steering: CornerUpRightIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,

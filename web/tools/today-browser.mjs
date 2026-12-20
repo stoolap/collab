@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { MessageMultiple01Icon, PanelLeftCloseIcon, PanelLeftOpenIcon } from "@hugeicons/core-free-icons";
+import { DashboardSpeed02Icon, MessagesSquareIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TapeMeasureIcon } from "@hugeicons/core-free-icons";
 
 const desktop = { width: 1440, height: 900 };
 const segment = (root, key) => root.locator(`[data-id="dock.line.bar.extras.${key}"]`);
@@ -103,7 +103,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     const closedTip = expand.getByRole("tooltip");
     const logoOpacity = () => brand.locator("i").evaluate(el => getComputedStyle(el).opacity);
     const iconOpacity = () => expand.locator(".ico").evaluate(el => getComputedStyle(el).opacity);
-    await checkMessagesIcon(rail);
+    await checkRailIcons(rail);
     assert.equal(await segment(rail, "unread").locator(".cb-rail-count").count(), 0);
     for (const scheme of ["dark", "light"]) {
       await page.emulateMedia({ colorScheme: scheme });
@@ -168,6 +168,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await page.mouse.move(380, 12);
     await checkRailBrand(rail, "paper-kite");
     await checkRailOrder(rail, "paper-kite");
+    await checkRailIcons(rail);
     await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
     const expandedDoor = await checkRailEdge(rail, 0);
@@ -350,14 +351,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     const rail = reader.locator(".cb-rail");
     await railWidth(rail, 48);
     await fullyShown(segment(rail, "unread").locator('.cb-rail-count').filter({ hasText: /^1$/ }), "one unread badge when closed");
-    await checkMessagesIcon(rail);
+    await checkRailIcons(rail);
     await captureUnreadRail(page, reader, shots, "closed");
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
     await page.mouse.move(380, 12);
     await railWidth(rail, 232);
     await fullyShown(segment(rail, "crew").locator('.cb-rail-count').filter({ hasText: /^7$/ }), "seven members badge when expanded");
     await fullyShown(segment(rail, "unread").locator('.cb-rail-count').filter({ hasText: /^1$/ }), "one unread badge when expanded");
-    await checkMessagesIcon(rail);
+    await checkRailIcons(rail);
     await captureUnreadRail(page, reader, shots, "expanded");
     for (const label of [/^poll \d+ · vote/, /^Paused/, /^New build/]) {
       await fullyShown(rail.getByRole("button", { name: label }), `rail status ${label}`);
@@ -374,12 +375,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   });
 }
 
-async function checkMessagesIcon(rail) {
-  const icon = segment(rail, "unread").locator(".ico");
-  const paths = await icon.locator("path").evaluateAll(nodes => nodes.map(node => node.getAttribute("d")));
-  assert.deepEqual(paths, MessageMultiple01Icon.filter(([kind]) => kind === "path").map(([, attrs]) => attrs.d));
-  const { width, height } = await icon.boundingBox();
-  assert.deepEqual([width, height], [16, 16]);
+async function checkRailIcons(rail) {
+  for (const [key, drawing] of [["unread", MessagesSquareIcon], ["tape", TapeMeasureIcon], ["spend", DashboardSpeed02Icon]]) {
+    const icon = segment(rail, key).locator(".ico");
+    const paths = await icon.locator("path").evaluateAll(nodes => nodes.map(node => node.getAttribute("d")));
+    assert.deepEqual(paths, drawing.filter(([kind]) => kind === "path").map(([, attrs]) => attrs.d), `${key} icon drawing`);
+    const { width, height } = await icon.boundingBox();
+    assert.deepEqual([width, height], [16, 16], `${key} icon size`);
+  }
 }
 
 async function captureUnreadRail(page, reader, shots, state) {

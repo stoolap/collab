@@ -10,19 +10,19 @@ type NotificationSwitch = ComponentType<{ compact?: boolean }>;
 export type RailOptions = { extras: string; name: string; logo: string; storageKey: string; notificationSwitch?: NotificationSwitch };
 export const RailExtras = createContext<string | undefined>(undefined);
 export const NarrowNotificationSwitch = createContext<NotificationSwitch | undefined>(undefined);
-type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; icon?: string; count?: boolean };
+type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; railIcon?: string; icon?: string; count?: boolean };
 const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
-  { key: "unread", group: "doors", label: "Messages", count: true },
+  { key: "unread", group: "doors", label: "Messages", railIcon: "rail-messages", count: true },
   { key: "tasks", group: "doors", label: "Tasks", count: true },
   { key: "crew", group: "doors", label: "Members", count: true },
   { key: "head", group: "doors", label: "Branches" },
-  { key: "tape", group: "doors", label: "Work Tape" },
+  { key: "tape", group: "doors", label: "Work Tape", railIcon: "rail-tape" },
   { key: /^poll\d+$/, group: "status" },
   { key: "paused", group: "status" },
   { key: /^context\..+$/, group: "status", icon: "brain" },
   { key: "restart", group: "status" },
-  { key: "spend", group: "bottom", label: "Usage" },
+  { key: "spend", group: "bottom", label: "Usage", railIcon: "rail-usage" },
   { key: "keys", group: "bottom" },
 ];
 const keyOf = (parent: string, id: string) => id.slice(parent.length + 1);
@@ -237,7 +237,7 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   return <div {...attrs} className={`${attrs.className} cb-rail-item`} ref={element} tabIndex={0} aria-label={name}
     role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state} data-project-door={project ? "" : undefined}
     onPointerUp={event => event.stopPropagation()}>
-    <Icon name={entry.key === "unread" ? "rail-messages" : p.icon ?? entry.icon} />
+    <Icon name={entry.railIcon ?? p.icon ?? entry.icon} />
     <span className="cb-rail-label" aria-hidden="true">{label}</span>
     {count && <span className="cb-rail-count" aria-hidden="true">{count}</span>}
     {branch && <span className="cb-rail-value" aria-hidden="true">{branch}</span>}
