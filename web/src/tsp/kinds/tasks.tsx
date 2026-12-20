@@ -86,7 +86,7 @@ function TaskRow({ row, now, indent, target, open }: { row: Row; now: number; in
   const progress = Array.isArray(row.progress) ? row.progress : [];
   return <button type="button" className="cb-task-row" data-task-row={id} data-indent={indent || undefined} data-task-target={target || undefined}
     {...localButton(() => open(id))}>
-    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : text(row.state)} aria-hidden="true" />
+    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : row.wait ? "wait" : text(row.state)} aria-hidden="true" />
     <span className="cb-task-row-main"><span className="cb-task-title"><span>#{id}</span> {text(row.title)}</span>
       <span className="cb-task-line"><State row={row} />{progress.length === 2 && <span className="cb-task-progress">
         <span aria-hidden="true" style={{ "--cb-task-progress": `${100 * Number(progress[0]) / Number(progress[1])}%` } as CSSProperties} />{progress.join(" of ")} parts</span>}
@@ -244,12 +244,22 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
     ["Wait", row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
   ] as const;
   const criteria = rows(detail.accept), parts = rows(detail.parts), events = rows(detail.history);
+  const stages = rows(detail.stages);
+  let latest = -1, latestAt = -Infinity;
+  for (const [i, stage] of stages.entries()) {
+    const at = number(stage.at);
+    if (at !== undefined && at >= latestAt) {
+      latest = i;
+      latestAt = at;
+    }
+  }
   const measurements = Array.isArray(detail.measurements) ? detail.measurements.filter((s): s is string => typeof s === "string") : [];
   return <article className="cb-task-detail" data-task-target>
     <h2>{text(row.title)}</h2>
     <div className="cb-task-line"><State row={row} />{age(row.since, now) && <span>{age(row.since, now)} in this state</span>}
       {age(detail.added, now) && <span>added {age(detail.added, now)} ago</span>}</div>
-    <ol className="cb-task-stages">{rows(detail.stages).map(stage => <li key={text(stage.label)} data-reached={number(stage.at) !== undefined || undefined}>
+    <ol className="cb-task-stages">{stages.map((stage, i) => <li key={text(stage.label)} aria-current={i === latest ? "step" : undefined}
+      data-stage={i !== latest && number(stage.at) !== undefined ? "done" : undefined}>
       <span aria-hidden="true" /><strong>{text(stage.label)}</strong><time>{time(stage.at)}</time>
     </li>)}</ol>
     {current && <section><h3>Now</h3><div className="cb-task-now"><strong><Person value={row.owner} /></strong>

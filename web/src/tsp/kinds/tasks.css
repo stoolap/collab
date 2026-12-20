@@ -31,10 +31,16 @@
 .cb-task-row[data-indent] { inline-size:calc(100% - var(--theme-space-16)); margin-inline-start:var(--theme-space-16); }
 .cb-tasks button:not([aria-pressed="true"]):hover, .cb-task-row:focus-visible, .cb-task-strip-link:hover, .cb-member-checklist button.cb-ck-item:hover { background:var(--theme-hover-fill); }
 .cb-tasks button:focus-visible, .cb-task-strip-link:focus-visible, .cb-member-checklist button.cb-ck-item:focus-visible { outline:2px solid var(--theme-accent-on-tint); outline-offset:-2px; }
-.cb-task-mark { flex:none; width:var(--theme-task-check-size); height:var(--theme-task-check-size); border:2px solid var(--theme-line); border-radius:50%; margin-block-start:var(--theme-space-5); }
-.cb-task-mark:is([data-state="work"],[data-state="check"]) { border-color:var(--theme-accent-on-tint); }
-.cb-task-mark:is([data-state="needs"],[data-state="review"]) { border-color:var(--theme-warning-on-tint); }
-.cb-task-mark[data-state="dropped"] { border-style:dashed; }
+.cb-task-mark { flex:none; display:grid; place-items:center; width:var(--theme-task-check-size); height:var(--theme-task-check-size); border:2px solid var(--theme-line); border-radius:50%; margin-block-start:var(--theme-space-5); }
+.cb-task-mark:is([data-state="open"],[data-state="wait"],[data-state="dropped"]) { color:var(--theme-muted); border-color:currentColor; }
+.cb-task-mark:is([data-state="work"],[data-state="check"]) { color:var(--theme-accent-on-tint); border-color:currentColor; }
+.cb-task-mark:is([data-state="needs"],[data-state="review"]) { color:var(--theme-warning-on-tint); border-color:currentColor; }
+.cb-task-mark[data-state="needs"] { background:var(--theme-plan-approval-band); }
+.cb-task-mark[data-state="work"] { border-inline-end-color:transparent; }
+.cb-task-mark[data-state="wait"] { border-style:dashed; }
+.cb-task-mark:is([data-state="check"],[data-state="review"])::after { content:""; width:var(--theme-space-4); height:var(--theme-space-4); border-radius:50%; background:currentColor; }
+.cb-task-mark:is([data-state="merged"],[data-state="approved"],[data-state="done"]) { border-radius:var(--theme-space-3); border-color:var(--theme-success); background:var(--theme-success); }
+.cb-task-mark[data-state="dropped"]::after { content:""; width:var(--theme-space-6); height:var(--theme-space-2); background:currentColor; }
 .cb-task-row-main { flex:1; min-inline-size:0; }
 .cb-task-title { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; font-weight:var(--theme-semibold); }
 .cb-task-title > span { color:var(--theme-muted); font-weight:var(--theme-regular); }
@@ -63,7 +69,11 @@
 .cb-task-stages li { position:relative; display:grid; justify-items:center; align-content:start; color:var(--theme-muted); }
 .cb-task-stages li:not(:last-child)::after { content:""; top:var(--theme-space-5); left:calc(50% + var(--theme-space-9)); right:calc(-50% + var(--theme-space-9)); height:1px; position:absolute; background:var(--theme-line); }
 .cb-task-stages li > span { inline-size:10px; block-size:10px; margin-block-end:var(--theme-space-4); border:2px solid currentColor; border-radius:50%; box-sizing:border-box; }
-.cb-task-stages li[data-reached] { color:var(--theme-accent-on-tint); }
+.cb-task-stages li:not([aria-current]) > strong { font-weight:var(--theme-regular); }
+.cb-task-stages li[aria-current] { color:var(--theme-accent-on-tint); }
+.cb-task-stages li[data-stage="done"] { color:var(--theme-text); }
+.cb-task-stages li[data-stage="done"] > span { color:var(--theme-success); background:currentColor; }
+.cb-task-stages li[data-stage="done"]:has(+ li:is([data-stage="done"],[aria-current]))::after { background:var(--theme-success); }
 .cb-task-now { border:1px solid var(--theme-line); border-radius:var(--theme-radius-card); padding:var(--theme-space-8); background:var(--theme-decision-band-blue); }
 .cb-task-now button { color:var(--theme-accent-on-tint); border:0; background:none; padding:var(--theme-space-4) 0; }
 .cb-task-detail ul { padding-inline-start:var(--theme-space-18); margin-block:0; }

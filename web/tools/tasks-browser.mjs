@@ -12,8 +12,10 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     { id: 4, parent: 2, title: "Measure the quiet state", state: "open", wait: 3 },
     { id: 5, parent: 2, title: "Build the task reader", state: "open", since: at },
     { id: 6, title: "Keep the panel aligned on a narrow screen", state: "review", owner: cedar, reviewer: pine, since: at },
+    { id: 8, title: "Check the task commands", state: "check", owner: pine, since: at },
   ];
   const merged = { id: 7, title: "Keep the composer visible", state: "merged", owner: pine, since: at };
+  const dropped = { id: 9, title: "Remove the unused task", state: "dropped", since: at };
   const detail = (row, end = "Merged") => ({
     row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: 2 },
     stages: ["Added", "In work", "Check", "Review", end].map((label, i) => ({ label, at: i <= (row.state === "merged" ? 4 : row.state === "review" ? 3 : 1) ? at - (4 - i) * 60 : null })),
@@ -36,7 +38,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     { id: "3", status: "active", text: "3 · Show the steps that already finished" },
     { id: "6", status: "active", text: "6 · Keep the panel aligned on a narrow screen" },
   ] }] } };
-  const props = { role: "collab.view.tasks", rows: list, finished: [merged], finishedToday: 1, polls: [{ id: "31", question: "Which tasks need a measurement?", voted: "3 of 5" }] };
+  const props = { role: "collab.view.tasks", rows: list, finished: [merged, dropped], finishedToday: 2, polls: [{ id: "31", question: "Which tasks need a measurement?", voted: "3 of 5" }] };
   const out = (verb, body) => ({ dir: "out", verb, body });
   const recording = (page, many = false, showPanel = true) => [out("o", { id: sf, mode: "inline" }), out("f", { sf, s: 1, ops: [
     ["add", "main", sf, null, { id: "main", k: "col", c: [{ id: "main.text", k: "text", p: { text: "A quiet conversation" } }] }],
@@ -71,7 +73,20 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
       assert.deepEqual(groups.slice(0, 3), ["Needs you", "In progress", "Polls"]);
       assert.match(groups[3], /Finished/);
       if (shots) await capture(`tasks-list-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+      await clickKind('.cb-task-finished');
+      assert.deepEqual(await evaluate(`(() => {
+        const mark = id => ${root}.querySelector('[data-task-row="' + id + '"] .cb-task-mark');
+        const style = (id, pseudo) => getComputedStyle(mark(id), pseudo);
+        return [
+          [1, 2, 4, 5, 6, 7, 8, 9].every(id => mark(id).getAttribute('aria-hidden') === 'true' && style(id).animationName === 'none'),
+          style(1).backgroundColor !== 'rgba(0, 0, 0, 0)', style(2).borderInlineEndColor === 'rgba(0, 0, 0, 0)',
+          style(4).borderStyle, style(5).borderStyle, style(6, '::after').borderRadius, style(8, '::after').borderRadius,
+          style(7).borderRadius !== style(5).borderRadius, style(9, '::after').borderRadius,
+        ];
+      })()`), [true, true, true, "dashed", "solid", "50%", "50%", true, "0px"]);
       await clickKind('.cb-task-filters button:nth-child(2)');
+      assert.equal(await evaluate(`${root}.querySelectorAll('[data-task-row]').length`), 3);
+      await clickKind('.cb-task-finished');
       assert.equal(await evaluate(`${root}.querySelectorAll('[data-task-row]').length`), 1);
       if (shots && width === 1440) await capture(`tasks-needs-you-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
 
@@ -82,6 +97,14 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
           const scroll = ${root}.querySelector('.cb-tasks-scroll'), track = scroll.querySelector('.cb-task-stages');
           return [scroll.scrollWidth === scroll.clientWidth, track.children.length, track.scrollWidth === track.clientWidth];
         })()`), [true, 5, true], `${width}px ${theme} ${scene}`);
+        const activeStage = scene === "merged" ? 4 : scene === "review" ? 3 : 1;
+        assert.deepEqual(await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-stages li')).map((stage, i, steps) => {
+          const dot = getComputedStyle(stage.firstElementChild), line = getComputedStyle(stage, '::after');
+          return [stage.getAttribute('aria-current'), dot.backgroundColor === 'rgba(0, 0, 0, 0)',
+            stage === steps.at(-1) ? null : line.backgroundColor === dot.backgroundColor,
+            getComputedStyle(stage.querySelector('strong')).fontWeight];
+        })`), Array.from({ length: 5 }, (_, i) => [i === activeStage ? "step" : null, i >= activeStage,
+          i === 4 ? null : i < activeStage, i === activeStage ? "600" : "400"]));
         const history = await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-history li > div'), el => el.textContent)`);
         assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : []),
           "cedar claimed the task", "maple added the task from #181", "maple old.unrecognized"]);
@@ -126,6 +149,13 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   await sendFrame(5, 5, detail(list[4]));
   await clickKind('.cb-task-head-actions button:first-child');
   await event("assign");
+
+  const sentBack = detail(list[5]);
+  sentBack.stages[1].at = at + 60;
+  sentBack.stages[2].at = null;
+  await draw(sentBack);
+  assert.match(await evaluate(`${root}.querySelector('.cb-task-stages [aria-current="step"]').textContent`), /^In work/);
+  assert.deepEqual(await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-stages [data-stage="done"] strong'), el => el.textContent)`), ["Added", "Review"]);
 
   const button = label => `[data-test-task-button="${label}"]`;
   const click = async label => {
