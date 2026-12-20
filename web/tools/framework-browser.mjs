@@ -16,6 +16,7 @@ import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyDockMotion } from "./dock-browser.mjs";
 import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyFileOrigins } from "./file-origin-browser.mjs";
+import { verifyInboxSearch, verifyInboxSearchKeys } from "./inbox-search-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
@@ -250,6 +251,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
   if (run("styles")) await verifyStyles(ctx);
   if (run("styles") || run("layout") || run("recordings")) await installRecordingPage(evaluate);
   if (run("styles")) {
+    await verifyInboxSearch(ctx);
     await verifyThemeMeasures(evaluate);
     await verifyReaderTypography(ctx);
     await verifyCorpusTypography(ctx);
@@ -269,6 +271,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
+    if (run("styles")) await verifyInboxSearchKeys(ctx, gestures);
     if (run("layout")) await verifySignalCards(ctx, gestures);
     if (run("layout") || run("files")) await verifyProjectFiles(ctx, gestures);
     if (run("styles")) {

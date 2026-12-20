@@ -117,7 +117,6 @@ pub struct Recent {
     pub about: About,
 }
 
-#[cfg(test)]
 pub(crate) struct InboxSearchPost<'a> {
     pub id: i64,
     pub author: &'a str,
@@ -918,7 +917,6 @@ impl Session {
     }
 
     /// One bounded page for a search that releases the session between pages.
-    #[cfg(test)]
     pub(crate) fn inbox_search_page(&self, after: i64, through: i64, mut each: impl FnMut(InboxSearchPost<'_>) -> bool) -> Result<Option<i64>> {
         const PAGE: i64 = 2048;
         // Keep one SQL bound so the engine can use its ordered keyset path.

@@ -71,7 +71,6 @@ pub(super) use cards::{EDIT_LINES, ToolLine, diff_hunks, input, loud, notice_not
 pub(super) use cards::{job_ref, with_cache_state};
 pub(super) use text::{closing, done_task, measure, presence, reply_parts, shot_of, thought_head};
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
-#[cfg(test)]
 pub(super) use text::unheaded;
 pub(super) use text::{answers, subject, task_named};
 pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};
@@ -80,6 +79,7 @@ pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};
 #[derive(Default)]
 pub(super) struct State {
     screen: ScreenState,
+    pub(super) inbox_search: super::history::inbox::search::State,
     /// The title in Tern's tab.
     pub(super) title: String,
     /// Turn and launch failures, or a process exit after /stop. No provider text.
@@ -102,6 +102,8 @@ pub(super) struct State {
 #[derive(Default)]
 pub(super) struct ScreenState {
     pub(super) browser: bool,
+    pub(super) inbox_search_keys: bool,
+    inbox_search_revealed: u64,
     pub(super) logo: Option<String>,
     spin: Option<String>,
     cols: u32,
@@ -256,6 +258,8 @@ const MERGE_POINTS: usize = 120;
 const EDITOR: &str = "dock.line.ed";
 /// The reply under a post read in My messages.
 const REPLY: &str = "layer.inbox.foot";
+const INBOX_SEARCH: &str = "layer.inbox.search";
+const INBOX_RESULTS: &str = "inbox-results";
 /// The why under a poll's options, over the composer.
 const WHY: &str = "dock.ballot.why";
 /// The / and @ list's id: its items are `{LIST}.{n}`.
@@ -434,6 +438,10 @@ pub(super) enum Msg {
     Retry(usize),
     /// A click on the bell seg: the person's inbox opens, or closes.
     Inbox,
+    InboxSearchFocus,
+    InboxSearchEdit(usize, usize, String, usize),
+    InboxSearchClear,
+    InboxSearchOpen(u64, i64),
     /// A click on the keys seg: the keys and commands open, or close.
     Keys,
     HelpSection(u16),
@@ -577,6 +585,8 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Send(_)
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
+            | Msg::InboxSearchEdit(..)
+            | Msg::InboxSearchFocus
             | Msg::ProjectCheck(..)
             | Msg::EndpointField(..)
             | Msg::Submit(_)

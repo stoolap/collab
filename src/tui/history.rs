@@ -16,7 +16,7 @@
 
 use super::*;
 
-mod inbox;
+pub(super) mod inbox;
 pub(super) use inbox::InboxHistory;
 
 pub(super) const USES_TOPIC: &str = "uses";
@@ -639,6 +639,21 @@ impl App {
     }
 
     fn restore_post(&mut self, p: crate::store::Recent, inbox: Option<bool>) {
+        let ix = self.restore_post_entry(p, inbox);
+        if self.entries[ix].kind == Kind::Notice {
+            let e = &self.entries[ix];
+            if (e.topic == "task" || e.topic == "claim")
+                && let Some((id, title)) = tsp::task_named(&e.text)
+            {
+                self.titles.insert(id, title.to_owned());
+            }
+            self.answered(ix);
+            let (body, about) = (self.entries[ix].text.clone(), self.entries[ix].about.clone());
+            self.plan_waits(&body, &about);
+        }
+    }
+
+    fn restore_post_entry(&mut self, p: crate::store::Recent, inbox: Option<bool>) -> usize {
         let human = self.opts.human.clone();
         let kind = if p.author == human {
             Kind::Mine
@@ -667,15 +682,8 @@ impl App {
         }
         if p.author == SYSTEM {
             e.topic = p.kind;
-            e.about = p.about;
-            if (e.topic == "task" || e.topic == "claim")
-                && let Some((id, title)) = tsp::task_named(&e.text)
-            {
-                self.titles.insert(id, title.to_owned());
-            }
-            self.answered(ix);
-            let (body, about) = (self.entries[ix].text.clone(), self.entries[ix].about.clone());
-            self.plan_waits(&body, &about);
         }
+        e.about = p.about;
+        ix
     }
 }

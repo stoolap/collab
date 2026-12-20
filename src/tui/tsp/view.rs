@@ -25,6 +25,14 @@ fn panel_stream(key: &str) -> ui::Scroll<Msg> {
     ui::scroll().key(key).stick(ui::Stick::End).gap(ui::Gap::Sm).prop("grow", true)
 }
 
+fn match_spans(hit: &crate::tui::history::inbox::search::Snippet) -> Vec<ui::Span> {
+    vec![
+        ui::span(hit.text[..hit.matched.start].to_owned()),
+        ui::span(hit.text[hit.matched.clone()].to_owned()).style(ui::Token::Accent),
+        ui::span(hit.text[hit.matched.end..].to_owned()),
+    ]
+}
+
 fn inbox_detail(panel: ui::Overlay<Msg>, web: bool, portrait: Option<ui::Avatar<Msg>>) -> ui::Overlay<Msg> {
     let back = ui::button("")
         .key("back")
@@ -664,6 +672,7 @@ impl App {
                 // its whole conversation, oldest first: what it answers and
                 // the answers to it, the person's own at the other side
                 let narrow = self.surface.cols != 0 && super::transcript::phone(self.surface.cols);
+                let from_search = self.surface.inbox_search.opened.is_some();
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
                     let m = ui::message().key(e.serial).prop("time", time).prop("chatPart", "reply");
@@ -675,7 +684,13 @@ impl App {
                             .variant(if web { super::transcript::member_variant(e, narrow, || &body) } else { ui::MessageVariant::Auto })
                             .avatar(self.member_avatar(&e.who)),
                     };
-                    let m = m.child(ui::md(body).key("t"));
+                    let matched = from_search.then(|| self.inbox_search_snippet(j, &body)).flatten();
+                    let m =
+                        if let Some((hit, _)) = &matched { m.child(ui::text(match_spans(hit)).key("match").role(screen_role!(web, "inbox.match"))) } else { m };
+                    let md = ui::md(body).key("t");
+                    let md =
+                        if web && matched.is_some_and(|(_, body)| body) { md.prop("inboxMatch", self.surface.inbox_search.edit.text().trim()) } else { md };
+                    let m = m.child(md);
                     // a plan is reviewed from here too, as from its card in
                     // the stream
                     let m = if let Some(p) = self.plan_review_at(j) { self.with_plan_buttons(m, p) } else { m };
@@ -685,7 +700,7 @@ impl App {
                         None => m,
                     }
                 });
-                let posts = panel_stream("thread").children(posts);
+                let posts = if from_search { ui::scroll().key("thread").gap(ui::Gap::Sm).prop("grow", true) } else { panel_stream("thread") }.children(posts);
                 let waiting = board.lines().filter_map(board_item).filter_map(|(id, _, title)| {
                     let question = super::super::task_wait_question(title)?;
                     (question == self.surface.task_wait_reply.unwrap_or(self.entries[i].post)).then(|| {
@@ -720,11 +735,34 @@ impl App {
                 if self.surface.browser {
                     reply = reply.prop("ref", format!("reply:{}", e.post));
                 }
-                let body = if waiting.is_empty() { posts.into() } else { ui::col().key("conversation").children(waiting).child(posts).into() };
+                let body = if waiting.is_empty() && !from_search { posts.into() } else { ui::col().key("conversation").children(waiting).child(posts).into() };
                 let portrait = self.surface.browser.then(|| self.member_avatar(&e.who));
                 layer.push(inbox_detail(inbox(format!("@{}", e.who), body), self.surface.browser, portrait).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
+                let state = &self.surface.inbox_search;
+                let query = state.edit.text();
+                let mut search = ui::input()
+                    .key("search")
+                    .role(screen_role!(web, "inbox.search"))
+                    .icon("search")
+                    .variant(ui::InputVariant::Field)
+                    .text(query.to_owned())
+                    .cursor(query[..state.edit.cursor()].encode_utf16().count())
+                    .placeholder("Search messages")
+                    .prop("aria", "Search messages")
+                    .clear(true)
+                    .on_action("clear", Msg::InboxSearchClear)
+                    .on_focus(Msg::InboxSearchFocus)
+                    .on_edit(|e| Msg::InboxSearchEdit(e.from, e.to, e.text.clone(), e.cursor));
+                if state.edit.all() {
+                    search = search.anchor(0usize);
+                }
+                if !query.trim().is_empty() {
+                    let body = self.inbox_search_results(web);
+                    layer.push(inbox("My messages".into(), search.into()).child(body).end(buttons_row("nav").child(close_x(true).key("x"))).into());
+                    return;
+                }
                 // A click or Enter opens the conversation on the picked row.
                 let rows = self.inbox_rows();
                 let picked =
@@ -762,9 +800,10 @@ impl App {
                     let empty = ui::empty("Nothing for you yet").key("none").prop("icon", "inbox");
                     if web { empty.into() } else { empty.text("Posts that mention you show here.").into() }
                 } else {
-                    ui::list().key("posts").selected(picked).children(mine).into()
+                    let list = ui::list().key("posts").selected(picked).children(mine);
+                    if web { list.into() } else { list.max_fraction(0.7).into() }
                 };
-                layer.push(inbox("My messages".into(), body).end(buttons_row("nav").child(close_x(true).key("x"))).into());
+                layer.push(inbox("My messages".into(), search.into()).child(body).end(buttons_row("nav").child(close_x(true).key("x"))).into());
             }
             Some((Panel::Keys, selected)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
@@ -815,6 +854,48 @@ impl App {
             Some((Panel::Context, _)) => layer.push(self.context_picker()),
             Some((Panel::MemberCommand, _)) | None => {}
         }
+    }
+
+    fn inbox_search_results(&self, web: bool) -> Node<Msg> {
+        let state = &self.surface.inbox_search;
+        if state.hits.is_empty() {
+            if state.searching() {
+                let label = if state.pending(Instant::now()).is_none() { "Searching…" } else { "" };
+                return ui::text(label).key("search-pending").into();
+            }
+            let (label, detail) = if state.failed {
+                ("Could not search messages", "")
+            } else if state.stopped {
+                ("Search stopped", "")
+            } else {
+                ("No messages match", state.edit.text())
+            };
+            return ui::empty(label).key("search-state").text(detail).into();
+        }
+        let key = state.list_key();
+        let revision = state.list_revision;
+        let selected = state.selected.and_then(|i| state.hits.get(i)).map(|hit| format!("layer.inbox.{key}.{}", hit.root)).unwrap_or_default();
+        let rows = state.hits.iter().map(|hit| -> Node<Msg> {
+            let root = hit.root;
+            let detail = match_spans(&hit.snippet);
+            let count = format!("{} {}", hit.count, if hit.count == 1 { "match" } else { "matches" });
+            let at = hit.at.map(|at| self.surface.clock(&at.with_timezone(&chrono::Local).format("%H:%M").to_string())).unwrap_or_default();
+            let item = ui::item(format!("@{} · {}", hit.author, hit.kind))
+                .key(root)
+                .detail(detail)
+                .value(count)
+                .on_select(move |_| Msg::InboxSearchOpen(revision, root));
+            if web {
+                let unread = self.inbox_history.unread.contains(&hit.anchor) || self.unread.iter().any(|&i| self.entries[i].post == hit.anchor);
+                item.prop("inboxRow", serde_json::json!({"name": hit.author, "kind": hit.kind, "time": at, "unread": unread}))
+                    .prop("mark", self.member_mark(&hit.author))
+                    .into()
+            } else {
+                item.into()
+            }
+        });
+        let list = ui::list().key(key).role(screen_role!(web, "inbox.matches")).prop("grow", true).selected(selected).children(rows);
+        if web { list.into() } else { list.max_fraction(0.7).into() }
     }
 
     fn autocomplete_overlay(&self, layer: &mut Vec<Node<Msg>>) {

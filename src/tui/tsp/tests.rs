@@ -4071,7 +4071,7 @@ fn a_message_for_the_person_stands_out() {
     assert!(app.panel.is_none());
     // a mail list: who and the kind, the first line, "new" while unread,
     // and a dot before its who in bold
-    let posts = sheet["c"][0]["c"].as_array().unwrap();
+    let posts = keyed(&sheet, "posts")["c"].as_array().unwrap();
     let rows: Vec<(&str, &str, bool, &str, &str)> = posts
         .iter()
         .map(|p| {
@@ -4879,7 +4879,7 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
             about: Default::default(),
         });
     }
-    let picked = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json()["c"][0]["p"]["selected"].clone();
+    let picked = |app: &App| keyed(&app.view().regions()[2].unwrap().child_nodes()[0].to_json(), "posts")["p"]["selected"].clone();
     let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.entries[app.inbox()[n].0].serial));
     let key = |app: &mut App, code: KeyCode| app.tern_key(KeyEvent::from(code));
     app.tern_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));

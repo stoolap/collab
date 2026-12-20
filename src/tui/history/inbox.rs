@@ -14,9 +14,7 @@
 
 use super::*;
 
-// The search field will also use this module once the panel is wired.
-#[cfg(test)]
-mod search;
+pub(in crate::tui) mod search;
 
 /// An optional header in the kept stream. It stores no message bodies.
 #[derive(Default, serde::Deserialize, serde::Serialize)]

@@ -323,7 +323,8 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
       const active = el?.ownerDocument.activeElement;
       const host = (root as ShadowRoot | undefined)?.host;
       const ours = root?.activeElement === boxes.text || root?.activeElement === boxes.secret;
-      if (store.focus && (ours || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focus();
+      const withinResults = root?.activeElement?.getAttribute("data-role") === "collab.view.inbox.matches";
+      if (store.focus && (ours || withinResults || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focus();
     };
     store.onFocus();
     return () => { keyboard.dispose(); store.onFocus = store.keys = undefined; };

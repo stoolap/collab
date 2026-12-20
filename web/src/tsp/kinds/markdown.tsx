@@ -1,5 +1,5 @@
 import type { Token, Tokens } from "marked";
-import { createContext, Fragment, memo, useContext, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { headingSlug, imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView, type Renderers } from "../common";
 import { HighlightedFence } from "../content/highlight";
@@ -218,13 +218,77 @@ export function markdownBlocks(parts: Token[], streaming: boolean, showHead: boo
   return document ? markup(parts, blocks, false, document) : blocks;
 }
 
+const inboxMark = "message-search";
+// Match the server's Turkish case pairs. Use the text that Markdown displays,
+// not its source offsets, so ranges can span formatting and links intact.
+const inboxFold = (value: string) => Array.from(value, char => char === "I" ? "ı" : char === "İ" ? "i" : char.toLowerCase()).join("");
+
+function inboxRanges(element: HTMLElement, query: string) {
+  const ranges: Range[] = [];
+  const digits = /^(#?)(\d+)$/.exec(query);
+  const needle = digits ? digits[2].replace(/^0+(?=\d)/, "") : inboxFold(query);
+  for (const block of element.querySelectorAll(":scope > .md")) {
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    const leaves: { node: Node; start: number }[] = [];
+    let source = "";
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!node.textContent || node.parentElement?.closest(".code-head")) continue;
+      leaves.push({ node, start: source.length });
+      source += inboxFold(node.textContent);
+    }
+    let first = 0, last = 0;
+    for (let at = source.indexOf(needle); at >= 0; at = source.indexOf(needle, at + needle.length)) {
+      const end = at + needle.length;
+      if (digits && (/\d/.test(source[at - 1] ?? "") || /\d/.test(source[end] ?? ""))) continue;
+      const hash = digits && source[at - 1] === "#";
+      if (digits?.[1] && !hash) continue;
+      const start = hash ? at - 1 : at;
+      while (leaves[first + 1]?.start <= start) first++;
+      while (leaves[last + 1]?.start < end) last++;
+      const range = document.createRange();
+      range.setStart(leaves[first].node, start - leaves[first].start);
+      range.setEnd(leaves[last].node, end - leaves[last].start);
+      ranges.push(range);
+    }
+  }
+  return ranges;
+}
+
+function InboxMarkdown({ attrs, query, children }: { attrs: NodeView["attrs"]; query: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || !CSS.highlights) return;
+    let group = CSS.highlights.get(inboxMark);
+    if (!group) CSS.highlights.set(inboxMark, group = new Highlight());
+    const shared = group;
+    let ranges: Range[] = [];
+    const refresh = () => {
+      for (const range of ranges) shared.delete(range);
+      ranges = inboxRanges(element, query);
+      for (const range of ranges) shared.add(range);
+      element.toggleAttribute("data-search-marked", ranges.length > 0);
+    };
+    refresh();
+    const observer = new MutationObserver(refresh);
+    observer.observe(element, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      for (const range of ranges) shared.delete(range);
+    };
+  }, [query]);
+  return <div {...attrs} ref={ref}>{children}</div>;
+}
+
 export function MarkdownView({ node: { props: p }, attrs }: NodeView) {
   const source = text(p.text) ?? "";
   const prior = useRef<Split | undefined>(undefined);
   if (prior.current?.source !== source) prior.current = splitBlocks(source, prior.current);
-  return <div {...attrs}>{markdownBlocks(prior.current.tokens, p.stream === true, p.head === "always")}</div>;
+  const blocks = markdownBlocks(prior.current.tokens, p.stream === true, p.head === "always");
+  const match = text(p.inboxMatch);
+  return match ? <InboxMarkdown attrs={attrs} query={match}>{blocks}</InboxMarkdown> : <div {...attrs}>{blocks}</div>;
 }
 
 export const markdown = {
-  md: { View: MarkdownView, props: ["text", "stream", "head"] },
+  md: { View: MarkdownView, props: ["text", "stream", "head", "inboxMatch"] },
 } satisfies Renderers;

@@ -3,6 +3,8 @@ import { object, type Node } from "../../engine";
 import { classes, extent, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { spans } from "./text";
 import { Icon, Keys, pixelMark } from "./symbols";
+import { useStore } from "../view";
+import type { ViewStore } from "../store";
 
 const sizes = ["sm", "md"];
 const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
@@ -61,10 +63,14 @@ function Buttons({ node: { props: p }, attrs, children }: NodeView) {
 
 // A virtual list's rows only select and activate (Tern elements/lists): their own actions are not wired.
 // Rows are not virtualized here: every row stays mounted, as no program sends a list long enough to need it yet.
-const ListMode = createContext({ virtual: false, selectable: false });
+const ListMode = createContext({ virtual: false, selectable: false, inbox: false });
+
+const matchScroll = new WeakMap<ViewStore, { id: string; top: number }>();
 
 function List({ node, attrs, children, useNodeValue }: NodeView) {
   const p = node.props;
+  const store = useStore();
+  const inbox = p.role === "collab.view.inbox.matches";
   const virtual = useNodeValue(node.id, (self, lookup) => self?.props.virtual === true ||
     (self ? self.children.length > 200 && self.children.every(id => lookup(id)?.kind === "item") : false));
   const scroller = useRef<HTMLDivElement>(null);
@@ -76,7 +82,7 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   // SDK handlers are not on the wire. A list that reports a selection looks interactive;
   // a plain list can just display data, as the usage breakdown does.
   const selectable = selected !== undefined;
-  const mode = useMemo(() => ({ virtual, selectable }), [virtual, selectable]);
+  const mode = useMemo(() => ({ virtual, selectable, inbox }), [virtual, selectable, inbox]);
   useLayoutEffect(() => {
     const view = scroller.current;
     const rows = selected && viewport ? view?.firstElementChild?.children ?? [] : [];
@@ -86,9 +92,17 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
     if (top < view.scrollTop) view.scrollTop = top;
     else if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
   }, [selected, max, viewport]);
+  useLayoutEffect(() => {
+    const view = scroller.current;
+    if (!inbox || !view) return;
+    const saved = matchScroll.get(store);
+    if (saved?.id === node.id) view.scrollTop = saved.top;
+  }, [inbox, node.id, store]);
   const empty = !node.children.length;
-  return <div {...attrs} role="listbox" className={classes(attrs.className, viewport && "cb-viewport")}>
-    <div ref={scroller} className={classes("cb-list-scroll", empty && "cb-hidden")} style={{ maxHeight: max }}>
+  return <div {...attrs} role="listbox" tabIndex={inbox ? -1 : undefined} aria-label={inbox ? "Message search results" : undefined}
+    aria-activedescendant={inbox && selected || undefined} className={classes(attrs.className, viewport && "cb-viewport")}>
+    <div ref={scroller} className={classes("cb-list-scroll", empty && "cb-hidden")} style={{ maxHeight: max }}
+      onScroll={inbox ? e => { matchScroll.set(store, { id: node.id, top: e.currentTarget.scrollTop }); } : undefined}>
       <div className="cb-list-slot"><ListMode.Provider value={mode}>{children}</ListMode.Provider></div>
     </div>
     <div className={classes("cb-list-empty", (!empty || p.empty == null) && "cb-hidden")}>{spans(p.empty)}</div>
@@ -118,7 +132,7 @@ export function hits(label: string, query: string): [number, number][] {
 
 const inboxDecisions = { approval: "Needs approval", review: "Needs review", answer: "Needs answer" } as const;
 
-function InboxItem({ row, detail, mark }: { row: Record<string, unknown>; detail: unknown; mark: ReturnType<typeof pixelMark> }) {
+function InboxItem({ row, detail, mark, value }: { row: Record<string, unknown>; detail: unknown; mark: ReturnType<typeof pixelMark>; value?: unknown }) {
   const { state } = row;
   const decision = state === "approval" || state === "review" || state === "answer" ? state : undefined;
   const kind = text(row.kind);
@@ -139,7 +153,7 @@ function InboxItem({ row, detail, mark }: { row: Record<string, unknown>; detail
       </div>
       <div className="cb-inbox-item-summary">
         <span className="cb-inbox-item-preview">{spans(detail)}</span>
-        {count > 1 && <span className="cb-inbox-item-count">{count}</span>}
+        {value ? <span className="cb-inbox-item-count">{spans(value)}</span> : count > 1 && <span className="cb-inbox-item-count">{count}</span>}
       </div>
     </div>
   </>;
@@ -164,7 +178,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const icon = text(p.icon);
   const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
   const inbox = object(p.inboxRow) ? p.inboxRow : undefined;
-  return <div {...attrs} {...click} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
+  return <div {...attrs} {...click} id={mode.inbox ? node.id : undefined} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", inbox && "cb-inbox-item",
       inbox?.unread === true && "cb-inbox-item-new", inbox?.state === "failed" && "cb-inbox-item-failed",
       !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "cb-act")}
@@ -175,7 +189,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
       if (!itemAction(node, "click") && !disabled && canAct()) send(undefined, "select");
     }}
     onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
-    {inbox ? <InboxItem row={inbox} detail={p.detail} mark={mark} /> : <>
+    {inbox ? <InboxItem row={inbox} detail={p.detail} mark={mark} value={mode.inbox ? p.value : undefined} /> : <>
       <span className={classes("cb-item-ic", !icon && !mark && "cb-hidden")}>{mark ?? <Icon name={icon} />}</span>
       {children.length ? <span className="cb-item-field">{children}</span>
         : <span className="cb-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}

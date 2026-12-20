@@ -17,6 +17,223 @@ use crate::store::{InboxSearchPost, Recent};
 use std::ops::Range;
 
 const LIMIT: usize = 50;
+const DEBOUNCE: Duration = Duration::from_millis(120);
+const SHOW_PENDING: Duration = Duration::from_millis(300);
+
+#[derive(Default)]
+pub(in crate::tui) struct State {
+    pub edit: Prompt,
+    pub hits: Vec<Arc<Hit>>,
+    pub selected: Option<usize>,
+    pub list_revision: u64,
+    revision: u64,
+    pub failed: bool,
+    pub stopped: bool,
+    pub opened: Option<(u64, u64)>, // job, entry serial
+    job: Option<Job>,
+    inserted: HashSet<u64>,
+}
+
+struct Job {
+    stop: Arc<AtomicBool>,
+    thread: thread::Thread,
+    show_at: Instant,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.thread.unpark();
+    }
+}
+
+pub(in crate::tui) enum Answer {
+    List(Vec<Hit>),
+    Open(i64, Vec<(Recent, bool)>),
+}
+
+impl State {
+    fn cancel(&mut self) {
+        self.job = None;
+    }
+
+    pub fn stop(&mut self) {
+        if self.job.take().is_some() {
+            self.stopped = true;
+        }
+    }
+
+    pub fn pending(&self, now: Instant) -> Option<Instant> {
+        self.job.as_ref().map(|job| job.show_at).filter(|due| *due > now)
+    }
+
+    pub fn searching(&self) -> bool {
+        self.job.is_some()
+    }
+
+    pub fn list_key(&self) -> String {
+        format!("matches-{}", self.list_revision)
+    }
+}
+
+impl App {
+    pub(in crate::tui) fn inbox_search_list(&self) -> bool {
+        matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_none()
+    }
+
+    pub(in crate::tui) fn inbox_search_changed(&mut self) {
+        let state = &mut self.surface.inbox_search;
+        let query = state.edit.text().trim().to_owned();
+        state.revision = state.revision.wrapping_add(1);
+        state.cancel();
+        state.hits.clear();
+        state.selected = None;
+        state.failed = false;
+        state.stopped = false;
+        if query.is_empty() {
+            return;
+        }
+        let clear = self.inbox_history.after;
+        let human = self.opts.human.clone();
+        self.start_inbox_job(DEBOUNCE, move |hub, stop| search(hub, &human, clear, &query, stop).map(|hits| hits.map(Answer::List)));
+    }
+
+    pub(in crate::tui) fn inbox_search_open(&mut self, revision: u64, root: i64) {
+        if !self.inbox_search_list() {
+            return;
+        }
+        let state = &mut self.surface.inbox_search;
+        if revision != state.list_revision {
+            return;
+        }
+        let Some(i) = state.hits.iter().position(|hit| hit.root == root) else { return };
+        let hit = state.hits[i].clone();
+        state.selected = Some(i);
+        state.failed = false;
+        state.stopped = false;
+        self.start_inbox_job(Duration::ZERO, move |hub, stop| hit.load(hub, stop).map(|posts| posts.map(|posts| Answer::Open(hit.anchor, posts))));
+    }
+
+    fn start_inbox_job(&mut self, delay: Duration, run: impl FnOnce(&Hub, &dyn Fn() -> bool) -> stoolap::Result<Option<Answer>> + Send + 'static) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let state = &mut self.surface.inbox_search;
+        state.cancel();
+        state.revision = state.revision.wrapping_add(1);
+        let id = state.revision;
+        let Some(tx) = self.tx.clone() else {
+            let result = run(&self.hub, &|| false).map_err(|error| error.to_string());
+            return self.apply_inbox_search(id, result);
+        };
+        let started = Instant::now();
+        let hub = self.hub.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = stop.clone();
+        match thread::Builder::new().name("inbox search".into()).spawn(move || {
+            let stopped = || stop.load(Relaxed) || hub.is_stopping();
+            let due = started + delay;
+            while !stopped() && Instant::now() < due {
+                thread::park_timeout(due.saturating_duration_since(Instant::now()));
+            }
+            if !stopped() {
+                let result = run(&hub, &stopped).map_err(|error| error.to_string());
+                if !stopped() {
+                    let _ = tx.send(Ev::InboxSearch(id, result));
+                }
+            }
+        }) {
+            Ok(handle) => state.job = Some(Job { stop: cancel, thread: handle.thread().clone(), show_at: started + SHOW_PENDING }),
+            Err(error) => self.apply_inbox_search(id, Err(error.to_string())),
+        }
+    }
+
+    pub(in crate::tui) fn inbox_search_ready(&mut self, id: u64, result: Result<Option<Answer>, String>) {
+        if self.surface.inbox_search.job.is_some() {
+            self.apply_inbox_search(id, result);
+        }
+    }
+
+    fn apply_inbox_search(&mut self, id: u64, result: Result<Option<Answer>, String>) {
+        if !self.inbox_search_list() || id != self.surface.inbox_search.revision {
+            return;
+        }
+        self.surface.inbox_search.cancel();
+        match result {
+            Ok(Some(Answer::List(hits))) => {
+                self.surface.inbox_search.list_revision = id;
+                self.surface.inbox_search.hits = hits.into_iter().map(Arc::new).collect();
+            }
+            Ok(Some(Answer::Open(anchor, posts))) => {
+                let live: HashSet<_> = self.entries.iter().map(|entry| entry.post).collect();
+                let mut inserted = HashSet::new();
+                for (post, to_me) in posts {
+                    if !live.contains(&post.id) {
+                        let i = self.restore_post_entry(post, Some(to_me));
+                        inserted.insert(self.entries[i].serial);
+                    }
+                }
+                self.surface.inbox_search.inserted = inserted;
+                if let Some(i) = self.entries.iter().position(|entry| entry.post == anchor) {
+                    self.read(Some(i));
+                    self.surface.inbox_search.opened = Some((id, self.entries[i].serial));
+                } else {
+                    self.drop_inbox_search_posts();
+                    self.surface.inbox_search.failed = true;
+                }
+            }
+            Ok(None) => {}
+            Err(error) => {
+                crate::log!("collab: My messages search: {error}");
+                self.surface.inbox_search.failed = true;
+            }
+        }
+    }
+
+    pub(in crate::tui) fn drop_inbox_search_posts(&mut self) {
+        self.surface.inbox_search.opened = None;
+        let inserted = std::mem::take(&mut self.surface.inbox_search.inserted);
+        if !inserted.is_empty() {
+            let mut indexes = Vec::with_capacity(self.entries.len());
+            let mut next = 0;
+            self.entries.retain(|entry| {
+                let keep = !inserted.contains(&entry.serial);
+                indexes.push(keep.then_some(next));
+                next += usize::from(keep);
+                keep
+            });
+            self.move_entry_indexes(|i| indexes.get(i).copied().flatten());
+        }
+    }
+
+    pub(in crate::tui) fn clear_inbox_search_on_close(&mut self) {
+        if !self.keeps_inbox_open() {
+            self.surface.inbox_search_keys = false;
+            if !self.surface.inbox_search.edit.is_empty() {
+                self.reset_inbox_search();
+            }
+        } else if !self.inbox_search_list() {
+            self.surface.inbox_search.stop();
+        }
+    }
+
+    pub(in crate::tui) fn reset_inbox_search(&mut self) {
+        self.drop_inbox_search_posts();
+        let revision = self.surface.inbox_search.revision;
+        self.surface.inbox_search = State { revision, ..State::default() };
+    }
+
+    pub(in crate::tui) fn inbox_search_snippet(&self, i: usize, body: &str) -> Option<(Snippet, bool)> {
+        self.surface.inbox_search.opened?;
+        let entry = self.entries.get(i)?;
+        let kind = match entry.kind {
+            Kind::Mine => "say",
+            Kind::Notice => &entry.topic,
+            _ => entry.post_kind().0,
+        };
+        let post = InboxSearchPost { id: entry.post, author: &entry.who, kind, body, at: None, task: entry.about.task, step: "" };
+        let query = Query::new(self.surface.inbox_search.edit.text().trim());
+        query.body(&post).map(|hit| (hit, true)).or_else(|| query.metadata_snippet(&post).map(|hit| (hit, false)))
+    }
+}
 
 #[derive(Debug)]
 pub(in crate::tui) struct Snippet {
@@ -256,9 +473,10 @@ impl Query {
     }
 
     fn snippet(&self, post: &InboxSearchPost<'_>) -> Option<Snippet> {
-        if let Some(hit) = self.body(post) {
-            return Some(hit);
-        }
+        self.body(post).or_else(|| self.metadata_snippet(post))
+    }
+
+    fn metadata_snippet(&self, post: &InboxSearchPost<'_>) -> Option<Snippet> {
         for text in [post.author, post.kind] {
             if let Some(range) = self.range(text) {
                 return Some(excerpt(text, range));

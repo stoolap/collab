@@ -153,6 +153,15 @@ impl App {
         self.entry_index(serial).map(|_| format!("main.{serial}"))
     }
 
+    pub(super) fn inbox_search_reveal(&mut self) -> Option<String> {
+        let (job, serial) = self.surface.inbox_search.opened?;
+        if job == self.surface.inbox_search_revealed || self.reply_index().is_none_or(|i| self.entries[i].serial != serial) {
+            return None;
+        }
+        self.surface.inbox_search_revealed = job;
+        Some(format!("layer.inbox.conversation.thread.{serial}"))
+    }
+
     fn entry_action_index(&mut self, serial: u64, action: EntryAction) -> Option<usize> {
         let index = self.entry_index(serial);
         let target = index.filter(|&i| {
@@ -307,6 +316,31 @@ impl App {
             Msg::Inbox => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
+            Msg::InboxSearchFocus if self.inbox_search_list() => {
+                self.surface.inbox_search_keys = true;
+                self.surface.inbox_search.selected = None;
+                fx.caret = Some(INBOX_SEARCH);
+            }
+            Msg::InboxSearchEdit(from, to, text, cursor) if self.inbox_search_list() => {
+                self.surface.inbox_search_keys = true;
+                let state = &mut self.surface.inbox_search;
+                let old = state.edit.text().to_owned();
+                state.edit.edit(from, to, &text.replace(['\n', '\r', '\t'], " "), cursor);
+                if let Some((cut, _)) = state.edit.text().char_indices().nth(256) {
+                    state.edit.set(state.edit.text()[..cut].to_owned());
+                }
+                if old != state.edit.text() {
+                    self.inbox_search_changed();
+                }
+            }
+            Msg::InboxSearchClear if self.inbox_search_list() => {
+                self.surface.inbox_search.edit.clear();
+                self.inbox_search_changed();
+                self.surface.inbox_search_keys = true;
+                fx.caret = Some(INBOX_SEARCH);
+            }
+            Msg::InboxSearchOpen(revision, root) => self.inbox_search_open(revision, root),
+            Msg::InboxSearchFocus | Msg::InboxSearchEdit(..) | Msg::InboxSearchClear => {}
             Msg::Tasks => {
                 self.panel = (!matches!(self.panel, Some((Panel::Tasks, _)))).then_some((Panel::Tasks, 0));
             }
@@ -404,6 +438,11 @@ impl App {
             }
             Msg::Read(i) => {
                 self.read(i);
+                if i.is_none() && !self.surface.inbox_search.edit.is_empty() {
+                    self.drop_inbox_search_posts();
+                    self.surface.inbox_search_keys = true;
+                    fx.caret = Some(INBOX_SEARCH);
+                }
                 focus_editor = true;
             }
             // with a vote's why in its card, the composer shows none
@@ -464,8 +503,15 @@ impl App {
                     }
                 }
             }
-            Msg::Focus => focus_editor = true,
-            Msg::FocusField(id) => fx.caret = Some(id),
+            Msg::Focus => {
+                self.surface.inbox_search_keys = false;
+                self.surface.inbox_search.selected = None;
+                focus_editor = true;
+            }
+            Msg::FocusField(id) => {
+                self.surface.inbox_search_keys = false;
+                fx.caret = Some(id);
+            }
             // a click answers the ask it was drawn for, not one that took its place
             Msg::Answer(serial, allow, always) => {
                 if self.ask_serial() == Some(serial) {
@@ -786,6 +832,7 @@ impl App {
         }
         self.settle_review_navigation();
         self.refresh_review_draft();
+        self.clear_inbox_search_on_close();
         if self.tern && fx.caret.is_none() && (focus_editor || had_reply != self.reply_index().is_some()) {
             fx.caret = Some(self.editor_focus());
         }
@@ -987,6 +1034,7 @@ impl App {
             if !self.keeps_inbox_open() && self.reading.take().is_some() {
                 self.left_post();
             }
+            self.clear_inbox_search_on_close();
             // an armed recap wakes the loop when the group has been settled
             // long enough; one due now is written before this frame
             let now = Instant::now();
@@ -1062,7 +1110,11 @@ impl App {
                     scanned = 0;
                 }
                 if visible && !self.close_screen.confirming && self.commands.web.as_ref().is_none_or(|link| link.window.is_none()) {
-                    if let Some(target) = reveal.take().and_then(|serial| self.reveal_target(serial)) {
+                    let inbox = self.inbox_search_reveal();
+                    if inbox.is_some() {
+                        caret = Some(REPLY);
+                    }
+                    if let Some(target) = inbox.or_else(|| reveal.take().and_then(|serial| self.reveal_target(serial))) {
                         s.reveal(*sf, &target, RevealAt::Start).map_err(io::Error::other)?;
                     }
                     if let Some(id) = caret.take() {
@@ -1101,7 +1153,8 @@ impl App {
                 deadline = timeout.map(|t| Instant::now() + t);
             }
             let reply = self.surface.replies.next().into_iter().chain(web.as_ref().and_then(web_screen::Browser::next)).min();
-            let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).chain(reply).min();
+            let wake =
+                deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).chain(reply).chain(self.surface.inbox_search.pending(now)).min();
             // and when the frames would stall, to say so: that wake draws nothing
             let stall = watch.due(self.surface.wire.seen(&surface), visible);
             let web_poll = self.commands.web.as_ref().filter(|link| link.should_poll()).map(|_| Instant::now() + Duration::from_millis(100));
@@ -1275,6 +1328,7 @@ impl App {
         let target = match id {
             WHY => self.voting().map(|(poll, _)| format!("{WHY}{poll}")),
             PLAN_NOTE => self.plan.as_ref().map(|(i, _)| format!("{PLAN_NOTE}{}", self.entries[*i].post)),
+            INBOX_RESULTS => Some(format!("layer.inbox.{}", self.surface.inbox_search.list_key())),
             _ => None,
         };
         target.map_or(std::borrow::Cow::Borrowed(id), std::borrow::Cow::Owned)
@@ -1322,14 +1376,23 @@ impl App {
                 }
             }
             Input::Key(k) if k.meta && k.name == "a" => {
-                if self.tern_question_editing() {
+                if self.inbox_search_list() && self.surface.inbox_search_keys {
+                    self.surface.inbox_search.edit.select_all();
+                } else if self.tern_question_editing() {
                     self.select_question_text();
                 } else if self.replying().is_none() && !self.why_open() {
                     self.input.select_all();
                 }
             }
             Input::Key(k) if k.name == "paste" => {
-                if matches!(self.panel, Some((Panel::Branch, _))) {
+                if self.inbox_search_list() && self.surface.inbox_search_keys {
+                    let input = &self.surface.inbox_search.edit;
+                    let caret = input.text()[..input.cursor()].encode_utf16().count();
+                    let from = if input.all() { 0 } else { caret };
+                    let text = k.text.unwrap_or_default();
+                    let end = from + text.encode_utf16().count();
+                    effect = self.on_msg(Msg::InboxSearchEdit(from, caret, text, end));
+                } else if matches!(self.panel, Some((Panel::Branch, _))) {
                     if let Some(text) = k.text.as_deref() {
                         let text = text.trim();
                         let query = &mut self.review.branch_query;
@@ -1505,6 +1568,9 @@ impl App {
 
     pub(super) fn tern_key_at(&mut self, k: KeyEvent, now: Instant) -> Effect {
         use tern_sdk::wire::ScrollBy;
+        if let Some(effect) = self.inbox_search_key(k) {
+            return effect;
+        }
         if matches!(self.panel, Some((Panel::Branch, _)))
             && k.modifiers.is_empty()
             && let Some(by) = match k.code {
@@ -1532,5 +1598,58 @@ impl App {
         self.detail = None;
         let caret = (had_reply != self.reply_index().is_some()).then(|| self.editor_focus());
         Effect { reveal, caret, ..Effect::default() }
+    }
+
+    fn inbox_search_key(&mut self, key: KeyEvent) -> Option<Effect> {
+        if !self.inbox_search_list() {
+            return (self.reply_index().is_some() && !self.surface.inbox_search.edit.is_empty() && key.code == KeyCode::Esc)
+                .then(|| self.on_msg(Msg::Read(None)));
+        }
+        let keys = self.surface.inbox_search_keys;
+        let state = &mut self.surface.inbox_search;
+        if key.code == KeyCode::Esc && !state.edit.is_empty() {
+            return Some(self.on_msg(Msg::InboxSearchClear));
+        }
+        if key.code == KeyCode::Esc && keys {
+            self.surface.inbox_search_keys = false;
+            return Some(self.on_msg(Msg::ClosePanel));
+        }
+        if !state.edit.text().trim().is_empty() && (keys || state.selected.is_some()) && key.modifiers.is_empty() {
+            match key.code {
+                KeyCode::Enter => {
+                    let i = if keys { 0 } else { state.selected.unwrap_or(0) };
+                    let msg = state.hits.get(i).map(|hit| Msg::InboxSearchOpen(state.list_revision, hit.root));
+                    return Some(msg.map_or_else(Effect::default, |msg| self.on_msg(msg)));
+                }
+                KeyCode::Down | KeyCode::Up if !state.hits.is_empty() => {
+                    if key.code == KeyCode::Up && (keys || state.selected == Some(0)) {
+                        return Some(self.on_msg(Msg::InboxSearchFocus));
+                    }
+                    let selected = if keys { None } else { state.selected };
+                    state.selected = Some(match (selected, key.code) {
+                        (None, _) => 0,
+                        (Some(i), KeyCode::Up) => i.saturating_sub(1),
+                        (Some(i), _) => (i + 1).min(state.hits.len() - 1),
+                    });
+                    self.surface.inbox_search_keys = false;
+                    return Some(Effect { caret: Some(INBOX_RESULTS), ..Effect::default() });
+                }
+                KeyCode::Down | KeyCode::Up => return Some(Effect::default()),
+                _ => {}
+            }
+        }
+        if keys {
+            let old = state.edit.text().to_owned();
+            if state.edit.edit_key(key) {
+                if let Some((cut, _)) = state.edit.text().char_indices().nth(256) {
+                    state.edit.set(state.edit.text()[..cut].to_owned());
+                }
+                if old != state.edit.text() {
+                    self.inbox_search_changed();
+                }
+                return Some(Effect::default());
+            }
+        }
+        None
     }
 }

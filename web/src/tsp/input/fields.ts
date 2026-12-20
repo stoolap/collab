@@ -3,6 +3,7 @@
 // writes them to the pty, and native editing sends `edit` events. Nothing here
 // changes a field's text; a frame does.
 import type { Node } from "../../engine";
+import { byData } from "../common";
 import { placed, visibleHeight } from "../effects";
 import { clean, encode, paste } from "./keys";
 import type { FieldLocal, FieldValue, ViewStore } from "../store";
@@ -207,6 +208,11 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const secret = (node: Node) => node.kind === "input" && node.props.secret === true;
   const isBox = (target: EventTarget | null) => target === boxes.text || target === boxes.secret;
   const keys = () => {
+    const target = store.focus ? store.node(store.focus) : undefined;
+    if (target?.props.role === "collab.view.inbox.matches") {
+      byData(root, "id", target.id)?.focus({ preventScroll: true });
+      return;
+    }
     const node = focused();
     const [box, other] = masked(node) ? [boxes.secret, boxes.text] : [boxes.text, boxes.secret];
     box.hidden = false;
@@ -225,8 +231,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const underSheet = (node: Node) => inDock(store, node) && (!!root.querySelector(".cb-dock.cb-covered") ||
     root.dataset.sheet !== "beside" && !!root.querySelector(".cb-layer > .cb-overlay.at-side:is(.side-left, .side-right):not(.cb-hidden, .cb-sheet-exit)"));
   const local = (node?: Node): node is Node => native(store, node) && !underSheet(node);
+  const inboxField = (node: Node) => node.props.role === "collab.view.inbox.search";
 
-  // Address an edit to the field when it has a selection or shares the pane with a side sheet.
+  // Address an edit to the search field or a field with a selection or a side sheet.
   // Otherwise send bytes for the program and draw them ahead at its caret.
   const typed = (text: string) => {
     text = clean(text);
@@ -235,7 +242,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (local(node)) {
       const sel = selection(store, node);
       if (sel) return edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), text);
-      if (besideSheet(node)) {
+      if (besideSheet(node) || inboxField(node)) {
         const { cursor } = model(store, node);
         return edit(store, node, cursor, cursor, text);
       }
@@ -269,6 +276,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     };
     // An empty field has nothing to select: its keys stay the program's.
     if (!text) return false;
+    if (inboxField(node) && plain && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) return false;
     if (primary && !e.shiftKey && !e.altKey && e.code === "KeyA") return select(store, node, 0, text.length), true;
     if (e.shiftKey) {
       const lineEdge = program.mac ? e.metaKey && !e.altKey && !e.ctrlKey : plain;
@@ -298,7 +306,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       const target = dom?.line(caret, e.key === "ArrowUp" ? -1 : 1);
       return target !== undefined && (place(store, node, target), true);
     }
-    if (plain && besideSheet(node)) {
+    if (plain && (besideSheet(node) || inboxField(node))) {
       if (e.key === "ArrowLeft" || e.key === "ArrowRight") return place(store, node, e.key === "ArrowLeft" ? previous(text, caret) : next(text, caret)), true;
       if (e.key === "Backspace") return edit(store, node, previous(text, caret), caret), true;
       if (e.key === "Delete") return edit(store, node, caret, next(text, caret)), true;
@@ -464,7 +472,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (!text) return;
     const sel = local(node) ? selection(store, node) : undefined;
     if (node && sel) edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), clean(text));
-    else if (native(store, node) && besideSheet(node)) typed(text);
+    else if (native(store, node) && (besideSheet(node) || inboxField(node))) typed(text);
     else write(paste(text, program.keys));
     keys();
   };

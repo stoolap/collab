@@ -278,7 +278,7 @@ fn picked(app: &App) -> usize {
     assert!(matches!(app.panel, Some((Panel::Inbox, _))), "no list");
     if app.tern {
         let view = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
-        let key = view["c"][0]["p"]["selected"].as_str().unwrap().to_owned();
+        let key = keyed(&view, "posts")["p"]["selected"].as_str().unwrap().to_owned();
         return rows.iter().find(|r| key == format!("layer.inbox.posts.{}", app.entries[r.0].serial)).unwrap().0;
     }
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();

@@ -25,6 +25,26 @@ function mount() {
   return { tsp, sent, shadow, node, done };
 }
 
+test("message search restores its list scroll and does not give it to a new query", () => {
+  const view = mount();
+  let s = 0;
+  const list = (id: string) => add(id, "body", "list", { role: "collab.view.inbox.matches", grow: true }, [
+    { id: `${id}.a`, k: "item", p: { label: "A result" } },
+  ]);
+  const frame = (...ops: unknown[]) => act(() => view.tsp.accept(out("f", { sf: "s", s: ++s, ops })));
+  act(() => view.tsp.accept(out("o", { id: "s" })));
+  frame(add("body", "s", "col"), list("matches-1"));
+  const scroll = () => view.shadow().querySelector<HTMLElement>(".cb-list-scroll")!;
+  scroll().scrollTop = 170;
+  fireEvent.scroll(scroll());
+  frame(["del", "matches-1"], add("thread", "body", "col"));
+  frame(["del", "thread"], list("matches-1"));
+  expect(scroll().scrollTop).toBe(170);
+  frame(["del", "matches-1"], list("matches-2"));
+  expect(scroll().scrollTop).toBe(0);
+  view.done();
+});
+
 test.each(["button", "buttons", "list", "item", "el", "tray"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
   act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(webReplayRoles(message)); });

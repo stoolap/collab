@@ -151,6 +151,75 @@ fn restored_inbox_draws_the_same_conversations_in_web_and_tern() {
     }
 }
 
+fn inbox_search_scene() -> (App, i64, i64) {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.input.set("A separate draft".into());
+    let root = app.hub.post("alice", "plan", "@robin Archive the monthly report.").unwrap();
+    let reply = app.hub.post("bob", "answer", &format!("@robin re #{root}: The **checksum** is in the [export guide](https://example.com).")).unwrap();
+    app.hub.post("alice", "answer", &format!("@robin re #{root}: The checksum is now in the manifest.")).unwrap();
+    let body = "@robin The checksum of the archived bundle is saved.";
+    let id = app.hub.post("bob", "finding", body).unwrap();
+    app.replayed(crate::store::Recent { id, author: "bob".into(), kind: "finding".into(), body: body.into(), at: None, about: Default::default() });
+    app.on_msg(Msg::Inbox);
+    (app, reply, id)
+}
+
+#[test]
+#[ignore = "drive the live offline search scene from a Tern pane"]
+fn inbox_search_tern_interactive() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut app, _, _) = inbox_search_scene();
+    app.paths.data = dir.path().into();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let session = super::super::connect().expect("run in a Tern pane");
+    app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+}
+
+fn inbox_search_recordings(dir: &Path) -> Vec<(&'static str, String, &'static str)> {
+    let (mut app, reply, id) = inbox_search_scene();
+    let mut frames = Vec::new();
+    let mut capture = |app: &mut App, names: [&'static str; 2], marker: &'static str| {
+        for (browser, name) in [false, true].into_iter().zip(names) {
+            app.surface.browser = browser;
+            let view = if browser { app.view_for_web(None, Instant::now(), &[]) } else { app.view_for_tern(None, Instant::now()) };
+            web_registry::check(&view, Some(browser));
+            let options = if browser { SurfaceOptions::inline() } else { SurfaceOptions::screen() };
+            let log = record_view(&dir.join(format!("{name}.jsonl")), options, view);
+            assert!(log.contains(marker));
+            frames.push((name, log, marker));
+        }
+    };
+    capture(&mut app, ["tern-search-empty", "browser-search-empty"], "Search messages");
+    assert_eq!(app.on_msg(Msg::InboxSearchFocus).caret, Some(INBOX_SEARCH));
+    app.on_msg(Msg::InboxSearchEdit(0, 0, "missing phrase".into(), 14));
+    capture(&mut app, ["tern-search-none", "browser-search-none"], "No messages match");
+    app.tern_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.surface.inbox_search.edit.is_empty());
+    assert!(app.inbox_search_list());
+    app.on_msg(Msg::InboxSearchEdit(0, 0, "checksum".into(), 8));
+    app.surface.inbox_search.edit.select_all();
+    assert_eq!(app.surface.inbox_search.hits.len(), 2);
+    capture(&mut app, ["tern-search-results", "browser-search-results"], "2 matches");
+    assert_eq!(app.tern_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE)).caret, Some(INBOX_RESULTS));
+    assert_eq!(app.surface.inbox_search.selected, Some(0));
+    app.tern_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    app.tern_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let i = app.reply_index().unwrap();
+    assert_eq!(app.entries[i].post, reply);
+    let serial = app.entries[i].serial;
+    assert_eq!(app.inbox_search_reveal().as_deref(), Some(format!("layer.inbox.conversation.thread.{serial}").as_str()));
+    assert!(app.inbox_search_reveal().is_none());
+    capture(&mut app, ["tern-search-thread", "browser-search-thread"], ".inbox.match");
+    assert_eq!(app.on_msg(Msg::Read(None)).caret, Some(INBOX_SEARCH));
+    assert_eq!(app.surface.inbox_search.edit.text(), "checksum");
+    assert_eq!(app.surface.inbox_search.selected, Some(1));
+    assert_eq!(app.input.text(), "A separate draft");
+    assert_eq!(app.entries.iter().filter(|entry| entry.post > 0).map(|entry| entry.post).collect::<Vec<_>>(), [id]);
+    frames
+}
+
 #[test]
 #[ignore = "export the Tern job detail recording for comparison"]
 fn tern_background_peek_fixture() {
@@ -744,6 +813,9 @@ fn sdk_web_screen_corpus() {
     browser.surface.browser = true;
     let log = record_view(&temp.path().join("browser-messages"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
     save("browser-messages", log, "inboxRow");
+    for (name, log, marker) in inbox_search_recordings(temp.path()) {
+        save(name, log, marker);
+    }
     let browser = notices::scene();
     let log = record_view(&temp.path().join("browser-notices"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
     save("browser-notices", log, "Saved the export headers");

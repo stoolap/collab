@@ -629,11 +629,15 @@ impl Browser {
         let (reveal, focus) = if app.close_screen.confirming {
             (None, None)
         } else {
+            let inbox = app.inbox_search_reveal();
+            if inbox.is_some() {
+                self.caret = Some(super::REPLY);
+            }
             let focus = self.caret.take().map(|id| {
                 app.surface.check_keys = id == super::CHECK_FIELD;
                 app.focus_node(id).into_owned()
             });
-            (self.reveal.take().and_then(|serial| app.reveal_target(serial)), focus)
+            (inbox.or_else(|| self.reveal.take().and_then(|serial| app.reveal_target(serial))), focus)
         };
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox)) {

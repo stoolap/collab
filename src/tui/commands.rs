@@ -115,6 +115,7 @@ impl App {
                     };
                     self.inbox_history.after = after;
                     self.inbox_history.unread.clear();
+                    self.reset_inbox_search();
                     if !dropped.is_empty() {
                         self.hub.report_changed();
                     }
@@ -665,6 +666,7 @@ impl App {
         self.hub.stop_question_calls(named);
         if named.iter().any(|n| n == "all") {
             self.stop_branch_read();
+            self.surface.inbox_search.stop();
         }
         if named.iter().any(|n| n == "all" || Some(n.as_str()) == self.branch_pick.strip_prefix("m:")) {
             self.stop_branch_preview(true);
