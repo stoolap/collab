@@ -74,7 +74,8 @@
 .cb-task-prose code { display:inline-block; max-inline-size:100%; box-sizing:border-box; white-space:pre-wrap; overflow-wrap:anywhere;
   padding-inline:var(--theme-space-2); border-radius:var(--theme-radius-small); background:var(--theme-inline-code-fill); font-size:var(--theme-inline-code-size); }
 .cb-task-passed { display:inline-flex; inline-size:var(--theme-space-16); vertical-align:top; margin-inline-end:var(--theme-space-4); color:var(--theme-success); }
-.cb-task-passed + code { max-inline-size:calc(100% - var(--theme-space-16) - var(--theme-space-4)); }
+/* Use the first line as the baseline when a passed command wraps. */
+.cb-task-passed + code { display:inline-grid; max-inline-size:calc(100% - var(--theme-space-16) - var(--theme-space-4)); }
 .cb-task-stages { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:0; margin:var(--theme-space-14) 0; list-style:none; text-align:center; }
 .cb-task-stages li { position:relative; display:grid; justify-items:center; align-content:start; color:var(--theme-muted); }
 .cb-task-stages li:not(:last-child)::after { content:""; top:var(--theme-space-5); left:calc(50% + var(--theme-space-9)); right:calc(-50% + var(--theme-space-9)); height:1px; position:absolute; background:var(--theme-line); }
