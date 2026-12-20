@@ -526,6 +526,9 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
     if (shots) await capture(`reader-reply-${width}${dark ? "-dark" : ""}`);
     await clickKind(`[data-id="${thread}"] .cb-scroll-jump`);
     const end = await inside(`
+      for (let stop = performance.now() + 2000; view.parentElement.querySelector('.cb-scroll-jump') && performance.now() < stop;) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      }
       const last = view.lastElementChild.getBoundingClientRect();
       const viewport = view.getBoundingClientRect();
       return { gap: view.scrollHeight - view.scrollTop - view.clientHeight,

@@ -3,7 +3,7 @@ import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/notices";
 import { attrsFor, byData, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
 import { attach, describe } from "./input/fields";
-import { followSlop, useScrollIntent } from "./input/scroll-intent";
+import { followSlop, startScrollJump, useScrollIntent, type ScrollMotion } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { FileViewHost, type FileViewOptions } from "./kinds/file-viewer";
 import { ImagePreview } from "./kinds/image-preview";
@@ -262,10 +262,11 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     describe(el);
   }, [store]);
   const scroll = useRef({ top: 0, end: 0 });
-  const userScroll = useScrollIntent(scroller);
+  const motion = useRef<ScrollMotion>(null);
+  const userScroll = useScrollIntent(scroller, true, motion);
   const updateJump = useCallback((view: HTMLElement, gap: number, resized = false) => {
     const button = jump.current;
-    if (!button) return;
+    if (!button || motion.current) return;
     const hidden = gap <= 2 || view.hasAttribute("data-following");
     if (hidden !== button.hidden) {
       if (hidden) {
@@ -289,12 +290,26 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
   const followEnd = useCallback(() => {
     const view = scroller.current;
     if (!view) return;
+    motion.current?.cancel(false);
     view.toggleAttribute("data-following", true);
     view.scrollTop = view.scrollHeight;
     scroll.current.top = scroll.current.end = view.scrollTop;
     updateJump(view, 0);
   }, [updateJump]);
   const mode = text(store.surface.options.mode) ?? "inline";
+  const jumpToEnd = (button: HTMLButtonElement) => {
+    const view = scroller.current!;
+    if ((view.getRootNode() as ShadowRoot).activeElement === button) view.focus({ preventScroll: true });
+    startScrollJump(view, motion, end => {
+      view.setAttribute("data-following", "");
+      scroll.current.top = scroll.current.end = end;
+      updateJump(view, 0);
+    }, () => {
+      scroll.current.top = view.scrollTop;
+      scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
+      updateJump(view, scroll.current.end - scroll.current.top);
+    });
+  };
   const reading = reader && mode === "inline";
   const toolbar = useRailWidth(surface, reading ? rail?.storageKey : undefined);
   useLayoutEffect(() => {
@@ -334,7 +349,8 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       syncDock();
-      if (view.hasAttribute("data-following")) followEnd();
+      if (motion.current) motion.current.height = view.clientHeight;
+      else if (view.hasAttribute("data-following")) followEnd();
       else {
         scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
         updateJump(view, scroll.current.end - view.scrollTop, true);
@@ -370,7 +386,7 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
           onBlur={e => { if (!e.currentTarget.matches(":hover")) expandJump(e.currentTarget, false); }}
           onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
           onPointerUp={e => e.stopPropagation()}
-          onClick={e => { e.stopPropagation(); followEnd(); }}><span className="cb-jump-label" aria-hidden="true" /></ScrollJump>
+          onClick={e => { e.stopPropagation(); jumpToEnd(e.currentTarget); }}><span className="cb-jump-label" aria-hidden="true" /></ScrollJump>
       </div>
       <ToastLayer />
     </div>
@@ -389,6 +405,11 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
 
   function onScroll(e: UIEvent<HTMLDivElement>) {
     const view = e.currentTarget;
+    if (motion.current) {
+      if (e.nativeEvent.isTrusted) return;
+      // A program scroll or an explicit keyboard placement takes over from the jump.
+      motion.current.cancel(false);
+    }
     const top = view.scrollTop;
     const last = scroll.current;
     const following = view.hasAttribute("data-following");

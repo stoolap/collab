@@ -168,10 +168,12 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   // These buttons use native activation; the editor still sends both Tab keys to the program.
   if (target.matches(composerSuggestions)) return e.key === "Tab" || !e.shiftKey;
   const area = view?.closest(".cb-main-area") ?? view;
+  const panelJump = target.closest(".cb-scroll-dock") ||
+    target.matches(".cb-scroll-view") && target.nextElementSibling?.matches(".cb-scroll-dock");
   // In a resizable panel, Tab reaches the separator instead of going to the program.
   if (e.key === "Tab" && target.tabIndex >= 0 && target.closest('.cb-ov-card[data-panel-resize]')?.querySelector('.cb-panel-resize:not([hidden])')) return true;
   // Rows above the tray, the member bar, sheet heads with start actions and the Usage legend contain native controls.
-  if (!area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
+  if (!panelJump && !area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
     !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}`)) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");

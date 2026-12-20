@@ -22,9 +22,23 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       text: type === "keyDown" && key === "Enter" ? "\r" : undefined });
     await ticks();
   };
+  const click = async (selector = jump) => {
+    const xy = await point(selector);
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
+  };
+  const until = (condition, description) => evaluate(`new Promise((resolve, reject) => {
+    const deadline = performance.now() + 2000;
+    function check() {
+      if (${condition}) resolve();
+      else if (performance.now() >= deadline) reject(new Error(${JSON.stringify(description)}));
+      else requestAnimationFrame(check);
+    }
+    check();
+  })`);
+  const finished = () => until(`${view}.hasAttribute('data-following') && !${jump}`, "stream jump did not finish");
   const state = () => evaluate(`(() => {
     const view = ${view}, button = ${jump};
-    return { top: view.scrollTop, gap: view.scrollHeight - view.clientHeight - view.scrollTop,
+    return { top: view.scrollTop, height: view.clientHeight, gap: view.scrollHeight - view.clientHeight - view.scrollTop,
       follows: view.hasAttribute('data-following'), button: !!button, name: button?.getAttribute('aria-label') };
   })()`);
   const paint = (selector, interaction = "") => evaluate(`(() => {
@@ -90,14 +104,73 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   })()`);
   const before = await draft();
   assert.equal(before.focus, "cb-ime");
-  for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
+  // Start far enough away to exercise the three-screen cap on the same jump we capture.
+  await wheel(-100000);
+  const start = await state();
+  assert.ok(start.gap > 3 * start.height);
+  if (shots) await capture("jump-motion-1-start");
+  await click();
+  await until(`${view}.scrollTop > ${start.top}`, "stream jump did not start");
+  const middle = await state();
+  assert.ok(middle.gap > 2 && middle.gap <= 3 * middle.height + 1 && middle.button && !middle.follows, JSON.stringify(middle));
+  if (shots) await capture("jump-motion-2-middle");
+  await apply([["text", "row.299", "append", "\n" + "Arrived during the jump\n".repeat(15)]]);
+  await finished();
   await end();
+  if (shots) await capture("jump-motion-3-end");
   assert.deepEqual(await draft(), before, "mouse activation keeps composer focus and draft");
+  assert.ok((await state()).top > start.top + start.gap, "the jump reaches the end of content added after it began");
   await apply([["text", "row.299", "append", "\nFollowing again"]]);
   await end();
 
+  await wheel(-800);
+  const beforeKeyboard = await state();
+  await evaluate(`${jump}.focus({ preventScroll: true })`);
+  await key("Enter", 13);
+  await until(`${view}.scrollTop > ${beforeKeyboard.top}`, "keyboard did not start the stream jump");
+  assert.ok((await state()).gap > 2, "keyboard activation animates");
+  await wheel(-350);
+  const stopped = await state();
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.deepEqual(await state(), stopped, "the wheel stops the jump without restoring follow");
+  assert.ok(stopped.gap > 12 && !stopped.follows);
+  await click();
+  await finished();
+
+  async function interruptWith(description, input) {
+    const before = await state();
+    await click();
+    await until(`${view}.scrollTop > ${before.top}`, `jump did not start before ${description}`);
+    await input();
+    await new Promise(resolve => setTimeout(resolve, 400));
+    const after = await state();
+    assert.ok(after.gap > 12 && !after.follows && after.button, `${description} did not stop the jump: ${JSON.stringify(after)}`);
+    await click();
+    await finished();
+  }
+  await wheel(-800);
+  await interruptWith("scrollbar press", async () => {
+    const p = await evaluate(`(() => {
+      const el = ${view}, box = el.getBoundingClientRect(), width = el.offsetWidth - el.clientWidth;
+      return { x: Math.round(box.right - width / 2), y: Math.round(box.top + 10), width };
+    })()`);
+    assert.ok(p.width > 0, "the test must have a native scrollbar");
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", {
+      type, x: p.x, y: p.y, button: "left", clickCount: 1,
+    });
+  });
+  await wheel(-800);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    await interruptWith("touch scroll", async () => {
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 400, y: 120 }] });
+      await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 400, y: 250 }] });
+      await send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+    });
+  } finally { await send("Emulation.setTouchEmulationEnabled", { enabled: false }); }
+
   await move({ x: 10, y: 10 });
-  await wheel(-16);
+  await evaluate(`${view}.scrollTop -= 12; ${view}.dispatchEvent(new Event('scroll'));`);
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await evaluate(`${view}.focus({preventScroll: true})`);
   await key("Tab", 9);
@@ -133,16 +206,42 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const before = await draft();
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await finished();
     await end();
     assert.deepEqual(await draft(), before, "one tap jumps without changing focus or draft");
   } finally { await send("Emulation.setTouchEmulationEnabled", { enabled: false }); }
 
   const screen = scrollScene(0);
   screen[0].body.mode = "screen";
-  screen[1].body.ops[0][4].c = [{ id: "stick", k: "scroll", p: { stick: "end", max: { h: "34lines" }, pinned: false }, c: scrollScene(50)[1].body.ops[0][4].c }];
+  screen[1].body.ops[2][4].c = [{ id: "panel", k: "overlay", p: { side: "right", head: "Messages" }, c: [
+    { id: "stick", k: "scroll", p: { stick: "end", max: { h: "14lines" }, pinned: false }, c: scrollScene(50)[1].body.ops[0][4].c },
+  ] }];
+  await resize(1100);
   await draw(screen);
-  assert.ok(await evaluate(`!!${get(".cb-scroll-dock .cb-scroll-jump")} && !${jump}`), "a full-height stick scroll has only its own jump");
-  await checkPaint(get(".cb-scroll-dock .cb-scroll-jump"));
+  const panelJump = get(".cb-scroll-dock .cb-scroll-jump");
+  const panelView = get(".cb-scroll-view");
+  assert.ok(await evaluate(`!!${panelJump} && !${jump}`), "a side-panel scroll has only its own jump");
+  await checkPaint(panelJump);
+  await evaluate(`${panelView}.focus({ preventScroll: true })`);
+  await key("Tab", 9);
+  assert.ok(await evaluate(`${root}.activeElement === ${panelJump}`), "Tab reaches the side-panel jump");
+  await key("Enter", 13);
+  await until(`${panelView}.scrollTop > 0`, "keyboard did not start the panel jump");
+  assert.ok(await evaluate(`!!${panelJump} && ${panelView}.scrollHeight - ${panelView}.clientHeight - ${panelView}.scrollTop > 2`));
+  await key("Home", 36);
+  await new Promise(resolve => setTimeout(resolve, 400));
+  assert.ok(await evaluate(`!!${panelJump} && ${panelView}.scrollTop <= 1`), "Home interrupts a panel jump");
+  await click(panelJump);
+  await until(`!${panelJump}`, "panel jump did not finish");
+  assert.ok(await evaluate(`${panelView}.scrollHeight - ${panelView}.clientHeight - ${panelView}.scrollTop <= 1`));
+  await evaluate(`${panelView}.scrollTop = 0; ${panelView}.dispatchEvent(new Event('scroll'));`);
+  await until(`!!${panelJump}`, "panel jump did not return after scrolling up");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await click(panelJump);
+  await ticks();
+  assert.ok(await evaluate(`!${panelJump}`), "reduced motion jumps to the panel end immediately");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  console.log("Chromium: both jumps animate; the stream caps distance, tracks new content, cancels, and respects reduced motion");
 
   const side = add("side", "layer", { k: "overlay", p: { head: "Messages", side: "right", end: "close", actions: { outside: "close" } }, c: [{ id: "close", k: "button", p: { label: "Close" } }] });
   const rect = selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })()`);
@@ -312,6 +411,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       if (shots) await capture(`${name}-panel`);
       const xy = await point(jump);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
+      await finished();
       await end();
       assert.equal((await fade()).height, 0, "returning to the tail clears the fade");
     } else {

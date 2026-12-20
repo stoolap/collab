@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, extent, number, pick, text, type NodeView, type Renderers } from "../common";
-import { pinToEnd, updateScrollPin, useScrollIntent } from "../input/scroll-intent";
+import { pinToEnd, startScrollJump, updateScrollPin, useScrollIntent, type ScrollMotion } from "../input/scroll-intent";
 import { gap } from "./layout";
 import { ScrollJump } from "./scroll-jump";
 
@@ -97,7 +97,8 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
   const fade = p.variant === "fade";
   const showLead = lead !== undefined;
   const pin = useRef({ active: p.pinned !== false, top: 0 });
-  const userScroll = useScrollIntent(view, dock);
+  const motion = useRef<ScrollMotion>(null);
+  const userScroll = useScrollIntent(view, dock, motion);
   const [edges, setEdges] = useState({ up: false, down: false, more: 0 });
   const [unread, setUnread] = useState(0);
   const baseline = useRef(children.length);
@@ -113,6 +114,7 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
   };
   useLayoutEffect(() => {
     const el = view.current!;
+    motion.current?.cancel(false);
     pin.current.active = p.pinned !== false && !showLead;
     if (showLead) el.scrollTop = 0;
     if (dock && pin.current.active) pinToEnd(el, pin.current);
@@ -120,6 +122,7 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
   useLayoutEffect(() => {
     const el = view.current!;
     const update = () => {
+      if (motion.current) { motion.current.height = el.clientHeight; return; }
       if (dock && pin.current.active) pinToEnd(el, pin.current);
       read(el);
     };
@@ -142,6 +145,10 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
       style={{ maxHeight: max }}
       onScroll={e => {
         const el = e.currentTarget;
+        if (motion.current) {
+          if (e.nativeEvent.isTrusted) return;
+          motion.current.cancel(false);
+        }
         if (dock) {
           updateScrollPin(el, pin.current, e.nativeEvent, userScroll.current);
           if (pin.current.active) setUnread(0);
@@ -152,10 +159,16 @@ export function Scroll({ node: { props: p }, attrs, children, emit, lead }: Pick
         report.current = setTimeout(() => notify.current({ ev: "scroll", value: { top: el.scrollTop, left: el.scrollLeft,
           view: { w: el.clientWidth, h: el.clientHeight }, content: { w: el.scrollWidth, h: el.scrollHeight } } }), 120);
       }}>{lead}{children}</div>
-    {edges.down && dock ? <div className="cb-scroll-dock"><ScrollJump aria-label={unread ? `Jump to end, ${unread} new` : "Jump to end"} onClick={() => {
-      pin.current.active = true;
-      pinToEnd(view.current!, pin.current);
-      setUnread(0);
+    {edges.down && dock ? <div className="cb-scroll-dock"><ScrollJump aria-label={unread ? `Jump to end, ${unread} new` : "Jump to end"} onClick={e => {
+      const el = view.current!;
+      if (e.currentTarget.matches(":focus")) el.focus({ preventScroll: true });
+      pin.current.active = false;
+      startScrollJump(el, motion, end => {
+        pin.current.active = true;
+        pin.current.top = end;
+        setUnread(0);
+        setEdges({ up: end > 1, down: false, more: 0 });
+      }, () => read(el));
     }}>{unread ? `${unread} new ` : null}</ScrollJump></div> : edges.down && fade &&
       <button type="button" className="cb-scroll-more on" onClick={() => view.current!.scrollBy({ top: view.current!.clientHeight * 0.85 })}>
         {edges.more ? `${edges.more} more${noun ? ` ${noun}` : ""}` : "More"} ↓</button>}
