@@ -37,6 +37,25 @@ fn task_wait_cleanup_and_task_state_commit_together() {
 use super::*;
 
 #[test]
+fn task_rename_rolls_back_when_the_notice_id_is_taken() {
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let s = Session::new(db.clone()).unwrap();
+    s.add_task(1, "original title", "ann", None, None).unwrap();
+    db.execute("INSERT INTO messages (id, author, kind, body) VALUES (1, 'bob', 'say', 'existing message')", ()).unwrap();
+    let about = About::of("ann", Some(1), Some("task.rename"));
+
+    assert!(s.post_task_rename(1, "new title", 1, "rename notice", &about).is_err());
+
+    assert_eq!(s.task(1).unwrap().unwrap().2, "original title");
+    let mut messages = Vec::new();
+    s.messages_before(2, 2, &mut messages).unwrap();
+    assert_eq!(messages.len(), 1);
+    let original = &messages[0];
+    assert_eq!((original.id, original.author.as_str(), original.kind.as_str(), original.body.as_str()), (1, "bob", "say", "existing message"));
+}
+
+#[test]
 fn activity_days_count_persisted_member_turns_in_the_local_date() {
     use chrono::{FixedOffset, NaiveDate};
     let dir = tempfile::tempdir().unwrap();
