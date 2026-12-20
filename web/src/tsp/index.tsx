@@ -36,6 +36,7 @@ import { symbols } from "./kinds/symbols";
 import { FrameCommit, frameReceipt, terminalReports, type TerminalCapabilities, type TerminalEvent } from "./terminal";
 import { capturePosition, restorePosition, type Position } from "./input/position";
 import { tapeRoles } from "./kinds/tape";
+import { tasksRoles } from "./kinds/tasks";
 import { prose } from "./kinds/text";
 import { trayRoles } from "./kinds/tray";
 import { SurfaceView } from "./view";
@@ -61,6 +62,7 @@ import railCss from "./kinds/rail.css?inline";
 import memberBarCss from "./kinds/member-bar.css?inline";
 import trayCss from "./kinds/tray.css?inline";
 import tapeCss from "./kinds/tape.css?inline";
+import tasksCss from "./kinds/tasks.css?inline";
 import motionCss from "./kinds/motion.css?inline";
 import chartCss from "./kinds/chart.css?inline";
 import foldCss from "./kinds/fold.css?inline";
@@ -71,13 +73,13 @@ import themeCss from "./theme.css?inline";
 
 // Vite minifies these strings in production. The host installs them only in its shadow root.
 const css = themeCss + layoutCss + dockCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + noticesCss + editorCss + elCss
-  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss + railCss + memberBarCss + usageCss;
+  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss + railCss + memberBarCss + usageCss + tasksCss;
 export const rendererFamilies = {
   layout, panes, symbols, controls, prose, markdown, code, diff, ansi, work, images, chat, questions: questionKinds, chrome, editor, elements, overlay, picker,
   motion, meter, chart,
 } satisfies Record<string, Renderers>;
 /** Roles with their own props, and those drawn by their own views. */
-export const roleFamilies = { tray: trayRoles, tape: tapeRoles, work: workRoles, controls: composerRoles, questions: questionRoles, members: memberDetailRoles } satisfies Record<string, Roles>;
+export const roleFamilies = { tray: trayRoles, tape: tapeRoles, work: workRoles, controls: composerRoles, questions: questionRoles, members: memberDetailRoles, tasks: tasksRoles } satisfies Record<string, Roles>;
 const roleViews: Roles = Object.assign({}, ...Object.values(roleFamilies));
 const builtInRenderers: Renderers = Object.assign({}, ...Object.values(rendererFamilies));
 

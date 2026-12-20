@@ -1,0 +1,189 @@
+import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { object } from "../../engine";
+import { localButton, number, text, type NodeView, type Roles } from "../common";
+import { useNow } from "./motion";
+import { Icon, pixelMark } from "./symbols";
+
+type Row = Record<string, unknown>;
+const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(object) : [];
+const age = (at: unknown, now: number) => {
+  const stamp = number(at);
+  if (stamp === undefined) return;
+  const minutes = Math.max(0, Math.floor((now / 1000 - stamp) / 60));
+  return minutes < 1 ? "<1m" : minutes < 60 ? `${minutes}m` : minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+};
+const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const counts = new Intl.NumberFormat(undefined, { notation: "compact" });
+const time = (at: unknown) => number(at) === undefined ? undefined : clock.format(Number(at) * 1000);
+const labels: Record<string, string> = { open: "Open", work: "In work", check: "Check", review: "In review", scheduled: "Scheduled", approved: "Approved", merged: "Merged", done: "Done", dropped: "Dropped" };
+const chip = (row: Row) => row.plan ? "Plan waits for you" : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
+const filters = [
+  ["All", (_row: Row) => true],
+  ["Needs you", (row: Row) => row.needsYou === true],
+  ["In work", (row: Row) => row.state === "work"],
+  ["In review", (row: Row) => row.state === "review" || row.state === "check"],
+  ["Open", (row: Row) => row.state === "open"],
+] as const;
+
+function Person({ value }: { value: unknown }) {
+  if (!object(value)) return <span>no owner</span>;
+  return <span className="cb-task-person">{object(value.mark) && pixelMark(value.mark)}{text(value.name)}</span>;
+}
+
+function State({ row }: { row: Row }) {
+  const label = chip(row);
+  return <>{label && <span className="cb-task-chip" data-state={row.needsYou ? "needs" : text(row.state)}>{label}</span>}
+    {row.sentBack === true && <span className="cb-task-returned">Sent back{row.findings ? ` · ${row.findings} ${row.findings === 1 ? "finding" : "findings"}` : ""}</span>}</>;
+}
+
+function TaskRow({ row, now, indent, target, open }: { row: Row; now: number; indent?: boolean; target?: boolean; open(id: number): void }) {
+  const id = number(row.id);
+  if (id === undefined) return null;
+  const progress = Array.isArray(row.progress) ? row.progress : [];
+  return <button type="button" className="cb-task-row" data-task-row={id} data-indent={indent || undefined} data-task-target={target || undefined}
+    {...localButton(() => open(id))}>
+    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : text(row.state)} aria-hidden="true" />
+    <span className="cb-task-row-main"><span className="cb-task-title"><span>#{id}</span> {text(row.title)}</span>
+      <span className="cb-task-line"><State row={row} />{progress.length === 2 && <span className="cb-task-progress">
+        <span aria-hidden="true" style={{ "--cb-task-progress": `${100 * Number(progress[0]) / Number(progress[1])}%` } as CSSProperties} />{progress.join(" of ")} parts</span>}
+        <Person value={row.owner} />{object(row.reviewer) && row.state === "review" && <>→ <Person value={row.reviewer} /></>}
+        {age(row.since, now) && <span>{age(row.since, now)}</span>}</span>
+      {!!text(row.note) && <span className="cb-task-note">{text(row.note)}</span>}
+    </span>
+  </button>;
+}
+
+function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
+  const p = node.props;
+  const [filter, setFilter] = useState(0);
+  const [finishedOpen, setFinishedOpen] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const close = useRef<HTMLButtonElement>(null);
+  const restore = useRef({ y: 0, id: undefined as number | undefined });
+  const previous = useRef<number | undefined>(undefined);
+  const selected = number(p.selected);
+  const detail = object(p.detail) ? p.detail : undefined;
+  const now = useNow(() => 60_000, () => 60_000);
+  const go = (act: string, value = selected) => { if (canAct()) emit({ ev: "action", act, value }); };
+  const open = (id: number) => {
+    if (selected === undefined) restore.current = { id, y: scroll.current?.scrollTop ?? 0 };
+    go("detail", id);
+  };
+  useLayoutEffect(() => {
+    if (selected !== undefined && selected !== previous.current) {
+      if (scroll.current) scroll.current.scrollTop = 0;
+      back.current?.focus({ preventScroll: true });
+    } else if (selected === undefined && previous.current !== undefined && scroll.current) {
+      const target = scroll.current.querySelector<HTMLButtonElement>(`[data-task-row="${restore.current.id}"]`);
+      (target ?? close.current)?.focus({ preventScroll: true });
+      scroll.current.scrollTop = restore.current.y;
+    }
+    previous.current = selected;
+    setMenu(false);
+  }, [selected]);
+  const move = (e: KeyboardEvent<HTMLElement>) => {
+    const target = e.target instanceof HTMLElement ? e.target.closest<HTMLButtonElement>("[data-task-row]") : null;
+    if (!target || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
+    const buttons = [...(scroll.current?.querySelectorAll<HTMLButtonElement>("[data-task-row]") ?? [])];
+    const index = buttons.indexOf(target);
+    if (index < 0) return;
+    e.preventDefault(); e.stopPropagation();
+    buttons[index + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+  };
+  const all = rows(p.rows);
+  const active = all.filter(row => row.state !== "done" && row.state !== "dropped" && row.state !== "merged" && row.state !== "approved");
+  const polls = rows(p.polls), finished = rows(p.finished);
+  const chosen = filters[filter] && active.some(filters[filter][1]) ? filter : 0;
+  const filtered = active.filter(filters[chosen][1]);
+  const needy = filtered.filter(row => row.needsYou);
+  const other = filtered.filter(row => !row.needsYou);
+  const doneParts = chosen === 0 ? all.filter(item => !active.includes(item) && item.parent != null) : [];
+  const ordered = [...other.filter(row => row.parent == null).sort((a, b) => Number(!!b.progress) - Number(!!a.progress) || Number(b.id) - Number(a.id))
+    .flatMap(parent => [parent, ...other.filter(row => row.parent === parent.id), ...doneParts.filter(part => part.parent === parent.id)]),
+    ...[...other.filter(row => row.parent != null), ...doneParts].filter(row => !other.some(parent => parent.id === row.parent))];
+  const row = detail && object(detail.row) ? detail.row : {};
+  const actions = Array.isArray(detail?.actions) ? detail.actions : [];
+  const has = (action: string) => actions.includes(action);
+  const renderRow = (item: Row, indent = false) => <TaskRow key={number(item.id)} row={item} open={open} now={now} indent={indent} target={item.id === restore.current.id} />;
+  const planChildren = children.filter((_child, i) => node.children[i]?.includes(".plan-") === true);
+  const settings = children.filter((_child, i) => node.children[i]?.includes(".plan-") !== true);
+  return <section {...attrs} className="cb-tasks" onKeyDown={move}>
+    <header className="cb-tasks-head">
+      {selected === undefined ? <><span className="cb-task-crumb"><Icon name="list-checks" /><strong>Tasks</strong><span>{active.length} open</span></span>
+        <button type="button" {...localButton(() => go("new"))}><Icon name="plus" />New task</button></> : <>
+        <span className="cb-task-crumb"><button ref={back} type="button" aria-label="Back to Tasks" {...localButton(() => go("back"))}><Icon name="chevron-left" />Tasks</button>
+          {number(row.parent) !== undefined && <><span>/</span><button type="button" {...localButton(() => open(Number(row.parent)))}>#{number(row.parent)}</button></>}
+          <span>/</span><strong>#{selected}</strong></span>
+        <span className="cb-task-head-actions">{has("assign") && <button type="button" {...localButton(() => go("assign"))}>Assign</button>}
+          {has("approve") && <button type="button" {...localButton(() => go("approve"))}>Approve</button>}
+          {has("send-back") && <button type="button" {...localButton(() => go("send-back"))}>Send back</button>}
+          {has("export") && <button type="button" aria-label="More task actions" aria-expanded={menu} {...localButton(() => setMenu(!menu))}>⋯</button>}
+          {menu && <span className="cb-task-menu">{has("export") && <button type="button" {...localButton(() => { setMenu(false); go("export"); })}>Export</button>}
+            {has("copy") && <button type="button" {...localButton(() => { setMenu(false); go("copy"); })}>Copy id</button>}</span>}</span>
+      </>}
+      <button type="button" ref={close} aria-label="Close" {...localButton(() => go("close"))}><Icon name="x" /></button>
+    </header>
+    {selected === undefined && active.length > 0 && <nav className="cb-task-filters" aria-label="Filter tasks">{filters.map(([label, match], i) => {
+      const n = active.filter(match).length;
+      return n > 0 && <button key={label} type="button" aria-pressed={chosen === i} {...localButton(() => setFilter(i))}>{label} {n}</button>;
+    })}</nav>}
+    <div ref={scroll} className="cb-tasks-scroll">
+      {selected === undefined ? <>
+        {!active.length && !polls.length && <p>no open tasks</p>}
+        {(needy.length > 0 || planChildren.length > 0) && <section><h3>Needs you</h3>{needy.map(item => renderRow(item))}{planChildren}</section>}
+        {ordered.length > 0 && <section><h3>In progress</h3>{ordered.map(item => renderRow(item, item.parent != null))}</section>}
+        {polls.length > 0 && <section><h3>Polls</h3>{polls.map(poll => <div className="cb-task-poll" key={text(poll.id)}><span>poll {text(poll.id)}</span> {text(poll.question)}<small>{text(poll.voted)} voted</small></div>)}</section>}
+        {settings}
+        {finished.length > 0 && <section><button type="button" className="cb-task-finished" aria-expanded={finishedOpen} {...localButton(() => setFinishedOpen(!finishedOpen))}>
+          Finished {number(p.finishedToday) !== undefined && <span>{number(p.finishedToday)} today</span>}<Icon name={finishedOpen ? "chevron-down" : "chevron-right"} />
+        </button>{finishedOpen && finished.map(item => renderRow(item))}</section>}
+      </> : detail && <><TaskDetail detail={detail} row={row} now={now} go={go} renderRow={renderRow} />{planChildren}</>}
+    </div>
+    {selected !== undefined && settings}
+  </section>;
+}
+
+function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row; now: number; go(act: string): void; renderRow(row: Row, indent?: boolean): React.ReactNode }) {
+  const current = object(detail.now) ? detail.now : undefined;
+  const branch = object(detail.branch) ? detail.branch : undefined;
+  const panels = [
+    ["Owner", object(row.owner) && <><Person value={row.owner} />{text(detail.role) && ` · ${text(detail.role)}`}</>],
+    ["Reviewer", object(row.reviewer) && <Person value={row.reviewer} />],
+    ["Added by", text(detail.author) && <>{text(detail.author)}{number(detail.source) !== undefined && ` · from #${detail.source}`}</>],
+    ["Part of", number(row.parent) !== undefined && `#${row.parent}`],
+    ["Branch", branch && <><code>{text(branch.name)}</code> · {number(branch.ahead)} commits ahead</>],
+    ["PR", number(detail.pr) !== undefined && `#${detail.pr}`],
+    ["Wait", row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
+  ] as const;
+  const criteria = rows(detail.accept), parts = rows(detail.parts), events = rows(detail.history);
+  const measurements = Array.isArray(detail.measurements) ? detail.measurements.filter((s): s is string => typeof s === "string") : [];
+  return <article className="cb-task-detail" data-task-target>
+    <h2>{text(row.title)}</h2>
+    <div className="cb-task-line"><State row={row} />{age(row.since, now) && <span>{age(row.since, now)} in this state</span>}
+      {age(detail.added, now) && <span>added {age(detail.added, now)} ago</span>}</div>
+    <ol className="cb-task-stages">{rows(detail.stages).map(stage => <li key={text(stage.label)} data-reached={number(stage.at) !== undefined || undefined}>
+      <span aria-hidden="true" /><strong>{text(stage.label)}</strong><time>{time(stage.at)}</time>
+    </li>)}</ol>
+    {current && <section><h3>Now</h3><div className="cb-task-now"><strong><Person value={row.owner} /></strong>
+      {text(current.label) && <span> · {text(current.label)}{age(current.at, now) && ` · ${age(current.at, now)} ago`}</span>}
+      <div className="cb-task-line">{[["steps", "steps"], ["requests", "requests"], ["input", "in"], ["output", "out"]].map(([key, label]) =>
+        number(current[key]) !== undefined && <span key={key}>{counts.format(Number(current[key]))} {label}</span>)}</div>
+      <button type="button" {...localButton(() => go("tape"))}>Open in Work Tape <span aria-hidden="true">→</span></button></div></section>}
+    <dl>{panels.map(([label, value]) => value && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    {criteria.length > 0 && <section><h3>Accept</h3><ul>{criteria.map((criterion, i) => <li key={i}>{criterion.passed === true && <span aria-label="Check passed">✓ </span>}
+      {text(criterion.line)?.startsWith("$ ") ? <code>{text(criterion.line)}</code> : text(criterion.line)}</li>)}</ul></section>}
+    {!!text(detail.note) && <section><h3>Done note</h3><p>{text(detail.note)}</p></section>}
+    {!!text(detail.handoff) && <section><h3>Handoff</h3><p>{text(detail.handoff)}</p></section>}
+    {measurements.length > 0 && <section><h3>Measurements</h3><ul>{measurements.map((measurement, i) => <li key={i}>{measurement}</li>)}</ul></section>}
+    {parts.length > 0 && <section><h3>Parts</h3>{parts.map(part => renderRow(part, true))}</section>}
+    {events.length > 0 && <section><h3>History</h3><ol className="cb-task-history">{events.map(event => <li key={number(event.id)}>
+      <time>{time(event.at)}</time><span>{text(event.actor)} {text(event.step)}</span></li>)}</ol>
+      {!!number(detail.earlier) && <small>{number(detail.earlier)} earlier</small>}</section>}
+  </article>;
+}
+
+export const tasksRoles = {
+  "collab.view.tasks": { props: ["rows", "finished", "finishedToday", "polls", "selected", "detail"], View: TasksPanel },
+} satisfies Roles;

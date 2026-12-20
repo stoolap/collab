@@ -26,7 +26,6 @@ const HOUR: i64 = 3_600_000;
 #[derive(Default)]
 pub(super) struct History {
     midnight: Option<i64>,
-    pub(super) task_target: Option<i64>,
     pub(super) question_target: Option<i64>,
     day: std::cell::RefCell<Day>,
     clock: std::cell::OnceCell<(Instant, i64)>,
@@ -277,6 +276,10 @@ impl History {
         let now = chrono::Utc::now().timestamp_millis();
         let day = valid_midnight(self.midnight?, now)?;
         ((day..=now).contains(&at) && (at - day) % HOUR == 0).then_some(at)
+    }
+
+    pub(super) fn has_range(&self) -> bool {
+        self.midnight.is_some()
     }
 
     pub(super) fn clear_range(&mut self) {
@@ -689,6 +692,28 @@ impl App {
             rows.sort_unstable_by_key(|(entry, at)| (*at, entry.serial));
         }
         steps
+    }
+
+    pub(super) fn task_now(&self, task: &crate::store::PanelTask, measurements: &[crate::store::Measured], board: &str) -> Option<serde_json::Value> {
+        let owner = task.owner.as_deref()?;
+        let from = task.state_since? * 1000;
+        let only_task = board.lines().filter_map(board_item).filter(|(_, state, _)| state.strip_prefix('@') == Some(owner)).take(2).count() == 1;
+        let history = &self.surface.web_tape;
+        let mut steps = 0;
+        let mut last = None;
+        for entry in self.entries.iter().rev() {
+            if entry.who != owner || !entry.about.task.map_or(only_task, |id| task.id == id) {
+                continue;
+            }
+            let Some(at) = history.step_time(entry).filter(|at| *at >= from) else { continue };
+            steps += 1;
+            if last.is_none_or(|(_, time)| at > time) {
+                last = Some((entry.text.lines().next().unwrap_or_default(), at));
+            }
+        }
+        let total = |name| measurements.iter().find(|m| m.name == name).map(|m| m.values.iter().sum::<f64>() as u64);
+        Some(serde_json::json!({"label":last.map(|(label, _)| super::super::secrets::mask(label)), "at":last.map(|(_, at)| at / 1000),
+            "steps":steps,"requests":total("requests"),"input":total("tokens_input"),"output":total("tokens_output")}))
     }
 
     fn web_tape_activity_story(&self, agent: &Agent, span: activity::Span, selection: &Selection) -> Node<Msg> {
@@ -1161,16 +1186,14 @@ mod tests {
         app.on_msg(Msg::TapeTask(1));
         assert!(!app.tape);
         assert!(matches!(app.panel, Some((Panel::Tasks, 0))));
-        let list = app.tasks_panel_list(&board).unwrap().to_json();
-        let finished = list["p"]["phases"].as_array().unwrap().iter().find(|p| p["id"] == "finished").unwrap();
-        assert_eq!(finished["target"], "1");
-        assert!(finished["items"].as_array().unwrap().iter().any(|item| item["id"] == "1" && item["status"] == "done"));
+        let panel = app.web_tasks_panel(&board).to_json();
+        assert_eq!(panel["c"][0]["p"]["selected"], 1);
+        assert_eq!(panel["c"][0]["p"]["detail"]["row"]["title"], "Record 1");
         app.on_msg(Msg::ClosePanel);
         app.on_msg(Msg::Tasks);
-        let list = app.tasks_panel_list(&board).unwrap().to_json();
-        let finished = list["p"]["phases"].as_array().unwrap().iter().find(|p| p["id"] == "finished").unwrap();
-        assert!(finished.get("target").is_none());
-        assert!(finished["items"].as_array().unwrap().iter().all(|item| item["id"] != "1"));
+        let panel = app.web_tasks_panel(&board).to_json();
+        assert!(panel["c"][0]["p"].get("selected").is_none());
+        assert!(panel["c"][0]["p"]["finished"].as_array().unwrap().iter().all(|item| item["id"] != 1));
         let help = |web| (0..HELP_SECTIONS).map(|section| keys_panel(String::new(), String::new(), web, section).to_json().to_string()).collect::<String>();
         assert!(help(true).contains("Esc closes the story, then the Tape."));
         assert!(!help(true).contains("Select a member's name to open its stream."));

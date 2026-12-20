@@ -101,6 +101,7 @@ impl App {
         let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
         self.entries[ix].kind = Kind::Post { to_me: true };
         self.review_target_changed(n);
+        self.surface.web_tasks.get_mut().clear();
         // A verdict can arrive before its earlier notice is drawn.
         self.review.formal_plans.entry(n).or_insert(true).then_some(ix)
     }
@@ -123,6 +124,7 @@ impl App {
 
     pub(super) fn read_plan_verdict(&mut self, post: i64) {
         self.review.formal_plans.insert(post, false);
+        self.surface.web_tasks.get_mut().clear();
         self.review_target_changed(post);
         // the verdict answers the plan Tern's window holds, even from the
         // Plan panel over it: the window may go back
@@ -170,6 +172,7 @@ impl App {
     }
 
     pub(super) fn posted(&mut self, p: Posted) {
+        self.surface.web_tasks.get_mut().posted(&p);
         let skill = if self.delivery.skill_wakes.is_empty() { None } else { self.delivery.skill_wakes.remove(&p.id) };
         let steer = if self.delivery.steer_wakes.is_empty() { None } else { self.delivery.steer_wakes.remove(&p.id) };
         if p.kind == "ask" {

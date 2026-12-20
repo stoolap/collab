@@ -56,12 +56,14 @@ pub struct PanelTask {
     pub stages: std::collections::BTreeMap<PanelTaskStage, i64>,
     pub state_since: Option<i64>,
     pub sent_back: bool,
+    pub findings: Option<usize>,
     pub waiting_plan: Option<i64>,
 }
 
 pub struct PanelTasks {
     pub rows: Vec<PanelTask>,
     pub finished: Vec<PanelTask>,
+    pub finished_today: i64,
 }
 
 pub struct PanelTaskDetail {
@@ -122,6 +124,7 @@ impl PanelTask {
             stages: Default::default(),
             state_since: None,
             sent_back: false,
+            findings: None,
             waiting_plan: None,
         }
     }
@@ -152,14 +155,26 @@ impl Session {
         while rows.advance() {
             finished.push(self.panel_task_summary(PanelTask::of(rows.current_row()))?);
         }
-        rows.error().map_or(Ok(PanelTasks { rows: tasks, finished }), Err)
+        if let Some(error) = rows.error() {
+            return Err(error);
+        }
+        let today = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).and_then(|at| at.and_local_timezone(chrono::Local).earliest());
+        let finished_today = match today {
+            Some(today) => self.db.query_one(
+                "SELECT COUNT(DISTINCT t.id) FROM messages m JOIN tasks t ON t.id = m.task WHERE m.at >= $1 \
+                 AND t.parent IS NULL AND t.status IN ('done', 'dropped') AND m.step IN ('done.alone','check.alone','review.approve','merge.ok','drop.drop')",
+                (Value::Timestamp(today.to_utc()),),
+            )?,
+            None => 0,
+        };
+        Ok(PanelTasks { rows: tasks, finished, finished_today })
     }
 
     /// Do not infer progress from a title, the current owner, or a delivery SHA.
     /// A stage without a recorded transition has no time.
     fn panel_task_summary(&self, mut task: PanelTask) -> Result<PanelTask> {
         let mut rows = self.db.query(
-            "SELECT m.id, m.at, m.kind, m.step FROM messages m JOIN (\
+            "SELECT m.id, m.at, m.kind, m.step, CASE WHEN m.step = 'review.back' THEN m.body END FROM messages m JOIN (\
               SELECT kind, step, MAX(id) AS latest_id FROM messages WHERE task = $1 AND \
               (kind IN ('task', 'claim', 'assign', 'review', 'done', 'check', 'merge', 'drop', 'leave') OR step = 'plan.user') GROUP BY kind, step\
             ) recent ON recent.latest_id = m.id ORDER BY m.id",
@@ -174,7 +189,19 @@ impl Session {
                 task.stages.insert(s, at);
                 match s {
                     PanelTaskStage::Added => opened = Some(at),
-                    PanelTaskStage::InWork => task.sent_back = matches!(step, "review.back" | "check.back"),
+                    PanelTaskStage::InWork => {
+                        task.sent_back = matches!(step, "review.back" | "check.back");
+                        task.findings = row
+                            .get(4)
+                            .and_then(Value::as_str)
+                            .map(|body| {
+                                body.lines()
+                                    .filter_map(|line| line.strip_prefix("- "))
+                                    .filter(|line| !line.starts_with("checked:") && !line.starts_with("nit:"))
+                                    .count()
+                            })
+                            .filter(|n| *n > 0);
+                    }
                     _ => {}
                 }
             }
@@ -208,6 +235,9 @@ impl Session {
             None => opened,
         };
         task.sent_back &= task.status == "claimed";
+        if !task.sent_back {
+            task.findings = None;
+        }
         if !matches!(task.status.as_str(), "open" | "claimed") {
             task.waiting_plan = None;
         }
@@ -309,15 +339,17 @@ mod tests {
         record(&db, 2, 2, "claim", None);
         record(&db, 3, 2, "done", Some("done.review"));
         record(&db, 4, 2, "review", Some("review.back"));
+        db.execute("UPDATE messages SET body = $1 WHERE id = 4", ("Send back\n- Add a test.\n- Check the log.\n- checked: format\n- nit: rename",)).unwrap();
         record(&db, 5, 5, "drop", Some("drop.drop"));
 
-        let PanelTasks { rows, finished } = s.panel_tasks(10).unwrap();
+        let PanelTasks { rows, finished, .. } = s.panel_tasks(10).unwrap();
         assert_eq!(rows.iter().map(|task| task.id).collect::<Vec<_>>(), [1, 2, 3, 4]);
         assert_eq!(finished.iter().map(|task| task.id).collect::<Vec<_>>(), [5]);
         assert_eq!(rows[0].state_since, None);
         assert_eq!(rows[1].state_since, Some(1_800_000_004));
         assert_eq!(rows[1].stages[&PanelTaskStage::Review], 1_800_000_003);
         assert!(rows[1].sent_back);
+        assert_eq!(rows[1].findings, Some(2));
         assert_eq!(rows[3].waits_for, Some(1));
     }
 

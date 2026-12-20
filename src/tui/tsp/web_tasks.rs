@@ -1,0 +1,408 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use super::*;
+use crate::runtime::hub::Posted;
+use crate::store::{PanelTask, PanelTaskDetail, PanelTaskStage as Stage, PanelTasks};
+use serde_json::{Value, json};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::tui) enum Action {
+    List,
+    Detail(i64),
+    Back,
+    New,
+    Assign(i64),
+    Member(i64, String),
+    Review(i64, bool),
+    Export(i64),
+    Copy(i64),
+    Tape(i64),
+}
+
+#[derive(Default)]
+pub(in crate::tui) struct Cache {
+    list: Option<List>,
+    detail: Option<(PanelTaskDetail, Value)>,
+}
+
+struct List {
+    board: String,
+    rows: Vec<Value>,
+    finished: Vec<Value>,
+    finished_today: i64,
+}
+
+impl Cache {
+    pub(in crate::tui) fn posted(&mut self, post: &Posted) {
+        if self.detail.as_ref().is_some_and(|(detail, _)| post.about.task == Some(detail.task.id)) {
+            self.detail = None;
+        }
+        if matches!(post.kind.as_str(), "task" | "claim" | "assign" | "done" | "check" | "review" | "merge" | "drop" | "poll" | "plan" | "metric") {
+            self.list = None;
+        }
+    }
+
+    pub(in crate::tui) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+fn action_id(action: &tern_sdk::wire::Action) -> i64 {
+    action.value.as_ref().and_then(Value::as_i64).unwrap_or_default()
+}
+
+impl App {
+    pub(super) fn web_tasks_panel(&self, board: &str) -> Node<Msg> {
+        let screen = &self.surface.screen;
+        let mut cache = self.surface.web_tasks.borrow_mut();
+        let mut body = ui::col()
+            .key("tasks")
+            .role("collab.view.tasks")
+            .on_action_with("detail", |a| Msg::WebTask(Action::Detail(action_id(a))))
+            .on_action("back", Msg::WebTask(Action::Back))
+            .on_action("close", Msg::ClosePanel)
+            .on_action("new", Msg::WebTask(Action::New))
+            .on_action_with("assign", |a| Msg::WebTask(Action::Assign(action_id(a))))
+            .on_action_with("approve", |a| Msg::WebTask(Action::Review(action_id(a), true)))
+            .on_action_with("send-back", |a| Msg::WebTask(Action::Review(action_id(a), false)))
+            .on_action_with("export", |a| Msg::WebTask(Action::Export(action_id(a))))
+            .on_action_with("copy", |a| Msg::WebTask(Action::Copy(action_id(a))))
+            .on_action_with("tape", |a| Msg::WebTask(Action::Tape(action_id(a))));
+        if let Some(id) = screen.task_detail {
+            if cache.detail.as_ref().is_none_or(|(d, _)| d.task.id != id) {
+                cache.detail = self.hub.try_read(|s| s.panel_task_detail(id)).and_then(Result::ok).flatten().map(|detail| {
+                    let value = self.web_task_detail(&detail);
+                    (detail, value)
+                });
+            }
+            body = body.prop("selected", id);
+            if let Some((detail, value)) = cache.detail.as_ref() {
+                let mut value = value.clone();
+                if detail.task.status == "claimed" {
+                    value["now"] = json!(self.task_now(&detail.task, &detail.measurements, board));
+                }
+                body = body.prop("detail", value);
+                if screen.task_assign {
+                    body = body.child(self.task_assign_picker(id));
+                } else if let Some(plan) = self.waiting_task_plan(&detail.task)
+                    && let Some(i) = self.entries.iter().rposition(|entry| entry.post == plan)
+                {
+                    body = body.child(self.task_plan_button(i));
+                }
+            }
+        } else {
+            if cache.list.as_ref().is_none_or(|list| list.board != board)
+                && let Some(Ok(list)) = self.hub.try_read(|s| s.panel_tasks(FINISHED))
+            {
+                cache.list = self
+                    .hub
+                    .measured(|metrics| {
+                        let row = |task: &PanelTask| self.web_task_row(task, Some(&list), metrics);
+                        List {
+                            board: board.to_owned(),
+                            rows: list.rows.iter().map(row).collect(),
+                            finished: list.finished.iter().map(row).collect(),
+                            finished_today: list.finished_today,
+                        }
+                    })
+                    .ok();
+            }
+            if let Some(list) = cache.list.as_ref() {
+                body = body.prop("rows", &list.rows).prop("finished", &list.finished).prop("finishedToday", list.finished_today);
+            }
+            let _ = self.open_task_rows(board); // plan_approval uses the same phase order as Tern.
+            body = body
+                .prop(
+                    "polls",
+                    board.lines().filter_map(poll_item).map(|(id, voted, question)| json!({"id":id,"voted":voted,"question":question})).collect::<Vec<_>>(),
+                )
+                .children(self.task_question_links(board))
+                .children(self.plan_approval(board));
+            body = body.children(
+                self.entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, entry)| {
+                        self.plan_waiting(*i) && !cache.list.as_ref().is_some_and(|list| list.rows.iter().any(|row| row["plan"].as_i64() == Some(entry.post)))
+                    })
+                    .map(|(i, _)| self.task_plan_button(i)),
+            );
+        }
+        ui::overlay()
+            .key("board")
+            .side(ui::OverlaySide::Right)
+            .size(ui::OverlaySize::Md)
+            .prop("aria", "Tasks")
+            .prop("actions", json!({"outside": "close"}))
+            .on_action("close", Msg::ClosePanel)
+            .child(body)
+            .into()
+    }
+
+    fn task_plan_button(&self, i: usize) -> Node<Msg> {
+        let entry = &self.entries[i];
+        ui::button(format!("Review plan #{} · {}", entry.post, entry.who)).key(format!("plan-{}", entry.post)).on_click(Msg::Plan(i)).into()
+    }
+
+    fn waiting_task_plan(&self, task: &PanelTask) -> Option<i64> {
+        self.entries
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, entry)| ((entry.about.task == Some(task.id) || task.waiting_plan == Some(entry.post)) && self.plan_waiting(i)).then_some(entry.post))
+    }
+
+    fn web_task_row(&self, task: &PanelTask, list: Option<&PanelTasks>, metrics: &[crate::store::Measured]) -> Value {
+        let assignee = |name: &str| json!({"name": name, "mark": self.member_mark(name)});
+        let waiting_plan = self.waiting_task_plan(task);
+        let needs_review = self.web_task_needs_review(task);
+        let state = match task.status.as_str() {
+            "claimed" => "work",
+            "review" | "done" if task.checking => "check",
+            "review" => "review",
+            "done" if task.stages.contains_key(&Stage::Merged) => "merged",
+            "done" if task.stages.contains_key(&Stage::Approved) => "approved",
+            other => other,
+        };
+        let progress = list.and_then(|list| {
+            let mut parts = list.rows.iter().filter(|part| part.parent == Some(task.id));
+            let (done, total) = parts.by_ref().fold((0, 0), |(done, total), part| (done + usize::from(part.status == "done"), total + 1));
+            (total != 0).then_some([done, total])
+        });
+        let note = crate::store::measured_of(metrics, task.id).iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>().join(" · ");
+        json!({ "id":task.id, "title":super::super::secrets::mask(&task.title), "parent":task.parent,
+            "state":state, "since":task.state_since, "owner":task.owner.as_deref().map(assignee), "reviewer":task.reviewer.as_deref().map(assignee),
+            "wait":task.waits_for, "question":task.question, "plan":waiting_plan, "needsYou":needs_review || waiting_plan.is_some() || task.question.is_some(),
+            "sentBack":task.sent_back, "findings":task.findings, "progress":progress, "note":note })
+    }
+
+    fn web_task_detail(&self, detail: &PanelTaskDetail) -> Value {
+        let task = &detail.task;
+        let label = |stage| match stage {
+            Stage::Added => "Added",
+            Stage::InWork => "In work",
+            Stage::Check => "Check",
+            Stage::Review => "Review",
+            Stage::Approved => "Approved",
+            Stage::Merged => "Merged",
+            Stage::Dropped => "Dropped",
+        };
+        let last = if task.status == "dropped" {
+            Stage::Dropped
+        } else if task.no_commit {
+            Stage::Approved
+        } else {
+            Stage::Merged
+        };
+        let stages = [Stage::Added, Stage::InWork, Stage::Check, Stage::Review, last]
+            .into_iter()
+            .map(|stage| json!({"label":label(stage),"at":task.stages.get(&stage)}))
+            .collect::<Vec<_>>();
+        let mut actions = vec!["export", "copy"];
+        if task.status == "open" && task.waits_for.is_none() && task.question.is_none() {
+            actions.push("assign");
+        }
+        if self.web_task_needs_review(task) {
+            actions.extend(["approve", "send-back"]);
+        }
+        let criteria = detail
+            .accept
+            .iter()
+            .map(|line| json!({"line":super::super::secrets::mask(line),"passed":detail.passed_commands.contains(line)}))
+            .collect::<Vec<_>>();
+        let history = detail.history.iter().map(|e| json!({"id":e.id,"at":e.at,"actor":e.actor,"step":e.step.as_ref().unwrap_or(&e.kind)})).collect::<Vec<_>>();
+        let parts =
+            detail.parts.iter().map(|part| json!({"id":part.id,"title":super::super::secrets::mask(&part.title),"state":part.status})).collect::<Vec<_>>();
+        let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
+        let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
+        let owner_role = task.owner.as_deref().and_then(|owner| self.hub.role(owner)).map(|role| role.name());
+        json!({ "row":self.web_task_row(task,None,&detail.measurements), "author":detail.author, "role":owner_role, "source":detail.source, "pr":detail.pr, "branch":branch,
+            "commit":detail.commit, "note":detail.note.as_deref().map(super::super::secrets::mask), "handoff":detail.handoff.as_deref().map(super::super::secrets::mask),
+            "added":task.stages.get(&Stage::Added), "stages":stages,"accept":criteria,"parts":parts,"history":history,
+            "earlier":detail.earlier,"measurements":measurements,"actions":actions })
+    }
+
+    fn web_task_needs_review(&self, task: &PanelTask) -> bool {
+        task.status == "review" && !task.checking && task.reviewer.as_deref().is_none_or(|name| name == self.opts.human)
+    }
+
+    fn task_assign_picker(&self, id: i64) -> Node<Msg> {
+        let picks = self
+            .agents
+            .iter()
+            .filter(|a| !a.removed)
+            .map(|a| {
+                let mut item = ui::PickerItem::new(&a.name, format!("@{}", a.name));
+                item.mark = Some(self.member_mark(&a.name));
+                item
+            })
+            .collect::<Vec<_>>();
+        ui::picker()
+            .key("assign")
+            .title("Assign task")
+            .items(picks)
+            .on_select(move |name| Msg::WebTask(Action::Member(id, name.to_owned())))
+            .on_action("close", Msg::WebTask(Action::Back))
+            .into()
+    }
+
+    pub(super) fn web_task_action(&mut self, action: Action, fx: &mut Effect, focus_editor: &mut bool) {
+        if !self.surface.browser {
+            return;
+        }
+        let selected = self.surface.task_detail;
+        let open = matches!(self.panel, Some((Panel::Tasks, _)));
+        match action {
+            Action::List => {
+                self.tape = false;
+                self.surface.task_detail = None;
+                self.surface.task_assign = false;
+                self.panel = Some((Panel::Tasks, 0));
+            }
+            Action::Detail(id) if id > 0 && self.hub.try_read(|s| s.task(id).is_ok_and(|r| r.is_some())) == Some(true) => {
+                self.tape = false;
+                self.surface.task_detail = Some(id);
+                self.surface.task_assign = false;
+                self.panel = Some((Panel::Tasks, 0));
+            }
+            Action::Back if open => {
+                if self.surface.task_assign {
+                    self.surface.task_assign = false;
+                } else {
+                    self.surface.task_detail = None;
+                }
+            }
+            Action::New if open && selected.is_none() && !self.secret_window() => {
+                self.panel = None;
+                if !self.input.text().starts_with("/task ") {
+                    self.input.set(format!("/task {}", self.input.text()));
+                }
+                *focus_editor = true;
+            }
+            _ if !open || selected.is_none() => {}
+            Action::Assign(id) if selected == Some(id) => self.surface.task_assign = true,
+            Action::Member(id, name) if selected == Some(id) && self.surface.task_assign && self.agents.iter().any(|a| a.name == name && !a.removed) => {
+                self.surface.task_assign = false;
+                self.assign(&format!("{id} @{name}"));
+            }
+            Action::Review(id, ok) if selected == Some(id) => {
+                let allowed = self.surface.web_tasks.borrow().detail.as_ref().is_some_and(|(d, _)| self.web_task_needs_review(&d.task));
+                if allowed {
+                    self.start_task_verdict(id, if ok { "ok" } else { "back" });
+                    *focus_editor = true;
+                }
+            }
+            Action::Export(id) if selected == Some(id) => self.submit(&format!("/export {id}")),
+            Action::Copy(id) if selected == Some(id) => fx.copy = Some(self.copy(id.to_string())),
+            Action::Tape(id) if selected == Some(id) => {
+                self.panel = None;
+                self.tape = true;
+                self.surface.tape_story.task(selected);
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::tui) fn web_tasks_back(&mut self) -> bool {
+        if self.surface.browser && matches!(self.panel, Some((Panel::Tasks, _))) && self.surface.task_detail.is_some() {
+            if self.surface.task_assign {
+                self.surface.task_assign = false;
+            } else {
+                self.surface.task_detail = None;
+            }
+            return true;
+        }
+        false
+    }
+}
+
+fn visible_metric(name: &str) -> bool {
+    name != "group cost" && !crate::tui::render::TASK_USAGE_METRICS.contains(&name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::About;
+
+    #[test]
+    fn web_tasks_actions_keep_the_target_and_reuse_the_list() {
+        let mut app = crate::tui::tests::app();
+        let id = app.hub.add_task("Read the report", "alice", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        app.surface.browser = true;
+        app.on_msg(Msg::WebTask(Action::List));
+        assert_eq!(app.web_tasks_panel(&board).to_json()["c"][0]["p"]["rows"][0]["id"], id);
+        app.on_msg(Msg::WebTask(Action::Detail(id)));
+        assert_eq!(app.web_tasks_panel(&board).to_json()["c"][0]["p"]["selected"], id);
+        app.on_msg(Msg::WebTask(Action::Assign(id + 1)));
+        assert!(!app.surface.task_assign);
+        app.on_msg(Msg::WebTask(Action::Assign(id)));
+        app.on_msg(Msg::WebTask(Action::Member(id, "alice".into())));
+        assert_eq!(app.hub.read(|s| s.task(id)).unwrap().unwrap().0, "claimed");
+        let posted = |task| Posted {
+            id: 100,
+            author: "collab".into(),
+            kind: "claim".into(),
+            body: String::new(),
+            mentions: Vec::new(),
+            about: About::of("alice", Some(task), None),
+        };
+        app.surface.web_tasks.get_mut().posted(&posted(id + 1));
+        assert!(app.surface.web_tasks.get_mut().detail.is_some());
+        app.surface.web_tasks.get_mut().posted(&posted(id));
+        assert!(app.surface.web_tasks.get_mut().detail.is_none());
+        assert_eq!(app.web_tasks_panel(&board).to_json()["c"][0]["p"]["detail"]["row"]["state"], "work");
+        app.submit("/clear");
+        let panel = app.web_tasks_panel(&board).to_json();
+        assert_eq!(panel["c"][0]["p"]["selected"], id);
+        assert_eq!(panel["c"][0]["p"]["detail"]["row"]["state"], "dropped");
+        app.tern_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc));
+        assert!(matches!(app.panel, Some((Panel::Tasks, _))));
+        assert_eq!(app.surface.task_detail, None);
+        app.tern_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn web_tasks_review_and_export_run_the_existing_commands() {
+        for (approve, expected) in [(true, "done"), (false, "claimed")] {
+            let mut app = crate::tui::tests::app();
+            app.surface.browser = true;
+            app.tern = true;
+            let human = app.opts.human.clone();
+            app.submit("/task Read the report");
+            app.hub
+                .write(|s| {
+                    s.claim(1, "alice", &mut String::new())?;
+                    s.done_as(1, "alice", Some("Measured"), Some(&human), true, None, &mut String::new())
+                })
+                .unwrap();
+            app.on_msg(Msg::WebTask(Action::Detail(1)));
+            let _ = app.web_tasks_panel("");
+            app.on_msg(Msg::WebTask(Action::Export(9)));
+            assert!(!app.paths.data.join("exports").exists());
+            app.on_msg(Msg::WebTask(Action::Export(1)));
+            let name = std::fs::read_dir(app.paths.data.join("exports")).unwrap().next().unwrap().unwrap().path();
+            assert!(std::fs::read_to_string(name).unwrap().contains("Read the report"));
+            app.on_msg(Msg::WebTask(Action::Review(1, approve)));
+            let draft = app.input.text();
+            assert_eq!(draft, if approve { "/review task:1 ok " } else { "/review task:1 back " });
+            app.on_msg(Msg::Send(format!("{draft}Read the result.")));
+            assert_eq!(app.hub.read(|s| s.task(1)).unwrap().unwrap().0, expected);
+        }
+    }
+}

@@ -1,0 +1,4 @@
+{"t":0,"dir":"out","verb":"q","params":{},"body":{"q":"hello","v":[1],"app":"kinds","ver":"fixture","features":[]}}
+{"t":0,"dir":"in","verb":"r","params":{},"body":{"r":"hello","v":1,"term":"collab-web","apc":65536,"cols":100}}
+{"t":0,"dir":"out","verb":"o","params":{},"body":{"id":"s1","mode":"inline","title":"Tasks"}}
+{"t":0,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":1,"ops":[["add","tasks","s1",null,{"id":"tasks","k":"col","p":{"role":"collab.view.tasks","rows":[{"id":1,"title":"Read the report","state":"open"}],"finished":[],"finishedToday":0,"polls":[]}}]]}}

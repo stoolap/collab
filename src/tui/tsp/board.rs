@@ -26,38 +26,16 @@ impl App {
         Some(ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", phases))
     }
 
-    pub(super) fn tasks_panel_list(&self, board: &str) -> Option<Node<Msg>> {
-        let Some(target) = self.surface.web_tape.task_target.filter(|_| self.surface.browser) else {
-            return self.checklist(board, "full");
-        };
-        let id = target.to_string();
-        let mut phases = self.checklist_phases(board).as_ref().and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
-        if !phases.iter().any(|p| p["id"] == id || p["items"].as_array().is_some_and(|items| items.iter().any(|item| item["id"] == id))) {
-            let (state, owner, title, parent) = self.hub.read(|s| s.task(target)).ok().flatten()?;
-            let status = match state.as_str() {
-                "open" => "pending",
-                "claimed" | "review" => "active",
-                "done" => "done",
-                _ => "dropped",
-            };
-            let mut item = serde_json::json!({ "id": id, "text": format!("{id} · {title}"), "status": status });
-            if let Some(owner) = owner {
-                item["note"] = format!("@{owner}").into();
-            }
-            let (group, title) = parent.map_or_else(
-                || if status == "dropped" || status == "done" { ("finished".into(), "finished".into()) } else { ("tasks".into(), "other tasks".into()) },
-                |parent| (parent.to_string(), format!("task {parent}")),
-            );
-            if let Some(items) = phases.iter_mut().find(|p| p["id"] == group).and_then(|p| p["items"].as_array_mut()) {
-                items.push(item);
-            } else {
-                phases.push(serde_json::json!({ "id": group, "title": title, "items": [item] }));
-            }
-        }
-        if let Some(phase) = phases.iter_mut().find(|p| p["id"] == id || p["items"].as_array().is_some_and(|items| items.iter().any(|item| item["id"] == id))) {
-            phase["target"] = id.into();
-        }
-        Some(ui::node("checklist").key("tasks.full").prop("mode", "full").prop("phases", phases))
+    pub(super) fn web_task_strip(&self, board: &str) -> Node<Msg> {
+        use super::web_tasks::Action;
+        let phases = self.checklist_phases(board).clone().unwrap_or_default();
+        ui::node("checklist")
+            .key("tasks.topbar")
+            .prop("mode", "topbar")
+            .prop("phases", phases)
+            .prop("taskLinks", true)
+            .on_action("tasks", Msg::WebTask(Action::List))
+            .on_action_with("task", |a| Msg::WebTask(Action::Detail(a.value.as_ref().and_then(serde_json::Value::as_i64).unwrap_or_default())))
     }
 
     fn checklist_phases(&self, board: &str) -> std::cell::Ref<'_, Option<serde_json::Value>> {

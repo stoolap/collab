@@ -195,7 +195,7 @@ impl App {
 
     /// Copies `text` to the clipboard: its OSC 52 sequence, and the Copied
     /// toast that shows it.
-    fn copy(&mut self, text: String) -> String {
+    pub(super) fn copy(&mut self, text: String) -> String {
         let osc = osc52(&text);
         self.surface.copied = Some((self.surface.copied.as_ref().map_or(1, |c| c.0 + 1), text));
         osc
@@ -274,7 +274,8 @@ impl App {
         }
         let had_reply = self.tern && self.reply_index().is_some();
         if !matches!(self.panel, Some((Panel::Tasks, _))) {
-            self.surface.web_tape.task_target = None;
+            self.surface.task_detail = None;
+            self.surface.task_assign = false;
         }
         let mut focus_editor = false;
         match m {
@@ -345,9 +346,11 @@ impl App {
             Msg::InboxSearchOpen(revision, root) => self.inbox_search_open(revision, root),
             Msg::InboxSearchFocus | Msg::InboxSearchEdit(..) | Msg::InboxSearchClear => {}
             Msg::Tasks => {
-                self.surface.web_tape.task_target = None;
+                self.surface.task_detail = None;
+                self.surface.task_assign = false;
                 self.panel = (!matches!(self.panel, Some((Panel::Tasks, _)))).then_some((Panel::Tasks, 0));
             }
+            Msg::WebTask(action) => self.web_task_action(action, &mut fx, &mut focus_editor),
             Msg::Members => {
                 // the terminal's on the model the member runs on, as Ctrl+O
                 self.panel = if matches!(self.panel, Some((Panel::Members, _))) { None } else { self.open_models() };
@@ -562,9 +565,12 @@ impl App {
                 self.tape = on;
             }
             Msg::TapeMidnight(at) => {
+                let had_range = self.surface.web_tape.has_range();
                 if self.tape && self.surface.browser && self.surface.web_tape.set_midnight(at) {
                     self.surface.screen.tape_stage_bucket = None;
-                    self.surface.screen.tape_story = Default::default();
+                    if had_range {
+                        self.surface.screen.tape_story = Default::default();
+                    }
                 }
             }
             Msg::TapeStageWindow(at) => {
@@ -584,11 +590,7 @@ impl App {
                 }
             }
             Msg::TapeTask(id) if self.tape && self.surface.browser => {
-                if self.hub.read(|s| s.task(id)).is_ok_and(|task| task.is_some()) {
-                    self.tape = false;
-                    self.surface.web_tape.task_target = Some(id);
-                    self.panel = Some((Panel::Tasks, 0));
-                }
+                self.web_task_action(super::web_tasks::Action::Detail(id), &mut fx, &mut focus_editor);
             }
             Msg::TapeMember(name) if self.tape && self.surface.browser => {
                 if let Some(i) = crate::runtime::agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) {
@@ -609,7 +611,8 @@ impl App {
                 }
             }
             Msg::ClosePanel => {
-                self.surface.web_tape.task_target = None;
+                self.surface.task_detail = None;
+                self.surface.task_assign = false;
                 if self.review.cancel_plan.take().is_some() {
                     return fx;
                 }

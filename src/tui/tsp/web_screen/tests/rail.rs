@@ -26,7 +26,7 @@ pub(super) fn check_first_screen() {
 
     for (key, panel, id, marker) in [
         ("unread", Some(Panel::Inbox), "inbox", "Nothing for you yet"),
-        ("tasks", Some(Panel::Tasks), "board", "no open tasks"),
+        ("tasks", Some(Panel::Tasks), "board", "collab.view.tasks"),
         ("crew", Some(Panel::Members), "members", "No members yet"),
         ("head", Some(Panel::Branch), "branch-screen", "No branch history yet"),
         ("spend", Some(Panel::Spend), "spend", "0 active days · longest streak 0 days"),

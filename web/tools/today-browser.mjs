@@ -535,8 +535,8 @@ async function checkFirstRail(base, browser, corpus, shots) {
           const close = sheet.getByRole("button", { name: /^Close(?: \(Esc\))?$/ });
           const title = titleIcons.get(key);
           if (title) {
-            const header = sheet.locator(key === "tape" ? ".cb-task-tape-head" : ".cb-ov-head").first();
-            const icon = header.locator(key === "tape" ? "h1 .ico" : ".cb-ov-ic .ico");
+            const header = sheet.locator(key === "tasks" ? ".cb-tasks-head" : key === "tape" ? ".cb-task-tape-head" : ".cb-ov-head").first();
+            const icon = header.locator(key === "tasks" ? ".cb-task-crumb .ico" : key === "tape" ? "h1 .ico" : ".cb-ov-ic .ico");
             await fullyShown(icon, `${title} heading icon`);
             assert.equal(await icon.innerHTML(), drawing, `${title} uses the toolbar drawing`);
             assert.equal(await icon.getAttribute("aria-hidden"), "true");
@@ -1540,7 +1540,7 @@ async function capturePanels(base, browser, corpus, shots) {
       const panel = reader.locator('[data-id="layer.board"][data-beside]');
       const handle = panel.getByRole("separator", { name: "Resize panel" });
       await panelWidth(panel, 400);
-      await headingRule(panel);
+      await headingRule(panel, ".cb-tasks-head");
       await dragPanel(page, handle, -120);
       await panelWidth(panel, 520);
       await capture(page, shots, `paper-kite-tasks-wide-${scheme}`);
@@ -1548,11 +1548,11 @@ async function capturePanels(base, browser, corpus, shots) {
   }
 }
 
-async function headingRule(panel) {
-  const line = await panel.locator(".cb-ov-head").evaluate(head => {
+async function headingRule(panel, selector = ".cb-ov-head") {
+  const line = await panel.locator(selector).evaluate(head => {
     const edge = head.closest(".cb-overlay").matches(".side-left") ? "borderRightColor" : "borderLeftColor";
     const style = getComputedStyle(head);
-    const color = getComputedStyle(head.parentElement)[edge];
+    const color = getComputedStyle(head.closest(".cb-ov-card"))[edge];
     const headBox = head.getBoundingClientRect();
     const y = headBox.bottom - 1;
     return { actual: [style.boxShadow, style.borderBottomWidth, style.backgroundImage, style.backgroundPosition, style.backgroundSize],

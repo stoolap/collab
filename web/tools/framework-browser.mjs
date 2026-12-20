@@ -36,6 +36,7 @@ import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
+import { verifyTasksPanel } from "./tasks-browser.mjs";
 import { verifyBackgroundDetail } from "./background-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 import { verifyToolCopy } from "./tool-copy-browser.mjs";
@@ -308,6 +309,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
       await verifyTaskList(ctx);
       await verifyThoughtScrolling(ctx);
       await verifyScrolling(ctx);
+      await verifyTasksPanel(ctx, gestures);
     }
     if (run("input")) await verifyEditing(ctx, gestures);
     if (run("styles")) await verifyKindStyles(ctx, gestures);

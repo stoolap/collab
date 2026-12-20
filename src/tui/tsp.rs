@@ -59,6 +59,7 @@ mod transcript;
 mod view;
 mod web_screen;
 mod web_tape;
+mod web_tasks;
 use cards::*;
 pub(super) use cards::{buttons_row, choice_card, choice_footer};
 pub use web_screen::WebScreenInbox;
@@ -98,6 +99,7 @@ pub(super) struct State {
     /// The Tape's task lanes and next message ID when they were read.
     flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
     web_tape: web_tape::History,
+    pub(super) web_tasks: std::cell::RefCell<web_tasks::Cache>,
 }
 
 /// Capabilities and the view last shown on one screen.
@@ -114,6 +116,8 @@ pub(super) struct ScreenState {
     member_bar_peek: Option<(String, bool)>,
     tape_stage_bucket: Option<i64>,
     tape_story: web_tape::Selection,
+    pub(super) task_detail: Option<i64>,
+    task_assign: bool,
     background: members::Background,
     hour12: bool,
     pace: bool,
@@ -433,6 +437,7 @@ pub(super) enum Msg {
     Thread(String),
     /// The Web rail toggles the Tasks sheet.
     Tasks,
+    WebTask(web_tasks::Action),
     /// A click outside the Ctrl+T or Ctrl+O sheet: it closes.
     ClosePanel,
     /// A click on the filter's seg: the whole stream again.

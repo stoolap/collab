@@ -66,6 +66,9 @@ impl App {
         if self.close_key(k) || self.member_command_key(k) || self.question_key(k, now) {
             return;
         }
+        if k.code == KeyCode::Esc && self.web_tasks_back() {
+            return;
+        }
         if self.check_key(k) {
             return;
         }

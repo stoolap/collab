@@ -117,6 +117,7 @@ impl App {
                     self.inbox_history.unread.clear();
                     self.reset_inbox_search();
                     if !dropped.is_empty() {
+                        self.surface.web_tasks.get_mut().clear();
                         self.hub.report_changed();
                     }
                     // a task held again keeps the commit it was done at, and

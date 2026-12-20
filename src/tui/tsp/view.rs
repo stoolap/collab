@@ -604,9 +604,10 @@ impl App {
                 .child(body)
         };
         match self.panel {
+            Some((Panel::Tasks, _)) if web => layer.push(self.web_tasks_panel(board)),
             Some((Panel::Tasks, _)) => {
                 let mut rows: Vec<Node<Msg>> = Vec::new();
-                if let Some(list) = self.tasks_panel_list(board) {
+                if let Some(list) = self.checklist(board, "full") {
                     rows.push(list);
                 }
                 rows.extend(self.task_question_links(board));

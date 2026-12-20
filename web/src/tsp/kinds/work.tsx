@@ -323,12 +323,16 @@ const itemStates = ["pending", "active", "done", "dropped", "blocked"];
 const settled = (item: Record<string, unknown>) => item.status === "done" || item.status === "dropped";
 const itemsOf = (value: unknown) => records(value).filter(item => typeof item.id === "string");
 
-function Items({ items, target }: { items: Record<string, unknown>[]; target?: string }) {
+function Items({ items, target, open }: { items: Record<string, unknown>[]; target?: string; open?: (id: number) => void }) {
   return <div className="cb-ck-items">{items.map(item => {
     const state = pick(item.status, itemStates) ?? "pending";
-    return <div className={`cb-ck-item st-${state}`} key={text(item.id)} data-task-target={item.id === target || undefined}><span className="cb-ck-g" role="img" aria-label={state}>
+    const content = <><span className="cb-ck-g" role="img" aria-label={state}>
       {state === "active" ? <i className="dot" /> : <Icon name={itemIcon[state]} />}</span>
-      <span className="cb-ck-t">{spans(item.text)}</span>{item.note !== undefined && <div className="cb-ck-note">{spans(item.note)}</div>}</div>;
+      <span className="cb-ck-t">{spans(item.text)}</span>{item.note !== undefined && <span className="cb-ck-note">{spans(item.note)}</span>}</>;
+    const id = Number(item.id), className = `cb-ck-item st-${state}`;
+    return open && Number.isSafeInteger(id) && id > 0
+      ? <button type="button" className={className} key={text(item.id)} {...localButton(() => open(id))}>{content}</button>
+      : <div className={className} key={text(item.id)} data-task-target={item.id === target || undefined}>{content}</div>;
   })}</div>;
 }
 
@@ -348,6 +352,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const p = node.props;
   const mode = pick(p.mode, ["hud", "reminder", "topbar"]) ?? "full";
   const top = mode === "topbar", anchored = top || mode === "hud";
+  const links = top && p.taskLinks === true;
   const phases = records(p.phases);
   const target = mode === "full" ? phases.map(phase => text(phase.target)).find(Boolean) : undefined;
   const listRef = useRef<HTMLDivElement>(null);
@@ -370,6 +375,13 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const open = anchored ? !!surface : reminderOpen;
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
+  const openTasks = (id?: number) => {
+    if (!canAct()) return;
+    window.clearTimeout(hoverEnd.current);
+    setHoverTarget(null);
+    setHudTarget(null);
+    emit({ ev: "action", act: id === undefined ? "tasks" : "task", value: id });
+  };
   const activate = () => {
     const target = pill.current?.closest<HTMLElement>(".cb-surface") ?? null;
     setHoverTarget(null);
@@ -436,12 +448,16 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const contains = !!target && (id === target || group.some(item => item.id === target));
     const closed = titled && (folds.get(id) ?? (!contains && (typeof phase.collapsed === "boolean" ? phase.collapsed : complete)));
     return <div className={classes("cb-ck-phase", complete && "done", closed && "folded")} key={`${id}:${i}`}>
-      {titled && <button className="cb-ck-ph" type="button" aria-expanded={!closed} data-task-target={id === target || undefined} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>
+      {titled && <button className="cb-ck-ph" type="button" aria-expanded={!closed} data-task-target={id === target || undefined} {...localButton(() => {
+        if (links && Number.isSafeInteger(Number(id)) && Number(id) > 0) openTasks(Number(id));
+        else setFolds(new Map(folds).set(id, !closed));
+      })}>
         <Ring done={count} total={group.length} /><span className="t">{spans(phase.title)}</span><span className="n">{count}/{group.length}</span></button>}
-      {!closed && <Items items={group} target={target} />}
+      {(!closed || links) && <Items items={group} target={target} open={links ? openTasks : undefined} />}
     </div>;
   });
-  if (emptyTop) return <div {...attrs} className={classes(attrs.className, mode)}><EmptyTaskStrip /></div>;
+  if (emptyTop) return <div {...attrs} className={classes(attrs.className, mode)}>{links ?
+    <button type="button" className="cb-member-task" data-task-entry aria-label="Open Tasks" {...localButton(() => openTasks())}><Icon name="list-checks" />No tasks</button> : <EmptyTaskStrip />}</div>;
   return <div {...attrs} ref={listRef} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}
     onPointerEnter={top ? event => {
       window.clearTimeout(hoverEnd.current);
@@ -455,7 +471,8 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
         <span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span></>}
       <span className="n">{completed}/{top ? tasks.length : items.length}</span></button>
       {/* Paint the list outside the dock's clip. */}
-      {surface && <>{top ? <div ref={popup} className="cb-checklist cb-ck-pop cb-member-checklist">{list()}</div> :
+      {surface && <>{top ? <div ref={popup} className="cb-checklist cb-ck-pop cb-member-checklist">{links && <button type="button" className="cb-task-strip-link"
+        {...localButton(() => openTasks())}>Open Tasks</button>}{list()}</div> :
         createPortal(<div ref={popup} className="cb-checklist cb-ck-pop">{list()}</div>, surface)}</>}</> : mode === "reminder" ? <>
       <button className="cb-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setReminderOpen(!open); } })}>
         <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="cb-chev" /></button>
@@ -509,7 +526,7 @@ export const work = {
   agent: { props: ["name", "agent", "badges", "task", "status", "model", "thinking", "stats", "tool", "retry", "depth", "collapsible", "collapsed", "open"], View: Agent },
   "background-jobs": { props: ["open", "states"], View: BackgroundJobs, ownClick: true },
   "background-detail": { props: ["label", "status", "command", "path", "exitCode", "log"], View: BackgroundDetail, ownClick: true },
-  checklist: { props: ["phases", "mode", "note"], View: Checklist },
+  checklist: { props: ["phases", "mode", "note", "taskLinks"], View: Checklist },
   block: { props: ["cmd", "line", "cwd", "lens", "state", "exit", "took", "age"], View: Block },
 } satisfies Renderers;
 /** A fleet receipt is a `col` that work.css colours by its status. */
