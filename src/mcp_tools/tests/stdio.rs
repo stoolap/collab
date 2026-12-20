@@ -59,6 +59,24 @@ fn a_local_servers_tools_are_offered_from_its_record_with_no_process() {
     assert_eq!(procs::running("ann"), 0);
 }
 
+#[test]
+fn a_project_disabled_local_server_starts_no_process_and_does_not_stop_other_offers() {
+    let f = fake("", ANSWER);
+    let stop = no_stop();
+    mcp_config::set_project_disabled(&f.dir, "local", 1, true).unwrap();
+    assert!(crate::mcp_tools::offer(&f.dir, 1, OPENAI, &stop).tools.is_empty());
+    assert!(f.pids().is_empty());
+
+    let member = "mcp-project-other-stdio";
+    assert_eq!(crate::mcp_tools::offer(&f.dir, 2, OPENAI, &stop).tools, [(FULL.to_owned(), peek())]);
+    assert!(!f.call(member, &stop, false).1);
+    let pid = f.pids()[0].clone();
+    assert!(crate::mcp_tools::offer(&f.dir, 1, OPENAI, &stop).tools.is_empty());
+    assert_eq!(f.call(member, &stop, true), answer(2, &pid));
+    assert_eq!(f.pids().len(), 1);
+    procs::end_member(member);
+}
+
 /// Two calls of one member go to one process: one handshake, a list
 /// before each call, each request its own id, and each call's params the
 /// bytes pinned before the card. Another member gets a process of its

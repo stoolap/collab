@@ -2349,7 +2349,7 @@ mod tests {
         let db = stoolap::Database::open("memory://").unwrap();
         crate::store::init_schema(&db).unwrap();
         let s = crate::store::Session::new(db).unwrap();
-        crate::runtime::forward::list(&s, Some(&dir), member, &AtomicBool::new(false), drop);
+        crate::runtime::forward::list(&s, Some(&dir), 0, member, &AtomicBool::new(false), drop);
         crate::runtime::forward::asked(member, Some(&dir), "r1", "c1", full, &args).unwrap();
         let mut child = Command::new("true").stdin(std::process::Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();

@@ -169,8 +169,8 @@ struct Own {
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
     rejected_images: super::turn::RejectedImages,
-    /// turn::Member's `mcp`.
-    mcp: Option<PathBuf>,
+    /// The person's MCP server settings and the project's identity.
+    mcp: Option<(PathBuf, u64)>,
     /// A new session that has sent nothing: its first turn adds the MCP
     /// tools the person approved to its tools, which then stay as they
     /// are for the session.
@@ -423,7 +423,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         instructions,
         specs,
         no_images: None,
-        mcp: l.hub.and_then(|h| h.mcp()).map(Path::to_owned),
+        mcp: l.hub.and_then(|h| h.mcp()).map(|dir| (dir.to_owned(), crate::platform::paths::project_id(&l.paths.root))),
         mcp_due,
         web_ok: false,
         place: l.place.to_owned(),
@@ -894,11 +894,11 @@ fn run(
 /// the turn ended: /stop came first (the next turn tries again), or the
 /// tools could not be kept.
 fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) -> bool {
-    let Some(dir) = own.mcp.as_deref() else {
+    let Some((dir, project)) = &own.mcp else {
         own.mcp_due = false;
         return true;
     };
-    let mut offer = crate::mcp_tools::offer(dir, crate::mcp_tools::OPENAI, stop);
+    let mut offer = crate::mcp_tools::offer(dir, *project, crate::mcp_tools::OPENAI, stop);
     for notice in offer.notices.drain(..) {
         emit(AgentEvent::McpNotice(notice));
     }
@@ -985,7 +985,7 @@ fn turn(
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
         rejected_images: &mut own.rejected_images,
-        mcp: own.mcp.as_deref(),
+        mcp: own.mcp.as_ref().map(|(dir, project)| (dir.as_path(), *project)),
         answers,
         stop,
         live: &own.live,

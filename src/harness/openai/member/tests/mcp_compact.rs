@@ -25,7 +25,7 @@ impl Fixture {
         let work = tempfile::tempdir().unwrap();
         let mcp = work.path().join("mcp");
         let (mut own, items) = own_of(url, None, db.clone(), Box::new(auth::Token("sk-test".into())), "s1", work.path(), &mpsc::channel().0);
-        own.mcp = Some(mcp.clone());
+        own.mcp = Some((mcp.clone(), crate::platform::paths::project_id(work.path())));
         Self { own, items, db, work, mcp }
     }
 
@@ -45,13 +45,67 @@ impl Fixture {
     fn reopen(&mut self) {
         let (mut own, items) =
             own_of(&self.own.url, None, self.db.clone(), Box::new(auth::Token("sk-test".into())), "s1", self.work.path(), &mpsc::channel().0);
-        own.mcp = Some(self.mcp.clone());
+        own.mcp = self.own.mcp.clone();
         (self.own, self.items) = (own, items);
     }
 }
 
 fn offered(body: &Value) -> Vec<Value> {
     super::super::super::turn::mcp_specs(&serde_json::value::to_raw_value(&body["tools"]).unwrap())
+}
+
+#[test]
+fn a_project_switch_changes_openai_tools_only_at_a_successful_compaction() {
+    let (url, got) = server(vec![
+        Some(answer("initial summary")),
+        Some(answer("with the tool")),
+        Some(answer("")),
+        Some(answer("")),
+        Some(answer("still with the tool")),
+        Some(answer("off summary")),
+        Some(answer("without the tool")),
+        Some(answer("still without the tool")),
+        Some(answer("on summary")),
+        Some(answer("with the tool again")),
+    ]);
+    let mut f = Fixture::new(&url);
+    let (mcp_url, log) = serve(recorded("call_json"));
+    mcp_config::save(&f.mcp, "fixture", &mcp_url, None, &[echo()]).unwrap();
+    let project = crate::platform::paths::project_id(&f.own.root);
+    let running = AtomicBool::new(false);
+    f.run(None, &running);
+    f.run(Some("first"), &running);
+    let previous = f.own.store.prompt_of("s1").unwrap();
+    let requests = log.lock().unwrap().len();
+    mcp_config::set_project_disabled(&f.mcp, "fixture", project, true).unwrap();
+
+    f.reopen();
+    let reply = reply_id(&f.items).unwrap();
+    let (_, _, missing) = fork(&f.own.store, "s1", &reply, || "project-switch-rewind".into()).unwrap();
+    assert!(missing.is_none());
+    assert_eq!(f.own.store.prompt_of("project-switch-rewind").unwrap(), previous);
+    let failed = f.run(None, &running);
+    assert!(!failed.iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+    assert_eq!(f.own.store.prompt_of("s1").unwrap(), previous);
+    f.run(Some("continue after failure"), &running);
+    assert!(f.run(None, &running).iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+    f.run(Some("the server is off"), &running);
+    assert_eq!(log.lock().unwrap().len(), requests);
+
+    mcp_config::set_project_disabled(&f.mcp, "fixture", project, false).unwrap();
+    f.reopen();
+    f.run(Some("continue before compaction"), &running);
+    assert!(f.run(None, &running).iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+    f.run(Some("the server is on"), &running);
+    let got = got.lock().unwrap();
+    assert_eq!(got.len(), 10);
+    for index in [0, 6, 7, 8] {
+        assert!(offered(&got[index]).is_empty(), "request {index}");
+    }
+    for index in [1, 2, 3, 4, 5, 9] {
+        assert_eq!(offered(&got[index])[0]["name"], FIXTURE, "request {index}");
+    }
+    assert_eq!(f.own.store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(f.own.specs.get()));
 }
 
 #[test]

@@ -38,7 +38,7 @@ fn wait_until(ready: impl Fn() -> bool) {
 }
 
 fn list(store: &Session, dir: Option<&Path>, name: &str, closing: &AtomicBool) -> Vec<Value> {
-    super::list(store, dir, name, closing, drop)
+    super::list(store, dir, 0, name, closing, drop)
 }
 
 /// The fake server `fixture` with the echo tool approved, its token fake.
@@ -340,14 +340,14 @@ fn stopping_the_second_server_s_discovery_still_delivers_the_first_server_s_appr
     let s = store();
     let stop = AtomicBool::new(false);
     let mut notices = Vec::new();
-    let interrupted = super::list(&s, Some(&dir), member, &stop, |note| notices.push(note));
+    let interrupted = super::list(&s, Some(&dir), 0, member, &stop, |note| notices.push(note));
     assert!(interrupted.is_empty());
     assert!(matches!(s.mcp_offered(member).unwrap(), Offered::Due));
     assert_eq!(requests(&first_log, "tools/list"), 1);
     assert_eq!(requests(&second_log, "tools/list"), 1);
     assert!(matches!(&notices[..], [DiscoveryNotice::Withdrawal(note), DiscoveryNotice::Change(_)]
         if note.contains("collab mcp-server revoke fixture fixture_echo")));
-    let next = super::list(&s, Some(&dir), member, &stop, |note| notices.push(note));
+    let next = super::list(&s, Some(&dir), 0, member, &stop, |note| notices.push(note));
     assert_eq!(next.len(), 1);
     assert_eq!(next[0]["name"], "later__fixture_echo");
     assert_eq!(notices.len(), 3, "the warning already reached the stream; only the change reaches the hub again");
@@ -397,6 +397,32 @@ fn no_server_lists_nothing() {
     let stop = AtomicBool::new(false);
     assert!(list(&s, Some(&disk.path().join("mcp")), "mcp-empty-settings", &stop).is_empty());
     assert!(list(&s, None, "mcp-no-settings", &stop).is_empty());
+}
+
+#[test]
+fn project_switch_keeps_forwarded_offers_until_a_new_conversation() {
+    let disk = tempfile::tempdir().unwrap();
+    let dir = disk.path().join("mcp");
+    let log = fixture(&dir);
+    let (here, other) = (store(), store());
+    let stop = AtomicBool::new(false);
+    let offer = |store: &Session, project, name| super::list(store, Some(&dir), project, name, &stop, drop);
+    let previous = offer(&here, 1, "project-switch-kept");
+    assert_eq!(previous.len(), 1);
+    mcp_config::set_project_disabled(&dir, "fixture", 1, true).unwrap();
+    assert_eq!(offer(&here, 1, "project-switch-kept"), previous);
+    assert!(offer(&here, 1, "project-switch-empty").is_empty());
+    assert_eq!(requests(&log, "tools/list"), 1);
+    assert_eq!(offer(&other, 2, "project-switch-other"), previous);
+    assert_eq!(requests(&log, "tools/list"), 2);
+
+    mcp_config::set_project_disabled(&dir, "fixture", 1, false).unwrap();
+    // The provider can ask again before it returns its session ID.
+    assert!(offer(&here, 1, "project-switch-empty").is_empty());
+    assert_eq!(requests(&log, "tools/list"), 2);
+    here.forget_session("project-switch-empty").unwrap();
+    assert_eq!(offer(&here, 1, "project-switch-empty"), previous);
+    assert_eq!(requests(&log, "tools/list"), 3);
 }
 
 #[test]

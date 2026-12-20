@@ -346,8 +346,8 @@ impl Member<'_> {
         // neither
         let web = has_web(self.specs) && web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
         let mut offer = match self.mcp {
-            Some(dir) if !self.store.mcp_refused(&self.session).map_err(|e| format!("collab cannot read the session's MCP refusal: {e}"))? => {
-                Some(crate::mcp_tools::offer(dir, crate::mcp_tools::OPENAI, self.stop))
+            Some((dir, project)) if !self.store.mcp_refused(&self.session).map_err(|e| format!("collab cannot read the session's MCP refusal: {e}"))? => {
+                Some(crate::mcp_tools::offer(dir, project, crate::mcp_tools::OPENAI, self.stop))
             }
             _ => None,
         };

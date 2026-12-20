@@ -20,6 +20,10 @@ fn no_stop() -> AtomicBool {
     AtomicBool::new(false)
 }
 
+fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
+    super::offer(dir, 0, ns, stop)
+}
+
 /// `pinned` checked and sent, as `run` sends it, in a new conversation.
 fn sent(dir: &Path, pinned: &Pinned) -> Result<mcp::CallResult, mcp::Error> {
     let reach = check(dir, pinned).unwrap();
@@ -437,7 +441,7 @@ fn mcp_change_is_once_per_group_and_definition_set_across_members_clear_and_reop
     hub.set_listener(tx);
     let forwarded = |hub: &Hub, db: &Database, name: &str| {
         let store = Session::new(db.clone()).unwrap();
-        forward::list(&store, Some(&dir), name, &no_stop(), |notice| {
+        forward::list(&store, Some(&dir), 0, name, &no_stop(), |notice| {
             let forward::DiscoveryNotice::Change(change) = notice else { panic!("unexpected withdrawal") };
             hub.mcp_change(change);
         })

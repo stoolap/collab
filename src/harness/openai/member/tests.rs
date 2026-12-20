@@ -2325,7 +2325,7 @@ fn a_new_session_s_first_turn_offers_the_approved_mcp_tools() {
     let work = tempfile::tempdir().unwrap();
     let settings = work.path().join("mcp");
     let (mut own, items) = own_of("http://127.0.0.1:1/v1/responses", None, db, Box::new(auth::Token("sk-test".into())), "s1", work.path(), &tx);
-    (own.mcp, own.mcp_due) = (Some(settings.clone()), true);
+    (own.mcp, own.mcp_due) = (Some((settings.clone(), 0)), true);
     let before = own.specs.get().to_owned();
     let mut events = Vec::new();
     assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |e| events.push(e)));
@@ -2345,6 +2345,34 @@ fn a_new_session_s_first_turn_offers_the_approved_mcp_tools() {
     assert_eq!(mcp, [super::super::turn::mcp_spec("mcp__fixture__fixture_echo", &echo())]);
     assert_eq!(own.specs.get(), tools_with(true, false, &mcp, false, false, false, false).get());
     assert_eq!(own.store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(own.specs.get()));
+}
+
+#[test]
+fn a_new_openai_session_omits_project_disabled_mcp_without_discovery() {
+    use crate::mcp::fake::{echo, recorded, serve};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let dir = work.path().join("mcp");
+    let (url, log) = serve(recorded("call_json"));
+    crate::mcp_config::save(&dir, "fixture", &url, None, &[echo()]).unwrap();
+    let make = |root, session| {
+        let (mut own, items) =
+            own_of("http://127.0.0.1:1/v1/responses", None, db.clone(), Box::new(auth::Token("fake".into())), session, root, &mpsc::channel().0);
+        (own.mcp, own.mcp_due) = (Some((dir.clone(), crate::platform::paths::project_id(root))), true);
+        (own, items)
+    };
+    crate::mcp_config::set_project_disabled(&dir, "fixture", crate::platform::paths::project_id(work.path()), true).unwrap();
+    let (mut off, items) = make(work.path(), "project-off");
+    let stop = AtomicBool::new(false);
+    assert!(offer_mcp(&mut off, &items, &stop, &mut |_| {}));
+    assert!(super::super::turn::mcp_specs(&off.specs).is_empty());
+    assert!(log.lock().unwrap().is_empty());
+
+    let (mut on, items) = make(&work.path().join("other-project"), "project-on");
+    assert!(offer_mcp(&mut on, &items, &stop, &mut |_| {}));
+    assert_eq!(super::super::turn::mcp_specs(&on.specs).len(), 1);
+    assert!(!log.lock().unwrap().is_empty());
 }
 
 /// collab stops after a new session kept its tools, before its first
@@ -2372,14 +2400,14 @@ fn a_restart_before_the_first_request_offers_the_mcp_tools() {
     let (url, _log) = serve(recorded("call_json"));
     crate::mcp_config::save(&settings, "fixture", &url, None, &[echo()]).unwrap();
     let (mut own, items) = own_of("http://127.0.0.1:1/v1/responses", None, db.clone(), Box::new(auth::Token("sk-test".into())), "s1", work.path(), &tx);
-    (own.mcp, own.mcp_due) = (Some(settings.clone()), true);
+    (own.mcp, own.mcp_due) = (Some((settings.clone(), 0)), true);
     assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
     assert_eq!(super::super::turn::mcp_specs(&own.specs).len(), 1);
 
     // stopped again; the person removed the server before the next start
     crate::mcp_config::remove(&settings, "fixture").unwrap();
     let (mut own, items) = own_of("http://127.0.0.1:1/v1/responses", None, db, Box::new(auth::Token("sk-test".into())), "s1", work.path(), &tx);
-    (own.mcp, own.mcp_due) = (Some(settings), prompt(&store, "s1", &items, || unreachable!()).unwrap().2);
+    (own.mcp, own.mcp_due) = (Some((settings, 0)), prompt(&store, "s1", &items, || unreachable!()).unwrap().2);
     assert!(own.mcp_due && offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
     assert_eq!((own.specs.get(), own.store.prompt_of("s1").unwrap().unwrap().1.as_deref()), (specs.get(), Some(specs.get())));
 }

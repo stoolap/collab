@@ -86,6 +86,8 @@ pub struct Offer {
     pub notes: Vec<String>,
     /// Discovery could not reach or read at least one configured server.
     pub(crate) unavailable: bool,
+    /// The project intentionally left a registered server out of the offer.
+    pub(crate) excluded: bool,
     /// Approval changes are not part of the list. Deliver these even if
     /// /stop discards the tools and the ordinary discovery notes.
     pub notices: Vec<String>,
@@ -130,7 +132,7 @@ impl ToolChange {
 /// A tool whose schema is not of type object is not offered: the model's
 /// service may refuse it. Nor is one whose full name is longer than
 /// `mcp::NAME_MAX`, nor either of two tools with one full name.
-pub fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
+pub(crate) fn offer(dir: &Path, project: u64, ns: &str, stop: &AtomicBool) -> Offer {
     let mut offer = Offer::default();
     let servers = match mcp_config::list(dir) {
         Ok(servers) => servers,
@@ -140,8 +142,21 @@ pub fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
             return offer;
         }
     };
+    // A project switch is not a global removal: keep running processes.
     mcp::procs::sweep(dir, &servers.iter().map(|(_, s)| s.registration()).collect::<Vec<_>>());
     for (name, server) in servers {
+        match mcp_config::project_disabled(dir, &name, project) {
+            Ok(false) => {}
+            Ok(true) => {
+                offer.excluded = true;
+                continue;
+            }
+            Err(e) => {
+                offer.unavailable = true;
+                offer.notes.push(format!("No MCP tool is offered from {name}: {e}"));
+                continue;
+            }
+        }
         // a local server's tools as the person approved them: its process
         // starts at a call only
         let tools = match server.command() {

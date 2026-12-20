@@ -93,7 +93,7 @@ pub(crate) enum DiscoveryNotice {
 /// those kept; one from before collab kept offers gets none. With no
 /// `dir` nothing is asked. The member's revoke, `closing` set or
 /// `stop_all` end the servers' answers.
-pub(crate) fn list(store: &Session, dir: Option<&Path>, name: &str, closing: &AtomicBool, mut notice: impl FnMut(DiscoveryNotice)) -> Vec<Value> {
+pub(crate) fn list(store: &Session, dir: Option<&Path>, project: u64, name: &str, closing: &AtomicBool, mut notice: impl FnMut(DiscoveryNotice)) -> Vec<Value> {
     // a new offer's titles come with it; a kept one's are read below
     let mut titles = None;
     let tools: Vec<Tool> = match store.mcp_offered(name) {
@@ -109,7 +109,7 @@ pub(crate) fn list(store: &Session, dir: Option<&Path>, name: &str, closing: &At
                 if closing.load(Ordering::SeqCst) {
                     stop.store(true, Ordering::SeqCst);
                 }
-                let offer = mcp_tools::offer(dir, COLLAB, &stop);
+                let offer = mcp_tools::offer(dir, project, COLLAB, &stop);
                 listing().retain(|(_, s)| !Arc::ptr_eq(s, &stop));
                 for note in offer.notices {
                     notice(DiscoveryNotice::Withdrawal(note));
@@ -128,8 +128,9 @@ pub(crate) fn list(store: &Session, dir: Option<&Path>, name: &str, closing: &At
                         offer.tools.into_iter().map(|(full, tool)| Tool { name: full, ..tool }).collect()
                     }
                 };
-                // nothing to keep: a resume then gets none, as it began
-                if !stopped && (!tools.is_empty() || !offer.notes.is_empty() || has_changes) {
+                // Keep an intentional empty offer too, even if tools/list
+                // comes again before the provider has given us a session ID.
+                if !stopped && (!tools.is_empty() || !offer.notes.is_empty() || has_changes || offer.excluded) {
                     // a Vec of Tool always writes as JSON
                     let json = serde_json::to_string(&tools).unwrap_or_else(|_| "[]".into());
                     if let Err(e) = store.mcp_offer_set(name, &json, &offer.notes.join("\n")) {

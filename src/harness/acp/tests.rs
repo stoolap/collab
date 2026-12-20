@@ -453,7 +453,7 @@ fn tool_call_cost() {
     crate::mcp_config::save(&dir, "fixture", &url, None, &[crate::mcp::fake::echo()]).unwrap();
     let db = stoolap::Database::open("memory://").unwrap();
     crate::store::init_schema(&db).unwrap();
-    crate::runtime::forward::list(&crate::store::Session::new(db).unwrap(), Some(&dir), "ann", &std::sync::atomic::AtomicBool::new(false), drop);
+    crate::runtime::forward::list(&crate::store::Session::new(db).unwrap(), Some(&dir), 0, "ann", &std::sync::atomic::AtomicBool::new(false), drop);
     let update = json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "call_mcp_tool",
         "rawInput": {"ServerName": "collab", "ToolName": "fixture__fixture_echo", "Arguments": {"text": "hi"}}});
     let shown: Shown = Box::new(|tool, input| crate::runtime::forward::acp_line("ann", tool, input));

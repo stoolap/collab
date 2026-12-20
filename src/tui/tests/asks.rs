@@ -767,7 +767,7 @@ fn an_mcp_card_and_its_line_name_the_server_and_the_tool() {
     crate::mcp_config::save(&dir, "fixture", &url, None, &[crate::mcp::fake::echo()]).unwrap();
     let db = stoolap::Database::open("memory://").unwrap();
     crate::store::init_schema(&db).unwrap();
-    crate::runtime::forward::list(&crate::store::Session::new(db).unwrap(), Some(&dir), "alice", &AtomicBool::new(false), drop);
+    crate::runtime::forward::list(&crate::store::Session::new(db).unwrap(), Some(&dir), 0, "alice", &AtomicBool::new(false), drop);
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Antigravity;
     let input = serde_json::json!({"ServerName": "collab", "ToolName": "fixture__fixture_echo", "Arguments": {"text": "hi"}});

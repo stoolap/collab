@@ -105,9 +105,9 @@ pub struct Member<'a> {
     /// with this reason after it.
     pub no_images: &'a mut Option<String>,
     pub(super) rejected_images: &'a mut RejectedImages,
-    /// The person's MCP server settings (mcp_config::directory): none,
-    /// no MCP tool is called.
-    pub mcp: Option<&'a Path>,
+    /// The person's MCP server settings and the project whose new offers
+    /// use them. With none, no personal MCP tool is called.
+    pub mcp: Option<(&'a Path, u64)>,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
     /// Its mode as collab sets it now, over the settings' mode: each call
@@ -439,7 +439,7 @@ impl Member<'_> {
             store: self.store,
             tools: &mut *self.tools,
             no_images: self.no_images.as_deref(),
-            mcp: self.mcp,
+            mcp: self.mcp.map(|(dir, _)| dir),
             mcp_spec: &spec_of,
             answers: self.answers,
             stop: self.stop,
