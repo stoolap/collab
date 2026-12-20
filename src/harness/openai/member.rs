@@ -117,7 +117,7 @@ fn kept_tools(kept: Option<String>) -> Box<RawValue> {
 /// `tools_with` no MCP tool: a session's tools before its first turn
 /// offers them.
 fn tools(images: bool, web: bool) -> Box<RawValue> {
-    tools_with(images, web, &[], false)
+    tools_with(images, web, &[], false, false)
 }
 
 /// The tools the model is given: its own (view_image if `images`), then
@@ -125,18 +125,25 @@ fn tools(images: bool, web: bool) -> Box<RawValue> {
 /// then `mcp`, the MCP tools' specs; then the service's web search if
 /// `web`. Made the same for a turn, a turn in plan mode and a side
 /// question, so the prompt cache serves all.
-fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool) -> Box<RawValue> {
+fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_status: bool) -> Box<RawValue> {
     let mut collab: Vec<Value> = prompt::collab_tools(images, questions)
         .iter()
         .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
         .collect();
+    if job_status && let Ok(spec) = serde_json::from_str(prompt::JOB_STATUS) {
+        collab.push(spec);
+    }
     collab.extend_from_slice(mcp);
     super::turn::specs(&collab, images, web)
 }
 
 fn has_questions(specs: &RawValue) -> bool {
+    has_function(specs, "ask")
+}
+
+fn has_function(specs: &RawValue, name: &str) -> bool {
     serde_json::from_str::<Vec<Value>>(specs.get())
-        .is_ok_and(|list| list.iter().any(|t| t["type"] == "namespace" && t["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "ask"))))
+        .is_ok_and(|list| list.iter().any(|t| t["type"] == "namespace" && t["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == name))))
 }
 
 /// What the thread works with, made before it starts so a failure is the
@@ -153,6 +160,7 @@ struct Own {
     instructions: String,
     specs: Box<RawValue>,
     questions: bool,
+    job_status: bool,
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
     rejected_images: super::turn::RejectedImages,
@@ -385,7 +393,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
         let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
         let instructions = prompt::instructions_with_skills(&instruction_base(web, true), l.name, l.place, l.dir, &l.paths.root, skills.prompt());
-        (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some()))
+        (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some(), items.is_empty()))
     })?;
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -407,6 +415,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         rejected_images: super::turn::RejectedImages::load(&store, &session)?,
         session,
         instructions,
+        job_status: has_function(&specs, "job_status"),
         specs,
         questions,
         no_images: None,
@@ -898,7 +907,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
         emit(AgentEvent::Text(format!("[collab] {note}\n")));
     }
     let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
-    let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp, own.questions);
+    let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp, own.questions, own.job_status);
     // a start before this one may have kept an offer: this one replaces it
     if specs.get() != own.specs.get() {
         if let Err(e) = own.store.prompt_set(&own.session, &own.instructions, Some(specs.get())) {
@@ -959,7 +968,7 @@ fn turn(
         tools: &mut own.collab,
         instructions: &mut own.instructions,
         specs: &mut own.specs,
-        fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, own.questions)),
+        fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, own.questions, own.job_status)),
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
         rejected_images: &mut own.rejected_images,

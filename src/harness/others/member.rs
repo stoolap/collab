@@ -135,8 +135,11 @@ fn message(v: &Value) -> Box<RawValue> {
 /// The tools the model is given, as Chat Completions takes them: a command
 /// and a patch, then collab's in `mcp::TOOLS`'s order, but `wait` and, with
 /// no `questions`, `ask`. No image tool: no image goes to an endpoint.
-fn tools(questions: bool) -> io::Result<Box<RawValue>> {
-    let own: Vec<Value> = serde_json::from_str(&format!("[{}]", prompt::OWN_TOOLS)).map_err(io::Error::other)?;
+fn tools(questions: bool, job_status: bool) -> io::Result<Box<RawValue>> {
+    let mut own: Vec<Value> = serde_json::from_str(&format!("[{}]", prompt::OWN_TOOLS)).map_err(io::Error::other)?;
+    if job_status {
+        own.push(serde_json::from_str(prompt::JOB_STATUS).map_err(io::Error::other)?);
+    }
     let own = own.iter().map(|t| (&t["name"], &t["description"], &t["parameters"]));
     let collab = prompt::collab_tools(true, questions);
     let list: Vec<Value> = own
@@ -207,7 +210,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     let skills = crate::harness::native::skills::discover(user.as_deref(), l.dir, &l.paths.root);
     let (instructions, specs) = prompt_kept(&store, &session, || {
         let fresh = prompt::instructions_with_skills(BASE, l.name, l.place, l.dir, &l.paths.root, skills.prompt());
-        Ok((fresh, tools(items.is_empty() && l.hub.is_some())?))
+        Ok((fresh, tools(items.is_empty() && l.hub.is_some(), items.is_empty())?))
     })?;
     let questions = has_questions(&specs);
     let own = Own {

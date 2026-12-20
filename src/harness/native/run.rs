@@ -384,6 +384,15 @@ impl Runner<'_> {
         if let Some(pinned) = pinned {
             return self.mcp(p, args, mode, pinned, emit);
         }
+        if p.name == "job_status" {
+            let id = args["id"].as_str().unwrap_or_default();
+            let lines = args.get("lines").map(|n| n.as_u64().unwrap_or(0));
+            return match self.jobs.map(|jobs| jobs.status(id, lines, self.stop)) {
+                Some(Ok(text)) => Output { text, is_error: false },
+                Some(Err(why)) => error(format!("job_status refused: {why}")),
+                None => error("job_status refused: this session runs no background jobs.".into()),
+            };
+        }
         // the member's own job: stopping it twice changes nothing, not kept
         if p.name == "stop_job" {
             let id = args["id"].as_str().unwrap_or_default();

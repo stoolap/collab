@@ -82,6 +82,22 @@ impl Session {
         Ok(self.call_finish.execute((session, call, result, is_error))? == 1)
     }
 
+    /// Keeps a job's outcome separately from the message delivered to the member.
+    pub(crate) fn job_done(&self, session: &str, call: &str, result: &str, is_error: bool, end: &str) -> Result<()> {
+        self.db.execute(
+            "UPDATE calls SET status = 'done', result = $3, is_error = $4, job_end = $5 WHERE session = $1 AND call = $2 AND tool = 'job' AND status = 'started'",
+            (session, call, result, is_error, end),
+        )?;
+        Ok(())
+    }
+
+    /// None for an unknown job; an empty outcome for a job without kept details.
+    pub(crate) fn job_end(&self, session: &str, call: &str) -> Result<Option<String>> {
+        let mut rows = self.db.query("SELECT job_end FROM calls WHERE session = $1 AND call = $2 AND tool = 'job'", (session, call))?;
+        let found = rows.advance().then(|| text(rows.current_row(), 0).to_owned());
+        rows.error().map_or(Ok(found), Err)
+    }
+
     /// The `tool` calls kept as started and never done: (session, call,
     /// group), for collab's start to look at before members resume.
     pub fn calls_started(&self, tool: &str, out: &mut Vec<OpenCall>) -> Result<()> {

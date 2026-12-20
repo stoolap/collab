@@ -112,6 +112,64 @@ fn pids(f: &Path) -> (i32, i32) {
 const GROUP: &str = "sleep 300 & echo $$ $! > pids; sleep 300";
 
 #[test]
+fn job_status_is_scoped_and_does_not_consume_the_end() {
+    let f = fixture();
+    let stop = AtomicBool::new(false);
+    let (id, path) = f.start("printf 'one\n'; printf 'two\n' >&2; printf three; exit 3", Duration::from_secs(5));
+    f.ended();
+    let (other, _) = on(&f.db, f.out.path(), "another-member");
+    let foreign = other.status(&id, None, &stop).unwrap_err();
+    assert_eq!(foreign, other.status(&id, Some(1), &stop).unwrap_err());
+    assert!(foreign.contains("no background job"));
+    let shown = f.jobs.status(&id, Some(2), &stop).unwrap();
+    assert!(shown.contains("Ended. Exit code: 3. Elapsed:"), "{shown}");
+    assert!(shown.contains("Lines in file: 3.\ntwo\nthree"), "{shown}");
+    assert_eq!(f.one().id, id);
+    f.store().items_add_told("s", &[item()], &[&id]).unwrap();
+    let (resumed, _) = on(&f.db, f.out.path(), "s");
+    assert_eq!(resumed.status(&id, Some(2), &stop).unwrap(), shown);
+    std::fs::remove_file(path).unwrap();
+    assert!(resumed.status(&id, None, &stop).unwrap().contains("Log unavailable"));
+}
+
+#[test]
+fn job_status_distinguishes_running_success_stopped_and_timeout() {
+    let f = fixture();
+    let stop = AtomicBool::new(false);
+    let (id, _) = f.start("sleep 30", Duration::from_secs(60));
+    assert!(f.jobs.status(&id, None, &stop).unwrap().contains("Running. Elapsed:"));
+    f.jobs.stop(&id, Why::Member).unwrap();
+    f.ended();
+    assert!(f.jobs.status(&id, None, &stop).unwrap().contains("Stopped. Elapsed:"));
+    let (id, _) = f.start("sleep 30", Duration::from_millis(25));
+    f.ended();
+    assert!(f.jobs.status(&id, None, &stop).unwrap().contains("Timed out. Limit: 25 ms. Elapsed:"));
+    let (id, _) = f.start("printf 'done\n'", Duration::from_secs(5));
+    f.ended();
+    let shown = f.jobs.status(&id, None, &stop).unwrap();
+    assert!(shown.contains("Ended. Exit code: 0.") && shown.ends_with("Lines in file: 1.\ndone\n"), "{shown}");
+}
+
+#[test]
+fn stop_interrupts_job_status_before_it_starts_and_while_waiting_on_jobs() {
+    let f = fixture();
+    let stop = AtomicBool::new(true);
+    assert!(f.jobs.status("b123456", None, &stop).unwrap_err().contains("stopped the turn"));
+    stop.store(false, Ordering::Release);
+    std::thread::scope(|scope| {
+        let held = lock(&f.jobs.0.running);
+        let (tx, rx) = mpsc::channel();
+        let (jobs, stop) = (&f.jobs, &stop);
+        scope.spawn(move || tx.send(jobs.status("b123456", None, stop)).unwrap());
+        std::thread::sleep(Duration::from_millis(20));
+        stop.store(true, Ordering::Release);
+        let result = rx.recv_timeout(Duration::from_secs(1));
+        drop(held);
+        assert!(result.unwrap().unwrap_err().contains("stopped the turn"));
+    });
+}
+
+#[test]
 fn a_job_returns_at_once_and_its_end_is_read_once() {
     let f = fixture();
     let command = "echo one; sleep 0.3; echo two; exit 3";

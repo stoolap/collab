@@ -55,7 +55,7 @@ pub(super) const SCHEMA: &[&str] = &[
     // the same call delivered again is answered, not run again; a command's group (pgid, its leader's start) once it runs;
     // is_error: what the tool answered was an error (done is not success)
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
-     status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
+     status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER, job_end TEXT)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
     // the person's MCP tools collab's own server lists to a member's
     // conversation (a JSON array), fixed at its first list; notes: on
@@ -163,6 +163,7 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE turns ADD COLUMN output INTEGER",
         // an OpenAI session's tools' JSON, kept with its instructions; none: a session from before, sent the tools of then
         "ALTER TABLE openai_prompts ADD COLUMN tools TEXT",
+        "ALTER TABLE calls ADD COLUMN job_end TEXT",
         // a task done with no commit: nothing of it merges
         "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
         "ALTER TABLE tasks ADD COLUMN delivery INTEGER",

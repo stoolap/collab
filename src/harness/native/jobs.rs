@@ -35,6 +35,8 @@ use crate::platform::proc;
 use crate::runtime::agents::{AgentEvent, JobOutcome, JobResult, JobSource, NativeJob};
 use crate::store::Session;
 
+mod status;
+
 /// The most jobs a member runs at once: a test run, a CI watch and two
 /// servers.
 pub const MOST: usize = 4;
@@ -54,7 +56,7 @@ const SHOWN: usize = 200;
 const KEPT: usize = 8;
 
 /// Who stopped a job before it ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Why {
     /// The member, with stop_job.
     Member,
@@ -64,11 +66,27 @@ pub enum Why {
     Closed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum End {
     Exited(Option<i32>),
     TimedOut(u64),
     Stopped(Why),
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Completion {
+    end: End,
+    elapsed_ms: u64,
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn keep_end(kept: &Kept, id: &str, text: &str, end: End, ran: Duration) {
+    if let Ok(details) = serde_json::to_string(&Completion { end, elapsed_ms: millis(ran) }) {
+        let _ = kept.db.job_done(&kept.session, id, text, end != End::Exited(Some(0)), &details);
+    }
 }
 
 /// A job's end that the member has not read.
@@ -359,16 +377,17 @@ impl Jobs {
         }
         // each end is read before the store is locked: no sink is held
         // while it writes
-        let ends: Vec<String> = running
+        let ends: Vec<_> = running
             .iter()
             .map(|job| {
                 lock(&job.stop).get_or_insert(Why::Closed);
-                ended(job, End::Stopped(Why::Closed), job.since.elapsed()).0
+                let ran = job.since.elapsed();
+                (ended(job, End::Stopped(Why::Closed), ran).0, ran)
             })
             .collect();
         let kept = lock(&self.0.store);
-        for (job, text) in running.iter().zip(&ends) {
-            let _ = kept.db.call_done(&kept.session, &job.id, text, true);
+        for (job, (text, ran)) in running.iter().zip(&ends) {
+            keep_end(&kept, &job.id, text, End::Stopped(Why::Closed), *ran);
         }
         drop(kept);
         let pids: Vec<u32> = running.iter().map(|r| r.pid).collect();
@@ -540,7 +559,8 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
         let _ = inner.tx.send((inner.ix, AgentEvent::JobFinished { id: id.to_owned(), result: JobResult::Stopped, jobs: listed(&running) }));
         return;
     }
-    let (text, log) = ended(&job, end, start.elapsed());
+    let ran = start.elapsed();
+    let (text, log) = ended(&job, end, ran);
     let is_error = end != End::Exited(Some(0));
     let result = if matches!(end, End::Stopped(_)) {
         JobResult::Stopped
@@ -551,13 +571,10 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
     };
     let event = AgentEvent::JobFinished { id: id.to_owned(), result, jobs: listed(&running) };
     let _ = inner.tx.send((inner.ix, event));
-    drop(running);
     // one the store cannot keep done is still read: its row is told from
     // started, and a restart before that says its end is unknown
-    {
-        let kept = lock(&inner.store);
-        let _ = kept.db.call_done(&kept.session, id, &text, is_error);
-    }
+    keep_end(&lock(&inner.store), id, &text, end, ran);
+    drop(running);
     lock(&inner.inbox).push(Ended { id: id.to_owned(), text, path: job.path });
     let _ = inner.tx.send((inner.ix, AgentEvent::JobEnded));
 }

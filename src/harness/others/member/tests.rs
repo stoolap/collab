@@ -185,7 +185,7 @@ fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &s
         home: home.into(),
         session: session.into(),
         system: system(BASE),
-        specs: tools(false).unwrap(),
+        specs: tools(false, false).unwrap(),
         model: Some(model.into()),
         mode: "auto".into(),
         live: Arc::new(Live::default()),
@@ -823,15 +823,18 @@ fn a_session_keeps_its_first_prompt_after_collab_s_changes() {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let store = Session::new(db).unwrap();
-    let old = || Ok(("old instructions".to_owned(), tools(false).unwrap()));
-    let new = || Ok(("new instructions".to_owned(), tools(true).unwrap()));
+    let old = || Ok(("old instructions".to_owned(), tools(false, false).unwrap()));
+    let new = || Ok(("new instructions".to_owned(), tools(true, true).unwrap()));
     let (text, specs) = prompt_kept(&store, "others-s1", old).unwrap();
     assert_eq!(text, "old instructions");
     // a later collab, its text and tools changed: the session sends what it kept
     let (text, kept) = prompt_kept(&store, "others-s1", new).unwrap();
     assert_eq!((text.as_str(), kept.get()), ("old instructions", specs.get()));
     // a new session takes the new ones
-    assert_eq!(prompt_kept(&store, "others-s2", new).unwrap().0, "new instructions");
+    let (text, specs) = prompt_kept(&store, "others-s2", new).unwrap();
+    assert_eq!(text, "new instructions");
+    assert!(specs.get().contains(r#""name":"job_status""#));
+    assert!(!kept.get().contains(r#""name":"job_status""#));
 }
 
 #[test]
@@ -853,14 +856,14 @@ fn a_failed_compaction_leaves_the_conversation_as_it_was() {
 
 #[test]
 fn a_session_keeps_its_tools_and_a_model_id_is_sent_as_json() {
-    let questions = tools(true).unwrap();
+    let questions = tools(true, false).unwrap();
     assert!(has_questions(&questions));
-    assert!(!has_questions(&tools(false).unwrap()));
+    assert!(!has_questions(&tools(false, false).unwrap()));
     let names: Vec<String> =
         serde_json::from_str::<Vec<Value>>(questions.get()).unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_owned()).collect();
     assert_eq!(names[..3], ["shell", "apply_patch", "stop_job"]);
     assert!(!names.iter().any(|n| n == "wait" || n == "view_image"));
-    let body = body(r#"a"b\c"#, &system("s"), &tools(false).unwrap(), &[], None);
+    let body = body(r#"a"b\c"#, &system("s"), &tools(false, false).unwrap(), &[], None);
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["model"], r#"a"b\c"#);
     assert_eq!(v["stream_options"], json!({"include_usage": true}));
@@ -882,7 +885,7 @@ fn body_cost() {
         ]
     };
     let items: Vec<Box<RawValue>> = (0..200).flat_map(round).collect();
-    let (system, specs) = (system(BASE), tools(true).unwrap());
+    let (system, specs) = (system(BASE), tools(true, false).unwrap());
     let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").expect("set loop count").parse().unwrap();
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
     let start = Instant::now();
