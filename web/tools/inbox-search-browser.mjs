@@ -1,24 +1,30 @@
 import assert from "node:assert/strict";
 import { corpusScene, installRecordingPage } from "./recording-browser.mjs";
 
-async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, root) {
-  const records = corpusScene(corpus, "browser-search-empty");
+function inboxGeometryScene(corpus, state, planAuthor = "sol") {
+  const records = corpusScene(corpus, `browser-search-${state}`);
   const frame = records.findLast(record => record.verb === "f").body;
   const visit = node => {
     const row = node.c?.find(child => child.p?.inboxRow);
-    if (row) node.c = ["answer", "approval", "review", null].map((state, i) => {
-      const name = ["carbon2", "sol", "astra", "fable"][i];
+    if (!row) return node.c?.forEach(visit);
+    node.c = ["answer", "approval", "review", null].map((decision, i) => {
+      const name = ["carbon2", planAuthor, "astra", "fable"][i];
       return { ...row, id: `${row.id}.${i}`, p: { ...row.p, key: i, mark: { ...row.p.mark, text: name, seed: name, palette: i },
         detail: ["Should we check the totals before sending the report?", "Review the new task list.", "The timing checks are ready to review.", "The export passed all checks."][i],
-        inboxRow: { ...row.p.inboxRow, name, kind: ["question", "plan", "review", "finding"][i], state, unread: i === 0 } } };
+        inboxRow: { ...row.p.inboxRow, name, kind: ["question", "plan", "review", "finding"][i], state: decision, unread: i < 2, count: 2 } } };
     });
-    else node.c?.forEach(visit);
+    node.p.selected = node.c[1].id;
   };
   for (const op of frame.ops) if (op[0] === "add") visit(op[4]);
+  return { records, frame };
+}
+
+async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, root) {
+  const { records, frame } = inboxGeometryScene(corpus, "empty");
   const close = (actual, expected, label) => assert.ok(Math.abs(actual - expected) <= 0.5, `${label}: ${actual}, expected ${expected}`);
   const measure = () => evaluate(`(() => {
     const root = ${root}, panel = root.querySelector('[data-id="layer.inbox"]');
-    const head = panel.querySelector('.cb-ov-head'), field = panel.querySelector('.cb-input'), body = panel.querySelector('.cb-ov-body');
+    const head = panel.querySelector('.cb-ov-head'), field = panel.querySelector('.cb-input');
     const box = el => el.getBoundingClientRect().toJSON(), style = el => getComputedStyle(el);
     const caret = el => [box(el).width, box(el).height, style(el).backgroundColor, style(el).display];
     const fieldCaret = field.querySelector('.cb-caret'), placeholder = field.querySelector('.cb-ed-ph');
@@ -42,7 +48,6 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
           tag.dataset.state === 'answer' ? '--theme-decision-band-blue' : '--theme-plan-approval-band') };
     });
     return { head: box(head), divider: style(head).backgroundSize, field: box(field), row: box(panel.querySelector('.cb-inbox-item')),
-      bodyInset: [style(body).paddingInlineStart, style(body).paddingInlineEnd],
       iconGap: placeholder && box(placeholder).left - box(field.querySelector('.cb-in-ic svg')).right,
       letter: box(letter), caretBox: box(fieldCaret), scrollBox: box(field.querySelector('.cb-ed-scroll')),
       fieldCaret: caret(fieldCaret), composerCaret: caret(root.querySelector('.cb-dock .cb-editor .cb-caret')),
@@ -58,7 +63,6 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
       await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
       const rest = await measure();
       assert.equal(rest.divider, "calc(100% - 28px) 1px");
-      assert.deepEqual(rest.bodyInset, width === 390 ? ["4px", "4px"] : ["10px", "10px"]);
       close(rest.field.left - rest.head.left, 14, "left edge matches the divider");
       close(rest.head.right - rest.field.right, 14, "right edge matches the divider");
       close(rest.field.height, 36, "field height");
@@ -110,6 +114,82 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
   console.log("My messages search, caret and decision tags line up at 1100 and 390 pixels");
 }
 
+async function verifyInboxRowEdges({ corpus, shots, send, evaluate, capture }, root) {
+  await send("Emulation.setDeviceMetricsOverride", { width: 900, height: 700, deviceScaleFactor: 1, mobile: false });
+  const card = `${root}.querySelector('[data-id="layer.inbox"] .cb-ov-card')`;
+  const measure = () => evaluate(`(() => {
+    const card = ${card}, field = card.querySelector('.cb-input'), head = card.querySelector('.cb-ov-head');
+    const list = card.querySelector('.cb-list-scroll'), box = node => node.getBoundingClientRect().toJSON();
+    const rows = [...list.querySelectorAll('.cb-inbox-item')].map(row => {
+      const find = selector => row.querySelector(selector), bounds = selector => find(selector)?.getBoundingClientRect().toJSON();
+      const tag = find('.cb-inbox-item-tag'), line = find('.cb-inbox-item-head'), name = find('.cb-inbox-item-name');
+      const group = find('.cb-inbox-item-time'), dot = find('.cb-inbox-item-unread');
+      const timeText = document.createRange();
+      timeText.selectNode(group.lastChild);
+      return { fill: box(row), avatar: bounds('.av-pixel-mark'), time: bounds('.cb-inbox-item-time'),
+        count: bounds('.cb-inbox-item-count'), selected: row.matches('.sel'), hover: row.matches(':hover'),
+        background: getComputedStyle(row).backgroundColor, tagFits: !tag || tag.scrollWidth === tag.clientWidth,
+        headFits: line.scrollWidth === line.clientWidth, name: name.textContent, nameWidth: name.scrollWidth, nameRoom: name.clientWidth,
+        fitsTagDotTime: !dot || tag.getBoundingClientRect().right <= box(dot).left && box(dot).right <= box(timeText).left };
+    });
+    const scroll = box(list);
+    return { width: box(card).width, field: box(field), head: box(head), rows,
+      overflow: list.scrollHeight > list.clientHeight,
+      scrollLeft: scroll.left + list.clientLeft, scrollRight: scroll.left + list.clientLeft + list.clientWidth };
+  })()`);
+  const close = (actual, expected, label) => assert.ok(Math.abs(actual - expected) <= 0.5, `${label}: ${actual}, expected ${expected}`);
+  const check = ({ field, head, rows, scrollLeft, scrollRight }, inset) => {
+    assert.ok(rows.length >= 2);
+    close(field.left - head.left, 14, "left divider inset");
+    close(head.right - field.right, 14, "right divider inset");
+    for (const row of rows) {
+      close(row.fill.left, field.left, "left row fill edge");
+      close(row.fill.right, field.right, "right row fill edge");
+      close(row.avatar.left - row.fill.left, inset, "avatar inset");
+      close(row.fill.right - row.time.right, inset, "time inset");
+      if (row.count) close(row.count.right, row.time.right, "count aligns with time");
+      assert.ok(row.tagFits && row.headFits && row.fitsTagDotTime, "the decision tag, unread dot and time stay on one line");
+      assert.ok(row.avatar.left >= scrollLeft && row.time.right <= scrollRight, "the scrollbar clears the row content");
+    }
+  };
+  for (const state of ["empty", "results"]) {
+    for (const width of [320, 340, 341, 388, 520]) {
+      const planAuthor = width <= 340 ? "carbon2" : "paper-kite";
+      const { records } = inboxGeometryScene(corpus, state, planAuthor);
+      for (const dark of [false, true]) {
+        await evaluate(`(async () => {
+          await window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true);
+          const card = ${card};
+          card.style.width = '${width}px';
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        })()`);
+        const initial = await measure();
+        close(initial.width, width, "panel width");
+        const inset = width < 399 ? 6 : 8;
+        check(initial, inset);
+        for (const row of initial.rows.slice(0, 2)) {
+          assert.ok(row.nameRoom >= row.nameWidth, `${state} at ${width} px: ${row.name} has ${row.nameRoom} px for ${row.nameWidth} px of text`);
+        }
+        const target = initial.rows.find(row => !row.selected).fill;
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: target.left + 20, y: target.top + 15 });
+        const hovered = await measure();
+        const hover = hovered.rows.find(row => row.hover);
+        const selected = hovered.rows.find(row => row.selected);
+        assert.ok(hover && selected && hover !== selected && hover.background === selected.background &&
+          hover.background !== "rgba(0, 0, 0, 0)", "pointer and selected rows use the same visible fill");
+        if (shots && state === "empty" && width !== 340 && width !== 341) await capture(`inbox-row-edges-${width}-${dark ? "dark" : "light"}`);
+        await evaluate(`${card}.querySelector('.cb-list-scroll').style.maxHeight = '100px'`);
+        const scrolled = await measure();
+        assert.ok(scrolled.overflow, "the list scrolls independently below search");
+        assert.ok(scrolled.scrollLeft <= scrolled.field.left && scrolled.scrollRight >= scrolled.field.right,
+          "the scrollbar does not clip the fill");
+        check(scrolled, inset);
+      }
+    }
+  }
+  console.log("Chromium: My messages row fills, content and search edges align with a scrolling list at 320, 340, 341, 388 and 520 px");
+}
+
 export async function verifyWebKitInboxGeometry(base, browser, corpus) {
   const page = await browser.newPage();
   try {
@@ -154,6 +234,7 @@ export async function verifyInboxSearch({ corpus, shots, send, evaluate, capture
     }
   }
   console.log("Chromium: My messages search states and in-place Markdown highlights in both themes");
+  await verifyInboxRowEdges({ corpus, shots, send, evaluate, capture }, root);
   await verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, root);
 }
 

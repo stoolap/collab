@@ -1455,12 +1455,27 @@ async function capturePanels(base, browser, corpus, shots) {
       await rail.getByRole("button", { name: "Collapse toolbar" }).press("Enter");
       await railWidth(rail, 48);
       await panelWidth(panel, max);
+      const search = panel.locator('[data-role="collab.view.inbox.search"]');
+      await search.waitFor();
+      const checkFill = async width => {
+        const field = await search.boundingBox();
+        const rows = await panel.locator(".cb-inbox-item").evaluateAll(items => items.map(row => {
+          const fill = row.getBoundingClientRect();
+          const avatar = row.querySelector(".av-pixel-mark").getBoundingClientRect();
+          const time = row.querySelector(".cb-inbox-item-time").getBoundingClientRect();
+          return { left: fill.left, right: fill.right, avatar: avatar.left, time: time.right };
+        }));
+        assert.ok(field && rows.length > 0, "the current inbox recording has a search field and rows");
+        const inset = width < 399 ? 6 : 8;
+        for (const row of rows) {
+          assert.ok(Math.abs(row.left - field.x) <= 0.5 && Math.abs(row.right - field.x - field.width) <= 0.5, "row fill follows the search field");
+          assert.ok(Math.abs(row.avatar - row.left - inset) <= 0.5 && Math.abs(row.right - row.time - inset) <= 0.5,
+            `at ${width} px the avatar and time use ${inset} px insets, got ${row.avatar - row.left}/${row.right - row.time}`);
+        }
+      };
       await dragPanel(page, handle, max - 300);
       await panelWidth(panel, 320);
-      assert.deepEqual(await panel.locator(".cb-ov-body").evaluate(el => {
-        const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(el);
-        return [paddingInlineStart, paddingInlineEnd];
-      }), ["4px", "4px"], "the minimum panel applies the narrow inbox inset");
+      await checkFill(320);
       await checkHead();
       await checkRows(true);
       assert.equal(await panel.getByRole("option", { name: /@finch question Needs answer/ }).count(), 1);
@@ -1493,6 +1508,7 @@ async function capturePanels(base, browser, corpus, shots) {
         await dragPanel(page, handle, previous - width);
         await panelWidth(panel, width);
         await checkHead();
+        await checkFill(width);
         await checkNames(width);
         previous = width;
       }

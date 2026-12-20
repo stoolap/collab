@@ -151,13 +151,22 @@
 .cb-inbox-item-preview { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-height: calc(2 * var(--theme-detail-line)); overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
 .cb-inbox-item-count { flex: none; border-radius: var(--theme-radius-round); margin-block-start: var(--theme-space-1); padding: 0 var(--theme-space-6); font-size: var(--theme-inbox-chip-size); line-height: var(--theme-badge-line); color: var(--theme-muted); box-shadow: inset 0 0 0 1px var(--theme-line); }
 
-.cb-ov-body:has(> [data-role="collab.view.inbox.search"]) { overflow: hidden; padding-block-start: var(--theme-space-12); gap: var(--theme-space-8); }
+.cb-ov-body:has(> [data-role="collab.view.inbox.search"]) {
+  --inbox-body-inset: 0px;
+  overflow: hidden; padding-block-start: var(--theme-space-12); gap: var(--theme-space-8);
+  /* The scrollbar stays at the card edge. Measure rows from the same edges as the head divider. */
+  & > .cb-list > .cb-list-scroll > .cb-list-slot {
+    width: calc(100cqi - 2 * var(--theme-space-14));
+    margin-inline-start: var(--theme-space-14);
+  }
+  & > .cb-list > .cb-list-empty { margin-inline: var(--theme-space-14); }
+}
 .cb-ov-body:has(> [data-role="collab.view.inbox.search"]) > .cb-list { flex: 1; }
 .cb-ov-body:has(> [data-role="collab.view.inbox.search"]) > .cb-list > .cb-list-scroll { overflow-y: auto; overscroll-behavior: contain; }
 [data-role="collab.view.inbox.search"].cb-input[data-variant="field"] {
   height: 36px; gap: var(--theme-space-8);
   --inbox-caret-bleed: calc((var(--theme-compose-line) - var(--theme-ui-line)) / 2);
-  margin-inline: calc(var(--theme-space-14) - var(--inbox-body-inset, var(--theme-space-10)));
+  margin-inline: var(--theme-space-14);
 }
 [data-role="collab.view.inbox.search"] .cb-ed-scroll {
   padding-block: var(--inbox-caret-bleed);
@@ -178,7 +187,22 @@
 @container inbox-rows (width < 399px) {
   .cb-ov-body { --inbox-body-inset: var(--theme-space-4); }
   .cb-item.cb-inbox-item { gap: var(--theme-space-6); padding-inline: var(--theme-space-2); }
+  .cb-ov-body:has(> [data-role="collab.view.inbox.search"]) .cb-inbox-item { padding-inline: var(--theme-space-6); }
   .cb-inbox-item > .av-pixel-mark { width: var(--theme-space-24); height: var(--theme-space-24); }
+}
+@container inbox-rows (398px <= width < 399px) {
+  .cb-overlay[data-beside].side-right:not(.modal, .inset) .cb-ov-body:has(> [data-role="collab.view.inbox.search"]) .cb-inbox-item {
+    padding-inline: var(--theme-space-8);
+  }
+}
+@container inbox-rows (width < 360px) {
+  .cb-ov-body:has(> [data-role="collab.view.inbox.search"]) .cb-inbox-item {
+    gap: var(--theme-space-2);
+    & > .av-pixel-mark { width: var(--theme-space-18); height: var(--theme-space-18); }
+    & .cb-inbox-item-head { gap: var(--theme-space-2); }
+    & .cb-inbox-item-tag { padding-inline: var(--theme-space-2); }
+    & .cb-inbox-item-time { font-size: var(--theme-inbox-chip-size); }
+  }
 }
 
 .cb-field { --cb-field-tc: var(--cb-c-accent); display: flex; flex-direction: column; gap: var(--theme-space-6); min-width: 0; font: var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans); }
