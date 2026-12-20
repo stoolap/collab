@@ -204,7 +204,7 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
         <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
         <b className="cb-rail-brand-line">{options.name}</b>
         <button className="cb-rail-item cb-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded || peek} disabled={!canExpand} {...localButton(toggle)}>
-          <Icon name="columns" />
+          <Icon name={expanded ? "rail-collapse" : "rail-expand"} />
           <span id={tip} className="cb-rail-tip" role="tooltip">{name}</span>
         </button>
       </div>

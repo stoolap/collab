@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PanelLeftCloseIcon, PanelLeftOpenIcon } from "@hugeicons/core-free-icons";
 
 const desktop = { width: 1440, height: 900 };
 const segment = (root, key) => root.locator(`[data-id="dock.line.bar.extras.${key}"]`);
@@ -564,7 +565,15 @@ async function checkPeek(page, reader, shots) {
   const rail = reader.locator(".cb-rail"), door = segment(rail, "crew"), away = () => page.mouse.move(380, 12);
   const mainLeft = () => reader.locator(".cb-main").evaluate(el => el.getBoundingClientRect().left);
   const peeking = async () => await rail.getAttribute("data-peek") !== null;
+  async function checkToggleIcon(name, glyph) {
+    const icon = rail.getByRole("button", { name, exact: true }).locator("svg");
+    assert.deepEqual(await icon.locator("path").evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+      glyph.map(([, path]) => path.d), `${name} icon`);
+    const { width, height } = await icon.boundingBox();
+    assert.deepEqual([width, height], [16, 16], `${name} icon size`);
+  }
   const left = await mainLeft();
+  await checkToggleIcon("Expand toolbar", PanelLeftCloseIcon);
   await rail.locator(".cb-rail-toggle").blur();
   await away();
   await door.hover();
@@ -580,6 +589,7 @@ async function checkPeek(page, reader, shots) {
   await rail.and(page.locator("[data-peek]")).waitFor();
   assert.ok(Date.now() - entered >= 1000, `the peek opens after 1000 ms, not ${Date.now() - entered} ms`);
   await railWidth(rail, 232, false);
+  await checkToggleIcon("Keep toolbar open", PanelLeftCloseIcon);
   await checkRailBrand(rail, "paper-kite");
   assert.equal(await door.getByRole("tooltip").isVisible(), false, "the labels show, so the tooltip goes");
   assert.equal(await mainLeft(), left, "the conversation keeps its place under a peek");
@@ -623,6 +633,7 @@ async function checkPeek(page, reader, shots) {
   await railWidth(rail, 232);
   assert.equal(await peeking(), false);
   await reader.evaluate(el => Promise.all(el.getAnimations({ subtree: true }).filter(motion => motion.effect.getComputedTiming().endTime !== Infinity).map(motion => motion.finished)));
+  await checkToggleIcon("Collapse toolbar", PanelLeftOpenIcon);
   assert.ok(await mainLeft() > left, "the pinned rail moves the conversation");
   await rail.getByRole("button", { name: "Collapse toolbar" }).click();
   await away();
