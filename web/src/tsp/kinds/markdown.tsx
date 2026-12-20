@@ -45,14 +45,14 @@ function MarkdownLink({ href, children }: { href: string; children: ReactNode })
 
 const PathText = memo(function PathText({ value, code }: { value: string; code?: boolean }) {
   const images = !!useContext(OpenPathPreview);
-  const files = !!useContext(FileLinks);
+  const files = useContext(FileLinks);
   return useMemo(() => {
     if (code) {
       if (images && isImagePath(value)) return <PathLink path={value} />;
-      return files && looksLikeFile(value) ? <FileLink value={value}>{value}</FileLink> : value;
+      return files && looksLikeFile(value, files) ? <FileLink value={value}>{value}</FileLink> : value;
     }
     const pictures = images ? (imagePaths(value) ?? []).map(({ at, path }) => ({ at, value: path, image: true })) : [];
-    const paths = files ? fileReferences(value).filter(part => !pictures.some(img =>
+    const paths = files ? fileReferences(value, files).filter(part => !pictures.some(img =>
       part.at < img.at + img.value.length && img.at < part.at + part.value.length)) : [];
     const parts = [...pictures, ...paths].sort((a, b) => a.at - b.at);
     if (!parts.length) return value;

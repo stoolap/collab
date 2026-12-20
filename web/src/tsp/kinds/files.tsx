@@ -108,6 +108,8 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
         if (stop.signal.aborted) return;
         cache.current.set(path, listing);
         setListings(new Map(cache.current));
+        if (path === rootPath) navigation?.rememberEntries({ root,
+          entries: "entries" in listing ? new Set(listing.entries.map(entry => entry.name)) : undefined });
       }
       if ("entries" in listing) for (const entry of listing.entries) {
         if (entry.dir) {
@@ -118,7 +120,7 @@ function FileTree({ id, panel, root, provider, folders, onExpanded, showing, onS
     };
     void read(rootPath);
     return () => { stop.abort(); loading.current = null; };
-  }, [provider, expanded, revision]);
+  }, [provider, expanded, revision, navigation, root]);
 
   function reload() {
     loading.current?.abort();

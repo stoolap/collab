@@ -24,6 +24,11 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
 
 Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.`,
   } }] }, { id: "file-tool", k: "tool", p: { name: "read", target: "build.rs:7-20,88-", targetKind: "path", status: "done" } });
+  const plainNames = ["önce/sonra", "and/or", "light/dark", "açık/koyu", "Web/Tern", "istek/girdi", "origin/main", "collab/fable",
+    "v.s", "e.g", "i.e", "vb.dir", "Node.js", "chat.css"];
+  scene[1].body.ops[0][4].c.push({ id: "slash-note", k: "message", p: { author: "Member" }, c: [{ id: "slash-prose", k: "md", p: {
+    text: `Compare ${plainNames.join(", ")}, or \`origin/main\` and \`collab/fable\` in code.\n\nOpen src/rules.rs, \`web/src/tsp/kinds/chat.css:124\`, AGENTS.md, or docs/examples.`,
+  } }] });
   scene[1].body.ops[0][4].c.push({ id: "file-markdown", k: "md", p: { text: markdown } });
   const recordedDock = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
     .find(record => record.verb === "f").body.ops.find(op => op[1] === "dock");
@@ -48,7 +53,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         }, { once: true }));
         return Promise.resolve(path === 'docs' ? { entries: [{ name: 'README.md' }, { name: 'manual.md' }], more: 0 }
           : { entries: [{ name: 'docs', dir: true }, { name: 'slow', dir: true }, { name: 'build.rs' },
-            { name: 'empty.txt' }, { name: 'missing.txt' }, ...Object.keys(projectDisk).map(name => ({ name }))], more: 6 });
+            { name: 'empty.txt' }, { name: 'missing.txt' }, { name: 'AGENTS.md' }, ...Object.keys(projectDisk).map(name => ({ name }))], more: 6 });
       },
       // Saved files, as /file-save keeps them: a save names the version it edits.
       async load(path, signal) {
@@ -127,8 +132,18 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       await harness("key", "Escape");
       assert.equal(await evaluate(`${root}.activeElement === ${node(selector)}`), true);
     };
+    const slashProse = node('[data-id="slash-prose"]');
+    const slashLinks = () => evaluate(`[...${slashProse}.querySelectorAll('[role="link"]')].map(el => el.title)`);
+    const knownFiles = ["src/rules.rs", "web/src/tsp/kinds/chat.css:124", "AGENTS.md", "docs/examples"];
+    await wait(`${slashProse}.querySelector('.cb-file-link[title="AGENTS.md"]')`);
+    assert.deepEqual(await slashLinks(), knownFiles);
+    assert.ok(await evaluate(`${JSON.stringify(plainNames)}.every(name => ${slashProse}.textContent.includes(name))`));
+    if (shots && width === 1100) {
+      await evaluate(`${slashProse}.scrollIntoView({block: 'center'})`);
+      await capture(`project-slash-words-${name}`);
+    }
     assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.cb-file-link')].map(el => el.title)`),
-      [`${rootPath}/build.rs:612:4`, "docs/README.md", "build.rs:12", "missing.txt", "build.rs:7-20,88-"]);
+      [`${rootPath}/build.rs:612:4`, "docs/README.md", "build.rs:12", "missing.txt", "build.rs:7-20,88-", ...knownFiles]);
     await openLink(`${rootPath}/build.rs:612:4`, 612);
     await openLink("build.rs:12", 12);
     await openLink("build.rs:7-20,88-", 7);

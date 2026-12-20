@@ -14,7 +14,7 @@ import { OpenLoadedImage, OpenPathPreview, Picture } from "./image-preview";
 import type { renderHtml } from "./markdown-html";
 import { MarkdownImage, markdownBlocks } from "./markdown";
 import { Modal } from "./modal";
-import { isRasterFile, projectName, type ProjectPath } from "./project-paths";
+import { isRasterFile, projectName, type ProjectEntries, type ProjectPath } from "./project-paths";
 import { Icon } from "./symbols";
 import { ProseLink } from "./text";
 
@@ -327,8 +327,22 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
   const image = useContext(OpenLoadedImage);
   const [file, select] = useState<{ root: string; request: FileRequest }>();
   const [history, setHistory] = useState<History>();
+  const [known, rememberEntries] = useState<ProjectEntries>();
+  const { provider } = options;
+  useEffect(() => {
+    if (!root) return;
+    const stop = new AbortController();
+    // A file name without a folder needs the root listing even when the tree stays closed.
+    void provider.list("", stop.signal).then(listing => {
+      if (stop.signal.aborted) return;
+      const entries = new Set(listing.entries.map(entry => entry.name));
+      // The tree may have loaded a newer listing since this read started.
+      rememberEntries(current => current?.root === root ? current : { root, entries });
+    }, () => { /* Without a listing, ambiguous names stay plain text. */ });
+    return () => stop.abort();
+  }, [root, provider]);
   const reveal = useRef<(path: string) => void>(undefined);
-  const tree = useMemo(() => ({ store, reveal }), [store]);
+  const tree = useMemo(() => ({ store, reveal, rememberEntries }), [store]);
   const guard = useRef<() => Promise<boolean>>(undefined);
   // Leaving the open file (closing it, or opening another) asks first when it has unsaved changes; false: it stays.
   // Without unsaved changes it leaves at once, so the focus goes back in the same task.
@@ -356,7 +370,8 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
       select({ root, request });
     });
   }, [root, image, options.provider, leave]);
-  const links = useMemo(() => root ? { root, open } : undefined, [root, open]);
+  const entries = known?.root === root ? known.entries : undefined;
+  const links = useMemo(() => root ? { root, open, entries } : undefined, [root, open, entries]);
   const move = (offset: number) => {
     const index = (history?.index ?? -1) + offset;
     const next = history?.root === root ? history.entries[index] : undefined;
