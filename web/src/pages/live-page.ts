@@ -1,6 +1,7 @@
+import { createElement, useEffect } from "react";
 import { LiveLink } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
-import { asPosition, mountTsp, type Position } from "../tsp";
+import { asPosition, mountTsp, rendererFamilies, type Position, type Renderer } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
 import { memberBar } from "../tsp/kinds/member-bar";
 import { Attachments } from "./attachments";
@@ -209,6 +210,20 @@ function closeSurface() {
 
 const endpoint = new URL("/live", location.href);
 endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
+const initialTitle = document.title;
+// The proxy serves a generic title until the authenticated project folder arrives.
+function pairedTitle(folder: Renderer): Renderer {
+  const Folder = folder.View;
+  return { ...folder, View: view => {
+    const { id, props: { project } } = view.node;
+    useEffect(() => {
+      if (id !== projectFolderNode) return;
+      const title = typeof project === "string" && project ? `${project} · collab` : initialTitle;
+      if (document.title !== title) document.title = title;
+    }, [id, project]);
+    return createElement(Folder, view);
+  } };
+}
 let saved: string | null = null;
 try { saved = sessionStorage.getItem(storage); } catch { /* The active link can still use an in-memory key. */ }
 
@@ -240,7 +255,8 @@ const link = new LiveLink(endpoint, saved, {
       "collab.view.working.mark": workMark,
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
-    if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
+    const folder = provider ? projectFolder(provider, "collab-web.1 project files") : rendererFamilies.chrome.seg;
+    if (provider || endpoint.protocol === "wss:") roles[projectFolderRole] = endpoint.protocol === "wss:" ? pairedTitle(folder) : folder;
     const term = mountTsp(host, { position, reader: true, roles, css: programCss,
       firstDraw: replacing ? () => {
         disposeView(displayed);

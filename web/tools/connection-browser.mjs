@@ -120,6 +120,85 @@ export async function verifyConnection(base, browser, corpus, shots) {
   console.log("Chromium: the dropped view stays locked until the new frame restores its scroll; a final close clears the page");
 }
 
+export async function verifyPairedTitle(base, browser) {
+  const address = "https://titles.test";
+  const key = "a".repeat(64), nonce = "b".repeat(64), version = "c".repeat(64);
+  const folder = "dock.line.bar.extras.folder";
+  const frame = (s, ops) => Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "title", s, ops })}\x1b\\`);
+  const project = 'Kite "<one>" & Co';
+  const initial = name => Buffer.concat([
+    Buffer.from('\x1b_tsp;o;{"id":"title","mode":"inline"}\x1b\\'),
+    frame(1, [
+      ["add", "main", "title", null, { id: "main", k: "col", c: [{ id: "main.message", k: "text", p: { text: "Live stream" } }] }],
+      ["add", "dock", "title", null, { id: "dock", k: "col", c: [{ id: "dock.line.bar.extras", k: "status", c: [
+        { id: folder, k: "seg", p: { role: "collab.project-folder", text: "/private/kite", ...(name && { project: name }) } },
+      ] }] }],
+    ]),
+  ]);
+  const page = await browser.newPage({ viewport: { width: 390, height: 720 } });
+  const peers = [];
+  try {
+    await page.route(`${address}/**`, async route => {
+      const url = new URL(route.request().url());
+      await route.fulfill({ response: await route.fetch({ url: new URL(url.pathname + url.search, base).href }) });
+    });
+    await page.routeWebSocket("wss://titles.test/live", socket => {
+      peers.push(socket);
+      const reply = message => socket.send(JSON.stringify(message));
+      socket.onMessage(value => {
+        if (typeof value !== "string") return;
+        const message = JSON.parse(value);
+        if (message.t === "code") {
+          reply({ t: "open", key });
+          socket.send(initial());
+        } else if (message.t === "resume") {
+          const mac = createHmac("sha256", Buffer.from(key, "hex")).update("collab-web.1 server\0")
+            .update(Buffer.from(message.c + nonce, "hex")).update(new URL(address).host).update(Buffer.from(version, "hex")).digest("hex");
+          reply({ t: "proof", s: nonce, mac });
+        } else if (message.t === "answer") {
+          reply({ t: "open" });
+        }
+      });
+      reply({ t: "hello", page: version });
+    });
+    await page.goto(`${address}/live.html`);
+    await page.locator('#connection[data-state="code"]').waitFor();
+    assert.equal(await page.title(), "collab", "the proxy does not name an unpaired tab");
+    await page.evaluate(() => {
+      window.titleWrites = 0;
+      new MutationObserver(records => { window.titleWrites += records.length; })
+        .observe(document.querySelector("title"), { childList: true, characterData: true, subtree: true });
+    });
+    await page.locator("#code").fill("123456");
+    const message = page.locator('[data-id="main.message"]');
+    await message.waitFor();
+    assert.equal(await page.title(), "collab", "a paired tab without a project keeps the generic name");
+    peers[0].send(frame(2, [["set", folder, { project }]]));
+    await page.waitForFunction(name => document.title === `${name} · collab`, project);
+    peers[0].send(frame(3, [["set", folder, { project, text: "Same project" }], ["set", "main.message", { text: "Updated" }]]));
+    await page.getByText("Updated", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.titleWrites), 1, "a frame with the same name does not write the title");
+    assert.equal(await page.locator('meta[name="apple-mobile-web-app-title"]').getAttribute("content"), "collab");
+    await peers[0].close({ code: 4002 });
+    await page.locator("#reconnect").waitFor();
+    assert.equal(await page.title(), `${project} · collab`);
+    await page.locator(".live-view[data-staging]").waitFor({ state: "attached" });
+    peers[1].send(initial(project));
+    await page.locator("#reconnect").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.titleWrites), 1, "reconnect with the same name does not write the title");
+    const renamed = "New Kite";
+    peers[1].send(frame(2, [["set", folder, { project: renamed }]]));
+    await page.waitForFunction(name => document.title === `${name} · collab`, renamed);
+    assert.equal(await page.evaluate(() => window.titleWrites), 2, "a different name writes the title once");
+    await peers[1].close({ code: 4001 });
+    await page.locator('#connection[data-state="ended"]').waitFor();
+    assert.equal(await page.title(), `${renamed} · collab`, "the disconnected tab retains its known title");
+  } finally {
+    await page.close();
+  }
+  console.log("Chromium: the HTTPS tab takes its project name only after pairing and keeps it across reconnect and close");
+}
+
 async function verifyReconnect(base, browser, recording, shots, colorScheme) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 720 }, colorScheme, reducedMotion: "reduce" });
   const key = "a".repeat(64), nonce = "b".repeat(64), version = "c".repeat(64);
