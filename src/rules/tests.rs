@@ -73,6 +73,9 @@ fn known_reads_pass_in_a_protected_directory() {
         "git archive --format=tar HEAD web src/tui/logo.svg | wc -c",
         "git -C ../../main archive --output=/tmp/old.tar HEAD web",
         "git clone --no-hardlinks --no-checkout . /tmp/collab-rules-clone",
+        "mkdir -p /tmp/collab-rules-dir/mshots",
+        "S=/tmp/collab-rules-dir; mkdir -p \"$S/mshots\"",
+        "mkdir -pv -m 700 -- /tmp/collab-rules-dir/a /tmp/collab-rules-dir/b",
     ] {
         assert!(check(&format!("cd ../../main && {command}")).is_none(), "{command}");
     }
@@ -98,6 +101,13 @@ fn known_reads_pass_in_a_protected_directory() {
         "git clone --no-hardlinks --no-checkout . ../bob/clone",
         "git clone --reference . . /tmp/collab-clone",
         "git clone --shared . /tmp/collab-clone",
+        "mkdir -p mshots",
+        "mkdir -p /tmp/collab-rules-dir/a mshots",
+        "mkdir -p \"$UNSET_IN_ANY_TEST/mshots\"",
+        "mkdir -p /tmp/collab-rules-dir/../../home/x",
+        "mkdir -p /tmp",
+        "mkdir --context=x /tmp/collab-rules-dir/a",
+        "S=/tmp/collab-rules-dir; touch \"$S/mshots\"",
         "env GIT_DIR=../bob/.git git rev-parse HEAD",
         "env GIT_WORK_TREE=../bob git rev-parse HEAD",
         "env CARGO_TARGET_DIR=../bob cargo build",

@@ -549,6 +549,35 @@ fn literal_scratch_path(path: &str) -> bool {
     path.starts_with("/tmp/") && literal_path(path)
 }
 
+/// The directories `mkdir` makes, when its options are only -p, -v and
+/// a mode: None for another option or no directory.
+fn mkdir_dirs<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut dirs = Vec::new();
+    let mut words = args.iter();
+    while let Some(&a) = words.next() {
+        match a {
+            "--" => dirs.extend(words.by_ref().copied()),
+            "-m" | "--mode" => {
+                words.next()?;
+            }
+            _ if a.starts_with("--mode=") || matches!(a, "--parents" | "--verbose") => {}
+            _ if a.starts_with('-') => {
+                let flags = &a[1..];
+                let mode = flags.find('m');
+                // -pm 700, -pm700: a mode ends the cluster
+                if !flags[..mode.unwrap_or(flags.len())].chars().all(|c| matches!(c, 'p' | 'v')) || flags.is_empty() {
+                    return None;
+                }
+                if mode.is_some_and(|m| m + 1 == flags.len()) {
+                    words.next()?;
+                }
+            }
+            _ => dirs.push(a),
+        }
+    }
+    (!dirs.is_empty()).then_some(dirs)
+}
+
 fn scratch_path(path: &str) -> bool {
     if !literal_scratch_path(path) {
         return false;
@@ -1017,6 +1046,13 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         && scratch_path(dest)
                         && !ours(Path::new(dest))
                         && !shut(Path::new(dest))
+                }) => {}
+            // a scratch directory made from a protected cwd: each whole
+            // path, a variable put in, is under /tmp and no tree's
+            "mkdir"
+                if mkdir_dirs(rest).is_some_and(|dirs| {
+                    dirs.iter()
+                        .all(|d| expand(d, &vars, home, here.as_deref()).is_some_and(|d| scratch_path(&d) && !ours(Path::new(&d)) && !shut(Path::new(&d))))
                 }) => {}
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
                 if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1)) {
