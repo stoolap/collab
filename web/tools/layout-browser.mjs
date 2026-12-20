@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
-import { imagesReady } from "./image-browser.mjs";
+import { brandRecording, imagesReady } from "./image-browser.mjs";
 import { readJsonl, readKind, ternRole } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
@@ -1958,6 +1958,60 @@ async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
   assert.deepEqual(missingShadows, [], "the shadow darkens pixels outside the top, left, right and bottom edges");
   await evaluate(`window.recording.dispose()`);
   console.log("Chromium: all four permission shadows paint while long commands scroll inside the dock card");
+}
+
+export async function verifyWelcomeNotice({ corpus, evaluate, send, shots, capture }) {
+  if (!corpus) return;
+  const records = corpusScene(corpus, "welcome"), frame = records.find(record => record.verb === "f");
+  records.find(record => record.verb === "o").body.mode = "inline";
+  const welcome = frame.body.ops.find(op => op[1] === "main")[4].c[0];
+  welcome.c.find(child => child.p.role === "collab.members").p.text = "@alice  @bob  @carol";
+  const dock = frame.body.ops.find(op => op[1] === "dock")[4];
+  dock.c.find(child => child.id === "dock.line").c.find(child => child.id === "dock.line.bar").c
+    .find(child => child.id === "dock.line.bar.extras").c.find(child => child.id === "dock.line.bar.extras.crew").p.text = "3 members";
+  if (!welcome.c.some(child => child.p.role === "collab.logo")) {
+    const [logoBlob, , , , brand] = brandRecording();
+    records.unshift(logoBlob);
+    welcome.c.unshift({ ...brand.body.ops[0][4].c[0], id: `${welcome.id}.logo` });
+  }
+  const cleared = "Cleared: every member starts a new conversation, after its turn if it is in one. Dropped 0 unfinished tasks; the tasks table keeps them. Tasks in review, finished tasks, branches, worktrees and spend stay. /clear @name clears one member and keeps the stream and the board.";
+  const news = text => ({ ...frame, body: { ...frame.body, s: frame.body.s + 1, ops: [
+    ["add", `${welcome.id}.news`, welcome.id, null, { id: `${welcome.id}.news`, k: "col", p: { role: "collab.news", gap: "sm" }, c: [
+      { id: `${welcome.id}.news.0`, k: "text", p: { spans: [{ t: text, s: "dim" }], chatPart: "notice" } },
+    ] }],
+  ] } });
+  const measure = `(() => {
+    const root = document.querySelector('main .tsp-surface').shadowRoot;
+    const viewport = root.querySelector('.cb-main-viewport'), main = root.querySelector('.cb-main');
+    const welcome = main.querySelector('[data-role="collab.welcome"]'), news = welcome.querySelector('[data-role="collab.news"]');
+    const box = node => node.getBoundingClientRect(), center = r => (r.left + r.right) / 2;
+    const column = box(main), x = center(column), text = document.createRange();
+    if (news) text.selectNodeContents(document.createTreeWalker(news, NodeFilter.SHOW_TEXT).nextNode());
+    return { scroll: [document.documentElement, viewport].map(node => node.scrollWidth - node.clientWidth),
+      center: [...welcome.children].filter(node => node !== news).map(node => center(box(node)) - x),
+      welcome: box(welcome).width, column: column.width,
+      news: !news ? null : { offset: center(box(news)) - x, lines: [...text.getClientRects()].map(r => Math.max(column.left - r.left, r.right - column.right)) } };
+  })()`;
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  for (const width of [1440, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    for (const dark of [false, true]) {
+      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+      const before = await evaluate(measure);
+      assert.ok(before.center.every(delta => Math.abs(delta) <= 1), JSON.stringify(before));
+      for (const text of [cleared, `Updated: ${"A".repeat(250)}`]) {
+        const after = await evaluate(`window.drawRecording(${JSON.stringify([...records, news(text)])}, null, ${dark}, true).then(() => ${measure})`);
+        const label = `welcome-${text === cleared ? "cleared" : "long-word"}-${width}-${dark ? "dark" : "light"}`;
+        if (shots) await capture(label);
+        assert.deepEqual(after.scroll, [0, 0], `${label}: ${JSON.stringify(after)}`);
+        assert.ok(after.center.every((delta, i) => Math.abs(delta) <= 1 && Math.abs(delta - before.center[i]) <= 1), `${label}: ${JSON.stringify(after)}`);
+        assert.ok(Math.abs(after.news.offset) <= 1 && after.news.lines.length > 1 && after.news.lines.every(delta => delta <= 1), `${label}: ${JSON.stringify(after)}`);
+      }
+    }
+  }
+  await evaluate(`window.recording.dispose()`);
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  console.log("Chromium: the welcome stays centered without horizontal overflow after /clear or a long notice");
 }
 
 export async function verifyReaderLayout({ corpus, evaluate, send, shots, capture }) {

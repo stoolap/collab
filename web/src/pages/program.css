@@ -3,6 +3,9 @@
  * extra class outweighs the program sheet's selector. */
 .cb-host [data-role="collab.choice"] > .cb-row { border-top-color: var(--theme-line); }
 
+/* A notice's preferred width must not move the welcome past the conversation column. */
+.cb-host [data-role="collab.welcome"] { max-inline-size: 100%; }
+
 .cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-variant="bubble"][data-side="start"] > .cb-msg-body {
   max-width: 100%;
 }

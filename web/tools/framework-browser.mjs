@@ -17,7 +17,7 @@ import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
-import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout } from "./layout-browser.mjs";
+import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMemberSheet } from "./member-sheet-browser.mjs";
@@ -196,6 +196,7 @@ async function chromiumChecks() {
   else {
     if (run("styles")) await verifyContent(evaluate);
     if (run("layout")) {
+      await verifyWelcomeNotice(ctx);
       await verifyMemberSheet(ctx);
       await verifyAddressedPosts(ctx);
       await verifyTrayReturn(ctx);
