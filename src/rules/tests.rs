@@ -1246,6 +1246,42 @@ fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
     }
 }
 
+#[test]
+fn a_standalone_scratch_clone_moves_its_own_main() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let root = PathBuf::from(format!("/tmp/collab-rules-clones-{}", std::process::id()));
+    // a clone of its own, one that shares objects, and a linked worktree
+    std::fs::create_dir_all(root.join("alone/.git")).unwrap();
+    std::fs::create_dir_all(root.join("shared/.git/objects/info")).unwrap();
+    std::fs::write(root.join("shared/.git/objects/info/alternates"), "/elsewhere\n").unwrap();
+    std::fs::create_dir_all(root.join("linked")).unwrap();
+    std::fs::write(root.join("linked/.git"), "gitdir: /elsewhere\n").unwrap();
+    let r = root.display();
+    for c in
+        [format!("git -C {r}/alone checkout -q -B main"), format!("git -C '{r}/alone' branch -f main HEAD"), format!("git -C {r}/alone switch -C collab/alice")]
+    {
+        assert_eq!(said(&c), None, "{c}");
+    }
+    for c in [
+        format!("git -C {r}/shared checkout -q -B main"),
+        format!("git -C {r}/linked checkout -q -B main"),
+        format!("git -C {r}/missing checkout -q -B main"),
+        format!("git -C {r} checkout -q -B main"),
+        format!("git -C {r}/alone push origin collab/alice"),
+        format!("GIT_DIR=.git git -C {r}/alone checkout -B main"),
+        format!("git -C {r}/alone -C .. checkout -B main"),
+        "git -C $UNSET_IN_ANY_TEST checkout -B main".to_owned(),
+        // only a literal path: a variable may be plain text to the shell
+        format!("D={r}/alone; git -C \"$D\" checkout -B main"),
+        "git -C /home/u/.collab/p/1/main checkout -B main".to_owned(),
+    ] {
+        assert!(said(&c).is_some(), "{c}");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// Windows, where Claude Code's Bash is Git Bash: a path written /c/
 /// and the home as $USERPROFILE reach the data as C:\ does.
 #[cfg(windows)]

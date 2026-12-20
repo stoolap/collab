@@ -1023,8 +1023,17 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     return Some(why);
                 }
             }
-            // another member's branch made, moved or deleted from here
-            "git" if !git_reads(rest) && others_branch(own, rest).is_some() => {
+            // another member's branch made, moved or deleted from here; a
+            // clone of its own under /tmp (a literal git -C, no GIT_ override) holds
+            // only its own branches, but a push still reaches its remote
+            "git"
+                if !git_reads(rest)
+                    && others_branch(own, rest).is_some()
+                    && !(git_parts(rest).is_ok_and(|(sub, _)| sub != "push")
+                        && !prefix.iter().filter_map(|a| a.split_once('=')).any(|(key, _)| key.starts_with("GIT_"))
+                        && !vars.iter().any(|(key, _)| key.starts_with("GIT_"))
+                        && git_one_dir(rest).is_some_and(|d| standalone_repo(d) && !ours(Path::new(d)) && !shut(Path::new(d)))) =>
+            {
                 return Some(format!(
                     "this git changes {}, main or another member's branch: not yours to change. Post what should change in it, or ask the \
                      person",
@@ -1568,6 +1577,31 @@ fn git_parts<'a>(mut args: &'a [&'a str]) -> Result<(&'a str, &'a [&'a str]), &'
         };
     }
     Ok(("", &[]))
+}
+
+/// The one directory git's `args` name with -C; None for none, two, or an
+/// option git_parts does not know.
+fn git_one_dir<'a>(args: &[&'a str]) -> Option<&'a str> {
+    git_parts(args).ok()?;
+    let mut dirs = Vec::new();
+    let mut words = args.iter();
+    while let Some(&a) = words.next().filter(|a| a.starts_with('-')) {
+        if a == "-C" {
+            dirs.push(*words.next()?);
+        }
+    }
+    (dirs.len() == 1).then(|| dirs[0])
+}
+
+/// Whether `path` is a repository of its own under /tmp: its .git is a
+/// directory, not a linked worktree's file, and borrows no objects.
+fn standalone_repo(path: &str) -> bool {
+    let git = Path::new(path).join(".git");
+    literal_scratch_path(path)
+        && paths::real(Path::new(path), 0).is_some_and(|r| under(&r, Path::new("/tmp")) && r != Path::new("/tmp"))
+        && std::fs::symlink_metadata(&git).is_ok_and(|m| m.is_dir())
+        && !git.join("objects/info/alternates").exists()
+        && !git.join("commondir").exists()
 }
 
 /// Whether git's `args`, past its own options (-C dir), only read.
