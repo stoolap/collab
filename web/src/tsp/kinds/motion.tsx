@@ -36,13 +36,15 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");
-/** Tern's elapsed text: `short` is `12.3s`, `4m 05s`, `1h 02m`; `clock` is `0:12`, `4:05`, `1:02:03`. */
-export function formatElapsed(ms: number, format: "short" | "clock" | "compact") {
+/** Tern's elapsed text: `short` is `12.3s`, `4m 05s`, `1h 02m`; `clock` is `0:12`, `4:05`, `1:02:03`.
+ * `seconds` is `short` without tenths (`12s`): the working row changes once a second. */
+export function formatElapsed(ms: number, format: "short" | "seconds" | "clock" | "compact") {
   const tenths = Math.floor(Math.max(0, ms) / 100);
   const s = Math.floor(tenths / 10);
   const [h, m, sec] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60];
   if (format === "clock") return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-  return s < 60 ? `${s}.${tenths % 10}s` : h ? `${h}h ${pad(m)}m` : format === "compact" ? `${m}m` : `${m}m ${pad(sec)}s`;
+  if (s < 60) return format === "seconds" ? `${s}s` : `${s}.${tenths % 10}s`;
+  return h ? `${h}h ${pad(m)}m` : format === "compact" ? `${m}m` : `${m}m ${pad(sec)}s`;
 }
 
 // Keep the pending tick on frame updates. Read the latest anchor when it fires.
@@ -103,7 +105,7 @@ function WorkingDigits({ value }: { value: string }) {
 }
 
 function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { compact?: boolean; roll?: boolean }) {
-  const format = p.format === "clock" ? "clock" : compact ? "compact" : "short";
+  const format = p.format === "clock" ? "clock" : compact ? "compact" : roll ? "seconds" : "short";
   const stopped = finite(p.stopped);
   const age = finite(p.age) ?? 0;
   // A new age value starts the count again; a set of other props leaves it running.
@@ -112,7 +114,7 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
   const shown = (now: number) => stopped ?? (age < 0 ? Math.max(0, -age - (now - anchor.at)) : age + now - anchor.at);
   // The clock's last tick may be older than a new anchor: then the anchor's time is now.
   const clock = (at: number) => Math.max(at, anchor.at);
-  const precision = (ms: number) => format === "clock" ? 1000 : ms < 60000 ? 100 : format === "compact" ? 60000 : 1000;
+  const precision = (ms: number) => format === "clock" || format === "seconds" ? 1000 : ms < 60000 ? 100 : format === "compact" ? 60000 : 1000;
   const now = clock(useNow(at => {
     if (stopped !== undefined) return;
     const ms = shown(clock(at));
@@ -122,8 +124,8 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
   }, at => precision(shown(clock(at)))));
   const ms = shown(now);
   const value = formatElapsed(ms, format);
-  // Tern rolls the whole-second clock in the working row, not the card clocks or tenths.
-  const rolling = roll && stopped === undefined && age >= 0 && ms >= 60000 && format === "short";
+  // Tern rolls the whole-second clock in the working row after its first minute, not the card clocks.
+  const rolling = format === "seconds" && stopped === undefined && age >= 0 && ms >= 60000;
   return <span {...attrs} className={classes(attrs.className, rolling && "cb-elapsed-rolling")}
     role="timer" aria-label={attrs["aria-label"] ?? (rolling ? value : undefined)}>
     {rolling ? <WorkingDigits value={value} /> : value}

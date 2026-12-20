@@ -83,13 +83,28 @@ test("five live work clocks share one ticker and the last unmount clears it", ()
 test("elapsed reads as Tern's short and clock formats", () => {
   expect([4200, 12399, 59999, 185000, 3723000, -5].map(ms => formatElapsed(ms, "short"))).toEqual(["4.2s", "12.3s", "59.9s", "3m 05s", "1h 02m", "0.0s"]);
   expect([12000, 245000, 3723000].map(ms => formatElapsed(ms, "clock"))).toEqual(["0:12", "4:05", "1:02:03"]);
+  expect([4200, 59999, 185000].map(ms => formatElapsed(ms, "seconds"))).toEqual(["4s", "59s", "3m 05s"]);
+});
+
+test("the working row's first minute changes once a second, other clocks keep tenths", () => {
+  vi.useFakeTimers();
+  const v = mount();
+  v.draw([{ ...node("working", "row", { role: "collab.view.working" }), c: [node("time", "elapsed", { age: 1000 })] },
+    node("other", "elapsed", { age: 1000 })]);
+  const texts = () => [v.node("time").textContent, v.node("other").textContent];
+  expect(texts()).toEqual(["1s", "1.0s"]);
+  tick(900);
+  expect(texts()).toEqual(["1s", "1.9s"]);
+  tick(100);
+  expect(texts()).toEqual(["2s", "2.0s"]);
+  expect(v.$$(".cb-elapsed-roll")).toHaveLength(0);
 });
 
 test("only changed whole-second digits roll in the working row", () => {
   vi.useFakeTimers();
   const v = mount();
   v.draw([{ ...node("working", "row", { role: "collab.view.working" }), c: [
-    node("time", "elapsed", { age: 839_000 }), node("tenths", "elapsed", { age: 1000 }),
+    node("time", "elapsed", { age: 839_000 }), node("first", "elapsed", { age: 1000 }),
     node("stopped", "elapsed", { stopped: 839_000 }),
   ] }, node("other", "elapsed", { age: 839_000 })]);
   const slots = v.$$(".cb-elapsed-roll");
@@ -101,7 +116,7 @@ test("only changed whole-second digits roll in the working row", () => {
   expect(v.node("time").textContent).toBe("14m 00s");
   expect(v.node("time").getAttribute("aria-label")).toBe("14m 00s");
   expect(v.node("other").textContent).toBe("14m 00s");
-  expect(v.node("tenths").textContent).toBe("2.0s");
+  expect(v.node("first").textContent).toBe("2s");
   tick(1000);
   expect(rolls()).toEqual([["3", "4", "1"], ["5", "0", "1"], ["0", "1", "0"]]);
   v.$$(".cb-elapsed-roll").forEach((digit, index) => expect(digit).toBe(slots[index]));
