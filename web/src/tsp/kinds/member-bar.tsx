@@ -443,7 +443,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
         honour={winner?.name === card.ref && <div className="cb-member-detail-section cb-member-award">
           <strong><AwardStar />Member of the day</strong>
           <span>{number(winner.firstPass)} of {number(winner.merged)} merges passed their first review today.</span>
-          <button type="button" className="cb-link" onClick={() => command("open-performance")}>Open Performance</button>
+          <button type="button" className="cb-link cb-card-link" onClick={() => command("open-performance")}>Open Performance</button>
         </div>}
         actions={<div className="cb-member-actions">
         {card.status === "running" && <DetailAction icon="steer" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}

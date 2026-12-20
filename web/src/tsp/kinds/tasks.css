@@ -7,8 +7,8 @@
 .cb-task-crumb > .ico { width:var(--theme-space-16); height:var(--theme-space-16); }
 .cb-task-crumb > span, .cb-tasks small { color:var(--theme-muted); }
 .cb-task-head-actions { display:flex; flex-wrap:wrap; gap:var(--theme-space-4); }
-.cb-tasks button, .cb-task-strip-link, .cb-member-checklist button.cb-ck-item { font:inherit; color:inherit; cursor:pointer; }
-.cb-tasks-head button, .cb-task-menu button, .cb-task-form-actions button, .cb-task-strip-link {
+.cb-tasks button, .cb-member-checklist button.cb-ck-item { font:inherit; color:inherit; cursor:pointer; }
+.cb-tasks-head button, .cb-task-menu button, .cb-task-form-actions button {
   display:inline-flex; align-items:center; gap:var(--theme-space-4); padding:var(--theme-space-4) var(--theme-space-8);
   border:1px solid var(--theme-line); background:none; border-radius:var(--theme-radius-small);
 }
@@ -32,8 +32,8 @@
 .cb-task-row { display:flex; align-items:flex-start; gap:var(--theme-space-8); background:none; border:0; border-radius:var(--theme-inbox-row-radius); width:100%;
   padding:var(--theme-space-6); text-align:start; box-sizing:border-box; }
 .cb-task-row[data-indent] { inline-size:calc(100% - var(--theme-space-16)); margin-inline-start:var(--theme-space-16); }
-.cb-tasks button:not([aria-pressed="true"]):hover, .cb-task-row:focus-visible, .cb-task-strip-link:hover, .cb-member-checklist button.cb-ck-item:hover { background:var(--theme-hover-fill); }
-.cb-tasks button:focus-visible, .cb-task-strip-link:focus-visible, .cb-member-checklist button.cb-ck-item:focus-visible { outline:2px solid var(--theme-accent-on-tint); outline-offset:-2px; }
+.cb-tasks button:not([aria-pressed="true"]):hover, .cb-task-row:focus-visible, .cb-member-checklist button.cb-ck-item:hover { background:var(--theme-hover-fill); }
+.cb-tasks button:focus-visible, .cb-member-checklist button.cb-ck-item:focus-visible { outline:2px solid var(--theme-accent-on-tint); outline-offset:-2px; }
 .cb-task-mark { flex:none; display:grid; place-items:center; width:var(--theme-task-check-size); height:var(--theme-task-check-size); border:2px solid var(--theme-line); border-radius:50%; margin-block-start:var(--theme-space-5); }
 .cb-task-mark:is([data-state="wait"],[data-state="dropped"]) { color:var(--theme-muted); border-color:currentColor; }
 .cb-task-mark[data-state="open"] { border-color:var(--theme-success); }

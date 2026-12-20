@@ -471,8 +471,8 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
         <span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span></>}
       <span className="n">{completed}/{top ? tasks.length : items.length}</span></button>
       {/* Paint the list outside the dock's clip. */}
-      {surface && <>{top ? <div ref={popup} className="cb-checklist cb-ck-pop cb-member-checklist">{links && <button type="button" className="cb-task-strip-link"
-        {...localButton(() => openTasks())}>Open Tasks</button>}{list()}</div> :
+      {surface && <>{top ? <div ref={popup} className="cb-checklist cb-ck-pop cb-member-checklist">{links && <button type="button" className="cb-link cb-card-link cb-task-strip-link"
+        {...localButton(() => openTasks())}><Icon name="list-checks" />Open Tasks<Icon name="open" /></button>}{list()}</div> :
         createPortal(<div ref={popup} className="cb-checklist cb-ck-pop">{list()}</div>, surface)}</>}</> : mode === "reminder" ? <>
       <button className="cb-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setReminderOpen(!open); } })}>
         <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="cb-chev" /></button>

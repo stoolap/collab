@@ -188,12 +188,46 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
         await draw(undefined, dark, false, false);
         await clickKind('.cb-member-task');
         await wait();
-        if (shots) await capture(`tasks-topbar-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
-        await clickKind('.cb-task-strip-link');
+        const link = '.cb-task-strip-link';
+        const shot = async state => {
+          if (!shots) return;
+          const clip = await evaluate(`(() => {
+            const { left, top, right, bottom } = ${root}.querySelector('.cb-member-checklist').getBoundingClientRect();
+            const x = Math.max(0, Math.floor(left) - 20), y = Math.max(0, Math.floor(top) - 32);
+            return { x, y, width: Math.min(innerWidth, Math.ceil(right) + 12) - x, height: Math.ceil(bottom) + 20 - y, scale: 1 };
+          })()`);
+          await capture(`tasks-topbar-${state}-${width}-${theme}`, clip);
+        };
+        const entry = await evaluate(`(() => {
+          const root = ${root}, button = root.querySelector('${link}'), style = getComputedStyle(button), samples = [];
+          const contrast = (${visibleContrast})(root, '${link}', samples);
+          return { contrast, samples, label: button.textContent, icons: button.querySelectorAll(':scope > svg[aria-hidden="true"]').length,
+            first: button.parentElement.firstElementChild === button, border: style.borderTopWidth, fill: style.backgroundColor,
+            linkInk: style.color !== getComputedStyle(button.parentElement).color };
+        })()`);
+        assert.equal(entry.contrast.checked, 1);
+        assert.deepEqual(entry.contrast.low, []);
+        assert.deepEqual([entry.label, entry.icons, entry.first, entry.border, entry.fill, entry.linkInk], ['Open Tasks', 2, true, '0px', 'rgba(0, 0, 0, 0)', true]);
+        console.log(`Chromium: ${theme} Open Tasks link contrast ${entry.samples[0][1].toFixed(2)}:1`);
+        await shot('rest');
+        const { x, y } = await evaluate(`window.centerOf('${link}')`);
+        await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+        assert.notEqual(await evaluate(`getComputedStyle(${root}.querySelector('${link}')).backgroundColor`), entry.fill);
+        await shot('hover');
+        await clickKind(link);
         await event("tasks");
         await clickKind('.cb-member-task');
         await clickKind('.cb-member-checklist button.cb-ck-item');
         await event("task", 3);
+        await clickKind('.cb-member-task');
+        await wait();
+        await harness('key', 'Tab');
+        await evaluate(`${root}.querySelector('${link}').focus()`);
+        assert.equal(await evaluate(`${root}.activeElement.matches('${link}:focus-visible')`), true);
+        assert.equal(await evaluate(`getComputedStyle(${root}.activeElement).outlineWidth`), '2px');
+        await shot('focus');
+        await harness('key', 'Enter');
+        await event('tasks');
       }
     }
   }

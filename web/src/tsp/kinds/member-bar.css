@@ -125,7 +125,12 @@
 .cb-member-star, .cb-member-award { --cb-award-fill: var(--theme-award-fill-member); }
 .cb-member-award strong { display: flex; align-items: center; gap: var(--theme-space-4); color: var(--theme-warning); }
 .cb-member-award { display: grid; justify-items: start; gap: var(--theme-space-4); }
-.cb-member-award button { padding: 0; border: 0; background: none; font: inherit; color: var(--cb-c-accent); }
+.cb-member-bar .cb-card-link {
+  display: inline-flex; align-items: center; gap: var(--theme-space-4); padding: var(--theme-space-4) var(--theme-space-8);
+  border: 0; border-radius: var(--theme-radius-small); background: none; font: inherit; color: var(--cb-ink-link);
+}
+.cb-member-bar .cb-card-link:hover { background: var(--theme-hover-fill); }
+.cb-member-bar .cb-card-link:focus-visible { outline: 2px solid var(--theme-accent-on-tint); outline-offset: -2px; }
 .cb-member-capsule:is([data-waiting], [data-status="failed"]) .cb-member-avatar::after {
   content: ""; position: absolute; inset: calc(-1 * var(--theme-space-2)) calc(-1 * var(--theme-space-2)) auto auto;
   width: var(--theme-space-5); height: var(--theme-space-5); background: var(--member-ink); box-shadow: 0 0 0 1px var(--theme-page);
