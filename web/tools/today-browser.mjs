@@ -476,6 +476,9 @@ async function checkFirstRail(base, browser, corpus, shots) {
     ["crew", "members", "No members yet"], ["head", "branch-screen", "No branch history yet"],
     ["tape", "tape", "Nothing ran yet"], ["spend", "spend", "0 active days · longest streak 0 days"], ["keys", "keys", "Help"],
   ];
+  const titleIcons = new Map([
+    ["unread", "My messages"], ["tasks", "Tasks"], ["tape", "Work Tape"], ["spend", "Usage"], ["keys", "Help"],
+  ]);
   const panels = new Map();
   for (const [key, layer] of doors) {
     const bytes = await readFile(join(corpus, `paper-kite-rail-first-${key}.tsp`));
@@ -507,6 +510,7 @@ async function checkFirstRail(base, browser, corpus, shots) {
         await folder.click();
         const files = reader.getByRole("complementary", { name: "Project files" });
         await fullyShown(files.getByText("README.md"), "Project files opens on the first screen");
+        await fullyShown(files.locator(".cb-ov-ic .ico"), "Project files keeps its open-folder heading icon");
         await folder.click();
         await files.waitFor({ state: "hidden" });
         const notices = rail.getByRole("switch", { name: "System notifications" });
@@ -516,12 +520,35 @@ async function checkFirstRail(base, browser, corpus, shots) {
         assert.deepEqual(actions, [], "Project files and Notifications do not send a program action");
 
         for (const [key, layer, marker] of doors) {
-          await segment(rail, key).click();
+          const door = segment(rail, key);
+          const drawing = await door.locator(".ico").innerHTML();
+          await door.click();
           const sheet = reader.locator(`[data-id="layer.${layer}"]`);
           await fullyShown(sheet.getByText(marker, { exact: true }).first(), `${key} opens on the first screen`);
           if (key === "unread") await capture(page, shots, `paper-kite-rail-first-inbox-${scheme}`);
-          await sheet.getByRole("button", { name: /^Close(?: \(Esc\))?$/ }).click();
+          const close = sheet.getByRole("button", { name: /^Close(?: \(Esc\))?$/ });
+          const title = titleIcons.get(key);
+          if (title) {
+            const header = sheet.locator(key === "tape" ? ".cb-tape-top" : ".cb-ov-head").first();
+            const icon = header.locator(key === "tape" ? ".cb-tape-title .ico" : ".cb-ov-ic .ico");
+            await fullyShown(icon, `${title} heading icon`);
+            assert.equal(await icon.innerHTML(), drawing, `${title} uses the toolbar drawing`);
+            assert.equal(await icon.getAttribute("aria-hidden"), "true");
+            const { width, height } = await icon.boundingBox();
+            assert.deepEqual([width, height], [16, 16], `${title} icon size`);
+            await capture(page, shots, `paper-kite-heading-${key}-${scheme}`);
+            await page.setViewportSize({ width: 390, height: 800 });
+            await fullyShown(icon, `${title} icon at 390 px`);
+            await fullyShown(header.getByText(title, { exact: true }), `${title} heading at 390 px`);
+            await fullyShown(close, `${title} Close at 390 px`);
+          } else {
+            const icon = sheet.locator(key === "crew" ? ".cb-picker-head .cb-picker-ic .ico" : ".cb-ov-head .cb-ov-ic .ico");
+            await fullyShown(icon, `${key} keeps its existing heading icon`);
+            assert.equal(await icon.innerHTML(), drawing, `${key} keeps the toolbar drawing`);
+          }
+          await close.click();
           await sheet.waitFor({ state: "hidden" });
+          if (title) await page.setViewportSize(desktop);
         }
         assert.deepEqual(actions, doors.map(([key]) => key));
       }, scheme, 1, { appPage: page, onAction(action, socket) {
@@ -1569,6 +1596,8 @@ async function verifyInboxKeys(base, browser, corpus, shots) {
     assert.equal(await thread.locator('.cb-scroll-view').evaluate(el => el.scrollWidth - el.clientWidth), 0);
     assert.equal(await panel.getByRole("option").count(), 0, "Enter opens the picked message in place of the list");
     await headingRule(panel);
+    await fullyShown(panel.locator(".cb-ov-start .cb-avatar"), "Message thread keeps its portrait");
+    assert.equal(await panel.locator(".cb-ov-ic .ico").count(), 0, "The message thread does not add a toolbar icon beside the portrait");
     await capture(page, shots, "paper-kite-panel-heading-thread");
     await page.setViewportSize({ width: 390, height: 844 });
     await panel.and(page.locator(":not([data-beside])")).waitFor();

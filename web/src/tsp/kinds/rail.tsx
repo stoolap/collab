@@ -10,25 +10,27 @@ type NotificationSwitch = ComponentType<{ compact?: boolean }>;
 export type RailOptions = { extras: string; name: string; logo: string; storageKey: string; notificationSwitch?: NotificationSwitch };
 export const RailExtras = createContext<string | undefined>(undefined);
 export const NarrowNotificationSwitch = createContext<NotificationSwitch | undefined>(undefined);
-type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; railIcon?: string; icon?: string; count?: boolean };
+type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; panel?: string; railIcon?: string; icon?: string; count?: boolean };
 const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
-  { key: "unread", group: "doors", label: "Messages", railIcon: "rail-messages", count: true },
-  { key: "tasks", group: "doors", label: "Tasks", count: true },
+  { key: "unread", group: "doors", label: "Messages", panel: "layer.inbox", railIcon: "rail-messages", count: true },
+  { key: "tasks", group: "doors", label: "Tasks", panel: "layer.board", railIcon: "list-checks", count: true },
   { key: "crew", group: "doors", label: "Members", count: true },
   { key: "head", group: "doors", label: "Branches" },
-  { key: "tape", group: "doors", label: "Work Tape", railIcon: "rail-tape" },
+  { key: "tape", group: "doors", label: "Work Tape", panel: "layer.tape", railIcon: "rail-tape" },
   { key: /^poll\d+$/, group: "status" },
   { key: "paused", group: "status" },
   { key: /^context\..+$/, group: "status", icon: "brain" },
   { key: "restart", group: "status" },
-  { key: "spend", group: "bottom", label: "Usage", railIcon: "rail-usage" },
-  { key: "keys", group: "bottom" },
+  { key: "spend", group: "bottom", label: "Usage", panel: "layer.spend", railIcon: "rail-usage" },
+  { key: "keys", group: "bottom", panel: "layer.keys", railIcon: "help" },
 ];
 const keyOf = (parent: string, id: string) => id.slice(parent.length + 1);
 const matches = (entry: Entry, key: string) => typeof entry.key === "string" ? entry.key === key : entry.key.test(key);
 const entryFor = (key: string) => entries.find(entry => matches(entry, key));
 export const inRail = (parent: string, id: string) => entryFor(keyOf(parent, id)) !== undefined;
+const panelIcons = new Map(entries.flatMap(({ panel, railIcon }) => panel && railIcon ? [[panel, railIcon] as const] : []));
+export const railPanelIcon = (id: string) => panelIcons.get(id);
 
 export function railCount(value: unknown) {
   return plain(value).match(/(?:^| · )([1-9]\d*) (?:new|members?)$/)?.[1];

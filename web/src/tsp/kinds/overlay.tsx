@@ -3,7 +3,7 @@ import { object, type Node } from "../../engine";
 import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { useStore } from "../view";
 import { useNoticeCover } from "./notices";
-import { NarrowNotificationSwitch } from "./rail";
+import { NarrowNotificationSwitch, railPanelIcon } from "./rail";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -146,7 +146,8 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   // As in Tern, an empty title still draws the head when it carries the meta or the end (a branch's row count and esc).
   const headed = head !== undefined || !!plain(p.meta).trim() || !!endId || !!startId;
   const footId = node.children.find(id => id === p.foot && id !== endId && id !== startId);
-  const icon = text(p.icon) ?? (text(p.role)?.startsWith("collab.view.overlay.") ? text(p.role) : undefined);
+  const icon = text(p.icon) ?? (head !== undefined && !startId ? railPanelIcon(node.id) : undefined) ??
+    (text(p.role)?.startsWith("collab.view.overlay.") ? text(p.role) : undefined);
   // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
   const takes = !!away && !through;
   const inCard = (target: EventTarget) => target instanceof globalThis.Node && !!card.current?.contains(target);

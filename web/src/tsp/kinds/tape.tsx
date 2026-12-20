@@ -4,6 +4,7 @@ import type { Node } from "../../engine";
 import { classes, number, text, type NodeView, type Roles } from "../common";
 import { linkKind } from "../content/markdown-tokens";
 import type { ViewStore } from "../store";
+import { railPanelIcon } from "./rail";
 import { Icon } from "./symbols";
 import { useStore } from "../view";
 import {
@@ -340,7 +341,7 @@ function Tape({ node, attrs, emit }: NodeView) {
   return <div {...attrs} className={classes(attrs.className, "cb-tape cb-tape-palette", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
     <div className="cb-tape-head">
       <div className="cb-tape-top">
-        <h1 className="cb-tape-title">Work Tape</h1>
+        <h1 className="cb-tape-title"><Icon name={railPanelIcon("layer.tape")} />Work Tape</h1>
         <span className="cb-tape-live"><i className="cb-fg cb-tape-glyph" data-g="running" />LIVE</span>
         <span className="cb-tape-gap" />
         <button type="button" className="cb-button only-ic cb-tape-back" data-variant="quiet" data-size="md"
