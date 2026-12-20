@@ -130,7 +130,7 @@ export function launchChromium({ executable = process.env.CHROMIUM || "chromium"
     })();
   }
 
-  return { page, close };
+  return { page, close, diagnostics: () => stderr };
 }
 
 function readFileSyncIfPresent(file) {

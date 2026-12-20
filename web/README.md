@@ -370,14 +370,20 @@ Run `sh web/check.sh` for the unit tests and build. Run the CSS and layout check
 in Chromium with a Vite server in the same process:
 
 ```sh
-CHROMIUM=/path/to/chrome sh web/browser.sh
+web/browser.sh
 ```
 
-Use `sh web/browser.sh --family NAME` to run only one group of checks:
+Use `web/browser.sh NAME` to run only one group of checks:
 `styles` (scope, safety, palette and motion), `layout` (Reader, dock, panels
-and scrolling), `input` (terminal flow, keys, editing and IME), or `recordings`
-(the demo, SDK corpus, kind captures, Tern gestures and image preview).
-The full run shares one Chromium session. Put `--family NAME` before the
+and scrolling), `input` (terminal flow, keys, editing and IME), `recordings`
+(the demo, SDK corpus, kind captures, Tern gestures and image preview), or
+`files` (project file controls). The full run shares one Chromium session
+and reports which families passed or failed at the end. The runner selects
+the newest usable Chromium in the local Playwright cache, unless you set
+`CHROMIUM`. It retries without the sandbox only if sandbox startup fails
+and `CHROMIUM_NO_SANDBOX` is unset.
+The runner exports the SDK corpus when its inputs change and reuses it
+otherwise. Pass an output directory to keep captures. Put `NAME` or `--family NAME` before the
 optional address and capture arguments. Use `recordings` to capture the
 corpus or specific kinds, and `styles` with `PALETTE_SHOTS=1`.
 
@@ -390,8 +396,7 @@ sh web/browser.sh --family webkit
 
 The driver uses the existing Playwright browser cache (`~/.cache/ms-playwright`
 on Linux) and never downloads a browser during a check. If WebKit or Firefox
-is missing, run `npx -y playwright@1.66.1 install webkit firefox` once. Use
-`CHROMIUM=/path/to/chrome` if the matching Chromium build is not in the cache.
+is missing, run `npx -y playwright@1.66.1 install webkit firefox` once.
 Pass `. /path/to/shots` after `webkit` to save captures without a corpus.
 The default Chromium run does not include this family.
 

@@ -4,4 +4,5 @@ set -eu
 cd "$(dirname "$0")"
 export COLLAB_WEB_RUST_SRC="$PWD/../src"
 . ./deps.sh
+node --test tools/test-browser-setup.mjs
 npm run check

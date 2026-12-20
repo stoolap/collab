@@ -1,12 +1,13 @@
-// CHROMIUM=/path/to/chrome sh web/browser.sh [--family NAME] [http://127.0.0.1:PORT] [corpus-dir shot-dir [kind ...]]
+// sh web/browser.sh [FAMILY | --family NAME] [http://127.0.0.1:PORT] [corpus-dir shot-dir [kind ...]]
 // READER_SHOTS=1 captures inline corpus recordings in Reader at two widths and in both themes.
 // PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
 // Without an address, start Vite in this process. No live account is needed.
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
+import { browserArgs, browserCorpus, chromiumFamilies, chromiumPath, openChromium } from "./browser-setup.mjs";
 import { verifyAddressedPosts } from "./addressed-browser.mjs";
 import { verifyBranchSplit } from "./branch-browser.mjs";
 import { verifyRecordedChanges } from "./changes-browser.mjs";
@@ -40,109 +41,165 @@ import { verifyToolCopy } from "./tool-copy-browser.mjs";
 import { verifyTrayModels } from "./tray-model-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
-const args = process.argv.slice(2);
-const families = ["styles", "layout", "input", "recordings", "files", "webkit", "today"];
-const selectFamily = args[0] === "--family";
-const family = selectFamily ? args.splice(0, 2)[1] : undefined;
-const run = name => !family || family === name;
 const palette = process.env.PALETTE_SHOTS === "1";
-let base = args[0]?.includes("://") ? args.shift() : undefined;
-const [corpusArg, shotsArg, ...kinds] = args;
 const caller = process.env.COLLAB_WEB_BROWSER_CALLER || process.cwd();
-const corpus = corpusArg && resolve(caller, corpusArg);
-const shots = shotsArg && resolve(caller, shotsArg);
 const ownWork = ownedCwd(7, "..");
 const requests = [], faults = [];
-let vite, browser, closing, appProfile;
+const stop = new AbortController();
+let vite, browser, closing, appProfile, scratch, preparing, corpusStatus;
+const results = [];
 function close() {
   return closing ??= (async () => {
-    try { await Promise.all([browser?.close(), vite?.close()]); }
+    stop.abort();
+    try { await Promise.all([preparing?.catch(() => {}), browser?.close(), vite?.close()]); }
     finally {
       if (appProfile) rmSync(appProfile, { recursive: true, force: true });
+      if (scratch) rmSync(scratch, { recursive: true, force: true });
       ownWork?.remove();
     }
   })();
 }
 const offInterrupt = onInterrupt(close);
 try {
-  await runChecks();
+  await runChecks(browserArgs(process.argv.slice(2), caller));
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
 } finally {
   await close();
   offInterrupt();
+  if (corpusStatus) console.log(corpusStatus);
+  for (const { name, pass } of results) console.log(`${pass ? "PASS" : "FAIL"} ${name}`);
+  if (results.length) {
+    const passed = results.filter(({ pass }) => pass).length;
+    console.log(`Browser checks: ${passed} passed, ${results.length - passed} failed`);
+  }
 }
 
-async function runChecks() {
-  assert.ok(!selectFamily || families.includes(family),
-    `Unknown browser family ${family ?? "(missing)"}. Choose ${families.join(", ")}.`);
-  assert.ok(!palette || run("styles"), "PALETTE_SHOTS belongs to the styles family");
-  const dock = family === "webkit" ? await dockBrowsers() : [];
-  if (!dock) return;
+async function check(name, test) {
+  try {
+    stop.signal.throwIfAborted();
+    await test();
+    results.push({ name, pass: true });
+  } catch (error) {
+    console.error(`${name}:`, error);
+    results.push({ name, pass: false });
+    process.exitCode = 1;
+  }
+}
+
+async function runChecks({ family, address: base, corpus, shots, kinds }) {
+  assert.ok(!palette || !family || family === "styles", "PALETTE_SHOTS belongs to the styles family");
+  const checks = family ? [family] : palette ? ["styles"] : chromiumFamilies;
   if (base) assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
-  else {
+  const { chromium } = await import("playwright-core");
+  process.env.CHROMIUM = chromiumPath(chromium.executablePath(), caller);
+  console.log(`Chromium: ${process.env.CHROMIUM}`);
+  const dock = family === "webkit" ? await dockBrowsers() : [];
+  if (!base) {
     const { createServer } = await import("vite");
     vite = await createServer({ clearScreen: false, server: { host: "127.0.0.1", port: 0 } });
     await vite.listen();
     base = `http://127.0.0.1:${vite.httpServer.address().port}`;
-    console.log(`Vite: ${base}`);
   }
+  if (vite && (family === "today" || dock.length)) console.log(`Vite: ${base}`);
   if (family === "today") {
-    assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-    const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection"];
-    assert.ok(!kinds.length || kinds.length === 1 && captures.includes(kinds[0]),
-      `Pass only one today capture after the screenshot directory: ${captures.join(", ")}.`);
-    const { chromium } = await import("playwright-core");
-    if (kinds[0] === "--titlebar") {
-      assert.ok(process.platform === "linux" && process.env.DISPLAY, "--titlebar needs Linux Chromium on an X11 display (use Xvfb for an isolated display)");
-      const { verifyTitlebar } = await import("./titlebar-browser.mjs");
-      appProfile = mkdtempSync(join(tmpdir(), "collab-titlebar-"));
-      browser = await chromium.launchPersistentContext(join(appProfile, "profile"), { executablePath: process.env.CHROMIUM, headless: false,
-        env: { ...process.env, XDG_DATA_HOME: join(appProfile, "data") },
-        viewport: null, reducedMotion: "reduce", args: ["--window-size=960,720", "--force-device-scale-factor=1"] });
-      return verifyTitlebar(base, browser, corpus, shots);
-    }
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
-    if (kinds[0] === "--connection") {
-      const { verifyConnection } = await import("./connection-browser.mjs");
-      return verifyConnection(base, browser, corpus, shots);
-    }
-    if (kinds[0] === "--branch") {
-      const { verifyCommitIds } = await import("./branch-browser.mjs");
-      return verifyCommitIds(base, browser, corpus, shots);
-    }
-    if (kinds[0] === "--usage") {
-      const { verifyContextLegend } = await import("./usage-browser.mjs");
-      return verifyContextLegend(base, browser, corpus, shots);
-    }
-    if (kinds[0] === "--activity") {
-      const { verifyActivity } = await import("./activity-browser.mjs");
-      return verifyActivity(base, browser, corpus, shots);
-    }
-    if (kinds[0] === "--queue") {
-      const { verifyQueue } = await import("./queue-browser.mjs");
-      return verifyQueue(base, browser, corpus, shots);
-    }
-    if (kinds[0] === "--focus") {
-      const { verifyFocusReturn } = await import("./focus-browser.mjs");
-      return verifyFocusReturn(base, browser, corpus, shots);
-    }
-    if (kinds[0] === "--surfaces") {
-      const { verifySurfaceEdges } = await import("./surface-browser.mjs");
-      return verifySurfaceEdges(base, browser, corpus, shots);
-    }
-    const { captureToday } = await import("./today-browser.mjs");
-    return captureToday(base, browser, corpus, shots, kinds[0]);
+    return check(family, () => todayChecks({ base, corpus, shots, kinds, chromium }));
   }
-  if (!dock.length) return chromiumChecks();
-  for (const { name, driver, executablePath } of dock) {
-    browser = await driver.launch({ executablePath });
-    try {
-      await verifyFileOrigins(base, name, browser);
-      await verifyLiveColors(base, name, browser, shots);
-      await verifyDockMotion(base, shots, name, browser);
-      await verifyTrayModels(base, name, browser, shots);
-    }
-    finally { await browser.close(); browser = undefined; }
+  if (dock.length) {
+    return check(family, async () => {
+      for (const { name, driver, executablePath } of dock) {
+        browser = await driver.launch({ executablePath });
+        try {
+          await verifyFileOrigins(base, name, browser);
+          await verifyLiveColors(base, name, browser, shots);
+          await verifyDockMotion(base, shots, name, browser);
+          await verifyTrayModels(base, name, browser, shots);
+        } finally { await browser.close(); browser = undefined; }
+      }
+    });
   }
+  let send;
+  try {
+    send = await openChromium(() => {
+      stop.signal.throwIfAborted();
+      // Keep the profile next to the web root so pruning can recover it after SIGKILL.
+      return launchChromium({ profileRoot: ownWork?.path, timeout: 60000, onEvent(message) {
+        if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+        const fault = pageFault(message);
+        if (fault) faults.push(fault);
+      } });
+    }, resource => { browser = resource; });
+  } catch (error) {
+    results.push(...checks.map(name => ({ name, pass: false })));
+    throw error;
+  }
+  if (corpus === undefined && checks.some(name => ["styles", "layout", "recordings"].includes(name))) {
+    const repo = process.env.COLLAB_WEB_BROWSER_REPO || resolve("..");
+    const cache = process.env.COLLAB_WEB_BROWSER_CACHE || "/tmp";
+    scratch = mkdtempSync(join(ownWork?.path ?? cache, "browser-checks-"));
+    preparing = browserCorpus(repo, cache, scratch, stop.signal);
+    try { ({ dir: corpus, status: corpusStatus } = await preparing); }
+    catch (error) { corpusStatus = `Corpus: ${error.message}`; }
+    stop.signal.throwIfAborted();
+    if (shots === undefined) {
+      shots = join(scratch, "shots");
+      mkdirSync(shots);
+    }
+  }
+  // The lifecycle check waits for this line before checking the live browser profile.
+  if (vite) console.log(`Vite: ${base}`);
+  for (const name of checks) await check(name, async () => {
+    if (preparing && ["styles", "layout", "recordings"].includes(name)) await preparing;
+    await chromiumChecks({ base, corpus, shots, kinds, send, family: name });
+  });
+}
+
+async function todayChecks({ base, corpus, shots, kinds, chromium }) {
+  assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
+  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection"];
+  assert.ok(!kinds.length || kinds.length === 1 && captures.includes(kinds[0]),
+    `Pass only one today capture after the screenshot directory: ${captures.join(", ")}.`);
+  if (kinds[0] === "--titlebar") {
+    assert.ok(process.platform === "linux" && process.env.DISPLAY, "--titlebar needs Linux Chromium on an X11 display (use Xvfb for an isolated display)");
+    const { verifyTitlebar } = await import("./titlebar-browser.mjs");
+    appProfile = mkdtempSync(join(tmpdir(), "collab-titlebar-"));
+    browser = await chromium.launchPersistentContext(join(appProfile, "profile"), { executablePath: process.env.CHROMIUM, headless: false,
+      env: { ...process.env, XDG_DATA_HOME: join(appProfile, "data") },
+      viewport: null, reducedMotion: "reduce", args: ["--window-size=960,720", "--force-device-scale-factor=1"] });
+    return verifyTitlebar(base, browser, corpus, shots);
+  }
+  browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  if (kinds[0] === "--connection") {
+    const { verifyConnection } = await import("./connection-browser.mjs");
+    return verifyConnection(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--branch") {
+    const { verifyCommitIds } = await import("./branch-browser.mjs");
+    return verifyCommitIds(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--usage") {
+    const { verifyContextLegend } = await import("./usage-browser.mjs");
+    return verifyContextLegend(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--activity") {
+    const { verifyActivity } = await import("./activity-browser.mjs");
+    return verifyActivity(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--queue") {
+    const { verifyQueue } = await import("./queue-browser.mjs");
+    return verifyQueue(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--focus") {
+    const { verifyFocusReturn } = await import("./focus-browser.mjs");
+    return verifyFocusReturn(base, browser, corpus, shots);
+  }
+  if (kinds[0] === "--surfaces") {
+    const { verifySurfaceEdges } = await import("./surface-browser.mjs");
+    return verifySurfaceEdges(base, browser, corpus, shots);
+  }
+  const { captureToday } = await import("./today-browser.mjs");
+  return captureToday(base, browser, corpus, shots, kinds[0]);
 }
 
 async function dockBrowsers() {
@@ -158,18 +215,11 @@ async function dockBrowsers() {
   if (missing.some(({ name }) => name === "chromium")) {
     install.push("Set CHROMIUM to a Chromium executable or run npx -y playwright@1.66.1 install chromium.");
   }
-  console.error(`Missing browser build: ${engines}. ${install.join(" ")}`);
-  process.exitCode = 1;
+  throw new Error(`Missing browser build: ${engines}. ${install.join(" ")}`);
 }
 
-async function chromiumChecks() {
-  // Keep the profile next to the web root so pruning can recover it after SIGKILL.
-  browser = launchChromium({ profileRoot: ownWork?.path, timeout: 60000, onEvent(message) {
-    if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
-    const fault = pageFault(message);
-    if (fault) faults.push(fault);
-  } });
-  const send = await browser.page();
+async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
+  const run = name => family === name;
   const evaluate = async expression => {
     const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
@@ -187,6 +237,9 @@ async function chromiumChecks() {
   await send("Accessibility.enable");
   await send("Network.setBlockedURLs", { urls: ["*tsp-test-load*"] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  await send("Page.navigate", { url: "about:blank" });
+  requests.length = faults.length = 0;
   await send("Page.navigate", { url: `${base}/framework.html` });
   assert.ok(await evaluate(`(async () => {
     for (let i = 0; i < 100 && !document.querySelector('.tsp-surface'); i++) await new Promise(r => setTimeout(r, 20));
