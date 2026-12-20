@@ -505,6 +505,16 @@ impl Browser {
         self.state.replies.next()
     }
 
+    pub(super) fn background_open(&self) -> bool {
+        self.state.background.open && self.connected()
+    }
+
+    fn disconnect(&mut self) {
+        self.worker = None;
+        self.visible = false;
+        self.state.background.close();
+    }
+
     pub(super) fn hidden_interval(&mut self, group_visible: bool, first_hidden: Option<u64>) {
         if !self.visible() {
             if group_visible {
@@ -517,8 +527,7 @@ impl Browser {
 
     pub(super) fn update(&mut self, app: &mut App) -> bool {
         if self.worker.as_ref().is_some_and(|worker| !worker.current(&self.inbox)) {
-            self.worker = None;
-            self.visible = false;
+            self.disconnect();
         }
         if self.worker.is_none()
             && let Some(worker) = self.inbox.take(app.surface.title.clone(), self.notify.clone())
@@ -589,8 +598,7 @@ impl Browser {
         Self::ack(app, &self.surface, &mut self.last_ack);
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if worker.ended() {
-            self.worker = None;
-            self.visible = false;
+            self.disconnect();
         }
         changed
     }

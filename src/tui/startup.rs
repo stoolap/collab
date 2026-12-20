@@ -535,6 +535,7 @@ impl App {
             let now = Instant::now();
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
+            let (_, job_expiry) = self.expire_failed_jobs(now, false);
             skip &= !expired;
             if !skip {
                 term.draw(|f| {
@@ -564,7 +565,7 @@ impl App {
             let tick = drawn_at + Duration::from_millis(if bloom { 34 } else { 100 });
             // Recheck the local day even if Spend stays open with no active turns.
             let spend_redraw = matches!(self.panel, Some((Panel::Spend, _))).then(|| drawn_at + Duration::from_secs(30));
-            let wake = ticks.then_some(tick).into_iter().chain(spend_redraw).chain(recap.map(|left| now + left)).chain(suggestion).min();
+            let wake = ticks.then_some(tick).into_iter().chain(spend_redraw).chain(recap.map(|left| now + left)).chain(suggestion).chain(job_expiry).min();
             let ev = if let Some(at) = wake {
                 match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                     Ok(ev) => ev,

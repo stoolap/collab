@@ -1092,7 +1092,8 @@ impl App {
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
             let replies_expired = self.surface.replies.tick(now);
-            skip &= !expired && !replies_expired;
+            let (jobs_expired, job_expiry) = self.expire_failed_jobs(now, web.as_ref().is_some_and(web_screen::Browser::background_open));
+            skip &= !expired && !replies_expired && !jobs_expired;
             // A recap can trim the stream and move the question's entry.
             let web_status = web.as_ref().is_some_and(web_screen::Browser::connected);
             if tern.is_some() || web_status {
@@ -1204,8 +1205,14 @@ impl App {
                 deadline = timeout.map(|t| Instant::now() + t);
             }
             let reply = self.surface.replies.next().into_iter().chain(web.as_ref().and_then(web_screen::Browser::next)).min();
-            let wake =
-                deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).chain(reply).chain(self.surface.inbox_search.pending(now)).min();
+            let wake = deadline
+                .into_iter()
+                .chain(recap.map(|left| now + left))
+                .chain(suggestion)
+                .chain(reply)
+                .chain(self.surface.inbox_search.pending(now))
+                .chain(job_expiry)
+                .min();
             // and when the frames would stall, to say so: that wake draws nothing
             let stall = watch.due(self.surface.wire.seen(&surface), visible);
             let web_poll = self.commands.web.as_ref().filter(|link| link.should_poll()).map(|_| Instant::now() + Duration::from_millis(100));

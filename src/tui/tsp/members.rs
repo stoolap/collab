@@ -27,6 +27,14 @@ pub(super) struct Background {
     seen: std::collections::HashMap<String, Completed>,
 }
 
+impl Background {
+    pub(super) fn close(&mut self) {
+        self.open = false;
+        self.peek = None;
+        self.seen.clear();
+    }
+}
+
 const BACKGROUND_ROWS: usize = 10;
 
 struct BackgroundRow<'a> {
@@ -70,11 +78,11 @@ pub(super) fn model_mark(m: &str) -> serde_json::Value {
 impl App {
     pub(super) fn set_background_open(&mut self, open: bool) {
         let background = &mut self.surface.background;
-        if !open {
-            background.peek = None;
-            background.seen.clear();
+        if open {
+            background.open = true;
+        } else {
+            background.close();
         }
-        background.open = open;
     }
 
     pub(super) fn note_background_rows(&mut self, view: &View<Msg>) {

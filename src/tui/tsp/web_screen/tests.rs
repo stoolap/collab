@@ -776,9 +776,61 @@ fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
 }
 
 #[test]
+fn failed_background_expiry_waits_for_the_open_browser_popup() {
+    use crate::runtime::agents::JobOutcome::Failed;
+    use crate::tui::{AgentEvent, job_output::FAILED_JOB_LINGER};
+
+    for disconnect in [false, true] {
+        let (mut app, _) = paper_kite_scene(false);
+        app.agents[3].harness = crate::harness::Kind::Claude;
+        let fail = |app: &mut App, id: &str| {
+            app.agent_event(3, AgentEvent::Jobs(vec![(id.into(), format!("Audit {id}"))]));
+            finish_background_job(app, id.into(), Failed, "Missing header", Vec::new());
+        };
+        fail(&mut app, "selected");
+        let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new("/projects/paper-kite"));
+        let open = |value| json!({"ev":"action","sf":"s1","id":"main.stream-activity.background","act":"background.open","value":value});
+        assert!(browser.draw(&mut app, true, Instant::now()));
+        let frame = tab.frame_with("main.stream-activity.background");
+        tab.ack(&frame);
+        tab.event(open(true));
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.background_open() && b.wants_ticks());
+        assert!(browser.draw(&mut app, true, Instant::now()));
+        let frame = tab.frame_with("Audit selected");
+        tab.ack(&frame);
+        assert!(app.completed_jobs.is_empty(), "the rendered row is held by the popup");
+        tab.event(json!({"ev":"action","sf":"s1","id":"main.stream-activity.background.pebble/selected","act":"click"}));
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.state.background.peek.is_some());
+
+        fail(&mut app, "unseen");
+        let job = &app.completed_jobs["pebble/unseen"];
+        let due = job.1.since + job.2 + FAILED_JOB_LINGER;
+        assert_eq!(app.expire_failed_jobs(due, browser.background_open()), (false, None));
+        std::mem::swap(&mut app.surface.screen, &mut browser.state);
+        let detail = app.web_background_jobs().unwrap().to_json().to_string();
+        assert!(detail.contains("Missing header"), "the selected detail stays available");
+        std::mem::swap(&mut app.surface.screen, &mut browser.state);
+
+        if disconnect {
+            tab.input.send(Some(Vec::new())).unwrap(); // EOF
+            wake_loop(&mut browser, &mut app, &events, |b, _| b.worker.is_none());
+        } else {
+            tab.event(open(false));
+            wake_loop(&mut browser, &mut app, &events, |b, _| !b.background_open());
+        }
+        assert_eq!(app.expire_failed_jobs(due, browser.background_open()), (true, None));
+        std::mem::swap(&mut app.surface.screen, &mut browser.state);
+        assert!(app.web_background_jobs().is_none(), "closing or disconnecting releases both failures");
+    }
+}
+
+#[test]
 fn paper_kite_stream_activity_scenes() {
     use crate::runtime::agents::{JobOutcome, Status};
-    use crate::tui::{AgentEvent, Kind, job_output::Readout};
+    use crate::tui::{
+        AgentEvent, Kind,
+        job_output::{FAILED_JOB_LINGER, Readout},
+    };
 
     let (mut app, now) = paper_kite_scene(false);
     app.asks.clear();
@@ -859,6 +911,29 @@ fn paper_kite_stream_activity_scenes() {
         wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
         save_paper_kite(&format!("paper-kite-stream-{scene}"), &stream);
     }
+
+    let (mut app, _) = paper_kite_scene(false);
+    app.asks.clear();
+    app.agents.iter_mut().for_each(|member| (member.status, member.since) = (Status::Idle, None));
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root);
+    app.agent_event(3, AgentEvent::Jobs(vec![("expiry".into(), "Check export expiry".into())]));
+    finish_background_job(&mut app, "expiry".into(), JobOutcome::Failed, "Missing export header", Vec::new());
+    let job = &app.completed_jobs["pebble/expiry"];
+    let due = job.1.since + job.2 + FAILED_JOB_LINGER;
+    let before = due - Duration::from_secs(1);
+    assert_eq!(app.expire_failed_jobs(before, browser.background_open()), (false, Some(due)));
+    let wire = paper_kite_frame(&mut browser, &tab, &mut app, before, "main.stream-activity.background");
+    let (_, frame) = std::str::from_utf8(&wire).unwrap().rsplit_once("\x1b_tsp;f;").unwrap();
+    let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+    let seq = frame["s"].as_u64().unwrap();
+    tab.ack(&frame);
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
+    save_paper_kite("paper-kite-stream-before-expiry", &wire);
+
+    assert_eq!(app.expire_failed_jobs(due, browser.background_open()), (true, None));
+    let wire = paper_kite_frame(&mut browser, &tab, &mut app, due, "main.stream-activity");
+    save_paper_kite("paper-kite-stream-after-expiry", &wire);
 }
 
 #[test]

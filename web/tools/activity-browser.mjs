@@ -253,6 +253,19 @@ export async function verifyActivity(base, browser, corpus, shots) {
     console.log(`Chromium: stream activity and background popup (${suffix})`);
   }
   await verifyBackgroundFrames(base, browser, corpus, shots);
+  const before = await readFile(join(corpus, "paper-kite-stream-before-expiry.tsp"));
+  const after = await readFile(join(corpus, "paper-kite-stream-after-expiry.tsp"));
+  for (const scheme of ["light", "dark"]) {
+    let socket;
+    await withScene(browser, base, before, async (page, reader) => {
+      const mark = reader.getByRole("button", { name: "1 background · 1 failed" });
+      await mark.waitFor();
+      await page.screenshot({ path: join(shots, `background-expiry-before-${scheme}.png`) });
+      socket.send(after);
+      await mark.waitFor({ state: "detached" });
+      await page.screenshot({ path: join(shots, `background-expiry-after-${scheme}.png`) });
+    }, scheme, 1, { onConnect: connection => { socket = connection; } });
+  }
 }
 
 async function verifyBackgroundFrames(base, browser, corpus, shots) {

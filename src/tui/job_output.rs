@@ -122,6 +122,8 @@ type JobEnd = (String, JobResult);
 
 const LINES: usize = 200;
 const WEB_LOG_BYTES: usize = 16 << 10;
+// Count from when collab records the outcome, including outcomes inferred from CI or a log.
+pub(super) const FAILED_JOB_LINGER: Duration = Duration::from_secs(120);
 
 /// Keep terminal controls out of the Web log without changing the member's notice.
 pub(super) fn web_log(log: &str) -> String {
@@ -356,6 +358,27 @@ impl App {
 
     fn clear_passed_jobs(&mut self) {
         self.completed_jobs.retain(|_, (outcome, ..)| *outcome == JobOutcome::Failed);
+    }
+
+    /// Remove expired failures and return the next expiry for the event loop's wait.
+    pub(super) fn expire_failed_jobs(&mut self, now: Instant, background_open: bool) -> (bool, Option<Instant>) {
+        let mut dirty = false;
+        let mut next: Option<Instant> = None;
+        if !background_open && !self.completed_jobs.is_empty() {
+            self.completed_jobs.retain(|_, (outcome, job, elapsed, ..)| {
+                if *outcome != JobOutcome::Failed {
+                    return true;
+                }
+                let due = job.since + *elapsed + FAILED_JOB_LINGER;
+                if due <= now {
+                    dirty = true;
+                    return false;
+                }
+                next = Some(next.map_or(due, |first| first.min(due)));
+                true
+            });
+        }
+        (dirty, next)
     }
 
     pub(super) fn member_jobs_exited(&mut self, i: usize) {
