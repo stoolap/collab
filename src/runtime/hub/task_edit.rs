@@ -1,0 +1,142 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use std::borrow::Cow;
+
+use super::*;
+
+pub(crate) enum PersonTaskChange<'a> {
+    Edit { title: Option<&'a str>, accept: Option<&'a str> },
+    Drop(&'a str),
+    Reopen(&'a str),
+}
+
+pub(super) fn keep_source<'a>(title: &'a str, before: &str) -> Result<Cow<'a, str>, &'static str> {
+    // Older titles can name the source anywhere.
+    fn sources(title: &str) -> impl Iterator<Item = &str> {
+        title.match_indices("(from #").filter_map(|(at, prefix)| {
+            let (id, _) = title[at + prefix.len()..].split_once(')')?;
+            id.parse::<i64>().ok().map(|_| &title[at..at + prefix.len() + id.len() + 1])
+        })
+    }
+    let from = sources(before).last();
+    if sources(title).any(|given| Some(given) != from) {
+        return Err("Do not change the task's source message. Use only the new title.");
+    }
+    Ok(match from.filter(|from| !title.contains(from)) {
+        Some(from) => Cow::Owned(format!("{title} {from}")),
+        None => Cow::Borrowed(title),
+    })
+}
+
+impl Hub {
+    /// One change and one notice, under the same writer lock and transaction.
+    pub(crate) fn person_task_change(&self, id: i64, person: &str, change: PersonTaskChange<'_>) -> stoolap::Result<Result<String, String>> {
+        use PersonTaskChange::*;
+        let stopped = || Ok(Err("The task change was stopped before it was saved.".into()));
+        let Some(mut st) = self.lock_until(&self.state, || self.is_stopping()) else { return stopped() };
+        let Some((status, owner, before, _)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
+        let (verb, allowed) = match change {
+            Edit { .. } => ("edit", matches!(status.as_str(), "open" | "claimed")),
+            Drop(_) => ("drop", matches!(status.as_str(), "open" | "claimed")),
+            Reopen(_) => ("reopen", matches!(status.as_str(), "claimed" | "dropped")),
+        };
+        if !allowed {
+            return Ok(Err(format!("Cannot {verb} task {id}: it is {status}.")));
+        }
+        let notice = |step| About { whom: owner.clone(), ..About::of(person, Some(id), Some(step)) };
+        let (kind, body, about, reply) = match change {
+            Edit { title, accept } => {
+                if title.is_some_and(|s| s.trim().is_empty() || s.contains(['\r', '\n'])) {
+                    return Ok(Err("Enter a title on one line.".into()));
+                }
+                let title = match title.map(|title| keep_source(title, &before)).transpose() {
+                    Ok(title) => title.unwrap_or(Cow::Borrowed(&before)),
+                    Err(reason) => return Ok(Err(reason.into())),
+                };
+                let old = st.session.accept(id)?;
+                let accept = accept.unwrap_or(&old);
+                let required = st.session.review_accept(id, &old)?;
+                if let Some(line) = required.lines().find(|line| !accept.lines().any(|a| a == *line)) {
+                    return Ok(Err(format!("Keep the review command in task {id}: {line}")));
+                }
+                let (step, field) = match (title != before, accept != old) {
+                    (true, true) => ("task.edit", "title and acceptance criteria"),
+                    (true, false) => ("task.rename", "title"),
+                    (false, true) => ("task.accept", "acceptance criteria"),
+                    (false, false) => return Ok(Ok(format!("Task {id} is unchanged."))),
+                };
+                let mut body = format!("@{person} edited the {field} of task {id}");
+                if title == before {
+                    body.push('.');
+                } else {
+                    let _ = write!(body, ": {title}");
+                }
+                if let Some(owner) = &owner {
+                    let _ = write!(body, "\nOwner: @{owner}.");
+                }
+                if title != before {
+                    let _ = write!(body, "\nTitle before: {before}\nTitle after: {title}");
+                }
+                if accept != old {
+                    let _ = write!(body, "\nCriteria before:\n{}\nCriteria after:\n{}", empty(&old), empty(accept));
+                }
+                let about = notice(step);
+                if self.is_stopping() {
+                    return stopped();
+                }
+                st.session.post_task_edit(&title, accept, &required, st.next_msg, &body, &about)?;
+                ("task", body, about, format!("Edited task {id}."))
+            }
+            Drop(reason) | Reopen(reason) => {
+                let reason = reason.trim();
+                if reason.is_empty() || reason.lines().count() != 1 {
+                    return Ok(Err("Enter a reason on one line.".into()));
+                }
+                let reopen = matches!(change, Reopen(_));
+                let (step, past) = if reopen { ("drop.reopen", "reopened") } else { ("drop.drop", "dropped") };
+                let about = notice(step);
+                let mut body = format!("@{person} {past} task {id} ({before}): {reason}");
+                if let Some(owner) = &owner {
+                    let _ = write!(body, "\nPrevious owner: @{owner}.");
+                }
+                let mut reply = format!("Task {id} {past}.");
+                if !reopen {
+                    let mut parts = Vec::new();
+                    st.session.parts(id, &mut parts)?;
+                    if !parts.is_empty() {
+                        let n = parts.len();
+                        let _ = write!(reply, " {n} unfinished {} left as-is.", if n == 1 { "part" } else { "parts" });
+                    }
+                }
+                if self.is_stopping() {
+                    return stopped();
+                }
+                st.session.post_task_close_or_reopen(reopen, reason, st.next_msg, &body, &about)?;
+                st.changes.retain(|c| c.0 != id);
+                if reopen {
+                    st.done_at.retain(|(task, _)| *task != id);
+                }
+                ("drop", body, about, reply)
+            }
+        };
+        st.board_ok = false;
+        self.publish_locked(st, SYSTEM, kind, &body, Some(person), owner.as_deref().filter(|o| *o != person), &about, false);
+        Ok(Ok(reply))
+    }
+}
+
+fn empty(text: &str) -> &str {
+    if text.is_empty() { "(none)" } else { text }
+}

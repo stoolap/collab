@@ -225,6 +225,7 @@ impl App {
             }
             "/export" => self.export(rest.trim()),
             "/assign" => self.assign(rest),
+            "/task-edit" | "/task-drop" | "/task-reopen" => self.task_edit_command(cmd, rest),
             "/merge" => self.merge(rest, None),
             "/spawn" => self.spawn(rest),
             "/kill" => self.remove(rest),
@@ -934,6 +935,47 @@ impl App {
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, md)) {
             Ok(()) => self.command_reply(format!("wrote {n} message{} to {}", if n == 1 { "" } else { "s" }, path.display())),
             Err(e) => self.error(format!("could not write {}: {e}", path.display())),
+        }
+    }
+
+    fn task_edit_command(&mut self, cmd: &str, rest: &str) {
+        use crate::runtime::hub::PersonTaskChange::*;
+        let (id, text) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let Some(id) = id.trim_start_matches('#').parse::<i64>().ok().filter(|id| *id > 0) else {
+            return self.command_reply(format!("{cmd} <task id>"));
+        };
+        let change = match cmd {
+            "/task-drop" => Drop(text),
+            "/task-reopen" => Reopen(text),
+            _ => {
+                let (title, rest) = text.split_once('\n').unwrap_or((text, ""));
+                let (title, rest) = if title.trim() == "--" { ("", text) } else { (title, rest) };
+                let title = Some(title.trim()).filter(|title| !title.is_empty());
+                let (separator, criteria) = rest.split_once('\n').unwrap_or((rest, ""));
+                let accept = (separator.trim() == "--").then(|| criteria.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"));
+                if (!rest.is_empty() && accept.is_none()) || (title.is_none() && accept.is_none()) {
+                    return self.command_reply("Use /task-edit <task id> [title]. To replace criteria, add -- on its own line above the new criteria.".into());
+                }
+                return self.change_person_task(id, Edit { title, accept: accept.as_deref() });
+            }
+        };
+        self.change_person_task(id, change);
+    }
+
+    fn change_person_task(&mut self, id: i64, change: crate::runtime::hub::PersonTaskChange<'_>) {
+        let drop = matches!(change, crate::runtime::hub::PersonTaskChange::Drop(_));
+        match self.hub.person_task_change(id, &self.opts.human, change) {
+            Ok(Ok(reply)) => {
+                self.command_reply(reply);
+                if drop {
+                    use crate::runtime::server::{parts_finished, task_wait_closed};
+                    if let Err(e) = task_wait_closed(&self.hub, id).and_then(|()| parts_finished(&self.hub, &self.paths.root, id)) {
+                        self.error(format!("Task {id} was dropped. Could not notify waiting tasks: {e}"));
+                    }
+                }
+            }
+            Ok(Err(reason)) => self.command_reply(reason),
+            Err(e) => self.error(format!("Could not change task {id}: {e}")),
         }
     }
 

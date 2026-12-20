@@ -488,7 +488,8 @@ impl App {
             }
             return;
         }
-        let Some(who) = actor(p) else { return };
+        let drop_owner = matches!(p.about.step.as_deref(), Some("drop.drop" | "drop.reopen")).then_some(p.about.whom.as_deref()).flatten();
+        let Some(who) = drop_owner.or_else(|| actor(p)) else { return };
         let verb = match p.kind.as_str() {
             "claim" | "assign" => "claimed task ",
             "done" => "finished task ",

@@ -16,6 +16,7 @@ mod prepare;
 mod restart;
 mod spend;
 mod stream;
+mod task_edit;
 mod terminal_hint;
 mod tern;
 

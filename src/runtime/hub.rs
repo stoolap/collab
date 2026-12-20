@@ -41,6 +41,8 @@ pub(crate) use questions::saved_test_answer;
 mod idle_tasks;
 mod report;
 mod review;
+mod task_edit;
+pub(crate) use task_edit::PersonTaskChange;
 mod task_waits;
 pub(crate) use task_waits::reply_target;
 
@@ -783,20 +785,9 @@ impl Hub {
         if !matches!(status.as_str(), "open" | "claimed") {
             return Ok(Err(format!("Task {id} is {status}. Rename only open or claimed tasks.")));
         }
-        // The parent is a separate field. Older titles can name the source anywhere.
-        fn sources(title: &str) -> impl Iterator<Item = &str> {
-            title.match_indices("(from #").filter_map(|(at, prefix)| {
-                let (id, _) = title[at + prefix.len()..].split_once(')')?;
-                id.parse::<i64>().ok().map(|_| &title[at..at + prefix.len() + id.len() + 1])
-            })
-        }
-        let from = sources(&before).last();
-        if sources(title).any(|given| Some(given) != from) {
-            return Ok(Err("Do not change the task's source message. Use only the new title.".into()));
-        }
-        let title = match from.filter(|from| !title.contains(from)) {
-            Some(from) => std::borrow::Cow::Owned(format!("{title} {from}")),
-            None => std::borrow::Cow::Borrowed(title),
+        let title = match task_edit::keep_source(title, &before) {
+            Ok(title) => title,
+            Err(reason) => return Ok(Err(reason.into())),
         };
         if before == title {
             return Ok(Ok(false));

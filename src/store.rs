@@ -151,12 +151,13 @@ pub struct About {
     /// review.approve,
     /// review.back, review.hand (a review handed to another member);
     /// merge.ok, merge.fail; rebase.left (a rebase's move a stop cut, its
-    /// worktree's files not moved); drop.drop, drop.give; restart.ask,
+    /// worktree's files not moved); drop.drop, drop.give, drop.reopen; restart.ask,
     /// restart.wait (whose turns it waits for), restart.failed (its build),
     /// restart.giveup (it waited too long).
     pub step: Option<String>,
     /// The other member: the reviewer a done or a check's pass wakes, the
-    /// owner a review goes to, the member a review is handed to.
+    /// owner a review goes to, the member a review is handed to, or the
+    /// former owner when the user drops or reopens a task.
     pub whom: Option<String>,
     /// For a live merge or review return, the same timestamp as messages.at.
     #[serde(skip)]
@@ -1501,8 +1502,13 @@ impl Session {
             };
             // an /assign from before it kept its task
             let Some(task) = r.get(0).and_then(Value::as_int64) else { continue };
-            // a review's goes to its owner; a check's is about its owner
-            let who = if text(r, 1) == "review" { text(r, 4) } else { text(r, 3) };
+            // A member's drop.give can name the next owner, not the one leaving.
+            let whom = text(r, 4);
+            let who = match (text(r, 1), text(r, 2)) {
+                ("review", _) => whom,
+                ("drop", "drop.drop" | "drop.reopen") if !whom.is_empty() => whom,
+                _ => text(r, 3),
+            };
             held.push(HeldClaim { task, kind, who: who.to_owned(), at: r.get(5).and_then(Value::as_timestamp), before: None, after: None });
         }
         rows.error().map_or(Ok(()), Err)?;

@@ -60,7 +60,7 @@ fn finish(hub: &Hub, wait: TaskWait, reason: &str, target: Option<&WaitTarget>, 
 }
 
 /// Called after a task closes. A local commit is followed only after a merge.
-pub(super) fn task_wait_closed(hub: &Hub, id: i64) -> stoolap::Result<()> {
+pub(crate) fn task_wait_closed(hub: &Hub, id: i64) -> stoolap::Result<()> {
     if let Some(target) = hub.read(|s| s.wait_target(id))? {
         finish_closed(hub, &target, true)?;
     }

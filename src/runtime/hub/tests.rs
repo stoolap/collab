@@ -1,6 +1,73 @@
 use super::*;
 
 #[test]
+fn person_task_change_survives_restart_and_is_read_once() {
+    use crate::runtime::server::read_for;
+    use crate::store::TaskWait;
+    use PersonTaskChange::*;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+    hub.write(|s| {
+        s.join("ann")?;
+        s.add_task(1, "Old", "ann", None, None)?;
+        s.claim(1, "ann", &mut String::new())?;
+        s.add_waiting_task(2, "After", "robin", None, None, TaskWait::Task(1))?;
+        s.add_task(3, "Review", "ann", None, None)?;
+        s.claim(3, "ann", &mut String::new())?;
+        s.done_as(3, "ann", Some("done"), Some("bob"), true, None, &mut String::new())?;
+        s.add_task(4, "Done", "ann", None, None)?;
+        s.claim(4, "ann", &mut String::new())?;
+        s.done_as(4, "ann", Some("done"), None, true, None, &mut String::new())?;
+        Ok::<_, stoolap::Error>(())
+    })
+    .unwrap();
+    for change in [Edit { title: Some("New"), accept: None }, Drop("not now"), Reopen("next")] {
+        assert!(hub.person_task_change(3, "robin", change).unwrap().unwrap_err().contains("review"));
+    }
+    for change in [Edit { title: Some("New"), accept: None }, Drop("not now"), Reopen("next")] {
+        assert!(hub.person_task_change(4, "robin", change).unwrap().unwrap_err().contains("done"));
+    }
+    hub.person_task_change(1, "robin", Edit { title: Some("New"), accept: Some("check it") }).unwrap().unwrap();
+    hub.person_task_change(1, "robin", Drop("not now")).unwrap().unwrap();
+    assert!(matches!(hub.write(|s| s.done_as(1, "ann", None, None, true, None, &mut String::new())).unwrap(),
+        Some(crate::store::Refusal::Held { status, .. }) if status == "dropped"));
+    assert!(hub.person_task_change(1, "robin", Edit { title: Some("Other"), accept: None }).unwrap().unwrap_err().contains("dropped"));
+    drop(hub);
+
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    hub.set_person("robin");
+    crate::runtime::server::recover_task_waits(&hub, dir.path()).unwrap();
+    assert_eq!(hub.read(|s| s.task_wait(2)).unwrap(), None);
+    let (_, seen) = hub.write(|s| s.join("ann")).unwrap();
+    let slot = hub.join("ann").unwrap();
+    hub.start_seen(slot, seen);
+    let (text, mark) = read_for(&hub, "ann", false).unwrap();
+    assert_eq!(text.matches("@robin edited the title and acceptance criteria").count(), 1, "{text}");
+    assert_eq!(text.matches("@robin dropped task 1").count(), 1, "{text}");
+    assert!(text.contains("Criteria after:\ncheck it"), "{text}");
+    mark.written(true);
+    let (text, _) = read_for(&hub, "ann", false).unwrap();
+    assert!(!text.contains("@robin edited") && !text.contains("@robin dropped"), "{text}");
+}
+
+#[test]
+fn person_task_change_rolls_back_if_its_notice_does_not_save() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+    hub.write(|s| s.add_task(1, "Old", "ann", None, Some("old"))).unwrap();
+    db.execute("INSERT INTO messages (id, author, kind, body) VALUES (1, 'ann', 'say', 'taken')", ()).unwrap();
+    for change in [PersonTaskChange::Edit { title: Some("New"), accept: Some("new") }, PersonTaskChange::Drop("reason")] {
+        assert!(hub.person_task_change(1, "robin", change).is_err());
+    }
+    let task = hub.read(|s| s.task(1)).unwrap().unwrap();
+    assert_eq!((task.0.as_str(), task.2.as_str(), hub.read(|s| s.accept(1)).unwrap().as_str()), ("open", "Old", "old"));
+}
+
+#[test]
 fn poll_cards_keep_votes_when_a_member_is_renamed_or_the_hub_reopens() {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();

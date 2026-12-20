@@ -205,8 +205,13 @@ impl Session {
                     _ => {}
                 }
             }
-            if matches!(step, "drop.give" | "task.due") {
+            if matches!(step, "drop.give" | "drop.reopen" | "task.due") {
                 opened = Some(at);
+            }
+            if step == "drop.reopen" {
+                task.stages.retain(|stage, _| *stage == PanelTaskStage::Added);
+                task.sent_back = false;
+                task.findings = None;
             }
             if kind == "plan" && step == "plan.user" {
                 task.waiting_plan = Some(int(row, 0));

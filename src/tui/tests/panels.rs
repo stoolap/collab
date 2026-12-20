@@ -714,7 +714,7 @@ fn help_groups_cover_each_command_once() {
     grouped.sort_unstable();
     choices.sort_unstable();
     assert_eq!(grouped, choices);
-    assert_eq!(choices.len(), 36);
+    assert_eq!(choices.len(), 39);
     assert_eq!(
         COMMANDS.iter().map(|(usage, _)| usage.split(' ').next().unwrap()).collect::<Vec<_>>(),
         [
@@ -754,6 +754,9 @@ fn help_groups_cover_each_command_once() {
             "/usage",
             "/tape",
             "/web",
+            "/task-edit",
+            "/task-drop",
+            "/task-reopen",
         ]
     );
 }

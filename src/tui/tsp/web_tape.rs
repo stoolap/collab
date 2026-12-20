@@ -357,7 +357,7 @@ impl Day {
             ("review", "review.approve") => task.advance(at, Some(Stage::Merge)),
             ("merge", "merge.ok") => task.finish(at, "merged"),
             ("drop", "drop.drop") => task.finish(at, "dropped"),
-            ("drop", "drop.give") => task.finish(at, "released"),
+            ("drop", "drop.give" | "drop.reopen") => task.finish(at, "released"),
             _ => return,
         }
         if let Some(period) = task.periods.last_mut().filter(|p| p.stage == Stage::Review && p.to.is_none() && !notice.reviewer.is_empty()) {
@@ -1326,6 +1326,8 @@ mod tests {
         event(1, 80, "review", "review.approve", "bob", false);
         event(4, 65, "claim", "", "ann", false);
         event(4, 70, "done", "done.review", "ann", false);
+        event(5, 60, "claim", "", "ann", false);
+        event(5, 75, "drop", "drop.reopen", "robin", false);
         event(4, 80, "review", "review.approve", "bob", false);
         event(1, 85, "check", "check.carry", "ann", false);
         event(1, 90, "merge", "merge.ok", "ann", false);
@@ -1354,5 +1356,7 @@ mod tests {
         assert_eq!(day.tasks[&2].outcome, Some("approved"));
         assert_eq!(day.tasks[&3].outcome, Some("dropped"));
         assert_eq!((day.tasks[&4].end, day.tasks[&4].outcome), (Some(90), Some("merged")));
+        assert_eq!(day.tasks[&5].periods[0].actor, "ann");
+        assert_eq!(day.tasks[&5].periods[0].to, Some(75));
     }
 }

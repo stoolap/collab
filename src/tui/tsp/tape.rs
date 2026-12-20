@@ -163,7 +163,7 @@ pub(super) fn task_lanes(flow: &[(String, String, i64, crate::runtime::hub::Abou
                 l.end(at, true, Some(label));
                 l.begin(format!("@{} fixes it", l.owner), at);
             }
-            "drop.drop" | "drop.give" => {
+            "drop.drop" | "drop.give" | "drop.reopen" => {
                 l.end(at, true, None);
                 l.dropped = step == "drop.drop";
             }

@@ -105,6 +105,16 @@ pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
         &[
             (10, "/task title", words("Add a task now or schedule it", "/task at 18:00 @bob title")),
             (11, "/assign 4 @bob", words("Give task 4 to bob and wake him", "")),
+            (
+                36,
+                "/task-edit 4 [title]",
+                words(
+                    "Edit a task's title or acceptance criteria",
+                    "Use Alt+Enter or Ctrl+J for a new line. Put -- on its own line, then one criterion per line.",
+                ),
+            ),
+            (37, "/task-drop 4 reason", words("Drop one task", "Give the reason on one line.")),
+            (38, "/task-reopen 4 handoff", words("Return one task to the open list", "Say what the next owner needs to know.")),
             (14, "/review 3 ok [note]", words("Approve a task or plan, or send it back", "Use back with a reason to send it back.")),
             (15, "/plan-delegate 3 [revoke]", words("Delegate plan approval for task 3", "Includes its parts. revoke takes back approval.")),
             (12, "/poll q | a | b", words("Ask everyone to vote", "Votes stay hidden until all members vote. /poll close 3 ends it.")),

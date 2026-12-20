@@ -57,9 +57,9 @@ pub use checks::{finish_rebases, resume_checks};
 pub(crate) use merge::git;
 pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, slow, stopped};
 pub use news::read_for;
-pub(crate) use review::review_user;
 pub use review::{IN_PLAN_MODE, PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
-pub(crate) use task_waits::{recover_task_waits, wait_answered};
+pub(crate) use review::{parts_finished, review_user};
+pub(crate) use task_waits::{recover_task_waits, task_wait_closed, wait_answered};
 
 /// About the most message text one read returns; more is a catch-up.
 const READ_BYTES: usize = 16 * 1024;

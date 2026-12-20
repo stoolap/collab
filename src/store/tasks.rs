@@ -148,7 +148,7 @@ const TAPE_NOTICES: &str = "SELECT m.task, m.at, m.kind, m.step, \
     EXISTS (SELECT 1 FROM tasks part WHERE part.parent = t.id), t.no_commit, m.whom \
     FROM messages m JOIN tasks t ON t.id = m.task WHERE m.author = 'collab' AND \
     (m.kind IN ('claim', 'done', 'check', 'review', 'merge', 'drop') OR \
-    (m.kind = 'task' AND (m.step IS NULL OR m.step = 'task.rename')))";
+    (m.kind = 'task' AND (m.step IS NULL OR m.step IN ('task.rename', 'task.edit'))))";
 
 fn append_criterion(list: &mut String, line: &str) {
     if !list.lines().any(|l| l == line) {
@@ -793,6 +793,35 @@ impl Session {
         let mut tx = self.db.begin()?;
         tx.execute("UPDATE tasks SET title = $2 WHERE id = $1", (id, title))?;
         tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "task", body, about.actor.as_deref(), Some(id), None::<&str>, about.step.as_deref(), about.whom.as_deref()))?;
+        tx.commit()
+    }
+
+    pub(crate) fn post_task_edit(&self, title: &str, accept: &str, required: &str, msg: i64, body: &str, about: &About) -> Result<()> {
+        let id = about.task;
+        let mut tx = self.db.begin()?;
+        tx.execute("UPDATE tasks SET title = $2, accept = $3, review_accept = $4 WHERE id = $1", (id, title, accept, required))?;
+        tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "task", body, about.actor.as_deref(), id, None::<&str>, about.step.as_deref(), about.whom.as_deref()))?;
+        tx.commit()
+    }
+
+    pub(crate) fn post_task_close_or_reopen(&self, reopen: bool, reason: &str, msg: i64, body: &str, about: &About) -> Result<()> {
+        let id = about.task;
+        let mut tx = self.db.begin()?;
+        if reopen {
+            tx.execute(
+                "UPDATE tasks SET status = 'open', owner = NULL, reviewer = NULL, handoff = $2, note = NULL, done_at = NULL, report_seq = NULL, pr = NULL, \
+                 no_commit = NULL, delivery = NULL, check_sha = NULL, check_commands = NULL, check_passed = NULL, idle_wake = NULL, due = NULL WHERE id = $1",
+                (id, reason),
+            )?;
+        } else {
+            tx.execute(
+                "UPDATE tasks SET status = 'dropped', note = $2, plan_delegate_through = NULL, \
+                 report_seq = (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) WHERE id = $1",
+                (id, reason),
+            )?;
+        }
+        tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
+        tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "drop", body, about.actor.as_deref(), id, None::<&str>, about.step.as_deref(), about.whom.as_deref()))?;
         tx.commit()
     }
 

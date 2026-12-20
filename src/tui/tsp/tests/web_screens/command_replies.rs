@@ -39,7 +39,7 @@ fn commands_that_answer_in_the_stream_mark_their_reply() {
             "/export" => ("/export not-a-task", "command-reply"),
             "/spawn" => ("/spawn finch", "command-reply"),
             "/login" | "/stop" | "/assign" | "/poll" | "/review" | "/plan-delegate" | "/keep" | "/merge" | "/compact" | "/btw" | "/logout" | "/rename"
-            | "/restart" | "/pause" | "/resume" | "/web" => (cmd, "command-reply"),
+            | "/restart" | "/pause" | "/resume" | "/web" | "/task-edit" | "/task-drop" | "/task-reopen" => (cmd, "command-reply"),
             _ => panic!("classify the stream response for {cmd}"),
         };
         let mut app = App::offline(&["finch"]);
@@ -92,4 +92,21 @@ fn command_reply_capture() {
     record(&out.join("tern-command-reply.jsonl"), &mut app);
     app.surface.browser = true;
     record_view(&out.join("web-command-reply.jsonl"), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+}
+
+#[test]
+#[ignore = "capture task command replies outside the worktree"]
+fn task_command_reply_capture() {
+    let out = Path::new(&std::env::var_os("COLLAB_COMMAND_REPLY_SHOTS").unwrap()).canonicalize().unwrap();
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(out.starts_with(&temp) && out != temp);
+    let mut app = App::offline(&["finch"]);
+    app.tern = true;
+    app.submit("/task Check the parser");
+    app.submit("/task-edit 1 Check the parser's error paths");
+    app.submit("/task-drop 1 Covered by the parser tests");
+    app.submit("/task-reopen 1 Add a case for empty input");
+    record(&out.join("tern-task-reply.jsonl"), &mut app);
+    app.surface.browser = true;
+    record_view(&out.join("web-task-reply.jsonl"), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
 }

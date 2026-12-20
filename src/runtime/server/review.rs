@@ -408,7 +408,7 @@ fn review_delivery(
 /// Task `part` left the board: when it was the last of its task's parts,
 /// collab tells the person what they came to and wakes whoever holds that
 /// task to say what is left, so a finished plan waits on no one unseen.
-pub(super) fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Result<()> {
+pub(crate) fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Result<()> {
     let found = hub.write(|s| -> stoolap::Result<_> {
         let Some((.., Some(task))) = s.task(part)? else { return Ok(None) };
         let Some((status, owner, title, _)) = s.task(task)? else { return Ok(None) };
