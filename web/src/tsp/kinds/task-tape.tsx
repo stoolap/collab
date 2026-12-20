@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { object, type Node } from "../../engine";
 import { classes, number, text, type NodeView } from "../common";
 import { useStore } from "../view";
+import { FileLink } from "./file-link";
 import { railPanelIcon } from "./rail";
 import { useSecondClock } from "./second-clock";
 import { Icon } from "./symbols";
@@ -11,7 +12,10 @@ const ranges = ["1 h", "4 h", "Today"] as const;
 type Range = typeof ranges[number];
 type Tick = [number, string, string];
 type Task = { id: number; title: string; owner: string; from: number; to?: number; parent: boolean; ticks: Tick[] };
-type Lane = { owner: string; blocks: { task: Task; row: number }[]; parents: Task[]; reviews: Tick[]; rows: number };
+type Activity = { owner: string; from: number; to?: number };
+type Segment = { from: number; to?: number; work: boolean };
+type StepGroup = { count: number; rows: { key: string; detail: Record<string, unknown> }[] };
+type Lane = { owner: string; blocks: { task: Task; row: number }[]; parents: Task[]; reviews: Tick[]; activity: Activity[]; rows: number };
 const displayTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const stamp = (at: number) => displayTime.format(at);
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
@@ -34,11 +38,11 @@ function readTask(detail: unknown): Task | undefined {
   return { id, owner, from, to: number(detail.to), title: text(detail.title) ?? "", parent: detail.hasParts === true, ticks };
 }
 
-export function taskLanes(tasks: readonly Task[], from: number, to: number) {
+export function taskLanes(tasks: readonly Task[], from: number, to: number, activity: readonly Activity[] = []) {
   const lanes = new Map<string, Lane>();
   const lane = (owner: string) => {
     let value = lanes.get(owner);
-    if (!value) lanes.set(owner, value = { owner, blocks: [], parents: [], reviews: [], rows: 1 });
+    if (!value) lanes.set(owner, value = { owner, blocks: [], parents: [], reviews: [], activity: [], rows: 1 });
     return value;
   };
   const visible: Task[] = [];
@@ -60,6 +64,9 @@ export function taskLanes(tasks: readonly Task[], from: number, to: number) {
     track.rows = used.length;
     track.blocks.push({ task, row });
   }
+  for (const period of activity) {
+    if (period.from <= to && (period.to ?? Infinity) >= from) lane(period.owner).activity.push(period);
+  }
   return { lanes: [...lanes.values()].sort((a, b) => a.owner.localeCompare(b.owner)), visible };
 }
 
@@ -67,6 +74,31 @@ function span(ms: number) {
   const min = Math.floor(ms / 60_000);
   return min >= 60 ? `${Math.floor(min / 60)}h ${min % 60}m` : min ? `${min}m` : `${Math.floor(ms / 1000)}s`;
 }
+
+function stepGroups(parent: Node | undefined, lookup: ReadonlyMap<string, Node>) {
+  const groups = new Map<number, StepGroup>();
+  parent?.children.forEach(id => {
+    const node = lookup.get(id), count = number(node?.props.detail);
+    const index = Number(id.slice(id.lastIndexOf(".") + 1));
+    if (count !== undefined && node) groups.set(index, { count, rows: node.children.flatMap(key => {
+      const detail = lookup.get(key)?.props.detail;
+      return object(detail) ? [{ key, detail }] : [];
+    }) });
+  });
+  return groups;
+}
+
+function readSegments(value: unknown) {
+  const tasks = new Map<number, Segment[]>();
+  if (Array.isArray(value)) for (const row of value) {
+    if (!Array.isArray(row) || typeof row[0] !== "number" || !Array.isArray(row[1])) continue;
+    tasks.set(row[0], row[1].flatMap((period: unknown): Segment[] => Array.isArray(period) && typeof period[0] === "number"
+      ? [{ from: period[0], to: number(period[1]), work: period[2] === true }] : []));
+  }
+  return tasks;
+}
+
+const activityId = ({ owner, from }: Activity) => `${owner}:${from}`;
 
 function model(node: Node, nodes: readonly Node[]) {
   const lookup = new Map(nodes.map(n => [n.id, n]));
@@ -89,20 +121,32 @@ function model(node: Node, nodes: readonly Node[]) {
     return task ? [task] : [];
   }).sort((a, b) => a.from - b.from || a.id - b.id) ?? [];
   const detail = history?.props.detail;
-  const story: Record<string, unknown> | undefined = object(detail)
-    ? { ...detail, stepCount: lookup.get(`${history?.id}.task-steps`)?.props.detail ?? detail.stepCount }
-    : undefined;
-  return { day: number(history?.props.start), avatars, roster, activeRows, idleRows, waiting, tasks, detail: story };
+  const day = number(history?.props.start);
+  const activityData = lookup.get(`${history?.id}.activity`)?.props.detail;
+  const activity = day !== undefined && object(activityData) ? Object.entries(activityData).flatMap(([owner, rows]) =>
+    Array.isArray(rows) ? rows.flatMap((row): Activity[] => Array.isArray(row) && typeof row[0] === "number"
+      ? [{ owner, from: day + row[0], to: typeof row[1] === "number" ? day + row[1] : undefined }] : []) : []) : [];
+  const segmentNode = lookup.get(`${history?.id}.segments`);
+  const bucket = number(segmentNode?.props.start);
+  const segments = bucket === undefined ? undefined : { bucket, tasks: readSegments(segmentNode?.props.detail) };
+  const taskSteps = stepGroups(lookup.get(`${history?.id}.task-steps`), lookup);
+  const activityNode = lookup.get(`${history?.id}.activity-story`);
+  const activityStory = activityNode?.props.detail;
+  return { day, avatars, roster, activeRows, idleRows, waiting, tasks, detail: object(detail) ? detail : undefined,
+    taskSteps, activity, segments, activityStory: object(activityStory) ? activityStory : undefined, activitySteps: stepGroups(activityNode, lookup).get(0) };
 }
 
 export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly Node[] }) {
   const { node, attrs, child, emit } = source;
   const store = useStore();
-  const { day: receivedDay, avatars, roster, activeRows, idleRows, waiting, tasks, detail } = useMemo(() => model(node, nodes), [node, nodes]);
+  const { day: receivedDay, avatars, roster, activeRows, idleRows, waiting, tasks, detail, taskSteps,
+    activity, segments, activityStory, activitySteps } = useMemo(() => model(node, nodes), [node, nodes]);
   const now = useSecondClock(true);
   const [range, setRange] = useState<Range>("4 h");
   const [right, setRight] = useState<number>();
   const [selected, setSelected] = useState<number>();
+  const [selectedActivity, setSelectedActivity] = useState<Activity>();
+  const [panning, setPanning] = useState(false);
   const [hint, setHint] = useState<number>();
   const [showIdle, setShowIdle] = useState(false);
   const [narrow, setNarrow] = useState(() => !!window.matchMedia?.("(max-width: 600px)").matches);
@@ -113,7 +157,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   const send = useRef(action);
   send.current = action;
   const localDay = midnight(now);
-  useEffect(() => { send.current("range", localDay); setRight(undefined); }, [localDay]);
+  useEffect(() => { send.current("range", localDay); setRight(undefined); setSelected(undefined); setSelectedActivity(undefined); }, [localDay]);
   useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     const resize = () => setNarrow(!!media?.matches);
@@ -122,24 +166,46 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   }, []);
   const day = Math.min(now, Math.max(localDay, receivedDay ?? localDay));
   const { from, to } = tapeRange(range, day, now, right);
-  const { lanes, visible } = useMemo(() => taskLanes(tasks, from, to), [tasks, from, to]);
+  const windowBucket = !narrow && range === "1 h" && receivedDay === localDay ? day + Math.floor((to - day) / hour) * hour : undefined;
+  const requested = useRef<number | undefined>(undefined);
+  const segmentCache = useRef(new Map<number, Map<number, Segment[]>>());
+  useEffect(() => { segmentCache.current.clear(); }, [localDay]);
+  useEffect(() => { if (segments) segmentCache.current.set(segments.bucket, segments.tasks); }, [segments]);
+  useEffect(() => {
+    if (panning || requested.current === windowBucket) return;
+    requested.current = windowBucket;
+    send.current("stage-window", windowBucket ?? 0);
+  }, [panning, windowBucket]);
+  const stageSlices = windowBucket === undefined ? undefined
+    : segments?.bucket === windowBucket ? segments.tasks : segmentCache.current.get(windowBucket);
+  const { lanes, visible } = useMemo(() => taskLanes(tasks, from, to, narrow ? [] : activity), [tasks, from, to, activity, narrow]);
   const recent = useMemo(() => [...visible].reverse(), [visible]);
   const story = tasks.find(task => task.id === selected);
   const storyDetail = selected === detail?.task ? detail : undefined;
+  const memberDetail = selectedActivity && activityStory?.name === selectedActivity.owner && activityStory?.from === selectedActivity.from ? activityStory : undefined;
   const length = Math.max(1, to - from);
   const where = (at: number) => 100 * (at - from) / length;
-  const open = (id: number) => { chosen.current = id; setSelected(id); action("story", id); };
-  const closeStory = () => { setSelected(undefined); action("story", 0); };
+  const open = (id: number) => {
+    chosen.current = id;
+    if (selected === id) return;
+    setSelected(id); setSelectedActivity(undefined); action("story", id);
+  };
+  const openActivity = (period: Activity) => {
+    const id = activityId(period);
+    if (selectedActivity && activityId(selectedActivity) === id) return;
+    setSelectedActivity(period); setSelected(undefined); action("activity-story", id);
+  };
+  const closeStory = () => { setSelected(undefined); setSelectedActivity(undefined); action("story", 0); };
   const closeTape = () => action("fleet.tape", "off");
   const setEdge = (edge: number) => setRight(edge >= now ? undefined : Math.max(day + length, edge));
 
   const keys = useRef<(e: KeyboardEvent) => boolean>(() => false);
   keys.current = e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return false;
-    if (e.key === "Escape") { if (story) closeStory(); else closeTape(); return true; }
+    if (e.key === "Escape") { if (story || selectedActivity) closeStory(); else closeTape(); return true; }
     const target = e.target as HTMLElement;
     if (e.key === "Tab") {
-      const buttons = frame.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
+      const buttons = frame.current?.querySelectorAll<HTMLElement>("button:not(:disabled), [role='link'][tabindex='0']");
       if (buttons?.length) {
         const at = Array.from(buttons).findIndex(button => button === target);
         const next = at < 0 ? (e.shiftKey ? buttons.length - 1 : 0) : (at + (e.shiftKey ? -1 : 1) + buttons.length) % buttons.length;
@@ -147,7 +213,8 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
       }
       return true;
     }
-    if ((e.key === "Enter" || e.key === " ") && target.matches(".cb-task-tape button")) {
+    if (((e.key === "Enter" || e.key === " ") && target.matches(".cb-task-tape button")) ||
+      (e.key === "Enter" && target.matches(".cb-task-tape [role='link']"))) {
       target.click();
       return true;
     }
@@ -180,8 +247,10 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   const pan = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || range === "Today" || (event.target as HTMLElement).closest("button")) return;
     drag.current = { point: event.clientX, right: to, width: event.currentTarget.clientWidth, moved: false };
+    setPanning(true);
     event.currentTarget.setPointerCapture?.(event.pointerId);
   };
+  const endPan = () => { drag.current = undefined; setPanning(false); };
   const shift = (event: PointerEvent<HTMLDivElement>) => {
     const grip = drag.current;
     if (!grip || !grip.width) return;
@@ -211,14 +280,20 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   const focusTask = (id: number) => { chosen.current = id; setHint(id); };
   const block = (task: Task, row: number) => {
     const left = Math.max(0, where(task.from)), end = Math.min(100, where(task.to ?? now));
+    const percent = (at: number) => 100 * (where(at) - left) / Math.max(0.001, end - left);
     return <button key={task.id} type="button" className="cb-task-tape-block" data-task={task.id} data-parent={task.parent || undefined}
       data-running={task.to === undefined || undefined} data-waiting={waits(task) || undefined} data-side={left > 72 ? "right" : undefined}
       aria-label={summary(task)} aria-pressed={task.id === selected}
       style={{ left: `${left}%`, width: `${Math.max(0, end - left)}%`, "--tape-row": row } as CSSProperties}
       onMouseEnter={() => setHint(task.id)} onMouseLeave={() => setHint(undefined)} onFocus={() => focusTask(task.id)} onBlur={() => setHint(undefined)} onClick={() => open(task.id)}>
+      {!task.parent && stageSlices?.get(task.id)?.map((period, index) => {
+        const start = Math.max(0, percent(period.from)), end = Math.min(100, percent(period.to ?? now));
+        return start < end && <i key={index} aria-hidden="true" className="cb-task-tape-segment" data-work={period.work || undefined}
+          style={{ left: `${start}%`, width: `${end - start}%` }} />;
+      })}
       <span className="cb-task-tape-no" aria-hidden="true">#{task.id}</span>
       {task.ticks.map(([at, kind], i) => at >= from && at <= to && kind !== "approved" && !task.parent
-        ? <i key={i} className="cb-task-tape-return" style={{ left: `${100 * (where(at) - left) / Math.max(0.001, end - left)}%` }} /> : null)}
+        ? <i key={i} className="cb-task-tape-return" style={{ left: `${percent(at)}%` }} /> : null)}
       {hint === task.id && <span className="cb-task-tape-hint" aria-hidden="true">{summary(task)}</span>}
     </button>;
   };
@@ -267,7 +342,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
           {avatar(task.owner)}<span><span><b>#{task.id}</b> {task.title}</span><small>{task.owner} · {label(task)}</small></span><time>{duration(task)}</time>
         </button>)}</div>}
     </div>
-      : <div className="cb-task-tape-grid" onPointerDown={pan} onPointerMove={shift} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}>
+      : <div className="cb-task-tape-grid" onPointerDown={pan} onPointerMove={shift} onPointerUp={endPan} onPointerCancel={endPan}>
         <div className="cb-task-tape-axis"><div /> <div>
           {times.map(at => <span key={at} style={{ left: `${where(at)}%` }}>{stamp(at)}</span>)}
           {to >= now && <strong>{stamp(now)}</strong>}
@@ -275,17 +350,26 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
         {visible.length === 0 && <p className="cb-task-tape-empty">No task moved in this range</p>}
         {lanes.map(lane => <div className="cb-task-tape-lane" key={lane.owner}>
           <div className="cb-task-tape-name">{avatar(lane.owner)}<b>{lane.owner}</b></div>
-          <div className="cb-task-tape-track" style={{ "--tape-rows": lane.rows } as CSSProperties}>
+          <div className="cb-task-tape-track" data-activity={lane.activity.length > 0 || undefined} style={{ "--tape-rows": lane.rows } as CSSProperties}>
             {times.map(at => <i key={at} className="cb-task-tape-gridline" style={{ left: `${where(at)}%` }} />)}
             {to >= now && <i className="cb-task-tape-nowline" />}
             {lane.parents.map(task => block(task, 0))}{lane.blocks.map(({ task, row }) => block(task, row))}
             {lane.reviews.map(([at, kind], i) => <i key={i} className="cb-task-tape-review" data-back={kind === "review-back" || undefined} style={{ left: `${where(at)}%` }} />)}
+            {lane.activity.map(period => {
+              const left = Math.min(100, Math.max(0, where(period.from))), end = Math.min(100, where(period.to ?? now));
+              const name = `Steps · @${period.owner} · ${stamp(period.from)}`;
+              return <button key={activityId(period)} type="button" className="cb-task-tape-activity" aria-label={name} title={name}
+                aria-pressed={selectedActivity && activityId(period) === activityId(selectedActivity)} onClick={() => openActivity(period)}
+                style={{ left: `${left}%`, width: `${Math.max(0, end - left)}%` }} />;
+            })}
           </div>
         </div>)}
       </div>}
     {!narrow && lanes.length > 0 && <div className="cb-task-tape-legend"><span>Worked</span><span>Working now</span><span>Waits for you</span>
-      <span>Holds a task with parts</span><span>Review</span><span>Sent back</span></div>}
-    {story && <TaskStory task={story} detail={storyDetail} now={now} openTask={id => action("task", id)} showSteps={() => action("steps", story.id)} />}
+      <span>Holds a task with parts</span><span>Review</span><span>Sent back</span><span>Member activity</span></div>}
+    {story && <TaskStory key={story.id} task={story} detail={storyDetail} groups={taskSteps} now={now} openTask={id => action("task", id)} expand={index => action("show-all-steps", index)} />}
+    {!narrow && selectedActivity && <MemberStory key={activityId(selectedActivity)} owner={selectedActivity.owner} detail={memberDetail} group={memberDetail ? activitySteps : undefined} now={now}
+      openMember={() => action("member", selectedActivity.owner)} expand={() => action("show-all-steps", 0)} />}
   </div>;
 }
 
@@ -293,13 +377,45 @@ const stages = ["Work", "Check", "Review", "Merge"];
 const events: Record<string, string> = { done: "Delivered", "check-back": "Check sent it back", "review-back": "Review sent it back",
   approved: "Approved", merged: "Merged", dropped: "Dropped" };
 
-function TaskStory({ task, detail, now, openTask, showSteps }: {
-  task: Task; detail?: Record<string, unknown>; now: number; openTask(id: number): void; showSteps(): void;
+function StepRows({ group, now, expand }: { group?: StepGroup; now: number; expand(): void }) {
+  const [requested, setRequested] = useState(false);
+  if (!group?.rows.length) return null;
+  return <>
+    <ol className="cb-task-tape-steps" aria-label="Tool steps">{group.rows.map(({ key, detail }) => {
+      const at = number(detail.at), millis = number(detail.millis), state = text(detail.state), tool = text(detail.tool);
+      const label = text(detail.label), target = text(detail.target) || (label !== tool ? label : undefined);
+      return <li key={key} data-state={state} title={label}>
+        <time>{at === undefined ? "—" : stamp(at)}</time><b>{tool}</b>
+        <span>{detail.file === true && target ? <FileLink value={target}>{target}</FileLink> : target}</span>
+        <time>{millis !== undefined ? millis < 1000 ? `${millis}ms` : span(millis) : at !== undefined && state === "running" ? span(Math.max(0, now - at)) : "—"}</time>
+        <small>{state}</small>
+      </li>;
+    })}</ol>
+    {group.rows.length < group.count && <button type="button" disabled={requested} onClick={() => { setRequested(true); expand(); }}>Show all {group.count}</button>}
+  </>;
+}
+
+function MemberStory({ owner, detail, group, now, openMember, expand }: {
+  owner: string; detail?: Record<string, unknown>; group?: StepGroup; now: number; openMember(): void; expand(): void;
+}) {
+  const from = number(detail?.from), to = number(detail?.to), meta = text(detail?.meta);
+  return <section className="cb-task-tape-story" aria-label="Member steps">
+    <div className="cb-task-tape-story-head"><b>Steps · @{owner}</b><button type="button" onClick={openMember}>Open member</button></div>
+    {from !== undefined && <div className="cb-task-tape-story-meta">{detail?.knownStart === false
+      ? <>Recorded {stamp(from)}{to !== undefined && to !== from ? `–${stamp(to)}` : ""} · Start and duration unavailable</>
+      : <>Start {stamp(from)} · End {to === undefined ? "—" : stamp(to)} · Total {span(Math.max(0, (to ?? now) - from))}</>}
+      {meta && <> · {meta}</>}
+    </div>}
+    <StepRows group={group} now={now} expand={expand} />
+  </section>;
+}
+
+function TaskStory({ task, detail, groups, now, openTask, expand }: {
+  task: Task; detail?: Record<string, unknown>; groups: ReadonlyMap<number, StepGroup>; now: number; openTask(id: number): void; expand(index: number): void;
 }) {
   const totals = records(detail?.stages), marks = records(detail?.marks);
+  const periods = records(detail?.periods);
   const parts = Array.isArray(detail?.parts) ? detail.parts.flatMap(part => typeof part === "number" ? [part] : []) : [];
-  const steps = Array.isArray(detail?.steps) ? detail.steps.flatMap(step => Array.isArray(step) ? [step.map(text)] : []) : [];
-  const count = number(detail?.stepCount) ?? 0;
   return <section className="cb-task-tape-story" aria-label="Task story">
     <div className="cb-task-tape-story-head"><b>#{task.id} {task.title}</b><button type="button" onClick={() => openTask(task.id)}>Open task</button></div>
     <div className="cb-task-tape-story-meta">@{task.owner} · Start {stamp(task.from)} · End {task.to === undefined ? "—" : stamp(task.to)} · Total {span(Math.max(0, (task.to ?? now) - task.from))}</div>
@@ -308,11 +424,21 @@ function TaskStory({ task, detail, now, openTask, showSteps }: {
         const active = detail.activeStage === index ? Math.max(0, now - (number(detail.stageSince) ?? now)) : 0;
         return <span key={stage}><b>{stage}</b><span>{span((number(totals[index]?.millis) ?? 0) + active)} · ×{number(totals[index]?.count) ?? 0}</span></span>;
       })}</div>
-      {marks.length > 0 && <ol>{marks.map((mark, i) => <li key={i}><time>{stamp(number(mark.at) ?? task.from)}</time> {events[text(mark.kind) ?? ""]}
+      {periods.length > 0 ? <ol className="cb-task-tape-periods" aria-label="Stage periods">{periods.map((period, index) => {
+        const from = number(period.from) ?? task.from, to = number(period.to), actor = text(period.actor);
+        const name = stages.find(stage => stage.toLowerCase() === period.stage), result = text(period.result);
+        const failed = result === "check-back" || result === "review-back";
+        const reason = failed && text(marks.find(mark => mark.at === to && mark.kind === result)?.finding);
+        return <li key={index} data-failed={failed || undefined}>
+          <div><time>{stamp(from)}</time> <b>{name}</b> <time>{span(Math.max(0, (to ?? now) - from))}</time>
+            {actor && <> · @{actor}</>}{result === "check-back" ? " · failed" : result === "review-back" ? " · sent it back" : result ? ` · ${events[result] ?? result}` : ""}
+          </div>
+          {reason && <small>{reason}</small>}
+          <StepRows group={groups.get(index)} now={now} expand={() => expand(index)} />
+        </li>;
+      })}</ol> : marks.length > 0 && <ol>{marks.map((mark, i) => <li key={i}><time>{stamp(number(mark.at) ?? task.from)}</time> {events[text(mark.kind) ?? ""]}
         {text(mark.actor) && <> · @{text(mark.actor)}</>}{text(mark.finding) && <small>{text(mark.finding)}</small>}</li>)}</ol>}
       {parts.length > 0 && <div className="cb-task-tape-parts"><b>Parts</b>{parts.map(id => <button type="button" key={id} onClick={() => openTask(id)}>#{id}</button>)}</div>}
-      {count > 0 && <button type="button" aria-expanded={steps.length > 0} onClick={showSteps}>{steps.length > 0 ? "Hide steps" : `Show ${count} steps`}</button>}
-      {steps.length > 0 && <ol aria-label="Tool steps">{steps.map(([at, label], i) => <li key={i}><time>{at}</time> {label}</li>)}</ol>}
     </>}
   </section>;
 }

@@ -37,7 +37,6 @@ pub(super) struct History {
 #[derive(Default)]
 pub(super) struct Selection {
     detail: Option<Selected>,
-    legacy_steps: bool,
     expanded: Vec<usize>,
 }
 
@@ -49,12 +48,6 @@ enum Selected {
 impl Selection {
     pub(super) fn task(&mut self, id: Option<i64>) {
         *self = Self { detail: id.map(Selected::Task), ..Self::default() };
-    }
-
-    pub(super) fn legacy_steps(&mut self, id: i64) {
-        if matches!(self.detail, Some(Selected::Task(task)) if task == id) {
-            self.legacy_steps = !self.legacy_steps;
-        }
     }
 
     pub(super) fn expand(&mut self, index: usize, history: &History) {
@@ -197,8 +190,6 @@ struct Story<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     stage_since: Option<i64>,
     parts: Vec<i64>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    steps: Vec<(&'a str, &'a str)>,
 }
 
 #[derive(serde::Serialize)]
@@ -467,7 +458,6 @@ impl App {
             .on_action_with("range", move |a| Msg::TapeMidnight(number(a)))
             .on_action_with("stage-window", move |a| Msg::TapeStageWindow(number(a)))
             .on_action_with("story", move |a| Msg::TapeStory(number(a)))
-            .on_action_with("steps", move |a| Msg::TapeSteps(number(a)))
             .on_action_with("activity-story", move |a| Msg::TapeActivityStory(value(a)))
             .on_action_with("show-all-steps", move |a| Msg::TapeExpandSteps(number(a)))
             .on_action_with("task", move |a| Msg::TapeTask(number(a)))
@@ -816,11 +806,6 @@ impl App {
                 self.hub.try_read(|s| s.all_parts(id, &mut parts));
             }
             let groups = self.web_tape_task_steps(&day, id, task);
-            let steps = if selection.legacy_steps {
-                groups.iter().flatten().map(|(entry, _)| (entry.at.as_str(), entry.text.lines().next().unwrap_or_default())).collect()
-            } else {
-                Vec::new()
-            };
             node = node
                 .prop(
                     "detail",
@@ -832,13 +817,11 @@ impl App {
                         active_stage: task.active.map(|(stage, _)| stage.index()),
                         stage_since: task.active.map(|(_, since)| since),
                         parts: parts.into_iter().map(|part| part.id).collect(),
-                        steps,
                     },
                 )
                 .child(
                     ui::col()
                         .key("task-steps")
-                        .prop("detail", groups.iter().map(Vec::len).sum::<usize>())
                         .children(groups.iter().enumerate().filter(|(_, rows)| !rows.is_empty()).map(|(index, rows)| step_group(index, rows, selection))),
                 );
         }
@@ -906,22 +889,11 @@ mod tests {
         app.surface.screen = prior;
         assert_eq!(grouped(&app), group);
 
-        app.on_msg(Msg::TapeSteps(7));
-        let legacy = read(&app);
-        assert_eq!(child(&legacy, "task-steps")["p"]["detail"], 25);
-        assert_eq!(legacy["p"]["detail"]["steps"].as_array().unwrap().len(), 25);
-        assert!(!legacy["p"]["detail"]["steps"].to_string().contains("ambiguous.md"));
         app.on_msg(Msg::TapeStory(8));
-        app.on_msg(Msg::TapeSteps(8));
-        let other = read(&app);
-        assert_eq!(child(&other, "task-steps")["p"]["detail"], 0);
-        assert!(other["p"]["detail"].get("steps").is_none());
+        assert!(child(&read(&app), "task-steps")["c"].is_null());
         app.surface.tape_restored_through(app.entries[ix].serial);
         app.on_msg(Msg::TapeStory(7));
-        app.on_msg(Msg::TapeSteps(7));
-        let restored = read(&app);
-        assert_eq!(child(&restored, "task-steps")["p"]["detail"], 0);
-        assert!(restored["p"]["detail"].get("steps").is_none());
+        assert!(child(&read(&app), "task-steps")["c"].is_null());
     }
 
     #[test]
@@ -1159,16 +1131,12 @@ mod tests {
         app.on_msg(Msg::TapeStory(7));
         let story = |app: &App| read(app)["p"]["detail"].clone();
         assert_eq!(story(&app)["parts"], serde_json::json!([8]));
-        assert_eq!(read(&app)["c"][1]["p"]["detail"], 0);
-        assert!(story(&app).get("steps").is_none());
+        assert!(child(&read(&app), "task-steps")["c"].is_null());
         app.entry("bob", None, Kind::Tool(ToolState::Ok), "Not Alice's step".into(), String::new());
         app.entry("alice", Some(0), Kind::Tool(ToolState::Failed), "Read report".into(), String::new());
-        assert_eq!(read(&app)["c"][1]["p"]["detail"], 1);
-        assert!(story(&app).get("steps").is_none());
-        app.on_msg(Msg::TapeSteps(8));
-        assert!(story(&app).get("steps").is_none());
-        app.on_msg(Msg::TapeSteps(7));
-        assert_eq!(story(&app)["steps"][0][1], "Read report");
+        let steps = child(&read(&app), "task-steps")["c"][0].clone();
+        assert_eq!(steps["p"]["detail"], 1);
+        assert_eq!(steps["c"][0]["p"]["detail"]["label"], "Read report");
         assert!(story(&app)["marks"].as_array().unwrap().is_empty());
         app.on_msg(Msg::TapeStory(0));
         assert!(read(&app)["p"].get("detail").is_none());

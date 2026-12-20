@@ -577,7 +577,6 @@ impl App {
                     self.surface.screen.tape_story.task(self.surface.web_tape.task(id));
                 }
             }
-            Msg::TapeSteps(id) if self.tape && self.surface.browser => self.surface.screen.tape_story.legacy_steps(id),
             Msg::TapeActivityStory(value) if self.tape && self.surface.browser => self.web_tape_select_activity(&value),
             Msg::TapeExpandSteps(index) if self.tape && self.surface.browser => {
                 if let Ok(index) = usize::try_from(index) {
@@ -598,7 +597,7 @@ impl App {
                 }
             }
             Msg::TapeDecision(value) if self.tape && self.surface.browser => self.web_tape_decision(&value),
-            Msg::TapeSteps(_) | Msg::TapeActivityStory(_) | Msg::TapeExpandSteps(_) | Msg::TapeTask(_) | Msg::TapeMember(_) | Msg::TapeDecision(_) => {}
+            Msg::TapeActivityStory(_) | Msg::TapeExpandSteps(_) | Msg::TapeTask(_) | Msg::TapeMember(_) | Msg::TapeDecision(_) => {}
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
             Msg::BackgroundOpen(open) => self.set_background_open(open),
             Msg::BackgroundPeek(name) => self.surface.background.peek = Some(name).filter(|n| !n.is_empty()),

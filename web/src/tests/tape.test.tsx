@@ -123,7 +123,8 @@ test("Now opens the member or the exact decision, and a story shows only held st
     expect(view.sent.at(-1)).toMatchObject({ act: "member", value: "dan" });
 
     fireEvent.click(tape.querySelector('[data-task="7"]')!);
-    const detail = { task: 7, stages: [{ millis: 16 * minute, count: 2 }], parts: [12], stepCount: 0,
+    const detail = { task: 7, stages: [{ millis: 16 * minute, count: 2 }], parts: [12],
+      periods: [{ stage: "review", from: now - 4 * minute, to: now - minute, actor: "bob", result: "review-back" }],
       marks: [{ at: now - minute, kind: "review-back", actor: "bob", finding: "Keep the heading" }] };
     view.frame(["set", history, { detail }]);
     expect(view.text(".cb-task-tape-story")).toContain("Keep the heading");
@@ -134,11 +135,13 @@ test("Now opens the member or the exact decision, and a story shows only held st
     expect(view.sent.at(-1)).toMatchObject({ act: "task", value: 12 });
     fireEvent.click(button("Open task"));
     expect(view.sent.at(-1)).toMatchObject({ act: "task", value: 7 });
-    view.frame(["set", history, { detail: { ...detail, stepCount: 1 } }]);
-    fireEvent.click(button("Show 1 steps"));
-    expect(view.sent.at(-1)).toMatchObject({ act: "steps", value: 7 });
-    view.frame(["set", history, { detail: { ...detail, stepCount: 1, steps: [["11:59", "Read report"]] } }]);
-    expect(tape.querySelector('[aria-label="Tool steps"]')?.textContent).toBe("11:59 Read report");
+    const steps = `${history}.task-steps`, period = `${steps}.0`;
+    view.frame(["add", steps, history, null, { id: steps, k: "col", c: [
+      { id: period, k: "col", p: { detail: 1 }, c: [{ id: `${period}.1`, k: "col", p: {
+        detail: { at: now - 2 * minute, tool: "Read", target: "report", label: "Read report", millis: 12, state: "done" },
+      } }] },
+    ] }]);
+    expect(tape.querySelector('[aria-label="Tool steps"]')?.textContent).toBe("11:58Readreport12msdone");
   } finally { view.done(); clock.mockRestore(); }
 });
 

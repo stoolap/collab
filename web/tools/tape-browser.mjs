@@ -62,6 +62,20 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
     console.log("Chromium: the narrow Work Tape fits and time and steps respond to mouse, touch, and keyboard in both themes");
     const day = new Date(2026, 11, 20).getTime(), min = 60_000, now = day + 12 * 60 * min;
     const tape = "layer.tape.t", history = `${tape}.history`, members = `${tape}.members`;
+    const stages = `${history}.segments`, taskSteps = `${history}.task-steps`, memberStory = `${history}.activity-story`;
+    const memberGroup = `${memberStory}.0`;
+    const minute = n => now + min * n;
+    const period = (stage, from, to, actor, result) => ({ stage, from: minute(from), to: minute(to), actor, result });
+    const step = (parent, i, state = "done", target = "src/report.rs", start = minute(-18)) => ({ id: `${parent}.${i}`, k: "col", p: {
+      detail: { at: start + 1000 * i, tool: "Read", target, label: `Read ${target}`, state, millis: state === "running" ? null : 5_000, file: true },
+    } });
+    const story = { task: 17, stages: [{ millis: 28 * min, count: 2 }, { millis: 4 * min, count: 2 }, { millis: 11 * min, count: 2 }, { millis: 2 * min, count: 1 }],
+      periods: [period("work", -60, -42, "cedar"), period("check", -42, -38, "", "check-back"), period("work", -38, -28, "cedar"),
+        period("review", -28, -22, "pebble", "review-back"), period("review", -20, -15, "pebble", "approved")],
+      marks: [{ at: minute(-38), kind: "check-back", finding: "The report check failed." },
+        { at: minute(-22), kind: "review-back", actor: "pebble", finding: "Keep the saved report columns in their original order." }], parts: [],
+    };
+    const group = `${taskSteps}.4`;
     const roster = {
       cedar: { task: 19, last: "Needs your permission", since: now - 6 * min, decision: ["Allow", "permission:32"] },
       finch: { task: 20, last: "Checks the report", since: now - 11 * min },
@@ -80,18 +94,21 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
       ["set", tape, { detail: "task-timeline" }],
       ["add", members, tape, null, { id: members, k: "col", p: { detail: roster }, c: Object.keys(roster).map(name =>
         ({ id: `${members}.${name}`, k: "avatar", p: { seed: name, text: name, variant: "pixel" } })) }],
-      ["add", history, tape, null, { id: history, k: "col", p: { start: day, detail: {
-        task: 17, stages: [{ millis: 28 * min, count: 2 }, { millis: 4 * min, count: 2 }, { millis: 11 * min, count: 2 }, { millis: 2 * min, count: 1 }],
-        marks: [{ at: now - 22 * min, kind: "review-back", actor: "pebble", finding: "Keep the saved report columns in their original order." },
-          { at: now - 15 * min, kind: "merged", actor: "cedar" }], parts: [], stepCount: 2,
-      } }, c: [
+      ["add", `${tape}.folder`, tape, null, { id: `${tape}.folder`, k: "text", p: { text: "/project" } }],
+      ["add", history, tape, null, { id: history, k: "col", p: { start: day, detail: story }, c: [
         task(17, "cedar", -60, -15, { ticks: [[now - 22 * min, "review-back", "pebble"]] }),
         task(18, "cedar", -45, -43), task(19, "cedar", -44), task(20, "finch", -100, -60, { hasParts: true }), task(21, "finch", -380, -362),
+        { id: `${history}.activity`, k: "col", p: { detail: { maple: [[minute(-52) - day, minute(-28) - day]], pine: [[minute(-47) - day, minute(-47) - day]] } } },
+        { id: taskSteps, k: "col", c: [{ id: group, k: "col", p: { detail: 22 }, c: [step(group, 0, "failed"), step(group, 1, "running", "/outside/readme"),
+          ...Array.from({ length: 18 }, (_, i) => step(group, i + 2))] }] },
       ] }],
     ] } };
     const draw = async (width, dark) => {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 730, deviceScaleFactor: 1, mobile: false });
-      await evaluate(`drawKind([...${scene}, ${JSON.stringify(frame)}], ${dark}, 0, { height: 730 })`);
+      await evaluate(`drawKind([...${scene}, ${JSON.stringify(frame)}], ${dark}, 0, { height: 730, fileView: { folder: ${JSON.stringify(`${tape}.folder`)}, provider: {
+        list: async () => ({ entries: [{ name: "src", dir: true }], more: 0 }),
+        load: async path => { window.tapeFile = path; return { text: 'A saved report.', version: '1' }; },
+      } } })`);
     };
     const update = (s, ...ops) => evaluate(`(async () => {
       window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops } })});
@@ -121,21 +138,77 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
         assert.equal(await count(), "9 members · 5 tasks");
         await clickKind('.cb-task-tape-ranges button:first-child');
         assert.equal(await count(), "9 members · 4 tasks");
+        assert.deepEqual(await evaluate("kindEvents.filter(e => e.act === 'stage-window').map(e => e.value)"), [now]);
+        await update(3, ["add", stages, history, null, { id: stages, k: "col", p: { start: now, detail: [
+          [17, story.periods.map(p => [p.from, p.to, p.stage === "work"])], [18, [[minute(-45), minute(-43), false]]],
+        ] } }]);
+        assert.deepEqual(await evaluate(`(() => {
+          const host = ${root};
+          const shown = id => [...host.querySelectorAll('[data-task="' + id + '"] .cb-task-tape-segment')].filter(node => node.checkVisibility());
+          const mark = host.querySelector('button[aria-label^="Steps · @maple"]');
+          return [shown(17).map(node => node.hasAttribute('data-work')), shown(18).length,
+            getComputedStyle(mark, '::before').height, !mark.closest('.cb-task-tape-track').querySelector('[data-task]')];
+        })()`), [[true, false, true, false, false], 0, "3px", true]);
+        if (shots) await capture(`task-tape-detail-hour-${dark ? "dark" : "light"}`);
         await clickKind('.cb-task-tape-ranges button:nth-child(2)');
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-segment').length`), 0);
         if (shots) await capture(`task-tape-4h-1440-${dark ? "dark" : "light"}`);
         const hover = await evaluate(`centerOf('[data-task="18"]')`);
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hover.x, y: hover.y });
         assert.match(await evaluate(`${root}.querySelector('.cb-task-tape-hint')?.textContent`), /^#18 .* · cedar · worked · 2m$/);
         if (shots && !dark) await capture("task-tape-hover-1440-light");
         await clickKind('[data-task="17"]');
-        assert.match(await evaluate(`${root}.querySelector('.cb-task-tape-story')?.textContent`), /Review sent it back .*pebble/);
+        const detail = selector => evaluate(`${root}.querySelector(${JSON.stringify(selector)})?.textContent`);
+        assert.match(await detail('.cb-task-tape-story'), /Review.*@pebble.*sent it back/);
+        assert.match(await detail('.cb-task-tape-periods > [data-failed]'), /Check.*failed.*The report check failed/);
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-steps li').length`), 20);
+        assert.equal(await detail('.cb-task-tape-steps [data-state="failed"] small'), "failed");
+        assert.equal(await detail('.cb-task-tape-steps [data-state="running"] small'), "running");
+        assert.equal(await detail('.cb-task-tape-steps [data-state="running"] [role="link"]'), undefined);
+        assert.equal(await detail('.cb-task-tape-steps [data-state="running"] > span'), "/outside/readme");
+        assert.equal(await detail('.cb-task-tape-steps .cb-file-link'), "src/report.rs");
         assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-member[data-decision="approve"]')`), true);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 4, y: 4 });
         if (shots) await capture(`task-tape-story-1440-${dark ? "dark" : "light"}`);
+        await evaluate(`${root}.querySelector('.cb-task-tape-steps .cb-file-link').focus()`);
+        await harness("key", "Enter");
+        assert.equal(await evaluate("window.tapeFile"), "src/report.rs");
+        await harness("key", "Escape");
+        await clickKind('.cb-task-tape-periods > li:last-child > button');
+        assert.deepEqual(await evaluate("kindEvents.filter(e => e.act === 'show-all-steps').map(e => e.value)"), [4]);
+        await update(4, ...[20, 21].map(i => ["add", `${group}.${i}`, group, null, step(group, i)]));
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-steps li').length`), 22);
+        await clickKind('[data-task="17"]');
+        assert.deepEqual(await evaluate("kindEvents.filter(e => e.act === 'story').map(e => e.value)"), [17]);
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-steps li').length`), 22);
         await evaluate(`${root}.querySelector('[data-task="17"]').focus()`);
         await harness("key", "Escape");
         await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
         assert.deepEqual(await evaluate("window.kindEvents.filter(e => e.act === 'story').map(e => e.value)"), [17, 0]);
         assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-story')`), false);
+        const maple = '.cb-task-tape-activity[aria-label^="Steps · @maple"]';
+        await evaluate(`${root}.querySelector(${JSON.stringify(maple)}).focus()`);
+        await harness("key", "Enter");
+        assert.deepEqual(await evaluate("kindEvents.filter(e => e.act === 'activity-story').map(e => e.value)"), [`maple:${minute(-52)}`]);
+        await update(5, ["add", memberStory, history, null, { id: memberStory, k: "col", p: {
+          detail: { name: "maple", from: minute(-52), to: minute(-28), knownStart: true, meta: "$0.12" },
+        }, c: [{ id: memberGroup, k: "col", p: { detail: 22 }, c: Array.from({ length: 20 }, (_, i) => step(memberGroup, i, "done", "src/report.rs", minute(-50))) }] }]);
+        assert.match(await detail('.cb-task-tape-story'), /Steps · @maple.*Total 24m.*\$0\.12.*src\/report.rs/);
+        if (shots) await capture(`task-tape-member-steps-${dark ? "dark" : "light"}`);
+        await clickKind('.cb-task-tape-story > button');
+        assert.deepEqual(await evaluate("kindEvents.filter(e => e.act === 'show-all-steps').map(e => e.value)"), [4, 0]);
+        await update(6, ...[20, 21].map(i => ["add", `${memberGroup}.${i}`, memberGroup, null, step(memberGroup, i, "done", "src/report.rs", minute(-50))]));
+        await clickKind(maple);
+        assert.deepEqual(await evaluate("kindEvents.filter(e => e.act === 'activity-story').map(e => e.value)"), [`maple:${minute(-52)}`]);
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-steps li').length`), 22);
+        await clickKind('.cb-task-tape-activity[aria-label^="Steps · @pine"]');
+        await update(7, ["del", memberGroup], ["set", memberStory, {
+          detail: { name: "pine", from: minute(-47), to: minute(-47), knownStart: false },
+        }]);
+        assert.match(await detail('.cb-task-tape-story'), /Steps · @pine.*Start and duration unavailable/);
+        assert.equal(await detail('.cb-task-tape-steps'), undefined);
+        if (shots) await capture(`task-tape-member-end-${dark ? "dark" : "light"}`);
+        await harness("key", "Escape");
         const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
         await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
@@ -158,6 +231,10 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
         const rows = () => evaluate(`[...${root}.querySelectorAll('.cb-task-tape-member-open b')].map(row => row.textContent)`);
         const active = ["cedar", "finch", "maple", "moss", "reed", "willow"];
         assert.deepEqual(await rows(), active);
+        await clickKind('[data-task="17"]');
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-periods > li').length`), 5);
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-task-tape-steps li').length`), 20);
+        await harness("key", "Escape");
         const extra = Array.from({ length: 15 }, (_, i) => task(30 + i, "willow", -90 - 4 * i, -87 - 4 * i));
         await update(3, ...extra.map(node => ["add", node.id, history, null, node]));
         const fold = ".cb-task-tape-idle", phase = dark ? "dark" : "light";

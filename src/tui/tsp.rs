@@ -415,7 +415,6 @@ pub(super) enum Msg {
     TapeMidnight(i64),
     TapeStageWindow(i64),
     TapeStory(i64),
-    TapeSteps(i64),
     TapeActivityStory(String),
     TapeExpandSteps(i64),
     TapeTask(i64),
