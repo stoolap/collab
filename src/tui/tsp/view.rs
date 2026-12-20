@@ -956,14 +956,14 @@ impl App {
             // The newest message that no member has is the one Alt+↑ takes back.
             let editable = queued.iter().rev().map(|q| q.0).find(|&id| self.cancellable(id));
             let items = queued.into_iter().map(|(id, body, who)| -> Node<Msg> {
+                let line = || body.lines().next().unwrap_or_default();
+                let count_role = screen_role!(self.surface.browser || web, "queue.count");
                 let row = ui::row()
                     .key(format!("q{id}"))
                     .role(screen_role!(self.surface.browser || web, "queue.item"))
                     .prop("align", "center")
                     .prop("gap", "sm")
-                    .child(ui::icon(if web { "clock" } else { "corner-down-right" }).key("icon"))
-                    .child(ui::text(body.lines().next().unwrap_or_default().to_owned()).key("text"))
-                    .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role(screen_role!(self.surface.browser || web, "queue.count")));
+                    .child(ui::icon(if web { "clock" } else { "corner-down-right" }).key("icon"));
                 let steer = ui::button("")
                     .icon(if web { "steer" } else { "send" })
                     .variant(ui::ButtonVariant::Quiet)
@@ -973,7 +973,18 @@ impl App {
                     .on_click(Msg::SteerQueued(id, who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect()));
                 let cancellable = self.cancellable(id);
                 if web {
+                    let names = who.join(" ");
+                    let fallback = format!("Waits for {names}");
+                    let preview = super::text::reply_parts(&body).and_then(|(_, _, reply)| reply.lines().next()).unwrap_or_else(line);
                     return row
+                        .child(
+                            ui::text(vec![ui::span("Waits for ").style(ui::Token::Muted), ui::span(names)])
+                                .prop("text", fallback)
+                                .key("count")
+                                .role(count_role),
+                        )
+                        .child(ui::text(preview.to_owned()).key("text"))
+                        .child(steer.prop("aria", "Steer"))
                         .children(cancellable.then(|| {
                             ui::button("")
                                 .icon("pencil-edit")
@@ -987,7 +998,6 @@ impl App {
                                 )
                                 .on_click(Msg::CancelQueued(id))
                         }))
-                        .child(steer.prop("aria", "Steer"))
                         .into();
                 }
                 let cancel = cancellable && Some(id) != editable;
@@ -1001,7 +1011,9 @@ impl App {
                             .on_click(Msg::CancelQueued(id)),
                     )
                 });
-                row.child(steer)
+                row.child(ui::text(line().to_owned()).key("text"))
+                    .child(ui::text(format!("waits for {}", who.join(" "))).key("count").role(count_role))
+                    .child(steer)
                     // only while no member has it
                     .children(cancel.then(|| {
                         ui::button("")

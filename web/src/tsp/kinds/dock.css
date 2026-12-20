@@ -118,11 +118,15 @@
 .cb-reader .cb-dock > [data-role="collab.view.queue"] { overflow-x: hidden; }
 .cb-reader .cb-dock [data-role="collab.view.queue.item"] { padding-inline: var(--theme-dock-row-inset); }
 .cb-reader .cb-dock [data-role="collab.view.queue.item"] > .cb-text {
+  font-size: var(--theme-ui-size); line-height: var(--theme-ui-line);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-/* Give the message the room left by the wait list, but keep a short prefix. */
+/* Give the message the room left by the wait list. */
 .cb-reader .cb-dock [data-role="collab.view.queue.item"] > .cb-text:not([data-role="collab.view.queue.count"]) { flex: 1 1 0; min-width: 4ch; }
-.cb-reader .cb-dock [data-role="collab.view.queue.item"] > [data-role="collab.view.queue.count"] { flex: 0 1 auto; min-width: 0; }
+.cb-reader .cb-dock [data-role="collab.view.queue.item"] > [data-role="collab.view.queue.count"] {
+  /* The translated Tern sheet moves this label down by 3px. */
+  top: auto; flex: 0 1 auto; min-width: 0; max-width: 50%;
+}
 .cb-reader .cb-dock [data-role="collab.view.queue.item"] > :not(.cb-text) { flex: none; }
 .cb-reader .cb-dock [data-role="collab.view.queue.item"] > :is(.cb-icon, .cb-button) { color: var(--theme-muted); }
 .cb-reader .cb-dock [data-role="collab.view.queue.item"] > .cb-button {
