@@ -1327,8 +1327,12 @@ async function capturePanels(base, browser, corpus, shots) {
       assert.equal(await face.getAttribute("data-avatar-palette"), "0");
       assert.equal(await face.getAttribute("aria-hidden"), "true");
       assert.equal(await cedar.locator(".cb-inbox-item-time").innerText(), "09:16:00");
-      const dot = cedar.locator(".cb-inbox-item-unread");
-      assert.equal((await dot.boundingBox()).width, 7);
+      const checkDot = row => row.locator(".cb-inbox-item-time").evaluate(time => {
+        const line = time.getBoundingClientRect();
+        const dot = time.querySelector('[role="img"][aria-label="Unread"]').getBoundingClientRect();
+        return [dot.width, dot.height, line.height, dot.top - line.top];
+      });
+      assert.deepEqual(await checkDot(cedar), [10, 10, 20, 5]);
       assert.equal(await cedar.locator(".cb-inbox-item-name").evaluate(el => getComputedStyle(el).fontWeight), "600");
       const answer = panel.getByRole("option").filter({ hasText: "The morning and afternoon exports agree." });
       assert.equal(await answer.locator(".cb-inbox-item-name").evaluate(el => getComputedStyle(el).fontWeight), "400");
@@ -1344,12 +1348,11 @@ async function capturePanels(base, browser, corpus, shots) {
           const coords = await head.evaluate(el => {
             const box = selector => el.querySelector(selector).getBoundingClientRect();
             const time = box(".cb-inbox-item-time"), tag = box(".cb-inbox-item-tag");
-            return { overflow: el.scrollWidth - el.clientWidth, align: Math.abs((time.top + time.bottom - tag.top - tag.bottom) / 2),
-              unread: box(".cb-inbox-item-unread").width };
+            return { overflow: el.scrollWidth - el.clientWidth, align: Math.abs((time.top + time.bottom - tag.top - tag.bottom) / 2) };
           });
           assert.equal(coords.overflow, 0, "the time and the tag fit on the first line");
           assert.ok(coords.align < 1, "the tag and time have the same center line");
-          assert.equal(coords.unread, 7);
+          assert.deepEqual(await checkDot(row), [10, 10, 20, 5]);
         }
       };
       // every row is as tall as a two-line preview, whatever its text fills
@@ -1431,6 +1434,19 @@ async function capturePanels(base, browser, corpus, shots) {
         await panelWidth(panel, width);
         await checkHead();
         await checkNames(width);
+        previous = width;
+      }
+    }, scheme);
+    await withScene(browser, base, inbox, async (page, reader) => {
+      await page.setViewportSize({ ...desktop, width: 1680 });
+      const panel = reader.locator('[data-id="layer.inbox"]');
+      const handle = panel.getByRole("separator", { name: "Resize panel" });
+      let previous = 400;
+      for (const width of [420, 700]) {
+        await panelWidth(panel, previous);
+        await dragPanel(page, handle, previous - width);
+        await panelWidth(panel, width);
+        await capture(page, shots, `paper-kite-inbox-unread-${width}-${scheme}`);
         previous = width;
       }
     }, scheme);
