@@ -10,6 +10,7 @@ import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
+import { connectionPanel } from "./connection";
 import programCss from "./program.css?inline";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
@@ -18,10 +19,6 @@ if (navigator.vendor === "Apple Computer, Inc." && navigator.platform === "MacIn
   root.setAttribute("data-desktop-apple-webkit", "");
 }
 const panel = document.querySelector<HTMLElement>("#connection")!;
-const status = document.querySelector<HTMLElement>("#status")!;
-const form = document.querySelector<HTMLFormElement>("#pair")!;
-const code = document.querySelector<HTMLInputElement>("#code")!;
-const slots = [...form.querySelectorAll(".code-slots span")];
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const offer = document.querySelector<HTMLElement>("#offer")!;
 const offerText = document.querySelector<HTMLElement>("#offer-text")!;
@@ -165,43 +162,16 @@ function closeSurface() {
   if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
 }
 
-function markCode() {
-  const current = Math.min(slots.length - 1, code.selectionStart ?? 0);
-  slots.forEach((slot, index) => slot.toggleAttribute("data-current", index === current));
-}
-
-function drawCode() {
-  slots.forEach((slot, index) => { slot.textContent = code.value[index] ?? ""; });
-  markCode();
-}
-
-function clearCode() {
-  code.value = "";
-  drawCode();
-}
-
-function codeChanged() {
-  drawCode();
-  if (code.value.length === slots.length) form.requestSubmit();
-}
-
 const endpoint = new URL("/live", location.href);
 endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
 let saved: string | null = null;
 try { saved = sessionStorage.getItem(storage); } catch { /* The active link can still use an in-memory key. */ }
 
+const connection = connectionPanel(panel, value => link.pair(value), () => location.reload());
 const link = new LiveLink(endpoint, saved, {
-  status(text, ask) {
-    panel.hidden = false;
-    status.textContent = text;
-    form.hidden = !ask;
-    clearCode();
-    if (ask) code.focus();
-  },
+  status: connection.status,
   open(access, preview, projectAccess) {
-    panel.hidden = true;
-    form.hidden = true;
-    clearCode();
+    connection.hide();
     root.setAttribute("data-live-connected", "");
     surface.hidden = false;
     const position = initialPosition;
@@ -289,45 +259,6 @@ for (const type of ["dragover", "drop"] as const) {
   });
 }
 
-form.addEventListener("submit", event => {
-  event.preventDefault();
-  const value = code.value;
-  if (form.hidden || !/^[0-9]{6}$/.test(value)) return;
-  form.hidden = true;
-  clearCode();
-  status.textContent = "Checking the code…";
-  link.pair(value);
-});
-code.addEventListener("beforeinput", event => {
-  if (event.inputType !== "insertText" || !event.data) return;
-  const start = code.selectionStart ?? 0;
-  const end = code.selectionEnd ?? start;
-  if (!/^[0-9]+$/.test(event.data)) event.preventDefault();
-  else if (start === end && end < code.value.length) {
-    event.preventDefault();
-    code.setRangeText(event.data.slice(0, slots.length - start), start, start + event.data.length, "end");
-    codeChanged();
-  }
-});
-code.addEventListener("input", () => {
-  const digits = code.value.replace(/[^0-9]/g, "").slice(0, slots.length);
-  if (code.value !== digits) code.value = digits;
-  codeChanged();
-});
-code.addEventListener("paste", event => {
-  event.preventDefault();
-  const text = event.clipboardData?.getData("text/plain").trim() ?? "";
-  if (!/^[0-9]{3}[ -]?[0-9]{3}$/.test(text)) return;
-  code.value = text.replace(/[ -]/, "");
-  codeChanged();
-});
-code.addEventListener("click", event => {
-  const index = slots.findIndex(slot => event.clientX <= slot.getBoundingClientRect().right);
-  const position = Math.min(index < 0 ? slots.length : index, code.value.length);
-  code.setSelectionRange(position, position);
-  markCode();
-});
-document.addEventListener("selectionchange", () => { if (document.activeElement === code) markCode(); });
-window.addEventListener("pagehide", () => { link.dispose(); closeSurface(); clearCode(); });
+window.addEventListener("pagehide", () => { link.dispose(); closeSurface(); connection.clear(); });
 window.addEventListener("pageshow", () => link.connect());
 link.connect();

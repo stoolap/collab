@@ -1,9 +1,10 @@
 import { answerProof, nonce, proofHex, protocol } from "./proof";
 
 export type AttachmentAccess = { token: string; max_bytes: number };
+export type LiveStatus = "connecting" | "retrying" | "code" | "wrong" | "expired" | "ended" | "other-tab";
 
 type Events = {
-  status(message: string, code?: boolean): void;
+  status(state: LiveStatus, message: string): void;
   open(attachment?: AttachmentAccess, preview?: AttachmentAccess, projectFiles?: AttachmentAccess): void;
   bytes(bytes: Uint8Array): void;
   attachmentStopped?(): void;
@@ -12,8 +13,6 @@ type Events = {
   reload(): void;
 };
 type Stage = "hello" | "code" | "pairing" | "proof" | "checking" | "answer" | "open";
-const newCode = "To get a new code, type /web in Tern, or press Enter in the terminal that runs collab web serve.";
-const missing = `Your group is not at this address. ${newCode}`;
 const encoder = new TextEncoder();
 
 /** Only an authenticated connection can drive a terminal or request a page update. */
@@ -33,7 +32,7 @@ export class LiveLink {
 
   connect() {
     if (this.#socket || this.#stopped) return;
-    this.events.status(this.#key ? "Connecting to your group…" : "Connecting to the local group…");
+    this.events.status("connecting", this.#key ? "Connecting to your group…" : "Connecting to the local group…");
     const socket = new WebSocket(this.url, protocol);
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
@@ -48,26 +47,26 @@ export class LiveLink {
       if (this.#opened) { this.#opened = false; this.events.closed(); }
       if (socket.readyState < WebSocket.CLOSING) socket.close(code === 1006 ? 4003 : code);
       this.#stopped = code === 4000 || code === 4001 || code === 4003 || code === 4004;
-      if (code === 4000) this.events.status("This group is open in another tab. Reload this page to use it here.");
+      if (code === 4000) this.events.status("other-tab", "This group is open in another tab");
       else if (code === 4001 || code === 4004) {
         this.#key = undefined;
         this.events.key();
-        this.events.status(code === 4001 ? "The group has ended. Open it in Tern, or run collab web serve." : missing);
-      } else if (code === 4003) this.events.status(`The group sent an invalid message. ${newCode}`);
+        this.events.status("ended", code === 4001 ? "The group has ended" : "Your group is not at this address");
+      } else if (code === 4003) this.events.status("ended", "The group sent an invalid message");
       else {
-        this.events.status("Connection lost. Reconnecting…");
+        this.events.status("retrying", "Connection lost. Reconnecting…");
         this.#timer = setTimeout(() => { this.#timer = undefined; this.connect(); }, this.#retry);
         this.#retry = Math.min(2000, this.#retry * 2);
       }
     };
-    const pair = (status: string) => {
+    const pair = (state: "code" | "wrong" | "expired", message = "") => {
       stage = "code";
       this.#pair = code => {
         stage = "pairing";
         this.#pair = undefined;
         write({ t: "code", code, ...files() });
       };
-      this.events.status(status, true);
+      this.events.status(state, message);
     };
     const receive = async (data: unknown) => {
       if (stage === "open") {
@@ -88,7 +87,7 @@ export class LiveLink {
         offer = message.attachments === true && this.events.attachmentStopped !== undefined;
         offerPreview = message.image_preview === true;
         offerFiles = message.files === true;
-        if (!key) pair("Enter the six-digit code shown in Tern or in the terminal that runs collab web serve.");
+        if (!key) pair("code");
         else { c = nonce(); stage = "proof"; write({ t: "resume", c, ...files() }); }
       } else if (stage === "proof" && key && message.t === "proof" && proofHex(message.s) && proofHex(message.mac)) {
         stage = "checking";
@@ -99,8 +98,8 @@ export class LiveLink {
         write({ t: "answer", mac });
       } else if (stage === "pairing" && message.t === "no") {
         if (message.why === "wrong" && typeof message.left === "number" && Number.isInteger(message.left) && message.left >= 1 && message.left <= 4) {
-          pair(`Incorrect code. ${message.left} ${message.left === 1 ? "try" : "tries"} left.`);
-        } else if (message.why === "expired") pair(`That code is no longer available. No tries left for that code. ${newCode}`);
+          pair("wrong", `Incorrect code. ${message.left} ${message.left === 1 ? "try" : "tries"} left.`);
+        } else if (message.why === "expired") pair("expired", "That code is no longer available. No tries left for that code.");
         else stop(4003);
       } else if (message.t === "open" && (stage === "pairing" && proofHex(message.key) || stage === "answer" && message.key === undefined)) {
         if (proofHex(message.key)) { this.#key = message.key; this.events.key(message.key); }

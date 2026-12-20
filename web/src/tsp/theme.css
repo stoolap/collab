@@ -106,11 +106,6 @@
   --theme-fold-icon: var(--theme-space-14);
   --theme-fold-dot: var(--theme-space-6);
   --theme-connection-gutter: 1rem;
-  --theme-connection-padding: clamp(1rem, 5vw, 1.5rem);
-  --theme-connection-top: min(10vh, 4.5rem);
-  --theme-connection-space: 1.25rem;
-  --theme-connection-logo-space: 1.5rem;
-  --theme-connection-gap: .5rem;
   --theme-connection-code-gap: .375rem;
   --theme-notice-padding: .65rem 1rem;
   --theme-file-mark-radius: 1px 4px 1px 1px;
@@ -151,6 +146,7 @@
   --theme-motion-effort: 1.4s;
   --theme-motion-breathe: 2.4s;
   --theme-motion-brand-turn: 60s;
+  --theme-motion-brand-bloom: 1.8s;
   --theme-member-bar-height: 44px;
   --theme-member-capsule-width: 176px;
   --theme-member-task-overlay-min: 64px;
@@ -242,6 +238,9 @@
   --theme-error: light-dark(#d1242f, #f85149);
   --theme-purple: light-dark(#8250df, #ab7df8);
   --theme-accent-on-tint: light-dark(#00658f, var(--theme-brand));
+  --theme-connection-dot: color-mix(in srgb, var(--theme-text) 16%, var(--theme-page));
+  --theme-connection-digit-fill: color-mix(in srgb, var(--theme-accent) 12%, var(--theme-page));
+  --theme-connection-error-fill: color-mix(in srgb, var(--theme-error) 12%, var(--theme-page));
   --theme-success-on-tint: light-dark(#11672b, #57cb71);
   --theme-warning-on-tint: light-dark(#7d5300, #e6ad3a);
   --theme-error-on-tint: light-dark(#b51825, #ff766e);

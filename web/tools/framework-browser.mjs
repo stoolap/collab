@@ -87,7 +87,7 @@ async function runChecks() {
   }
   if (family === "today") {
     assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-    const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch"];
+    const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection"];
     assert.ok(!kinds.length || kinds.length === 1 && captures.includes(kinds[0]),
       `Pass only one today capture after the screenshot directory: ${captures.join(", ")}.`);
     const { chromium } = await import("playwright-core");
@@ -101,6 +101,10 @@ async function runChecks() {
       return verifyTitlebar(base, browser, corpus, shots);
     }
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+    if (kinds[0] === "--connection") {
+      const { verifyConnection } = await import("./connection-browser.mjs");
+      return verifyConnection(base, browser, shots);
+    }
     if (kinds[0] === "--branch") {
       const { verifyCommitIds } = await import("./branch-browser.mjs");
       return verifyCommitIds(base, browser, corpus, shots);

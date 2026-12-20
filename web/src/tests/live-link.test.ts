@@ -55,14 +55,14 @@ test("a code goes once, and the connection sends terminal bytes only after open"
   const bytes = Uint8Array.of(27, 95);
   client.send(bytes);
   socket.receive({ t: "hello", page: vector.page });
-  expect(events.status).toHaveBeenLastCalledWith("Enter the six-digit code shown in Tern or in the terminal that runs collab web serve.", true);
+  expect(events.status).toHaveBeenLastCalledWith("code", "");
   client.pair("12 3456");
   expect(socket.sent).toEqual([]);
   client.pair("123 456");
   client.pair("123456");
   expect(socket.sent).toEqual([{ t: "code", code: "123456" }]);
   socket.receive({ t: "no", why: "wrong", left: 1 });
-  expect(events.status).toHaveBeenLastCalledWith("Incorrect code. 1 try left.", true);
+  expect(events.status).toHaveBeenLastCalledWith("wrong", "Incorrect code. 1 try left.");
   client.pair("654321");
   socket.receive({ t: "open", key: vector.key });
   expect(events.key).toHaveBeenCalledExactlyOnceWith(vector.key);
@@ -78,7 +78,7 @@ test("an unavailable code reports no usable tries and asks for a new code", () =
   socket.receive({ t: "hello", page: vector.page });
   client.pair("123456");
   socket.receive({ t: "no", why: "expired" });
-  expect(events.status).toHaveBeenLastCalledWith(expect.stringContaining("No tries left for that code."), true);
+  expect(events.status).toHaveBeenLastCalledWith("expired", expect.stringContaining("No tries left for that code."));
   client.pair("654321");
   expect(socket.sent).toEqual([{ t: "code", code: "123456" }, { t: "code", code: "654321" }]);
 });
@@ -109,7 +109,7 @@ test("a dropped code is not replayed, and takeover stops both retries and sends"
   sockets[0].receive({ t: "hello", page: vector.page });
   client.pair("123456");
   sockets[0].disconnect(1006);
-  expect(events.status).toHaveBeenLastCalledWith("Connection lost. Reconnecting…");
+  expect(events.status).toHaveBeenLastCalledWith("retrying", "Connection lost. Reconnecting…");
   vi.advanceTimersByTime(250);
   sockets[1].receive({ t: "hello", page: vector.page });
   expect(sockets[1].sent).toEqual([]);
@@ -121,7 +121,7 @@ test("a dropped code is not replayed, and takeover stops both retries and sends"
   vi.advanceTimersByTime(4000);
   expect(sockets).toHaveLength(2);
   expect(sockets[1].sent).toEqual([{ t: "code", code: "654321" }]);
-  expect(events.status).toHaveBeenLastCalledWith("This group is open in another tab. Reload this page to use it here.");
+  expect(events.status).toHaveBeenLastCalledWith("other-tab", "This group is open in another tab");
   expect(events.key).toHaveBeenCalledExactlyOnceWith(vector.key);
 });
 
@@ -133,7 +133,7 @@ test("reloading a replaced tab starts a fresh proof with its stored key", async 
   await vi.waitFor(() => expect(reloaded.sent.at(-1)).toEqual({ t: "answer", mac: hash(c, "tab") }));
   reloaded.receive({ t: "open" });
   expect(events.open).toHaveBeenCalledTimes(1);
-  expect(events.status).not.toHaveBeenCalledWith(expect.any(String), true);
+  expect(events.status).not.toHaveBeenCalledWith("code", expect.any(String));
 });
 
 test("proof and terminal timeouts keep the stored key and back off until terminal bytes arrive", async () => {
@@ -162,7 +162,7 @@ test("proof and terminal timeouts keep the stored key and back off until termina
   vi.advanceTimersByTime(250);
   expect(sockets).toHaveLength(4);
   expect(events.key).not.toHaveBeenCalled();
-  expect(events.status).not.toHaveBeenCalledWith(expect.any(String), true);
+  expect(events.status).not.toHaveBeenCalledWith("code", expect.any(String));
 });
 
 test("a different page needs a fresh valid server proof and an open before it can reload", async () => {
@@ -190,8 +190,7 @@ test("a fake server cannot get a proof from the tab by replaying a previous serv
   const { sockets: [socket], events } = fixture(vector.key);
   socket.receive({ t: "hello", page: vector.page });
   socket.receive({ t: "proof", s: vector.s, mac: vector.server });
-  await vi.waitFor(() => expect(events.status).toHaveBeenLastCalledWith(expect.stringContaining("Your group is not at this address.")));
-  expect(events.status).toHaveBeenLastCalledWith(expect.stringContaining("press Enter in the terminal that runs collab web serve"));
+  await vi.waitFor(() => expect(events.status).toHaveBeenLastCalledWith("ended", "Your group is not at this address"));
   expect(socket.sent).toEqual([{ t: "resume", c: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
   expect(events.key).toHaveBeenCalledExactlyOnceWith();
   expect(events.open).not.toHaveBeenCalled();
