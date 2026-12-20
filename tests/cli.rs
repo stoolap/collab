@@ -75,6 +75,32 @@ fn help_lists_the_commands_and_shows_each() {
 }
 
 #[test]
+fn main_flow_is_a_project_setting_members_cannot_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project = tmp.path().join("project");
+    let other = tmp.path().join("other");
+    for dir in [&project, &other] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let run = |dir: &std::path::Path, member: bool, args: &[&str]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.current_dir(dir).env("COLLAB_HOME", tmp.path().join("home")).env_remove("COLLAB_MEMBER").arg("main-flow").args(args);
+        if member {
+            cmd.env("COLLAB_MEMBER", "ann");
+        }
+        cmd.output().unwrap()
+    };
+    let set = run(&project, false, &["pr"]);
+    assert!(set.status.success(), "{set:?}");
+    assert_eq!(run(&project, false, &[]).stdout, b"Main flow: pr\n");
+    assert_eq!(run(&other, false, &[]).stdout, b"Main flow: local\n");
+    let denied = run(&project, true, &["local"]);
+    assert!(!denied.status.success());
+    assert!(String::from_utf8(denied.stderr).unwrap().contains("Only the user"));
+    assert_eq!(run(&project, false, &[]).stdout, b"Main flow: pr\n");
+}
+
+#[test]
 fn web_only_accepts_the_serve_subcommand_and_one_directory() {
     let (code, help, err) = collab(&["help", "web"]);
     assert_eq!((code, err.as_str()), (0, ""));

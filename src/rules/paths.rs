@@ -54,7 +54,10 @@ const PERSON_FILES: [&str; 7] = ["check", "check-timeout", "build-dir", "rules",
 /// Whether a path's part names one of `PERSON_FILES` or a trust record:
 /// what a write to a path that collab cannot resolve may reach.
 pub(super) fn collab_name(part: &str) -> bool {
-    PERSON_FILES.contains(&part) || part == crate::trust::FILE || part == crate::trust::PENDING_FILE
+    PERSON_FILES.contains(&part)
+        || matches!(part, crate::platform::paths::MAIN_FLOW_FILE | "main-flow.new")
+        || part == crate::trust::FILE
+        || part == crate::trust::PENDING_FILE
 }
 
 /// What a refusal of a shell write to one of `PERSON_FILES` adds, for a

@@ -289,11 +289,15 @@ fn review_delivery(
         }
         // Do not approve work whose criteria cannot be read.
         let none = s.no_commit(id)?;
+        let pr = s.pr(id)?;
+        if approve && hub.pr_main_flow && !none && pr.is_none() {
+            return Ok(Err(PR_MAIN_FLOW.into()));
+        }
         if approve && !check_allows_review(s, data, id, delivered.as_deref(), none)? {
             return Ok(Err(format!("Task {id}'s check has not passed for this delivery. Call done again to run it.")));
         }
         s.review(id, approve, note)?;
-        Ok(Ok((owner, title, s.pr(id)?, none)))
+        Ok(Ok((owner, title, pr, none)))
     })?;
     // what was done is what may be merged: read under check_result, which a
     // later done takes before it moves done_at. A commit added after done

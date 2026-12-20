@@ -178,6 +178,10 @@ impl Conn {
         if !claim && note.is_none() {
             return Err("note is empty".into());
         }
+        if self.hub.pr_main_flow && !claim && !a.no_commit && a.pr.is_none() && self.hub.read(|s| s.pr(a.id)).map_err(db)?.is_none() {
+            b.text.push_str(PR_MAIN_FLOW);
+            return Ok(Some(false));
+        }
         // a path in the member's worktree, or an absolute one
         let shot = a.shot.as_deref().map(str::trim).filter(|s| !claim && !s.is_empty());
         let shot = match shot {

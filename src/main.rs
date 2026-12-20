@@ -266,6 +266,15 @@ example:
     ("Tools", "mcp-server", "manage MCP servers for new member sessions", mcp_server::HELP),
     (
         "Tools",
+        "main-flow",
+        "show or set how this project advances main",
+        "usage: collab main-flow [local|pr]\n\n\
+         Without a mode, show the current setting. Local is the default.\n\
+         In PR mode, deliver commits with done and a PR number. Only GitHub merges them.\n\
+         Stop the group before changing its mode.",
+    ),
+    (
+        "Tools",
         "scratch",
         "list the members' scratch directories, or delete finished tasks'",
         "\
@@ -436,6 +445,7 @@ fn main() -> ExitCode {
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
         Some("mcp-server") => mcp_server::configure(&args[1..], || usage("mcp-server"), hidden_input),
+        Some("main-flow") => main_flow(&args[1..]),
         Some("screen") => screen(&args[1..]),
         Some("hook") if args.len() == 4 && args[3] == "--btw" => std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).map(|_| {
             println!(
@@ -836,6 +846,22 @@ fn scratch(args: &[String]) -> std::io::Result<()> {
         }
     }
     collab::cli::scratch::run(Path::new(dir.unwrap_or(".")), clean)
+}
+
+fn main_flow(args: &[String]) -> std::io::Result<()> {
+    let mode = match args {
+        [] => None,
+        [mode] if mode == "local" => Some(false),
+        [mode] if mode == "pr" => Some(true),
+        _ => return Err(usage("main-flow")),
+    };
+    if mode.is_some() && std::env::var_os("COLLAB_MEMBER").is_some() {
+        return Err(std::io::Error::other("Only the user can change the main flow. Ask them to run `collab main-flow` in their terminal."));
+    }
+    let paths = Paths::near(&std::env::current_dir()?)?;
+    let pr = server::main_flow(&paths, mode)?;
+    println!("Main flow: {}", if pr { "pr" } else { "local" });
+    Ok(())
 }
 
 fn retention(args: &[String]) -> std::io::Result<()> {

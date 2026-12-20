@@ -185,6 +185,15 @@ fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
     assert!(place.contains("Read their work in their worktree.") && !place.contains("Commit finished work"));
     // a member of its own is not given one
     assert_eq!(add_dir(&Agent::new("bob", tmp.path().to_owned(), None, None)), None);
+
+    crate::runtime::server::main_flow(&paths, Some(true)).unwrap();
+    let pr = a.place(&paths, "robin");
+    assert!(pr.contains("Open a PR into main and call `done` with its number."), "{pr}");
+    assert!(!pr.contains("`ready`"), "{pr}");
+    let size = |s: &str| (s.len(), s.len() / 4);
+    println!("Local instructions: {:?}; PR instructions: {:?} (bytes, estimated tokens)", size(&place), size(&pr));
+    crate::runtime::server::main_flow(&paths, Some(false)).unwrap();
+    assert_eq!(a.place(&paths, "robin"), place);
 }
 
 #[test]

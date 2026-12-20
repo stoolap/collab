@@ -22,6 +22,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+pub(crate) const MAIN_FLOW_FILE: &str = "main-flow";
+
 #[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,
@@ -31,6 +33,15 @@ pub struct Paths {
 }
 
 impl Paths {
+    pub(crate) fn pr_main_flow(&self) -> io::Result<bool> {
+        match std::fs::read_to_string(self.data.join(MAIN_FLOW_FILE)) {
+            Ok(value) if value == "pr\n" => Ok(true),
+            Ok(_) => Err(io::Error::other("Invalid main-flow setting. Run `collab main-flow local` to clear it.")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn for_dir(dir: &Path) -> io::Result<Paths> {
         let root = canonical(dir)?;
         let id = project_id(&root);

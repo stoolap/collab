@@ -181,6 +181,7 @@ impl Agent {
                    another member may be editing."
                 + &scratch;
         }
+        let pr = paths.pr_main_flow().unwrap_or(false);
         let base = Command::new("git")
             .arg("-C")
             .arg(&paths.root)
@@ -190,6 +191,12 @@ impl Agent {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .filter(|b| !b.is_empty() && b != "HEAD")
             .map_or_else(String::new, |b| {
+                if pr {
+                    return format!(
+                        " Compare with {b}. This project merges through GitHub pull requests. Push only your task branch without force. \
+                         Open a PR into main and call `done` with its number. Deliver work without a commit with `no_commit`."
+                    );
+                }
                 format!(
                     " It was made from {b}, the main checkout's branch: compare with {b}. Before asking for \
                      review, rebase your branch on {b} and resolve any conflicts yourself. After approval, \
@@ -197,13 +204,19 @@ impl Agent {
                      now or after checks. Otherwise rebase on {b} and call `ready`."
                 )
             });
+        let main_updates = if pr {
+            format!(" `git -C {} log -1` shows the last main commit Collab copied.", paths.data.join("main").display())
+        } else {
+            format!(
+                " Each merge moves it, even mid-build, and a pull made outside collab reaches it only at collab's next merge or start: `git -C {} log -1` shows where it is.",
+                paths.data.join("main").display()
+            )
+        };
         who + &format!(
             "You work in your own git worktree, on the branch collab/{name}.{base} Every member has one \
              next to yours: ../<name> is theirs. Read their work in their worktree. The main checkout \
              is {root}: do not change it unless the user asks. {copy} is the main checkout's last commit, kept by collab: \
-             build, measure or try the main branch there (a before, a review's compare), never change it.{main} \
-             Each merge moves it, even mid-build, and a pull made outside collab reaches it only at collab's next \
-             merge or start: `git -C {copy} log -1` shows where it is.{scratch}",
+             build, measure or try the main branch there (a before, a review's compare), never change it.{main}{main_updates}{scratch}",
             main = self.main_place(paths),
             name = self.name,
             root = paths.root.display(),

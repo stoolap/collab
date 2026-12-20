@@ -53,6 +53,8 @@ use news::*;
 use review::*;
 use tools::*;
 
+const PR_MAIN_FLOW: &str = "This project merges through pull requests. Push your task branch, open a PR into main, and call done with its PR number.";
+
 pub use checks::{finish_rebases, resume_checks};
 pub(crate) use merge::git;
 pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, slow, stopped};
@@ -173,7 +175,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     if let Err(e) = crate::harness::native::group::sweep(&session) {
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
-    let hub = Arc::new(Hub::new(session).map_err(other)?);
+    let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
     let listener = bind(paths)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
@@ -229,6 +231,33 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
 const RETENTION_LOCK: &str = "request-retention.lock";
+
+/// Read the project mode, or set it while holding the group's database lock.
+pub fn main_flow(paths: &Paths, set: Option<bool>) -> io::Result<bool> {
+    let Some(pr) = set else { return paths.pr_main_flow() };
+    let running = || other("Cannot change the main flow while the group uses its database. Stop the group first.");
+    // The engine can share an open database between connections in this
+    // process. The socket also guards a call made in the server's process.
+    if ipc::connect(&paths.sock).is_ok() {
+        return Err(running());
+    }
+    paths.make_data()?;
+    let _db = match Database::open(&paths.dsn) {
+        Err(stoolap::Error::DatabaseLocked) => return Err(running()),
+        r => r.map_err(other)?,
+    };
+    let file = paths.data.join(crate::platform::paths::MAIN_FLOW_FILE);
+    if pr {
+        crate::platform::paths::whole(&file, "pr\n")?;
+    } else {
+        match std::fs::remove_file(&file) {
+            Ok(()) => (),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(pr)
+}
 
 fn retention_in_progress(paths: &Paths) -> io::Error {
     other(format!("OpenAI request retention is in progress for {}: wait for it to finish", paths.root.display()))

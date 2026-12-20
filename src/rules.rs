@@ -380,6 +380,9 @@ fn ran(args: &[&str], depth: u32, scratch: Option<&Path>) -> Option<String> {
         "collab" if matches!(rest, ["mcp-server", "add" | "remove" | "enable" | "disable", ..]) => {
             return Some(mcp_settings_message());
         }
+        "collab" if matches!(rest, ["main-flow", _, ..]) => {
+            return Some("Only the user can change the main flow. Ask them to run `collab main-flow` in their terminal.".into());
+        }
         _ => false,
     };
     in_place.then(|| in_place_refusal(name))

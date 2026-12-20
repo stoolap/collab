@@ -58,6 +58,7 @@ pub(crate) use review::Check;
 
 pub struct Hub {
     state: Mutex<State>,
+    pub(crate) pr_main_flow: bool,
     pub(crate) api_spend: std::sync::Arc<crate::openai_accounting::pricing::Ledger>,
     pub(crate) openai_selection: Mutex<crate::harness::openai::auth::Selection>,
     wake: Condvar,
@@ -427,6 +428,10 @@ pub const BOARD_UNCHANGED: &str = "(unchanged since your last read)\n";
 
 impl Hub {
     pub fn new(session: Session) -> stoolap::Result<Hub> {
+        Self::with_main_flow(session, false)
+    }
+
+    pub(crate) fn with_main_flow(session: Session, pr_main_flow: bool) -> stoolap::Result<Hub> {
         session.init_question_deliveries()?;
         let (msg, task, poll) = session.last_ids()?;
         let open_polls = session.poll_cards()?;
@@ -435,6 +440,7 @@ impl Hub {
         let report = report::Reports::new(session.last_report_seq()?);
         let idle_tasks = idle_tasks::IdleTasks::recover(&session)?;
         Ok(Hub {
+            pr_main_flow,
             api_spend: Default::default(),
             openai_selection: Default::default(),
             state: Mutex::new(State {

@@ -186,6 +186,15 @@ Use `!@name` to interrupt one member before writing to it. Enter
    conflict, runs the check again and merges. Otherwise the owner
    rebases and calls `ready`.
 
+For a project that advances `main` through GitHub pull requests, stop the
+group and run `collab main-flow pr` in the project. Run `collab main-flow`
+to see the setting, or `collab main-flow local` to restore the default.
+In PR mode the member pushes a task branch without force, opens a PR into
+`main`, and calls `done` with its PR number. Collab can review and check
+that delivery, but does not push, open, or merge the PR. `ready` and
+`/merge` do not merge a member's branch in this mode. The setting does
+not grant GitHub or tool permissions.
+
 When a task finishes, its card shows what it cost. collab compares a
 held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three

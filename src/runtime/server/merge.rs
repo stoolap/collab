@@ -47,6 +47,9 @@ pub const MERGE_TIME: Duration = Duration::from_secs(120);
 /// `merge`, its `git merge` stopped after `limit` or once `stop` says so.
 /// A git stopped after HEAD moved merged: only its hook was cut.
 pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&str>, limit: Duration, stop: &dyn Fn() -> bool) -> Merged {
+    if hub.pr_main_flow {
+        return Merged::Not(PR_MAIN_FLOW.into());
+    }
     // stopped before it starts: no git runs, and the mark stays for /merge
     let branch = format!("collab/{who}");
     let secs = limit.as_secs();

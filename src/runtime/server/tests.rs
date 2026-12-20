@@ -827,6 +827,64 @@ fn merge_repo() -> (tempfile::TempDir, Arc<Hub>, Paths) {
     (tmp, hub, paths)
 }
 
+#[test]
+fn main_flow_is_private_to_the_project_and_cannot_change_while_it_runs() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let a = Paths::new(a.path().into(), a.path().join("sock"));
+    let b = Paths::new(b.path().into(), b.path().join("sock"));
+    assert!(!main_flow(&a, None).unwrap());
+    assert!(main_flow(&a, Some(true)).unwrap());
+    assert!(!main_flow(&b, None).unwrap());
+    let (hub, server) = start(&a).unwrap();
+    assert!(hub.pr_main_flow);
+    assert!(main_flow(&a, Some(false)).unwrap_err().to_string().contains("Stop the group first."));
+    assert!(main_flow(&a, None).unwrap());
+    server.close().unwrap();
+    drop(hub);
+    let (hub, server) = start(&a).unwrap();
+    assert!(hub.pr_main_flow);
+    server.close().unwrap();
+    drop(hub);
+    assert!(!main_flow(&a, Some(false)).unwrap());
+    assert!(!main_flow(&a, None).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn pr_main_flow_keeps_the_local_base_for_each_delivery_path() {
+    let (_temp, _, paths) = merge_repo();
+    assert!(main_flow(&paths, Some(true)).unwrap());
+    let (hub, _server) = start(&paths).unwrap();
+    let root = &paths.root;
+    let base = git(root, &["rev-parse", "HEAD"]).unwrap();
+    let head = git(root, &["rev-parse", "collab/ann"]).unwrap();
+    hub.set_ready("ann", &head);
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let go = AtomicBool::new(false);
+    let mut seq = 0;
+    let mut call = |tool, input: &str| {
+        seq += 1;
+        ann.call(tool, Some(&RawValue::from_string(input.into()).unwrap()), &seq.to_string(), &go)
+    };
+    assert!(!call("task", r#"{"title":"code","claim":true}"#).1);
+    let (out, err) = call("done", r#"{"id":1,"note":"code"}"#);
+    assert!(err && out.contains(PR_MAIN_FLOW), "{out}");
+    let (out, err) = call("ready", "{}");
+    assert!(err && out.contains(PR_MAIN_FLOW), "{out}");
+    for ready in [None, Some(head.as_str())] {
+        assert!(matches!(merge(&hub, &paths, "ann", ready), Merged::Not(why) if why == PR_MAIN_FLOW));
+    }
+    git(root, &["remote", "add", "origin", root.to_str().unwrap()]).unwrap();
+    git(root, &["update-ref", "refs/pull/7/head", &head]).unwrap();
+    assert!(!call("done", r#"{"id":1,"pr":7,"note":"code"}"#).1);
+    assert!(!call("task", r#"{"title":"analysis","claim":true}"#).1);
+    assert!(!call("done", r#"{"id":2,"no_commit":true,"note":"analysis"}"#).1);
+    assert_eq!(hub.read(|s| s.pr(1)).unwrap(), Some(7));
+    assert!(hub.read(|s| s.no_commit(2)).unwrap());
+    assert_eq!(git(root, &["rev-parse", "HEAD"]).unwrap(), base);
+}
+
 /// A merge names the task its commit was done at, not the task its owner
 /// finished last: a scratch report then names the merged task.
 #[cfg(unix)]
