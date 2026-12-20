@@ -680,6 +680,9 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
         assert!(s.contains(want), "{want}: {s}");
     }
     assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no category"), "{s}");
+    for want in ["drop open, claimed", "scheduled tasks", "@ann: context only"] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
     let mut commands = s.lines().filter(|l| l.trim_start().starts_with("│/"));
     assert!(commands.next().is_some_and(|l| l.contains("/help") && l.contains("show commands and keys") && l.contains("/merge @name")), "{s}");
     assert!(commands.next().is_some_and(|l| l.contains("/status") && l.contains("show each member's state, model and context")), "{s}");

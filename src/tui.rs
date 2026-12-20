@@ -1285,7 +1285,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/restart", "rebuild Collab in its own project, then restart without losing member conversations"),
     ("/pause", "let turns finish and hold new posts and wakes until /resume or restart"),
     ("/resume", "end /pause: what waited goes to the members"),
-    ("/clear", "clear member contexts, the stream and open tasks; /clear @ann clears only ann's context"),
+    ("/clear", "clear contexts and stream; drop open, claimed and scheduled tasks (@ann: context only)"),
     ("/uses", "show local command and button counts, with never-used commands last"),
     ("/usage", "show group spending, limits, daily turns and each member's context"),
     ("/tape", "show tools and task stages in time; select a member's name to open its stream"),
