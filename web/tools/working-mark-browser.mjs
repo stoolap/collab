@@ -34,6 +34,11 @@ export async function verifyWorkingMark(base, browser, corpus, shots) {
       assert.deepEqual([box.width, box.height], [18, 18]);
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "no-preference" });
       await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
+      const label = row.locator('[data-role="collab.view.working.label"]');
+      assert.deepEqual(await label.evaluate(el => [
+        el.getAnimations({ subtree: true }).length,
+        getComputedStyle(el.firstElementChild).color === getComputedStyle(el.parentElement).color,
+      ]), [0, true], "the status text stays still and uses the working row's ink");
       const fills = [];
       for (let phase = 0; phase < 3; phase++) {
         fills.push(await mark.evaluate(async (el, phase) => {

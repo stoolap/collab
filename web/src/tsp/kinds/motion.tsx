@@ -27,10 +27,11 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
   const palette = object(p.palette) ? p.palette : {};
   const colors = { "--sh-lo": ink(palette.low), "--sh-mid": ink(palette.mid), "--sh-hi": ink(palette.high) };
   const label = attrs["aria-label"] ?? plain(value);
+  const workingLabel = p.role === "collab.view.working.label";
   return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={label}
-    title={attrs.title ?? (p.role === "collab.view.working.label" ? label : undefined)}
+    title={attrs.title ?? (workingLabel ? label : undefined)}
     style={{ ...attrs.style, ...colors } as CSSProperties}>
-    <span className="cb-fx-shimmer">{spans(value)}</span>
+    <span className={workingLabel ? undefined : "cb-fx-shimmer"}>{spans(value)}</span>
   </span>;
 }
 
