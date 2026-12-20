@@ -7,6 +7,7 @@ import { NarrowNotificationSwitch, railPanelIcon } from "./rail";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
+import { Usage } from "./usage";
 
 /** While `active`, mark the surface's `main` and `dock` as covered by a sheet (`.cb-covered`). */
 export function useCover(ref: RefObject<HTMLElement | null>, active: boolean) {
@@ -165,6 +166,12 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const footId = node.children.find(id => id === p.foot && id !== endId && id !== startId);
   const icon = text(p.icon) ?? (head !== undefined && !startId ? railPanelIcon(node.id) : undefined) ??
     (text(p.role)?.startsWith("collab.view.overlay.") ? text(p.role) : undefined);
+  const title = <>
+    <span className={classes("cb-ov-ic", !icon && "cb-hidden")} aria-hidden="true"><Icon name={icon} /></span>
+    <span className="cb-ov-title">{spans(head)}</span>
+  </>;
+  const end = endId && <div className="cb-ov-end">{child(endId)}</div>;
+  const usage = p.usageLayout === true;
   // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
   const takes = !!away && !through;
   const inCard = (target: EventTarget) => target instanceof globalThis.Node && !!card.current?.contains(target);
@@ -175,18 +182,20 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     onPointerCancel={takes ? events.onPointerCancel : undefined}
     onClick={takes ? e => { if (!inCard(e.target)) events.onClick(e); } : undefined}>
     {modal && <div className="cb-ov-dim" aria-hidden="true" />}
-    <div ref={card} className={classes("cb-ov-card", !headed && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
+    <div ref={card} className={classes("cb-ov-card", !headed && "nohead", !!footId && "foot", usage && "cb-usage-window")} role="dialog" aria-modal={modal || undefined}
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>
+      {usage ? <Usage node={node} child={child} useNodeValue={useNodeValue} title={title} close={end}
+        onClose={() => emit({ ev: "action", act: "close" })} /> : <>
       {headed && <div className="cb-ov-head">
         {startId && <div className="cb-ov-start">{child(startId)}</div>}
-        <span className={classes("cb-ov-ic", !icon && "cb-hidden")} aria-hidden="true"><Icon name={icon} /></span>
-        <span className="cb-ov-title">{spans(head)}</span>
+        {title}
         <span className="cb-ov-meta">{spans(p.meta)}</span>
         {Switch && help && <Switch compact />}
-        {endId && <div className="cb-ov-end">{child(endId)}</div>}
+        {end}
       </div>}
       <div className="cb-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>
       {footId && <div className="cb-ov-foot">{child(footId)}</div>}
+      </>}
     </div>
   </div>;
 }

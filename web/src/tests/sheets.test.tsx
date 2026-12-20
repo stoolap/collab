@@ -119,6 +119,75 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
   view.done();
 });
 
+test("Usage seats limits above its locally selected panel and sends the existing member action", async () => {
+  const view = mount();
+  const id = "layer.spend";
+  const chart = (key: string) => ({ id: `${id}.${key}`, k: "chart", p: { kind: "bars", series: [{ value: 3 }] } });
+  const member = (key: number, name: string, input?: number) => ({ id: `${id}.members.${key}`, k: "item", p: {
+    label: name, value: "Usage not recorded", usageMember: { context: "context unknown", route: "Claude plan", tokens: input && [input, 200, 10],
+      expandable: true, mark: { variant: "pixel", seed: name }, apiEstimate: key === 0, expanded: false },
+  } });
+  const cedar = member(0, "@cedar", 900);
+  const draw = (s: number, ops: unknown[]) => act(() => { view.tsp.accept(out("f", { sf: "s", s, ops })); });
+  const usage = { id, k: "overlay", p: { head: "Usage", modal: true, usageLayout: true, actions: { outside: "close" } }, c: [
+    { id: `${id}.limits-Claude`, k: "col", c: [
+      { id: `${id}.limits-Claude.heading`, k: "text", p: { text: "Claude" } },
+      { id: `${id}.limits-Claude.plan`, k: "text", p: { text: "Claude plan" } },
+      { id: `${id}.limits-Claude.week`, k: "col", p: { usageLimit: { provider: "Claude", window: "weekly", reset: "resets at 11:30" } }, c: [
+        { id: `${id}.limits-Claude.week.caption`, k: "text", p: { text: "weekly limit · 91%" } },
+        { id: `${id}.limits-Claude.week.meter`, k: "meter", p: { value: 0.91, thresholds: { warn: 0.75, bad: 0.9 } } },
+      ] },
+    ] },
+    chart("days"), chart("merges"), chart("contexts"),
+    { ...chart("activity-calendar"), p: { kind: "heatmap", cells: [[1]] } },
+    { id: `${id}.members`, k: "list", c: [cedar, member(1, "@finch", 5000), member(2, "@moss")] },
+  ] };
+  act(() => { view.tsp.accept(out("o", { id: "s" })); });
+  draw(1, [add("layer", "s", "col", {}, [usage])]);
+  const user = userEvent.setup();
+  const selected = () => view.$('[role="tab"][aria-selected="true"]');
+  const panel = () => view.$('[role="tabpanel"]:not([hidden])');
+  const members = () => [...panel().querySelectorAll(".cb-usage-member-button")].map(el => el.textContent);
+  expect(selected().textContent).toBe("Overview");
+  expect(view.shadow().activeElement).toBe(selected());
+  expect(view.$(".cb-usage-limits [role=meter]").dataset.level).toBe("bad");
+  expect(view.$(".cb-usage-limits").textContent).toContain("resets at 11:30");
+  expect(panel().textContent).toContain("Claude plan");
+  expect(members()).toEqual(["@finch", "@cedar"]);
+  expect(view.shadow().querySelectorAll(".cb-chart")).toHaveLength(2);
+  const all = view.$(".cb-usage-top button");
+  expect(all.textContent).toMatch(/^All 3 members/);
+  await user.click(all);
+  expect(selected().textContent).toBe("Members");
+  expect(members()).toEqual(["@cedar", "@finch", "@moss"]);
+  expect(panel().textContent).toContain("OpenAI API estimate");
+  expect(view.shadow().querySelectorAll(".cb-chart")).toHaveLength(1);
+  expect(view.node(`${id}.contexts`)).not.toBeNull();
+  expect(view.sent).toEqual([]);
+
+  await user.click(view.$(".cb-usage-member-button"));
+  expect(view.sent).toEqual([{ ev: "select", sf: "s", id: `${id}.members`, item: `${id}.members.0` }]);
+  draw(2, [["set", cedar.id, { usageMember: { ...cedar.p.usageMember, expanded: true } }],
+    add(`${id}.members.counts`, `${id}.members`, "item", { label: "900 in, 200 cached, 10 out in 1 request", disabled: true })]);
+  expect(panel().querySelector("[aria-expanded=true]")?.textContent).toBe("@cedar");
+  expect(panel().textContent).toContain("900 in, 200 cached, 10 out in 1 request");
+
+  selected().focus();
+  await user.keyboard("{ArrowRight}");
+  expect(selected().textContent).toBe("Activity");
+  expect(view.shadow().activeElement).toBe(selected());
+  expect(view.node(`${id}.contexts`)).toBeNull();
+  expect(view.node(`${id}.activity-calendar`)).not.toBeNull();
+  await user.keyboard("{Tab}");
+  expect(view.shadow().activeElement).toBe(panel());
+  await user.keyboard("{Escape}");
+  expect(view.sent.at(-1)).toEqual({ ev: "action", sf: "s", id, act: "close" });
+  draw(3, [["del", id]]);
+  draw(4, [["add", id, "layer", null, usage]]);
+  expect(selected().textContent).toBe("Overview");
+  view.done();
+});
+
 test("a headStart child draws in the head before the title and nowhere else; a list has no start", () => {
   const view = mount();
   const back = (id: string) => ({ id, k: "button", p: { text: "", title: "Back", aria: "Back", icon: "chevron-left", variant: "quiet", size: "sm", key: "back" } });
