@@ -203,7 +203,12 @@ pub(super) fn board_item(line: &str) -> Option<(&str, &str, &str)> {
 pub(super) fn task_title_wait(title: &str) -> (&str, Option<&str>) {
     title
         .rsplit_once(" · ")
-        .filter(|(_, reason)| reason.starts_with("Waiting for ") || (reason.starts_with("Reply #") && reason.contains(" received; waits for ")))
+        .filter(|(_, reason)| {
+            reason.starts_with("Waiting for ")
+                || (reason.starts_with("Reply #") && reason.contains(" received; waits for "))
+                || (reason.starts_with("waits for PR #") && reason.ends_with(" to merge"))
+                || (reason.starts_with("PR #") && (reason.ends_with(" closed without a merge") || reason.ends_with(" merged a different commit")))
+        })
         .map_or((title, None), |(title, reason)| (title, Some(reason)))
 }
 

@@ -23,6 +23,11 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   const dropped = { id: 9, title: "Remove the unused task (from #99)", state: "dropped", since: at };
   const done = { id: 14, title: "Measure the reader layout", state: "done", owner: cedar, since: at };
   const held = { id: 11, title: "Confirm the timing targets", state: "open", heldReply: 49, releaseBy: "maple" };
+  const prRows = [
+    { id: 4, title: "Check the release notes", state: "open", wait: 1, prWait: "waits for PR #71 to merge" },
+    { id: 5, title: "Update the packaged example", state: "open", wait: 2, prWait: "PR #72 closed without a merge" },
+    { id: 8, title: "Publish the reader guide", state: "open", wait: 3, prWait: "PR #73 merged a different commit" },
+  ];
   const detail = row => ({
     row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: row.state === "merged" ? 0 : 2 },
     commit: row.state === "merged" ? "fedcba9876" : undefined,
@@ -61,7 +66,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     ["add", layer, sf, null, { id: layer, k: "col", c: [
       { id: `${layer}.member-bar`, k: "col", p: { role: "collab.member-bar" }, c: [checklist] },
       ...(showPanel ? [{ id: sheet, k: "overlay", p: { side: "right", size: "md", aria: "Tasks" }, c: [{ id: panel, k: "col", p: {
-        ...props, rows: showHeld ? list.map(row => row.id === held.id ? held : row)
+        ...props, rows: showHeld === "pr" ? prRows : showHeld ? list.map(row => row.id === held.id ? held : row)
           : many ? [...list, ...Array.from({ length: 26 }, (_, i) => ({ id: 100 + i, state: "open", title: `Open task ${i}` }))] : list,
         ...(page ? { selected: page.row.id, detail: page } : {}),
       } }] }] : []),
@@ -199,6 +204,19 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
       const holdDetail = await evaluate(`Array.from(${root}.querySelectorAll('dl > div')).find(el => el.firstChild.textContent === 'Wait').lastChild.textContent`);
       assert.equal(holdDetail, "Waits for @maple to release. To release, run /task-wait 11.");
       if (shots) await capture(`tasks-held-detail-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+      await draw(undefined, dark, false, true, height, "pr");
+      assert.deepEqual(await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-chip'), chip => [chip.textContent, chip.dataset.state, chip.scrollWidth <= chip.clientWidth]).sort()`),
+        prRows.map(row => [row.prWait, "wait", true]).sort());
+      assert.deepEqual(await evaluate(`Array.from(${root}.querySelectorAll('.cb-tasks h3'), h => h.textContent)`), ["In progress", "Polls"]);
+      if (shots) await capture(`tasks-pr-list-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+      const changed = detail(prRows[2]);
+      changed.prWait = { number: 73, url: "https://github.com/fixture/project/pull/73", release: true, commits: ["abc1234", "def5678"] };
+      changed.history = [{ id: 24, at, step: "task.wait.pr", sentence: "collab updated the pull request wait" }, ...changed.history];
+      await draw(changed, dark, false, true, height, "pr");
+      assert.equal(await evaluate(`${root}.querySelector('.cb-task-pr-stage').textContent`), "approved abc1234, merged def5678 · To release, run /task-wait 8.");
+      assert.equal(await evaluate(`${root}.querySelector('.cb-task-detail dl a[href$="/pull/73"]').textContent`), "PR #73");
+      assert.match(await evaluate(`${root}.querySelector('.cb-task-history').textContent`), /collab updated the pull request wait/);
+      if (shots) await capture(`tasks-pr-detail-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
       if (width === 1440) {
         await draw(undefined, dark, false, false);
         await clickKind('.cb-member-task');

@@ -3013,6 +3013,103 @@ fn held_task_wait_scene() -> (App, i64) {
     (app, reply)
 }
 
+fn pr_wait_scene(pr_mode: bool) -> App {
+    use crate::runtime::hub::Hub;
+    use crate::store::{PrObservation, Session, TaskWait};
+    use std::sync::Arc;
+    let mut app = App::offline(&["alice", "bob"]);
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    app.hub = Arc::new(Hub::with_main_flow(Session::new(db).unwrap(), pr_mode).unwrap());
+    app.hub.set_person("robin");
+    app.panel = Some((Panel::Tasks, 0));
+    let approved = "abc1234".to_owned() + &"a".repeat(33);
+    let merged = "def5678".to_owned() + &"b".repeat(33);
+    for (task, pr, title, observed) in [
+        (4, 71, "Check the release notes", PrObservation::Open),
+        (5, 72, "Update the packaged example", PrObservation::Closed),
+        (6, 73, "Publish the reader guide", PrObservation::Different(&merged)),
+    ] {
+        let base = task - 3;
+        let base = app.hub.write(|s| {
+            s.add_task(base, "Deliver the PR", "alice", None, None).unwrap();
+            s.claim(base, "alice", &mut String::new()).unwrap();
+            s.done_delivery(base, "alice", None, None, false, Some(&approved), None, Some(pr), false, &mut String::new()).unwrap();
+            s.add_task(task, title, "bob", None, None).unwrap();
+            s.set_task_wait(task, TaskWait::Task(base)).unwrap();
+            s.wait_target(base).unwrap().unwrap()
+        });
+        app.hub.observe_pr_wait(&base, observed, &|| false).unwrap();
+    }
+    app
+}
+
+const PR_WAIT_LABELS: [&str; 3] = ["waits for PR #71 to merge", "PR #72 closed without a merge", "PR #73 merged a different commit"];
+
+#[test]
+fn pr_wait_states_are_projected_on_all_boards_and_refresh_on_reopen() {
+    let mut app = pr_wait_scene(true);
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 32)).unwrap();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    let terminal = super::super::buffer_text(terminal.backend().buffer(), false);
+    app.tern = true;
+    let tern = format!("{:?}", app.view());
+    app.surface.browser = true;
+    let props = |app: &App| {
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        app.web_tasks_panel(&board).to_json()["c"][0]["p"].clone()
+    };
+    let list = props(&app);
+    for (i, label) in PR_WAIT_LABELS.iter().enumerate() {
+        assert!(terminal.contains(label), "{terminal}");
+        assert!(tern.contains(label), "{tern}");
+        let row = list["rows"].as_array().unwrap().iter().find(|r| r["id"] == i + 4).unwrap();
+        assert_eq!(row["prWait"], *label);
+        assert_eq!(row["needsYou"], false);
+    }
+    app.on_msg(Msg::WebTask(web_tasks::Action::Detail(5)));
+    let closed = &props(&app)["detail"]["prWait"];
+    assert_eq!(closed["release"], true);
+    assert!(closed["url"].is_null() && closed["commits"].is_null());
+    app.review.prs = vec![["73".into(), "alice".into(), "https://github.com/fixture/project/pull/73".into(), String::new()]];
+    app.on_msg(Msg::WebTask(web_tasks::Action::Detail(6)));
+    let detail = &props(&app)["detail"];
+    assert_eq!(detail["prWait"]["commits"], serde_json::json!(["abc1234", "def5678"]));
+    assert_eq!(detail["prWait"]["release"], true);
+    assert_eq!(detail["prWait"]["url"], "https://github.com/fixture/project/pull/73");
+    assert!(detail["history"].as_array().unwrap().iter().any(|row| row["step"] == "task.wait.pr"));
+    let target = app.hub.read(|s| s.wait_target(3)).unwrap().unwrap();
+    app.hub.observe_pr_wait(&target, crate::store::PrObservation::Open, &|| false).unwrap();
+    let detail = &props(&app)["detail"];
+    assert_eq!(detail["row"]["prWait"], "waits for PR #73 to merge");
+    assert_eq!(detail["prWait"]["release"], false);
+
+    let local = pr_wait_scene(false);
+    let before = serde_json::to_vec(&props(&local)).unwrap();
+    let target = local.hub.read(|s| s.wait_target(1)).unwrap().unwrap();
+    local.hub.observe_pr_wait(&target, crate::store::PrObservation::Closed, &|| false).unwrap();
+    local.surface.web_tasks.borrow_mut().clear();
+    assert_eq!(serde_json::to_vec(&props(&local)).unwrap(), before);
+    assert!(props(&local)["rows"].as_array().unwrap().iter().all(|row| row.get("prWait").is_none()));
+}
+
+#[test]
+#[ignore = "capture PR waits in a terminal or Tern pane"]
+fn pr_wait_fixture() {
+    let mut app = pr_wait_scene(true);
+    if std::env::var_os("COLLAB_PR_WAIT_TERMINAL").is_some() {
+        let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
+        term.clear().unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        std::thread::sleep(Duration::from_secs(15));
+    } else {
+        let session = connect().expect("run in a Tern pane");
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+    }
+}
+
 #[test]
 fn answered_task_waits_show_the_reply_and_author_on_all_boards() {
     let (mut app, reply) = held_task_wait_scene();

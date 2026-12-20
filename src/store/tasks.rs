@@ -105,6 +105,15 @@ pub(crate) enum PrObservation<'a> {
     Error(&'a str),
 }
 
+pub(crate) struct PrWait {
+    pub pr: i64,
+    pub label: String,
+    pub closed: bool,
+    pub commits: Option<(String, String)>,
+}
+
+pub(crate) type PrWaits = std::collections::BTreeMap<i64, PrWait>;
+
 impl TaskWait {
     fn fields(self) -> (Option<i64>, Option<i64>, bool) {
         match self {
@@ -702,11 +711,45 @@ impl Session {
 
     /// Appends the open and claimed tasks to `out`; returns how many.
     pub fn board(&self, out: &mut String) -> Result<usize> {
-        self.board_for_person(out, "the user", |_| false)
+        self.board_for_person(out, "the user", |_| false, &PrWaits::new())
     }
 
-    pub(crate) fn board_for_person(&self, out: &mut String, person: &str, member: impl Fn(&str) -> bool) -> Result<usize> {
-        Self::write_board(self.board.query(())?, out, person, member)
+    pub(crate) fn board_for_person(&self, out: &mut String, person: &str, member: impl Fn(&str) -> bool, pr_waits: &PrWaits) -> Result<usize> {
+        Self::write_board(self.board.query(())?, out, person, member, pr_waits)
+    }
+
+    pub(crate) fn pr_waits(&self) -> Result<PrWaits> {
+        let mut rows = self.db.query(
+            "SELECT w.task, target.pr, o.state, o.approved, o.head FROM task_waits w \
+             JOIN tasks target ON target.id = w.target_task \
+             LEFT JOIN pr_task_observations o ON o.task = w.task AND o.pr = target.pr AND o.approved = target.done_at \
+             WHERE target.pr IS NOT NULL AND target.status IN ('review', 'done')",
+            (),
+        )?;
+        let mut waits = PrWaits::new();
+        while rows.advance() {
+            let row = rows.current_row();
+            let pr = int(row, 1);
+            let closed = text(row, 2) == "closed";
+            let commits = if text(row, 2) == "different" {
+                let short = |i| text(row, i).chars().take(7).collect();
+                Some((short(3), short(4)))
+            } else {
+                None
+            };
+            let label = if closed {
+                format!("PR #{pr} closed without a merge")
+            } else if commits.is_some() {
+                format!("PR #{pr} merged a different commit")
+            } else {
+                format!("waits for PR #{pr} to merge")
+            };
+            waits.insert(int(row, 0), PrWait { pr, label, closed, commits });
+        }
+        if let Some(error) = rows.error() {
+            return Err(error);
+        }
+        Ok(waits)
     }
 
     /// Appends the stopped group's board without initializing a session.
@@ -716,10 +759,11 @@ impl Session {
             return Err(stoolap::Error::TableNotFound("task_waits".into()));
         }
         let mut board = String::new();
-        match db.query(BOARD, ()).and_then(|rows| Self::write_board(rows, &mut board, "the user", |_| false)) {
+        let pr_waits = PrWaits::new();
+        match db.query(BOARD, ()).and_then(|rows| Self::write_board(rows, &mut board, "the user", |_| false, &pr_waits)) {
             Err(stoolap::Error::ColumnNotFound(_)) => {
                 board.clear();
-                Self::write_board(db.query(BOARD_LEGACY, ())?, &mut board, "the user", |_| false)?;
+                Self::write_board(db.query(BOARD_LEGACY, ())?, &mut board, "the user", |_| false, &pr_waits)?;
             }
             result => {
                 result?;
@@ -741,7 +785,7 @@ impl Session {
         Ok(())
     }
 
-    fn write_board(mut rows: Rows, out: &mut String, person: &str, member: impl Fn(&str) -> bool) -> Result<usize> {
+    fn write_board(mut rows: Rows, out: &mut String, person: &str, member: impl Fn(&str) -> bool, pr_waits: &PrWaits) -> Result<usize> {
         let mut n = 0;
         while rows.advance() {
             let r = rows.current_row();
@@ -780,7 +824,9 @@ impl Session {
                 let _ = write!(out, " [PR #{n}]");
             }
             let _ = write!(out, " {}", text(r, 3));
-            if let Some(reply) = r.get(10).and_then(Value::as_int64) {
+            if let Some(pr) = pr_waits.get(&int(r, 0)) {
+                let _ = write!(out, " · {}", pr.label);
+            } else if let Some(reply) = r.get(10).and_then(Value::as_int64) {
                 let author = text(r, 11);
                 let _ = if member(author) {
                     write!(out, " · Reply #{reply} received; waits for @{author} to release")

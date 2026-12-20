@@ -3,6 +3,7 @@ import { object } from "../../engine";
 import { localButton, number, text, type NodeView, type Roles } from "../common";
 import { useNow } from "./motion";
 import { Icon, pixelMark } from "./symbols";
+import { ProseLink } from "./text";
 
 type Row = Record<string, unknown>;
 const rows = (value: unknown): Row[] => Array.isArray(value) ? value.filter(object) : [];
@@ -17,7 +18,7 @@ const counts = new Intl.NumberFormat(undefined, { notation: "compact" });
 const time = (at: unknown) => number(at) === undefined ? undefined : clock.format(Number(at) * 1000);
 const labels: Record<string, string> = { open: "Open", work: "In work", check: "Check", review: "In review", scheduled: "Scheduled", approved: "Approved", merged: "Merged", done: "Done", dropped: "Dropped" };
 const stageLabels: Record<string, string> = { open: "Added", work: labels.work, check: labels.check, review: "Review", approved: labels.approved, merged: labels.merged, dropped: labels.dropped };
-const chip = (row: Row) => row.plan ? "Plan waits for you" : row.heldReply ? `Reply #${row.heldReply} received` : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
+const chip = (row: Row) => row.plan ? "Plan waits for you" : text(row.prWait) ?? (row.heldReply ? `Reply #${row.heldReply} received` : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""]);
 const releaseBy = (row: Row) => `Waits for ${text(row.releaseBy) ? `@${row.releaseBy}` : "you"} to release`;
 const finalState = (row: Row) => row.state === "done" || row.state === "dropped" || row.state === "merged" || row.state === "approved";
 const waiting = (row: Row) => !row.plan && !!(row.question || row.wait || row.heldReply);
@@ -251,6 +252,9 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
   const tail = ` (from #${source})`;
   const state = text(row.state) ?? "";
   const since = age(row.since, now), added = age(detail.added, now);
+  const prWait = object(detail.prWait) ? detail.prWait : undefined;
+  const prUrl = text(prWait?.url);
+  const prCommits = Array.isArray(prWait?.commits) ? prWait.commits.map(text) : [];
   const panels = [
     ["Owner", object(row.owner) && <Person value={row.owner} role={text(detail.role)} />],
     ["Reviewer", object(row.reviewer) && <Person value={row.reviewer} />],
@@ -259,7 +263,7 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
     ["Branch", branch && !(final && number(branch.ahead) === 0) && <><code>{text(branch.name)}</code> · {number(branch.ahead)} commits ahead</>],
     ["Commit", commit && <code>{commit.slice(0, 7)}</code>],
     ["PR", number(detail.pr) !== undefined && `#${detail.pr}`],
-    ["Wait", row.heldReply ? <>{releaseBy(row)}. To release, run <code>/task-wait {number(row.id)}</code>.</> : row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
+    ["Wait", prWait ? (prUrl ? <ProseLink href={prUrl}>PR #{number(prWait.number)}</ProseLink> : `PR #${number(prWait.number)}`) : row.heldReply ? <>{releaseBy(row)}. To release, run <code>/task-wait {number(row.id)}</code>.</> : row.wait ? `Task #${row.wait}` : row.question ? `Question #${row.question}` : undefined],
   ] as const;
   const criteria = rows(detail.accept), parts = rows(detail.parts), events = rows(detail.history);
   const stages = rows(detail.stages);
@@ -282,6 +286,10 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
       data-stage={i === latest && final ? state === "dropped" ? "dropped" : "finished" : i !== latest && number(stage.at) !== undefined ? "done" : undefined}>
       <span aria-hidden="true" /><strong>{text(stage.label)}</strong><time>{time(stage.at)}</time>
     </li>)}</ol>
+    {prWait?.release === true && <p className="cb-task-note cb-task-pr-stage">
+      {prCommits.length === 2 && <>approved <code>{prCommits[0]}</code>, merged <code>{prCommits[1]}</code> · </>}
+      To release, run <code>/task-wait {number(row.id)}</code>.
+    </p>}
     {current && <section><h3>Now</h3><div className="cb-task-now"><strong><Person value={row.owner} /></strong>
       {text(current.label) && <span> · {text(current.label)}{age(current.at, now) && ` · ${age(current.at, now)} ago`}</span>}
       <div className="cb-task-line">{[["steps", "steps"], ["requests", "requests"], ["input", "in"], ["output", "out"]].map(([key, label]) =>

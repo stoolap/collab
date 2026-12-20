@@ -133,6 +133,7 @@ struct State {
     /// The task board as `read` shows it, rebuilt after the tasks change.
     board: String,
     board_ok: bool,
+    pr_waits: Arc<crate::store::PrWaits>,
     open_polls: Vec<OpenPoll>,
     next_msg: i64,
     next_task: i64,
@@ -451,6 +452,7 @@ impl Hub {
                 agents: Vec::new(),
                 board: String::new(),
                 board_ok: false,
+                pr_waits: Default::default(),
                 open_polls,
                 next_msg: msg + 1,
                 next_task: task + 1,
@@ -927,10 +929,13 @@ impl Hub {
         let mut st = self.lock();
         if !st.board_ok {
             let voters = poll_voters(&st);
-            let State { session, board, open_polls, person, roster, agents, .. } = &mut *st;
+            let State { session, board, pr_waits, open_polls, person, roster, agents, .. } = &mut *st;
+            if self.pr_main_flow {
+                *pr_waits = Arc::new(session.pr_waits()?);
+            }
             board.clear();
             let is_member = |name: &str| roster.as_ref().map_or_else(|| agents.iter().any(|s| s.name == name), |r| r.iter().any(|m| m == name));
-            if session.board_for_person(board, person.as_deref().unwrap_or("the user"), is_member)? == 0 && open_polls.is_empty() {
+            if session.board_for_person(board, person.as_deref().unwrap_or("the user"), is_member, pr_waits)? == 0 && open_polls.is_empty() {
                 board.push_str("(none)\n");
             }
             for poll in open_polls {
@@ -1478,12 +1483,17 @@ impl Hub {
 
     /// Read without waiting for the group's session lock.
     pub(crate) fn try_read<T>(&self, f: impl FnOnce(&Session) -> T) -> Option<T> {
+        self.try_read_board(|session, _| f(session))
+    }
+
+    /// Read the PR labels from the last projection of the board.
+    pub(crate) fn try_read_board<T>(&self, f: impl FnOnce(&Session, &Arc<crate::store::PrWaits>) -> T) -> Option<T> {
         let st = match self.state.try_lock() {
             Ok(st) => st,
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return None,
         };
-        Some(f(&st.session))
+        Some(f(&st.session, &st.pr_waits))
     }
 
     /// Whether someone other than `author` wrote last, after message `seen`.

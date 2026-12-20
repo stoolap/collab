@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::runtime::hub::{PersonTaskChange, Posted, person_task_actions};
-use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks};
+use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks, PrWaits};
 use crate::tui::{commands::task_criteria, secrets::mask};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -62,6 +62,7 @@ struct Field {
 pub(in crate::tui) struct Cache {
     list: Option<List>,
     detail: Option<(PanelTaskDetail, Value)>,
+    detail_board: String,
     changes: VecDeque<(i64, String, Value)>,
 }
 
@@ -216,11 +217,16 @@ impl App {
             .on_action_with("tape", |a| Msg::WebTask(Action::Tape(action_id(a))))
             .on_action_with("change", |a| Msg::WebTask(a.value.as_ref().and_then(|v| Change::deserialize(v).ok()).map_or(Action::Ignore, Action::Change)));
         if let Some(id) = screen.task_detail {
-            if cache.detail.as_ref().is_none_or(|(d, _)| d.task.id != id) {
-                cache.detail = self.hub.try_read(|s| s.panel_task_detail(id)).and_then(Result::ok).flatten().map(|detail| {
-                    let value = self.web_task_detail(&detail);
-                    (detail, value)
+            let pr_mode = self.hub.pr_main_flow;
+            if cache.detail.as_ref().is_none_or(|(d, _)| d.task.id != id) || (pr_mode && cache.detail_board != board) {
+                cache.detail = self.hub.try_read_board(|s, waits| (s.panel_task_detail(id).ok().flatten(), waits.clone())).and_then(|(detail, waits)| {
+                    let detail = detail?;
+                    let value = self.web_task_detail(&detail, &waits);
+                    Some((detail, value))
                 });
+                if pr_mode && cache.detail.is_some() {
+                    board.clone_into(&mut cache.detail_board);
+                }
             }
             body = body.prop("selected", id);
             if let Some((_, _, result)) = cache.changes.back().filter(|(task, _, _)| *task == id) {
@@ -242,12 +248,12 @@ impl App {
             }
         } else {
             if cache.list.as_ref().is_none_or(|list| list.board != board)
-                && let Some(Ok(list)) = self.hub.try_read(|s| s.panel_tasks(FINISHED))
+                && let Some((Ok(list), waits)) = self.hub.try_read_board(|s, waits| (s.panel_tasks(FINISHED), waits.clone()))
             {
                 cache.list = self
                     .hub
                     .measured(|metrics| {
-                        let row = |task: &PanelTask| self.web_task_row(task, Some(&list), metrics);
+                        let row = |task: &PanelTask| self.web_task_row(task, Some(&list), metrics, &waits);
                         List {
                             board: board.to_owned(),
                             rows: list.rows.iter().map(row).collect(),
@@ -302,7 +308,7 @@ impl App {
             .find_map(|(i, entry)| ((entry.about.task == Some(task.id) || task.waiting_plan == Some(entry.post)) && self.plan_waiting(i)).then_some(entry.post))
     }
 
-    fn web_task_row(&self, task: &PanelTask, list: Option<&PanelTasks>, metrics: &[crate::store::Measured]) -> Value {
+    fn web_task_row(&self, task: &PanelTask, list: Option<&PanelTasks>, metrics: &[crate::store::Measured], waits: &PrWaits) -> Value {
         let assignee = |name: &str| json!({"name": name, "mark": self.member_mark(name)});
         let waiting_plan = self.waiting_task_plan(task);
         let needs_review = self.web_task_needs_review(task);
@@ -331,10 +337,13 @@ impl App {
                 row["releaseBy"] = json!(author);
             }
         }
+        if let Some(wait) = waits.get(&task.id) {
+            row["prWait"] = json!(wait.label);
+        }
         row
     }
 
-    fn web_task_detail(&self, detail: &PanelTaskDetail) -> Value {
+    fn web_task_detail(&self, detail: &PanelTaskDetail, waits: &PrWaits) -> Value {
         let task = &detail.task;
         let label = |stage| match stage {
             Stage::Added => "Added",
@@ -376,14 +385,19 @@ impl App {
             .map(|(line, safe)| json!({"line":safe,"passed":detail.passed_commands.iter().any(|passed| passed == line)}))
             .collect::<Vec<_>>();
         let history = detail.history.iter().map(|event| history_row(event, detail, &self.opts.human)).collect::<Vec<_>>();
-        let parts = detail.parts.iter().map(|part| self.web_task_row(part, None, &[])).collect::<Vec<_>>();
+        let parts = detail.parts.iter().map(|part| self.web_task_row(part, None, &[], waits)).collect::<Vec<_>>();
         let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
         let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
         let owner_role = task.owner.as_deref().and_then(|owner| self.hub.role(owner)).map(|role| role.name());
-        json!({ "row":self.web_task_row(task,None,&detail.measurements), "author":detail.author, "role":owner_role, "source":detail.source, "pr":detail.pr, "branch":branch,
+        let mut value = json!({ "row":self.web_task_row(task,None,&detail.measurements,waits), "author":detail.author, "role":owner_role, "source":detail.source, "pr":detail.pr, "branch":branch,
             "commit":detail.commit, "note":detail.note.as_deref().map(super::super::secrets::mask), "handoff":detail.handoff.as_deref().map(super::super::secrets::mask),
             "added":task.stages.get(&Stage::Added), "stages":stages,"accept":criteria,"parts":parts,"history":history,
-            "earlier":detail.earlier,"measurements":measurements,"actions":actions,"editTitle":edit_title,"editAccept":edit_accept })
+            "earlier":detail.earlier,"measurements":measurements,"actions":actions,"editTitle":edit_title,"editAccept":edit_accept });
+        if let Some(wait) = waits.get(&task.id) {
+            let url = self.pr(&wait.pr.to_string()).and_then(|pr| crate::tui::render::pr_url(&pr[2]));
+            value["prWait"] = json!({"number":wait.pr,"url":url,"release":wait.closed || wait.commits.is_some(),"commits":wait.commits});
+        }
+        value
     }
 
     fn web_task_needs_review(&self, task: &PanelTask) -> bool {
