@@ -112,8 +112,7 @@ fn history_verb(key: &str) -> Option<&'static str> {
         "plan" | "plan.review" | "plan.user" => "posted a plan",
         "plan.delegate" => "delegated plan approval",
         "plan.revoke" => "revoked plan approval",
-        "plan.member" => "reviewed the plan",
-        "plan.approved" => "approved the plan",
+        "plan.member" | "plan.approved" => "approved the plan",
         "plan.back" => "sent the plan back",
         "plan.cancelled" => "cancelled the plan",
         "metric" => "recorded a measurement",
@@ -124,8 +123,10 @@ fn history_verb(key: &str) -> Option<&'static str> {
 }
 
 fn history_row(event: &PanelTaskEvent, task: &PanelTaskDetail, human: &str) -> Value {
-    let key = event.step.as_deref().unwrap_or(&event.kind);
-    let mut row = json!({"id":event.id,"at":event.at,"actor":event.actor,"step":key});
+    let step = event.step.as_deref().unwrap_or(&event.kind);
+    let mut row = json!({"id":event.id,"at":event.at,"actor":event.actor,"step":step});
+    // A plan's step changes with its verdict, but its actor is still the author.
+    let key = if event.kind == "plan" { "plan" } else { step };
     let actor = match event.kind.as_str() {
         "check" | "merge" | "scratch" => "collab",
         _ => event.actor.as_deref().unwrap_or("collab"),
@@ -136,7 +137,7 @@ fn history_row(event: &PanelTaskEvent, task: &PanelTaskDetail, human: &str) -> V
     }
     let reference = match key {
         "task" => task.source.map(|id| format!("#{id}")),
-        "plan" | "plan.review" | "plan.user" => Some(format!("#{}", event.id)),
+        "plan" => Some(format!("#{}", event.id)),
         _ => event.sha.as_deref().filter(|sha| sha.bytes().all(|b| b.is_ascii_hexdigit())).map(|sha| sha[..sha.len().min(7)].to_owned()),
     };
     if let Some(reference) = reference {
@@ -575,6 +576,28 @@ mod tests {
         assert_eq!(history[2]["ref"], "1234567");
         assert_eq!(history[3]["sentence"], "cedar claimed the task");
         assert_eq!(history[4]["ref"], format!("#{source}"));
+    }
+
+    #[test]
+    fn web_tasks_history_keeps_the_plan_author_separate_from_the_reviewer() {
+        let mut app = crate::tui::tests::app();
+        app.surface.browser = true;
+        app.submit("/task Read the report");
+        let plan = app
+            .hub
+            .post_about("alice", "plan", "Task: 1\nRead the report", &About { task: Some(1), step: Some("plan.review".into()), ..About::default() })
+            .unwrap();
+        let verdict = About::of("bob", Some(1), Some(crate::store::PLAN_MEMBER));
+        app.hub.write(|s| assert!(s.post_plan_verdict(plan + 1, plan, "plan.review", "Bob approved Alice's plan", &verdict).unwrap()));
+        app.on_msg(Msg::WebTask(Action::Detail(1)));
+        let props = app.web_tasks_panel("").to_json();
+        let history = props["c"][0]["p"]["detail"]["history"].as_array().unwrap();
+        assert_eq!(history[0]["step"], "plan.member");
+        assert_eq!(history[0]["sentence"], "bob approved the plan");
+        assert!(history[0]["ref"].is_null());
+        assert_eq!(history[1]["step"], "plan.member");
+        assert_eq!(history[1]["sentence"], "alice posted a plan");
+        assert_eq!(history[1]["ref"], format!("#{plan}"));
     }
 
     #[test]
