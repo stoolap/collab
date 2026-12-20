@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { corpusScene } from "./recording-browser.mjs";
+import { corpusScene, installRecordingPage } from "./recording-browser.mjs";
 
 async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, root) {
   const records = corpusScene(corpus, "browser-search-empty");
@@ -21,6 +21,11 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
     const head = panel.querySelector('.cb-ov-head'), field = panel.querySelector('.cb-input'), body = panel.querySelector('.cb-ov-body');
     const box = el => el.getBoundingClientRect().toJSON(), style = el => getComputedStyle(el);
     const caret = el => [box(el).width, box(el).height, style(el).backgroundColor, style(el).display];
+    const fieldCaret = field.querySelector('.cb-caret'), placeholder = field.querySelector('.cb-ed-ph');
+    const firstLetter = document.createTreeWalker(placeholder ?? field.querySelector('.cb-ed-text [data-o="0"]'), NodeFilter.SHOW_TEXT).nextNode();
+    const letter = document.createRange();
+    letter.setStart(firstLetter, 0);
+    letter.setEnd(firstLetter, 1);
     const rgb = (el, token) => { const probe = document.createElement('span');
       probe.style.color = 'var(' + token + ')'; el.append(probe);
       const color = style(probe).color; probe.remove(); return color;
@@ -38,9 +43,14 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
     });
     return { head: box(head), divider: style(head).backgroundSize, field: box(field), row: box(panel.querySelector('.cb-inbox-item')),
       bodyInset: [style(body).paddingInlineStart, style(body).paddingInlineEnd],
-      iconGap: box(field.querySelector('.cb-ed-ph')).left - box(field.querySelector('.cb-in-ic svg')).right,
-      fieldCaret: caret(field.querySelector('.cb-caret')), composerCaret: caret(root.querySelector('.cb-dock .cb-editor .cb-caret')),
+      iconGap: placeholder && box(placeholder).left - box(field.querySelector('.cb-in-ic svg')).right,
+      letter: box(letter), caretBox: box(fieldCaret), scrollBox: box(field.querySelector('.cb-ed-scroll')),
+      fieldCaret: caret(fieldCaret), composerCaret: caret(root.querySelector('.cb-dock .cb-editor .cb-caret')),
       border: style(field).boxShadow, line: rgb(field, '--theme-line'), accent: rgb(field, '--cb-c-accent'), rows };
+  })()`);
+  const update = (step, ...ops) => evaluate(`(async () => {
+    window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: frame.sf, s: frame.s + step, ops } })});
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
   })()`);
   for (const width of [1100, 390]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -74,20 +84,41 @@ async function verifyInboxGeometry({ corpus, shots, send, evaluate, capture }, r
       close(answer.time.left - answer.dot.right, 8, "dot to time");
       const name = `inbox-geometry-${width}-${dark ? "dark" : "light"}`;
       if (shots) await capture(`${name}-rest`);
-      await evaluate(`(async () => {
-        window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: {
-          sf: frame.sf, s: frame.s + 1, ops: [["focus", "layer.inbox.search"]],
-        } })});
-        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-      })()`);
+      await update(1, ["focus", "layer.inbox.search"]);
       const focus = await measure();
       assert.deepEqual(focus.fieldCaret.slice(0, 3), focus.composerCaret.slice(0, 3));
       assert.ok(focus.fieldCaret[3] !== "none" && focus.border.includes(focus.accent), focus.border);
       close(focus.iconGap, 8, "icon to text with focus");
-      if (shots) await capture(`${name}-focus`);
+      assert.ok(focus.caretBox.right <= focus.letter.left, `caret right ${focus.caretBox.right} covers the placeholder at ${focus.letter.left}`);
+      assert.ok(focus.caretBox.left >= focus.scrollBox.left && focus.caretBox.top >= focus.scrollBox.top &&
+        focus.caretBox.bottom <= focus.scrollBox.bottom, "the scroll area does not clip the caret");
+      close(focus.letter.top, rest.letter.top, "placeholder does not move on focus");
+      if (shots) {
+        await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+        await capture(`${name}-focus`);
+        await capture(`${name}-focus-4x`, { x: focus.field.left - 4, y: focus.field.top - 4, width: 180, height: 44, scale: 4 });
+        await send("Emulation.setEmulatedMedia", { features: [] });
+      }
+      await update(2, ["set", "layer.inbox.search", { text: "Search", cursor: 0 }]);
+      const typed = await measure();
+      close(typed.letter.top, rest.letter.top, "typed text and placeholder share a baseline");
+      const list = await evaluate(`${root}.querySelector('[data-id="layer.inbox"] .cb-list').dataset.id`);
+      await update(3, ["focus", list]);
+      close((await measure()).letter.top, typed.letter.top, "typed text does not move on blur");
     }
   }
-  console.log("Chromium: My messages search, caret and decision tags line up at 1100 and 390 pixels");
+  console.log("My messages search, caret and decision tags line up at 1100 and 390 pixels");
+}
+
+export async function verifyWebKitInboxGeometry(base, browser, corpus) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${base}/framework.html`);
+    const evaluate = expression => page.evaluate(expression);
+    await installRecordingPage(evaluate);
+    const send = (_command, { width, height }) => page.setViewportSize({ width, height });
+    await verifyInboxGeometry({ corpus, evaluate, send }, "document.querySelector('.tsp-surface').shadowRoot");
+  } finally { await page.close(); }
 }
 
 export async function verifyInboxSearch({ corpus, shots, send, evaluate, capture }) {

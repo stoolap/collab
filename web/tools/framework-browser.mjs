@@ -16,7 +16,7 @@ import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyDockMotion } from "./dock-browser.mjs";
 import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyFileOrigins } from "./file-origin-browser.mjs";
-import { verifyInboxSearch, verifyInboxSearchKeys } from "./inbox-search-browser.mjs";
+import { verifyInboxSearch, verifyInboxSearchKeys, verifyWebKitInboxGeometry } from "./inbox-search-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
@@ -116,6 +116,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
           await verifyLiveColors(base, name, browser, shots);
           await verifyDockMotion(base, shots, name, browser);
           await verifyTrayModels(base, name, browser, shots);
+          if (name === "webkit" && corpus) await verifyWebKitInboxGeometry(base, browser, corpus);
         } finally { await browser.close(); browser = undefined; }
       }
     });
