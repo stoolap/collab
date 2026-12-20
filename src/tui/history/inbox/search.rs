@@ -54,8 +54,15 @@ pub(in crate::tui) fn search(hub: &Hub, human: &str, clear: i64, text: &str, can
     if text.is_empty() {
         return Ok(Some(Vec::new()));
     }
-    let Some(last) = hub.read_until(stop, |s| s.last_ids().map(|ids| ids.0)) else { return Ok(None) };
-    let through = last?;
+    let Some(bounds) = hub.read_until(stop, |s| {
+        let through = s.last_ids()?.0;
+        let mut waiting = Vec::new();
+        s.waiting_for(human, &mut waiting)?;
+        Ok::<_, stoolap::Error>((through, waiting.into_iter().map(|post| post.id).collect::<HashSet<_>>()))
+    }) else {
+        return Ok(None);
+    };
+    let (through, waiting) = bounds?;
     let query = Query::new(text);
     let mut links = HashMap::new();
     let mut threads = HashMap::<i64, Thread>::new();
@@ -66,14 +73,20 @@ pub(in crate::tui) fn search(hub: &Hub, human: &str, clear: i64, text: &str, can
                 if stop() {
                     return false;
                 }
-                if post.author == SYSTEM {
-                    return true;
-                }
-                let link = Link::post(&links, post.id, post.author, post.body, human);
+                let waits = waiting.contains(&post.id);
+                let link = if post.author == SYSTEM {
+                    if !waits {
+                        return true;
+                    }
+                    // A review notice is its own inbox row, not a reply.
+                    Link { root: post.id, mine: false, to_me: false }
+                } else {
+                    Link::post(&links, post.id, post.author, post.body, human)
+                };
                 let thread = threads.entry(link.root).or_default();
                 thread.newest = post.id;
                 let withdrawn = post.kind == "plan" && (post.step == "plan.cancelled" || post.step.starts_with("plan.replaced:"));
-                thread.listed |= link.to_me && !withdrawn;
+                thread.listed |= waits || (link.to_me && !withdrawn);
                 if let Some(hit) = &mut thread.hit {
                     if query.matches(&post) {
                         hit.count += 1;
@@ -87,10 +100,12 @@ pub(in crate::tui) fn search(hub: &Hub, human: &str, clear: i64, text: &str, can
                         at: post.at,
                         snippet,
                         count: 1,
-                        posts: Vec::new(),
+                        posts: if post.author == SYSTEM { vec![(post.id, false)] } else { Vec::new() },
                     });
                 }
-                links.insert(post.id, link);
+                if post.author != SYSTEM {
+                    links.insert(post.id, link);
+                }
                 true
             })
         });
@@ -285,6 +300,32 @@ mod tests {
 
     fn results(hub: &Hub, clear: i64, query: &str) -> Vec<Hit> {
         search(hub, "robin", clear, query, || false).unwrap().unwrap()
+    }
+
+    #[test]
+    fn finds_and_loads_pending_plans_and_task_reviews_without_mentions() {
+        let app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        let about = About { step: Some("plan.review".into()), whom: Some("bob".into()), ..About::default() };
+        let plan = app.hub.post_about("alice", "plan", "1. Test the lexer.", &about).unwrap();
+        assert!(crate::runtime::server::review_plan(&app.hub, "bob", plan, true, false, "Checked", &[], &[], None, &mut String::new()).unwrap());
+        app.hub
+            .write(|s| {
+                let mut note = String::new();
+                s.add_task(7, "Lexer", "alice", None, None)?;
+                s.claim(7, "alice", &mut note)?;
+                s.done(7, "alice", Some("x"), Some("robin"), &mut note).map(drop)
+            })
+            .unwrap();
+        let about = About { whom: Some("robin".into()), ..About::of("alice", Some(7), Some("done.review")) };
+        let review = app.hub.post_about(SYSTEM, "done", "@alice finished task 7 (x); @robin reviews it", &about).unwrap();
+        app.hub.post(SYSTEM, "done", "Unrelated notice about task 7").unwrap();
+        for (query, expected) in [("Test the lexer", plan), ("7", review)] {
+            let hits = results(&app.hub, 0, query);
+            assert_eq!(hits.iter().map(|hit| hit.anchor).collect::<Vec<_>>(), [expected]);
+            let posts = hits[0].load(&app.hub, || false).unwrap().unwrap();
+            assert_eq!(posts.iter().map(|(post, _)| post.id).collect::<Vec<_>>(), [expected]);
+        }
     }
 
     #[test]
