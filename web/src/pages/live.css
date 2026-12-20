@@ -36,6 +36,7 @@ body { margin: 0; background-color: var(--page); }
   gap: var(--theme-space-10);
   padding: var(--theme-space-8) var(--theme-space-12);
   border: 0;
+  outline: none; /* The modal holds focus while it reports status. It has no actions. */
   border-radius: var(--theme-radius-card);
   background: var(--floating);
   color: var(--ink);
