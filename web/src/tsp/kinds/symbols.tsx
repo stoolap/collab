@@ -6,7 +6,7 @@ import {
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
   FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterIcon, FilterRemoveIcon, Folder01Icon, FolderOpenIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
   GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
-  LeftToRightListBulletIcon, Link04Icon, MinusSignIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
+  LeftToRightListBulletIcon, Link04Icon, MessageMultiple01Icon, MinusSignIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
   SparklesIcon, SquareLock02Icon, StopIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
@@ -29,6 +29,7 @@ const icons: Record<string, typeof Activity03Icon> = {
   help: HelpCircleIcon, history: HistoryIcon, image: Image01Icon, inbox: InboxIcon, info: InformationCircleIcon, italic: TextItalicIcon,
   lines: TextAlignJustifyCenterIcon, link: Link04Icon, list: LeftToRightListBulletIcon, "list-checks": CheckListIcon,
   lock: SquareLock02Icon, message: BubbleChatIcon, minus: MinusSignIcon, note: Note01Icon, open: ArrowUpRight01Icon,
+  "rail-messages": MessageMultiple01Icon,
   // Hugeicons names these for the panel state, not for the arrow direction.
   "rail-expand": PanelLeftCloseIcon, "rail-collapse": PanelLeftOpenIcon, "panel-right": SidebarRightIcon,
   pause: PauseIcon, pen: PencilEdit01Icon, "pencil-edit": PencilEdit02Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,

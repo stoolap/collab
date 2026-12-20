@@ -237,7 +237,7 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   return <div {...attrs} className={`${attrs.className} cb-rail-item`} ref={element} tabIndex={0} aria-label={name}
     role={attrs.onClick ? "button" : "group"} aria-describedby={tip} title={undefined} data-tone={state} data-project-door={project ? "" : undefined}
     onPointerUp={event => event.stopPropagation()}>
-    <Icon name={p.icon ?? entry.icon} />
+    <Icon name={entry.key === "unread" ? "rail-messages" : p.icon ?? entry.icon} />
     <span className="cb-rail-label" aria-hidden="true">{label}</span>
     {count && <span className="cb-rail-count" aria-hidden="true">{count}</span>}
     {branch && <span className="cb-rail-value" aria-hidden="true">{branch}</span>}
