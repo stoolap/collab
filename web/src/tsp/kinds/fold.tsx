@@ -201,7 +201,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const title = <span className={classes(run.working && "cb-fx-shimmer")}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>;
+    const title = <span>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>;
     // The toggle covers the head; the count is its own button above it, never inside it.
     mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")}>
       <span className="cb-work-head-line">

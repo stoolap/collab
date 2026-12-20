@@ -90,14 +90,16 @@ export async function verifyWorkRows({ evaluate, send }) {
     const head = card.querySelector('.cb-tool-head');
     const style = getComputedStyle(card);
     const visible = el => !!el?.getBoundingClientRect().height;
+    const title = root.querySelector('.cb-work-head-line > span:first-child');
+    const titleStyle = getComputedStyle(title);
     return {
       rail: style.borderInlineStartWidth, fill: style.backgroundColor,
       rows: rows.map(row => ({ box: box(row), icon: icon(row), label: box(row.querySelector('.cb-fold-label, .cb-tool-title')),
         color: getComputedStyle(row.querySelector('.cb-work-line') ?? row).color })),
       running: box(head), clock: visible(head.querySelector('.cb-tool-time')), output: visible(card.querySelector('.cb-tool-body')),
       exit: visible(head.querySelector('.cb-tool-exit')), heading: root.querySelector('.cb-work-head').textContent,
-      shimmer: [...root.querySelectorAll('.cb-work-head-line .cb-fx-shimmer')].map(el =>
-        `${el.textContent}:${el.getAnimations().some(a => a.playState === 'running')}`).join(),
+      title: { text: title.textContent, animations: title.getAnimations().length, color: titleStyle.color,
+        fontSize: titleStyle.fontSize, background: titleStyle.backgroundImage },
       cmdTone: getComputedStyle(head.querySelector('.cmd')).color, flagsTone: getComputedStyle(head.querySelector('.flag')).color,
     };
   };
@@ -148,41 +150,9 @@ export async function verifyWorkRows({ evaluate, send }) {
     assert.equal(active.rail, "0px", `${width}px: the active command has no rail`);
     assert.equal(active.fill, "rgba(0, 0, 0, 0)");
     assert.ok(active.output && active.clock);
-    assert.equal(active.shimmer, "Working:true", `${width}px: a running group's "Working" shimmers, and nothing else in its head`);
-    // Tern's sweep: in 2 s the band's middle goes from a band's width before the text to as far past it, over the third text tone.
-    const sweep = await evaluate(`(() => {
-      const root = document.querySelector('.tsp-surface').shadowRoot;
-      const el = root.querySelector('.cb-work-head-line .cb-fx-shimmer');
-      const [animation] = el.getAnimations();
-      animation.pause();
-      const style = getComputedStyle(el);
-      const band = parseFloat(style.backgroundSize);
-      const width = el.getBoundingClientRect().width;
-      const middle = at => {
-        animation.currentTime = at * animation.effect.getTiming().duration;
-        const x = getComputedStyle(el).backgroundPositionX;
-        // "calc(100% - 105px)", "-105px" or "50%": a percentage of the free room plus a length.
-        const term = unit => {
-          const m = new RegExp('(^|[(\\\\s])(-\\\\s*)?(-?[\\\\d.]+)' + unit).exec(x);
-          return m ? (m[2] ? -1 : 1) * parseFloat(m[3]) : 0;
-        };
-        const percent = term('%'), px = term('px');
-        return percent / 100 * (width - band) + px + band / 2;
-      };
-      const probe = document.createElement('span');
-      probe.style.color = 'var(--theme-faint)';
-      el.append(probe);
-      const faint = getComputedStyle(probe).color;
-      probe.remove();
-      const result = { band, width, duration: animation.effect.getTiming().duration, start: middle(0), quarter: middle(.25), low: style.backgroundColor, faint };
-      animation.currentTime = 0;
-      animation.play();
-      return result;
-    })()`);
-    assert.equal(sweep.duration, 2000);
-    assert.ok(Math.abs(sweep.start + sweep.band) < .5, `${width}px: the band's middle starts a band before the text: ${JSON.stringify(sweep)}`);
-    assert.ok(Math.abs(sweep.quarter - (sweep.width + 2 * sweep.band) / 4 + sweep.band) < .5, `${width}px: and ends a band past it: ${JSON.stringify(sweep)}`);
-    assert.equal(sweep.low, sweep.faint, `${width}px: the sweep's low color is the third text tone`);
+    assert.equal(active.title.text, "Working");
+    assert.equal(active.title.animations, 0, `${width}px: a running group's title is static`);
+    assert.equal(active.title.background, "none");
     assert.notEqual(active.cmdTone, active.rows[2].color);
     assert.notEqual(active.flagsTone, active.rows[2].color);
     assert.notEqual(active.rows[0].color, active.rows[2].color);
@@ -200,7 +170,7 @@ export async function verifyWorkRows({ evaluate, send }) {
     await apply(frame(3, [["add", "reply", "main", null, { id: "reply", k: "col", p: { chatPart: "reply" }, c: [{ id: "answer", k: "md", p: { text: "The report failed." } }] }]]));
     const settled = await snapshot();
     assert.ok(!settled.output && settled.exit);
-    assert.equal(settled.shimmer, "", `${width}px: a finished group's head is plain text`);
+    assert.deepEqual(settled.title, { ...active.title, text: "Worked for 1.8s" }, `${width}px: titles use the same plain text style`);
     assert.equal(settled.rows[2].icon.x, active.rows[2].icon.x);
     assert.equal(settled.rows[2].label.x, active.rows[2].label.x);
     assert.equal(settled.rows[2].box.y, active.rows[2].box.y);
