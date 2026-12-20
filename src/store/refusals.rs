@@ -26,18 +26,24 @@ const KEEP_DAYS: i64 = 90;
 
 impl Session {
     /// Move the refusals kept under collab's data `data` into the table,
-    /// and drop the rows older than `KEEP_DAYS`. A file whose row is in
+    /// and drop the rows older than `KEEP_DAYS`, a new one or none. A file whose row is in
     /// already is only deleted; one that cannot be read is logged and
     /// deleted. A database error leaves the files for the next time.
     pub(crate) fn take_refusals(&self, data: &Path) {
+        self.move_refusals(data);
+        if let Err(e) = self.db.execute("DELETE FROM refusals WHERE at < $1", (chrono::Utc::now() - chrono::Duration::days(KEEP_DAYS),)) {
+            crate::log!("collab: old refusals not dropped: {e}");
+        }
+    }
+
+    fn move_refusals(&self, data: &Path) {
         let Ok(dir) = std::fs::read_dir(data.join(DIR)) else { return };
-        let mut taken = false;
         for path in dir.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "json")) {
             let file = path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_owned();
             let refusal = std::fs::read(&path).map_err(|e| e.to_string()).and_then(|b| serde_json::from_slice::<Refusal>(&b).map_err(|e| e.to_string()));
             match refusal {
                 Ok(r) => match self.refusal_add(&r, &file) {
-                    Ok(()) | Err(stoolap::Error::UniqueConstraint { .. }) => taken = true,
+                    Ok(()) | Err(stoolap::Error::UniqueConstraint { .. }) => {}
                     Err(e) => {
                         crate::log!("collab: refusals not moved to the database: {e}");
                         return;
@@ -46,9 +52,6 @@ impl Session {
                 Err(e) => crate::log!("collab: refusal file {file} skipped: {e}"),
             }
             let _ = std::fs::remove_file(&path);
-        }
-        if taken && let Err(e) = self.db.execute("DELETE FROM refusals WHERE at < $1", (chrono::Utc::now() - chrono::Duration::days(KEEP_DAYS),)) {
-            crate::log!("collab: old refusals not dropped: {e}");
         }
     }
 
@@ -114,5 +117,15 @@ mod tests {
         crate::rules::refusals::record(data.path(), "ann", "openai", "shell", &serde_json::json!({"command": "echo > a"}), "redirect", "no");
         s.take_refusals(data.path());
         assert_eq!(rows(&s), "member | provider | tool | rule | sample\nann | openai | shell | redirect | echo > a");
+        // with no refusals directory, and with an empty one, nothing new
+        for made in [false, true] {
+            let data = tempfile::tempdir().unwrap();
+            if made {
+                std::fs::create_dir(data.path().join(DIR)).unwrap();
+            }
+            s.refusal_add(&old, &format!("old-{made}.json")).unwrap();
+            s.take_refusals(data.path());
+            assert_eq!(rows(&s).lines().count(), 2, "{}", rows(&s));
+        }
     }
 }

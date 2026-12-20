@@ -85,7 +85,7 @@ pub fn record(data: &Path, member: &str, provider: &str, tool: &str, input: &ser
         provider: provider.into(),
         tool: tool.into(),
         rule: rule.into(),
-        reason: reason.into(),
+        reason: mask(reason),
         sample: (rule != CREDENTIAL).then(|| sample(input)),
     };
     if let Err(e) = write(&data.join(DIR), &refusal) {
@@ -122,42 +122,86 @@ pub fn sample(input: &serde_json::Value) -> String {
 const SECRET_NAMES: [&str; 6] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "KEY", "AUTH"];
 
 /// `text` with each credential hidden: a known key's body, a Bearer token
-/// or a URL's password (`tui::secrets::mask`), an `Authorization:`
-/// header's value, and the value of an assignment or option whose name
-/// says it is one (`API_TOKEN=x`, `--password x`).
+/// or a URL's password (`tui::secrets::mask`), and the value of a name
+/// that says it is one: `API_TOKEN=x`, `--password x`, a header
+/// `X-Api-Key: x`. A quoted value is hidden to its closing quote, a value
+/// inside quotes to their end, a `name: value` outside quotes to its
+/// line's end, any other value to the next blank.
 pub fn mask(text: &str) -> String {
     let hidden = crate::tui::secrets::HIDDEN;
-    let mut text = crate::tui::secrets::mask(text);
-    // a header's value runs to its quote or its line's end
-    const HEADER: &str = "authorization:";
-    let mut from = 0;
-    while let Some(at) = text[from..].to_ascii_lowercase().find(HEADER).map(|at| from + at + HEADER.len()) {
-        let end = text[at..].find(['"', '\'', '\n']).map_or(text.len(), |e| at + e);
-        text.replace_range(at..end, &format!(" {hidden}"));
-        from = at + 1 + hidden.len();
-    }
+    let text = crate::tui::secrets::mask(text);
+    let bytes = text.as_bytes();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
     let named = |name: &str| SECRET_NAMES.iter().any(|s| name.to_ascii_uppercase().contains(s));
+    let find = |from: usize, stop: &dyn Fn(u8) -> bool| bytes[from..].iter().position(|&b| stop(b)).map_or(bytes.len(), |e| from + e);
     let mut out = String::with_capacity(text.len());
-    let mut hide_next = false;
-    for word in text.split_inclusive([' ', '\t', '\n']) {
-        let (body, end) = word.split_at(word.trim_end_matches([' ', '\t', '\n']).len());
-        let bare = body.trim_start_matches(['"', '\'', '-']);
-        match bare.split_once(['=', ':']) {
-            _ if hide_next && !body.is_empty() => {
-                out.push_str(hidden);
-                hide_next = false;
+    // the quote the scan is inside
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if !is_word(bytes[i]) {
+            let c = text[i..].chars().next().unwrap_or_default();
+            match (quote, bytes[i]) {
+                (None, q @ (b'"' | b'\'')) => quote = Some(q),
+                (Some(q), b) if q == b => quote = None,
+                _ => {}
             }
-            Some((name, value)) if named(name) && !value.is_empty() && !value.starts_with(hidden) => {
-                out.push_str(&body[..body.len() - value.len()]);
-                out.push_str(hidden);
-            }
-            None if body.starts_with("--") && named(bare) => {
-                out.push_str(body);
-                hide_next = true;
-            }
-            _ => out.push_str(body),
+            out.push(c);
+            i += c.len_utf8();
+            continue;
         }
-        out.push_str(end);
+        let start = i;
+        let end = find(i, &|b| !is_word(b));
+        let name = &text[i..end];
+        out.push_str(name);
+        i = end;
+        if !named(name) {
+            continue;
+        }
+        // the separator: after a quoted name's closing quote (`"api_key": x`)
+        let mut k = end;
+        let mut inside = quote;
+        if let Some(&q @ (b'"' | b'\'')) = bytes.get(k)
+            && start > 0
+            && bytes[start - 1] == q
+        {
+            k += 1;
+            if inside == Some(q) {
+                inside = None;
+            }
+        }
+        let colon = bytes.get(k) == Some(&b':');
+        match bytes.get(k) {
+            Some(b'=' | b':') => k += 1,
+            Some(b' ' | b'\t') if name.starts_with("--") => {}
+            _ => continue,
+        }
+        if colon || name.starts_with("--") {
+            k = find(k, &|b| b != b' ' && b != b'\t');
+        }
+        if text[k..].starts_with(hidden) {
+            continue;
+        }
+        let quoted = matches!(bytes.get(k), Some(b'"' | b'\''));
+        let (from, to) = match (bytes.get(k), inside) {
+            (Some(&q), _) if quoted => (k + 1, find(k + 1, &|b| b == q)),
+            (_, Some(q)) => (k, find(k, &|b| b == q || b == b'\n')),
+            _ if colon => (k, find(k, &|b| b == b'\n')),
+            _ => (k, find(k, &|b| b.is_ascii_whitespace())),
+        };
+        if to == from {
+            continue;
+        }
+        out.push_str(&text[i..from]);
+        out.push_str(hidden);
+        quote = inside;
+        // a quoted value's own closing quote closes no outer one
+        i = if quoted && to < bytes.len() {
+            out.push(bytes[to] as char);
+            to + 1
+        } else {
+            to
+        };
     }
     out
 }
@@ -209,11 +253,18 @@ pub(crate) mod tests {
             ("export AWS_SECRET_ACCESS_KEY=plainvalue2".into(), "plainvalue2"),
             ("mysql --password hunter3 -u root".into(), "hunter3"),
             ("mysql --password=hunter4".into(), "hunter4"),
+            ("PASSWORD='fake first second' make".into(), "second"),
+            ("mysql --password \"fake second\" -u root".into(), "second"),
+            ("curl -H 'X-Api-Key: fakevalue' https://x".into(), "fakevalue"),
+            ("curl -d '{\"api_key\": \"fakevalue\"}' https://x".into(), "fakevalue"),
+            ("printf 'Authorization: Basic fake second\\n'".into(), "second"),
         ] {
             let kept = sample(&serde_json::json!({ "command": command }));
             assert!(!kept.contains(gone), "{kept}");
             assert!(kept.contains(crate::tui::secrets::HIDDEN), "{kept}");
         }
+        assert_eq!(mask("A_TOKEN='x y' z --key v w"), "A_TOKEN='…[secret]' z --key …[secret] w");
+        assert_eq!(mask("curl -H 'X-Api-Key: v w' -s"), "curl -H 'X-Api-Key: …[secret]' -s");
         assert_eq!(sample(&serde_json::json!({"command": "sed -i s/a/b/ README.md"})), "sed -i s/a/b/ README.md");
         let long = sample(&serde_json::json!({"command": "é".repeat(400)}));
         assert_eq!(long.chars().count(), SAMPLE + 1);
@@ -224,10 +275,15 @@ pub(crate) mod tests {
     fn a_refusal_is_one_whole_file_its_owner_reads() {
         let data = tempfile::tempdir().unwrap();
         record(data.path(), "bob", "claude", "Bash", &serde_json::json!({"command": "API_KEY=abc sed -i x f"}), "in-place", "no");
+        let reason = "this writes TOKEN=fakevalue with a shell redirect or tee";
+        record(data.path(), "bob", "claude", "Bash", &serde_json::json!({"command": "echo > TOKEN=fakevalue"}), "redirect", reason);
         record(data.path(), "bob", "claude", "Read", &serde_json::json!({"file_path": "/home/bob/.collab/env/key"}), CREDENTIAL, "no");
         let files: Vec<_> = std::fs::read_dir(data.path().join(DIR)).unwrap().map(|e| e.unwrap().path()).collect();
-        assert_eq!(files.len(), 2);
+        assert_eq!(files.len(), 3);
+        assert!(files.iter().all(|f| !std::fs::read_to_string(f).unwrap().contains("fakevalue")));
         let kept = kept(data.path());
+        let redirect = kept.iter().find(|r| r.rule == "redirect").unwrap();
+        assert_eq!(redirect.reason, "this writes TOKEN=…[secret] with a shell redirect or tee");
         assert!(kept.iter().all(|r| r.member == "bob" && r.provider == "claude"));
         let edit = kept.iter().find(|r| r.rule == "in-place").unwrap();
         assert_eq!(edit.sample.as_deref(), Some("API_KEY=…[secret] sed -i x f"));
