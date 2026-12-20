@@ -92,14 +92,15 @@
 .cb-overlay.at-side.side-bottom .cb-ov-head { min-height: 44px; }
 .cb-overlay.at-side.inset > .cb-ov-card { border-radius: var(--theme-radius-card); }
 /* A flush panel beside the Reader has a single seam, not a floating frame. */
+.cb-overlay[data-beside]:not(.modal, .inset):is(.cb-file-sheet, .side-right) > .cb-ov-card > .cb-ov-head,
+.cb-ov-card:has(> .cb-ov-body > [data-role="collab.view.inbox.search"]) > .cb-ov-head {
+  box-shadow: none;
+  background: linear-gradient(var(--theme-line), var(--theme-line)) center bottom / calc(100% - 2 * var(--theme-space-14)) 1px no-repeat;
+}
 .cb-overlay[data-beside]:not(.modal, .inset):is(.cb-file-sheet, .side-right) {
   & > .cb-ov-card { box-shadow: none; background: var(--theme-docked-panel); }
   &.side-left > .cb-ov-card { border-right: var(--theme-panel-divider); }
   &.side-right > .cb-ov-card { border-left: var(--theme-panel-divider); }
-  & > .cb-ov-card > .cb-ov-head {
-    box-shadow: none;
-    background: linear-gradient(var(--theme-line), var(--theme-line)) center bottom / calc(100% - 2 * var(--theme-space-14)) 1px no-repeat;
-  }
   &.side-right > .cb-ov-card {
     /* Draw the active grip on the card's border. */
     & > .cb-panel-resize > .cb-split-grip { position: absolute; top: 0; left: calc(var(--theme-space-3) - var(--theme-space-1)); }

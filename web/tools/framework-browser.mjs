@@ -226,8 +226,8 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   };
-  const capture = async name => {
-    const { data } = await send("Page.captureScreenshot", { format: "png" });
+  const capture = async (name, clip) => {
+    const { data } = await send("Page.captureScreenshot", { format: "png", clip });
     writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
   };
   // Block even a regression's requests before they leave the process. Count the attempts below.

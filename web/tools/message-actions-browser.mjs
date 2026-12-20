@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { readKind } from "./kind-browser.mjs";
 
-export async function verifyMessageActions({ evaluate, send }, { clickKind, harness }) {
+export async function verifyMessageActions({ evaluate, send, capture, shots }, { clickKind, harness }) {
   const records = readKind("message");
   const frame = records.find(record => record.verb === "f");
   for (const node of frame.body.ops[0][4].c) {
-    if (node.id === "main.b1") node.p.actions = [{ act: "copy" }, { act: "edit" }];
-    if (node.id === "main.b2") node.p.actions = [{ act: "retry" }, { act: "share" }];
+    if (node.id === "main.b1") Object.assign(node.p, {
+      actions: [{ act: "copy" }, { act: "edit" }], approvalPending: true, forMe: true, status: "for you",
+    });
+    if (node.id === "main.b2") node.p.actions = [{ act: "retry" }, { act: "share" }, { act: "copy" }];
   }
   const viewport = (width, touch) => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: touch });
   await evaluate(`window.messageAction = (id, act) => document.querySelector('.tsp-surface').shadowRoot
@@ -19,8 +21,11 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
     return { width: box.width, height: box.height, icon: glyph.width, border: style.borderTopWidth,
       fill: style.backgroundColor, ink: style.color, shown: getComputedStyle(toolbar).opacity,
       outline: style.outlineStyle, keyboard: button.matches(':focus-visible'), bodyY: bubble.y,
-      gap: message.dataset.side === 'end' ? bubble.right - glyph.right : glyph.left - bubble.left };
+      dx: (glyph.left + glyph.right - box.left - box.right) / 2,
+      dy: (glyph.top + glyph.bottom - box.top - box.bottom) / 2,
+      gap: message.dataset.side === 'end' ? bubble.right - box.right : box.left - bubble.left };
   })()`);
+  const centered = ({ dx, dy }) => assert.ok(Math.abs(dx) <= 0.5 && Math.abs(dy) <= 0.5, `message Copy icon offset: ${dx}, ${dy}`);
   // Supply fake clipboard results. No browser or host clipboard is changed.
   await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
     writeText: async text => { window.copiedMessage = text; if (window.refuseMessageCopy) throw new Error('Refused'); },
@@ -39,9 +44,12 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         assert.equal(rest.shown, touch ? "1" : "0");
         assert.ok(touch ? Math.min(rest.width, rest.height) >= 24 : Math.max(rest.width, rest.height) <= 22, JSON.stringify(rest));
         assert.ok(rest.icon > 0 && rest.icon <= 13, JSON.stringify(rest));
-        assert.ok(Math.abs(rest.gap) <= 1, "start icon lines up with its bubble");
-        const end = await inspect("b2", "share");
-        assert.ok(Math.abs(end.gap) <= 1, "end icon lines up with its bubble even with a status");
+        assert.ok(Math.abs(rest.gap) <= 1, "start button lines up with its bubble");
+        centered(rest);
+        centered(await inspect("f1", "copy"));
+        const end = await inspect("b2", "copy");
+        assert.ok(Math.abs(end.gap) <= 1, "end button lines up with its bubble even with a status");
+        centered(end);
         assert.equal(await evaluate(`getComputedStyle(document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-msg-react')).borderTopWidth`), "1px");
         for (const [id, act] of [["b1", "edit"], ["b2", "retry"], ["f1", "copy"]]) {
           const other = await inspect(id, act);
@@ -57,6 +65,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
           assert.notEqual(hover.fill, rest.fill);
           assert.notEqual(hover.ink, rest.ink);
           assert.equal(hover.bodyY, rest.bodyY);
+          centered(hover);
         }
         if (dark) continue;
         if (touch) {
@@ -86,6 +95,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         assert.equal(copied.text, "Copied");
         assert.equal(await evaluate(`copiedMessage`), "A start-side bubble.");
         assert.notEqual(copied.glyph, before);
+        centered(await inspect("b1", "copy"));
         await evaluate(`window.refuseMessageCopy = true`);
         await harness("key", "Enter");
         const failed = await result("Copy failed");
@@ -98,6 +108,29 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
     }
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });
     const rows = frame.body.ops[0][4].c;
+    if (shots) {
+      const approval = rows.find(node => node.id === "main.b1");
+      const actions = approval.p.actions;
+      approval.p.actions = [{ act: "copy" }];
+      approval.p.reveal = "always";
+      approval.c.push({ id: "main.b1.decision", k: "row", p: { role: "collab.view.plan.approval" }, c: [
+        { id: "main.b1.decision.label", k: "text", p: { text: "Needs your approval" } },
+      ] });
+      for (const width of [1100, 390]) for (const dark of [false, true]) {
+        await viewport(width, false);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 2 });
+        await evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true })`);
+        const { x, y } = await evaluate(`centerOf('.cb-message[data-id="main.b1"] [data-act="copy"]')`);
+        const clip = { x: Math.max(0, x - 16), y: Math.max(0, y - 29), width: 126, height: 47, scale: 4 };
+        const name = `approval-copy-${width}-${dark ? "dark" : "light"}`;
+        await capture(`${name}-rest`, clip);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+        await capture(`${name}-hover`, clip);
+      }
+      approval.c.pop();
+      approval.p.actions = actions;
+      delete approval.p.reveal;
+    }
     for (let i = 0; i < 40; i++) rows.push({ id: `main.tail${i}`, k: "text", p: { spans: [{ t: "Later message" }] } });
     for (const width of [360, 1000]) {
       await viewport(width, false);
@@ -131,6 +164,7 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
           `${label} fits inside the viewport at ${width}px: ${JSON.stringify({ result, port })}`);
         assert.ok(result.left >= layout.header.right && result.right <= layout.button.left,
           "feedback fits between the time and the action buttons");
+        centered(await inspect("f1", "copy"));
       }
     }
   } finally {

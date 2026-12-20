@@ -30,12 +30,15 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
     const head = toolHead('${id}'), button = head.querySelector('.cb-tool-copy'), target = head.querySelector('.cb-tool-target');
     const box = el => el.getBoundingClientRect().toJSON();
     const style = getComputedStyle(button), rect = box(button), area = box(head), label = box(head.querySelector('.cb-tool-title'));
+    const glyph = box(button.querySelector('svg'));
     return { row: { area, label, target: box(target), time: head.querySelector('.cb-tool-time') && box(head.querySelector('.cb-tool-time')), rect },
       point: { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 },
+      offset: [(glyph.left + glyph.right - rect.left - rect.right) / 2, (glyph.top + glyph.bottom - rect.top - rect.bottom) / 2],
       border: style.borderTopWidth, fill: style.backgroundColor, opacity: style.opacity, pointer: style.pointerEvents,
       icon: button.querySelector('svg')?.innerHTML, title: button.title, name: button.getAttribute('aria-label'),
       focus: button.matches(':focus-visible') && style.outlineStyle !== 'none', expanded: head.getAttribute('aria-expanded') };
   })()`);
+  const centered = ({ offset }) => assert.ok(offset.every(delta => Math.abs(delta) <= 0.5), `command Copy icon offset: ${offset}`);
   const result = label => evaluate(`(async () => {
     const status = toolHead('done').querySelector('[role="status"]');
     for (let i = 0; i < 30 && status?.textContent !== ${JSON.stringify(label)}; i++) await new Promise(requestAnimationFrame);
@@ -53,6 +56,10 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
           const rest = await inspect(id);
           await move(rest.row.label.x + 2, rest.row.label.y + 2);
           const hover = await inspect(id);
+          centered(rest);
+          centered(hover);
+          await move(hover.point.x, hover.point.y);
+          centered(await inspect(id));
           assert.deepEqual(hover.row, rest.row, `${width}px ${id}: hovering does not move the row or its controls`);
           assert.equal(rest.row.rect.width, 22);
           assert.equal(rest.row.rect.height, 22);
@@ -74,6 +81,7 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
     const rest = await inspect("done");
     await click(rest.point);
     assert.equal(await result("Copied"), "Copied");
+    centered(await inspect("done"));
     assert.equal(await evaluate(`copiedTool`), "cargo check");
     assert.deepEqual((await inspect("done")).row, rest.row, "feedback does not move the row");
     assert.notEqual((await inspect("done")).icon, rest.icon);

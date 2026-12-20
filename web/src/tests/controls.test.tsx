@@ -308,8 +308,9 @@ test("an inbox item draws its own parts and keeps the list action", async () => 
   expect(plan.getAttribute("aria-selected")).toBe("true");
   expect(plan.querySelector(".av-pixel-mark")?.getAttribute("aria-hidden")).toBe("true");
   expect(plan.querySelector(".cb-inbox-item-name")?.textContent).toBe("@cedar");
-  expect(plan.querySelector(".cb-inbox-item-tag")?.textContent).toBe("Needs approval");
-  expect(plan.querySelector(".cb-inbox-item-time")?.textContent).toBe("09:16");
+  const right = plan.querySelector(".cb-inbox-item-time");
+  expect(right?.firstElementChild?.textContent).toBe("Needs approval");
+  expect(right?.lastChild?.textContent).toBe("09:16");
   expect(plan.querySelector(".cb-inbox-item-unread")?.getAttribute("aria-label")).toBe("Unread");
   expect(plan.querySelector(".cb-inbox-item-preview")?.textContent).toBe("Review the new rows.");
   expect(plan.querySelector(".cb-inbox-item-count")?.textContent).toBe("2");

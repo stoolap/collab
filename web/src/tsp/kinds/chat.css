@@ -163,10 +163,10 @@
 .cb-msg-react { padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-round); display: flex; align-items: center; gap: var(--theme-space-4); }
 .cb-msg-emoji { font-family: var(--theme-emoji); }
 .cb-msg-react.on, .q-choice.on { color: var(--cb-c-accent); border-color: currentColor; background: color-mix(in srgb, var(--cb-c-accent) 9%, var(--page)); }
-.cb-message[data-variant="bubble"][data-side="start"] .cb-msg-act:first-of-type { justify-items: start; }
+.cb-message[data-variant="bubble"][data-side="start"] .cb-msg-act:first-of-type:not([data-act="copy"]) { justify-items: start; }
 .cb-message[data-side="end"]:not([data-variant="flat"]) > :is(.cb-msg-foot, .cb-msg-reacts) { justify-self: end; }
 .cb-message[data-side="end"]:not([data-variant="flat"]) > .cb-msg-foot > .cb-msg-status { order: -1; }
-.cb-message[data-side="end"]:not([data-variant="flat"]) .cb-msg-act:last-of-type { justify-items: end; }
+.cb-message[data-side="end"]:not([data-variant="flat"]) .cb-msg-act:last-of-type:not([data-act="copy"]) { justify-items: end; }
 .cb-message[data-variant="flat"] .cb-msg-acts { position: absolute; inset: 0 var(--theme-space-6) auto auto; }
 .cb-message:is([data-side="end"], [data-variant="flat"]) .cb-msg-copy-result { inset-inline: auto 0; }
 .cb-message[data-variant="flat"] .cb-msg-copy-result:not(:empty) { inset-block: auto; inset-inline: auto calc(100% + var(--theme-space-4)); }

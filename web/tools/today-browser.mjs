@@ -1457,6 +1457,10 @@ async function capturePanels(base, browser, corpus, shots) {
       await panelWidth(panel, max);
       await dragPanel(page, handle, max - 300);
       await panelWidth(panel, 320);
+      assert.deepEqual(await panel.locator(".cb-ov-body").evaluate(el => {
+        const { paddingInlineStart, paddingInlineEnd } = getComputedStyle(el);
+        return [paddingInlineStart, paddingInlineEnd];
+      }), ["4px", "4px"], "the minimum panel applies the narrow inbox inset");
       await checkHead();
       await checkRows(true);
       assert.equal(await panel.getByRole("option", { name: /@finch question Needs answer/ }).count(), 1);
@@ -1469,8 +1473,11 @@ async function capturePanels(base, browser, corpus, shots) {
         return width;
       }, sample);
       const checkNames = async width => {
-        for (const [row, name] of [[question, "@finch"], [plan, "@paper-kite"]]) {
-          const { content, visible } = await widths(row, row === plan ? name : undefined);
+        // At the minimum width an unread plan also has to fit its tag and the full time with seconds.
+        const samples = [[question, "@carbon2"], [plan, "@carbon2"]];
+        if (width > 320) samples.push([plan, "@paper-kite"]);
+        for (const [row, name] of samples) {
+          const { content, visible } = await widths(row, name);
           assert.ok(visible >= content, `${name} fits before the tag at ${width} px (${visible}/${content})`);
         }
       };

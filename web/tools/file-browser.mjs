@@ -188,6 +188,30 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.ok(Math.abs(dims.left) <= 1 && dims.width === 300 && dims.spill <= 1, JSON.stringify(dims));
     assert.equal(dims.notes, "6 more");
     if (shots) await capture(`project-files-${name}`);
+    const pathCopy = node('.cb-file-card button[aria-label="Copy project path"], .cb-file-card button[aria-label="Copied"]');
+    const copyBoxes = () => evaluate(`(() => {
+      const button = ${pathCopy}, rect = button.getBoundingClientRect();
+      const glyph = button.querySelector('svg').getBoundingClientRect();
+      return { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2, hovered: button.matches(':hover'),
+        offset: [(glyph.left + glyph.right - rect.left - rect.right) / 2, (glyph.top + glyph.bottom - rect.top - rect.bottom) / 2] };
+    })()`);
+    const centered = ({ offset }) => assert.ok(offset.every(delta => Math.abs(delta) <= 0.5), `project path Copy icon offset: ${offset}`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 699 });
+    const rest = await copyBoxes();
+    assert.ok(!rest.hovered);
+    centered(rest);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: rest.x, y: rest.y });
+    const hover = await copyBoxes();
+    assert.ok(hover.hovered);
+    centered(hover);
+    await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async () => {} } })`);
+    try {
+      await evaluate(`${pathCopy}.click()`);
+      await wait(`${pathCopy}?.getAttribute('aria-label') === 'Copied'`);
+      centered(await copyBoxes());
+    } finally {
+      await evaluate(`delete navigator.clipboard`);
+    }
     await harness("key", "ArrowDown");
     await harness("key", "Enter");
     await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
