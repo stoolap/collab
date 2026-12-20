@@ -251,6 +251,8 @@
   --theme-award-outline: light-dark(var(--theme-warning-on-tint), currentColor);
   --theme-error-on-tint: light-dark(#b51825, #ff766e);
   --theme-purple-on-tint: light-dark(#6941bc, #c297ff);
+  --theme-task-open-fill: color-mix(in srgb, var(--theme-success) 12%, transparent);
+  --theme-task-finished-fill: color-mix(in srgb, var(--theme-purple) 12%, transparent);
   /* An approval, as Tern draws it: a faint warning line under its head and a tinted badge with a breathing dot. */
   --theme-permission-rule: color-mix(in srgb, var(--theme-warning) 22%, transparent);
   --theme-permission-badge-fill: color-mix(in srgb, var(--theme-warning) 12%, transparent);

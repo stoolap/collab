@@ -18,6 +18,7 @@ const time = (at: unknown) => number(at) === undefined ? undefined : clock.forma
 const labels: Record<string, string> = { open: "Open", work: "In work", check: "Check", review: "In review", scheduled: "Scheduled", approved: "Approved", merged: "Merged", done: "Done", dropped: "Dropped" };
 const stageLabels: Record<string, string> = { open: "Added", work: labels.work, check: labels.check, review: "Review", approved: labels.approved, merged: labels.merged, dropped: labels.dropped };
 const chip = (row: Row) => row.plan ? "Plan waits for you" : row.question ? `Waits for #${row.question}` : row.wait ? `Waits for ${row.wait}` : labels[text(row.state) ?? ""];
+const waiting = (row: Row) => !row.plan && !!(row.question || row.wait);
 const filters = [
   ["All", (_row: Row) => true],
   ["Needs you", (row: Row) => row.needsYou === true],
@@ -77,7 +78,7 @@ function Person({ value }: { value: unknown }) {
 
 function State({ row }: { row: Row }) {
   const label = chip(row);
-  return <>{label && <span className="cb-task-chip" data-state={row.needsYou ? "needs" : text(row.state)}>{label}</span>}
+  return <>{label && <span className="cb-task-chip" data-state={waiting(row) ? "wait" : row.needsYou ? "needs" : text(row.state)}>{label}</span>}
     {row.sentBack === true && <span className="cb-task-returned">Sent back{row.findings ? ` · ${row.findings} ${row.findings === 1 ? "finding" : "findings"}` : ""}</span>}</>;
 }
 
@@ -87,7 +88,7 @@ function TaskRow({ row, now, indent, target, open }: { row: Row; now: number; in
   const progress = Array.isArray(row.progress) ? row.progress : [];
   return <button type="button" className="cb-task-row" data-task-row={id} data-indent={indent || undefined} data-task-target={target || undefined}
     {...localButton(() => open(id))}>
-    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : row.wait ? "wait" : text(row.state)} aria-hidden="true" />
+    <span className="cb-task-mark" data-state={row.needsYou ? "needs" : row.wait ? "wait" : text(row.state)} data-waiting={waiting(row) || undefined} aria-hidden="true" />
     <span className="cb-task-row-main"><span className="cb-task-title"><span>#{id}</span> {text(row.title)}</span>
       <span className="cb-task-line"><State row={row} />{progress.length === 2 && <span className="cb-task-progress">
         <span aria-hidden="true" style={{ "--cb-task-progress": `${100 * Number(progress[0]) / Number(progress[1])}%` } as CSSProperties} />{progress.join(" of ")} parts</span>}

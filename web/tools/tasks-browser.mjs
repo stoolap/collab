@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { visibleContrast } from "./theme-browser.mjs";
 
 export async function verifyTasksPanel({ evaluate, send, capture, shots }, { clickKind, harness }) {
   const sf = "tasks", layer = "layer", sheet = `${layer}.board`, panel = `${sheet}.tasks`;
@@ -7,15 +8,20 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   const cedar = owner("cedar", 3), pine = owner("pine", 1);
   const list = [
     { id: 1, title: "Keep the project’s reading position when a note arrives", state: "work", needsYou: true, plan: 81, owner: cedar, since: at },
-    { id: 2, title: "Design the grouped Tasks panel", state: "work", progress: [1, 3], owner: cedar, since: at },
+    { id: 2, title: "Design the grouped Tasks panel", state: "work", progress: [1, 4], owner: cedar, since: at },
     { id: 3, parent: 2, title: "Show the steps that already finished", state: "work", owner: cedar, since: at, note: "q6 12.5 → 7.25 ms (3)" },
     { id: 4, parent: 2, title: "Measure the quiet state", state: "open", wait: 3 },
     { id: 5, parent: 2, title: "Build the task reader", state: "open", since: at },
     { id: 6, title: "Keep the panel aligned on a narrow screen", state: "review", owner: cedar, reviewer: pine, since: at },
     { id: 8, title: "Check the task commands", state: "check", owner: pine, since: at },
+    { id: 10, title: "Run the weekly task audit", state: "scheduled" },
+    { id: 11, title: "Confirm the timing targets", state: "open", question: 42, needsYou: true },
+    { id: 12, title: "Review the milestone notes", state: "review", needsYou: true, owner: cedar },
+    { id: 13, parent: 2, title: "Review the panel design", state: "approved", owner: pine, since: at },
   ];
   const merged = { id: 7, title: "Keep the composer visible", state: "merged", owner: pine, since: at };
   const dropped = { id: 9, title: "Remove the unused task", state: "dropped", since: at };
+  const done = { id: 14, title: "Measure the reader layout", state: "done", owner: cedar, since: at };
   const detail = (row, end = "Merged") => ({
     row, added: at - 780, author: "maple", source: 181, role: "writer", branch: { name: "collab/cedar", ahead: 2 },
     stages: ["Added", "In work", "Check", "Review", end].map((label, i) => ({ label, at: i <= (row.state === "merged" ? 4 : row.state === "review" ? 3 : 1) ? at - (4 - i) * 60 : null })),
@@ -38,7 +44,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     { id: "3", status: "active", text: "3 · Show the steps that already finished" },
     { id: "6", status: "active", text: "6 · Keep the panel aligned on a narrow screen" },
   ] }] } };
-  const props = { role: "collab.view.tasks", rows: list, finished: [merged, dropped], finishedToday: 2, polls: [{ id: "31", question: "Which tasks need a measurement?", voted: "3 of 5" }] };
+  const props = { role: "collab.view.tasks", rows: list, finished: [merged, dropped, done], finishedToday: 3, polls: [{ id: "31", question: "Which tasks need a measurement?", voted: "3 of 5" }] };
   const out = (verb, body) => ({ dir: "out", verb, body });
   const recording = (page, many = false, showPanel = true) => [out("o", { id: sf, mode: "inline" }), out("f", { sf, s: 1, ops: [
     ["add", "main", sf, null, { id: "main", k: "col", c: [{ id: "main.text", k: "text", p: { text: "A quiet conversation" } }] }],
@@ -53,7 +59,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const wait = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   const height = 840;
-  const draw = (page, dark = false, many = false, showPanel = true) => evaluate(`drawKind(${JSON.stringify(recording(page, many, showPanel))}, ${dark}, 320, { reader: true, liveMemberBar: true, height: ${height} })`);
+  const draw = (page, dark = false, many = false, showPanel = true, viewHeight = height) => evaluate(`drawKind(${JSON.stringify(recording(page, many, showPanel))}, ${dark}, 320, { reader: true, liveMemberBar: true, height: ${viewHeight} })`);
   const event = async (act, value) => {
     const last = await evaluate("window.kindEvents.filter(e => e.ev === 'action').at(-1)");
     assert.equal(last?.act, act);
@@ -65,15 +71,36 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   };
 
   for (const width of [1440, 390]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     for (const dark of [false, true]) {
       const theme = dark ? "dark" : "light";
-      await draw(undefined, dark);
+      const listHeight = 1260;
+      await send("Emulation.setDeviceMetricsOverride", { width, height: listHeight, deviceScaleFactor: 1, mobile: false });
+      await draw(undefined, dark, false, true, listHeight);
       const groups = await evaluate(`Array.from(${root}.querySelectorAll('.cb-tasks h3, .cb-task-finished'), h => h.textContent)`);
       assert.deepEqual(groups.slice(0, 3), ["Needs you", "In progress", "Polls"]);
       assert.match(groups[3], /Finished/);
-      if (shots) await capture(`tasks-list-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
       await clickKind('.cb-task-finished');
+      await wait();
+      const palette = await evaluate(`(() => {
+        const root = ${root}, samples = [];
+        const report = (${visibleContrast})(root, '.cb-task-chip', samples);
+        const row = id => root.querySelector('[data-task-row="' + id + '"]');
+        const chip = id => getComputedStyle(row(id).querySelector('.cb-task-chip'));
+        const mark = id => getComputedStyle(row(id).querySelector('.cb-task-mark'));
+        const fill = id => chip(id).backgroundColor;
+        return { ...report, samples, colors: [
+          new Set([fill(5), fill(7), fill(9)]).size,
+          [13,14].every(id => fill(id) === fill(7) && mark(id).backgroundColor === mark(7).backgroundColor),
+          [4,10,11].every(id => fill(id) === fill(9) && chip(id).color === chip(9).color),
+          mark(11).borderColor === mark(4).borderColor && mark(11).backgroundColor === mark(11).borderColor,
+          mark(11).borderStyle === 'solid', mark(5).borderColor !== mark(4).borderColor,
+        ] };
+      })()`);
+      assert.equal(palette.checked, 14, `${width}px ${theme}: every chip is visible`);
+      assert.deepEqual(palette.low, [], `${width}px ${theme}: chip contrast`);
+      assert.deepEqual(palette.colors, [3, true, true, true, true, true], `${width}px ${theme}: chip and mark groups`);
+      if (width === 1440) console.log(`Chromium: ${theme} task chip contrast ${palette.samples.map(([label, ratio]) => `${label} ${ratio.toFixed(2)}:1`).join(', ')}`);
+      if (shots) await capture(`tasks-list-${width}-${theme}`, { x: 0, y: 0, width, height: listHeight, scale: 1 });
       assert.deepEqual(await evaluate(`(() => {
         const mark = id => ${root}.querySelector('[data-task-row="' + id + '"] .cb-task-mark');
         const style = (id, pseudo) => getComputedStyle(mark(id), pseudo);
@@ -85,9 +112,10 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
         ];
       })()`), [true, true, true, "dashed", "solid", "50%", "50%", true, "0px"]);
       await clickKind('.cb-task-filters button:nth-child(2)');
-      assert.equal(await evaluate(`${root}.querySelectorAll('[data-task-row]').length`), 3);
+      assert.equal(await evaluate(`${root}.querySelectorAll('[data-task-row]').length`), 6);
       await clickKind('.cb-task-finished');
-      assert.equal(await evaluate(`${root}.querySelectorAll('[data-task-row]').length`), 1);
+      assert.equal(await evaluate(`${root}.querySelectorAll('[data-task-row]').length`), 3);
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
       if (shots && width === 1440) await capture(`tasks-needs-you-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
 
       const scenes = width === 1440 ? [["work", list[2]], ["review", list[5]], ["merged", merged], ["parent", list[1]]] : [["work", list[2]]];
