@@ -106,6 +106,8 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
       assert.equal(await logoOpacity(), "1");
       assert.equal(await iconOpacity(), "0");
+      assert.equal(await brand.locator(".cb-rail-brand-version").isVisible(), false);
+      await capture(page, shots, `paper-kite-rail-closed-${scheme}`);
       await expand.hover();
       await fullyShown(closedTip, "the expand tooltip appears over the closed logo");
       assert.equal(await closedTip.textContent(), "Expand toolbar");
@@ -332,6 +334,8 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await rail.getByRole("button", { name: "Expand toolbar" }).click();
     await railWidth(rail, 232);
     assert.equal(await segment(rail, "keys").locator(".cb-rail-value").count(), 0);
+    assert.equal(await brand.locator(".cb-rail-brand-version").count(), 0);
+    assert.equal(await brand.locator(".cb-rail-brand-line").textContent(), "collab");
     assert.equal(await door.locator(".cb-rail-label").textContent(), "Project files");
     assert.equal(await door.getAttribute("aria-label"), "Project files");
     assert.equal((await door.boundingBox()).y, folderTop, "missing name must not move the doors");
@@ -1924,10 +1928,27 @@ async function checkRailBrand(rail, project) {
   assert.ok(logo.x < wordmark.x && wordmark.x < control.x && parts.every(part => Math.abs(part.center - logo.center) <= 1),
     "logo, wordmark and control sit on the same line");
   assert.equal((await brand.boundingBox()).height, 44);
-  const version = segment(rail, "keys").locator(".cb-rail-value");
-  await fullyShown(version, "the version is at the right of Help");
+  assert.equal(await segment(rail, "keys").locator(".cb-rail-value").count(), 0, "Help has no value");
+  const version = brand.locator(".cb-rail-brand-version");
+  await fullyShown(version, "the version sits by the wordmark");
   assert.match(await version.textContent(), /^v\S+$/);
-  assert.equal(await version.evaluate(el => getComputedStyle(el).fontSize), "12px");
+  assert.deepEqual(await version.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.fontSize, style.fontWeight, style.fontVariantNumeric];
+  }), ["12px", "400", "tabular-nums"]);
+  const versionBox = await version.boundingBox();
+  const gap = versionBox.x - (wordmark.x + wordmark.width);
+  assert.ok(gap >= 6 && gap <= 8 && versionBox.x + versionBox.width < control.x, "the version fits between the wordmark and toggle");
+  assert.ok(await brand.evaluate(el => {
+    const name = el.querySelector("b"), version = el.querySelector(".cb-rail-brand-version"), toggle = el.querySelector("button");
+    const text = name.firstChild, original = text.data;
+    const width = version.getBoundingClientRect().width, right = toggle.getBoundingClientRect().right;
+    text.data = original.repeat(20);
+    const fits = name.scrollWidth > name.clientWidth && getComputedStyle(name).textOverflow === "ellipsis" &&
+      version.getBoundingClientRect().width === width && toggle.getBoundingClientRect().right === right;
+    text.data = original;
+    return fits;
+  }), "a long wordmark truncates without moving the toggle or shrinking the version");
   await fullyShown(label, "project door label");
   assert.equal(await label.textContent(), project);
   assert.equal(await door.getAttribute("aria-label"), `Project files: ${project}`);

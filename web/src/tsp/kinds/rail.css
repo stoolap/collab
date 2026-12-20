@@ -37,8 +37,10 @@
   }
 }
 @keyframes cb-rail-turn { to { transform: rotate(360deg); } }
-.cb-rail-brand b { color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
-.cb-rail-brand-line { grid-area: 1 / 2; min-width: 0; white-space: nowrap; }
+.cb-rail-brand b { overflow: hidden; text-overflow: ellipsis; color: var(--t1); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); line-height: var(--theme-prose-line); }
+.cb-rail-brand-line { grid-area: 1 / 2; display: flex; align-items: baseline; gap: var(--theme-space-7); min-width: 0; white-space: nowrap; }
+.cb-rail-brand-version { flex: none; color: var(--theme-muted); font-size: var(--theme-badge-size); font-weight: var(--theme-regular); line-height: var(--theme-badge-line); font-variant-numeric: var(--theme-numbers); }
+.cb-rail:not([data-expanded], [data-peek], [data-moving="close"]) .cb-rail-brand-line { display: none; }
 .cb-rail-scroll > * { flex: none; }
 /* The open rail lays out at its full width while it grows; the rail's edge clips it, so no label wraps mid-way. */
 .cb-rail:is([data-expanded], [data-peek], [data-moving="close"]) .cb-rail-scroll > * { min-width: calc(var(--cb-rail-open) - 2 * var(--theme-space-6)); }
@@ -63,7 +65,7 @@
 .cb-rail-item:has(> .cb-rail-value) > .cb-rail-label { flex: none; }
 .cb-rail-count { margin-inline-start: auto; font-weight: var(--theme-semibold); }
 .cb-rail-value { min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); }
-.cb-rail:not([data-expanded], [data-peek]) :is(.cb-rail-label, .cb-rail-brand-line, .cb-rail-value) { display: none; }
+.cb-rail:not([data-expanded], [data-peek]) :is(.cb-rail-label, .cb-rail-value) { display: none; }
 .cb-rail:not([data-expanded], [data-peek]) .cb-rail-count { display: none; }
 .cb-rail:not([data-expanded], [data-peek]) [data-id$=".unread"] .cb-rail-count {
   display: block; position: absolute; inset: 0 0 auto auto; min-width: 14px; padding-inline: var(--theme-space-3);
@@ -102,7 +104,7 @@
    and no tooltip shows. */
 .cb-rail[data-moving] { width: var(--cb-rail-open); }
 .cb-rail[data-moving] .cb-rail-tip { display: none; }
-.cb-rail[data-moving="close"] :is(.cb-rail-label, .cb-rail-brand-line, .cb-rail-value) { display: initial; }
+.cb-rail[data-moving="close"] :is(.cb-rail-label, .cb-rail-value) { display: initial; }
 .cb-rail[data-moving] :is(.cb-rail-label, .cb-rail-brand-line, .cb-rail-value) { animation: cb-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
 .cb-rail[data-moving="open"] .cb-rail-count { animation: cb-rail-fade var(--theme-motion-sheet-slide) var(--theme-motion-sheet-easing) both; }
 .cb-rail[data-moving="close"] :is(.cb-rail-label, .cb-rail-brand-line, .cb-rail-value) { animation-direction: reverse; }

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
+import { createContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentType, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type Ref,
   type RefObject } from "react";
 import { object } from "../../engine";
 import { localButton, number, plain, text, tone, type NodeView } from "../common";
@@ -10,7 +10,6 @@ type NotificationSwitch = ComponentType<{ compact?: boolean }>;
 export type RailOptions = { extras: string; name: string; logo: string; storageKey: string; notificationSwitch?: NotificationSwitch };
 export const RailExtras = createContext<string | undefined>(undefined);
 export const NarrowNotificationSwitch = createContext<NotificationSwitch | undefined>(undefined);
-const RailVersion = createContext<string | undefined>(undefined);
 type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; icon?: string; count?: boolean };
 const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
@@ -202,24 +201,24 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
     <div className="cb-rail-scroll">
       <div className="cb-rail-brand">
         <i aria-hidden="true" style={{ maskImage: `url(${options.logo})` }} />
-        <b className="cb-rail-brand-line">{options.name}</b>
+        <span className="cb-rail-brand-line">
+          <b>{options.name}</b>
+          {version && <span className="cb-rail-brand-version">v{version}</span>}
+        </span>
         <button className="cb-rail-item cb-rail-toggle" type="button" aria-label={name} aria-describedby={tip} aria-expanded={expanded || peek} disabled={!canExpand} {...localButton(toggle)}>
           <Icon name={expanded ? "rail-collapse" : "rail-expand"} />
           <span id={tip} className="cb-rail-tip" role="tooltip">{name}</span>
         </button>
       </div>
-      <RailVersion.Provider value={version ? `v${version}` : undefined}>
-        <div className="cb-rail-doors">{grouped("doors")}</div>
-        <div className="cb-rail-status">{grouped("status")}</div>
-        <div className="cb-rail-bottom">{grouped("bottom")}</div>
-      </RailVersion.Provider>
+      <div className="cb-rail-doors">{grouped("doors")}</div>
+      <div className="cb-rail-status">{grouped("status")}</div>
+      <div className="cb-rail-bottom">{grouped("bottom")}</div>
     </div>
   </nav>;
 }
 
 export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "node"> & { element?: Ref<HTMLDivElement> }) {
   const tip = useId();
-  const version = useContext(RailVersion);
   const entry = entryFor(keyOf(node.parent, node.id))!;
   const p = node.props;
   const value = p.spans ?? p.text;
@@ -228,8 +227,7 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
   const explicitCount = number(p.count);
   const count = entry.count ? explicitCount || railCount(value) : undefined;
   const branch = entry.key === "head" ? plain(value) : undefined;
-  const end = branch || (entry.key === "keys" ? version : undefined);
-  const heading = project ? `Project files · ${project}` : end ? `${label} · ${end}` : count ? `${label} · ${count}` : label;
+  const heading = project ? `Project files · ${project}` : branch ? `${label} · ${branch}` : count ? `${label} · ${count}` : label;
   const name = project ? `Project files: ${project}` : branch ? heading : count ? `${label}, ${count}${entry.key === "unread" ? " new" : ""}` : label;
   const [title, shortcut] = (attrs.title ?? text(p.title) ?? "").split(/ {2,}/, 2);
   const detail = !project && !branch && entry.key !== "tape" && title !== label && title !== name ? title : undefined;
@@ -242,7 +240,7 @@ export function RailSegment({ attrs, node, element }: Pick<NodeView, "attrs" | "
     <Icon name={p.icon ?? entry.icon} />
     <span className="cb-rail-label" aria-hidden="true">{label}</span>
     {count && <span className="cb-rail-count" aria-hidden="true">{count}</span>}
-    {end && <span className="cb-rail-value" aria-hidden="true">{end}</span>}
+    {branch && <span className="cb-rail-value" aria-hidden="true">{branch}</span>}
     <span id={tip} className="cb-rail-tip" role="tooltip">
       <strong>{heading}</strong>{shortcut && <kbd>{shortcut}</kbd>}
       {detail && <span className="cb-rail-tip-detail">{detail}</span>}
