@@ -161,19 +161,24 @@ export async function verifyReaderTypography({ corpus, shots, capture, evaluate,
 export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send }) {
   if (!corpus) return;
   const path = "/fixtures/attachments/" + "a79d".repeat(20) + "/Screenshot 2026-12-17 at 22.05.48.png";
+  const overlay = records => records.flatMap(r => r.verb === "f" ? r.body.ops : [])
+    .find(op => op[0] === "add" && op[1] === "layer")[4].c.find(n => n.id === "layer.inbox");
+  const conversation = panel => panel.c.find(n => n.id === "layer.inbox.thread");
+  const pending = conversation(overlay(withoutClose(join(corpus, "browser-approval-inbox.jsonl")))).c.find(n => n.p.approvalPending);
+  const widthKey = "test:reply-panel-width";
+  const panelHandle = `document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="layer.inbox"] .cb-panel-resize')`;
   const insets = {};
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   try {
     for (const { name, width, panelWidth, table, rich } of [
-      { name: "desktop", width: 1440, panelWidth: 415, rich: true }, { name: "minimum", width: 1440, panelWidth: 320 },
-      { name: "last-narrow", width: 1440, panelWidth: 639 }, { name: "first-wide", width: 1440, panelWidth: 640 },
-      { name: "wide", width: 1440, panelWidth: 700, rich: true },
+      { name: "desktop", width: 1440, panelWidth: 385, rich: true }, { name: "minimum", width: 1440, panelWidth: 320 },
+      { name: "last-narrow", width: 1440, panelWidth: 560 }, { name: "first-wide", width: 1440, panelWidth: 561 },
+      { name: "wide", width: 1440, panelWidth: 640, rich: true },
       { name: "narrow", width: 800 }, { name: "phone", width: 390 }, { name: "table", width: 1440, table: true },
     ]) {
       const suffix = table ? "-table" : width === 390 ? "-phone" : "";
       const records = withoutClose(join(corpus, `browser-reply${suffix}.jsonl`));
-      const layer = records.flatMap(r => r.verb === "f" ? r.body.ops : []).find(op => op[0] === "add" && op[1] === "layer")[4];
-      const panel = layer.c.find(n => n.id === "layer.inbox");
-      const thread = panel.c.find(n => n.id === "layer.inbox.thread");
+      const thread = conversation(overlay(records));
       const own = (key, text) => {
         const id = `${thread.id}.${key}`;
         return { id, k: "message", p: { key, author: "you", side: "end", chatPart: "reply", time: "21:08" },
@@ -184,25 +189,46 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
       thread.c.push(own("after", "The next message uses the same reply composer."));
       if (rich) {
         const member = thread.c[1];
-        member.p.forMe = true;
         member.c.find(n => n.k === "md").p.text = "I checked the saved exports:\n\n- Compare the headers.\n- Keep the original order.\n\n```sh\nwc -l exports/*.csv\n```";
-        const id = `${thread.id}.plan`;
-        thread.c.unshift({ id, k: "message", p: { key: "plan", side: "start", approvalPending: true, author: "@cedar" },
-          c: [{ id: `${id}.t`, k: "md", p: { text: "Plan: Check the saved exports." } }] });
+        const copy = (node, key) => JSON.parse(JSON.stringify(node).replaceAll(node.id, `${thread.id}.${key}`));
+        const addressed = copy(member, "addressed");
+        addressed.p.forMe = true;
+        addressed.c.find(n => n.k === "md").p.text = "@you The comparison is ready.";
+        thread.c.unshift(addressed, copy(pending, "waiting"));
       }
-      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await send("Emulation.setDeviceMetricsOverride", { width, height: rich ? 900 : 700, deviceScaleFactor: 1, mobile: false });
       for (const dark of [false, true]) {
-        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, { liveMemberBar: true })`);
+        if (rich) await evaluate(`localStorage.setItem(${JSON.stringify(widthKey)}, '{"layer.inbox":385}')`);
+        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, {
+          liveMemberBar: true, panelWidthKey: ${rich ? JSON.stringify(widthKey) : "undefined"}
+        })`);
+        if (rich && panelWidth === 640) {
+          const grip = await evaluate(`(() => {
+            const node = ${panelHandle};
+            if (!node || node.hidden || node.getAttribute('aria-valuenow') !== '385' || Number(node.getAttribute('aria-valuemax')) < 640) return null;
+            const rect = node.getBoundingClientRect();
+            return { x: Math.ceil(rect.x + rect.width * .75), y: Math.round(rect.y + rect.height / 2) };
+          })()`);
+          assert.ok(grip, "the 385 px panel has a resize handle");
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...grip });
+          await send("Input.dispatchMouseEvent", { type: "mousePressed", ...grip, button: "left", buttons: 1, clickCount: 1 });
+          assert.ok(await evaluate(`${panelHandle}.classList.contains('held')`), "the resize grip takes the pointer");
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: grip.x - 255, y: grip.y, button: "left", buttons: 1 });
+          assert.equal(await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() =>
+            resolve(${panelHandle}.parentElement.offsetWidth))))`), 640, "the active drag widens the panel");
+          await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: grip.x - 255, y: grip.y, button: "left", clickCount: 1 });
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+        }
         const actual = await evaluate(`(async () => {
           const root = document.querySelector('.tsp-surface').shadowRoot;
           const panel = root.querySelector('[data-id="layer.inbox"]');
           const card = panel.querySelector('.cb-ov-card');
-          if (${Number(panelWidth) || 0}) panel.style.setProperty('--ov-size', '${panelWidth}px');
+          if (${!rich && !!panelWidth}) panel.style.setProperty('--ov-size', '${panelWidth}px');
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const view = panel.querySelector('.cb-scroll-view');
           const port = view.getBoundingClientRect();
           const box = el => el.getBoundingClientRect();
-          const member = view.querySelector('.cb-message[data-side="start"]:not(.approval-pending) > .cb-msg-body');
+          const member = view.querySelector('.cb-message[data-side="start"]:not(.for-me, .approval-pending) > .cb-msg-body');
           const next = view.querySelector('[data-id$=".after"] > .cb-msg-body');
           const quote = member.querySelector('blockquote p');
           const range = document.createRange();
@@ -215,6 +241,12 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
           const tail = getComputedStyle(member, '::before');
           const editor = box(panel.querySelector('.cb-ov-foot .cb-editor'));
           const bubble = el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
+          const incoming = key => {
+            const row = view.querySelector('[data-id$=".' + key + '"]');
+            const body = row.querySelector('.cb-msg-body'), face = box(row.querySelector('.cb-msg-pic'));
+            return { fill: bubble(body), full: Math.abs(box(body).width - box(row).width) < 1,
+              avatar: [face.width, face.bottom <= box(body).top], tail: getComputedStyle(body, '::before').content !== 'none' };
+          };
           return { variant: row.dataset.variant, panelWidth: Math.round(box(card).width),
             inset: avatar.left - box(card).left, seam: card.clientLeft,
             quoteFits: !quote || lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
@@ -229,12 +261,12 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
             rich: ${Boolean(rich)} ? { list: member.querySelectorAll('li').length, code: Boolean(member.querySelector('pre')),
               own: bubble(next) && Math.abs(box(next).right - box(next.parentElement).right) <= 1 && getComputedStyle(next, '::before').content !== 'none' &&
                 box(next).right - parseFloat(getComputedStyle(next, '::before').right) <= port.left + view.clientWidth,
-              plan: bubble(view.querySelector('.approval-pending > .cb-msg-body')),
+              plan: incoming('waiting'), addressed: incoming('addressed'),
               narrow: avatar.width === 20 && style.padding === '0px' && Math.abs(box(member.firstElementChild).left - port.left) <= 1 &&
                 port.left - box(card).left <= 16 && box(card).right - body.right <= 16 + view.offsetWidth - view.clientWidth } : null };
         })()`);
-        // collab sends a bubble above 56 columns; the panel draws it only when at least 640 px wide.
-        const bubble = !table && width !== 390, drawn = bubble && panelWidth >= 640;
+        // The docked card has a 1 px seam outside the size query.
+        const bubble = !table && width !== 390, drawn = bubble && panelWidth >= 561;
         const label = `${name}, ${dark ? "dark" : "light"}`;
         const { inset, seam, ...layout } = actual;
         assert.ok(Math.abs(inset - seam - 14) <= 1, `${label}: avatar is ${inset}px from panel edge (${seam}px seam)`);
@@ -243,13 +275,17 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
           quoteFits: true, overflow: 0, gap: 46, pageOverflow: 0, composerFits: true, hasTable: Boolean(table), usesColumn: !rich || !drawn,
           tail: drawn ? ["-6px", "8px", true, true] : null, fullLine: !drawn,
           shape: drawn ? [28, 12, "0px 12px 12px"] : null,
-          rich: rich ? { list: 2, code: true, own: true, plan: true, narrow: !drawn } : null }, label);
+          rich: rich ? { list: 2, code: true, own: true,
+            plan: { fill: true, full: !drawn, avatar: [drawn ? 28 : 20, !drawn], tail: drawn },
+            addressed: { fill: true, full: !drawn, avatar: [drawn ? 28 : 20, !drawn], tail: drawn }, narrow: !drawn } : null }, label);
         if (shots) await capture(`inbox-bubbles-${name}-${dark ? "dark" : "light"}`);
       }
     }
-    assert.ok(Math.abs(insets[700] - insets[415]) <= 1, "dragging the panel keeps the avatar inset");
-    console.log(`Chromium: My messages avatar inset is ${insets[415]}px at 415px and ${insets[700]}px at 700px`);
+    assert.ok(Math.abs(insets[640] - insets[385]) <= 1, "resizing the panel keeps the avatar inset");
+    console.log(`Chromium: My messages avatar inset is ${insets[385]}px at 385px and ${insets[640]}px at 640px`);
   } finally {
+    await evaluate(`localStorage.removeItem(${JSON.stringify(widthKey)})`);
+    await send("Emulation.setEmulatedMedia", { features: [] });
     await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   }
 }
@@ -568,12 +604,12 @@ export async function installRecordingPage(evaluate) {
       for (const id of surface.roots) visit(id);
       return errors;
     }
-    window.drawRecording = async (records, sheetText, dark = false, reader = false, { liveMemberBar = false } = {}) => {
+    window.drawRecording = async (records, sheetText, dark = false, reader = false, { liveMemberBar = false, panelWidthKey } = {}) => {
       window.recording?.dispose();
       let kinds;
       window.recordingSent = [];
       const roles = liveMemberBar ? { 'collab.member-bar': memberBar } : undefined;
-      window.recording = mountTsp(host, { dark, reader, roles, css: programCss, send: message => {
+      window.recording = mountTsp(host, { dark, reader, roles, panelWidthKey, css: programCss, send: message => {
         window.recordingSent.push(message);
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });

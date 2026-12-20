@@ -1653,11 +1653,13 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
     const bounds = band.getBoundingClientRect(), bubble = body.getBoundingClientRect(), paint = getComputedStyle(body);
     const tail = getComputedStyle(body, '::before'), style = getComputedStyle(band), status = band.firstElementChild;
     const port = body.closest('.cb-main-viewport, .cb-viewport, .cb-ov-body');
+    const message = body.parentElement.getBoundingClientRect(), avatar = body.parentElement.querySelector('.cb-msg-pic').getBoundingClientRect();
     const buttons = Array.from(band.querySelectorAll('button')), samples = [];
     const { low } = (${visibleContrast})(root, ${JSON.stringify(`${selector} *`)}, samples);
     return { fill: style.backgroundColor, bubble: paint.backgroundColor, tail: [tail.content, tail.backgroundColor],
       radius: [style.borderBottomLeftRadius, paint.borderBottomLeftRadius], frame: [paint.borderTopWidth, paint.boxShadow],
       edges: [bounds.left - bubble.left, bounds.right - bubble.right, bounds.bottom - bubble.bottom],
+      fullLine: Math.abs(message.width - bubble.width) <= .5 && avatar.width === 20 && avatar.bottom <= bubble.top,
       gap: bounds.right - buttons.at(-1).getBoundingClientRect().right,
       status: [status.textContent, getComputedStyle(status).fontSize, getComputedStyle(status).fontWeight],
       secondLine: buttons[0].getBoundingClientRect().top >= status.getBoundingClientRect().bottom,
@@ -1683,7 +1685,9 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
         if (!addressed) neutral = got.bubble;
         assert.equal(got.bubble, neutral, `${name}: the normal bubble fill wins even when addressed`);
         assert.equal(got.fill, theme === "dark" ? "rgb(227, 179, 65)" : "rgb(242, 199, 68)");
-        assert.deepEqual(got.tail, ['""', got.bubble], `${name}: the tail takes the body fill`);
+        assert.equal(got.fullLine, width === 390, `${name}: only a narrow stream moves the avatar into the head`);
+        if (phone) assert.equal(got.tail[0], "none", `${name}: the full-width plan has no tail`);
+        else assert.deepEqual(got.tail, ['""', got.bubble], `${name}: the tail takes the body fill`);
         assert.deepEqual(got.frame, ["0px", "none"]);
         assert.equal(got.oldCard, false);
         assert.ok(got.edges.every(edge => Math.abs(edge) <= .5), `${name}: band flush with body ${got.edges}`);
@@ -1709,6 +1713,8 @@ async function verifyApprovalBubble({ corpus, evaluate, send, shots, capture }) 
         const inbox = `[data-id^="layer.inbox"]${band}`;
         const got = await evaluate(inspect(inbox));
         assert.equal(got.bubble, neutral);
+        assert.equal(got.fullLine, true, `${name}: the plan uses the whole narrow thread`);
+        assert.equal(got.tail[0], "none");
         assert.deepEqual(got.controls, labels.map(label => [label, 30, "8px", true]));
         assert.ok(got.overflow <= 1 && got.gap >= 6 && got.secondLine, `${name}: buttons wrap inside My messages: ${JSON.stringify(got)}`);
         assert.equal(await evaluate(`${root}.querySelectorAll(${JSON.stringify(inbox)}).length`), 2);

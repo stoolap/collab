@@ -28,10 +28,13 @@
   .cb-reader [data-role="collab.inbox"] > .cb-ov-card > .cb-ov-body:has([data-id="layer.inbox.thread"]) {
     padding-inline-end: var(--theme-space-10);
   }
-  .cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-side="start"]:not(.approval-pending) {
+}
+@container inbox-thread (width < 560px) {
+  .cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-side="start"] {
     --msg-av: 20px; --msg-av-grid: 15px; column-gap: var(--theme-space-8);
     grid-template-areas: "avatar head" "body body" "reacts reacts" "foot foot";
-    & > .cb-msg-body { justify-self: stretch; padding: 0; background: none; --cb-ink-link: inherit; }
+    & > .cb-msg-body { justify-self: stretch; max-width: none; border-top-left-radius: var(--theme-radius-card); }
     & > .cb-msg-body::before { content: none; }
+    &:not(.approval-pending, .for-me) > .cb-msg-body { padding: 0; background: none; }
   }
 }
