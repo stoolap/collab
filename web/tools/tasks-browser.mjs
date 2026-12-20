@@ -19,7 +19,12 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     stages: ["Added", "In work", "Check", "Review", end].map((label, i) => ({ label, at: i <= (row.state === "merged" ? 4 : row.state === "review" ? 3 : 1) ? at - (4 - i) * 60 : null })),
     now: row.state === "work" ? { label: "Edit src/tui/tsp/board.rs", at: at + 60, steps: 41, requests: 38, input: 3_700_000, output: 9000 } : undefined,
     accept: [{ line: "Keep the Tern frame the same." }, { line: "$ cargo nextest run", passed: row.state === "merged" }],
-    history: [{ id: 19, actor: "cedar", step: "claim", at }, { id: 18, actor: "maple", step: "task", at: at - 780 }],
+    history: [
+      ...(row.state === "merged" ? [{ id: 20, at, sentence: "collab merged it", ref: "fedcba9" }] : []),
+      { id: 19, actor: "cedar", step: "claim", sentence: "cedar claimed the task", at },
+      { id: 18, actor: "maple", step: "task", sentence: "maple added the task from", ref: "#181", at: at - 780 },
+      { id: 17, actor: "maple", step: "old.unrecognized", at: at - 780 },
+    ],
     parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait }) => ({ id, parent, title, state, owner, wait })) : [],
     editTitle: row.title,
     editAccept: "Keep the Tern frame the same.\n$ cargo nextest run",
@@ -77,6 +82,9 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
           const scroll = ${root}.querySelector('.cb-tasks-scroll'), track = scroll.querySelector('.cb-task-stages');
           return [scroll.scrollWidth === scroll.clientWidth, track.children.length, track.scrollWidth === track.clientWidth];
         })()`), [true, 5, true], `${width}px ${theme} ${scene}`);
+        const history = await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-history li > div'), el => el.textContent)`);
+        assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : []),
+          "cedar claimed the task", "maple added the task from #181", "maple old.unrecognized"]);
         if (scene === "parent") {
           const part = await evaluate(`${root}.querySelector('[data-task-row="3"]').textContent`);
           assert.match(part, /In work.*cedar/);

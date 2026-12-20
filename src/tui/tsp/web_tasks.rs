@@ -14,7 +14,7 @@
 
 use super::*;
 use crate::runtime::hub::{PersonTaskChange, Posted, person_task_actions};
-use crate::store::{PanelTask, PanelTaskDetail, PanelTaskStage as Stage, PanelTasks};
+use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks};
 use crate::tui::{commands::task_criteria, secrets::mask};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -70,6 +70,92 @@ struct List {
     rows: Vec<Value>,
     finished: Vec<Value>,
     finished_today: i64,
+}
+
+fn history_verb(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "task" => "added the task",
+        "claim" => "claimed the task",
+        "assign" | "assign.busy" => "was assigned the task",
+        "done" => "finished the work",
+        "done.review" => "sent it for review",
+        "done.check" => "sent it for checks",
+        "done.alone" => "finished it without a review",
+        "done.refused" => "could not finish it",
+        "check" => "reported a check",
+        "check.pass" => "reported that the checks passed",
+        "check.alone" => "passed the checks and approved it",
+        "check.carry" => "kept the approval after a rebase",
+        "check.fail" => "failed the checks",
+        "check.back" => "sent it back after a failed check",
+        "check.retry" => "started the checks again",
+        "review" => "sent a review notice",
+        "review.approve" => "approved it",
+        "review.back" => "sent it back",
+        "review.diff" => "updated the change for review",
+        "review.hand" => "handed off the review",
+        "merge" | "merge.ok" => "merged it",
+        "merge.fail" => "could not merge it",
+        "rebase.left" => "stopped the rebase",
+        "task.edit" => "edited the title and acceptance criteria",
+        "task.rename" => "edited the title",
+        "task.accept" => "edited the acceptance criteria",
+        "task.due" => "opened the scheduled task",
+        "task.idle.wake" => "offered the task to idle members",
+        "task.idle.advisor" => "asked the advisor about the idle task",
+        "task.wait.set" => "set a wait",
+        "task.wait.release" => "ended the wait",
+        "parts.done" => "reported that all parts finished",
+        "drop" | "drop.drop" => "dropped it",
+        "drop.give" => "gave it back",
+        "drop.reopen" => "reopened it",
+        "plan" | "plan.review" | "plan.user" => "posted a plan",
+        "plan.delegate" => "delegated plan approval",
+        "plan.revoke" => "revoked plan approval",
+        "plan.member" => "reviewed the plan",
+        "plan.approved" => "approved the plan",
+        "plan.back" => "sent the plan back",
+        "plan.cancelled" => "cancelled the plan",
+        "metric" => "recorded a measurement",
+        "budget" => "exceeded the task budget",
+        "scratch" => "recorded the scratch directory",
+        _ => return None,
+    })
+}
+
+fn history_row(event: &PanelTaskEvent, task: &PanelTaskDetail, human: &str) -> Value {
+    let key = event.step.as_deref().unwrap_or(&event.kind);
+    let mut row = json!({"id":event.id,"at":event.at,"actor":event.actor,"step":key});
+    let actor = match event.kind.as_str() {
+        "check" | "merge" | "scratch" => "collab",
+        _ => event.actor.as_deref().unwrap_or("collab"),
+    };
+    if let Some(verb) = history_verb(key) {
+        let from = if key == "task" && task.source.is_some() { " from" } else { "" };
+        row["sentence"] = json!(mask(&format!("{actor} {verb}{from}")));
+    }
+    let reference = match key {
+        "task" => task.source.map(|id| format!("#{id}")),
+        "plan" | "plan.review" | "plan.user" => Some(format!("#{}", event.id)),
+        _ => event.sha.as_deref().filter(|sha| sha.bytes().all(|b| b.is_ascii_hexdigit())).map(|sha| sha[..sha.len().min(7)].to_owned()),
+    };
+    if let Some(reference) = reference {
+        row["ref"] = json!(reference);
+    }
+    if let Some(body) = event.body.as_deref().filter(|_| event.actor.as_deref() == Some(human)) {
+        let detail = match key {
+            "task.edit" | "task.rename" | "task.accept" => body.split_once('\n').map(|(_, rest)| rest),
+            "drop.drop" | "drop.reopen" => {
+                let verb = if key == "drop.drop" { "dropped" } else { "reopened" };
+                body.lines().next().and_then(|line| line.strip_prefix(&format!("@{human} {verb} task {} ", task.task.id)))
+            }
+            _ => None,
+        };
+        if let Some(detail) = detail {
+            row["detail"] = json!(mask(detail));
+        }
+    }
+    row
 }
 
 impl Cache {
@@ -278,31 +364,7 @@ impl App {
             .zip(masked_lines)
             .map(|(line, safe)| json!({"line":safe,"passed":detail.passed_commands.iter().any(|passed| passed == line)}))
             .collect::<Vec<_>>();
-        let history = detail
-            .history
-            .iter()
-            .map(|e| {
-                let mut value = json!({"id":e.id,"at":e.at,"actor":e.actor,"step":e.step.as_ref().unwrap_or(&e.kind)});
-                if let (Some(actor), Some(body)) = (e.actor.as_deref().filter(|a| *a == self.opts.human), e.body.as_deref()) {
-                    let (sentence, detail) = match e.step.as_deref().unwrap_or("") {
-                        "task.edit" => ("edited the title and acceptance criteria", body.split_once('\n').map(|(_, rest)| rest)),
-                        "task.rename" => ("edited the title", body.split_once('\n').map(|(_, rest)| rest)),
-                        "task.accept" => ("edited the acceptance criteria", body.split_once('\n').map(|(_, rest)| rest)),
-                        step @ ("drop.drop" | "drop.reopen") => {
-                            let verb = if step == "drop.drop" { "dropped" } else { "reopened" };
-                            let rest = body.lines().next().and_then(|line| line.strip_prefix(&format!("@{actor} {verb} task {} ", task.id)));
-                            (if step == "drop.drop" { "dropped it" } else { "reopened it" }, rest)
-                        }
-                        _ => return value,
-                    };
-                    value["sentence"] = json!(format!("{actor} {sentence}"));
-                    if let Some(detail) = detail {
-                        value["detail"] = json!(mask(detail));
-                    }
-                }
-                value
-            })
-            .collect::<Vec<_>>();
+        let history = detail.history.iter().map(|event| history_row(event, detail, &self.opts.human)).collect::<Vec<_>>();
         let parts = detail.parts.iter().map(|part| self.web_task_row(part, None, &[])).collect::<Vec<_>>();
         let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
         let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
@@ -452,6 +514,68 @@ fn visible_metric(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::store::About;
+    use crate::tui::SYSTEM;
+
+    #[test]
+    fn task_notice_steps_have_a_history_sentence() {
+        // Read the step names where notices are made, not from a second list of steps.
+        let producers = [
+            include_str!("../../runtime/hub.rs"),
+            include_str!("../../runtime/hub/idle_tasks.rs"),
+            include_str!("../../runtime/hub/plan_delegation.rs"),
+            include_str!("../../runtime/hub/task_edit.rs"),
+            include_str!("../../runtime/hub/task_waits.rs"),
+            include_str!("../../runtime/server/checks.rs"),
+            include_str!("../../runtime/server/merge.rs"),
+            include_str!("../../runtime/server/review.rs"),
+            include_str!("../../runtime/server/tools.rs"),
+            include_str!("../../runtime/server/tools/task_delivery.rs"),
+            include_str!("../../store/plan_delegation.rs"),
+            include_str!("../../store/tasks.rs"),
+            include_str!("../commands.rs"),
+        ];
+        let steps: std::collections::BTreeSet<_> = producers
+            .iter()
+            .flat_map(|source| source.split('"').skip(1).step_by(2))
+            .filter(|key| {
+                key.split_once('.').is_some_and(|(prefix, suffix)| {
+                    matches!(prefix, "assign" | "check" | "done" | "drop" | "merge" | "parts" | "plan" | "rebase" | "review" | "task")
+                        && !suffix.is_empty()
+                        && suffix.bytes().all(|b| b.is_ascii_lowercase() || matches!(b, b'.' | b'_'))
+                })
+            })
+            .collect();
+        assert!(steps.contains("task.wait.release") && steps.contains("merge.ok"));
+        let missing: Vec<_> = steps.into_iter().filter(|step| history_verb(step).is_none()).collect();
+        assert!(missing.is_empty(), "Task notice steps without a history sentence: {missing:?}");
+    }
+
+    #[test]
+    fn web_tasks_history_uses_the_source_and_each_notices_own_commit() {
+        let mut app = crate::tui::tests::app();
+        app.surface.browser = true;
+        let source = app.hub.post_about("maple", "say", "Read the report", &About::default()).unwrap();
+        app.submit(&format!("/task Read the report (from #{source})"));
+        let add = |kind, actor, step, sha: Option<&str>| {
+            app.hub.post_about(SYSTEM, kind, "History", &About { sha: sha.map(str::to_owned), ..About::of(actor, Some(1), step) }).unwrap()
+        };
+        add("claim", "cedar", None, None);
+        add("review", "astra", Some("review.back"), Some("123456789abcdef"));
+        add("merge", "cedar", Some("merge.ok"), Some("fedcba987654321"));
+        add("task", "maple", Some("old.unrecognized"), None);
+        app.on_msg(Msg::WebTask(Action::Detail(1)));
+        let props = app.web_tasks_panel("").to_json();
+        let history = props["c"][0]["p"]["detail"]["history"].as_array().unwrap();
+        assert_eq!(history[0]["step"], "old.unrecognized");
+        assert_eq!(history[0]["actor"], "maple");
+        assert!(history[0]["sentence"].is_null());
+        assert_eq!(history[1]["sentence"], "collab merged it");
+        assert_eq!(history[1]["ref"], "fedcba9");
+        assert_eq!(history[2]["sentence"], "astra sent it back");
+        assert_eq!(history[2]["ref"], "1234567");
+        assert_eq!(history[3]["sentence"], "cedar claimed the task");
+        assert_eq!(history[4]["ref"], format!("#{source}"));
+    }
 
     #[test]
     fn web_tasks_change_checks_the_target_base_and_request_before_writing() {

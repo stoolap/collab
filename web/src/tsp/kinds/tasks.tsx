@@ -266,6 +266,7 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
     {parts.length > 0 && <section><h3>Parts</h3>{parts.map(part => renderRow(part, true))}</section>}
     {events.length > 0 && <section><h3>History</h3><ol className="cb-task-history">{events.map(event => <li key={number(event.id)}>
       <time>{time(event.at)}</time><div>{text(event.sentence) ?? `${text(event.actor) ?? ""} ${text(event.step) ?? ""}`}
+        {text(event.ref) && <> <span className="cb-task-history-ref">{text(event.ref)}</span></>}
         {!!text(event.detail) && <small>{text(event.detail)}</small>}</div></li>)}</ol>
       {!!number(detail.earlier) && <small>{number(detail.earlier)} earlier</small>}</section>}
   </article>;

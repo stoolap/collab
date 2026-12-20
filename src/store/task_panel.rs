@@ -40,6 +40,7 @@ pub struct PanelTaskEvent {
     pub step: Option<String>,
     pub actor: Option<String>,
     pub body: Option<String>,
+    pub sha: Option<String>,
 }
 
 pub struct PanelTask {
@@ -99,6 +100,7 @@ fn event(row: &Row) -> Option<PanelTaskEvent> {
         step: opt_text(row, 3),
         actor: opt_text(row, 4),
         body: opt_text(row, 5),
+        sha: opt_text(row, 6),
     })
 }
 
@@ -290,7 +292,7 @@ impl Session {
         let mut history = Vec::new();
         let mut events = self.db.query(
             &format!(
-                "SELECT {EVENT_COLUMNS}, CASE WHEN step IN ('task.edit', 'task.rename', 'task.accept', 'drop.drop', 'drop.reopen') THEN body END \
+                "SELECT {EVENT_COLUMNS}, CASE WHEN step IN ('task.edit', 'task.rename', 'task.accept', 'drop.drop', 'drop.reopen') THEN body END, sha \
                 FROM messages WHERE task = $1 ORDER BY id DESC LIMIT 50"
             ),
             (id,),

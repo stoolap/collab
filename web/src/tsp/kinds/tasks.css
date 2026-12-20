@@ -57,7 +57,7 @@
 .cb-task-form-actions { display:flex; gap:var(--theme-space-6); }
 .cb-task-detail dl { margin-block:var(--theme-space-14); }
 .cb-task-detail dl > div { display:grid; grid-template-columns:minmax(5.5em,auto) 1fr; gap:var(--theme-space-8); margin-block:var(--theme-space-4); }
-.cb-task-detail dt, .cb-task-stages time, .cb-task-history time { color:var(--theme-muted); }
+.cb-task-detail dt, .cb-task-stages time, .cb-task-history time, .cb-task-history-ref { color:var(--theme-muted); }
 .cb-task-detail dd, .cb-task-detail p { margin:0; white-space:pre-wrap; }
 .cb-task-stages { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); padding:0; margin:var(--theme-space-14) 0; list-style:none; text-align:center; }
 .cb-task-stages li { position:relative; display:grid; justify-items:center; align-content:start; color:var(--theme-muted); }
