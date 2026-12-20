@@ -681,6 +681,7 @@ impl App {
         }
         self.hub.stop_question_calls(named);
         if named.iter().any(|n| n == "all") {
+            self.hub.stop_pr_poll();
             self.stop_branch_read();
             self.surface.inbox_search.stop();
         }

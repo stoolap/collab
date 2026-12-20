@@ -331,7 +331,7 @@ impl PendingCheck {
         if failed.is_none()
             && let Some(number) = delivery
         {
-            let approve = (solo && !none && pr.is_none()).then_some(owner.as_str());
+            let approve = (!hub.pr_main_flow && solo && !none && pr.is_none()).then_some(owner.as_str());
             match hub.pass_delivery(id, *number, commit, approve) {
                 Ok(true) => {}
                 Ok(false) => return,
@@ -350,6 +350,10 @@ impl PendingCheck {
                     format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; it made no commit, so nothing of it merges");
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
+            None if solo && hub.pr_main_flow && pr.is_none() => {
+                let text = format!("✓ task {id}'s check passed at {short} in {took}. {PR_MAIN_FLOW}");
+                hub.notice_to("check", &text, Some(owner), about("check.alone"))
+            }
             None if solo => (if !hub.pr_main_flow && delivery.is_none() && pr.is_none() { hub.set_approved(owner, commit) } else { Ok(()) }).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
                 let merged = if let Some((base, count, head)) = ready
@@ -365,7 +369,6 @@ impl PendingCheck {
                 };
                 let next = match pr {
                     Some(n) => format!("PR #{n} merges on GitHub"),
-                    None if hub.pr_main_flow => PR_MAIN_FLOW.into(),
                     None if merged => format!("collab merges @{owner}'s branch now"),
                     None => format!("@{owner} can call ready"),
                 };

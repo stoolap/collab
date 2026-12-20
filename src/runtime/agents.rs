@@ -44,6 +44,7 @@ mod worktree;
 #[cfg(test)]
 pub(crate) use launch::STARTS;
 pub use launch::{keep_renamed, kept_renamed};
+pub(crate) use worktree::main_tree_at;
 pub use worktree::{
     BUILD_LIMIT, IDLE_BUILD, build_size, built_at, clean_builds, finish_tree, idle_for, main_tree, main_tree_git, remove_build, rename_free, rename_tree,
     workdir,
@@ -1556,12 +1557,13 @@ pub const ADVISOR_ACTION: &str = "\n\nIf it asks for work, plan it and add its t
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
 pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
 pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
+pub(crate) const PR_WAIT_UPDATED: &str = " updated a PR wait";
 pub(crate) const OPEN_TASKS: &str = " has open tasks";
 pub(crate) const SKILL_HINT_START: &str = " (use the ";
 pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
 
 fn saved_wake_header(head: &str) -> bool {
-    head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED) || head.ends_with(TASK_WAIT_ANSWERED) || head.ends_with(OPEN_TASKS)
+    [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS].iter().any(|suffix| head.ends_with(suffix))
 }
 
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {

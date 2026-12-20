@@ -248,7 +248,7 @@ mod tests {
         add(&hub, 2, "For @bob", None);
         hub.write(|s| s.set_task_wait(2, TaskWait::Task(1))).unwrap();
         hub.write(|s| s.drop_task(1, "bob", "Done", &mut String::new())).unwrap();
-        hub.release_task_wait(2, TaskWait::Task(1), "Task 1 ended.", None, None, true).unwrap();
+        hub.release_task_wait(2, TaskWait::Task(1), "Task 1 ended.", None, None, true, &|| false).unwrap();
         assert!(hub.prepare_idle_tasks(&agents).unwrap().is_none());
         let post = rx.try_recv().unwrap();
         assert_eq!(post.mentions, ["bob"]);

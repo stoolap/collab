@@ -411,6 +411,24 @@ fn shutdown_drains_a_write_without_waiting_for_an_idle_client() {
     drop(idle);
 }
 
+#[cfg(unix)]
+#[test]
+fn shutdown_accepts_a_socket_that_closed_before_its_thread_finished() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("socket"));
+    let (hub, mut server) = start(&paths).unwrap();
+    let (finish, hold) = mpsc::channel();
+    let mut accept = thread::spawn(move || hold.recv().unwrap());
+    std::mem::swap(&mut accept, &mut server.accept);
+    hub.stop_work();
+    ipc::wake_accept(&paths.sock).unwrap();
+    accept.join().unwrap();
+    let stopped = server.stop();
+    finish.send(()).unwrap();
+    stopped.unwrap();
+    server.close().unwrap();
+}
+
 /// What reading a tools/call's `_meta` costs, on Claude Code's line:
 /// `cargo test --release --lib call_meta_cost -- --ignored --nocapture`.
 #[test]
@@ -3653,6 +3671,34 @@ mod check_queue {
         hub.set_listener(tx);
         resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
         (hub, posts)
+    }
+
+    #[test]
+    fn a_saved_solo_local_check_does_not_approve_the_branch_in_pr_mode() {
+        let f = Fixture::with_person(None);
+        let root = &f.paths.root;
+        let commit = f.commit();
+        git(root, &["branch", "collab/ann", &commit]).unwrap();
+        std::fs::write(f.paths.data.join("check"), "git rev-parse HEAD").unwrap();
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let task = RawValue::from_string(r#"{"title":"check the branch","claim":true}"#.into()).unwrap();
+        assert!(!ann.call("task", Some(&task), "1", &go).1);
+        let done = RawValue::from_string(r#"{"id":1,"note":"branch"}"#.into()).unwrap();
+        super::super::tools::CUT_AFTER_DONE_WRITE.with(|cut| cut.set(true));
+        let (out, err) = ann.call("done", Some(&done), "2", &go);
+        assert!(err && out.contains("Test cut after the task write"), "{out}");
+
+        let db = Database::open(&f.paths.dsn).unwrap();
+        let hub = Arc::new(Hub::with_main_flow(Session::new(db).unwrap(), true).unwrap());
+        f.restarted.borrow_mut().push(hub.clone());
+        let (tx, posts) = mpsc::channel();
+        hub.set_listener(tx);
+        resume_checks(&hub, &root.clone().into(), &f.paths.data.clone().into());
+        let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert!(post.body.contains(PR_MAIN_FLOW) && !post.body.contains("approved"), "{}", post.body);
+        assert_eq!(hub.approved_at("ann"), None);
+        assert_eq!(hub.ready_at("ann"), None);
     }
 
     #[test]

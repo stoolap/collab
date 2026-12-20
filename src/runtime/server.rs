@@ -42,6 +42,7 @@ mod builds;
 mod checks;
 mod merge;
 mod news;
+pub(crate) mod pr_flow;
 pub(crate) mod project_check;
 mod review;
 mod task_waits;
@@ -102,6 +103,7 @@ pub struct Server {
     socket: std::path::PathBuf,
     accept: thread::JoinHandle<()>,
     due: thread::JoinHandle<()>,
+    pr_poll: Option<thread::JoinHandle<()>>,
     accept_wake: Option<ipc::AcceptWake>,
 }
 
@@ -117,6 +119,9 @@ impl Server {
         if self.accept_wake.is_none() && !self.accept.is_finished() {
             match ipc::wake_accept(&self.socket) {
                 Ok(wake) => self.accept_wake = Some(wake),
+                // The listener can close before its thread reports completion.
+                // close_with still checks that the thread exits by its deadline.
+                Err(e) if cfg!(unix) && e.kind() == io::ErrorKind::ConnectionRefused => {}
                 Err(e) if !self.accept.is_finished() => return Err(other(format!("wake listener at {}: {e}", self.socket.display()))),
                 Err(_) => {}
             }
@@ -146,6 +151,9 @@ impl Server {
         });
         self.accept_wake = None;
         let due = self.due.join();
+        if let Some(poll) = self.pr_poll.take() {
+            let _ = poll.join();
+        }
         self.hub.drain_work();
         if !before_db(accept.is_ok() && due.is_ok()) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "database checkpoint cancelled"));
@@ -199,6 +207,15 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
             }
         }
     })?;
+    let pr_poll = match hub.pr_main_flow.then(|| pr_flow::start(hub.clone(), paths.clone())).transpose() {
+        Ok(worker) => worker,
+        Err(e) => {
+            hub.stop_work();
+            let _ = due.join();
+            hub.drain_work();
+            return Err(e);
+        }
+    };
     let served = hub.clone();
     let served_db = db.clone();
     let accept = match thread::Builder::new().name("accept".into()).spawn(move || {
@@ -220,11 +237,14 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
         Err(e) => {
             hub.stop_work();
             let _ = due.join();
+            if let Some(poll) = pr_poll {
+                let _ = poll.join();
+            }
             hub.drain_work();
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, accept_wake: None }))
+    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake: None }))
 }
 
 /// The longest `open` waits for a lock no running collab holds.

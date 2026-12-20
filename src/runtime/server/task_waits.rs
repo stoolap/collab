@@ -54,12 +54,13 @@ fn merged(root: &Path, t: &WaitTarget, stop: &dyn Fn() -> bool) -> bool {
         && t.sha.as_deref().is_some_and(|sha| hub::in_head(root, sha, Duration::from_secs(3), stop) == Some(true))
 }
 
-fn finish(hub: &Hub, target: &WaitTarget, reason: &str, live: bool) -> stoolap::Result<()> {
+pub(super) fn finish(hub: &Hub, target: &WaitTarget, reason: &str, live: bool, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
     let wait = TaskWait::Task(target.id);
-    let ids = hub.read(|s| s.waiting_on_task(target.id))?;
-    let writer = if ids.is_empty() { None } else { taker(hub, SYSTEM, true) };
+    let Some(ids) = hub.read_until(stop, |s| s.waiting_on_task(target.id)).transpose()? else { return Ok(()) };
+    // The PR worker must not acquire a blocking lock to pick a fallback writer.
+    let writer = if ids.is_empty() || (hub.pr_main_flow && target.pr.is_some()) { None } else { taker(hub, SYSTEM, true) };
     for id in ids {
-        hub.release_task_wait(id, wait, reason, writer.as_deref(), Some(target), live)?;
+        hub.release_task_wait(id, wait, reason, writer.as_deref(), Some(target), live, stop)?;
     }
     Ok(())
 }
@@ -76,11 +77,15 @@ fn finish_closed(hub: &Hub, target: &WaitTarget, live: bool) -> stoolap::Result<
     let id = target.id;
     let why = match target.status.as_str() {
         "dropped" => format!("Task {id} was dropped."),
+        "done" if hub.pr_main_flow && !target.checking && target.pr.is_some() => {
+            hub.pr_poll.wake(false);
+            return Ok(());
+        }
         "done" if !target.checking && target.pr.is_some() => format!("Task {id} delivered a PR; Collab does not track its merge here."),
         "done" if !target.checking && (target.no_commit || target.sha.is_none()) => format!("Task {id} closed without a commit."),
         _ => return Ok(()),
     };
-    finish(hub, target, &why, live)
+    finish(hub, target, &why, live, &|| false)
 }
 
 pub(super) fn task_wait_merges(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool, live: bool) -> stoolap::Result<()> {
@@ -131,7 +136,7 @@ fn reconcile(hub: &Hub, root: &Path, target: &WaitTarget, stop: &dyn Fn() -> boo
     if stop() {
         return Ok(());
     }
-    if is_merged { finish(hub, target, &format!("Task {} merged.", target.id), live) } else { finish_closed(hub, target, live) }
+    if is_merged { finish(hub, target, &format!("Task {} merged.", target.id), live, stop) } else { finish_closed(hub, target, live) }
 }
 
 pub(crate) fn wait_answered(hub: &Hub, author: &str, reply: i64, body: &str) -> stoolap::Result<()> {
@@ -160,7 +165,7 @@ fn finish_reply(hub: &Hub, person: &str, question: i64, reply: i64, live: bool) 
             }
         } else {
             let (reason, writer) = prepare.get_or_init(|| (format!("Read reply #{reply} before starting."), taker(hub, SYSTEM, true)));
-            hub.release_task_wait(id, wait, reason, writer.as_deref(), None, live)?;
+            hub.release_task_wait(id, wait, reason, writer.as_deref(), None, live, &|| false)?;
         }
     }
     Ok(())

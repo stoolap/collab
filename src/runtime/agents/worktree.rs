@@ -151,7 +151,6 @@ pub fn main_tree(paths: &Paths) {
 /// directory and that HEAD, for a caller that bounds it: a merge, whose
 /// post-checkout hook can hang. None outside a git repository.
 pub fn main_tree_git(paths: &Paths) -> Option<(Command, PathBuf, String)> {
-    let dir = paths.data.join("main");
     let head = Command::new("git")
         .arg("-C")
         .arg(&paths.root)
@@ -161,13 +160,19 @@ pub fn main_tree_git(paths: &Paths) -> Option<(Command, PathBuf, String)> {
         .ok()
         .filter(|o| o.status.success())?;
     let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+    let (cmd, dir) = main_tree_at(paths, &head);
+    Some((cmd, dir, head))
+}
+
+pub(crate) fn main_tree_at(paths: &Paths, head: &str) -> (Command, PathBuf) {
+    let dir = paths.data.join("main");
     let mut cmd = Command::new("git");
     if dir.exists() {
-        cmd.arg("-C").arg(&dir).args(["checkout", "--quiet", "--force", "--detach", &head]);
+        cmd.arg("-C").arg(&dir).args(["checkout", "--quiet", "--force", "--detach", head]);
     } else {
-        cmd.arg("-C").arg(&paths.root).args(["worktree", "add", "--quiet", "--detach"]).arg(&dir).arg(&head);
+        cmd.arg("-C").arg(&paths.root).args(["worktree", "add", "--quiet", "--detach"]).arg(&dir).arg(head);
     }
-    Some((cmd, dir, head))
+    (cmd, dir)
 }
 
 /// How big a build may grow before a restart removes it.

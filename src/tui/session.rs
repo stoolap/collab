@@ -182,7 +182,9 @@ fn run_inner(
         })
         .transpose()?;
 
-    agents::main_tree(&paths);
+    if !hub.pr_main_flow {
+        agents::main_tree(&paths);
+    }
     // a /rename collab stopped in, finished: the members read before it
     // under their new names
     let renamed = finish_rename(&paths, &hub)?;

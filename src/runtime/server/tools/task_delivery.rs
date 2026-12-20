@@ -575,6 +575,9 @@ impl Conn {
                     parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
                 }
                 let _ = write!(b.text, "{verb} task {}", a.id);
+                if claim && self.hub.pr_main_flow {
+                    self.hub.pr_poll.wake(true);
+                }
                 // its directory for files it can make again, made now
                 if claim
                     && let Ok(root) = crate::platform::scratch::root(&self.data)

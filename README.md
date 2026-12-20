@@ -195,6 +195,31 @@ that delivery, but does not push, open, or merge the PR. `ready` and
 `/merge` do not merge a member's branch in this mode. The setting does
 not grant GitHub or tool permissions.
 
+Collab fetches `origin/main` at startup and on a task claim. The claim
+does not wait for the fetch. With a PR wait, Collab also fetches every
+five minutes. It checks GitHub when the remote main commit changes and
+at least once an hour while a PR is pending. It makes no periodic network
+calls without a PR wait. Collab only fast-forwards a clean checkout of
+`main`. If `main` has local commits not in `origin/main`, save them on
+another branch and reconcile `main` yourself before tracking resumes.
+
+After the PR merges and local `main` includes it, move the member branch
+before the next PR. In the member's worktree, replace `MEMBER` and `TASK`
+with the member name and task ID. Replace `PR_HEAD` with the **verified PR
+head SHA**, not GitHub's merge commit SHA. Start with a clean worktree:
+
+```sh
+git status --short
+git merge-base --is-ancestor PR_HEAD HEAD &&
+  git branch collab-pr-backup/MEMBER-TASK HEAD &&
+  git rebase --onto main PR_HEAD collab/MEMBER
+```
+
+If the ancestor check fails, stop and inspect the branch. The rebase
+replays only commits after `PR_HEAD`, so a regular merge, a squash merge,
+and a rebase merge do not replay the PR's changes. Push the next task to
+a new remote branch, not to the merged PR's branch.
+
 When a task finishes, its card shows what it cost. collab compares a
 held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three

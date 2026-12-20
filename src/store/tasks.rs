@@ -76,6 +76,7 @@ pub(crate) enum TaskWait {
 
 pub(crate) const WAIT_RELEASE: &str = "task.wait.release";
 pub(crate) const WAIT_REPLY: &str = "task.wait.reply";
+pub(crate) const PR_WAIT_CHANGE: &str = "task.wait.pr";
 pub(crate) const IDLE_TASK_WAKE: &str = "task.idle.wake";
 pub(crate) const IDLE_TASK_ADVISOR: &str = "task.idle.advisor";
 
@@ -94,6 +95,14 @@ pub(crate) struct WaitTarget {
     pub pr: Option<i64>,
     pub sha: Option<String>,
     pub checking: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum PrObservation<'a> {
+    Open,
+    Closed,
+    Different(&'a str),
+    Error(&'a str),
 }
 
 impl TaskWait {
@@ -116,6 +125,7 @@ impl TaskWait {
 
 const SET_WAIT: &str = "INSERT INTO task_waits (task, target_task, question, hold_after_reply) VALUES ($1, $2, $3, $4) \
                         ON CONFLICT (task) DO UPDATE SET target_task = $2, question = $3, hold_after_reply = $4, reply = NULL";
+const CLEAR_PR_OBSERVATION: &str = "DELETE FROM pr_task_observations WHERE task = $1";
 
 pub(crate) struct TaskNotice<'a> {
     pub task: i64,
@@ -206,11 +216,17 @@ impl Session {
 
     pub(crate) fn set_task_wait(&self, id: i64, wait: TaskWait) -> Result<()> {
         let (target, question, hold) = wait.fields();
-        self.db.execute(SET_WAIT, (id, target, question, hold)).map(drop)
+        let mut tx = self.db.begin()?;
+        tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
+        tx.execute(SET_WAIT, (id, target, question, hold))?;
+        tx.commit()
     }
 
     pub(crate) fn clear_task_wait(&self, id: i64) -> Result<()> {
-        self.db.execute("DELETE FROM task_waits WHERE task = $1", (id,)).map(drop)
+        let mut tx = self.db.begin()?;
+        tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
+        tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
+        tx.commit()
     }
 
     /// A path from the proposed target back to the waiting task would deadlock it.
@@ -303,6 +319,56 @@ impl Session {
             .collect()
     }
 
+    /// Save a changed observation and its durable wakes together. An OPEN
+    /// observation removes the failure without creating a wake.
+    pub(crate) fn save_pr_wait(&self, target: &WaitTarget, got: PrObservation<'_>, msg: i64, body: &str, about: &About) -> Result<(bool, bool)> {
+        let (Some(task), Some(pr), Some(approved)) = (about.task, target.pr, target.sha.as_deref()) else { return Ok((false, false)) };
+        let mut tx = self.db.begin()?;
+        let previous = tx
+            .query("SELECT state, head, error FROM pr_task_observations WHERE task = $1 AND pr = $2 AND approved = $3", (task, pr, approved))?
+            .next()
+            .map(|r| -> Result<_> {
+                let r = r?;
+                Ok((r.get::<String>(0)?, r.get::<Option<String>>(1)?, r.get::<Option<String>>(2)?))
+            })
+            .transpose()?;
+        let old = previous.as_ref().map_or(("open", None, None), |(s, h, e)| (s.as_str(), h.as_deref(), e.as_deref()));
+        let new = match got {
+            PrObservation::Open => ("open", None, None),
+            PrObservation::Closed => ("closed", None, None),
+            PrObservation::Different(head) => ("different", Some(head), None),
+            PrObservation::Error(why) => (old.0, old.1, Some(why)),
+        };
+        if new == old {
+            return Ok((false, false));
+        }
+        if new == ("open", None, None) {
+            tx.execute(CLEAR_PR_OBSERVATION, (task,))?;
+        } else {
+            tx.execute(
+                "INSERT INTO pr_task_observations (task, pr, approved, state, head, error) VALUES ($1, $2, $3, $4, $5, $6) \
+                 ON CONFLICT (task) DO UPDATE SET pr = $2, approved = $3, state = $4, head = $5, error = $6",
+                (task, pr, approved, new.0, new.1, new.2),
+            )?;
+        }
+        let notify = match got {
+            PrObservation::Open => false,
+            PrObservation::Error(_) => new.2 != old.2,
+            _ => (new.0, new.1) != (old.0, old.1),
+        };
+        if notify {
+            tx.execute(
+                INSERT_MESSAGE,
+                (msg, SYSTEM, "task", body, about.actor.as_deref(), about.task, None::<&str>, about.step.as_deref(), about.whom.as_deref()),
+            )?;
+            if about.whom.is_some() {
+                tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (msg,))?;
+            }
+        }
+        tx.commit()?;
+        Ok((true, notify))
+    }
+
     /// Clear one wait or mark its first held reply. Record the notices and deliveries in the same transaction.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn finish_task_wait(
@@ -333,6 +399,7 @@ impl Session {
         if changed == 0 {
             return Ok(false);
         }
+        tx.execute(CLEAR_PR_OBSERVATION, (task,))?;
         if reopen {
             tx.execute("UPDATE tasks SET idle_wake = NULL WHERE id = $1 AND idle_wake IS NOT NULL", (task,))?;
         }
@@ -868,6 +935,8 @@ impl Session {
                 (id, reason),
             )?;
         }
+        tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
+        tx.execute("DELETE FROM pr_task_observations WHERE task IN (SELECT task FROM task_waits WHERE target_task = $1)", (id,))?;
         tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
         tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "drop", body, about.actor.as_deref(), id, None::<&str>, about.step.as_deref(), about.whom.as_deref()))?;
         tx.commit()
@@ -1105,6 +1174,8 @@ impl Session {
         let mut tx = self.db.begin()?;
         let changed = statement.execute_in(&mut tx, args)? == 1;
         if changed {
+            tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
+            tx.execute("DELETE FROM pr_task_observations WHERE task IN (SELECT task FROM task_waits WHERE target_task = $1)", (id,))?;
             // Giving work back changes the owner, not a hold set for the author.
             tx.execute(
                 "DELETE FROM task_waits WHERE task = $1 AND (COALESCE(hold_after_reply, FALSE) = FALSE OR NOT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND status = 'open'))",
@@ -1280,6 +1351,7 @@ impl Session {
         let mut tx = self.db.begin()?;
         let changed = changed_tasks(self.drop_unfinished.query_in(&mut tx, (note,))?)?;
         tx.execute("DELETE FROM task_waits WHERE task IN (SELECT id FROM tasks WHERE status = 'dropped')", ())?;
+        tx.execute("DELETE FROM pr_task_observations WHERE task NOT IN (SELECT task FROM task_waits)", ())?;
         tx.commit()?;
         ids.extend(changed);
         Ok(())
@@ -1292,6 +1364,7 @@ impl Session {
         self.release_scheduled.execute_in(&mut tx, (owner,))?;
         let changed = changed_tasks(self.release.query_in(&mut tx, (owner,))?)?;
         for &id in &changed {
+            tx.execute(CLEAR_PR_OBSERVATION, (id,))?;
             tx.execute("DELETE FROM task_waits WHERE task = $1 AND COALESCE(hold_after_reply, FALSE) = FALSE", (id,))?;
         }
         tx.commit()?;

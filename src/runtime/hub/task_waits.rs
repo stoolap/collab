@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use super::*;
-use crate::store::{WAIT_RELEASE, WAIT_REPLY, WaitTarget};
+use crate::store::{PR_WAIT_CHANGE, PrObservation, WAIT_RELEASE, WAIT_REPLY, WaitTarget};
 
 /// Only a reply heading, not a reference in the body, answers a wait.
 pub(crate) fn reply_target(body: &str) -> Option<i64> {
@@ -24,12 +24,12 @@ pub(crate) fn reply_target(body: &str) -> Option<i64> {
     id.parse().ok()
 }
 
-pub(super) fn validate(st: &State, id: i64, new_parent: Option<i64>, wait: TaskWait, seen: i64) -> stoolap::Result<Result<(), String>> {
+pub(super) fn validate(st: &State, id: i64, new_parent: Option<i64>, wait: TaskWait, seen: i64, pr_mode: bool) -> stoolap::Result<Result<(), String>> {
     let s = &st.session;
     let why = match wait {
         TaskWait::Task(target) => match s.wait_target(target)? {
             None => format!("There is no task {target}."),
-            Some(t) if t.pr.is_some() => format!("Task {target} delivers a PR. Collab does not track its merge here."),
+            Some(t) if !pr_mode && t.pr.is_some() => format!("Task {target} delivers a PR. Collab does not track its merge here."),
             Some(t) if t.status == "dropped" => format!("Task {target} was dropped."),
             Some(t) if t.status == "done" && !t.checking && (t.no_commit || t.sha.is_none()) => format!("Task {target} is already complete."),
             _ if s.wait_cycle(id, target, new_parent)? => format!("Task {id} cannot wait for task {target}: it would create a cycle."),
@@ -55,6 +55,60 @@ pub(super) fn validate(st: &State, id: i64, new_parent: Option<i64>, wait: TaskW
 }
 
 impl Hub {
+    pub(crate) fn notice_pr_follow_error(&self, error: &str, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
+        if let Some(st) = self.lock_until(&self.state, stop) {
+            self.insert_locked(st, SYSTEM, "task", &format!("Could not follow origin/main: {error}"), None, None, &About::default())?;
+        }
+        Ok(())
+    }
+
+    fn is_pr_wait(&self, session: &Session, wait: Option<TaskWait>) -> stoolap::Result<bool> {
+        if self.pr_main_flow
+            && let Some(TaskWait::Task(target)) = wait
+        {
+            return Ok(session.wait_target(target)?.is_some_and(|t| t.pr.is_some()));
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn observe_pr_wait(&self, was: &WaitTarget, got: PrObservation<'_>, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
+        let (Some(pr), Some(st)) = (was.pr, self.lock_until(&self.state, stop)) else { return Ok(()) };
+        let wait = TaskWait::Task(was.id);
+        let ids = st.session.waiting_on_task(was.id)?;
+        drop(st);
+        for id in ids {
+            let Some(mut st) = self.lock_until(&self.state, stop) else { break };
+            if st.session.task_wait(id)? != Some(wait)
+                || !st.session.wait_target(was.id)?.is_some_and(|now| now.status == "done" && now.sha == was.sha && now.pr == was.pr && !now.checking)
+            {
+                continue;
+            }
+            let author = st.session.author(id)?;
+            let mut about = About::of(SYSTEM, Some(id), Some(PR_WAIT_CHANGE));
+            if valid_name(&author) && author != SYSTEM && st.person.as_deref() != Some(author.as_str()) {
+                about.whom = Some(author);
+            }
+            let body = match got {
+                PrObservation::Open => String::new(),
+                PrObservation::Closed => format!("PR #{pr} closed without a merge. Task {id} stays waiting."),
+                PrObservation::Different(head) => {
+                    let approved = was.sha.as_deref().unwrap_or_default();
+                    format!("PR #{pr} merged a different commit. Approved {approved}, merged {head}. Task {id} stays waiting.")
+                }
+                PrObservation::Error(why) => format!("{why} Task {id} stays waiting. The user can clear it with `/task-wait {id}`."),
+            };
+            if stop() {
+                break;
+            }
+            let (changed, notify) = st.session.save_pr_wait(was, got, st.next_msg, &body, &about)?;
+            st.board_ok &= !changed;
+            if notify {
+                self.publish_task_wakes(st, &body, &[about], true);
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn change_task_wait(
         &self,
         id: i64,
@@ -69,12 +123,13 @@ impl Hub {
         let author = st.session.author(id)?;
         let is_person = st.person.as_deref() == Some(who);
         let old = st.session.task_wait(id)?;
-        if matches!(old, Some(TaskWait::HeldReply { .. })) && who != author && !is_person {
+        let restricted = matches!(old, Some(TaskWait::HeldReply { .. })) || self.is_pr_wait(&st.session, old)?;
+        if restricted && who != author && !is_person {
             return Ok(Err(format!("Task {id}: only @{author} or the user can change this wait.")));
         }
         let has_task = owner.as_deref() == Some(who) || (status == "open" && author == who);
         let can_clear = has_task || author == who || role_of(&st.roles, who) == Some(Role::Advisor);
-        let author_replaces_hold = who == author && matches!(old, Some(TaskWait::HeldReply { .. }));
+        let author_replaces_hold = who == author && restricted;
         if !matches!(status.as_str(), "open" | "claimed") || !(is_person || if wait.is_some() { has_task || author_replaces_hold } else { can_clear }) {
             return Ok(Err(format!(
                 "Task {id}: only the owner or the author of an unclaimed task can set a wait. Its owner, author or an advisor can clear it."
@@ -87,7 +142,7 @@ impl Hub {
             return Ok(Err("The edit was stopped before it was saved.".into()));
         }
         if let Some(wait) = wait {
-            if let Err(why) = validate(&st, id, None, wait, seen)? {
+            if let Err(why) = validate(&st, id, None, wait, seen, self.pr_main_flow)? {
                 return Ok(Err(why));
             }
             st.session.set_task_wait(id, wait)?;
@@ -110,7 +165,7 @@ impl Hub {
         let Some(wait) = st.session.task_wait(id)? else { return Ok(None) };
         let Some((_, owner, ..)) = st.session.task(id)? else { return Ok(None) };
         let author = st.session.author(id)?;
-        let who = if matches!(wait, TaskWait::HeldReply { .. }) {
+        let who = if matches!(wait, TaskWait::HeldReply { .. }) || self.is_pr_wait(&st.session, Some(wait))? {
             if addressed(&st, &author) { format!("@{author} or the user") } else { "The user".into() }
         } else {
             match owner {
@@ -122,6 +177,7 @@ impl Hub {
         Ok(Some(format!("Task {id}: {reason}. {who} can clear the wait. Take another task.")))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn release_task_wait(
         &self,
         id: i64,
@@ -130,8 +186,9 @@ impl Hub {
         open_writer: Option<&str>,
         expected: Option<&WaitTarget>,
         live: bool,
+        stop: &dyn Fn() -> bool,
     ) -> stoolap::Result<()> {
-        let st = self.lock();
+        let Some(st) = self.lock_until(&self.state, stop) else { return Ok(()) };
         let Some((status, owner, title, _)) = st.session.task(id)? else { return Ok(()) };
         if !matches!(status.as_str(), "open" | "claimed") {
             return st.session.clear_task_wait(id);
@@ -147,6 +204,9 @@ impl Hub {
         let to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
         let body = format!("Task {id} is no longer waiting. {outcome}");
         let notices = wait_notices(id, SYSTEM, to);
+        if stop() {
+            return Ok(());
+        }
         self.publish_wait(st, id, wait, None, &body, &notices, live, status == "open")
     }
 

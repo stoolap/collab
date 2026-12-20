@@ -59,6 +59,7 @@ pub(crate) use review::Check;
 pub struct Hub {
     state: Mutex<State>,
     pub(crate) pr_main_flow: bool,
+    pub(crate) pr_poll: super::server::pr_flow::Poll,
     pub(crate) api_spend: std::sync::Arc<crate::openai_accounting::pricing::Ledger>,
     pub(crate) openai_selection: Mutex<crate::harness::openai::auth::Selection>,
     wake: Condvar,
@@ -442,6 +443,7 @@ impl Hub {
         let idle_tasks = idle_tasks::IdleTasks::recover(&session)?;
         Ok(Hub {
             pr_main_flow,
+            pr_poll: Default::default(),
             api_spend: Default::default(),
             openai_selection: Default::default(),
             state: Mutex::new(State {
@@ -700,7 +702,7 @@ impl Hub {
         let id = st.next_task;
         let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
         if let Some(wait) = wait {
-            if let Err(why) = task_waits::validate(&st, id, parent, wait, seen)? {
+            if let Err(why) = task_waits::validate(&st, id, parent, wait, seen, self.pr_main_flow)? {
                 return Ok(Err(why));
             }
             st.session.add_waiting_task(id, title, author, parent, criteria.as_deref(), wait)?;
@@ -969,6 +971,11 @@ impl Hub {
     /// tasks, to go on with them when collab starts again.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Release);
+        self.stop_pr_poll();
+    }
+
+    pub(crate) fn stop_pr_poll(&self) {
+        self.pr_poll.stop();
     }
 
     pub fn is_stopping(&self) -> bool {
