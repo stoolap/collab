@@ -140,6 +140,9 @@ fn known_reads_pass_in_a_protected_directory() {
         "for m in sol opus; do echo \"== $m\"; rm $m/x; done",
         "for m in sol opus; do echo \"== $m\" > $m.log; done",
         "for m in sol opus; do cat $m/*.rs; done",
+        // an item makes no option: -r would read past what recursive saw
+        "for m in r n; do grep -$m key ..; done",
+        "for m in recursive count; do grep --$m key ..; done",
         // an item in a program's text makes it write: checked as written
         "for m in sol opus; do sed -n \"1p;w $m\" x; done",
         "for m in p w; do sed -n \"1$m out\" x; done",

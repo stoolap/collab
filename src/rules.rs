@@ -1255,10 +1255,15 @@ fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, mut safe_path: imp
     let Some((&name, rest)) = args.split_first() else { return false };
     // the command as each loop item makes it: `$m` and `${m}`, alone or in
     // a word ("== $m", ../$m/src), become the literal item, and the whole
-    // command is checked again as written (a sed or awk program too)
+    // command is checked again as written (a sed or awk program too). A
+    // word with the variable makes no option (`-$m`): the caller judged
+    // the options (`recursive`) before the items were in
     if let Some((var, items)) = var
         && rest.iter().any(|arg| arg.contains('$'))
     {
+        if rest.iter().any(|arg| arg.contains('$') && arg.starts_with('-')) {
+            return false;
+        }
         return items.iter().all(|w| {
             matches!(w, Word::Text(item, _) if !item.starts_with('-') && {
                 let words: Vec<String> = rest.iter().map(|arg| put_item(arg, var, item)).collect();
