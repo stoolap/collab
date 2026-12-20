@@ -31,14 +31,46 @@ export async function verifyMemberSheet({ corpus, evaluate, send, shots, capture
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
     return evaluate(inspect);
   }
-  async function captureTop(label) {
-    if (!shots) return;
+  async function scrollBy(deltaY) {
     const { x, y } = await evaluate(`(() => { const rect = ${panel}.querySelector('.cb-scroll-view').getBoundingClientRect();
       return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }; })()`);
-    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY: -2000 });
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
     await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+  }
+  async function captureTop(label) {
+    if (!shots) return;
+    await scrollBy(-2000);
     assert.equal(await evaluate(`${panel}.querySelector('.cb-scroll-view').scrollTop`), 0, label);
     await capture(label);
+  }
+  async function checkEnd(width, label) {
+    const measure = `(() => {
+      const panel = ${panel}, view = panel.querySelector('.cb-scroll-view');
+      const bottom = panel.closest('.cb-ov-card').getBoundingClientRect().bottom;
+      const row = view.lastElementChild.getBoundingClientRect();
+      return { gap: bottom - row.bottom, top: bottom - row.top, viewportGap: bottom - view.getBoundingClientRect().bottom,
+        remaining: view.scrollHeight - view.scrollTop - view.clientHeight };
+    })()`;
+    const atEnd = async () => {
+      const { gap, viewportGap, remaining } = await evaluate(measure);
+      assert.ok(Math.abs(gap - 16) <= 1 && Math.abs(viewportGap) <= 1 && remaining <= 1, `${label}: ${gap}px after last row, ${viewportGap}px after viewport, ${remaining}px left to scroll`);
+    };
+    await scrollBy(2000);
+    await atEnd();
+    await scrollBy(-32);
+    const { gap, top } = await evaluate(measure);
+    assert.ok(gap < 0 && top > 0, `${label}: a partially scrolled row crosses the panel edge`);
+    await scrollBy(2000);
+    await atEnd();
+
+    const { body: { sf, s } } = corpusScene(corpus, `browser-member-sheet-working-${width}`).findLast(record => record.verb === "f");
+    const stream = "layer.member.details.stream", id = `${stream}.new-tool`;
+    const tool = { id, k: "tool", p: { name: "read", title: "@pebble · Read", target: "exports/headers.csv", targetKind: "path", status: "done", frame: "inline" } };
+    await evaluate(`window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf, s: s + 1, ops: [["add", id, stream, null, tool]] } })})`);
+    await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
+    assert.equal(await evaluate(`${panel}.querySelector('.cb-scroll-view').lastElementChild.dataset.id`), id, label);
+    await atEnd();
+    if (shots) await capture(`${label}-end`);
   }
   for (const width of [1440, 390]) for (const dark of [false, true]) for (const state of ["working", "waiting", "idle"]) {
     const label = `member-sheet-${state}-${width}-${dark ? "dark" : "light"}`;
@@ -88,10 +120,13 @@ export async function verifyMemberSheet({ corpus, evaluate, send, shots, capture
       assert.deepEqual(session.noChips, unchanged, `${label}: no MCP chips leave the rows in place`);
     }
     await captureTop(label);
+    if (state === "working") await checkEnd(width, label);
   }
   const short = await show("working", 390, true, 520);
   assert.ok(short.inside && short.moved > 0 && short.height >= 160 && short.overflow <= 1, JSON.stringify(short));
   await captureTop("member-sheet-working-390-short-dark");
+  await checkEnd(390, "member-sheet-working-390-short-dark");
+  await show("working", 390, true, 520);
   const from = await evaluate(`(${panel}.querySelector('button[aria-label="Close"]').focus(), window.recordingSent.length)`);
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 });
   await send("Input.dispatchKeyEvent", { type: "keyUp", code: "Escape", key: "Escape", windowsVirtualKeyCode: 27 });
@@ -102,5 +137,5 @@ export async function verifyMemberSheet({ corpus, evaluate, send, shots, capture
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   assert.ok(await evaluate(`${root}.activeElement?.matches('textarea.cb-ime')`), "Escape returns the member sheet's focus to the composer");
   await evaluate("window.recording.dispose()");
-  console.log("Chromium: member sheet states, panel actions, scroll threshold and 160 px floor passed");
+  console.log("Chromium: member sheet states, panel actions, scroll threshold, 160 px floor and 16 px end space passed");
 }

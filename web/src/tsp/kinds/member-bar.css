@@ -304,7 +304,7 @@
 .cb-member-row-label:has(> .cb-member-session) { display: flex; align-items: baseline; gap: var(--theme-space-6); }
 .cb-member-session { flex: 1; min-inline-size: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--theme-space-4); }
 .cb-member-sheet > .cb-scroll { flex: 1; min-block-size: min(160px, 100%); }
-.cb-member-sheet > .cb-scroll > .cb-scroll-view { flex: 1; }
+.cb-member-sheet > .cb-scroll > .cb-scroll-view { flex: 1; padding-block-end: var(--theme-space-16); }
 .cb-member-sheet > .cb-scroll > .cb-scroll-view.up { mask-image: linear-gradient(transparent, black var(--theme-space-12)); }
 .cb-member-sheet > .cb-scroll > .cb-scroll-view > :not(.cb-member-sheet-lead) { margin-inline: var(--theme-space-14); }
 .cb-member-sheet > .cb-scroll > .cb-scroll-view > :first-child:not(.cb-member-sheet-lead) { margin-block-start: var(--theme-space-8); }
