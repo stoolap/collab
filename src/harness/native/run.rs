@@ -24,6 +24,11 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+pub enum Images {
+    One(String),
+    Pair([Vec<u8>; 2]),
+}
+
 use super::permit::{self, Decision};
 use super::{Call, Output, Tools, group, image, patch, shell};
 use crate::mcp_tools::{OPENAI, Pinned};
@@ -227,7 +232,7 @@ pub fn offers_jobs(specs: &str) -> bool {
 /// These calls do not change state. A current read advances the cursor;
 /// only a page of older messages can be read without a journal entry.
 pub(crate) fn unkept(name: &str, before: Option<i64>) -> bool {
-    matches!(name, "query" | "view_image") || (name == "read" && before.is_some())
+    matches!(name, "query" | "view_image" | "compare_shots") || (name == "read" && before.is_some())
 }
 
 /// The output of call `name` that started and has no result: it is not
@@ -293,7 +298,7 @@ impl Runner<'_> {
     /// Call `p`, its use and result told: a command or patch through
     /// `permit` and `calls`, an image read, any other tool collab's. With
     /// the image's data URL, which only the request carries.
-    pub fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<String>) {
+    pub fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<Images>) {
         self.run_with_args(p, mode, emit, |_, _| {})
     }
 
@@ -304,7 +309,7 @@ impl Runner<'_> {
         mode: &str,
         emit: &mut dyn FnMut(AgentEvent),
         prepare: impl FnOnce(&str, &mut Value),
-    ) -> (Output, Option<String>) {
+    ) -> (Output, Option<Images>) {
         let mut args: Value = match serde_json::from_str(if p.args.is_empty() { "{}" } else { &p.args }) {
             Ok(v) => v,
             Err(e) => return (error(format!("{} refused: the arguments are not JSON: {e}", p.name)), None),
@@ -322,6 +327,10 @@ impl Runner<'_> {
         };
         emit(AgentEvent::ToolUse { id: p.id.clone(), name, input });
         let (out, image) = match &*p.name {
+            "compare_shots" => match self.tools.compare_shots(&args, self.dir, mode, self.provider, self.stop) {
+                Ok(result) => (Output { text: result.text, is_error: false }, result.previews.filter(|_| self.no_images.is_none()).map(Images::Pair)),
+                Err(why) => (error(format!("compare_shots refused: {why}")), None),
+            },
             "view_image" => match self.no_images {
                 Some(why) => (error(format!("view_image refused: {why}.")), None),
                 None => match image::view(
@@ -353,7 +362,7 @@ impl Runner<'_> {
                         }
                     },
                 ) {
-                    Ok((said, url)) => (Output { text: said, is_error: false }, Some(url)),
+                    Ok((said, url)) => (Output { text: said, is_error: false }, Some(Images::One(url))),
                     Err(why) => (error(format!("view_image refused: {why}")), None),
                 },
             },

@@ -2,6 +2,72 @@ use super::*;
 use crate::runtime::hub::Pays;
 
 #[test]
+fn compare_shots_returns_two_images_or_paths_by_mcp_tool_set() {
+    use serde_json::{Value, json};
+    fn png(path: &Path, sample: u8) {
+        let mut encoder = png::Encoder::new(std::fs::File::create(path).unwrap(), 1, 1);
+        encoder.set_color(png::ColorType::Grayscale);
+        let mut writer = encoder.write_header().unwrap();
+        writer.write_image_data(&[sample]).unwrap();
+        writer.finish().unwrap();
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    let (hub, server) = start(&paths).unwrap();
+    let shots = paths.data.join("shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    let a = shots.join("a.png");
+    let b = shots.join("b.png");
+    let outside = tempfile::tempdir().unwrap();
+    let outside_path = outside.path().join("outside.png");
+    png(&a, 0);
+    png(&b, 255);
+    png(&outside_path, 255);
+    for (name, mode, images) in [("ann", "managed compare-shots", true), ("bob", "acp compare-shots", false), ("old", "managed task-edits", false)] {
+        let socket = ipc::connect(&paths.sock).unwrap();
+        ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
+        let mut tx = socket.try_clone().unwrap();
+        writeln!(tx, "collab-hello {name} {mode}").unwrap();
+        let mut rx = BufReader::new(socket);
+        let mut call = |id: u32, method: &str, params| {
+            writeln!(tx, "{}", json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params})).unwrap();
+            let mut line = String::new();
+            rx.read_line(&mut line).unwrap();
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(reply["id"], id);
+            reply["result"].clone()
+        };
+        let list = call(1, "tools/list", json!({}));
+        let offered = list["tools"].as_array().unwrap().iter().any(|tool| tool["name"] == "compare_shots");
+        assert_eq!(offered, mode.ends_with("compare-shots"));
+        let result = call(2, "tools/call", json!({"name":"compare_shots", "arguments":{"before":a,"after":b}}));
+        let content = result["content"].as_array().unwrap();
+        if !offered {
+            assert_eq!(result["isError"], true);
+            continue;
+        }
+        assert_eq!(content.len(), if images { 3 } else { 1 });
+        let text = content[0]["text"].as_str().unwrap();
+        assert!(text.contains("Changed pixels: 1"), "{text}");
+        for line in text.lines().skip(1) {
+            assert!(Path::new(line.split_once(": ").unwrap().1).is_file());
+        }
+        for image in &content[1..] {
+            assert_eq!(image["type"], "image");
+            assert_eq!(image["mimeType"], "image/png");
+            assert!(image["data"].as_str().unwrap().starts_with("iVBORw0KGgo"));
+        }
+        let same = call(3, "tools/call", json!({"name":"compare_shots", "arguments":{"before":a,"after":a}}));
+        assert_eq!(same["content"], json!([{"type":"text","text":"Same pixels (1x1)."}]));
+        let denied = call(4, "tools/call", json!({"name":"compare_shots", "arguments":{"before":a,"after":outside_path}}));
+        assert_eq!(denied["isError"], true);
+        assert!(denied["content"][0]["text"].as_str().unwrap().contains("outside Collab's readable screenshot locations"));
+    }
+    server.close().unwrap();
+    drop(hub);
+}
+
+#[test]
 fn native_question_mcp_returns_before_the_user_and_recovers_across_restart() {
     use crate::store::questions::Answer;
     use serde_json::{Value, json};

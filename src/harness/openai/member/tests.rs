@@ -137,6 +137,7 @@ fn own_of(
         instructions,
         job_status: has_function(&specs, "job_status"),
         task_edits: has_task_edits(&specs),
+        compare_shots: has_function(&specs, "compare_shots"),
         specs,
         questions,
         no_images: None,
@@ -1267,7 +1268,7 @@ fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
     assert_eq!(kept_tools(None).get(), tools(false, false).get());
     assert_eq!(kept_tools(Some("not json".into())).get(), tools(false, false).get());
     assert!(!has_questions(&kept_tools(None)));
-    assert!(has_questions(&tools_with(true, false, &[], true, false, false)));
+    assert!(has_questions(&tools_with(true, false, &[], true, false, false, false)));
 }
 
 #[test]
@@ -1817,7 +1818,8 @@ fn a_new_job_status_session_sends_its_tool_and_keeps_the_cache_key() {
     crate::store::init_schema(&db).unwrap();
     let store = Session::new(db.clone()).unwrap();
     let session = "job-status-session";
-    let (_, specs, _) = prompt(&store, session, &[], || (BASE.into(), tools_with(true, false, &[], false, true, true))).unwrap();
+    let (_, specs, _) = prompt(&store, session, &[], || (BASE.into(), tools_with(true, false, &[], false, true, true, true))).unwrap();
+    assert!(has_function(&specs, "compare_shots"));
     assert!(has_function(&specs, "job_status"));
     assert!(has_task_edits(&specs));
     assert!(!has_function(&kept_tools(None), "job_status"));
@@ -1837,6 +1839,54 @@ fn a_new_job_status_session_sends_its_tool_and_keeps_the_cache_key() {
     let outcomes: Vec<_> = got[1]["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output" && i["call_id"] == "j1").collect();
     assert_eq!(outcomes.len(), 1);
     assert!(outcomes[0]["output"].as_str().unwrap().contains("job_status refused"));
+}
+
+#[test]
+fn native_compare_shots_sends_the_summary_and_two_images_in_one_output() {
+    use super::super::turn::tests::{answer, calls, server_on};
+    use crate::platform::paths::Paths;
+    use crate::runtime::{hub::Hub, server::Local};
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    paths.make_data().unwrap();
+    let shots = paths.data.join("shots");
+    std::fs::create_dir_all(&shots).unwrap();
+    for (name, sample) in [("a.png", 0), ("b.png", 255)] {
+        let file = std::fs::File::create(shots.join(name)).unwrap();
+        let mut writer = png::Encoder::new(file, 1, 1);
+        writer.set_color(png::ColorType::Grayscale);
+        let mut writer = writer.write_header().unwrap();
+        writer.write_image_data(&[sample]).unwrap();
+        writer.finish().unwrap();
+    }
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db.clone()).unwrap()).unwrap());
+    let store = Session::new(db.clone()).unwrap();
+    let (_, specs, _) = prompt(&store, "s1", &[], || (BASE.into(), tools_with(true, false, &[], false, false, false, true))).unwrap();
+    let args = json!({"before": shots.join("a.png"), "after": shots.join("b.png")});
+    let (url, got) = server_on(vec![Some(calls("cmp", "compare_shots", args)), Some(answer("done"))], true);
+    let (tx, _events) = mpsc::channel();
+    let (mut own, mut items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
+    own.collab = Collab(Some(Local::join(hub, &paths, "ann").unwrap()));
+    let (_, answers) = mpsc::channel();
+    let settings = Settings { model: "gpt-test", effort: None, mode: "default", window: None };
+    assert!(turn(&mut own, (Some("compare"), None, None), &[], &settings, &mut items, &answers, &AtomicBool::new(false), &mut |_| {}));
+    let got = got.lock().unwrap();
+    let outputs: Vec<_> = got[1]["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call_output").collect();
+    assert_eq!(outputs.len(), 1);
+    assert_eq!(outputs[0]["call_id"], "cmp");
+    assert_eq!(got[1]["prompt_cache_key"], "s1");
+    assert_eq!(got[1]["tools"], serde_json::from_str::<Value>(specs.get()).unwrap());
+    let parts = outputs[0]["output"].as_array().unwrap();
+    assert_eq!(parts.len(), 3);
+    assert!(parts[0]["text"].as_str().unwrap().contains("Changed pixels: 1"));
+    for image in &parts[1..] {
+        assert_eq!(image["type"], "input_image");
+        assert!(image["image_url"].as_str().unwrap().starts_with("data:image/png;base64,"));
+    }
+    assert_ne!(parts[1]["image_url"], parts[2]["image_url"]);
 }
 
 #[test]
@@ -1862,7 +1912,7 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
         let (url, http) = server_on(vec![Some(calls("q1", "ask", json!({"questions": questions}))), Some(answer("asked")), Some(answer("continued"))], true);
         let (tx, _events) = mpsc::channel();
         let store = Session::new(db.clone()).unwrap();
-        let fresh = || (BASE.to_owned(), tools_with(true, false, &[], true, false, false));
+        let fresh = || (BASE.to_owned(), tools_with(true, false, &[], true, false, false, false));
         let (_, kept, _) = prompt(&store, "s1", &[], fresh).unwrap();
         let (mut own, mut items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
         own.collab = Collab(Some(Local::join(hub.clone(), &paths, "ann").unwrap()));
@@ -2213,7 +2263,7 @@ fn a_new_session_s_first_turn_offers_the_approved_mcp_tools() {
     assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
     let mcp = super::super::turn::mcp_specs(&own.specs);
     assert_eq!(mcp, [super::super::turn::mcp_spec("mcp__fixture__fixture_echo", &echo())]);
-    assert_eq!(own.specs.get(), tools_with(true, false, &mcp, false, false, false).get());
+    assert_eq!(own.specs.get(), tools_with(true, false, &mcp, false, false, false, false).get());
     assert_eq!(own.store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(own.specs.get()));
 }
 

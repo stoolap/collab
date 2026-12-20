@@ -60,6 +60,10 @@ pub struct Output {
 pub trait Tools: Send {
     fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output;
 
+    fn compare_shots(&self, _args: &Value, _dir: &std::path::Path, _mode: &str, _provider: &str, _stop: &AtomicBool) -> Result<shots::Comparison, String> {
+        Err("Collab's screenshot tool is not here.".into())
+    }
+
     /// The store kept the result of the last call, or could not: what the
     /// call read is read only once its result is kept.
     fn kept(&mut self, _kept: bool) {}

@@ -117,7 +117,7 @@ fn kept_tools(kept: Option<String>) -> Box<RawValue> {
 /// `tools_with` no MCP tool: a session's tools before its first turn
 /// offers them.
 fn tools(images: bool, web: bool) -> Box<RawValue> {
-    tools_with(images, web, &[], false, false, false)
+    tools_with(images, web, &[], false, false, false, false)
 }
 
 /// The tools the model is given: its own (view_image if `images`), then
@@ -125,8 +125,8 @@ fn tools(images: bool, web: bool) -> Box<RawValue> {
 /// then `mcp`, the MCP tools' specs; then the service's web search if
 /// `web`. Made the same for a turn, a turn in plan mode and a side
 /// question, so the prompt cache serves all.
-fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_status: bool, task_edits: bool) -> Box<RawValue> {
-    let mut collab: Vec<Value> = prompt::collab_tools(images, questions, task_edits)
+fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_status: bool, task_edits: bool, compare_shots: bool) -> Box<RawValue> {
+    let mut collab: Vec<Value> = prompt::collab_tools(images, questions, task_edits, compare_shots)
         .iter()
         .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
         .collect();
@@ -168,6 +168,7 @@ struct Own {
     questions: bool,
     job_status: bool,
     task_edits: bool,
+    compare_shots: bool,
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
     rejected_images: super::turn::RejectedImages,
@@ -400,7 +401,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
         let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
         let instructions = prompt::instructions_with_skills(&instruction_base(web, true), l.name, l.place, l.dir, &l.paths.root, skills.prompt());
-        (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some(), items.is_empty(), items.is_empty()))
+        (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some(), items.is_empty(), items.is_empty(), items.is_empty()))
     })?;
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -425,6 +426,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         instructions,
         job_status: has_function(&specs, "job_status"),
         task_edits,
+        compare_shots: has_function(&specs, "compare_shots"),
         specs,
         questions,
         no_images: None,
@@ -920,7 +922,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
         emit(AgentEvent::Text(format!("[collab] {note}\n")));
     }
     let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
-    let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp, own.questions, own.job_status, own.task_edits);
+    let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp, own.questions, own.job_status, own.task_edits, own.compare_shots);
     // a start before this one may have kept an offer: this one replaces it
     if specs.get() != own.specs.get() {
         if let Err(e) = own.store.prompt_set(&own.session, &own.instructions, Some(specs.get())) {
@@ -982,7 +984,10 @@ fn turn(
         instructions: &mut own.instructions,
         specs: &mut own.specs,
         fresh: &|web, mcp| {
-            (instructions(&own.name, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, own.questions, own.job_status, own.task_edits))
+            (
+                instructions(&own.name, &own.place, &own.dir, &own.root, web, sources),
+                tools_with(true, web, mcp, own.questions, own.job_status, own.task_edits, own.compare_shots),
+            )
         },
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,

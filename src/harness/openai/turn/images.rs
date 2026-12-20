@@ -18,13 +18,16 @@ struct Image<'a> {
     call_id: &'a str,
     #[serde(rename = "type")]
     kind: &'a str,
-    output: [ImagePart<'a>; 1],
+    #[serde(borrow)]
+    output: Vec<ImagePart<'a>>,
 }
 
 #[derive(Deserialize)]
 struct ImagePart<'a> {
     #[serde(rename = "type")]
     kind: &'a str,
+    #[serde(default)]
+    text: Option<std::borrow::Cow<'a, str>>,
 }
 
 #[derive(Serialize)]
@@ -32,7 +35,7 @@ pub(super) struct Replacement<'a> {
     #[serde(rename = "type")]
     kind: &'static str,
     call_id: &'a str,
-    output: &'static str,
+    output: std::borrow::Cow<'a, str>,
 }
 
 fn image(raw: &RawValue) -> Option<Image<'_>> {
@@ -41,7 +44,7 @@ fn image(raw: &RawValue) -> Option<Image<'_>> {
         return None;
     }
     let image: Image<'_> = serde_json::from_str(text).ok()?;
-    (image.kind == "function_call_output" && image.output[0].kind == "input_image").then_some(image)
+    (image.kind == "function_call_output" && image.output.iter().any(|part| part.kind == "input_image")).then_some(image)
 }
 
 fn digest(raw: &RawValue) -> String {
@@ -66,10 +69,15 @@ impl RejectedImages {
     }
 
     pub(super) fn replacement<'a>(&self, raw: &'a RawValue) -> Option<Replacement<'a>> {
-        let call = image(raw)?.call_id;
+        let Image { call_id, output, .. } = image(raw)?;
         let withheld = *self.0.get(&digest(raw))?;
         let text = if withheld { WITHHELD } else { REFUSED };
-        Some(Replacement { kind: "function_call_output", call_id: call, output: text })
+        let output = output
+            .into_iter()
+            .find(|part| part.kind == "input_text")
+            .and_then(|part| part.text)
+            .map_or_else(|| text.into(), |text| format!("Images withheld.\n{text}").into());
+        Some(Replacement { kind: "function_call_output", call_id, output })
     }
 
     /// A new projection, if any. The index refers to the actual slice

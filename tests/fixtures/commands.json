@@ -2,7 +2,7 @@
   "claude": {
     "args": [
       "--mcp-config",
-      "{\"mcpServers\":{\"collab\":{\"command\":\"<exe>\",\"args\":[\"mcp\",\"--as\",\"ann\",\"--managed\",\"--task-edits\",\"/w\"],\"alwaysLoad\":true}}}",
+      "{\"mcpServers\":{\"collab\":{\"command\":\"<exe>\",\"args\":[\"mcp\",\"--as\",\"ann\",\"--managed\",\"--compare-shots\",\"/w\"],\"alwaysLoad\":true}}}",
       "--settings",
       "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"'<exe>' hook '/w/.collab' 'ann'\"}]}]},\"skillListingMaxDescChars\":500,\"showThinkingSummaries\":true}",
       "--append-system-prompt",

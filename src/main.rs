@@ -927,6 +927,9 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         [m, flag, rest @ ..] if flag == "--task-edits" && m == "--managed" => (Some("managed task-edits"), rest),
         [m, flag, rest @ ..] if flag == "--task-edits" && m == "--btw" => (Some("btw task-edits"), rest),
         [m, flag, rest @ ..] if flag == "--task-edits" && m == "--acp" => (Some("acp task-edits"), rest),
+        [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--managed" => (Some("managed compare-shots"), rest),
+        [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--btw" => (Some("btw compare-shots"), rest),
+        [m, flag, rest @ ..] if flag == "--compare-shots" && m == "--acp" => (Some("acp compare-shots"), rest),
         [m, rest @ ..] if matches!(m.as_str(), "--managed" | "--acp" | "--btw") => (Some(&m[2..]), rest),
         _ => (None, rest),
     };

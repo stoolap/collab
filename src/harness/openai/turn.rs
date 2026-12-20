@@ -46,7 +46,7 @@ use crate::harness::native::plan::{plan_line, proposed, unplanned};
 pub(super) use crate::harness::native::prompt::SUMMARY;
 pub(super) use crate::harness::native::run::unkept;
 pub use crate::harness::native::run::{Answered, Live, unknown};
-use crate::harness::native::run::{Pending, Runner, error};
+use crate::harness::native::run::{Images, Pending, Runner, error};
 pub use crate::harness::now_ms;
 #[cfg(all(test, unix))]
 pub(super) use compact::WINDOW;
@@ -409,7 +409,7 @@ fn is_user(raw: &RawValue) -> bool {
 fn read_only(p: &Pending) -> bool {
     let args = || serde_json::from_str::<Value>(&p.args).ok();
     match p.name.as_str() {
-        "query" | "view_image" | "job_status" => true,
+        "query" | "view_image" | "job_status" | "compare_shots" => true,
         "read" => args().is_some_and(|a| a["before"].is_i64()),
         "shell" => args().is_some_and(|a| {
             a["run_in_background"].as_bool() != Some(true)
@@ -427,7 +427,7 @@ impl Member<'_> {
 
     /// Runs call `p` in `mode` as `native::run` does, with this member's
     /// session, store and tools; an MCP call by the spec its tools hold.
-    fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<String>) {
+    fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<Images>) {
         let specs: &RawValue = self.specs;
         let spec_of = |name: &str| mcp_specs(specs).into_iter().find(|t| t["name"] == name);
         let mut runner = Runner {
@@ -850,7 +850,15 @@ impl Member<'_> {
                 };
                 // an image goes as codex's view_image gives it: the output's content
                 let output = match image {
-                    Some(url) => serde_json::json!([{"type": "input_image", "image_url": url, "detail": "high"}]),
+                    Some(Images::One(url)) => serde_json::json!([{"type": "input_image", "image_url": url, "detail": "high"}]),
+                    Some(Images::Pair(images)) => {
+                        let [before, after] = images.map(|bytes| {
+                            let mut url = "data:image/png;base64,".to_owned();
+                            crate::text::base64(&bytes, &mut url);
+                            serde_json::json!({"type": "input_image", "image_url": url, "detail": "high"})
+                        });
+                        Value::Array(vec![serde_json::json!({"type": "input_text", "text": out.text}), before, after])
+                    }
                     None => Value::String(out.text),
                 };
                 items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": output})));

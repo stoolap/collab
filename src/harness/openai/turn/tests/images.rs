@@ -81,6 +81,29 @@ fn image_pair(id: &str) -> [Box<RawValue>; 2] {
 }
 
 #[test]
+fn a_refused_comparison_keeps_its_summary_and_paths_in_the_next_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let mut items = Vec::from(image_pair("comparison"));
+    items[0] = item(&serde_json::json!({"type":"function_call","call_id":"comparison","name":"compare_shots","arguments":"{}"}));
+    let summary = "Changed pixels: 1.\nBefore preview: /tmp/b.png\nAfter preview: /tmp/a.png";
+    items[1] = item(&serde_json::json!({"type":"function_call_output","call_id":"comparison","output":[
+        {"type":"input_text","text":summary},
+        {"type":"input_image","image_url":"data:image/png;base64,AAAA"},
+        {"type":"input_image","image_url":"data:image/png;base64,AAAB"}
+    ]}));
+    let saved = texts(&items);
+    store.items_add("s1", &items).unwrap();
+    let (url, got) = server_on(vec![Some(refusal(r#"{"error":{"code":"image_parse_error"}}"#)), Some(answer("ok"))], true);
+    let mut login = super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+    let r = turn_with_login("s1", items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), &mut login, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    let got = got.lock().unwrap();
+    assert_eq!(output(&got[1], "comparison"), format!("Images withheld.\n{summary}"));
+    assert_eq!(kept(&store)[..saved.len()], saved);
+}
+
+#[test]
 fn an_unlocated_refusal_withholds_only_unaccepted_images() {
     let dir = tempfile::tempdir().unwrap();
     let store = db();

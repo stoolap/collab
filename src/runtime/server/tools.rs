@@ -123,7 +123,10 @@ impl Conn {
             return self.forward(id_str, call, b);
         }
         if call.name == "ask" && self.questions {
-            return self.ask_async(id_str, call.arguments, b);
+            return self.tool_async(id_str, call.arguments, false, b);
+        }
+        if call.name == "compare_shots" && self.query == mcp::Query::CompareShots {
+            return self.tool_async(id_str, call.arguments, true, b);
         }
         let ok = match self.tool(call, id_str, Some(jobs), None, b) {
             Ok(Some(ok)) => ok,
@@ -152,17 +155,32 @@ impl Conn {
         }
     }
 
-    /// Read MCP cancellation and connection close while the question waits
-    /// for the hub. The answer to the user is not part of this request.
-    fn ask_async(self: &Arc<Self>, id: &str, raw: Option<&RawValue>, b: &mut Bufs) {
+    /// Read cancellation and connection close while a question waits for
+    /// the hub or a screenshot comparison works on the image.
+    fn tool_async(self: &Arc<Self>, id: &str, raw: Option<&RawValue>, shots: bool, b: &mut Bufs) {
         let conn = self.clone();
         let key = id.to_owned();
         let raw = raw.map(ToOwned::to_owned);
         let work = self.hub.question_call(&self.name);
         let stop = work.stop.clone();
         self.forwarding().push((key.clone(), stop.clone()));
-        let spawned = thread::Builder::new().name("ask".into()).spawn(move || {
+        let spawned = thread::Builder::new().name(if shots { "compare_shots" } else { "ask" }.into()).spawn(move || {
+            let mut previews = None;
             let (mut text, ok) = match conn.hub.admit() {
+                Some(_work) if shots => {
+                    let tree = conn.data.join("worktrees").join(&conn.name);
+                    let dir = if tree.is_dir() { &tree } else { conn.root.as_ref() };
+                    let provider = if conn.acp { "antigravity" } else { "claude" };
+                    match args(raw.as_deref()).map_err(|e| e.to_string()).and_then(|a| conn.compare_shots(&a, dir, "default", provider, &work.stop)) {
+                        Ok(result) => {
+                            if !conn.acp {
+                                previews = result.previews;
+                            }
+                            (result.text, true)
+                        }
+                        Err(why) => (why, false),
+                    }
+                }
                 Some(_work) => conn.ask(raw.as_deref(), Some(&work.stop)).unwrap_or_else(|e| (e, false)),
                 None => ("Collab is closing.".into(), false),
             };
@@ -178,13 +196,77 @@ impl Conn {
                 text.insert_str(0, RESTART_WAITS);
             }
             let mut out = Vec::new();
-            mcp::tool_text(&mut out, &key, &text, !ok);
+            if let Some(images) = previews {
+                mcp::tool_images(&mut out, &key, &text, &images);
+            } else {
+                mcp::tool_text(&mut out, &key, &text, !ok);
+            }
             conn.write(&out);
         });
         if let Err(e) = spawned {
             self.forwarding().retain(|(_, flag)| !Arc::ptr_eq(flag, &stop));
-            mcp::tool_text(&mut b.out, id, &format!("Cannot send the question: {e}"), true);
+            let what = if shots { "start the comparison" } else { "send the question" };
+            mcp::tool_text(&mut b.out, id, &format!("Cannot {what}: {e}"), true);
         }
+    }
+
+    pub(super) fn compare_shots(
+        &self,
+        args: &serde_json::Value,
+        dir: &Path,
+        mode: &str,
+        provider: &str,
+        stop: &AtomicBool,
+    ) -> Result<crate::harness::native::shots::Comparison, String> {
+        use crate::harness::native::{permit, shots};
+        use crate::platform::scratch;
+        let stopped = || stop.load(Ordering::Acquire) || self.hub.is_stopping();
+        if stopped() {
+            return Err("The person stopped the turn.".into());
+        }
+        let path = |key| args.get(key).and_then(serde_json::Value::as_str).ok_or_else(|| format!("{key} must be a PNG path."));
+        let (before, after) = (path("before")?, path("after")?);
+        let check = |path: &Path| {
+            let input = serde_json::json!({"file_path": path});
+            match crate::rules::verdict(&self.data, Some(&self.name), "Read", &input, dir, self.codex, false) {
+                Some(crate::rules::Verdict::Deny(why, rule)) => {
+                    crate::rules::refusals::record(&self.data, &self.name, provider, "compare_shots", &input, rule, &why);
+                    Err(format!("collab's rule: {why}"))
+                }
+                Some(crate::rules::Verdict::Ask(why)) => Err(why),
+                None => Ok(()),
+            }
+        };
+        check(Path::new(before))?;
+        check(Path::new(after))?;
+        let scratch = scratch::root(&self.data)?;
+        let own = dir.canonicalize().ok();
+        let mut result = shots::compare(before, after, dir, &self.data, &stopped, &mut |path, inside| {
+            check(path)?;
+            if inside
+                || own.as_ref().is_some_and(|root| path.starts_with(root))
+                || path.starts_with(&scratch)
+                || ["main", "attachments"].iter().any(|name| self.data.join(name).canonicalize().is_ok_and(|root| path.starts_with(root)))
+            {
+                return Ok(());
+            }
+            if self.codex
+                && permit::decide(&self.data, (&self.name, provider), dir, mode, "view_image", &serde_json::json!({"path": path})) == permit::Decision::Allow
+            {
+                return Ok(());
+            }
+            Err("This path is outside Collab's readable screenshot locations.".into())
+        })?;
+        if result.previews.is_some() {
+            let task = self.session.latest_claim(&self.name).map_err(|e| e.to_string())?;
+            let folder = match task {
+                Some(id) => scratch::task_dir(&scratch, &self.name, id),
+                None => scratch::member_dir(&scratch, &self.name),
+            }
+            .map_err(|e| e.to_string())?;
+            shots::keep_previews(&mut result, &folder, &stopped)?;
+        }
+        Ok(result)
     }
 
     fn ask(&self, raw: Option<&RawValue>, stop: Option<&AtomicBool>) -> Result<(String, bool), String> {

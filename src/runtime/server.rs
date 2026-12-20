@@ -422,14 +422,28 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let (name, mode) = match hello.trim_end().split_once(' ') {
         Some((
             n,
-            m @ ("managed" | "managed ask" | "managed asks" | "managed refusals" | "managed task-edits" | "acp" | "acp task-edits" | "btw" | "btw ask"
-            | "btw asks" | "btw refusals" | "btw task-edits"),
+            m @ ("managed"
+            | "managed ask"
+            | "managed asks"
+            | "managed refusals"
+            | "managed task-edits"
+            | "acp"
+            | "acp task-edits"
+            | "btw"
+            | "btw ask"
+            | "btw asks"
+            | "btw refusals"
+            | "btw task-edits"
+            | "managed compare-shots"
+            | "acp compare-shots"
+            | "btw compare-shots"),
         )) => (n, m),
         _ => (hello.trim_end(), ""),
     };
-    let acp = matches!(mode, "acp" | "acp task-edits");
+    let acp = mode.starts_with("acp");
     let managed = mode.starts_with("managed") || acp;
     let query = match mode {
+        _ if mode.ends_with(" compare-shots") => mcp::Query::CompareShots,
         _ if mode.ends_with(" task-edits") => mcp::Query::TaskEdits,
         _ if acp || mode.ends_with(" refusals") => mcp::Query::Refusals,
         _ if mode.ends_with(" asks") => mcp::Query::Asks,
@@ -465,7 +479,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         acp,
         questions,
         query,
-        task_edits: query == mcp::Query::TaskEdits,
+        task_edits: matches!(query, mcp::Query::TaskEdits | mcp::Query::CompareShots),
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),
@@ -542,6 +556,17 @@ pub struct Local {
 }
 
 impl Local {
+    pub(crate) fn compare_shots(
+        &self,
+        args: &serde_json::Value,
+        dir: &Path,
+        mode: &str,
+        provider: &str,
+        stop: &AtomicBool,
+    ) -> Result<crate::harness::native::shots::Comparison, String> {
+        let Some(_work) = self.conn.hub.admit() else { return Err("Collab is closing.".into()) };
+        self.conn.compare_shots(args, dir, mode, provider, stop)
+    }
     /// Member `name` joins. Its read is a Codex member's: a change to
     /// review comes as its git command, as compaction keeps no tool output.
     pub fn join(hub: Arc<Hub>, paths: &Paths, name: &str) -> io::Result<Local> {

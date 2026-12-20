@@ -71,6 +71,23 @@ pub fn tool_text(out: &mut Vec<u8>, id: &str, text: &str, is_error: bool) {
     out.push(b'\n');
 }
 
+pub(crate) fn tool_images(out: &mut Vec<u8>, id: &str, text: &str, images: &[Vec<u8>; 2]) {
+    out.extend_from_slice(br#"{"jsonrpc":"2.0","id":"#);
+    out.extend_from_slice(id.as_bytes());
+    out.extend_from_slice(br#", "result":{"content":[{"type":"text","text":"#);
+    string(out, text);
+    out.push(b'}');
+    let mut data = String::new();
+    for image in images {
+        data.clear();
+        crate::text::base64(image, &mut data);
+        out.extend_from_slice(br#",{"type":"image","mimeType":"image/png","data":"#);
+        string(out, &data);
+        out.push(b'}');
+    }
+    out.extend_from_slice(b"]}}\n");
+}
+
 /// Writes `s` as a JSON string.
 pub fn string(out: &mut Vec<u8>, s: &str) {
     serde_json::to_writer(&mut *out, s).expect("writing to a Vec cannot fail");
@@ -198,9 +215,12 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
             Query::BeforeAsks => before_asks(tools),
             Query::Asks => tools.iter_mut().filter(|t| t["name"] == "query").for_each(|t| t["description"] = QUERY_BEFORE_REFUSALS.into()),
             Query::Refusals => {}
-            Query::TaskEdits => with_task_edits(tools),
+            Query::TaskEdits | Query::CompareShots => with_task_edits(tools),
         }
         with_task_waits(tools);
+        if query == Query::CompareShots {
+            tools.push(serde_json::from_str(crate::harness::native::shots::SPEC).expect("compare_shots spec is JSON"));
+        }
     }
     list.to_string()
 }
@@ -212,6 +232,7 @@ pub enum Query {
     Asks,
     Refusals,
     TaskEdits,
+    CompareShots,
 }
 
 /// query's description before the refusals table, byte for byte.

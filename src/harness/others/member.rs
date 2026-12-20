@@ -134,14 +134,14 @@ fn message(v: &Value) -> Box<RawValue> {
 
 /// The tools the model is given, as Chat Completions takes them: a command
 /// and a patch, then collab's in `mcp::TOOLS`'s order, but `wait` and, with
-/// no `questions`, `ask`. No image tool: no image goes to an endpoint.
+/// no `questions`, `ask`. A shot comparison returns paths, not images.
 fn tools(questions: bool, job_status: bool) -> io::Result<Box<RawValue>> {
     let mut own: Vec<Value> = serde_json::from_str(&format!("[{}]", prompt::OWN_TOOLS)).map_err(io::Error::other)?;
     if job_status {
         own.push(serde_json::from_str(prompt::JOB_STATUS).map_err(io::Error::other)?);
     }
     let own = own.iter().map(|t| (&t["name"], &t["description"], &t["parameters"]));
-    let collab = prompt::collab_tools(true, questions, job_status);
+    let collab = prompt::collab_tools(true, questions, job_status, job_status);
     let list: Vec<Value> = own
         .chain(collab.iter().map(|t| (&t["name"], &t["description"], &t["inputSchema"])))
         .map(|(name, description, parameters)| json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}))

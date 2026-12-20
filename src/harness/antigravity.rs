@@ -116,10 +116,14 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
     let system = format!("{}\n\n{}", brief(l.name), l.place);
     const TASK_EDITS: &str = "\ncollab tool set: task edits";
-    let task_edits =
-        previous.is_none() || std::fs::read_to_string(crate::runtime::agents::prompt_file(l.paths, l.name)).is_ok_and(|prompt| prompt.ends_with(TASK_EDITS));
+    const COMPARE_SHOTS: &str = "\ncollab tool set: task edits compare shots";
+    let kept = previous.and_then(|_| std::fs::read_to_string(crate::runtime::agents::prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
+    let compare_shots = previous.is_none() || kept.ends_with(COMPARE_SHOTS);
+    let task_edits = kept.ends_with(TASK_EDITS);
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
-    if task_edits {
+    if compare_shots {
+        args.push(json!("--compare-shots"));
+    } else if task_edits {
         args.push(json!("--task-edits"));
     }
     args.push(json!(l.paths.root));
@@ -189,7 +193,9 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     for key in keys {
         let _ = write!(prompt, "\nproject settings: {key}");
     }
-    if task_edits {
+    if compare_shots {
+        prompt.push_str(COMPARE_SHOTS);
+    } else if task_edits {
         prompt.push_str(TASK_EDITS);
     }
     Ok(Started { proc: Box::new(client), prompt: Some(prompt), resuming: previous.is_some() })

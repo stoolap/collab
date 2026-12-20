@@ -1083,6 +1083,12 @@ impl Session {
         Ok(Some(SentBack { by: text(r, 0).to_owned(), sha, msg: int(r, 3) }))
     }
 
+    /// The highest numbered task the member currently holds.
+    pub(crate) fn latest_claim(&self, owner: &str) -> Result<Option<i64>> {
+        let mut rows = self.db.query("SELECT id FROM tasks WHERE owner = ? AND status = 'claimed' ORDER BY id DESC LIMIT 1", (owner,))?;
+        if rows.advance() { Ok(Some(int(rows.current_row(), 0))) } else { rows.error().map_or(Ok(None), Err) }
+    }
+
     /// Task `id`'s status, owner, title and the task it is part of, if it exists.
     pub fn task(&self, id: i64) -> Result<Option<TaskRow>> {
         let mut rows = self.task_get.query((id,))?;

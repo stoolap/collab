@@ -480,7 +480,7 @@ fn antigravity_fake_agent() {
     assert_eq!(p["mcpServers"][0]["name"], "collab");
     assert_eq!(p["mcpServers"][0]["args"][0], "mcp");
     assert_eq!(p["mcpServers"][0]["args"][3], "--acp");
-    assert_eq!(p["mcpServers"][0]["args"][4] == "--task-edits", !load);
+    assert_eq!(p["mcpServers"][0]["args"][4] == "--compare-shots", !load);
     let system = p["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap();
     assert!(system.ends_with("Fixture member place.") && system.contains("Change files with edit_file and write_file,"));
     let cwd = Path::new(p["cwd"].as_str().unwrap());

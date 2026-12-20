@@ -33,6 +33,30 @@ pub struct Comparison {
     pub previews: Option<[Vec<u8>; 2]>,
 }
 
+pub(crate) const SPEC: &str = r#"{"name":"compare_shots","description":"Compare two readable PNG files. Return the changed pixels and two previews, or say the pixels are the same.","inputSchema":{"type":"object","properties":{"before":{"type":"string"},"after":{"type":"string"}},"required":["before","after"],"additionalProperties":false}}"#;
+
+/// Give text-only routes stable paths. Each file is published atomically, so
+/// reopening a call cannot expose half of a preview.
+pub(crate) fn keep_previews(result: &mut Comparison, dir: &Path, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+    let Some(previews) = &result.previews else { return Ok(()) };
+    use sha2::{Digest, Sha256};
+    use std::io::Write as _;
+    for (kind, bytes) in ["Before", "After"].into_iter().zip(previews) {
+        check_stop(stopped)?;
+        let path = dir.join(format!("shot-{:x}.png", Sha256::digest(bytes)));
+        let save = || -> std::io::Result<()> {
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            file.write_all(bytes)?;
+            check_stop(stopped).map_err(std::io::Error::other)?;
+            file.persist(&path)?;
+            Ok(())
+        };
+        save().map_err(|e| format!("Cannot save preview: {e}"))?;
+        result.text.push_str(&format!("\n{kind} preview: {}", path.display()));
+    }
+    Ok(())
+}
+
 pub fn compare(
     before: &str,
     after: &str,
@@ -155,7 +179,8 @@ fn compare_pixels(a: &Image, b: &Image, stopped: &dyn Fn() -> bool) -> Result<Co
         let rect = Rect { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
         let limit = if 2 * rect.w * rect.h > ar.w * ar.h { WIDE_PREVIEW_EDGE } else { PREVIEW_EDGE };
         let share = f64::from(count) * 100.0 / f64::from(ar.w * ar.h);
-        (format!("{sizes} Changed pixels: {count} ({share:.4}%). Bounds: x={x0}, y={y0}, {}.", rect.size()), rect, rect, limit)
+        let share = if share < 0.0001 { "<0.0001".into() } else { format!("{share:.4}") };
+        (format!("{sizes} Changed pixels: {count} ({share}%). Bounds: x={x0}, y={y0}, {}.", rect.size()), rect, rect, limit)
     };
     let (a, size_a) = preview(a, ra, limit, stopped)?;
     let (b, size_b) = preview(b, rb, limit, stopped)?;

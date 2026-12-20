@@ -149,6 +149,10 @@ impl Tools for Collab {
         Output { text, is_error }
     }
 
+    fn compare_shots(&self, args: &Value, dir: &Path, mode: &str, provider: &str, stop: &AtomicBool) -> Result<super::shots::Comparison, String> {
+        self.0.as_ref().ok_or("Collab's screenshot tool is not here.")?.compare_shots(args, dir, mode, provider, stop)
+    }
+
     fn kept(&mut self, kept: bool) {
         if let Some(local) = &mut self.0 {
             local.kept(kept);
@@ -170,7 +174,7 @@ pub const BASE: &str = "You are a coding agent in a terminal. You work in a git 
 /// (collab runs the member) and, without `questions`, `ask`. Without
 /// `images`, a session from before view_image, the list of before the
 /// asks table, as it is from then too.
-pub fn collab_tools(images: bool, questions: bool, task_edits: bool) -> Vec<Value> {
+pub fn collab_tools(images: bool, questions: bool, task_edits: bool, compare_shots: bool) -> Vec<Value> {
     let mut list: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap_or_default();
     let Some(list) = list["tools"].as_array_mut() else { return Vec::new() };
     if !images {
@@ -182,6 +186,9 @@ pub fn collab_tools(images: bool, questions: bool, task_edits: bool) -> Vec<Valu
     }
     if task_edits {
         crate::runtime::mcp::with_task_edits(list);
+    }
+    if compare_shots && let Ok(spec) = serde_json::from_str(super::shots::SPEC) {
+        list.push(spec);
     }
     std::mem::take(list)
 }
