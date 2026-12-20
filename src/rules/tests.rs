@@ -69,6 +69,9 @@ fn known_reads_pass_in_a_protected_directory() {
         r#"for f in a b; do printf '%s\n' "$f"; done"#,
         "check() { date -u; df -h /; }; check",
         "git archive -o /tmp/collab-rules-archive.tar HEAD",
+        "git -C ../../main archive HEAD web",
+        "git archive --format=tar HEAD web src/tui/logo.svg | wc -c",
+        "git -C ../../main archive --output=/tmp/old.tar HEAD web",
         "git clone --no-hardlinks --no-checkout . /tmp/collab-rules-clone",
     ] {
         assert!(check(&format!("cd ../../main && {command}")).is_none(), "{command}");
@@ -86,6 +89,12 @@ fn known_reads_pass_in_a_protected_directory() {
         "git remote set-url origin something",
         "git archive -o result.tar HEAD",
         "git archive --remote=origin -o /tmp/result.tar HEAD",
+        "git archive --remote=origin HEAD web",
+        "git archive --exec=other --remote=origin HEAD",
+        "git archive --format=tar.gz HEAD web",
+        "git archive --output=result.tar HEAD web",
+        "git archive --output=../../trust.tar HEAD",
+        "git archive HEAD web > web.tar",
         "git clone --no-hardlinks --no-checkout . ../bob/clone",
         "git clone --reference . . /tmp/collab-clone",
         "git clone --shared . /tmp/collab-clone",

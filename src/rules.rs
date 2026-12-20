@@ -1560,6 +1560,8 @@ fn git_reads(args: &[&str]) -> bool {
             rest.contains(&"--check")
                 && it.all(|a| !a.starts_with('-') || matches!(a, "--check" | "--stat" | "--numstat" | "--summary" | "-R" | "--reverse") || git_strip(a))
         }
+        // to standard output; a file it writes is git_scratch_output's
+        "archive" => git_archive(rest) == Some(None),
         "worktree" => it.next() == Some("list"),
         "stash" => matches!(it.next(), Some("list" | "show")),
         _ => false,
@@ -1580,11 +1582,7 @@ fn simple_remote(arg: &str) -> bool {
 fn git_scratch_output<'a>(args: &'a [&'a str]) -> Option<&'a str> {
     let (sub, rest) = git_parts(args).ok()?;
     match (sub, rest) {
-        ("archive", ["-o" | "--output", dest, tree] | ["--format=tar" | "--format=zip", "-o" | "--output", dest, tree])
-            if !tree.starts_with('-') && (dest.ends_with(".tar") || dest.ends_with(".zip")) =>
-        {
-            Some(dest)
-        }
+        ("archive", _) => git_archive(rest)?.filter(|dest| dest.ends_with(".tar") || dest.ends_with(".zip")),
         ("clone", ["--no-hardlinks", "--no-checkout", source, dest] | ["--no-checkout", "--no-hardlinks", source, dest])
             if !source.starts_with('-') && !source.contains(':') && (source.starts_with('/') || source.starts_with('.')) =>
         {
@@ -1592,6 +1590,26 @@ fn git_scratch_output<'a>(args: &'a [&'a str]) -> Option<&'a str> {
         }
         _ => None,
     }
+}
+
+/// A local git archive of a tree and its paths, in tar or zip (other
+/// formats may run a configured filter program): Some(None) when it goes
+/// to standard output, Some(Some(file)) for its -o or --output file. None
+/// for --remote, --exec or any other option.
+fn git_archive<'a>(rest: &[&'a str]) -> Option<Option<&'a str>> {
+    let mut dest = None;
+    let mut tree = false;
+    let mut it = rest.iter().copied();
+    while let Some(a) = it.next() {
+        match a {
+            "--format=tar" | "--format=zip" => {}
+            "-o" | "--output" if dest.is_none() => dest = Some(it.next()?),
+            _ if a.starts_with("--output=") && dest.is_none() => dest = a.strip_prefix("--output="),
+            _ if a.starts_with('-') => return None,
+            _ => tree = true,
+        }
+    }
+    (tree && !dest.is_some_and(|d: &str| d.is_empty() || d.starts_with('-'))).then_some(dest)
 }
 
 /// The other member's branch (collab/alice) git's `args` name, when they
