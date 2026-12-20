@@ -31,6 +31,7 @@ pub use crate::store::SYSTEM;
 use crate::store::{Measured, OpenPoll, Session, TaskWait};
 pub use crate::text::local_time;
 
+mod open_questions;
 mod plan_delegation;
 mod polls;
 mod questions;
@@ -1021,7 +1022,8 @@ impl Hub {
 
     /// Takes back `author`'s message `id`: no `read` shows it any more.
     pub fn unpost(&self, id: i64, author: &str) -> stoolap::Result<()> {
-        self.lock().session.unpost(id, author)
+        let st = self.lock();
+        if st.person.as_deref() == Some(author) { st.session.unpost_question_reply(id, author, reply_target) } else { st.session.unpost(id, author) }
     }
 
     /// Like `post`, but writes nothing and returns `None` when someone other
@@ -1103,6 +1105,8 @@ impl Hub {
             st.report.record_post(id);
         } else if kind == "plan" && about.step.is_some() {
             st.session.post_plan(id, author, body, about)?;
+        } else if let Some(change) = open_questions::change(st.person.as_deref(), id, author, kind, body) {
+            st.session.post_with_question(id, author, kind, body, about, change)?;
         } else {
             st.session.post(id, author, kind, body, about)?;
         }

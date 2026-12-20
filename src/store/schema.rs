@@ -22,6 +22,10 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS member_palette (slot INTEGER PRIMARY KEY CHECK (slot BETWEEN 0 AND 9), name TEXT NOT NULL UNIQUE)",
     "CREATE TABLE IF NOT EXISTS renames (id INTEGER PRIMARY KEY AUTO_INCREMENT, old TEXT NOT NULL, new TEXT NOT NULL, at TIMESTAMP NOT NULL DEFAULT NOW())",
     "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, author TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, at TIMESTAMP DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS open_questions (question INTEGER PRIMARY KEY, asker TEXT NOT NULL, person TEXT NOT NULL, \
+     preview TEXT NOT NULL, at TIMESTAMP NOT NULL, closed_by INTEGER NOT NULL DEFAULT 0)",
+    "CREATE INDEX IF NOT EXISTS open_questions_asker ON open_questions (asker, person, closed_by, question)",
+    "CREATE INDEX IF NOT EXISTS open_questions_person ON open_questions (person, closed_by, question)",
     "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', owner TEXT, author TEXT NOT NULL, note TEXT)",
     "CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)",
     "CREATE INDEX IF NOT EXISTS tasks_owner ON tasks (owner)",

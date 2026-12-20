@@ -63,7 +63,7 @@ fn news_inner(session: &Session, name: &str, members: &[String], since: i64, aut
 /// The board only when it changed since the reader in `slot` last read it.
 /// A Codex reader (`codex`) is given a change's git command, not its diff.
 /// The changes it took: a read not written gives them back.
-pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut String) -> stoolap::Result<Vec<Change>> {
+pub(super) fn digest(hub: &Hub, name: &str, slot: usize, codex: bool, news: &str, out: &mut String) -> stoolap::Result<Vec<Change>> {
     out.push_str("Online: ");
     let start = out.len();
     hub.online(out);
@@ -75,6 +75,7 @@ pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut 
         out.push_str("(none)\n");
     }
     out.push_str(news);
+    hub.member_open_questions(name, out)?;
     // the change collab asked this member to review, so it need not dig
     // it out of git; a Codex member gets the command that shows it, as
     // its compaction keeps a wake's text whole but drops a tool's output
@@ -101,7 +102,7 @@ pub fn read_for(hub: &Arc<Hub>, name: &str, codex: bool) -> Option<(String, Read
     let members = hub.members();
     let last = hub.read(|s| news_inner(s, name, &members, since, true, &mut news)).ok()?;
     let mut out = String::new();
-    let changes = digest(hub, slot, codex, &news, &mut out).ok()?;
+    let changes = digest(hub, name, slot, codex, &news, &mut out).ok()?;
     Some((out, hub.mark_seen(slot, since, last).carrying(changes)))
 }
 

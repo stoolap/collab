@@ -34,6 +34,7 @@ use crate::openai_accounting::{Usage, pricing::Ledger};
 mod asks;
 mod mcp_offers;
 mod member_palette;
+pub(crate) mod open_questions;
 pub(crate) use mcp_offers::{ACP_CALL, acp_scope};
 pub use mcp_offers::{Offered, mcp_calls, move_calls};
 mod openai;
@@ -1275,6 +1276,7 @@ impl Session {
             "UPDATE votes SET voter = $2 WHERE voter = $1",
             "UPDATE polls SET author = $2 WHERE author = $1",
             "UPDATE pending_questions SET member = $2 WHERE member = $1",
+            "UPDATE open_questions SET asker = $2 WHERE asker = $1",
             "UPDATE messages SET whom = $2 WHERE kind = 'ask' AND whom = $1",
             if undo {
                 "DELETE FROM renames WHERE id = (SELECT MAX(id) FROM renames WHERE old = $2 AND new = $1)"

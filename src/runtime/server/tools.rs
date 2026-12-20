@@ -996,7 +996,7 @@ impl Conn {
     pub(super) fn digest(&self, out: &mut String, read: &mut Option<hub::ReadMark>) -> stoolap::Result<()> {
         let mut news = String::new();
         self.news(&mut news, read)?;
-        let changes = digest(&self.hub, self.slot, self.codex, &news, out)?;
+        let changes = digest(&self.hub, &self.name, self.slot, self.codex, &news, out)?;
         // with no message in it too: a reply not written gives the board
         // and the changes back
         let mark = read.take().unwrap_or_else(|| self.hub.mark_own_read(self.slot, i64::MIN));
