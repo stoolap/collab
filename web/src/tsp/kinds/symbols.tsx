@@ -78,6 +78,11 @@ export function Icon({ name: value }: { name: unknown }) {
   return name && Object.hasOwn(icons, name) ? glyphs.get(icons[name]) ?? null : null;
 }
 
+export function AwardStar({ className, label }: { className?: string; label?: string }) {
+  return <span className={className ? `cb-award-star ${className}` : "cb-award-star"}
+    role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}><Icon name="star" /></span>;
+}
+
 const toolIcons: Readonly<Record<string, string>> = {
   bash: "square-terminal", shell: "square-terminal", read: "file-text", write: "file-plus", edit: "pen",
   grep: "search", glob: "search", search: "search", find: "sparkle", ls: "folder", web: "globe", fetch: "globe", browser: "globe",

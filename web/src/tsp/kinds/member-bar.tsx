@@ -5,7 +5,7 @@ import { opener, returnFocus, type Opener } from "../input/return-focus";
 import { useStore } from "../view";
 import { clamp01, useNow } from "./motion";
 import { Scroll } from "./panes";
-import { Icon } from "./symbols";
+import { AwardStar, Icon } from "./symbols";
 import { useTrayChildren } from "./tray";
 import { EmptyTaskStrip } from "./work";
 
@@ -22,7 +22,7 @@ function Capsule({ card, child, useNodeValue, star, ...attrs }: Pick<NodeView, "
   const name = `@${card.ref}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}`;
   return <button {...attrs} className="cb-member-capsule" type="button" data-member={card.ref} data-status={card.status}
     data-waiting={card.waiting || undefined} aria-label={star ? `${name}, member of the day` : name}>
-    <span className="cb-member-avatar">{child(part(card, "avatar"))}{star && <span className="cb-member-star" aria-hidden="true"><Icon name="star" /></span>}</span>
+    <span className="cb-member-avatar">{child(part(card, "avatar"))}{star && <AwardStar className="cb-member-star" />}</span>
     <span className="cb-member-name">{card.ref}</span>
     <span className="cb-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>
       <i style={{ "--cb-member-share": Math.min(1, value ?? 0) } as CSSProperties} /></span>
@@ -441,7 +441,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
       <MemberDetails card={card} popup detailId={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue}
         honour={winner?.name === card.ref && <div className="cb-member-detail-section cb-member-award">
-          <strong><Icon name="star" />Member of the day</strong>
+          <strong><AwardStar />Member of the day</strong>
           <span>{number(winner.firstPass)} of {number(winner.merged)} merges passed their first review today.</span>
           <button type="button" className="cb-link" onClick={() => command("open-performance")}>Open Performance</button>
         </div>}

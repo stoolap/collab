@@ -276,6 +276,40 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
   await verifyUsagePerformance(base, browser, initial, shots);
 }
 
+const awardPaint = star => star.evaluate(el => {
+  const { fill, stroke } = getComputedStyle(el);
+  return { fill, stroke };
+});
+
+function awardContrast(star, surface) {
+  return star.evaluate((el, surface) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const ctx = canvas.getContext("2d");
+    const paint = color => {
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+    };
+    const luminance = () => {
+      const rgb = ctx.getImageData(0, 0, 1, 1).data;
+      return [0.2126, 0.7152, 0.0722].reduce((sum, weight, i) => {
+        const c = rgb[i] / 255;
+        return sum + weight * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    };
+    const base = el.closest(surface);
+    const layers = [];
+    for (let element = base; element; element = element.parentElement) layers.push(getComputedStyle(element).backgroundColor);
+    paint("white");
+    layers.reverse().forEach(paint);
+    if (surface === ".cb-member-capsule") paint(getComputedStyle(base, "::before").backgroundColor);
+    const background = luminance();
+    paint(getComputedStyle(el).stroke);
+    const edge = luminance();
+    return (Math.max(background, edge) + 0.05) / (Math.min(background, edge) + 0.05);
+  }, surface);
+}
+
 async function verifyUsagePerformance(base, browser, initial, shots) {
   const id = "layer.spend", data = `${id}.performance`, bar = "layer.member-bar";
   const mark = seed => ({ seed, variant: "pixel" });
@@ -308,6 +342,14 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         };
         await first.waitFor();
         assert.match(await first.innerText(), /cedar/);
+        const bandStar = section.locator(".cb-perf-winner .cb-award-star .ico");
+        const rowStar = first.getByRole("img", { name: "Member of the day" }).locator(".ico");
+        assert.deepEqual(await awardPaint(rowStar), await awardPaint(bandStar));
+        if (colorScheme === "light") {
+          const contrast = await awardContrast(bandStar, ".cb-perf-winner");
+          assert.ok(contrast >= 3, `Performance band outline: ${contrast.toFixed(2)}:1`);
+          console.log(`Chromium: Performance band star outline ${contrast.toFixed(2)}:1`);
+        }
         const passColor = name => section.locator(".cb-perf-member").filter({ hasText: name }).locator(".cb-perf-pass")
           .evaluate(el => getComputedStyle(el).getPropertyValue("--pass-color").trim());
         assert.equal(await passColor("birch"), "", "50% keeps the default color");
@@ -386,7 +428,9 @@ export async function verifyMemberDay(base, browser, corpus, shots) {
       await capsule.waitFor();
       assert.deepEqual(await capsule.boundingBox(), before, "the star does not move or resize the member capsule");
       const star = capsule.locator(".cb-member-star .ico");
-      assert.ok(await star.evaluate(el => getComputedStyle(el).fill === getComputedStyle(el).color), "the small star has a solid fill");
+      const paint = await awardPaint(star);
+      assert.deepEqual(paint, scheme === "light" ? { fill: "rgb(239, 184, 0)", stroke: "rgb(125, 83, 0)" }
+        : { fill: "rgb(210, 153, 34)", stroke: "rgb(210, 153, 34)" });
       for (const state of ["resting", "yellow", "red"]) {
         await capsule.evaluate((el, state) => {
           el.toggleAttribute("data-waiting", state === "yellow");
@@ -394,6 +438,11 @@ export async function verifyMemberDay(base, browser, corpus, shots) {
         }, state);
         const bounds = await capsule.boundingBox();
         assert.deepEqual(bounds, before);
+        if (scheme === "light") {
+          const contrast = await awardContrast(star, ".cb-member-capsule");
+          assert.ok(contrast >= 3, `${state} capsule outline: ${contrast.toFixed(2)}:1`);
+          console.log(`Chromium: ${state} capsule star outline ${contrast.toFixed(2)}:1`);
+        }
         await page.screenshot({ path: join(shots, `usage-member-star-${scheme}-${state}.png`),
           clip: { x: bounds.x - 4, y: bounds.y - 4, width: bounds.width + 8, height: bounds.height + 8 } });
       }
@@ -401,6 +450,7 @@ export async function verifyMemberDay(base, browser, corpus, shots) {
       await capsule.click();
       await card.getByText("3 of 3 merges passed their first review today.").waitFor();
       assert.equal(await reader.locator(".cb-member-star").count(), 1);
+      assert.deepEqual(await awardPaint(card.locator(".cb-award-star .ico")), paint, "the card uses the same filled star");
       await page.screenshot({ path: join(shots, `usage-member-star-${scheme}.png`) });
       await card.getByRole("button", { name: "Open Performance" }).click();
       await reader.getByRole("dialog", { name: "Usage" }).getByRole("tab", { name: "Performance", selected: true }).waitFor();

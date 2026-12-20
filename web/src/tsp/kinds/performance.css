@@ -33,8 +33,6 @@
   background: color-mix(in srgb, var(--theme-warning) 12%, transparent);
 }
 .cb-perf-yesterday { margin-inline-start: auto; }
-.cb-perf-star { display: inline-flex; color: var(--theme-warning-on-tint); }
-.cb-perf-star .ico { fill: currentColor; }
 .cb-perf-table { border: var(--theme-panel-divider); border-radius: var(--theme-radius-card); }
 .cb-perf-table table { width: 100%; border-collapse: collapse; font-variant-numeric: var(--theme-numbers); }
 .cb-perf-table :is(th, td) { padding: var(--theme-space-6) var(--theme-space-8); text-align: end; }

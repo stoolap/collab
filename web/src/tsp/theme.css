@@ -245,6 +245,10 @@
   --theme-connection-error-fill: color-mix(in srgb, var(--theme-error) 12%, var(--theme-page));
   --theme-success-on-tint: light-dark(#11672b, #57cb71);
   --theme-warning-on-tint: light-dark(#7d5300, #e6ad3a);
+  --theme-award-gold: #efb800;
+  --theme-award-fill: light-dark(var(--theme-award-gold), var(--theme-warning-on-tint));
+  --theme-award-fill-member: light-dark(var(--theme-award-gold), var(--theme-warning));
+  --theme-award-outline: light-dark(var(--theme-warning-on-tint), currentColor);
   --theme-error-on-tint: light-dark(#b51825, #ff766e);
   --theme-purple-on-tint: light-dark(#6941bc, #c297ff);
   /* An approval, as Tern draws it: a faint warning line under its head and a tinted badge with a breathing dot. */

@@ -4,7 +4,7 @@ import { number, text, type NodeView } from "../common";
 import { useStore } from "../view";
 import { short } from "./chart";
 import { performanceRange, type PerformancePeriod } from "./performance-period";
-import { Icon, pixelMark } from "./symbols";
+import { AwardStar, Icon, pixelMark } from "./symbols";
 
 const columns = ["Member", "Merged", "First pass", "Sent back", "Claim → merge", "Tokens / task", "USD / task", "Reviews"] as const;
 const columnHelp: Partial<Record<typeof columns[number], string>> = {
@@ -135,7 +135,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         ["USD / task", dollars(team.usdPerTask), "Reporting members"],
       ]} />
       {(winner || yesterday) && <div className="cb-perf-winner">
-        {winner && <><span className="cb-perf-star" aria-hidden="true"><Icon name="star" /></span><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
+        {winner && <><AwardStar /><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
           <span>Member of the day · {count(today.merged)} tasks merged, {count(today.firstPass)} approved at first review</span></>}
         {yesterday && <span className="cb-perf-yesterday">Yesterday: {yesterday}</span>}
       </div>}
@@ -161,7 +161,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
             return <Fragment key={name}>
               <tr className="cb-perf-member" data-expanded={expanded || undefined} onClick={toggle}>
                 <th scope="row"><button type="button" aria-expanded={expanded} {...button(toggle)}><Icon name={expanded ? "chevron-down" : "chevron-right"} />
-                  <MemberName name={name} mark={mark} />{name === winner && <span className="cb-perf-star" role="img" aria-label="Member of the day"><Icon name="star" /></span>}
+                  <MemberName name={name} mark={mark} />{name === winner && <AwardStar label="Member of the day" />}
                   {role && <small>{role}</small>}{left && <small>Left</small>}
                 </button></th>
                 {metrics.map((metric, i) => <td key={columns[i + 1]}><span className="cb-perf-mobile-label" aria-hidden="true" title={columnHelp[columns[i + 1]]}>{columns[i + 1]}</span>{metric}</td>)}

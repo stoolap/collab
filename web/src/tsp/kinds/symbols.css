@@ -25,6 +25,8 @@
 .kbds:empty { display: none; }
 .kbd { display: inline-grid; place-items: center; min-height: calc(var(--theme-badge-line) + var(--theme-space-2)); min-width: 18px; padding-inline: var(--theme-space-3); border-radius: var(--theme-radius-small); background: var(--card); box-shadow: inset 0 0 0 1px var(--theme-line); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--cb-sans); }
 .cb-surface .ico { width: 14px; height: 14px; flex: none; vertical-align: middle; }
+.cb-award-star { display: inline-flex; color: var(--cb-award-fill, var(--theme-award-fill)); }
+.cb-award-star .ico { fill: currentColor; stroke: var(--theme-award-outline); }
 .cb-icon { justify-content: center; width: 16px; height: 16px; }
 .cb-icon[data-tone] { color: var(--tc); }
 .cb-rule-ic { margin-inline-end: var(--theme-space-4); }
