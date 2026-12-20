@@ -1265,7 +1265,7 @@ fn sed_written<'a>(rest: &[&'a str]) -> Vec<&'a str> {
 fn reads(name: &str, rest: &[&str]) -> bool {
     match name {
         "command" => matches!(rest, ["-v" | "-V", ..]),
-        "which" | "type" | "df" | "ps" | "uptime" | "findmnt" | "pgrep" => true,
+        "which" | "type" | "df" | "ps" | "uptime" | "findmnt" | "pgrep" | "nproc" => true,
         "date" => rest.iter().all(|a| matches!(*a, "-u" | "--utc" | "--universal" | "--version" | "--help") || a.starts_with('+')),
         // tern docs prints its manual; --pane opens a pane instead
         "tern" => rest == ["--version"] || matches!(rest, ["docs", words @ ..] if !words.iter().any(|a| a.starts_with("--pane"))),

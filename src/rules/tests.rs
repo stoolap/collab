@@ -210,6 +210,8 @@ fn a_patch_check_the_manual_the_board_and_process_lists_are_reads() {
         ("tern docs guide/remote --json", "tern docs --pane guide/remote"),
         ("tern docs search pane split --limit 5", "tern pane split"),
         ("uptime", "kill 1"),
+        ("nproc", "renice -n 5 -p 1"),
+        ("nproc --all --ignore=2", "nproc --all > cores"),
         ("findmnt -T /tmp", "mount /tmp"),
         ("pgrep -a vite", "pkill vite"),
         ("collab status", "collab restart"),
@@ -223,6 +225,8 @@ fn a_patch_check_the_manual_the_board_and_process_lists_are_reads() {
         assert!(reads_only(read), "{read}");
         assert!(!reads_only(other), "{other}");
     }
+    // the recorded form: a plain read after `;`
+    assert!(check("cd ../../main; nproc").is_none());
 }
 
 #[test]
