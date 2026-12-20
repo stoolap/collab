@@ -93,9 +93,14 @@ pub(crate) const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,
 // the set a conversation began with is stored in collab's prompt attestation,
 // not sent to the model; its server flag picks the same list. Oldest first:
 // `ask` added the ask tool, `ask asks` the asks table in query's description,
-// `ask asks refusals` the refusals table there.
-const TOOL_SETS: [(&str, &str); 3] =
-    [("\ncollab tool set: ask", "--ask"), ("\ncollab tool set: ask asks", "--asks"), ("\ncollab tool set: ask asks refusals", "--refusals")];
+// `ask asks refusals` the refusals table there, and `task edits` the task
+// edits and retries.
+const TOOL_SETS: [(&str, &str); 4] = [
+    ("\ncollab tool set: ask", "--ask"),
+    ("\ncollab tool set: ask asks", "--asks"),
+    ("\ncollab tool set: ask asks refusals", "--refusals"),
+    ("\ncollab tool set: ask asks refusals task edits", "--task-edits"),
+];
 
 /// The tool set `l`'s conversation began with: none before the ask tool,
 /// else its suffix and server flag; a new conversation takes the newest.
@@ -1704,10 +1709,10 @@ mod tests {
             serde_json::from_str::<Value>(arg.to_str().unwrap()).unwrap()["mcpServers"]["collab"]["args"].clone()
         };
         let (fresh, prompt, _) = member(&l).unwrap();
-        assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--refusals"]);
+        assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--task-edits"]);
         assert!(contains(&fresh, "--disallowedTools") && contains(&fresh, "AskUserQuestion") && contains(&fresh, "plan"));
         assert!(!fresh.get_args().any(|a| a.to_string_lossy().contains("collab tool set")));
-        assert!(prompt.ends_with(TOOL_SETS[2].0));
+        assert!(prompt.ends_with(TOOL_SETS[3].0));
         l.session = Some("old");
         l.mode = "auto";
         let (old, _, _) = member(&l).unwrap();
@@ -1726,21 +1731,21 @@ mod tests {
         std::fs::write(kept, &prompt).unwrap();
         l.session = Some("new");
         let (resumed, same, _) = member(&l).unwrap();
-        assert_eq!(mcp_args(&resumed)[4], "--refusals");
-        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--refusals"]);
+        assert_eq!(mcp_args(&resumed)[4], "--task-edits");
+        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--task-edits"]);
         assert!(contains(&resumed, "--resume") && contains(&resumed, "new") && contains(&resumed, "--disallowedTools"));
         assert_eq!(same, prompt);
         crate::runtime::agents::rename_tree(&paths, "alice", "newname").unwrap();
         l.name = "newname";
-        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--refusals");
+        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--task-edits");
         crate::runtime::agents::finish_tree(&paths, "newname", "alice").unwrap();
         l.name = "alice";
-        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--refusals");
+        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--task-edits");
 
         // a conversation that began before the asks table, or before the
         // refusals table, keeps its list and its kept prompt, byte for byte
-        for (set, flag) in [(TOOL_SETS[0].0, "--ask"), (TOOL_SETS[1].0, "--asks")] {
-            let before = prompt.replace(TOOL_SETS[2].0, set);
+        for (set, flag) in TOOL_SETS[..3].iter().copied() {
+            let before = prompt.replace(TOOL_SETS[3].0, set);
             std::fs::write(crate::runtime::agents::prompt_file(&paths, "alice"), &before).unwrap();
             let (older, same, _) = member(&l).unwrap();
             assert_eq!(mcp_args(&older)[4], flag);

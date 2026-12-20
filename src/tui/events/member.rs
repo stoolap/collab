@@ -459,6 +459,7 @@ impl App {
         window: u64,
         (error, retry): (String, agents::TurnRetry),
     ) {
+        self.hub.held_calls.clear(&name);
         let stopped = self.agents[i].stopped;
         let steer_continues = std::mem::take(&mut self.agents[i].steer_continues);
         let safe = self.live_masks[i].finish();
@@ -762,6 +763,7 @@ impl App {
     }
 
     pub(super) fn member_process_exited(&mut self, i: usize, name: String, e: AgentEvent) {
+        self.hub.held_calls.clear(&name);
         let safe = self.live_masks[i].finish();
         self.append_delta(i, &name, safe);
         let stopped = self.agents[i].stopped;

@@ -835,6 +835,8 @@ fn a_session_keeps_its_first_prompt_after_collab_s_changes() {
     assert_eq!(text, "new instructions");
     assert!(specs.get().contains(r#""name":"job_status""#));
     assert!(!kept.get().contains(r#""name":"job_status""#));
+    assert!(has_task_edits(&specs));
+    assert!(!has_task_edits(&kept));
 }
 
 #[test]

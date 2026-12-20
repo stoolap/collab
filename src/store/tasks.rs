@@ -720,6 +720,13 @@ impl Session {
         tx.commit()
     }
 
+    pub(crate) fn post_task_rename(&self, id: i64, title: &str, msg: i64, body: &str, about: &About) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        tx.execute("UPDATE tasks SET title = $2 WHERE id = $1", (id, title))?;
+        tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "task", body, about.actor.as_deref(), Some(id), None::<&str>, about.step.as_deref(), about.whom.as_deref()))?;
+        tx.commit()
+    }
+
     /// What task `id`'s last owner left for the next one; empty without it.
     pub fn handoff(&self, id: i64) -> Result<String> {
         let mut rows = self.task_handoff.query((id,))?;

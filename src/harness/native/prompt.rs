@@ -170,7 +170,7 @@ pub const BASE: &str = "You are a coding agent in a terminal. You work in a git 
 /// (collab runs the member) and, without `questions`, `ask`. Without
 /// `images`, a session from before view_image, the list of before the
 /// asks table, as it is from then too.
-pub fn collab_tools(images: bool, questions: bool) -> Vec<Value> {
+pub fn collab_tools(images: bool, questions: bool, task_edits: bool) -> Vec<Value> {
     let mut list: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap_or_default();
     let Some(list) = list["tools"].as_array_mut() else { return Vec::new() };
     if !images {
@@ -179,6 +179,9 @@ pub fn collab_tools(images: bool, questions: bool) -> Vec<Value> {
     list.retain(|t| t["name"] != "wait" && (questions || t["name"] != "ask"));
     if images && questions {
         crate::runtime::mcp::with_task_waits(list);
+    }
+    if task_edits {
+        crate::runtime::mcp::with_task_edits(list);
     }
     std::mem::take(list)
 }

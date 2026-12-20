@@ -136,6 +136,7 @@ fn own_of(
         history_route: store.request_route(session).unwrap().unwrap_or_default(),
         instructions,
         job_status: has_function(&specs, "job_status"),
+        task_edits: has_task_edits(&specs),
         specs,
         questions,
         no_images: None,
@@ -1266,7 +1267,7 @@ fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
     assert_eq!(kept_tools(None).get(), tools(false, false).get());
     assert_eq!(kept_tools(Some("not json".into())).get(), tools(false, false).get());
     assert!(!has_questions(&kept_tools(None)));
-    assert!(has_questions(&tools_with(true, false, &[], true, false)));
+    assert!(has_questions(&tools_with(true, false, &[], true, false, false)));
 }
 
 #[test]
@@ -1816,9 +1817,11 @@ fn a_new_job_status_session_sends_its_tool_and_keeps_the_cache_key() {
     crate::store::init_schema(&db).unwrap();
     let store = Session::new(db.clone()).unwrap();
     let session = "job-status-session";
-    let (_, specs, _) = prompt(&store, session, &[], || (BASE.into(), tools_with(true, false, &[], false, true))).unwrap();
+    let (_, specs, _) = prompt(&store, session, &[], || (BASE.into(), tools_with(true, false, &[], false, true, true))).unwrap();
     assert!(has_function(&specs, "job_status"));
+    assert!(has_task_edits(&specs));
     assert!(!has_function(&kept_tools(None), "job_status"));
+    assert!(!has_task_edits(&kept_tools(None)));
     let (url, got) = server_on(vec![Some(calls("j1", "job_status", serde_json::json!({"id": "b123456"}))), Some(answer("done"))], true);
     let (mut member, events, _dir, go) = member_on_session(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), session);
     drop(go);
@@ -1859,7 +1862,7 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
         let (url, http) = server_on(vec![Some(calls("q1", "ask", json!({"questions": questions}))), Some(answer("asked")), Some(answer("continued"))], true);
         let (tx, _events) = mpsc::channel();
         let store = Session::new(db.clone()).unwrap();
-        let fresh = || (BASE.to_owned(), tools_with(true, false, &[], true, false));
+        let fresh = || (BASE.to_owned(), tools_with(true, false, &[], true, false, false));
         let (_, kept, _) = prompt(&store, "s1", &[], fresh).unwrap();
         let (mut own, mut items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
         own.collab = Collab(Some(Local::join(hub.clone(), &paths, "ann").unwrap()));
@@ -2210,7 +2213,7 @@ fn a_new_session_s_first_turn_offers_the_approved_mcp_tools() {
     assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
     let mcp = super::super::turn::mcp_specs(&own.specs);
     assert_eq!(mcp, [super::super::turn::mcp_spec("mcp__fixture__fixture_echo", &echo())]);
-    assert_eq!(own.specs.get(), tools_with(true, false, &mcp, false, false).get());
+    assert_eq!(own.specs.get(), tools_with(true, false, &mcp, false, false, false).get());
     assert_eq!(own.store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(own.specs.get()));
 }
 

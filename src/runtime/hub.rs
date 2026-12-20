@@ -35,6 +35,7 @@ mod plan_delegation;
 mod polls;
 mod questions;
 pub use questions::QuestionWake;
+mod held_calls;
 #[cfg(test)]
 pub(crate) use questions::saved_test_answer;
 mod idle_tasks;
@@ -87,6 +88,7 @@ pub struct Hub {
     /// that reads a position sets them back (`undo_dropped`), so a drop
     /// never waits for `state`.
     undone: Mutex<Vec<Undone>>,
+    pub(crate) held_calls: held_calls::HeldCalls,
 }
 
 #[derive(Default)]
@@ -476,6 +478,7 @@ impl Hub {
             check_result: Mutex::new(()),
             question_calls: Mutex::new(Vec::new()),
             undone: Mutex::new(Vec::new()),
+            held_calls: held_calls::HeldCalls::default(),
         })
     }
 
@@ -597,6 +600,7 @@ impl Hub {
         let mut st = self.lock();
         st.agents[slot].online = false;
         st.agents[slot].cancelled = u64::MAX;
+        self.held_calls.clear(&st.agents[slot].name);
         st.board_ok = false;
         let counted = st.roster.is_none();
         drop(st);
@@ -717,7 +721,12 @@ impl Hub {
     }
 
     /// Replaces the author's criteria without removing a review command.
+    #[cfg(test)]
     pub(super) fn task_accept(&self, id: i64, author: &str, accept: &str, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {
+        self.edit_task_accept(id, author, accept, false, stop)
+    }
+
+    pub(super) fn edit_task_accept(&self, id: i64, author: &str, accept: &str, add: bool, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {
         let stopped = || Ok(Err("The edit was stopped before it was saved.".into()));
         let Some(mut st) = self.lock_until(&self.state, &stop) else { return stopped() };
         let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
@@ -728,6 +737,15 @@ impl Hub {
             return Ok(Err(format!("Task {id} is {status}. Change criteria only on open, claimed or scheduled tasks.")));
         }
         let before = st.session.accept(id)?;
+        let appended;
+        let accept = if add {
+            let mut lines: Vec<_> = before.lines().collect();
+            lines.extend(accept.lines().filter(|line| !before.lines().any(|old| old == *line)));
+            appended = lines.join("\n");
+            appended.as_str()
+        } else {
+            accept
+        };
         let required = st.session.review_accept(id, &before)?;
         if let Some(line) = required.lines().find(|line| !accept.lines().any(|a| a == *line)) {
             return Ok(Err(format!("Keep the review command in task {id}: {line}")));
@@ -750,6 +768,45 @@ impl Hub {
             return stopped();
         }
         st.session.post_task_accept(id, accept, &required, st.next_msg, &body, &about)?;
+        st.board_ok = false;
+        self.publish_locked(st, SYSTEM, "task", &body, Some(author), owner.as_deref().filter(|o| *o != author), &about, false);
+        Ok(Ok(true))
+    }
+
+    pub(super) fn task_rename(&self, id: i64, author: &str, title: &str, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {
+        let stopped = || Ok(Err("The rename was stopped before it was saved.".into()));
+        let Some(mut st) = self.lock_until(&self.state, &stop) else { return stopped() };
+        let Some((status, owner, before, ..)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
+        if st.session.author(id)? != author {
+            return Ok(Err(format!("Only the author of task {id} can rename it.")));
+        }
+        if !matches!(status.as_str(), "open" | "claimed") {
+            return Ok(Err(format!("Task {id} is {status}. Rename only open or claimed tasks.")));
+        }
+        // The parent is a separate field. Older titles can name the source anywhere.
+        fn sources(title: &str) -> impl Iterator<Item = &str> {
+            title.match_indices("(from #").filter_map(|(at, prefix)| {
+                let (id, _) = title[at + prefix.len()..].split_once(')')?;
+                id.parse::<i64>().ok().map(|_| &title[at..at + prefix.len() + id.len() + 1])
+            })
+        }
+        let from = sources(&before).last();
+        if sources(title).any(|given| Some(given) != from) {
+            return Ok(Err("Do not change the task's source message. Use only the new title.".into()));
+        }
+        let title = match from.filter(|from| !title.contains(from)) {
+            Some(from) => std::borrow::Cow::Owned(format!("{title} {from}")),
+            None => std::borrow::Cow::Borrowed(title),
+        };
+        if before == title {
+            return Ok(Ok(false));
+        }
+        let body = format!("@{author} renamed task {id}.\nBefore: {before}\nAfter: {title}");
+        let about = About { whom: owner.clone(), ..About::of(author, Some(id), Some("task.rename")) };
+        if stop() || self.is_stopping() {
+            return stopped();
+        }
+        st.session.post_task_rename(id, &title, st.next_msg, &body, &about)?;
         st.board_ok = false;
         self.publish_locked(st, SYSTEM, "task", &body, Some(author), owner.as_deref().filter(|o| *o != author), &about, false);
         Ok(Ok(true))

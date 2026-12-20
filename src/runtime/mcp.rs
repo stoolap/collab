@@ -183,8 +183,8 @@ no goal kept (a rule is not one), end your turn.
 /// OpenAI and Antigravity use `plan_mode`. Claude Code has EnterPlanMode.
 /// `move_lines` is for `moves`, a managed member whose calls collab answers
 /// (an Antigravity member's hook refuses them).
-/// `query`: the tables query's description names; a conversation keeps
-/// the description it began with.
+/// `query`: the tool set version. A conversation keeps the tool definitions
+/// it began with.
 pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query: Query) -> String {
     let mut list: serde_json::Value = serde_json::from_str(TOOLS).expect("TOOLS is JSON");
     if let Some(tools) = list["tools"].as_array_mut() {
@@ -198,19 +198,20 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
             Query::BeforeAsks => before_asks(tools),
             Query::Asks => tools.iter_mut().filter(|t| t["name"] == "query").for_each(|t| t["description"] = QUERY_BEFORE_REFUSALS.into()),
             Query::Refusals => {}
+            Query::TaskEdits => with_task_edits(tools),
         }
         with_task_waits(tools);
     }
     list.to_string()
 }
 
-/// The tables query's description names, by when a conversation began:
-/// before the asks table, before the refusals table, or now.
+/// Successive tool sets: additions to query's table list, then task edits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Query {
     BeforeAsks,
     Asks,
     Refusals,
+    TaskEdits,
 }
 
 /// query's description before the refusals table, byte for byte.
@@ -223,6 +224,36 @@ const QUERY_BEFORE_ASKS: &str = "Read group history and usage with one Stoolap S
 pub(crate) fn before_asks(tools: &mut [serde_json::Value]) {
     for t in tools.iter_mut().filter(|t| t["name"] == "query") {
         t["description"] = QUERY_BEFORE_ASKS.into();
+    }
+}
+
+pub(crate) fn with_task_edits(tools: &mut [serde_json::Value]) {
+    use serde_json::json;
+    for tool in tools {
+        let extra = match tool["name"].as_str() {
+            Some("post" | "task") => {
+                if let Some(schema) = tool["inputSchema"].as_object_mut() {
+                    schema.remove("required");
+                }
+                tool["inputSchema"]["properties"]["retry"] = json!({"type":"string"});
+                if tool["name"] == "task" {
+                    tool["inputSchema"]["properties"]["rename"] = json!({"type":"integer"});
+                    " Use rename with title to rename an open or claimed task you added. Use retry alone to resend a held call."
+                } else {
+                    " Use retry alone to resend a held call."
+                }
+            }
+            Some("task_accept") => {
+                tool["inputSchema"]["required"] = json!(["id"]);
+                tool["inputSchema"]["properties"]["add"] = json!({"type":"array","items":{"type":"string"}});
+                tool["description"] = json!(
+                    "Append or replace criteria on a task you added. Use add or accept, not both. Use one criterion per line. Use accept: [] to clear. Keep review commands."
+                );
+                continue;
+            }
+            _ => continue,
+        };
+        tool["description"] = format!("{}{extra}", tool["description"].as_str().unwrap_or_default()).into();
     }
 }
 

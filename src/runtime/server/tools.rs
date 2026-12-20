@@ -281,6 +281,33 @@ impl Conn {
     ) -> Result<Option<bool>, String> {
         let bad = |e: serde_json::Error| format!("bad arguments for {}: {e}", call.name);
         let db = |e: stoolap::Error| format!("database error: {e}");
+        let turn = (self.task_edits && matches!(call.name, "post" | "task")).then(|| self.hub.held_calls.turn(&self.name));
+        let held = if let Some(turn) = turn {
+            let a: RetryArg = args(call.arguments).map_err(bad)?;
+            if let Some(retry) = a.retry {
+                let fields: std::collections::BTreeMap<String, &RawValue> = args(call.arguments).map_err(bad)?;
+                if fields.len() != 1 {
+                    return Err("Use retry alone to resend a held call.".into());
+                }
+                if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) || self.hub.is_stopping() {
+                    return Err("Stopped before resending the call.".into());
+                }
+                let held = retry.strip_prefix('r').and_then(|id| id.parse().ok()).and_then(|id| self.hub.held_calls.take(&self.name, turn, call.name, id));
+                Some(held.ok_or("No held call with that retry id for this tool and turn.")?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let arguments = held.as_deref().or(call.arguments);
+        let hold = |b: &mut Bufs| {
+            if let Some((turn, raw)) = turn.zip(arguments)
+                && let Some(id) = self.hub.held_calls.hold(&self.name, turn, call.name, raw)
+            {
+                let _ = write!(b.text, "To resend unchanged, call {} with only retry: \"r{id}\".\n\n", call.name);
+            }
+        };
         match call.name {
             "read" => {
                 let a: ReadArgs = args(call.arguments).map_err(bad)?;
@@ -292,7 +319,7 @@ impl Conn {
                 Ok(Some(true))
             }
             "post" => {
-                let a: PostArgs = args(call.arguments).map_err(bad)?;
+                let a: PostArgs = args(arguments).map_err(bad)?;
                 if !mcp::KINDS.contains(&&*a.kind) {
                     return Err(format!("kind must be one of {}", mcp::KINDS.join(", ")));
                 }
@@ -329,6 +356,7 @@ impl Conn {
                          (to you, answering the same message, or on the same task). They are below, \
                          now marked read: no read call is needed. Read them; then post again, changed or as it was, or not at all if they made it moot.\n\n",
                     );
+                    hold(b);
                     self.news(&mut b.text, &mut b.read).map_err(db)?;
                     return Ok(Some(false));
                 };
@@ -377,12 +405,27 @@ impl Conn {
                 if crate::platform::paths::planning_file(&self.data, &self.name).is_file() || self.hub.read(|s| s.planning(&self.name)).map_err(db)? {
                     return Err(format!("`task` {IN_PLAN_MODE}"));
                 }
-                let a: TaskArgs = args(call.arguments).map_err(bad)?;
+                let a: TaskArgs = args(arguments).map_err(bad)?;
+                let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+                if let Some(id) = a.rename {
+                    let fields: std::collections::BTreeMap<String, &RawValue> = args(arguments).map_err(bad)?;
+                    if let Some(field) = fields.keys().find(|key| !matches!(key.as_str(), "title" | "rename")) {
+                        return Err(format!("Do not use {field} with rename. Use only rename and title."));
+                    }
+                    let title = a.title.trim();
+                    if title.is_empty() || a.title.contains(['\r', '\n']) {
+                        return Err("title must be one nonempty line".into());
+                    }
+                    let _ = match self.hub.task_rename(id, &self.name, title, cancelled).map_err(db)?? {
+                        true => write!(b.text, "Renamed task {id}."),
+                        false => write!(b.text, "The title of task {id} is unchanged."),
+                    };
+                    return Ok(Some(true));
+                }
                 let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply)?;
                 if wait.is_some() && (a.claim || a.at.is_some()) {
                     return Err("Add a waiting task without claim or at.".into());
                 }
-                let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
                 if let Some(n) = super::task_waits::wait_is_merged(&self.hub, &self.root, wait, &cancelled).map_err(db)? {
                     return Err(format!("Task {n} already merged."));
                 }
@@ -441,6 +484,7 @@ impl Conn {
                          is needed. Read them; then add the task again, or not \
                          at all if it is there.\n\n",
                     );
+                    hold(b);
                     self.news(&mut b.text, &mut b.read).map_err(db)?;
                     return Ok(Some(false));
                 };
@@ -490,9 +534,15 @@ impl Conn {
             }
             "task_accept" => {
                 let a: TaskAcceptArgs = args(call.arguments).map_err(bad)?;
-                let accept = accept_lines(&a.accept)?.join("\n");
+                let (lines, add) = match (a.accept, a.add) {
+                    (Some(lines), None) => (lines, false),
+                    (None, Some(lines)) => (lines, true),
+                    (Some(_), Some(_)) => return Err("Use either accept or add, not both.".into()),
+                    (None, None) => return Err("missing field: use accept or add".into()),
+                };
+                let accept = accept_lines(&lines)?.join("\n");
                 let cancelled = || stop.is_some_and(|s| s.load(Ordering::Acquire));
-                let _ = match self.hub.task_accept(a.id, &self.name, &accept, cancelled).map_err(db)? {
+                let _ = match self.hub.edit_task_accept(a.id, &self.name, &accept, add, cancelled).map_err(db)? {
                     Ok(true) => write!(b.text, "Changed acceptance criteria for task {}.", a.id),
                     Ok(false) => write!(b.text, "Acceptance criteria for task {} are unchanged.", a.id),
                     Err(why) => return Err(why),
@@ -937,6 +987,11 @@ fn only_a_verified_main_acp_session_can_open_a_card() {
 }
 
 #[derive(Deserialize)]
+struct RetryArg {
+    retry: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct PostArgs<'a> {
     #[serde(borrow)]
     kind: Cow<'a, str>,
@@ -987,6 +1042,7 @@ struct WaitArgs {
 struct TaskArgs<'a> {
     #[serde(borrow)]
     title: Cow<'a, str>,
+    rename: Option<i64>,
     parent: Option<i64>,
     #[serde(borrow, default)]
     accept: Vec<Cow<'a, str>>,
@@ -1009,7 +1065,9 @@ struct TaskWaitArgs {
 struct TaskAcceptArgs<'a> {
     id: i64,
     #[serde(borrow)]
-    accept: Vec<Cow<'a, str>>,
+    accept: Option<Vec<Cow<'a, str>>>,
+    #[serde(borrow)]
+    add: Option<Vec<Cow<'a, str>>>,
 }
 
 #[derive(Deserialize)]

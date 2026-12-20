@@ -141,7 +141,7 @@ fn tools(questions: bool, job_status: bool) -> io::Result<Box<RawValue>> {
         own.push(serde_json::from_str(prompt::JOB_STATUS).map_err(io::Error::other)?);
     }
     let own = own.iter().map(|t| (&t["name"], &t["description"], &t["parameters"]));
-    let collab = prompt::collab_tools(true, questions);
+    let collab = prompt::collab_tools(true, questions, job_status);
     let list: Vec<Value> = own
         .chain(collab.iter().map(|t| (&t["name"], &t["description"], &t["inputSchema"])))
         .map(|(name, description, parameters)| json!({"type": "function", "function": {"name": name, "description": description, "parameters": parameters}}))
@@ -151,6 +151,11 @@ fn tools(questions: bool, job_status: bool) -> io::Result<Box<RawValue>> {
 
 fn has_questions(specs: &RawValue) -> bool {
     serde_json::from_str::<Vec<Value>>(specs.get()).is_ok_and(|list| list.iter().any(|t| t["function"]["name"] == "ask"))
+}
+
+fn has_task_edits(specs: &RawValue) -> bool {
+    serde_json::from_str::<Vec<Value>>(specs.get())
+        .is_ok_and(|list| list.iter().any(|t| t["function"]["name"] == "post" && t["function"]["parameters"]["properties"]["retry"].is_object()))
 }
 
 /// The system message of `instructions`, as each request sends it.
@@ -213,6 +218,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         Ok((fresh, tools(items.is_empty() && l.hub.is_some(), items.is_empty())?))
     })?;
     let questions = has_questions(&specs);
+    let task_edits = has_task_edits(&specs);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -230,7 +236,11 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         unkept: false,
         // it joins the group here: one already connected is the start's error
         collab: Collab(
-            l.hub.map(|h| crate::runtime::server::Local::join(h.clone(), l.paths, l.name).map(|local| local.with_questions(questions))).transpose()?,
+            l.hub
+                .map(|h| {
+                    crate::runtime::server::Local::join(h.clone(), l.paths, l.name).map(|local| local.with_questions(questions).with_task_edits(task_edits))
+                })
+                .transpose()?,
         ),
         retries: RETRIES.map(Duration::from_secs),
     };

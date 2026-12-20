@@ -349,6 +349,7 @@ struct Conn {
     /// The tables query's description names: a conversation keeps the
     /// description it began with.
     query: mcp::Query,
+    task_edits: bool,
     /// The person's MCP server settings, whose tools a Claude Code
     /// member's conversation is offered (`forward`).
     mcp: Option<PathBuf>,
@@ -419,12 +420,17 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     // "NAME", "NAME managed" (collab runs the member's process), "NAME acp"
     // (one it runs over ACP) or "NAME btw" (a side question's fork of it)
     let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((n, m @ ("managed" | "managed ask" | "managed asks" | "managed refusals" | "acp" | "btw" | "btw ask" | "btw asks" | "btw refusals"))) => (n, m),
+        Some((
+            n,
+            m @ ("managed" | "managed ask" | "managed asks" | "managed refusals" | "managed task-edits" | "acp" | "acp task-edits" | "btw" | "btw ask"
+            | "btw asks" | "btw refusals" | "btw task-edits"),
+        )) => (n, m),
         _ => (hello.trim_end(), ""),
     };
-    let acp = mode == "acp";
+    let acp = matches!(mode, "acp" | "acp task-edits");
     let managed = mode.starts_with("managed") || acp;
     let query = match mode {
+        _ if mode.ends_with(" task-edits") => mcp::Query::TaskEdits,
         _ if acp || mode.ends_with(" refusals") => mcp::Query::Refusals,
         _ if mode.ends_with(" asks") => mcp::Query::Asks,
         _ => mcp::Query::BeforeAsks,
@@ -459,6 +465,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         acp,
         questions,
         query,
+        task_edits: query == mcp::Query::TaskEdits,
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),
@@ -559,6 +566,7 @@ impl Local {
             acp: false,
             questions: true,
             query: mcp::Query::Refusals,
+            task_edits: false,
             mcp: None,
             slot,
             writer: None,
@@ -572,6 +580,11 @@ impl Local {
 
     pub(crate) fn with_questions(mut self, questions: bool) -> Self {
         self.conn.questions = questions;
+        self
+    }
+
+    pub(crate) fn with_task_edits(mut self, edits: bool) -> Self {
+        self.conn.task_edits = edits;
         self
     }
 

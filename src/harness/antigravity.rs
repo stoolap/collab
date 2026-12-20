@@ -115,9 +115,17 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let fixed_plan = l.hub.is_some_and(|hub| hub.fixed_acp_plan());
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
     let system = format!("{}\n\n{}", brief(l.name), l.place);
+    const TASK_EDITS: &str = "\ncollab tool set: task edits";
+    let task_edits =
+        previous.is_none() || std::fs::read_to_string(crate::runtime::agents::prompt_file(l.paths, l.name)).is_ok_and(|prompt| prompt.ends_with(TASK_EDITS));
+    let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
+    if task_edits {
+        args.push(json!("--task-edits"));
+    }
+    args.push(json!(l.paths.root));
     let mut session = json!({
         "cwd": cwd,
-        "mcpServers": [{"name":"collab", "command":exe, "args":["mcp", "--as", l.name, "--acp", l.paths.root], "env":[]}],
+        "mcpServers": [{"name":"collab", "command":exe, "args":args, "env":[]}],
         "additionalDirectories": [files.workspace],
         "_meta": {"antigravity": {"systemPrompt": {"append": system}}}
     });
@@ -180,6 +188,9 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let mut prompt = system;
     for key in keys {
         let _ = write!(prompt, "\nproject settings: {key}");
+    }
+    if task_edits {
+        prompt.push_str(TASK_EDITS);
     }
     Ok(Started { proc: Box::new(client), prompt: Some(prompt), resuming: previous.is_some() })
 }

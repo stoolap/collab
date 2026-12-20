@@ -57,14 +57,18 @@ fn native_question_mcp_returns_before_the_user_and_recovers_across_restart() {
     }
     // a Claude conversation from before the refusals table, and a new one:
     // the ask tool, the asks table, and the refusals table only in the new
-    for (name, mode, query) in [("carol", "managed asks", mcp::Query::Asks), ("dave", "managed refusals", mcp::Query::Refusals)] {
+    for (name, mode, query) in
+        [("carol", "managed asks", mcp::Query::Asks), ("dave", "managed refusals", mcp::Query::Refusals), ("ed", "managed task-edits", mcp::Query::TaskEdits)]
+    {
         let (mut send, mut recv) = connect(name, mode);
         writeln!(send, "{}", json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"})).unwrap();
         let list = read(&mut recv)["result"]["tools"].clone();
         assert_eq!(list, serde_json::from_str::<Value>(&mcp::tools(true, false, true, true, query)).unwrap()["tools"]);
         let described = |table| list.as_array().unwrap().iter().any(|t| t["name"] == "query" && t["description"].as_str().unwrap().contains(table));
         assert!(described("; asks (id"));
-        assert_eq!(described("; refusals (id"), query == mcp::Query::Refusals, "{mode}");
+        assert_eq!(described("; refusals (id"), query != mcp::Query::Asks, "{mode}");
+        let retry = list.as_array().unwrap().iter().find(|t| t["name"] == "post").unwrap()["inputSchema"]["properties"]["retry"].is_object();
+        assert_eq!(retry, query == mcp::Query::TaskEdits, "{mode}");
         drop((send, recv));
     }
     let (mut send, mut recv) = connect("stop", "acp");
@@ -2071,6 +2075,117 @@ fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
 }
 
 #[test]
+fn task_accept_adds_new_lines_and_keeps_review_commands() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap().with_task_edits(true);
+    let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap().with_task_edits(true);
+    let call = |local: &mut Local, name, args: serde_json::Value| {
+        local.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false))
+    };
+    assert!(!call(&mut ann, "task", json!({"title":"parser","accept":["first"]})).1);
+    hub.write(|s| s.add_accept(1, "$ true")).unwrap();
+    assert!(call(&mut ann, "task_accept", json!({"id":1,"accept":[],"add":["bad"]})).1);
+    assert!(call(&mut ann, "task_accept", json!({"id":1,"add":["bad\nline"]})).1);
+    assert!(call(&mut bob, "task_accept", json!({"id":1,"add":["not the author"]})).1);
+    assert!(!call(&mut ann, "task_accept", json!({"id":1,"add":["first","second","second","third"]})).1);
+    assert!(call(&mut ann, "task_accept", json!({"id":1,"add":["third"]})).0.contains("unchanged"));
+    assert_eq!(hub.read(|s| s.accept(1)).unwrap(), "first\n$ true\nsecond\nthird");
+}
+
+#[test]
+fn task_rename_preserves_source_parent_and_owner_and_notifies_once() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap().with_task_edits(true);
+    let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap().with_task_edits(true);
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    let call = |local: &mut Local, name, args: serde_json::Value| {
+        let out = local.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false));
+        local.kept(true);
+        out
+    };
+    let from = hub.post("robin", "say", "A source message.").unwrap();
+    assert!(!call(&mut ann, "read", json!({})).1);
+    assert!(!call(&mut ann, "task", json!({"title":"parent"})).1);
+    assert!(!call(&mut ann, "task", json!({"title":"old","from":from,"parent":1})).1);
+    assert!(!call(&mut ann, "task", json!({"title":"open title","rename":2})).1);
+    assert!(!call(&mut bob, "claim", json!({"id":2})).1);
+    let (text, err) = call(&mut bob, "task", json!({"title":"not mine","rename":2}));
+    assert!(err && text.contains("Only the author"), "{text}");
+    let (text, err) = call(&mut ann, "task", json!({"title":"new","rename":2,"parent":1}));
+    assert!(err && text.contains("parent"), "{text}");
+    assert!(call(&mut ann, "task", json!({"title":"not\none line","rename":2})).1);
+    assert!(call(&mut ann, "task", json!({"title":"new (from #999)","rename":2})).0.contains("source message"));
+    assert!(!call(&mut ann, "task", json!({"title":"new","rename":2})).1);
+    assert!(call(&mut ann, "task", json!({"title":"new","rename":2})).0.contains("unchanged"));
+    let changes: Vec<_> = posts.try_iter().filter(|p| p.about.step.as_deref() == Some("task.rename")).collect();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[1].mentions, ["bob"]);
+    assert_eq!(changes[1].body, format!("@ann renamed task 2.\nBefore: open title (from #{from})\nAfter: new (from #{from})"));
+    assert_eq!(hub.read(|s| s.task(2)).unwrap().unwrap(), ("claimed".into(), Some("bob".into()), format!("new (from #{from})"), Some(1)));
+    assert!(hub.write(|s| s.done(2, "bob", Some("ready"), Some("ann"), &mut String::new()).unwrap()).is_none());
+    let (text, err) = call(&mut ann, "task", json!({"title":"no","rename":2}));
+    assert!(err && text.contains("is review"), "{text}");
+    assert!(hub.write(|s| s.review(2, true, "approved")).unwrap());
+    let (text, err) = call(&mut ann, "task", json!({"title":"no","rename":2}));
+    assert!(err && text.contains("is done"), "{text}");
+}
+
+#[test]
+fn post_and_task_retry_only_the_original_call_for_this_member_and_turn() {
+    use serde_json::json;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap().with_task_edits(true);
+    let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap().with_task_edits(true);
+    let call = |local: &mut Local, name, args: serde_json::Value| {
+        let out = local.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false));
+        local.kept(true);
+        out
+    };
+    let held = |(text, err): (String, bool)| {
+        assert!(err && (text.contains("Not posted") || text.contains("Not added")), "{text}");
+        let (_, tail) = text.split_once("with only retry: \"").unwrap();
+        json!({"retry":tail.split_once('"').unwrap().0})
+    };
+    let first = hub.post("bob", "say", "@ann new post").unwrap();
+    let post = held(call(&mut ann, "post", json!({"body":"reply with two\nlines","kind":"answer","reply_to":first})));
+    assert!(call(&mut bob, "post", post.clone()).1);
+    assert!(call(&mut ann, "task", post.clone()).1);
+    assert!(call(&mut ann, "post", json!({"retry":post["retry"],"body":"not the original"})).1);
+    hub.post("bob", "say", "@ann another post").unwrap();
+    let again = held(call(&mut ann, "post", post.clone()));
+    assert_ne!(again, post);
+    assert!(!call(&mut ann, "post", again.clone()).1);
+    assert!(call(&mut ann, "post", again).1);
+    hub.post("bob", "say", "@ann task update").unwrap();
+    let task_args = json!({"title":"keep the exact task","accept":["criterion"],"claim":true,"from":first});
+    let task = held(call(&mut ann, "task", task_args.clone()));
+    assert!(!call(&mut ann, "task", task.clone()).1);
+    assert!(call(&mut ann, "task", task).1);
+    assert_eq!(hub.read(|s| s.task(1)).unwrap().unwrap().2, format!("keep the exact task (from #{first})"));
+    assert_eq!(hub.read(|s| s.accept(1)).unwrap(), "criterion");
+    let (text, err) = call(&mut ann, "query", json!({"sql":"SELECT body FROM messages WHERE author = 'ann' AND kind = 'answer'"}));
+    assert!(!err && text.contains("reply with two⏎lines"), "{text}");
+    hub.post("bob", "say", "@ann final update").unwrap();
+    let expired = held(call(&mut ann, "task", task_args));
+    let raw = RawValue::from_string(expired.to_string()).unwrap();
+    assert!(ann.call("task", Some(&raw), "stop", &AtomicBool::new(true)).0.contains("Stopped"));
+    hub.held_calls.clear("ann");
+    assert!(call(&mut ann, "task", expired).0.contains("No held call"));
+}
+
+#[test]
 fn task_approval_notices_keep_the_verdict_and_commit_without_repeating_criteria() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
@@ -2311,6 +2426,9 @@ fn task_accept_does_not_save_or_wake_when_its_notice_fails() {
     db.execute("INSERT INTO messages (id, author, kind, body) VALUES (1, 'test', 'say', 'conflict')", ()).unwrap();
     assert!(hub.task_accept(1, "ann", "new", || true).unwrap().is_err());
     assert!(hub.task_accept(1, "ann", "new", || false).is_err());
+    assert!(hub.task_rename(1, "ann", "new", || true).unwrap().is_err());
+    assert!(hub.task_rename(1, "ann", "new", || false).is_err());
+    assert_eq!(hub.read(|s| s.task(1)).unwrap().unwrap().2, "parser");
     assert_eq!(hub.write(|s| s.accept(1)).unwrap(), "old");
     assert!(posts.try_recv().is_err());
     db.execute("DELETE FROM messages WHERE id = 1", ()).unwrap();

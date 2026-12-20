@@ -691,6 +691,7 @@ impl App {
                     self.cancel_model_choice(Some(i));
                 }
                 crate::runtime::grant::revoke(&self.agents[i].name);
+                self.hub.held_calls.clear(&self.agents[i].name);
                 if !all && self.agents[i].harness.features().billing == harness::Billing::Quota {
                     self.stop_antigravity_quota();
                 }
