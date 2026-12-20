@@ -105,11 +105,18 @@ fn write(dir: &Path, refusal: &Refusal) -> std::io::Result<()> {
 }
 
 /// What a refusal keeps of a call: its command, path or arguments, masked
-/// and cut to `SAMPLE` characters.
+/// and cut to `SAMPLE` characters. A patch keeps only the files it names:
+/// its body is source, whose secrets no mask finds.
 pub fn sample(input: &serde_json::Value) -> String {
+    let files = |patch: &str| {
+        let heads = ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
+        let names: Vec<&str> = patch.lines().filter_map(|l| heads.iter().find_map(|h| l.strip_prefix(h))).map(str::trim).collect();
+        format!("patch: {}", names.join(", "))
+    };
     let text = ["command", "cmd", "chars", "file_path", "path", "notebook_path"]
         .into_iter()
         .find_map(|key| input[key].as_str().map(str::to_owned))
+        .or_else(|| input["patch"].as_str().map(files))
         .unwrap_or_else(|| input.to_string());
     let masked = mask(&text);
     match masked.char_indices().nth(SAMPLE) {
@@ -170,24 +177,32 @@ pub fn mask(text: &str) -> String {
                 inside = None;
             }
         }
-        let colon = bytes.get(k) == Some(&b':');
-        match bytes.get(k) {
-            Some(b'=' | b':') => k += 1,
-            Some(b' ' | b'\t') if name.starts_with("--") => {}
+        // `NAME=x`, `NAME = "x"`, `Name: x`, `--name x`
+        let not_blank = |b: u8| b != b' ' && b != b'\t';
+        let sep = find(k, &not_blank);
+        let colon = bytes.get(sep) == Some(&b':');
+        match bytes.get(sep) {
+            Some(b'=' | b':') => k = find(sep + 1, &not_blank),
+            _ if name.starts_with("--") && sep > k => k = sep,
             _ => continue,
-        }
-        if colon || name.starts_with("--") {
-            k = find(k, &|b| b != b' ' && b != b'\t');
         }
         if text[k..].starts_with(hidden) {
             continue;
         }
+        // a value ends at its stop, not at an escaped one (`"a\"b"`, `a\ b`)
+        let value_end = |from: usize, stop: &dyn Fn(u8) -> bool| {
+            let mut j = from;
+            while j < bytes.len() && !stop(bytes[j]) {
+                j += if bytes[j] == b'\\' { 2 } else { 1 };
+            }
+            j.min(bytes.len())
+        };
         let quoted = matches!(bytes.get(k), Some(b'"' | b'\''));
         let (from, to) = match (bytes.get(k), inside) {
-            (Some(&q), _) if quoted => (k + 1, find(k + 1, &|b| b == q)),
-            (_, Some(q)) => (k, find(k, &|b| b == q || b == b'\n')),
-            _ if colon => (k, find(k, &|b| b == b'\n')),
-            _ => (k, find(k, &|b| b.is_ascii_whitespace())),
+            (Some(&q), _) if quoted => (k + 1, value_end(k + 1, &|b| b == q)),
+            (_, Some(q)) => (k, value_end(k, &|b| b == q || b == b'\n')),
+            _ if colon => (k, value_end(k, &|b| b == b'\n')),
+            _ => (k, value_end(k, &|b| b.is_ascii_whitespace())),
         };
         if to == from {
             continue;
@@ -264,6 +279,12 @@ pub(crate) mod tests {
             assert!(kept.contains(crate::tui::secrets::HIDDEN), "{kept}");
         }
         assert_eq!(mask("A_TOKEN='x y' z --key v w"), "A_TOKEN='…[secret]' z --key …[secret] w");
+        assert_eq!(mask(r#"PASSWORD="fake\"tailvalue" make"#), "PASSWORD=\"…[secret]\" make");
+        assert_eq!(mask(r"PASSWORD=fake\ tailvalue make"), "PASSWORD=…[secret] make");
+        assert_eq!(mask("+API_TOKEN = \"fakevalue\"\n+b"), "+API_TOKEN = \"…[secret]\"\n+b");
+        let patch =
+            "*** Begin Patch\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n@@\n+API_TOKEN = \"fakevalue\"\n*** Add File: c.rs\n+x\n*** End Patch\n";
+        assert_eq!(sample(&serde_json::json!({ "patch": patch })), "patch: src/a.rs, src/b.rs, c.rs");
         assert_eq!(mask("curl -H 'X-Api-Key: v w' -s"), "curl -H 'X-Api-Key: …[secret]' -s");
         assert_eq!(sample(&serde_json::json!({"command": "sed -i s/a/b/ README.md"})), "sed -i s/a/b/ README.md");
         let long = sample(&serde_json::json!({"command": "é".repeat(400)}));

@@ -101,6 +101,25 @@ mod tests {
     }
 
     #[test]
+    fn no_secret_of_a_patch_or_an_escaped_value_reaches_the_file_or_the_query() {
+        let data = tempfile::tempdir().unwrap();
+        let s = store();
+        let patch = "*** Begin Patch\n*** Update File: src/a.rs\n@@\n-x\n+API_TOKEN = \"fakevalue\"\n*** End Patch\n";
+        let record = |tool, input| crate::rules::refusals::record(data.path(), "ann", "openai", tool, &input, "protected-edit", "no");
+        record("apply_patch", serde_json::json!({ "patch": patch }));
+        record("shell", serde_json::json!({"command": r#"PASSWORD="fake\"tailvalue" sed -i x f"#}));
+        record("shell", serde_json::json!({"command": r"PASSWORD=fake\ tailvalue sed -i x f"}));
+        for file in std::fs::read_dir(data.path().join(DIR)).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("fakevalue") && !text.contains("tailvalue"), "{text}");
+        }
+        s.take_refusals(data.path());
+        let rows = rows(&s);
+        assert!(!rows.contains("fakevalue") && !rows.contains("tailvalue"), "{rows}");
+        assert!(rows.contains("apply_patch | protected-edit | patch: src/a.rs"), "{rows}");
+    }
+
+    #[test]
     fn a_refusal_older_than_the_keep_is_dropped() {
         let data = tempfile::tempdir().unwrap();
         let s = store();
