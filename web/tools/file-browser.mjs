@@ -6,6 +6,7 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const node = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
   const row = name => `.cb-file-row[title=${JSON.stringify(name)}]`;
+  const editFile = '.cb-file-viewer button[aria-label="Edit"]';
   const folderIcon = name => evaluate(`${node(`${row(name)} > svg`)}.innerHTML`);
   const wait = async assertion => assert.ok(await evaluate(`(async () => {
     for (let i = 0; i < 90; i++) {
@@ -235,13 +236,40 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     await wait(`${node(".cb-file-viewer .cb-ln")}?.textContent.includes('# Paper Kite')`);
     await harness("key", "Escape");
     assert.equal(await evaluate(`${root}.activeElement.title`), "README.md");
+    // Three pages make it possible to check both ends without clicking through the large fixture.
+    await evaluate(`projectDisk['build.rs'] = '// Build the sample project.\\n' + 'fn fly() {}\\n'.repeat(1049)`);
     await clickKind(row("build.rs"));
     await wait(`${node(".cb-file-viewer .cb-ln")}?.textContent.includes('Build the sample project')`);
     assert.equal(await evaluate(`${node(".cb-file-viewer")}.querySelectorAll('.cb-ln').length`), 500);
+    const pageButtons = ["Previous lines", "Next lines"].map(label => `.cb-file-pages button[aria-label="${label}"]`);
+    const [previousPage, nextPage] = pageButtons.map(node);
+    assert.deepEqual(await evaluate(`[${node(editFile)}, ${previousPage}, ${nextPage}].map(b => [b.title, !!b.querySelector('svg'), b.disabled])`),
+      [["Edit", true, false], ["Previous lines", true, true], ["Next lines", true, false]]);
+    const fill = button => evaluate(`getComputedStyle(${button}).backgroundColor`);
+    const hoverPage = async selector => {
+      const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(selector)})`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    };
+    const quiet = await fill(previousPage);
+    await hoverPage(pageButtons[0]);
+    assert.equal(await fill(previousPage), quiet, "disabled Previous has no hover fill");
+    const nextRest = await fill(nextPage);
+    await hoverPage(pageButtons[1]);
+    assert.notEqual(await fill(nextPage), nextRest, "enabled Next has a hover fill");
     if (shots) await capture(`project-code-${name}`);
-    await clickKind(".cb-file-pages button:last-child");
+    await clickKind(pageButtons[1]);
+    await wait(`${node(".cb-file-viewer .cb-gut")}?.textContent === '501'`);
+    assert.deepEqual(await evaluate(`[${previousPage}.disabled, ${nextPage}.disabled]`), [false, false]);
+    if (shots) await capture(`project-code-middle-${name}`);
+    await evaluate(`${nextPage}.focus()`);
+    await harness("key", "Enter");
+    await wait(`${node(".cb-file-viewer .cb-gut")}?.textContent === '1001'`);
+    assert.deepEqual(await evaluate(`[${previousPage}.disabled, ${nextPage}.disabled]`), [false, true]);
+    await evaluate(`${previousPage}.focus()`);
+    await harness("key", "Enter");
     await wait(`${node(".cb-file-viewer .cb-gut")}?.textContent === '501'`);
     await harness("key", "Escape");
+    await evaluate("delete projectDisk['build.rs']");
     await clickKind(row("empty.txt"));
     await wait(`${node(".cb-file-content")}?.textContent.includes('Empty file.')`);
     await harness("key", "Escape");
@@ -630,7 +658,7 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
     await clickKind(row("manual.md"));
     await wait(`${node(".cb-file-viewer h2")}?.textContent === 'manual.md' && ${node(next)}.disabled`);
     await wait(node(".cb-file-viewer h1"));
-    await evaluate(`[...${node(".cb-file-actions")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
+    await evaluate(`${node('.cb-file-actions button[aria-label="Edit"]')}.click()`);
     await wait(`${root}.activeElement === ${node(".cb-file-editor textarea")}`);
     await send("Input.insertText", { text: "unsaved" });
     await click(previous);
@@ -652,6 +680,7 @@ async function verifyFileNavigation({ evaluate, send, shots, capture }, { clickK
 // file that changed on disk (task 2317).
 async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw, reduced }) {
   const area = node(".cb-file-editor textarea");
+  const editButton = node('.cb-file-viewer button[aria-label="Edit"]');
   const question = node(".cb-file-question");
   const focused = `${root}.activeElement`;
   const lastSave = () => evaluate("projectSaves.at(-1)");
@@ -666,7 +695,8 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await wait(`${node(".cb-file-viewer .cb-ln")} || ${node(".cb-file-viewer h1")}`);
   };
   const edit = async () => {
-    await evaluate(`[...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
+    await evaluate(`${editButton}.focus()`);
+    await harness("key", "Enter");
     await wait(`${focused} === ${area}`);
   };
   for (const dark of [false, true]) {
@@ -676,7 +706,7 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await draw(dark);
     await evaluate("projectVersions['notes.txt'] = undefined");
     await openFile("notes.txt");
-    assert.equal(await evaluate(`[...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Edit')`), false,
+    assert.equal(await evaluate(`!!${editButton}`), false,
       "a file without a version from the server opens read-only");
     if (shots) await capture(`project-file-older-server-${name}`);
     await harness("key", "Escape");

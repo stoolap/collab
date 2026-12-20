@@ -96,6 +96,7 @@
 .cb-file-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--theme-space-6); margin-top: var(--theme-space-8); }
 .cb-changes .cb-file-choices button[data-variant="primary"] { background: var(--cb-c-accent-fill); color: var(--theme-on-accent); }
 .cb-file-pages { display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); }
+.cb-changes .cb-file-pages button { display: inline-flex; align-items: center; gap: var(--theme-space-4); }
 .cb-changes .cb-file-image { display: inline-flex; align-items: center; gap: var(--theme-space-4); color: var(--cb-c-accent); }
 @media (min-width: 768px) {
   .cb-file-sheet { --cb-file-pane-beside: 1; }

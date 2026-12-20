@@ -134,9 +134,13 @@ function Source({ source, lines, path, line, syntax }: { source: string; lines: 
   const colors = useSourceColors(syntax, grammar, colorText);
   return <>
     {lines.length > pageLines && <nav className="cb-file-pages" aria-label="Source pages">
-      <button type="button" disabled={!page} onClick={() => setPage(page - 1)}>Previous lines</button>
+      <button type="button" aria-label="Previous lines" title="Previous lines" disabled={!page} onClick={() => setPage(page - 1)}>
+        <Icon name="chevron-up" />Previous
+      </button>
       <span aria-live="polite">{offset + 1}–{end} of {lines.length}</span>
-      <button type="button" disabled={end === lines.length} onClick={() => setPage(page + 1)}>Next lines</button>
+      <button type="button" aria-label="Next lines" title="Next lines" disabled={end === lines.length} onClick={() => setPage(page + 1)}>
+        Next<Icon name="chevron-down" />
+      </button>
     </nav>}
     <div ref={bodyRef}><CodeView colors={colors} rowOffset={offset} node={{ props: { text: body, path, start: offset + 1, numbers: true, wrap: false,
       marks: selected === undefined ? undefined : [{ line: selected }] } }} attrs={{ className: "cb cb-code" }} /></div>
@@ -298,7 +302,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
         {note && <span className="cb-file-save-note" role="alert">{note}</span>}
         {markdown && loaded && !editing && <button type="button" className="cb-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
         {editable && !editing && (ends === "mixed" ? <span className="cb-file-save-note">Mixed line endings: editing is off for this file.</span>
-          : <button type="button" {...localButton(() => { setRaw(true); setEditing(true); })}>Edit</button>)}
+          : <button type="button" aria-label="Edit" title="Edit" {...localButton(() => { setRaw(true); setEditing(true); })}><Icon name="pen" /></button>)}
         {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
           {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
         <button type="button" aria-label="Close file" title="Close (Esc)" data-autofocus {...localButton(close)}><Icon name="x" /></button>
