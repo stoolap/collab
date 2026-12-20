@@ -113,9 +113,13 @@ impl App {
                     // faded once its reset has passed, as its share is old
                     super::super::SpendLine::Limit { key, window, used, resets } => {
                         let mut caption = format!("{window} limit · {:.0}%", used * 100.0);
-                        let stale = super::super::limit_reset(&mut caption, resets, self.surface.hour12);
+                        let (stale, reset) = super::super::limit_reset(&mut caption, resets, self.surface.hour12);
+                        let mut row = ui::col().key(key.to_owned());
+                        if self.surface.browser {
+                            row = row.prop("usageLimit", serde_json::json!({ "provider": company, "window": window, "reset": reset }));
+                        }
                         let bar = ui::meter().value(used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
-                        let row = ui::col().key(key.to_owned()).child(ui::text(caption)).child(bar);
+                        let row = row.child(ui::text(caption)).child(bar);
                         if stale { row.role("collab.stale").into() } else { row.into() }
                     }
                 }
@@ -171,9 +175,27 @@ impl App {
                 ""
             };
             let route = self.spend_member_value(a);
-            let route = if self.uses_api(a) { format!("OpenAI API estimate · {route}") } else { route };
-            let context = format!("· {}{mark} · {route}", super::super::spend_context(a));
-            list = list.child(ui::item(label).key(i).detail(context).value(self.usage_detail(a)));
+            let api = self.uses_api(a);
+            let context = super::super::spend_context(a);
+            let estimate = if api { "OpenAI API estimate · " } else { "" };
+            let mut item = ui::item(label).key(i).detail(format!("· {context}{mark} · {estimate}{route}")).value(self.usage_detail(a));
+            if self.surface.browser {
+                let [_, input, cached, output] = a.tokens;
+                item = item.prop(
+                    "usageMember",
+                    serde_json::json!({
+                        "mark": self.member_mark(&a.name),
+                        "contextShare": (a.context > 0 && a.window > 0).then(|| a.context as f64 / a.window as f64),
+                        "context": context,
+                        "route": route,
+                        "apiEstimate": api,
+                        "tokens": (input > 0 || cached > 0 || output > 0).then_some([input, cached, output]),
+                        "expanded": shown,
+                        "expandable": has_tokens,
+                    }),
+                );
+            }
+            list = list.child(item);
             if let Some(text) = super::super::spend_tokens(a, shown) {
                 list = list.child(ui::item(text).key("counts").disabled(true));
             }
@@ -282,6 +304,66 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn usage_layout_fields_go_only_to_web() {
+        let mut app = App::offline(&["cedar", "finch"]);
+        app.panel = Some((Panel::Spend, 0));
+        app.spend_detail = Some(0);
+        let a = &mut app.agents[0];
+        a.init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+        a.login = crate::store::Paid::Plan;
+        a.tokens = [3, 8_000, 7_000, 500];
+        (a.context, a.window) = (40_000, 200_000);
+        app.limits.push(crate::runtime::agents::Limit {
+            name: "five_hour".into(),
+            used: 0.91,
+            resets: chrono::Local::now().timestamp() - 60,
+            status: String::new(),
+        });
+        let now = Instant::now();
+        fn child(node: &Node<Msg>, key: &str) -> Node<Msg> {
+            let children = node.child_nodes();
+            children
+                .iter()
+                .find(|n| n.props().get("key").is_some_and(|v| v == key || v.as_u64().is_some_and(|i| i.to_string() == key)))
+                .unwrap_or_else(|| panic!("missing child {key} in {}", node.to_json()))
+                .clone()
+        }
+        let spend = |view: View<Msg>| child(view.regions()[2].unwrap(), "spend");
+
+        let tern = spend(app.view_for_tern(None, now));
+        app.surface.browser = true;
+        let web = spend(app.view_for_web(None, now, &[]));
+        assert_eq!(web.props()["usageLayout"], true);
+        let limit = child(&child(&web, "limits-Claude"), "five_hour");
+        assert_eq!(
+            limit.props()["usageLimit"],
+            serde_json::json!({
+                "provider": "Claude", "window": "5-hour", "reset": super::super::super::RESET_PASSED,
+            })
+        );
+        assert_eq!(limit.props()["role"], "collab.stale");
+        let members = child(&web, "members");
+        let cedar = child(&members, "0");
+        assert_eq!(
+            cedar.props()["usageMember"],
+            serde_json::json!({
+                "mark": app.member_mark("cedar"),
+                "contextShare": 0.2, "context": super::super::super::spend_context(&app.agents[0]),
+                "route": "Claude plan", "apiEstimate": false, "tokens": [8_000, 7_000, 500],
+                "expanded": true, "expandable": true,
+            })
+        );
+        assert_eq!(cedar.props()["usageMember"]["mark"]["variant"], "pixel");
+        assert!(child(&members, "1").props()["usageMember"]["tokens"].is_null());
+        assert_eq!(child(&members, "counts").to_json(), child(&child(&tern, "members"), "counts").to_json());
+
+        app.surface.browser = false;
+        let original = tern.to_json().to_string();
+        assert!(!["usageLayout", "usageMember", "usageLimit"].iter().any(|name| original.contains(name)));
+        assert_eq!(spend(app.view_for_tern(None, now)).to_json().to_string(), original);
+    }
 
     #[test]
     fn alternating_surfaces_reuse_their_context_chart_nodes() {

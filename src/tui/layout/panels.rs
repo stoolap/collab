@@ -284,7 +284,7 @@ impl App {
                     // them; gray once the reset has passed, as the share is old
                     SpendLine::Limit { window, used, resets, .. } => {
                         let mut reset = String::new();
-                        let stale = limit_reset(&mut reset, resets, false);
+                        let (stale, _) = limit_reset(&mut reset, resets, false);
                         let color = if stale {
                             Color::DarkGray
                         } else if used >= 0.9 {

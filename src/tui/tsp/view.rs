@@ -827,8 +827,8 @@ impl App {
             Some((Panel::Effort(i), _)) => layer.push(self.effort_picker(i)),
             // a window of its own in the middle, as the Branch picker is,
             // not a sheet at the stream's side
-            Some((Panel::Spend, _)) => layer.push(
-                ui::overlay()
+            Some((Panel::Spend, _)) => {
+                let window = ui::overlay()
                     .key("spend")
                     .head("Usage")
                     .size(ui::OverlaySize::Lg)
@@ -836,9 +836,9 @@ impl App {
                     .prop("actions", serde_json::json!({"outside": "close"}))
                     .on_action("close", Msg::ClosePanel)
                     .children(self.spend())
-                    .end(close_x(true))
-                    .into(),
-            ),
+                    .end(close_x(true));
+                layer.push(if self.surface.browser { window.prop("usageLayout", true) } else { window }.into());
+            }
             // a subagent's steps, following the newest as they come; its
             // head the Agent call's: whose, which kind, what it was asked
             Some((Panel::Steps, _)) => {

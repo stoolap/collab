@@ -192,5 +192,5 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
 }
 
 export const overlay = {
-  overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "headStart", "icon", "meta", "end", "foot"], View: Overlay },
+  overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "headStart", "icon", "meta", "end", "foot", "usageLayout"], View: Overlay },
 } satisfies Renderers;

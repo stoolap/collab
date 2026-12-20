@@ -230,6 +230,6 @@ export const controls = {
   button: { props: ["text", "icon", "keys", "variant", "size", "on", "disabled", "busy"], View: Button, ownClick: true },
   buttons: { props: ["variant", "size", "label"], View: Buttons },
   list: { props: ["selected", "filter", "empty", "max", "virtual"], View: List },
-  item: { props: ["label", "detail", "value", "icon", "hint", "disabled", "mark", "inboxRow"], View: Item, ownClick: true },
+  item: { props: ["label", "detail", "value", "icon", "hint", "disabled", "mark", "inboxRow", "usageMember"], View: Item, ownClick: true },
   field: { props: ["label", "hint", "error", "warning", "required", "labelWidth", "variant"], View: Field },
 } satisfies Renderers;

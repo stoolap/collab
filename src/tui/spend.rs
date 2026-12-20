@@ -478,21 +478,21 @@ pub(super) fn limit_window(name: &str) -> (&'static str, Cow<'static, str>) {
 pub(super) const RESET_PASSED: &str = "reset since · not updated yet";
 
 /// Adds a limit's words on Spend after its share to `words`, " · resets at
-/// 18:00", and says whether its share is stale: past its reset it adds
-/// RESET_PASSED; an unknown reset adds nothing. `hour12`: "at 6:00 PM".
-pub(super) fn limit_reset(words: &mut String, resets: Option<i64>, hour12: bool) -> bool {
+/// 18:00". Returns whether the share is stale and the reset text without
+/// the separator. An unknown reset adds nothing. `hour12`: "at 6:00 PM".
+pub(super) fn limit_reset(words: &mut String, resets: Option<i64>, hour12: bool) -> (bool, Option<&str>) {
     use std::fmt::Write as _;
-    match resets.map(|secs| resets_on_clock(secs, chrono::Local::now(), hour12)) {
-        None => false,
-        Some(Some(at)) => {
-            let _ = write!(words, " · resets {at}");
-            false
-        }
-        Some(None) => {
-            let _ = write!(words, " · {RESET_PASSED}");
-            true
-        }
+    let Some(secs) = resets else { return (false, None) };
+    words.push_str(" · ");
+    let start = words.len();
+    let at = resets_on_clock(secs, chrono::Local::now(), hour12);
+    let stale = at.is_none();
+    if let Some(at) = at {
+        let _ = write!(words, "resets {at}");
+    } else {
+        words.push_str(RESET_PASSED);
     }
+    (stale, Some(&words[start..]))
 }
 
 /// When a usage limit resets (unix seconds), in `now`'s time zone, after
