@@ -33,6 +33,7 @@ use super::auth::{self, Failure, Login};
 use super::rollout;
 use super::turn::{Answered, Live, Member, Settings, WEB, WEB_SOURCES, item};
 use crate::harness::native;
+use crate::harness::native::Tools;
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
@@ -897,15 +898,11 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
         own.mcp_due = false;
         return true;
     };
-    let offer = crate::mcp_tools::offer(dir, crate::mcp_tools::OPENAI, stop);
-    for notice in offer.notices {
+    let mut offer = crate::mcp_tools::offer(dir, crate::mcp_tools::OPENAI, stop);
+    for notice in offer.notices.drain(..) {
         emit(AgentEvent::McpNotice(notice));
     }
-    if let Some(local) = &own.collab.0 {
-        for change in offer.changes {
-            local.mcp_change(change);
-        }
-    }
+    own.collab.report_mcp_changes(&mut offer);
     if stop.load(Ordering::Acquire) {
         emit(own.login.stopped());
         return false;
@@ -1159,13 +1156,7 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
     if let Some(images) = store.rejected_images(from).map_err(io::Error::other)? {
         store.keep_rejected_images(&session, &images).map_err(io::Error::other)?;
     }
-    // its copy goes on with `from`'s instructions, as its prefix holds them
-    if let Some((kept, tools)) = store.prompt_of(from).map_err(io::Error::other)? {
-        store.prompt_set(&session, &kept, tools.as_deref()).map_err(io::Error::other)?;
-        if store.request_route(from).map_err(io::Error::other)? == Some(auth::Route::Api) {
-            store.set_prompt_route(&session, auth::Route::Api).map_err(io::Error::other)?;
-        }
-    }
+    store.prompt_fork(from, &session).map_err(io::Error::other)?;
     Ok((session, items, None))
 }
 

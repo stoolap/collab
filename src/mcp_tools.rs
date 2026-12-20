@@ -84,6 +84,8 @@ pub fn title(server: &str, tool: &str) -> String {
 pub struct Offer {
     pub tools: Vec<(String, Tool)>,
     pub notes: Vec<String>,
+    /// Discovery could not reach or read at least one configured server.
+    pub(crate) unavailable: bool,
     /// Approval changes are not part of the list. Deliver these even if
     /// /stop discards the tools and the ordinary discovery notes.
     pub notices: Vec<String>,
@@ -133,6 +135,7 @@ pub fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
     let servers = match mcp_config::list(dir) {
         Ok(servers) => servers,
         Err(e) => {
+            offer.unavailable = true;
             offer.notes.push(format!("No MCP tool is offered: {e}"));
             return offer;
         }
@@ -147,6 +150,7 @@ pub fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
                 let token = match mcp_config::token(dir, &name, &server) {
                     Ok(token) => token,
                     Err(e) => {
+                        offer.unavailable = true;
                         offer.notes.push(e.to_string());
                         continue;
                     }
@@ -154,6 +158,7 @@ pub fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
                 match mcp::discover(&name, &server.address, token.as_deref(), stop) {
                     Ok(found) => found.tools,
                     Err(e) => {
+                        offer.unavailable = true;
                         offer.notes.push(format!("MCP server {e}"));
                         continue;
                     }

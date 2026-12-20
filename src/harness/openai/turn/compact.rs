@@ -345,7 +345,17 @@ impl Member<'_> {
         // instructions and tools as they are now, kept with the items or
         // neither
         let web = has_web(self.specs) && web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
-        let fresh = Some((self.fresh)(web, &mcp_specs(self.specs))).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
+        let offer = match self.mcp {
+            Some(dir) if !self.store.mcp_refused(&self.session).map_err(|e| format!("collab cannot read the session's MCP refusal: {e}"))? => {
+                Some(crate::mcp_tools::offer(dir, crate::mcp_tools::OPENAI, self.stop))
+            }
+            _ => None,
+        };
+        if self.stop.load(Ordering::Acquire) {
+            return Err(String::new());
+        }
+        let mcp: Vec<Value> = offer.iter().flat_map(|offer| offer.tools.iter()).map(|(full, tool)| mcp_spec(full, tool)).collect();
+        let fresh = Some((self.fresh)(web, &mcp)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
         }
@@ -379,6 +389,18 @@ impl Member<'_> {
         if !added.is_empty() {
             emit(AgentEvent::CompactedTools(added));
         }
+        if let Some(mut offer) = offer {
+            self.tools.report_mcp_changes(&mut offer);
+            for notice in offer.notices {
+                emit(AgentEvent::McpNotice(notice));
+            }
+            for note in offer.notes {
+                emit(AgentEvent::Text(format!("[collab] {note}\n")));
+            }
+            if offer.unavailable {
+                emit(AgentEvent::Text("[collab] Run /compact to offer unavailable MCP tools again.\n".into()));
+            }
+        }
         Ok(())
     }
 
@@ -401,7 +423,7 @@ impl Member<'_> {
     /// what the person reads of it.
     pub(super) fn mcp_drop(&mut self) -> String {
         let kept = super::tools::unmcp(self.specs).map_err(|e| e.to_string()).and_then(|specs| {
-            self.store.prompt_set(&self.session, self.instructions, Some(specs.get())).map_err(|e| e.to_string())?;
+            self.store.prompt_mcp_drop(&self.session, self.instructions, specs.get()).map_err(|e| e.to_string())?;
             Ok(specs)
         });
         match kept {

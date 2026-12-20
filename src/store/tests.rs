@@ -641,7 +641,7 @@ fn cancelling_a_credential_rotation_leaves_the_old_requests_and_session() {
     init_schema(&db).unwrap();
     let s = Session::new(db.clone()).unwrap();
     s.save_session("ann", "old", Some("origin")).unwrap();
-    s.prompt_set("old", "Work.", Some("[]")).unwrap();
+    s.prompt_mcp_drop("old", "Work.", "[]").unwrap();
     s.items_add("old", &[serde_json::value::to_raw_value("old item").unwrap()]).unwrap();
     let usage = Usage::default();
     let row = Request { name: "ann", session: "old", turn: 1, seq: 0, kind: "transition", model: "m", effort: None };
@@ -662,6 +662,7 @@ fn cancelling_a_credential_rotation_leaves_the_old_requests_and_session() {
     s.items_of("old", &mut old).unwrap();
     assert_eq!(old[0].get(), r#""old item""#);
     assert_eq!(s.saved_session("ann").unwrap().unwrap().0, "new");
+    assert!(s.mcp_refused("new").unwrap());
     assert_eq!(s.request_route("new").unwrap(), Some(Route::Api));
     assert!(db.query_one::<bool, _>("SELECT api FROM openai_requests WHERE id = $1 AND session = 'new' AND error IS NULL", (id,)).unwrap());
 }
@@ -674,6 +675,7 @@ fn instructions_kept_before_the_tools_column_have_no_tools() {
     init_schema(&db).unwrap();
     let s = Session::new(db).unwrap();
     assert_eq!(s.prompt_of("s1").unwrap(), Some(("you are @ann".to_owned(), None)));
+    assert!(!s.mcp_refused("s1").unwrap());
     s.prompt_set("s2", "you are @bob", Some("[1]")).unwrap();
     assert_eq!(s.prompt_of("s2").unwrap(), Some(("you are @bob".to_owned(), Some("[1]".to_owned()))));
 }

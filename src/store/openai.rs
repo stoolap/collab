@@ -309,6 +309,9 @@ impl Session {
             }
             self.prompt_add.execute((new, prefix.0, prefix.1))?;
             self.set_prompt_route(new, route)?;
+            if self.mcp_refused(old)? {
+                self.prompt_mcp_drop(new, prefix.0, prefix.1)?;
+            }
             for item in items {
                 self.item_add.execute((new, item.get()))?;
             }
@@ -391,6 +394,37 @@ impl Session {
     /// (none: the tools of before view_image), in place of any before.
     pub fn prompt_set(&self, session: &str, text: &str, tools: Option<&str>) -> Result<()> {
         self.prompt_update.execute((session, text, tools)).map(drop)
+    }
+
+    /// A legacy row has no marker. An empty list alone does not imply a refusal.
+    pub(crate) fn mcp_refused(&self, session: &str) -> Result<bool> {
+        let mut rows = self.db.query("SELECT mcp_refused FROM openai_prompts WHERE session = $1", (session,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(false), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_boolean).unwrap_or(false))
+    }
+
+    /// Keep the removal and its reason together. Later compactions cannot offer MCP again.
+    pub(crate) fn prompt_mcp_drop(&self, session: &str, text: &str, tools: &str) -> Result<()> {
+        self.db
+            .execute(
+                "INSERT INTO openai_prompts (session, instructions, tools, mcp_refused) VALUES ($1, $2, $3, TRUE) \
+                 ON CONFLICT (session) DO UPDATE SET instructions = $2, tools = $3, mcp_refused = TRUE",
+                (session, text, tools),
+            )
+            .map(drop)
+    }
+
+    /// A rewind keeps the original tool list and any MCP refusal with the prefix.
+    pub(crate) fn prompt_fork(&self, from: &str, new: &str) -> Result<()> {
+        self.db
+            .execute(
+                "INSERT INTO openai_prompts (session, instructions, tools, api, mcp_refused) \
+                 SELECT $2, instructions, tools, api, mcp_refused FROM openai_prompts WHERE session = $1",
+                (from, new),
+            )
+            .map(drop)
     }
 
     pub(crate) fn set_prompt_route(&self, session: &str, route: Route) -> Result<()> {

@@ -159,6 +159,14 @@ impl Tools for Collab {
         }
     }
 
+    fn report_mcp_changes(&mut self, offer: &mut crate::mcp_tools::Offer) {
+        if let Some(local) = &self.0 {
+            for change in offer.changes.drain(..) {
+                local.mcp_change(change);
+            }
+        }
+    }
+
     fn kept(&mut self, kept: bool) {
         if let Some(local) = &mut self.0 {
             local.kept(kept);

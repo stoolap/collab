@@ -181,6 +181,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         // NULL identifies an older request made with a ChatGPT plan.
         "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
         "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
+        // The service refused an MCP definition in this conversation.
+        "ALTER TABLE openai_prompts ADD COLUMN mcp_refused BOOLEAN",
         // what a Claude member spent on the API in all, as its turn ended;
         // NULL for another member and a turn from before
         "ALTER TABLE turns ADD COLUMN api FLOAT",

@@ -67,6 +67,9 @@ pub trait Tools: Send {
     /// The session saved a replacement tool list at compaction.
     fn keep_capabilities(&mut self, _questions: bool, _task_edits: bool) {}
 
+    /// Send any definition changes found by a tool offer to the group.
+    fn report_mcp_changes(&mut self, _offer: &mut crate::mcp_tools::Offer) {}
+
     /// The store kept the result of the last call, or could not: what the
     /// call read is read only once its result is kept.
     fn kept(&mut self, _kept: bool) {}

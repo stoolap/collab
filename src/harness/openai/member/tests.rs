@@ -1,4 +1,6 @@
 use super::*;
+
+mod mcp_compact;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
