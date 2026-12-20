@@ -341,7 +341,9 @@ impl App {
             }
             if matches!(e.kind, Kind::Tool(_)) {
                 let dir = e.agent.map_or(std::path::Path::new(""), |a| self.agents[a].dir.as_path());
-                if let Some(read) = super::reads::FileRead::of(e, dir) {
+                if let Some(read) = super::reads::FileRead::of(e, dir)
+                    && !self.browser_tool_waits_for_permission(i)
+                {
                     reads.get_or_insert_with(Default::default).push(&e.who, &mut main, i, read, named);
                     continue;
                 }

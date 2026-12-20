@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readKind } from "./kind-browser.mjs";
+import { join } from "node:path";
+import { readJsonl, readKind } from "./kind-browser.mjs";
 
 export async function verifyApprovalLooks({ evaluate, send }) {
   const records = readKind("tool");
@@ -107,7 +108,7 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     tool("long", { actor: long }), tool("preparing", { status: "pending" }), tool("denied", { status: "error", approved: "denied" }),
     tool("joint", { title: "cedar and pebble joined", name: "collab", actor: undefined }), tool("unknown-error", { status: "error" }),
     tool("error", { status: "error", exit: 1 }), tool("cancelled", { status: "cancelled" }), tool("allowed", { approved: "once" }),
-    tool("wait", { status: "ask", ask: { text: "Allow this command?" } }), command];
+    tool("wait", { status: "ask" }), command];
   for (const [width, dark] of [[1100, false], [1100, true], [390, true]]) {
     await dimensions(width);
     await draw(statuses, dark);
@@ -171,6 +172,51 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   }
   await dimensions(1000);
   console.log("Chromium: A2 states, actor names, reduced motion and a sixth step preserve selection, focus, open output and scroll");
+}
+
+export async function verifyWorkPermission({ evaluate, send, corpus, shots, capture }, { clickKind }) {
+  const records = readJsonl(join(corpus, "browser-work-permission.jsonl"));
+  const open = records.find(record => record.dir === "out" && record.verb === "o");
+  const frames = records.filter(record => record.dir === "out" && record.verb === "f");
+  assert.equal(frames.length, 4, "reconnect while waiting, allow, second request, withdraw");
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  async function check(target) {
+    const observed = await evaluate(`(() => {
+      const root = ${root};
+      const rows = [...root.querySelectorAll('.cb-main .cb-step-state[data-tone="ask"]')];
+      const row = rows[0]?.closest('.cb-tool');
+      const dock = root.querySelector('.cb-dock .cb-decision-card');
+      return {
+        rows: rows.length, target: row?.querySelector('.cb-tool-target')?.textContent ?? null,
+        visible: !!row?.getClientRects().length,
+        name: row?.querySelector('.cb-work-line, .cb-tool-head[aria-label]')?.getAttribute('aria-label') ?? null,
+        controls: root.querySelectorAll('.cb-main .cb-tool-ask-btn').length,
+        dock: dock?.querySelector('.cb-decision-literal')?.textContent ?? null,
+      };
+    })()`);
+    assert.deepEqual({ ...observed, name: null }, { rows: target ? 1 : 0, target, visible: !!target, name: null, controls: 0, dock: target });
+    if (target) assert.ok(observed.name?.includes("Needs your permission"), "the waiting status is in the row's accessible name");
+  }
+  const apply = frame => evaluate(`(async () => { window.kind.accept(${JSON.stringify(frame)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
+  for (const width of [1100, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify([open, frames[0]])}, ${width === 390}, 0, { reader: true, height: 760 })`);
+    await check("cargo fmt --check");
+    assert.equal(await evaluate(`${root}.querySelector('.cb-fold-older').textContent`), "2 earlier steps", "the waiting call stays visible after six more steps");
+    if (shots) await capture(`a2-permission-reconnect-${width}`);
+    await clickKind('.cb-dock .cb-decision-card button[title^="Allow once"]');
+    const result = await evaluate("window.kindEvents.at(-1)");
+    assert.equal(result?.act, "allow");
+    assert.match(result?.id, /^dock\.ask/);
+    await apply(frames[1]);
+    await check(null);
+    await apply(frames[2]);
+    await check("git status --short");
+    await apply(frames[3]);
+    await check(null);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: a recorded permission marks only its tool row, stays visible, and clears after allow or withdrawal");
 }
 
 // The task list as Tern draws it (#28765): a title on one line with its count at the end, the items under the

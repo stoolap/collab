@@ -6,6 +6,12 @@ export function workActor(value: unknown) {
   return object(value) && text(value.text) ? value : undefined;
 }
 
+/** A transcript row has an actor and status but no decision card payload. */
+export function waitingForPermission(node: Node | undefined) {
+  const p = node?.props;
+  return p?.status === "ask" && !!workActor(p.actor) && p.ask === undefined && p.permission === undefined && p.confirm === undefined;
+}
+
 export function WorkActor({ actor, lead }: { actor: ReturnType<typeof workActor>; lead: boolean }) {
   const name = text(actor?.text);
   if (!lead || !actor || !name) return null;

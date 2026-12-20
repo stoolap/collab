@@ -33,7 +33,7 @@ import { captureField, capturePreview, captureRecordings, installRecordingPage, 
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
-import { verifyApprovalLooks, verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
+import { verifyApprovalLooks, verifyTaskList, verifyWorkPermission, verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
 import { verifyTasksPanel } from "./tasks-browser.mjs";
@@ -310,6 +310,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
       await verifyThoughtSteps(ctx);
       await verifyApprovalLooks(ctx);
       await verifyWorkRows(ctx);
+      await verifyWorkPermission(ctx, gestures);
       await verifyRecordedChanges(ctx, gestures);
       await verifyTaskList(ctx);
       await verifyThoughtScrolling(ctx);

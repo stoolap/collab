@@ -5,7 +5,7 @@ import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, t
 import { foldLayout, mayFoldChildren, seconds, type FoldLayout, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
-import { ChangeCounts, WorkActor, workActor } from "./work-meta";
+import { ChangeCounts, WorkActor, waitingForPermission, workActor } from "./work-meta";
 import { ChangesButton } from "./changes";
 import { recordsMove } from "./diff";
 
@@ -254,7 +254,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const keep = (step: Step) => step.thought ? step.thought.live || keepThought(step.thought.section, step.thought.index)
       : work.get(step.id) ?? (step.members.some(id => open.has(id)) || protectedStep(step.members));
     const keepsHead = (step: Step) => focusedHead?.getAttribute("data-id") === step.id;
-    const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step) && !keepsHead(step));
+    const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step) && !keepsHead(step) &&
+      (step.status !== "ask" || !waitingForPermission(store.node(step.id))));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
     const title = <span className="cb-work-head-line"><span className="cb-work-ring" data-running={run.working || undefined} aria-hidden="true" />
@@ -298,9 +299,10 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       const now = run.working && i === run.steps.length - 1;
       const shown = now || keep(step);
       const node = store.node(step.id);
-      const standaloneAsk = node?.props.status === "ask" && !step.actor;
+      const waiting = waitingForPermission(node);
+      const standaloneAsk = node?.props.status === "ask" && !waiting;
       const integrated = !now && node?.kind === "tool" && !standaloneAsk;
-      const visible = shown || inWindow || keepsHead(step);
+      const visible = shown || inWindow || keepsHead(step) || waiting;
       if (visible) priorActor = step.actor;
       const line = !integrated && !now && visible && <StepLine step={step} actor={workActor(node?.props.actor)} lead={lead}
         open={shown} toggle={() => change(setOpen, step.members, !shown)} />;

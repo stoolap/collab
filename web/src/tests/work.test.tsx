@@ -80,6 +80,13 @@ test("changing the permission scope during a press sends no decision", async () 
   expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", id: "main.scopes", sf: "s1", act: "allow", value: "once" } });
 });
 
+test("a standalone approval with an actor keeps its decision controls", () => {
+  const { node, frame } = fixture(tool, undefined, { foldWork: false });
+  frame(2, [["set", "main.card", { actor: { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 } }]]);
+  expect(within(node("main.card")).getByRole("button", { name: "Allow once" })).toBeTruthy();
+  expect(within(node("main.card")).getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
 test("Web permission has one decision band with scoped actions and shortcut titles", async () => {
   const { node, frame, sent } = fixture(tool);
   const id = "main.card";

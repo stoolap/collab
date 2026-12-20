@@ -154,6 +154,18 @@ impl App {
         i + WITH_OUTPUT >= self.entries.len() || self.opened.contains(&i)
     }
 
+    pub(super) fn browser_tool_waits_for_permission(&self, i: usize) -> bool {
+        let e = &self.entries[i];
+        self.surface.browser
+            && e.kind == Kind::Tool(ToolState::Running)
+            && !self.ask_calls.is_empty()
+            && self.asks.iter().any(|&index| {
+                let ask = &self.entries[index];
+                ask.agent == e.agent
+                    && ask.ask.as_ref().and_then(|request| self.ask_calls.get(&request.request_id)).and_then(|call| self.tools.get(call)) == Some(&i)
+            })
+    }
+
     /// Whether a notice of collab's stays a card: one that went wrong (a
     /// review sent back, a merge refused), a done waiting for the person's
     /// review or with a png. The rest are lines on a rail.
@@ -439,7 +451,8 @@ impl App {
                 reply(variant).child(if pacing { body.stream(true) } else { body }).into()
             }
             Kind::Tool(state) => {
-                let status = tool_status(state);
+                let browser = self.surface.browser;
+                let status = if self.browser_tool_waits_for_permission(i) { "ask" } else { tool_status(state) };
                 let mut line = tool_line(&e.text);
                 let style = e.tool_style.unwrap_or_else(|| ToolStyle::from_heading(line.name, &e.text));
                 // Older native stream rows kept the proposed diff even on refusal.
@@ -467,7 +480,6 @@ impl App {
                 let serial = e.serial;
                 let path = line.target;
                 let writes = line.name == "Write";
-                let browser = self.surface.browser;
                 let owner = (!browser).then_some(e.who.as_str());
                 let mut head = tool_card_parts(owner, line, style, status, run, !tail && patch.is_none(), named).key(serial);
                 if browser {

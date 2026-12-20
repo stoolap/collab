@@ -13,7 +13,7 @@ import { markdownBlocks } from "./markdown";
 import { useSecondClock } from "./second-clock";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
-import { ChangeCounts, WorkActor, changeCount, preparingWrite, workActor } from "./work-meta";
+import { ChangeCounts, WorkActor, changeCount, preparingWrite, waitingForPermission, workActor } from "./work-meta";
 import { clipLines, sameClip, type Clip } from "./layout";
 import { fileLocation } from "./project-paths";
 
@@ -176,6 +176,7 @@ function Tool(view: NodeView) {
   const { node, attrs, children, press, canAct, emit, work, trail } = view;
   const p = node.props;
   const actor = workActor(p.actor);
+  const waiting = waitingForPermission(node);
   const step = trail !== undefined || actor !== undefined;
   const lead = trail ?? true;
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled", "ask"]) ?? "pending";
@@ -237,7 +238,7 @@ function Tool(view: NodeView) {
   const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")} data-access={step ? access : undefined}>{spans(heading)}</span>;
   const detail = !intent && <span className={classes("cb-tool-target", target, repeatsCommand && "in-ask", !!work && "cb-fold-detail")}
     title={text(p.href) ?? (step ? command : undefined)}><Target kind={target} value={targetValue} /></span>;
-  const label = actor && [text(actor.text), plain(heading), text(targetValue)].filter(Boolean).join(" · ");
+  const label = actor && [text(actor.text), plain(heading), text(targetValue), waiting && "Needs your permission"].filter(Boolean).join(" · ");
   const pending = preparing || status === "pending";
   const chip = status === "ask" ? "Needs your permission" : approved ? approvalLabel[approved] : status === "cancelled" ? "Cancelled"
     : status === "error" ? (exit === undefined ? "Error" : `exit ${exit}`) : pending ? "Preparing" : undefined;
@@ -297,7 +298,7 @@ function Tool(view: NodeView) {
           {text(button.label) ?? id}{button.keys !== undefined && <Keys keys={button.keys} />}</button>;
       })}</span>}
     </div>
-    {status === "ask" && trail === undefined && <ToolApproval view={view} look={confirm} />}
+    {status === "ask" && !waiting && <ToolApproval view={view} look={confirm} />}
     {tail !== undefined && more}<div className="cb-tool-body" ref={body} hidden={hidden}><HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
   </div>;
 }

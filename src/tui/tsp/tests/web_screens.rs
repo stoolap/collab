@@ -118,6 +118,90 @@ fn stream_redesign_scene() -> (App, Instant) {
     (app, now)
 }
 
+fn record_browser_work_permission(path: &Path) -> String {
+    use crate::mcp_tools::Approval;
+    use crate::runtime::agents::AgentEvent;
+
+    let mut app = App::offline(&["cedar"]);
+    app.tern = true;
+    app.surface.browser = true;
+    let mut session = session(path, peer());
+    let surface = session.open(SurfaceOptions::inline()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+
+    let first = "cargo fmt --check";
+    let second = "git status --short";
+    let use_tool = |app: &mut App, id: &str, target: &str| {
+        app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: json!({ "command": target }) });
+    };
+    let ask = |app: &mut App, request: &str, call: &str, target: &str| {
+        app.agent_event(0, AgentEvent::AskCall { request_id: request.into(), call: call.into() });
+        app.agent_event(
+            0,
+            AgentEvent::Ask {
+                request_id: request.into(),
+                tool: "Bash".into(),
+                input: json!({ "command": target }),
+                suggestions: Value::Null,
+                why: String::new(),
+            },
+        );
+    };
+    let inspect = |view: &View<Msg>, statuses: [&str; 2], deciding: bool| {
+        let regions = view.regions();
+        let main = regions[0].unwrap().child_nodes();
+        for (target, expected) in [first, second].into_iter().zip(statuses) {
+            let row = main.iter().find(|row| row.kind() == "tool" && row.props().get("target").is_some_and(|value| value == target)).unwrap();
+            assert_eq!(row.props()["status"], expected, "{target}");
+            for key in ["ask", "permission", "confirm"] {
+                assert!(row.props().get(key).is_none(), "{target} has inline decision data: {key}");
+            }
+            assert!(row.props().get("actions").is_none_or(|actions| actions.get("allow").is_none() && actions.get("deny").is_none()));
+        }
+        assert_eq!(regions[1].unwrap().child_nodes().iter().filter(|node| node.props().contains_key("permission")).count(), usize::from(deciding));
+    };
+    use_tool(&mut app, "first", first);
+    use_tool(&mut app, "second", second);
+    ask(&mut app, "r1", "first", first);
+    for i in 0..6 {
+        let id = format!("filler-{i}");
+        use_tool(&mut app, &id, &format!("echo report-{i}"));
+        app.agent_event(0, AgentEvent::ToolResult { id, is_error: false, text: "header".into() });
+    }
+    app.surface.browser = false;
+    inspect(&app.view_for_tern(None, Instant::now()), ["running", "running"], false);
+    app.surface.browser = true;
+    let mut draw = |app: &App, statuses, deciding| {
+        let view = app.view_for_web(None, Instant::now(), &[]);
+        inspect(&view, statuses, deciding);
+        session.render(surface, view).unwrap();
+    };
+    // Draw the first frame with an ask already pending, as on reconnect.
+    draw(&app, ["ask", "running"], true);
+    let (answer, received) = std::sync::mpsc::channel();
+    let ix = *app.asks.front().unwrap();
+    app.entries[ix].ask.as_mut().unwrap().server_answer = Some(answer);
+    app.answer(true, false);
+    assert_eq!(received.try_recv().unwrap(), Approval::Once);
+    draw(&app, ["running", "running"], false);
+    ask(&mut app, "r2", "second", second);
+    draw(&app, ["running", "ask"], true);
+    app.agent_event(0, AgentEvent::AskWithdrawn { request_id: "r2".into() });
+    draw(&app, ["running", "running"], false);
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+
+    // A pending read must not inherit the status of an aggregate file-read row.
+    let input = json!({ "file_path": "demo/report.txt" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "read".into(), name: "Read".into(), input: input.clone() });
+    app.agent_event(0, AgentEvent::AskCall { request_id: "r3".into(), call: "read".into() });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r3".into(), tool: "Read".into(), input, suggestions: Value::Null, why: String::new() });
+    let view = app.view_for_web(None, Instant::now(), &[]);
+    let row = view.regions()[0].unwrap().child_nodes().iter().find(|row| row.props().get("target").is_some_and(|target| target == "demo/report.txt")).unwrap();
+    assert_eq!(row.props()["status"], "ask");
+    normalized(path)
+}
+
 #[test]
 fn restored_citation_markers_do_not_show_in_tern_web_or_terminal() {
     let dir = tempfile::tempdir().unwrap();
@@ -875,6 +959,7 @@ fn sdk_web_screen_corpus() {
         record_view(&temp.path().join("browser-work-actors"), SurfaceOptions::inline(), work.view_for_web(None, now, &[])),
         "fleet.receipt",
     );
+    save("browser-work-permission", record_browser_work_permission(&temp.path().join("browser-work-permission")), "cargo fmt --check");
     let mut task = App::offline(&[]);
     task.surface.browser = true;
     task.submit("/task Read the summary");
