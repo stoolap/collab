@@ -51,6 +51,42 @@ export async function verifyMemberSheet({ corpus, evaluate, send, shots, capture
     assert.deepEqual(got.sections, state === "idle" ? ["Activity"] : ["Context", "Cache", "Effort", "Session", "Task", "Activity"], label);
     assert.ok(got.titleHeight <= 22 && got.lines < 50 && got.overflow <= 1 && got.first >= 0 && !got.inside && got.moved === 0 && got.height >= 160,
       `${label}: ${JSON.stringify(got)}`);
+    if (state === "working" && width === 390) {
+      const session = await evaluate(`(() => {
+        const session = ${panel}.querySelector('.cb-member-session');
+        const row = session.closest('.cb-member-detail-row');
+        const mark = row.querySelector('.cb-member-row-mark');
+        const name = session.previousElementSibling;
+        const [version, servers] = session.children;
+        const box = el => el.getBoundingClientRect();
+        const center = el => box(el).top + box(el).height / 2;
+        const offset = center(mark.firstElementChild) - center(name);
+        const chips = [...servers.children];
+        const wrapped = box(servers).top >= box(version).bottom;
+        const rows = [...row.parentElement.children];
+        const positions = () => rows.flatMap(el => [...el.children].map(cell => box(cell.firstElementChild ?? cell).toJSON()));
+        function checkSingleLine(count) {
+          chips.forEach((chip, i) => { chip.style.display = i < count ? '' : 'none'; });
+          servers.style.display = count ? '' : 'none';
+          const current = positions();
+          mark.style.containerType = 'normal';
+          mark.style.alignSelf = 'center';
+          const old = positions();
+          mark.removeAttribute('style');
+          return { singleLine: count === 0 || box(servers).top < box(version).bottom,
+            unchanged: JSON.stringify(current) === JSON.stringify(old) };
+        }
+        const oneChip = checkSingleLine(1), noChips = checkSingleLine(0);
+        chips.forEach(chip => chip.removeAttribute('style'));
+        servers.removeAttribute('style');
+        return { chips: chips.length, wrapped, offset, oneChip, noChips };
+      })()`);
+      assert.ok(session.chips === 3 && session.wrapped, `${label}: all three MCP chips wrap below the version`);
+      assert.ok(Math.abs(session.offset) <= 1, `${label}: the Session icon lines up with the label (${session.offset}px)`);
+      const unchanged = { singleLine: true, unchanged: true };
+      assert.deepEqual(session.oneChip, unchanged, `${label}: one MCP chip leaves the rows in place`);
+      assert.deepEqual(session.noChips, unchanged, `${label}: no MCP chips leave the rows in place`);
+    }
     await captureTop(label);
   }
   const short = await show("working", 390, true, 520);

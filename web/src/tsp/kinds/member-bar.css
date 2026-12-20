@@ -296,6 +296,11 @@
 .cb-member-sheet .cb-member-detail-foot { padding-block-end: var(--theme-space-10); }
 .cb-member-sheet [data-over-budget] { color: var(--theme-warning); }
 .cb-member-task-title { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.cb-member-detail-row:has(.cb-member-session) > .cb-member-row-mark { container: session-mark / size; align-self: stretch; }
+/* Keep single-line rows centered. In a taller row center the mark on the first line. */
+@container session-mark (block-size > 1.5lh) {
+  .cb-member-row-mark > .ico { align-self: start; margin-block-start: calc((1lh - var(--theme-task-mark-size)) / 2); }
+}
 .cb-member-row-label:has(> .cb-member-session) { display: flex; align-items: baseline; gap: var(--theme-space-6); }
 .cb-member-session { flex: 1; min-inline-size: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--theme-space-4); }
 .cb-member-sheet > .cb-scroll { flex: 1; min-block-size: min(160px, 100%); }
