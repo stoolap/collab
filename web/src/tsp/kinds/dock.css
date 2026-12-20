@@ -84,9 +84,11 @@
 }
 /* The editor and its controls share one surface. The tray sits behind its top edge. */
 .cb-reader [data-composer-part="composer"] {
-  /* Keep the edge inside the dock's clip when the folded grid is as wide as the composer. */
   border-color: var(--theme-line);
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill);
+  box-shadow: var(--theme-raised-surface-depth);
+  /* Let the depth paint below and beside the box, not over the rows above it. */
+  clip-path: inset(0 calc(-1 * var(--theme-space-24)) calc(-1 * var(--theme-space-24)));
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
 }

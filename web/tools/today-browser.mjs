@@ -38,10 +38,14 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       await fullyShown(reader.locator(".cb-dock .cb-decision-card").filter({ hasText: "fixture-check demo/fixtures/queue.json" }), "permission card");
       await fullyShown(reader.locator('[data-id="dock.line.ed"]'), "composer");
       const chrome = await composer.evaluate(el => {
+        const probe = el.appendChild(document.createElement("i"));
+        probe.style.boxShadow = "var(--theme-raised-surface-depth)";
+        const depth = getComputedStyle(probe).boxShadow;
+        probe.remove();
         const style = getComputedStyle(el);
-        return [style.boxShadow, ...["top", "right", "bottom", "left"].map(side => style.getPropertyValue(`border-${side}-width`))];
+        return [depth !== "none" && style.boxShadow === depth, ...["top", "right", "bottom", "left"].map(side => style.getPropertyValue(`border-${side}-width`))];
       });
-      assert.deepEqual(chrome, ["none", "1px", "1px", "1px", "1px"], "the composer has a 1 px border and no shadow");
+      assert.deepEqual(chrome, [true, "1px", "1px", "1px", "1px"], "the composer has a 1 px border and only the soft depth shadow");
       if (withRail) await railWidth(rail, 48);
       for (const chip of ["folder", "unread", "head", "crew"]) {
         await fullyShown(segment(withRail ? rail : reader, chip), `${chip} chip`);

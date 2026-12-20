@@ -1897,21 +1897,22 @@ async function verifyDockPermissionInsets({ evaluate, send, shots, capture }) {
   assert.deepEqual(failures, [], "dock permission content aligns with the composer and clears the corners");
 }
 
+async function screenshotPixels({ evaluate, send }, points) {
+  const { data } = await send("Page.captureScreenshot", { format: "png" });
+  return evaluate(`(async () => {
+    const bytes = Uint8Array.fromBase64(${JSON.stringify(data)});
+    const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(image, 0, 0);
+    image.close();
+    return ${JSON.stringify(points)}.map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[0]);
+  })()`);
+}
+
 async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
   const command = "cargo nextest run --workspace --all-features";
   const shell = `document.querySelector('main .tsp-surface').shadowRoot`;
   const card = `${shell}.querySelector('.cb-dock > [data-id="ask"]')`;
-  const pixels = async points => {
-    const { data } = await send("Page.captureScreenshot", { format: "png" });
-    return evaluate(`(async () => {
-      const bytes = Uint8Array.fromBase64(${JSON.stringify(data)});
-      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
-      const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(image, 0, 0);
-      image.close();
-      return ${JSON.stringify(points)}.map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[0]);
-    })()`);
-  };
   const out = (verb, body) => ({ dir: "out", verb, body });
   const missingShadows = [];
   for (const width of [360, 1100]) {
@@ -1939,9 +1940,9 @@ async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
       })()`);
       const scene = `dock-permission-shadow-${width}-${dark ? "dark" : "light"}-${long ? "long" : "short"}`;
       if (shots) await capture(scene);
-      const shadow = await pixels(points);
+      const shadow = await screenshotPixels({ evaluate, send }, points);
       await evaluate(`void (${card}.style.boxShadow = 'none')`);
-      const plain = await pixels(points);
+      const plain = await screenshotPixels({ evaluate, send }, points);
       if (shadow.some((sample, i) => sample >= plain[i])) missingShadows.push(`${scene}: ${shadow} vs ${plain}`);
       assert.ok(behindDock, `${scene}: the conversation fades behind the card`);
       assert.equal(scrolls, long, `${scene}: only the long command scrolls inside the card`);
@@ -2142,6 +2143,16 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   };
   const dockRecords = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
     .filter(record => record.verb !== "x");
+  const rest = structuredClone(dockRecords);
+  const restDock = rest.find(record => record.verb === "f").body.ops.find(op => op[1] === "dock")[4];
+  restDock.c = restDock.c.filter(node => node.id === "dock.line");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 700, deviceScaleFactor: 2, mobile: false });
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawRecording(${JSON.stringify(rest)}, null, ${dark}, true)`);
+    const scene = `composer-shadow-rest-${dark ? "dark" : "light"}`;
+    if (shots) await capture(scene);
+    await verifyComposerShadowPixels({ evaluate, send }, scene);
+  }
   await verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords);
   const clockRecords = structuredClone(dockRecords);
   dockRecords.forEach(aged);
@@ -2311,8 +2322,8 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     assert.ok(trayShadow !== "none" && depth !== "none" && trayShadow !== depth);
     assert.deepEqual(tray, { border: "rgba(0, 0, 0, 0)", width: "1px", shadow: trayShadow },
       "the open tray draws its edge and depth together as a shadow");
-    assert.deepEqual(composer, { border: edge, width: "1px", shadow: "none" },
-      "the composer draws a faint edge without a shadow");
+    assert.deepEqual(composer, { border: edge, width: "1px", shadow: depth },
+      "the composer keeps its faint border and uses only the soft depth shadow");
     const colors = await evaluate(`(async () => {
       const extras = 'dock.line.bar.extras';
       window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
@@ -2636,6 +2647,25 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   console.log("Chromium: the composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
 }
 
+async function verifyComposerShadowPixels({ evaluate, send }, scene, folded = false) {
+  const composer = `document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-composer-part="composer"]')`;
+  const { points, grid } = await evaluate(`(() => {
+    const el = ${composer};
+    const { left, right, top, bottom, width } = el.getBoundingClientRect();
+    const scale = devicePixelRatio, x = Math.floor((left + right) / 2 * scale), y = Math.floor((top + bottom) / 2 * scale);
+    return { points: [[x, Math.floor(top * scale) - 1], [Math.floor(left * scale) - 1, y],
+      [Math.ceil(right * scale), y], [x, Math.ceil(bottom * scale)]],
+      grid: getComputedStyle(el.parentElement).display === 'grid' && Math.abs(el.parentElement.getBoundingClientRect().width - width) < 1 };
+  })()`);
+  if (folded) assert.ok(grid, `${scene}: the folded dock is as wide as the composer`);
+  const shadow = await screenshotPixels({ evaluate, send }, points);
+  await evaluate(`void (${composer}.style.boxShadow = 'none')`);
+  const plain = await screenshotPixels({ evaluate, send }, points);
+  await evaluate(`${composer}.style.removeProperty('box-shadow')`);
+  assert.equal(shadow[0], plain[0], `${scene}: no shadow above the composer`);
+  assert.ok(shadow.slice(1).every((pixel, i) => pixel < plain[i + 1]), `${scene}: shadow paints left, right and below (${shadow} vs ${plain})`);
+}
+
 async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords) {
   const cases = ['closed', 'open', 'no-pips', 'no-label', 'working'].map(scene => {
     const records = structuredClone(dockRecords);
@@ -2653,8 +2683,8 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
     }
     return [scene, records];
   });
-  for (const width of [360, 768, 1100]) {
-    await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const width of [360, 800, 1100]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: width === 800 ? 2 : 1, mobile: false });
     for (const dark of [false, true]) for (const [scene, records] of cases) {
       await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
       const layout = await evaluate(`(() => {
@@ -2684,6 +2714,8 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
         if (scene === 'closed' || scene === 'working') assert.ok(layout.aligned && layout.ordered, `${name}: ${JSON.stringify(layout)}`);
       }
       if (shots) await capture(name);
+      if (width === 800 && (scene === 'open' || scene === 'working'))
+        await verifyComposerShadowPixels({ evaluate, send }, name, scene === 'working');
     }
   }
   console.log('Chromium: folded indicators and the task label share one row above the composer');
