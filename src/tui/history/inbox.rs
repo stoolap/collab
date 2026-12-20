@@ -68,8 +68,15 @@ impl App {
     }
 
     pub(in crate::tui) fn open_question(&self, id: i64) -> Option<&store::open_questions::OpenQuestion> {
-        let question = self.inbox_history.questions.get(&id)?;
-        self.agents.iter().any(|a| !a.removed && a.name == question.asker).then_some(question)
+        self.inbox_history.questions.get(&id).filter(|q| self.question_asker_is_present(&q.asker))
+    }
+
+    pub(in crate::tui) fn open_question_from_departed_member(&self, id: i64) -> bool {
+        self.inbox_history.questions.get(&id).is_some_and(|q| !self.question_asker_is_present(&q.asker))
+    }
+
+    fn question_asker_is_present(&self, asker: &str) -> bool {
+        self.agents.iter().any(|a| !a.removed && a.name == asker)
     }
 
     pub(super) fn open_question_ids(&self) -> impl Iterator<Item = i64> + '_ {

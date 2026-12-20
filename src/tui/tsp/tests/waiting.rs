@@ -421,9 +421,15 @@ fn an_open_question_keeps_its_own_reply_target_and_hides_when_the_asker_leaves()
     assert_eq!(open(&app), [post_id, id]);
     post(&mut app, "robin", "say", &format!("@bob re://{post_id} I'll look later."), About::default());
     assert_eq!(open(&app), [id]);
+    let other = post(&mut app, "bob", "question", "@robin Should we archive the export?", About::default());
+    let other_id = app.entries[other].post;
+    assert_eq!(open(&app), [other_id, id]);
     let bob = app.agents.iter_mut().find(|member| member.name == "bob").unwrap();
     bob.remove();
-    assert!(open(&app).is_empty());
+    let posts: Vec<_> = app.inbox_rows().into_iter().map(|row| app.entries[row.entry].post).collect();
+    assert!(!posts.contains(&id), "task link kept a departed member's question in {posts:?}");
+    assert!(!posts.contains(&other_id), "ordinary row kept a departed member's question in {posts:?}");
+    assert_eq!(app.hub.read(|s| s.task_wait(8)).unwrap(), Some(TaskWait::Reply(id)));
 }
 
 #[test]

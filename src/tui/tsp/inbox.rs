@@ -277,7 +277,8 @@ impl App {
                 (self.open_question(e.post).is_some() || (e.post > 0 && asked.contains(&e.post))).then_some(InboxState::Answer)
             }
         };
-        let mut waiting: Vec<_> = (0..self.entries.len()).rev().filter_map(|i| Some((i, waits(i)?))).collect();
+        let eligible = (0..self.entries.len()).rev().filter(|&i| !self.open_question_from_departed_member(self.entries[i].post));
+        let mut waiting: Vec<_> = eligible.clone().filter_map(|i| Some((i, waits(i)?))).collect();
         // a post brought back after a restart comes last in the stream
         waiting.sort_by_key(|&(i, _)| std::cmp::Reverse(self.entries[i].post));
         let mut rows: Vec<_> = waiting
@@ -299,8 +300,7 @@ impl App {
             state: Some(InboxState::Failed),
         });
         rows.extend(failed);
-        let mut more: Vec<_> =
-            (0..self.entries.len()).rev().filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])).collect();
+        let mut more: Vec<_> = eligible.filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])).collect();
         more.sort_by_key(|&i| std::cmp::Reverse(self.entries[i].post));
         rows.extend(more.into_iter().filter(|&i| seen.insert(root(i))).take(MEMBER_SHOWN.saturating_sub(rows.len())).map(|i| row(i, None)));
         rows
