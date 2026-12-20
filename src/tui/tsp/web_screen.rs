@@ -604,7 +604,7 @@ impl Browser {
         let open = matches!(app.panel, Some((super::Panel::Spend, _)));
         let revision = app.surface.performance_revision;
         let stop = app.surface.performance_stop;
-        changed |= app.surface.performance.tick(open, revision, stop, &app.hub, &self.notify);
+        changed |= app.surface.performance.tick(open, revision, stop, &app.hub, &app.opts.human, &self.notify);
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if worker.ended() {
             self.disconnect();

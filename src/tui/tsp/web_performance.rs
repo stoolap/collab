@@ -194,7 +194,7 @@ impl State {
         Some((request, saved.is_none()))
     }
 
-    pub(super) fn tick(&mut self, open: bool, revision: u64, stop: u64, hub: &Arc<Hub>, wake: &Wake) -> bool {
+    pub(super) fn tick(&mut self, open: bool, revision: u64, stop: u64, hub: &Arc<Hub>, person: &str, wake: &Wake) -> bool {
         let mut changed = false;
         if !open {
             self.close();
@@ -212,7 +212,7 @@ impl State {
             let request = request.clone();
             self.message = None;
             self.attempted = Some((request.clone(), revision));
-            match spawn(request, revision, full, hub.clone(), wake.clone()) {
+            match spawn(request, revision, full, hub.clone(), person.to_owned(), wake.clone()) {
                 Ok(load) => self.running = Some(load),
                 Err(e) => {
                     crate::log!("collab: start Performance worker: {e}");
@@ -261,7 +261,7 @@ impl State {
     }
 }
 
-fn spawn(request: Request, revision: u64, full: bool, hub: Arc<Hub>, wake: Wake) -> std::io::Result<Load> {
+fn spawn(request: Request, revision: u64, full: bool, hub: Arc<Hub>, person: String, wake: Wake) -> std::io::Result<Load> {
     let stop = Arc::new(AtomicBool::new(false));
     let worker_stop = stop.clone();
     let req = request.clone();
@@ -271,7 +271,7 @@ fn spawn(request: Request, revision: u64, full: bool, hub: Arc<Hub>, wake: Wake)
         let outcome = (|| {
             let (from, until) = req.bounds()?;
             let db = hub.read_until(stopped, crate::store::Session::database)?;
-            let result = performance::work(&db, from, until, &req.days, stopped).and_then(|work| {
+            let result = performance::work(&db, from, until, &req.days, &person, stopped).and_then(|work| {
                 let usage = if full && !stopped() { Some(performance::usage(&db, from, until, stopped)?) } else { None };
                 Ok((work, usage))
             });
@@ -353,6 +353,33 @@ mod tests {
     }
 
     #[test]
+    fn web_performance_task_close_notices_refresh_only_open_work() {
+        let mut app = App::offline(&["cedar"]);
+        let mut s = State::default();
+        s.select(Action::Select(day(0)));
+        finish(start(&mut s, 1, true), true);
+        assert!(s.take_result());
+
+        for (id, step) in [(2, "drop.drop"), (3, "drop.reopen"), (4, "drop.give")] {
+            app.posted(crate::runtime::hub::Posted {
+                id,
+                author: "collab".into(),
+                kind: "drop".into(),
+                body: "Task changed".into(),
+                mentions: vec![],
+                about: crate::store::About::of("cedar", Some(1), Some(step)),
+            });
+            let revision = app.surface.performance_revision;
+            assert_eq!(revision, id as u64);
+            assert!(!s.next(revision).unwrap().1);
+            finish(start(&mut s, revision, false), false);
+            assert!(s.take_result());
+        }
+        s.close();
+        assert!(s.next(5).is_none());
+    }
+
+    #[test]
     fn web_performance_close_period_change_and_stop_discard_an_inflight_result() {
         let app = App::offline(&["cedar"]);
         let wake: Wake = Arc::new(|| ());
@@ -368,16 +395,16 @@ mod tests {
         let second = start(&mut s, 1, true);
         s.close();
         finish(second, true);
-        assert!(!s.tick(false, 1, 0, &app.hub, &wake));
+        assert!(!s.tick(false, 1, 0, &app.hub, &app.opts.human, &wake));
         assert!(s.next(1).is_none());
 
         s.select(Action::Select(day(HOUR_MS)));
         let third = start(&mut s, 1, true);
-        assert!(s.tick(true, 1, 1, &app.hub, &wake));
+        assert!(s.tick(true, 1, 1, &app.hub, &app.opts.human, &wake));
         assert_eq!(s.message, Some("stopped"));
         assert_eq!(s.node(&app).props()["performance"]["from"], HOUR_MS);
         finish(third, true);
-        assert!(!s.tick(true, 2, 1, &app.hub, &wake));
+        assert!(!s.tick(true, 2, 1, &app.hub, &app.opts.human, &wake));
         assert!(s.saved.is_empty());
         assert!(s.next(2).is_none());
     }
@@ -423,9 +450,9 @@ mod tests {
         });
         let mut s = State::default();
         s.select(Action::Select(day(0)));
-        assert!(s.tick(true, 2, 0, &app.hub, &wake));
+        assert!(s.tick(true, 2, 0, &app.hub, &app.opts.human, &wake));
         recv.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
-        assert!(s.tick(true, 2, 0, &app.hub, &wake));
+        assert!(s.tick(true, 2, 0, &app.hub, &app.opts.human, &wake));
         let node = s.node(&app);
         let payload = &node.props()["performance"];
         assert_eq!(payload["state"], "ready");

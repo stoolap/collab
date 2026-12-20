@@ -176,7 +176,7 @@ impl App {
             self.surface.day_history.post(&p, chrono::Utc::now().timestamp_millis());
         }
         self.surface.web_tasks.get_mut().posted(&p);
-        if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.approve" | "review.back")) {
+        if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.approve" | "review.back" | "drop.drop" | "drop.give" | "drop.reopen")) {
             self.surface.performance_revision = p.id as u64;
         }
         let skill = if self.delivery.skill_wakes.is_empty() { None } else { self.delivery.skill_wakes.remove(&p.id) };

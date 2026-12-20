@@ -16,10 +16,10 @@ const WORK: &str = "WITH merged AS (
 )
 SELECT id, at, task, kind, step, actor, whom FROM messages
  WHERE at >= $1 AND at < $2 AND task IS NOT NULL
-   AND (step IN ('merge.ok', 'review.back', 'review.approve', 'drop.give', 'drop.drop') OR kind IN ('claim', 'assign'))
+   AND (step IN ('merge.ok', 'review.back', 'review.approve', 'drop.give', 'drop.drop', 'drop.reopen') OR kind IN ('claim', 'assign'))
 UNION ALL
 SELECT m.id, m.at, m.task, m.kind, m.step, m.actor, m.whom FROM merged JOIN messages m ON m.task = merged.task
- WHERE m.at < $1 AND (m.step IN ('merge.ok', 'review.back', 'drop.give', 'drop.drop') OR m.kind IN ('claim', 'assign'))";
+ WHERE m.at < $1 AND (m.step IN ('merge.ok', 'review.back', 'drop.give', 'drop.drop', 'drop.reopen') OR m.kind IN ('claim', 'assign'))";
 
 // Reports in turns are cumulative. The preceding row sets the opening
 // balance; a reset does not count as negative spend.
@@ -80,7 +80,7 @@ struct Event {
     whom: String,
 }
 
-pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], stop: impl Fn() -> bool) -> Result<BTreeMap<String, Work>> {
+pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], person: &str, stop: impl Fn() -> bool) -> Result<BTreeMap<String, Work>> {
     let mut rows = db.query_with_timeout(WORK, (from, until), QUERY_MS)?;
     let mut events = Vec::new();
     while rows.advance() {
@@ -146,12 +146,22 @@ pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], stop:
                     }
                 }
             }
-            "drop.drop" | "drop.give" => {
-                let give = e.step == "drop.give";
-                h.claim = (give && !e.whom.is_empty()).then_some((e.whom, e.at));
+            "drop.reopen" => h.claim = None,
+            "drop.drop" => {
+                h.claim = None;
+                // The person's drop carries the prior owner, if there was one.
+                if in_period {
+                    if !e.whom.is_empty() {
+                        members.entry(e.whom).or_default().dropped += 1;
+                    } else if name && e.actor != person {
+                        members.entry(e.actor).or_default().dropped += 1;
+                    }
+                }
+            }
+            "drop.give" => {
+                h.claim = (!e.whom.is_empty()).then_some((e.whom, e.at));
                 if in_period && name {
-                    let m = members.entry(e.actor).or_default();
-                    if give { m.given_back += 1 } else { m.dropped += 1 }
+                    members.entry(e.actor).or_default().given_back += 1;
                 }
             }
             _ if matches!(e.kind.as_str(), "claim" | "assign") && name => {
@@ -287,7 +297,7 @@ mod tests {
         event(16, 5, 16, "drop", Some("drop.drop"), "bob", None);
         event(17, 6, 25, "merge", Some("merge.ok"), "late", None);
 
-        let m = work(&db, time(6), time(25), &[time(6).timestamp_millis(), time(14).timestamp_millis()], || false).unwrap();
+        let m = work(&db, time(6), time(25), &[time(6).timestamp_millis(), time(14).timestamp_millis()], "robin", || false).unwrap();
         assert_eq!((m["ann"].merged, m["ann"].first_pass), (2, 1));
         assert_eq!(m["ann"].days, [1, 1]);
         assert_eq!((m["ann"].check_back, m["ann"].sent_back, m["ann"].given_back), (1, 0, 1));
@@ -296,7 +306,35 @@ mod tests {
         assert_eq!((m["eve"].reviews, m["eve"].reviews_back, m["bob"].dropped), (2, 0, 1));
         assert_eq!(m["bob"].merged, 0);
         assert!(!m.contains_key("late"));
-        assert!(work(&db, time(6), time(25), &[], || true).unwrap().is_empty());
+        assert!(work(&db, time(6), time(25), &[], "robin", || true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn performance_person_drop_and_reopen_do_not_transfer_a_claim() {
+        let db = db();
+        let event = |id, task, kind: &str, step: Option<&str>, actor: &str, whom: Option<&str>| {
+            db.execute(
+                "INSERT INTO messages (id, kind, author, body, at, task, step, actor, whom) VALUES ($1,$2,'collab','',$3,$4,$5,$6,$7)",
+                (id, kind, time(id), task, step, actor, whom),
+            )
+            .unwrap();
+        };
+        event(1, 1_i64, "claim", None, "cedar", None);
+        event(2, 1, "drop", Some("drop.reopen"), "robin", Some("cedar"));
+        event(3, 2, "claim", None, "cedar", None);
+        event(4, 2, "drop", Some("drop.drop"), "robin", Some("cedar"));
+        event(5, 2, "drop", Some("drop.reopen"), "robin", None);
+        event(6, 2, "claim", None, "finch", None);
+        event(7, 1, "merge", Some("merge.ok"), "cedar", None);
+        event(8, 2, "merge", Some("merge.ok"), "finch", None);
+        event(9, 3, "drop", Some("drop.drop"), "robin", None);
+
+        let members = work(&db, time(4), time(10), &[], "robin", || false).unwrap();
+        let cedar = &members["cedar"];
+        assert_eq!((cedar.dropped, cedar.given_back, cedar.sent_back), (1, 0, 0));
+        assert_eq!((cedar.first_pass, cedar.median_ms), (1, None));
+        assert_eq!((members["finch"].first_pass, members["finch"].median_ms), (1, Some(7_200_000)));
+        assert!(!members.contains_key("robin"));
     }
 
     #[test]
