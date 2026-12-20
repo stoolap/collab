@@ -34,7 +34,7 @@ function readRuns(value: unknown): Run[] {
 
 export function ProseLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
   return linkKind(href) === "web" || href.startsWith("#")
-    ? <a className={classes("cb-link", className)} data-href={href} href={href} title={href} target={href.startsWith("#") ? undefined : "_blank"}
+    ? <a className={classes("cb-link", "cb-prose-link", className)} data-href={href} href={href} title={href} target={href.startsWith("#") ? undefined : "_blank"}
       rel="noopener noreferrer" onPointerDown={e => e.stopPropagation()} onClick={e => {
         e.stopPropagation();
         if (!href.startsWith("#")) return;

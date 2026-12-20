@@ -50,7 +50,13 @@
 .cb-t-icon { display: inline-block; min-width: 1.2em; }
 .cb-t-hide { display: none; }
 .cb-link { text-decoration: none; cursor: pointer; }
-.cb-link:hover { text-decoration: underline; }
+.cb-link:where(:hover) { text-decoration: underline; }
+.cb-link:is(:hover, :focus-visible) { --cb-link-line: currentColor; }
+.cb-path-image:has(> .cb-prose-link) { text-decoration: none; }
+.cb-prose-link {
+  text-decoration: underline 1px var(--cb-link-line, color-mix(in srgb, currentColor 50%, transparent));
+  text-underline-offset: 3px;
+}
 .cb-path-image { --cb-ink: inherit; overflow-wrap: anywhere; }
 .cb-path-image > .ico { width: .9em; height: .9em; margin-inline-end: var(--theme-space-4); vertical-align: -.12em; color: var(--cb-ink-muted); }
 .cb-path-image:focus-visible { outline: 2px solid var(--theme-accent); }

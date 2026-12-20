@@ -29,7 +29,8 @@ function PathLink({ path, children }: { path: string; children?: ReactNode }) {
       e.stopPropagation();
       e.preventDefault();
       open?.(path, e.currentTarget);
-    }}><Icon name="image" />{children ?? <><span className="dir">{path.slice(0, name)}</span><strong>{path.slice(name)}</strong></>}</span>;
+    }}><Icon name="image" />{children != null ? <span className="cb-prose-link">{children}</span>
+      : <><span className="dir">{path.slice(0, name)}</span><strong>{path.slice(name)}</strong></>}</span>;
 }
 
 function MarkdownLink({ href, children }: { href: string; children: ReactNode }) {

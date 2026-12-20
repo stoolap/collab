@@ -22,7 +22,7 @@ export const FileLink = memo(function FileLink({ value, href, children, classNam
     return projectPath(files.root, path);
   }, [files, value, href]);
   if (!target || !files) return href ? <span className={className} data-href={value} title={value}>{children}</span> : children;
-  return <span className={classes("cb-link", "cb-file-link", className)} role="link" tabIndex={0} title={value}
+  return <span className={classes("cb-link", "cb-file-link", href && "cb-prose-link", className)} role="link" tabIndex={0} title={value}
     onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}
     onClick={e => { e.stopPropagation(); void files.open({ ...target, returnFocus: e.currentTarget }); }}
     onKeyDown={e => {
