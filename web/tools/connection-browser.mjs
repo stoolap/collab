@@ -243,8 +243,27 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     await page.mouse.wheel(0, -120);
     await reader.locator(".cb-main-viewport:not([data-following])").waitFor();
     const scroll = () => viewport.evaluate(pane => pane.scrollTop);
+    // Rebuilt offscreen cards may use intrinsic placeholder heights. Measure the visible row, not the distance to the start.
+    const readingPosition = () => viewport.evaluate(pane => {
+      const bounds = pane.getBoundingClientRect();
+      for (const row of pane.querySelectorAll(".cb-main > [data-id]")) {
+        const rect = row.getBoundingClientRect();
+        if (rect.height && rect.bottom > bounds.top && rect.top < bounds.bottom) {
+          return { row: row.dataset.id, offset: rect.top - bounds.top };
+        }
+      }
+      return null;
+    });
     const reading = await scroll();
     assert.ok(reading > 0, "the scene can scroll in both directions");
+    const anchor = await readingPosition();
+    assert.ok(anchor, "the scene has a visible conversation row");
+    const checkReadingPosition = async attempt => {
+      const restored = await readingPosition();
+      assert.equal(restored?.row, anchor.row, `${colorScheme}: retry ${attempt} restores the visible row`);
+      assert.ok(Math.abs(restored.offset - anchor.offset) <= 1,
+        `${colorScheme}: retry ${attempt} restores the row offset (${restored.offset}px, expected ${anchor.offset}px)`);
+    };
     const old = await viewport.elementHandle();
     await reader.locator('[data-composer-part="composer"] .cb-editor').click();
     await page.keyboard.press("Shift");
@@ -286,7 +305,7 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     await reconnect.waitFor({ state: "hidden" });
     assert.equal(await surface.evaluate(el => el.inert), false);
     assert.equal(await old.evaluate(el => el.isConnected), false);
-    assert.ok(Math.abs(await scroll() - reading) <= 1, "the retry restores the reading position");
+    await checkReadingPosition(1);
     // A local modal stays in its own top layer until the replacement frame arrives.
     await viewport.evaluate(el => {
       const modal = document.createElement("dialog");
@@ -315,7 +334,7 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     await reconnect.waitFor({ state: "hidden" });
     assert.equal(await localModal.count(), 0);
     assert.equal(await surface.locator(".live-view").count(), 1, "each retry discards the prior view");
-    assert.ok(Math.abs(await scroll() - reading) <= 1, "a second retry restores the same position");
+    await checkReadingPosition(2);
     await peers[2].close({ code: 4002 });
     await reconnect.waitFor();
     await page.waitForFunction(() => document.querySelector("#reconnect-time").textContent === "0:01");
