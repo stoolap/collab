@@ -2,10 +2,10 @@
 .cb-picker { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; font: var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans); }
 .cb-picker-sheet {
   position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; pointer-events: auto;
-  width: calc(100% - 2 * var(--theme-space-24)); max-width: 1120px; height: calc(100% - 2 * var(--theme-picker-top)); max-height: 760px; margin-top: var(--theme-picker-top); border-radius: var(--theme-radius-card);
+  width: calc(100% - 2 * var(--theme-space-24)); max-width: 1120px; max-height: min(760px, calc(100% - 2 * var(--theme-picker-top))); margin-top: var(--theme-picker-top); border-radius: var(--theme-radius-card);
   background: var(--cb-glass); box-shadow: var(--theme-elevation-raised), inset 0 0 0 1px var(--theme-line);
 }
-.cb-picker.sz-md .cb-picker-sheet { max-width: 680px; height: min(540px, calc(100% - var(--theme-picker-dialog-top) - var(--theme-space-24))); max-height: none; margin-top: var(--theme-picker-dialog-top); }
+.cb-picker.sz-md .cb-picker-sheet { max-width: 680px; max-height: min(540px, calc(100% - var(--theme-picker-dialog-top) - var(--theme-space-24))); margin-top: var(--theme-picker-dialog-top); }
 .cb-picker.sz-screen .cb-picker-sheet { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; border-radius: 0; box-shadow: none; }
 .cb-picker-head { flex: none; display: flex; align-items: center; gap: var(--theme-space-10); height: 52px; padding: 0 var(--theme-space-14) 0 var(--theme-space-18); box-shadow: inset 0 -1px 0 var(--theme-line); }
 .cb-picker-ic { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; color: var(--cb-t3); }

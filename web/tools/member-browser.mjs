@@ -205,12 +205,49 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
       { ev: "action", id: "members", act: "close", sf: "s" },
     ], where);
   }
-  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
-  Object.assign(members.p, { title: "Model", query: "GPT", total: 24, items: models.slice(1, 4), scopes: [], size: "md" });
-  await draw();
-  assert.equal(await count(), "3 of 24 models");
-  assert.equal(await topGap(), 2, "Model with search keeps its gap");
-  if (shots) await capture("model-head-filtered");
+  const geometry = () => evaluate(`(() => {
+    const root = ${root}, get = s => root.querySelector(s), rect = s => get(s).getBoundingClientRect();
+    const sheet = rect('.cb-picker-sheet'), list = get('.cb-picker-scroll');
+    return { top: sheet.top, height: sheet.height, head: rect('.cb-picker-head').top, search: rect('.cb-picker-search').top,
+      count: rect('.cb-picker-count').top, listHeight: list.clientHeight, contents: list.scrollHeight,
+      rows: rect('.cb-picker-rows').height };
+  })()`);
+  for (const width of [1100, 360]) for (const dark of [false, true]) {
+    const name = `${width}-${dark ? "dark" : "light"}`;
+    const shot = async scene => { if (shots) await capture(`${scene}-${name}`); };
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    Object.assign(members.p, { title: "Model", noun: "models", query: "", total: models.length, items: models, scopes: [], size: "md", preview: "none" });
+    await draw(dark);
+    const full = await geometry();
+    assert.equal(full.height, 540, name);
+    assert.ok(full.contents > full.listHeight, name);
+    await shot("model-head-full");
+
+    await harness("type", "GPT");
+    const filtered = { query: "GPT", items: models.slice(1, 4) };
+    await evaluate(`(async () => {
+      window.kind.accept({dir: 'out', verb: 'f', body: {sf: 's', s: 2, ops: [['set', 'members', ${JSON.stringify(filtered)}]]}});
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    })()`);
+    const short = await geometry();
+    assert.equal(await count(), "3 of 24 models");
+    assert.equal(await topGap(), 2, "Model with search keeps its gap");
+    assert.deepEqual([short.top, short.head, short.search, short.count], [full.top, full.head, full.search, full.count], name);
+    assert.equal(short.listHeight, short.rows + 10, name);
+    assert.equal(short.contents, short.listHeight, name);
+    assert.ok(short.height < full.height, name);
+    await shot("model-head-filtered");
+
+    Object.assign(members.p, { title: "Branches", noun: "branches", query: undefined, total: undefined, items: [{ id: "main", label: "main" }] });
+    await draw(dark);
+    assert.equal(await count(), "1 branch");
+    assert.equal(await topGap(), 8, "Branches without search has the same gap as Members");
+    assert.deepEqual(await evaluate(`(() => {
+      const root = ${root}, list = root.querySelector('.cb-picker-scroll');
+      return [list.clientHeight, list.scrollHeight];
+    })()`), [52, 52], name);
+    await shot("branches-head-singular");
+  }
   Object.assign(members.p, { query: undefined, total: undefined, items: models.slice(1, 2) });
   for (const [noun, singular] of [["models", "model"], ["levels", "level"], ["messages", "message"], ["members", "member"],
     ["rows", "row"], ["branches", "branch"], ["files", "file"], [undefined, "item"]]) {
@@ -218,10 +255,6 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
     await draw();
     assert.equal(await count(), `1 ${singular}`);
   }
-  Object.assign(members.p, { title: "Branches", noun: "branches", items: [{ id: "main", label: "main" }] });
-  await draw();
-  assert.equal(await topGap(), 8, "Branches without search has the same gap as Members");
-  if (shots) await capture("branches-head-singular");
   members.p.state = "loading";
   await draw();
   assert.equal(await count(), "…");
