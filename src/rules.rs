@@ -1502,10 +1502,14 @@ fn git_reads(args: &[&str]) -> bool {
         "" => true,
         "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog" | "describe"
         | "merge-base" => true,
+        // a listing: --list or a filter (--contains HEAD) makes each bare
+        // word a pattern or the filter's commit, not a tag to make
         "tag" => {
+            let filter =
+                |a: &str| matches!(a.split_once('=').map_or(a, |(key, _)| key), "--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at");
             rest.is_empty()
-                || (rest.iter().any(|a| matches!(*a, "-l" | "--list"))
-                    && it.all(|a| !a.starts_with('-') || matches!(a, "-l" | "--list") || a.starts_with("--sort=")))
+                || (rest.iter().any(|a| matches!(*a, "-l" | "--list") || filter(a))
+                    && it.all(|a| !a.starts_with('-') || matches!(a, "-l" | "--list") || a.starts_with("--sort=") || filter(a)))
         }
         "ls-remote" => {
             for arg in it.by_ref() {
