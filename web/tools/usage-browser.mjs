@@ -166,7 +166,11 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
         assert.match(await limits.locator('[data-role="collab.stale"]').innerText(), /94%/);
         assert.equal(await dialog.locator(".cb-usage-cost .cb-chart").count(), 2);
         assert.equal(await dialog.locator('[data-id$=".contexts"], [data-id$=".activity-calendar"]').count(), 0);
-        await dialog.getByRole("link", { name: "Manage ChatGPT usage" }).waitFor();
+        const chatgpt = dialog.getByRole("link", { name: "Manage ChatGPT usage" });
+        const claude = dialog.getByRole("link", { name: "Manage Claude usage" });
+        await chatgpt.waitFor();
+        assert.equal(await claude.getAttribute("href"), "https://claude.ai/settings/usage");
+        assert.equal(await claude.getAttribute("target"), "_blank");
         await shot("overview");
         if (scheme === "light") await traceIdle(page, shots);
 
@@ -192,6 +196,7 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
         for (const name of ["Overview", "Members", "Activity"]) {
           await tab(name).click();
           assert.ok(await dialog.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
+          for (const link of [chatgpt, claude]) await link.click({ trial: true });
           assert.equal(await limits.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length), 1);
           if (name !== "Activity") await shot(name.toLowerCase(), 390);
         }

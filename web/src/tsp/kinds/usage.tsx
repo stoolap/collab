@@ -5,7 +5,7 @@ import { opener, returnFocus } from "../input/return-focus";
 import { useStore } from "../view";
 import { short } from "./chart";
 import { Icon, pixelMark } from "./symbols";
-import { spans } from "./text";
+import { ProseLink, spans } from "./text";
 
 const tabs = ["Overview", "Members", "Activity"] as const;
 const identity = (node: Node | undefined) => node;
@@ -151,7 +151,10 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
         {tabs.map(name => <button key={name} type="button" id={tabId(name)} role="tab" data-usage-tab={name} aria-selected={tab === name}
           aria-controls={`${tabId(name)}-panel`} tabIndex={tab === name ? 0 : -1} {...usageButton(() => setTab(name))}>{name}</button>)}
       </div>
-      <div className="cb-usage-plan">{draw("manage-usage")}</div>{close}
+      <div className="cb-usage-plan">
+        {draw("manage-usage")}
+        <ProseLink href="https://claude.ai/settings/usage">Manage Claude usage</ProseLink>
+      </div>{close}
     </div>
     {limits.length > 0 && <div className="cb-usage-limits" role="group" aria-label="Provider limits">
       {limits.map(({ row, limit }) => <Limit key={row.id} row={row} limit={limit} child={child} useNodeValue={useNodeValue} />)}
