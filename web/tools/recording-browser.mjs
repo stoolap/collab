@@ -442,12 +442,18 @@ export async function installRecordingPage(evaluate) {
     host.style.gridRow = '2';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    function inspectContent(records, root) {
+    async function inspectContent(records, root) {
       let surface;
       const replay = new Surfaces({
         update: model => { surface = model; }, close: () => {}, warn: () => {},
       });
       for (const record of records) replay.accept(record);
+      // The SDK snapshot can contain an open jobs popup. Open its local Web control too so the probe checks its text.
+      const background = root.querySelector('.cb-background-jobs:has(> .cb-background-mark[aria-expanded="false"])');
+      if (background && surface.node(background.dataset.id)?.props.open) {
+        background.querySelector('.cb-background-mark').click();
+        await tick();
+      }
       const nodes = Array.from(root.querySelectorAll('[data-id]'));
       const dom = new Map(nodes.map((element, index) => [element.dataset.id, { element, index }]));
       const errors = [];
@@ -512,10 +518,15 @@ export async function installRecordingPage(evaluate) {
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
           && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
         if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label);
-        const { avatar, end, foot } = node.props;
+        const { avatar, end, foot, headStart } = node.props;
         // These slots place named children outside the normal body order.
-        const slots = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [end, foot] : [];
-        const order = [slots[0], ...node.children.filter(child => !slots.includes(child)), slots[1]].filter(child => node.children.includes(child));
+        const start = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [headStart && id + '.' + headStart, end] : [];
+        const last = node.kind === 'overlay' ? [foot] : node.kind === 'status' ? node.children.filter(child => {
+          const part = surface.node(child);
+          return part?.kind === 'seg' && part.props.side === 'right';
+        }) : [];
+        const order = [...start.filter(child => node.children.includes(child)),
+          ...node.children.filter(child => !start.includes(child) && !last.includes(child)), ...last.filter(child => node.children.includes(child))];
         let previous = -1;
         for (const child of order) {
           // A compact tray replaces its full cards with status dots.
@@ -558,7 +569,7 @@ export async function installRecordingPage(evaluate) {
       const copy = document.createDocumentFragment();
       for (const child of root.children) copy.append(child.cloneNode(true));
       for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('cb-' + node.dataset.kind);
-      return { unsupported, content: inspectContent(records, root),
+      return { unsupported, content: await inspectContent(records, root),
         selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
     };
   })()`);

@@ -116,7 +116,7 @@ export async function verifyPathPreview({ evaluate, send, harness, capture }) {
       if (capture) await capture(`${stem}-open`);
       await harness("key", "Escape");
       await imagesReady(evaluate, "dialog[open]", 0);
-      assert.equal(await evaluate(`${root}.activeElement?.textContent`), attachedPath);
+      assert.ok(await evaluate(`${root}.activeElement?.matches('.cb-ime')`), "closing an image opened by pointer returns focus to the key field");
       const beforeReply = await requestCount();
       await draw(true, dark);
       await imagesReady(evaluate, "[data-id=reply] .cb-path-image", 4);

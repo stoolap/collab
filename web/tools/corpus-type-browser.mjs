@@ -17,6 +17,16 @@ function typeErrors(root) {
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
     if (within('[data-role="collab.choice.tag"]')) return [13, 20, 600];
     if (within('[data-role="collab.question.heading"], .q-prompt')) return weight(ui, 600);
+    if (within('[data-role="collab.view.plan.approval"] > .cb-text')) return weight(detail, 600);
+    if (within('.cb-decision-status, [data-role="collab.view.composer.watch"] > .cb-text')) return [13, 20, 600];
+    if (within('.cb-decision-head small, .cb-inbox-item-kind, .cb-inbox-item-time')) return [12, 20, 400];
+    if (within('.cb-decision-literal, .cb-inbox-item-preview')) return detail;
+    if (within('.cb-decision-card .q-detail, [data-composer-part="bar"] [data-composer-part="suggestions"] .cb-sug-text')) return [13, 20, 500];
+    if (within('.cb-inbox-item-name')) return within('.cb-inbox-item-new') ? weight(ui, 600) : ui;
+    if (within('.cb-inbox-item-tag')) return [11, 16, 600];
+    if (within('.cb-inbox-item-count, .cb-member-sheet [data-role="collab.view.tray.role"]')) return [11, 16, 400];
+    if (within('.cb-member-detail-heading')) return weight(badge, 600);
+    if (within('.cb-member-sheet .cb-member-detail-foot')) return weight(badge, 400);
     // Thought step titles stay muted and regular; bold body spans are separate.
     if (within('[data-chat-part="thought"] .cb-section-head .cb-head')) return ui;
     if (within('.kbd, .cb-badge, .cb-tool-askchip, .cb-tool-exit, .cb-tray-counts, .cb-tray-main-label, .cb-tray-tape, .cb-picker-gc, .cb-tape-live, .cb-tape-badge, .cb-tape-cat, .cb-tape-lg, .cb-tape-sl, .cb-tape-tick')) {
@@ -26,7 +36,7 @@ function typeErrors(root) {
       const pane = within('.cb-overlay.at-side');
       const thought = within('[data-chat-part="thought"]');
       const note = within('.cb-msg-body > .cb-card.collapsible');
-      const base = thought ? ui : pane || note ? [14, 22, 400] : [16, 26, 400];
+      const base = within('.cb-decision-detail') ? detail : thought ? ui : pane || note ? [14, 22, 400] : [16, 26, 400];
       const heading = within('h1, h2, h3, h4');
       if (heading?.matches('h1')) return pane ? [19.25, 22 * 30 / 26, 600] : [22, 30, 600];
       if (heading?.matches('h2')) return pane ? [16.625, 22 * 27 / 26, 600] : [19, 27, 600];
@@ -37,6 +47,7 @@ function typeErrors(root) {
     if (within('.cb-ed-text')) {
       if (within('.cb-input')) return ui;
       if (within('.cb-overlay.at-side')) return [14, 22, 400];
+      if (within('.cb-editor[data-variant="field"]:not(.mono)')) return ui;
       if (within('.cb-dock')) return [16, 24, 400];
       return ui;
     }
@@ -78,6 +89,8 @@ function typeErrors(root) {
     if (within('.cb-card-head :is(.cb-head, .cb-card-meta)')) return bold(el) ? weight(ui, 600) : ui;
     if (within('.cb-field-t')) return weight(ui, 500);
     if (within('.cb-work-line, .cb-work-head, .cb-tool-target, .cb-tool-title')) return ui;
+    if (within(':is([data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"]')) return weight(ui, 600);
+    if (within('[data-role="collab.view.plan.approval"] .cb-button[data-size="sm"]')) return [14, 18, 500];
     if (within('.cb-more, .cb-code-more, .cb-ansi-more, .cb-tape-zv, .cb-button[data-size="sm"]')) return weight(detail, 500);
     if (within('button, [role="button"]')) return weight(ui, 500);
     return bold(el) ? weight(ui, 600) : ui;
