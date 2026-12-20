@@ -16,10 +16,18 @@ export async function verifyWorkingMark(base, browser, corpus, shots) {
       const row = reader.locator('[data-role="collab.view.working"]');
       const mark = row.locator('[data-role="collab.view.working.mark"]');
       await mark.waitFor();
-      const assertStill = async () => assert.deepEqual(await mark.evaluate(el => ({
-        animations: el.getAnimations({ subtree: true }).length,
-        fills: Array.from(el.querySelectorAll("circle"), circle => getComputedStyle(circle).fillOpacity),
-      })), { animations: 0, fills: Array(13).fill("1") });
+      const assertStill = async () => {
+        await mark.locator("circle[fill-opacity]").first().waitFor({ state: "detached" });
+        assert.deepEqual(await mark.evaluate(async el => {
+          let writes = 0;
+          const count = new MutationObserver(records => { writes += records.length; });
+          count.observe(el, { attributes: true, subtree: true, attributeFilter: ["fill-opacity"] });
+          await new Promise(resolve => setTimeout(resolve, 200));
+          count.disconnect();
+          return { writes, animations: el.getAnimations({ subtree: true }).length,
+            fills: Array.from(el.querySelectorAll("circle"), circle => getComputedStyle(circle).fillOpacity) };
+        }), { writes: 0, animations: 0, fills: Array(13).fill("1") });
+      };
       assert.equal(await mark.getAttribute("data-active"), "", "the SDK says members are working");
       await assertStill(); // withScene starts with reduced motion.
       const source = await page.locator("#connection .connection-logo circle").evaluateAll(dots => dots.slice(0, 13).map(dot => [
@@ -40,19 +48,24 @@ export async function verifyWorkingMark(base, browser, corpus, shots) {
         getComputedStyle(el.firstElementChild).color === getComputedStyle(el.parentElement).color,
       ]), [0, true], "the status text stays still and uses the working row's ink");
       const fills = [];
+      await mark.locator("circle[fill-opacity]").first().waitFor();
       for (let phase = 0; phase < 3; phase++) {
-        fills.push(await mark.evaluate(async (el, phase) => {
-          const animations = el.getAnimations({ subtree: true });
-          if (animations.length !== 13) throw new Error(`Expected 13 dot animations, got ${animations.length}`);
-          for (const animation of animations) animation.pause();
-          await Promise.all(animations.map(animation => animation.ready));
-          for (const animation of animations) animation.currentTime = phase * 1300 / 3;
-          return Array.from(el.querySelectorAll("circle"), circle => getComputedStyle(circle).fillOpacity).join(",");
-        }, phase));
+        const frame = await page.waitForFunction(({ selector, fills }) => {
+          const el = document.querySelector(".tsp-surface")?.shadowRoot?.querySelector(selector);
+          if (!el) return false;
+          const fill = Array.from(el.querySelectorAll("circle"), dot => dot.getAttribute("fill-opacity")).join(",");
+          return !fills.includes(fill) && fill;
+        }, { selector: '[data-role="collab.view.working.mark"]', fills });
+        fills.push(await frame.jsonValue());
         assert.deepEqual(await positions(), looks, "a phase changes light, not geometry");
         await row.screenshot({ path: join(shots, `working-mark-${scheme}-${scale}x-${phase}.png`) });
       }
       assert.equal(new Set(fills).size, 3, "the light changes around the mark");
+      assert.equal(await mark.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await assertStill();
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      await mark.locator("circle[fill-opacity]").first().waitFor();
       peer.send(waiting);
       await row.getByText("@pebble waits for you").waitFor();
       await assertStill();
