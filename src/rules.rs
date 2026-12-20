@@ -1294,6 +1294,22 @@ fn sed_written<'a>(rest: &[&'a str]) -> Vec<&'a str> {
     out
 }
 
+/// An awk pattern with no action, such as `$1>=850 && $1<=885`.
+fn awk_numeric_filter(pattern: &str) -> bool {
+    pattern.split("&&").all(|term| {
+        let Some(term) = term.trim().strip_prefix('$') else { return false };
+        let field = term.bytes().take_while(u8::is_ascii_digit).count();
+        let op = term[field..].trim_start();
+        let value = [">=", "<=", "==", "!=", ">", "<"].into_iter().find_map(|cmp| op.strip_prefix(cmp));
+        field != 0
+            && value.is_some_and(|value| {
+                let value = value.trim();
+                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+                !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
+            })
+    })
+}
+
 /// Whether program `name` with words `rest` only reads: what may run in
 /// collab's data or another member's tree. A build writes only its target
 /// (collab asks to build and measure in main); sed -i is refused anyway.
@@ -1317,8 +1333,10 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         // sort -o FILE writes it; so does uniq's second file
         "sort" => !rest.iter().any(|a| a.starts_with("-o") || a.starts_with("--output")),
         "uniq" => rest.iter().filter(|a| !a.starts_with('-')).count() <= 1,
-        // a program that prints: none that writes (>), pipes or runs
-        "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
+        // Allow > as a comparison only in a pattern with no action.
+        "awk" | "gawk" | "mawk" => !rest
+            .iter()
+            .any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains('|') || a.contains("system") || (a.contains('>') && !awk_numeric_filter(a))),
         // a script of one's own in /tmp, reading what it is given: no code
         // from stdin (-), -c or -m, also joined (-c'…') or in a cluster
         // (-Ic), and no .. out of /tmp

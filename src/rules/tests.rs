@@ -121,6 +121,28 @@ fn known_reads_pass_in_a_protected_directory() {
     assert!(why.contains("command 2 (for)") && why.contains("Run plain reads in separate calls"), "{why}");
 }
 
+#[test]
+fn awk_comparisons_in_a_protected_checkout_only_filter_lines() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = data.join("main");
+    let check = |command| redirected(data, Some("alice"), &cwd, Some(Path::new("/home/u")), command);
+    for command in ["grep -n '' src/tui/panels.rs | awk -F: '$1>=850 && $1<=885' | wc -l", "awk '$2 > -10 && $2 < 20' input"] {
+        assert_eq!(check(command), None, "{command}");
+        assert!(reads_only(command), "{command}");
+    }
+    for command in [
+        "awk '$1>=850 {print > \"out\"}' input",
+        "awk '$1>=850 {print | \"reader\"}' input",
+        "awk '$1>=850 {system(\"reader\")}' input",
+        "awk -f program.awk '$1>=850' input",
+        "gawk --include=program.awk '$1>=850' input",
+        "awk '$1>=850' input > out",
+    ] {
+        assert!(check(command).is_some(), "{command}");
+        assert!(!reads_only(command), "{command}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn in_place_sed_only_accepts_simple_scripts_on_real_scratch_paths() {
