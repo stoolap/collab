@@ -405,11 +405,41 @@ impl App {
         }
         // its keys: ↑↓ a row and its change, Enter the rest of the commits,
         // m merges a branch that waits, PgUp PgDn scroll the change
+        if (self.tern || self.surface.browser)
+            && matches!(self.panel, Some((Panel::Branch, _)))
+            && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER)
+        {
+            let query = &mut self.review.branch_query;
+            match k.code {
+                KeyCode::Char(ch) if ch.is_ascii_hexdigit() => {
+                    if query.len() < 64 {
+                        query.push(ch.to_ascii_lowercase());
+                        self.sync_branch_search();
+                    }
+                    return true;
+                }
+                KeyCode::Backspace if !query.is_empty() => {
+                    query.pop();
+                    self.sync_branch_search();
+                    return true;
+                }
+                KeyCode::Esc if !query.is_empty() => {
+                    query.clear();
+                    self.sync_branch_search();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         let navigation = k.modifiers.is_empty() && matches!(k.code, KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Esc);
         if (!self.tern || navigation)
             && let Some((Panel::Branch, scroll)) = self.panel
         {
-            let ids: Vec<String> = self.branch_rows().into_iter().filter_map(|(id, _)| id).collect();
+            let ids: Vec<String> = if self.review.branch_query.is_empty() {
+                self.branch_rows().into_iter().filter_map(|(id, _)| id).collect()
+            } else {
+                self.log.iter().flat_map(|log| &log.0).filter(|commit| self.branch_commit_matches(commit)).map(|commit| format!("c:{}", commit.short)).collect()
+            };
             let at = ids.iter().position(|id| *id == self.branch_pick);
             let to = |by: isize| at.map_or(0, |a| a.saturating_add_signed(by).min(ids.len().saturating_sub(1)));
             match k.code {

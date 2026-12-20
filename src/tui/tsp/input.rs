@@ -761,6 +761,17 @@ impl App {
                 }
             }
             Msg::CopyProjectPath => fx.copy = Some(self.copy(self.paths.root.display().to_string())),
+            Msg::CopyCommit(full) => {
+                if matches!(self.panel, Some((Panel::Branch, _))) && self.picked_commit().is_some_and(|commit| commit.full == full) {
+                    fx.copy = Some(self.copy(full));
+                }
+            }
+            Msg::BranchClearSearch => {
+                if !self.review.branch_query.is_empty() && matches!(self.panel, Some((Panel::Branch, _))) {
+                    self.review.branch_query.clear();
+                    self.sync_branch_search();
+                }
+            }
             Msg::BranchMerge => {
                 if let Some(name) = self.branch_pick.strip_prefix("m:").map(str::to_owned) {
                     self.merge(&format!("@{name}"), None);
@@ -1313,7 +1324,16 @@ impl App {
                 }
             }
             Input::Key(k) if k.name == "paste" => {
-                if self.tern_question_editing() {
+                if matches!(self.panel, Some((Panel::Branch, _))) {
+                    if let Some(text) = k.text.as_deref() {
+                        let text = text.trim();
+                        let query = &mut self.review.branch_query;
+                        if !text.is_empty() && text.len() <= 64 - query.len() && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            query.push_str(&text.to_ascii_lowercase());
+                            self.sync_branch_search();
+                        }
+                    }
+                } else if self.tern_question_editing() {
                     self.paste_question(&k.text.unwrap_or_default());
                 } else {
                     self.input.clear_selected();

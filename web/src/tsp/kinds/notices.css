@@ -5,6 +5,7 @@
   display: grid; justify-items: end; gap: var(--theme-space-8);
 }
 .cb-reader[data-member-bar] .cb-toast-layer { inset-block-start: calc(var(--theme-space-12) - var(--cb-pane-inset)); }
+.cb-toast-layer[data-over-cover]:not([hidden]) { z-index: 4; }
 .cb-toast-layer[data-narrow] { width: calc(100% - 24px); }
 .cb-notice {
   --notice-ink: var(--theme-accent-on-tint);

@@ -6,6 +6,9 @@
 /* A notice's preferred width must not move the welcome past the conversation column. */
 .cb-host [data-role="collab.welcome"] { max-inline-size: 100%; }
 
+.cb-picker[data-role="collab.branch"] .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
+.cb-overlay[data-id="layer.branch-screen"] button[data-id$=".commit.meta.sha"] { font-family: var(--theme-mono); }
+
 .cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-variant="bubble"][data-side="start"] > .cb-msg-body {
   max-width: 100%;
 }

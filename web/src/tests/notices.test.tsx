@@ -79,3 +79,18 @@ test("restoring the dock does not repeat visible, dismissed or expired notices",
   frame(6, [restore]);
   expect(captions(layer)).toEqual([]);
 });
+
+test("only a copy can show over a covering screen", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const { shadow, frame } = fixture(start);
+  const layer = shadow.querySelector<HTMLElement>(".cb-toast-layer")!;
+  frame(2, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+    { id: "branch", k: "overlay", p: { size: "full", modal: true, head: "Branches" } },
+  ] }], add("task", { text: "Task update", tone: "success" }), add("copy", { text: "Copied", sub: "ab12cd34", signal: { kind: "copy" } })]);
+  expect(captions(layer)).toEqual(["Copied · ab12cd34"]);
+  expect(layer.hasAttribute("data-over-cover")).toBe(true);
+  tick(2200);
+  expect(layer.hidden).toBe(true);
+  frame(3, [["del", "layer"]]);
+  expect(captions(layer)).toEqual(["Task update"]);
+});

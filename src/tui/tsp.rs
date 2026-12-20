@@ -483,6 +483,7 @@ pub(super) enum Msg {
     /// A row picked in the Branch picker: a member's branch, a commit or a
     /// pull request, shown in its preview.
     BranchPick(String),
+    BranchClearSearch,
     /// The Branch picker's Merge: the picked branch that waits for it.
     BranchMerge,
     /// A row picked in the /copy picker, shown in its preview.
@@ -496,6 +497,7 @@ pub(super) enum Msg {
     /// A row of the /copy picker taken: its text goes to the clipboard.
     Copy(String),
     CopyProjectPath,
+    CopyCommit(String),
     /// A row picked in the /rewind picker, shown in its preview; its
     /// confirm strip's Keep sends it too, which closes the strip.
     RewindPick(String),
@@ -585,6 +587,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Rewind(_)
             | Msg::Copy(_)
             | Msg::CopyProjectPath
+            | Msg::CopyCommit(_)
             | Msg::TrayAction(..)
     ) {
         return None;

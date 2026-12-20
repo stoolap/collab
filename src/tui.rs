@@ -701,9 +701,14 @@ fn kept_usages(paths: &Paths, names: &[String]) -> HashMap<String, Usage> {
     names.iter().filter_map(|n| Some((n.clone(), usage(&std::fs::read_to_string(context_file(paths, n)).ok()?)?))).collect()
 }
 
-/// A commit as the Branch panel lists it: hash, author ("@x" when a merge
-/// says whose branch brought it), age, subject.
-type Commit = [String; 4];
+/// A recent commit. The author is "@x" when a merge names the member.
+struct Commit {
+    full: String,
+    short: String,
+    who: String,
+    when: String,
+    subject: String,
+}
 type BranchLog = (Vec<Commit>, HashMap<String, usize>, String);
 /// A pull request a member opened, as the Branch panel lists it: number,
 /// member, address, when.

@@ -173,7 +173,7 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   // Rows above the tray, the member bar, sheet heads with start actions and the Usage legend contain native controls.
   if (!area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
-    !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], ${filterButton}`)) return false;
+    !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}`)) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.
@@ -321,6 +321,14 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (/^F(?:[1-9]|1[0-2])$/.test(e.key) || e.metaKey && store.tape) return;
     const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
+    if (isBox(target) && e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const copy = root.querySelector<HTMLButtonElement>('[data-id="layer.branch-screen"] button[aria-label="Copy commit id"]');
+      if (copy?.checkVisibility() && !copy.closest("[inert]")) {
+        e.preventDefault();
+        copy.focus();
+        return;
+      }
+    }
     if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && nativeControlKey(e, target, page(), root)) return;
     if (store.tape?.(e)) return e.preventDefault(), keys();
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();

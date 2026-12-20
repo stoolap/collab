@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::tui::commands::ReviewDraft;
-use crate::tui::{BranchLog, Pr, Prompt};
+use crate::tui::{BranchLog, Commit, Pr, Prompt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -47,6 +47,7 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) pr_reading: HashSet<String>,
     /// The Branch picker lists every commit, not the first few.
     pub(in crate::tui) branch_all: bool,
+    pub(in crate::tui) branch_query: String,
     pub(super) preview: super::branch_preview::State,
     branch_stop: Option<Arc<AtomicBool>>,
     branch_next: bool,
@@ -652,15 +653,11 @@ impl App {
         // Unlike a short-output Git read, status can exceed a pipe's buffer.
         let git = |dir: &Path, args: &[&str]| super::branch_preview::git(dir, args, false, &stopped).ok();
         let out = git(root, &["log", "-20", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"]).unwrap_or_default();
-        let mut full = Vec::new();
-        let mut commits: Vec<super::super::Commit> = out
+        let mut commits: Vec<Commit> = out
             .lines()
             .filter_map(|l| {
                 let mut f = l.splitn(5, '\x1f').map(str::to_owned);
-                let hash = f.next()?;
-                let shown = [f.next()?, f.next()?, f.next()?, f.next()?];
-                full.push(hash);
-                Some(shown)
+                Some(Commit { full: f.next()?, short: f.next()?, who: f.next()?, when: f.next()?, subject: f.next()? })
             })
             .collect();
         // whose each is: every git author is the person, but collab's merge
@@ -681,10 +678,10 @@ impl App {
             let brought = git(root, &["rev-list", range]).unwrap_or_default();
             let mut listed = false;
             for h in brought.lines() {
-                if let Some(i) = full.iter().position(|f| f == h) {
+                if let Some(commit) = commits.iter_mut().find(|commit| commit.full == h) {
                     listed = true;
-                    if !commits[i][1].starts_with('@') {
-                        commits[i][1] = format!("@{who}");
+                    if !commit.who.starts_with('@') {
+                        commit.who = format!("@{who}");
                         left -= 1;
                     }
                 }
@@ -752,6 +749,9 @@ impl App {
         if matches!(self.panel, Some((Panel::Branch, _))) {
             if active.is_some_and(|stop| !stop.load(Ordering::Relaxed)) {
                 self.log = log;
+                if !self.review.branch_query.is_empty() {
+                    self.sync_branch_search();
+                }
             }
             self.start_branch_read();
         } else {
@@ -831,6 +831,7 @@ impl App {
         self.refresh_branch();
         // the first member's change in the preview, as the picker opens on it
         self.review.branch_all = false;
+        self.review.branch_query.clear();
         self.diff = None;
         let first = self.agents.iter().find(|a| !a.removed).map(|a| format!("m:{}", a.name)).unwrap_or_default();
         self.pick_branch_row(&first);
@@ -852,15 +853,18 @@ impl App {
         let now = chrono::Utc::now().timestamp();
         let age = |at: &str| at.parse::<i64>().map_or(String::new(), |t| short_age(now - t));
         let badge = |text: String, tone: Tone| BadgeSpec::new(text).tone(tone);
-        let facts = |pairs: &[(&str, String)]| -> BTreeMap<String, serde_json::Value> {
-            pairs.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| ((*k).to_owned(), serde_json::json!(v))).collect()
-        };
+        fn facts<const N: usize>(pairs: [(&str, String); N]) -> BTreeMap<String, serde_json::Value> {
+            pairs.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_owned(), serde_json::Value::String(v))).collect()
+        }
         let ready = self.hub.ready();
         let mut items = Vec::new();
         let mut order = Vec::new();
         // the members' branches: what each did, ahead and behind, not committed, ready
-        let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
-        order.push(OrderEntry::Group { group: "members".into(), label: "Members".into(), count: Some(members.len() as u64) });
+        let searching = !self.review.branch_query.is_empty();
+        let members: Vec<_> = self.agents.iter().filter(|a| !searching && !a.removed).collect();
+        if !searching {
+            order.push(OrderEntry::Group { group: "members".into(), label: "Members".into(), count: Some(members.len() as u64) });
+        }
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let tasks: Vec<_> = board.lines().filter_map(board_item).collect();
@@ -923,15 +927,19 @@ impl App {
             items.push(item);
         }
         // the main checkout's last commits: whose, which task, how long ago
-        order.push(OrderEntry::Group { group: "commits".into(), label: "Recent commits".into(), count: Some(commits.len() as u64) });
-        let shown = self.commits_shown(commits.len());
-        for [hash, who, when, subject] in &commits[..shown] {
-            let id = format!("c:{hash}");
+        let shown = if searching { commits.len() } else { self.commits_shown(commits.len()) };
+        let matches = commits[..shown].iter().filter(|commit| self.branch_commit_matches(commit));
+        let count = if searching { matches.clone().count() } else { commits.len() };
+        if !searching || count > 0 {
+            order.push(OrderEntry::Group { group: "commits".into(), label: "Recent commits".into(), count: Some(count as u64) });
+        }
+        for Commit { short, who, when, subject, .. } in matches {
+            let id = format!("c:{short}");
             let (subject, task) = commit_parts(subject);
             let mut item = PickerItem::new(&id, subject);
             item.icon = Some("git-commit".into());
-            item.facts = facts(&[("who", task.map_or(who.clone(), |t| format!("{who} · {t}"))), ("when", age(when))]);
-            item.title = Some(hash.clone());
+            item.facts = facts([("sha", short.clone()), ("who", task.map_or_else(|| who.clone(), |t| format!("{who} · {t}"))), ("when", age(when))]);
+            item.title = Some(short.clone());
             order.push(OrderEntry::Item(id));
             items.push(item);
         }
@@ -942,10 +950,10 @@ impl App {
             items.push(more);
         }
         // the pull requests members opened, out on GitHub: last
-        if !self.review.prs.is_empty() {
+        if !searching && !self.review.prs.is_empty() {
             order.push(OrderEntry::Group { group: "prs".into(), label: "Pull requests".into(), count: Some(self.review.prs.len() as u64) });
         }
-        for [n, who, url, when] in &self.review.prs {
+        for [n, who, url, when] in self.review.prs.iter().filter(|_| !searching) {
             let id = format!("p:{n}");
             let (title, state) = self.pr_said(url, who);
             let mut item = PickerItem::new(&id, if title.is_empty() { format!("#{n}") } else { format!("#{n} {title}") });
@@ -958,12 +966,19 @@ impl App {
                 };
                 item.badges.push(badge(state, tone));
             }
-            item.facts = facts(&[("who", format!("@{who}")), ("when", age(when))]);
+            item.facts = facts([("who", format!("@{who}")), ("when", age(when))]);
             item.title = Some(url.clone());
             order.push(OrderEntry::Item(id));
             items.push(item);
         }
         let columns = vec![
+            PickerColumn {
+                id: "sha".into(),
+                format: Some(ui::ColumnFormat::Dim),
+                priority: Some(3.0),
+                min: commits.iter().map(|commit| commit.short.len() as u32).max(),
+                ..Default::default()
+            },
             PickerColumn { id: "who".into(), priority: Some(2.0), ..Default::default() },
             PickerColumn { id: "when".into(), format: Some(ui::ColumnFormat::Dim), priority: Some(1.0), min: Some(3), ..Default::default() },
         ];
@@ -986,6 +1001,8 @@ impl App {
             .title("History")
             // no head row of its own: the panel's head has the close button (2305)
             .prop("search", "list")
+            .prop("query", self.review.branch_query.clone())
+            .prop("placeholder", "Search commit id")
             .noun("rows")
             .items(items)
             .order(order)
@@ -994,6 +1011,7 @@ impl App {
             .actions(actions)
             .on_select(|id| Msg::BranchPick(id.to_owned()))
             .on_activate(|id| Msg::BranchPick(id.to_owned()))
+            .on_action("clear", Msg::BranchClearSearch)
             .on_action("merge", Msg::BranchMerge)
             .on_action("close", Msg::ClosePanel);
         // Give the list 42 cells and the diff 60. Leave room for the divider
@@ -1005,7 +1023,7 @@ impl App {
             (ui::SplitDir::Row, [ui::Extent::Ch(42.0), ui::Extent::Ch(60.0)])
         };
         let web = self.surface.browser;
-        let body: Node<Msg> = if web && rows == 0 {
+        let body: Node<Msg> = if web && rows == 0 && !searching {
             ui::empty(if reading { "Reading changes…" } else { "No branch history yet" }).key("none").into()
         } else {
             let detail = ui::scroll().key(self.branch_scroll_key()).grow(1.0).child(self.branch_preview());
@@ -1038,9 +1056,36 @@ impl App {
         format!("change:{}", self.branch_pick)
     }
 
+    pub(in crate::tui) fn branch_commit_matches(&self, commit: &Commit) -> bool {
+        commit.full.starts_with(&self.review.branch_query)
+    }
+
+    pub(in crate::tui) fn sync_branch_search(&mut self) {
+        let commits = self.log.as_ref().map_or(&[][..], |log| log.0.as_slice());
+        let shown = if self.review.branch_query.is_empty() { self.commits_shown(commits.len()) } else { commits.len() };
+        let mut matching = commits[..shown].iter().filter(|commit| self.branch_commit_matches(commit));
+        if let Some(picked) = self.branch_pick.strip_prefix("c:")
+            && matching.clone().any(|commit| commit.short == picked)
+        {
+            return;
+        }
+        let pick = matching.next().map_or_else(String::new, |commit| format!("c:{}", commit.short));
+        if self.branch_pick != pick {
+            self.pick_branch_row(&pick);
+        }
+    }
+
+    pub(super) fn picked_commit(&self) -> Option<&Commit> {
+        let short = self.branch_pick.strip_prefix("c:")?;
+        self.log.as_ref()?.0.iter().find(|commit| commit.short == short)
+    }
+
     /// The Branch picker's preview: the picked branch's or commit's change,
     /// file by file, or a pull request's summary with its link.
     fn branch_preview(&self) -> Node<Msg> {
+        if self.branch_pick.is_empty() && !self.review.branch_query.is_empty() {
+            return ui::empty("No matching commits").key("content").into();
+        }
         if let Some(n) = self.branch_pick.strip_prefix("p:") {
             let Some([_, who, url, _]) = self.pr(n) else { return ui::empty("").key("content").into() };
             let (title, state) = self.pr_said(url, who);
@@ -1052,20 +1097,49 @@ impl App {
                 .child(ui::text(ui::span(url.clone()).href(url.clone())).key("url"))
                 .into();
         }
-        if let Some(note) = self.branch_preview_note() {
-            return ui::empty(note).key("content").into();
+        let commit = self.picked_commit();
+        let mut content = ui::col().key("content").gap(ui::Gap::Md);
+        if let Some(commit) = commit {
+            let (_, task) = commit_parts(&commit.subject);
+            let age = commit.when.parse::<i64>().map_or(String::new(), |at| short_age(chrono::Utc::now().timestamp() - at));
+            let mut meta = commit.who.clone();
+            if let Some(task) = task {
+                meta.push_str(" · ");
+                meta.push_str(task);
+            }
+            if !age.is_empty() {
+                meta.push_str(" · ");
+                meta.push_str(&age);
+            }
+            content = content.child(
+                ui::col().key("commit").gap(ui::Gap::Sm).child(ui::text(ui::span(commit.subject.clone()).style(ui::Token::Strong)).key("subject")).child(
+                    ui::row()
+                        .key("meta")
+                        .gap(ui::Gap::Sm)
+                        .prop("wrap", true)
+                        .child(
+                            ui::button(commit.short.clone())
+                                .key("sha")
+                                .size(ui::ButtonSize::Sm)
+                                .prop("title", "Copy commit id")
+                                .prop("aria", "Copy commit id")
+                                .on_click(Msg::CopyCommit(commit.full.clone())),
+                        )
+                        .child(ui::text(ui::span(meta).style(ui::Token::Dim)).key("details")),
+                ),
+            );
         }
         let files = self.diff.as_ref().map_or(&[][..], |d| d.2.as_slice());
-        if files.is_empty() {
-            let what = if self.branch_pick.starts_with("m:") { "Nothing changed against the main checkout" } else { "This commit changes no file" };
-            return ui::empty(what).key("content").into();
+        let empty = || if self.branch_pick.starts_with("m:") { "Nothing changed against the main checkout" } else { "This commit changes no file" };
+        if let Some(note) = self.branch_preview_note().or_else(|| files.is_empty().then(empty)) {
+            return if commit.is_some() { content.child(ui::empty(note).key("state")).into() } else { ui::empty(note).key("content").into() };
         }
         // each file's name over its change
         let diffs = files.iter().enumerate().map(|(i, (path, patch, lines))| {
             let name = ui::text(vec![ui::span(path.clone()).style(ui::Token::Path), ui::span(format!("  {lines}")).style(ui::Token::Dim)]).key("name");
             ui::col().key(i).gap(ui::Gap::Sm).child(name).child(ui::diff().key("d").text(patch.clone()).path(path.clone()))
         });
-        ui::col().key("content").gap(ui::Gap::Md).children(diffs).into()
+        content.children(diffs).into()
     }
 
     /// The Diff panel: the files at the left with their +/− lines, the

@@ -4,7 +4,7 @@ import { classes, localButton, number, ownClick, pick, text, type NodeView } fro
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 
-type Notice = { key: string; ttl: number; remaining: number; started?: number; body: ReactNode };
+type Notice = { key: string; ttl: number; remaining: number; started?: number; copy: boolean; body: ReactNode };
 type NoticeApi = {
   receive(key: string, notice?: Notice): () => void;
   hide(key: string): void;
@@ -105,17 +105,19 @@ export function ToastLayer() {
     document.addEventListener("visibilitychange", visibility);
     return () => { media?.removeEventListener("change", resize); document.removeEventListener("visibilitychange", visibility); };
   }, []);
-  const showing = !covered && !hidden && notices.length > 0;
+  // A copy confirms an action on the current screen, even when that screen covers the stream.
+  const visible = covered ? notices.filter(notice => notice.copy) : notices;
+  const showing = !hidden && visible.length > 0;
   useEffect(() => { if (!showing) setHover(false); }, [showing]);
-  const paused = covered || (showing && hover);
+  const paused = showing && hover;
   const limit = narrow ? 1 : 3;
-  return <div className="cb-toast-layer" hidden={!showing} data-narrow={narrow || undefined} data-paused={paused || undefined}
+  return <div className="cb-toast-layer" hidden={!showing} data-narrow={narrow || undefined} data-paused={paused || undefined} data-over-cover={covered || undefined}
     onPointerEnter={e => { if (e.pointerType !== "touch") setHover(true); }} onPointerLeave={() => setHover(false)}>
-    {notices.map(notice => <NoticeTimer key={notice.key} notice={notice} paused={paused} />)}
-    {showing && notices.slice(0, limit).map(notice => <div key={notice.key} className="cb-notice">
+    {notices.map(notice => <NoticeTimer key={notice.key} notice={notice} paused={paused || (covered && !notice.copy)} />)}
+    {showing && visible.slice(0, limit).map(notice => <div key={notice.key} className="cb-notice">
       {notice.body}<NoticeLife notice={notice} />
     </div>)}
-    {showing && notices.length > limit && <div className="cb-notice-more">{notices.length - limit} more</div>}
+    {showing && visible.length > limit && <div className="cb-notice-more">{visible.length - limit} more</div>}
   </div>;
 }
 
@@ -177,7 +179,8 @@ export function Toast(source: NodeView) {
     const signal = signalFor(source);
     const ttl = Math.min(number(duration) ?? Infinity, action || signal.appearance === "message" ? 6000 : tone === "success" || tone === undefined ? 2200 : 5200);
     if (!ttl) return;
-    return host.receive(key, { key, ttl, remaining: ttl, body: <NoticeCard signal={signal} source={source} dismiss={() => host.hide(key)} /> });
+    return host.receive(key, { key, ttl, remaining: ttl, copy: signal.appearance === "copy",
+      body: <NoticeCard signal={signal} source={source} dismiss={() => host.hide(key)} /> });
   }, [host, key, head, sub, tone, duration]);
   return <div {...attrs} aria-hidden="true" />;
 }

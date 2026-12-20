@@ -47,6 +47,14 @@ struct Request {
 
 impl App {
     pub(in crate::tui) fn pick_branch_row(&mut self, id: &str) {
+        if !id.is_empty()
+            && !self.review.branch_query.is_empty()
+            && !id
+                .strip_prefix("c:")
+                .is_some_and(|short| self.log.iter().flat_map(|log| &log.0).any(|commit| commit.short == short && self.branch_commit_matches(commit)))
+        {
+            return;
+        }
         if id == "c:more" {
             self.review.branch_all = true;
             return;

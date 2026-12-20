@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 
 export async function verifyBranchSplit({ evaluate, send }, { harness, makeGesture }) {
   // As collab sends it: the list draws no head row; the panel's head has the one close button.
@@ -103,4 +105,78 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   assert.ok(events.some(event => event.ev === "action" && event.id === "branch" && event.act === "close"), "the backdrop closes");
   await evaluate("window.drawKind([], false, 0, {height: 700})");
   console.log("Chromium: screen picker containment, Branch split, drag, reset, row selection and keyboard scrolling passed");
+}
+
+export async function verifyCommitIds(base, browser, corpus, shots) {
+  const { withScene } = await import("./today-browser.mjs");
+  await mkdir(shots, { recursive: true });
+  const [recording, copied, filtered, noMatch] = await Promise.all(["commits", "commit-copied", "commit-search", "commit-no-match"].map(name => readFile(join(corpus, `branch-${name}.tsp`))));
+  const short = "ab12cd34", full = "ab12cd34aabbccddeeff00112233445566778899";
+  for (const scheme of ["light", "dark"]) {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, colorScheme: scheme, reducedMotion: "reduce" });
+    const actions = [];
+    let keys = "";
+    await page.addInitScript(() => {
+      window.clipboardWrites = [];
+      Object.defineProperty(navigator, "clipboard", { value: { async writeText(text) { window.clipboardWrites.push(text); } } });
+    });
+    try {
+      await withScene(browser, base, recording, async (_, reader) => {
+        const list = reader.locator('[data-role="collab.branch"]');
+        const row = list.getByRole("option").filter({ hasText: short });
+        const chip = reader.getByRole("button", { name: "Copy commit id" });
+        assert.equal(await chip.textContent(), short);
+        assert.equal(await chip.getAttribute("title"), "Copy commit id");
+        assert.equal(await row.getAttribute("title"), short);
+        assert.equal(await row.locator(".cb-picker-fact.c0").textContent(), short);
+        await page.screenshot({ path: join(shots, `branch-commit-${scheme}.png`) });
+        const handle = reader.locator(".cb-split-handle"), initial = await handle.boundingBox();
+        const x = initial.x + initial.width / 2, y = initial.y + initial.height / 2;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x - 126, y);
+        await page.mouse.up();
+        await row.locator(".cb-picker-fact.c1").waitFor({ state: "hidden" });
+        assert.equal(await row.locator(".cb-picker-fact.c0").isVisible(), true, "the id outlasts author and age");
+        await handle.dblclick();
+        const ime = reader.locator("textarea.cb-ime");
+        await ime.evaluate(el => el.focus());
+        if (scheme === "dark") {
+          await page.keyboard.press("Tab");
+          assert.ok(await chip.evaluate(el => el === el.getRootNode().activeElement));
+          await page.keyboard.press("Enter");
+        } else await chip.click();
+        const notice = reader.locator(".cb-notice-copy");
+        await notice.waitFor();
+        assert.deepEqual(await page.evaluate(() => window.clipboardWrites), [full]);
+        assert.deepEqual(actions, [await chip.getAttribute("data-id")]);
+        assert.ok(await notice.evaluate(el => {
+          const { x, y, width, height } = el.getBoundingClientRect();
+          return el.contains(el.getRootNode().elementFromPoint(x + width / 2, y + height / 2));
+        }), "the copy card is above the open Branch screen");
+        await page.screenshot({ path: join(shots, `branch-commit-copied-${scheme}.png`) });
+        await ime.evaluate(el => el.focus());
+        await page.keyboard.type("BC13");
+        await list.locator(".cb-picker-search .q").filter({ hasText: "bc13" }).waitFor();
+        assert.equal(await list.getByRole("option").count(), 1);
+        assert.equal(await list.getByRole("option", { selected: true }).getAttribute("data-v"), "c:bc13de45");
+        assert.equal(await chip.textContent(), "bc13de45", "the copy chip is for the new selection");
+        await page.keyboard.type("FFFF");
+        await reader.getByText("No matching commits", { exact: true }).waitFor();
+        assert.equal(await list.getByRole("option").count(), 0);
+        assert.equal(await chip.count(), 0, "no matching commit leaves no copy action");
+      }, scheme, 1, { appPage: page, onAction: ({ id, act }, socket) => {
+        if (!id.endsWith(".commit.meta.sha") || act !== "click") return;
+        actions.push(id);
+        socket.send(copied);
+      }, onInput: (data, socket) => {
+        keys += data;
+        if (keys.endsWith("BC13")) socket.send(filtered);
+        if (keys.endsWith("FFFF")) socket.send(noMatch);
+      } });
+    } finally {
+      await page.close();
+    }
+  }
+  console.log("Chromium: Branch id column priority, prefix search, mouse and keyboard copy, and Copied above Branch passed");
 }

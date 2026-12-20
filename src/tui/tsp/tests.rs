@@ -8664,12 +8664,14 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     assert!(s.contains(r##""label":"#12 Lexer: numbers""##) && s.contains(r#""text":"merged""#) && s.contains(&format!(r#""href":"{url}""#)), "{s}");
     assert!(!s.contains("Merge @alice"));
     // a commit picked: its change beside
-    let hash = app.log.as_ref().unwrap().0[0][0].clone();
+    let hash = app.log.as_ref().unwrap().0[0].short.clone();
     app.pick_branch_row(&format!("c:{hash}"));
     let s = sheet(&app);
     assert!(s.contains(r#""t":"lex.rs""#) && s.contains("+let a = 1;"), "{s}");
     // past the first five, "N more" shows the rest
-    app.log.as_mut().unwrap().0 = (0..7).map(|i| [format!("h{i}"), "ann".into(), String::new(), format!("c{i}")]).collect();
+    app.log.as_mut().unwrap().0 = (0..7)
+        .map(|i| crate::tui::Commit { full: format!("{i:040x}"), short: format!("h{i}"), who: "ann".into(), when: String::new(), subject: format!("c{i}") })
+        .collect();
     let s = sheet(&app);
     assert!(s.contains(r#""label":"2 more""#) && !s.contains(r#""label":"c6""#), "{s}");
     app.pick_branch_row("c:more");
@@ -8785,7 +8787,7 @@ fn branch_refresh_drops_a_result_from_the_previous_panel() {
     app.tx = Some(tx);
     app.on_msg(Msg::Branch);
     let old = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(&old, Ev::BranchRead(Some(log)) if log.0[0][3] == "base"));
+    assert!(matches!(&old, Ev::BranchRead(Some(log)) if log.0[0].subject == "base"));
 
     app.on_msg(Msg::ClosePanel);
     commit("new commit");
@@ -8804,7 +8806,7 @@ fn branch_refresh_drops_a_result_from_the_previous_panel() {
     app.handle(old);
     assert!(app.log.is_none());
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
-    assert_eq!(app.log.as_ref().unwrap().0[0][3], "new commit");
+    assert_eq!(app.log.as_ref().unwrap().0[0].subject, "new commit");
     assert!(!app.branch_reading() && rx.try_recv().is_err());
 }
 

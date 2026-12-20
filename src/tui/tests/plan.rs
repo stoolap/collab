@@ -844,9 +844,20 @@ fn a_poll_with_long_options_has_each_written_whole() {
 fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change() {
     let mut app = app();
     let now = chrono::Utc::now().timestamp();
-    let commits: Vec<Commit> =
-        (1..=6).rev().map(|n| [format!("h{n}"), "@bob".into(), (now - 300).to_string(), format!("Cards (bob #9, task 5{n}): change {n}")]).collect();
+    let commits = (1..=6)
+        .rev()
+        .map(|n| Commit {
+            full: format!("{n:040x}"),
+            short: format!("h{n}"),
+            who: "@bob".into(),
+            when: (now - 300).to_string(),
+            subject: format!("Cards (bob #9, task 5{n}): change {n}"),
+        })
+        .collect();
     app.log = Some((commits, HashMap::from([("alice".to_owned(), 2)]), "main · even with origin/main".into()));
+    let rows = app.branch_rows();
+    let (_, first) = rows.iter().find(|(id, _)| id.as_deref() == Some("c:h6")).unwrap();
+    assert_eq!(first.spans[0].content, "h6  ");
     app.branches.insert("alice".into(), (1, 0));
     app.review.prs = vec![["12".into(), "alice".into(), "https://github.com/o/r/pull/12".into(), now.to_string()]];
     app.review.pr_seen.insert("https://github.com/o/r/pull/12".into(), ("Lexer (alice)".into(), "OPEN".into()));
@@ -896,12 +907,12 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
     assert!(app.review.branch_all && app.branch_pick == "c:h1");
     assert!(draw(&mut app).contains("Cards: change 1"));
     // a title too long for the column ends in "…": who and when stay
-    app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "a long title ".repeat(8));
+    app.log.as_mut().unwrap().0[0].subject = format!("Cards (bob #9, task 56): {}", "a long title ".repeat(8));
     let s = draw(&mut app);
     let row = s.lines().find(|l| l.contains("a long title")).unwrap();
     assert!(row.contains("…  @bob · task 56  5m"), "{s}");
     // wide characters too: the row keeps to its column
-    app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "長い題名".repeat(12));
+    app.log.as_mut().unwrap().0[0].subject = format!("Cards (bob #9, task 56): {}", "長い題名".repeat(12));
     let s = draw(&mut app);
     let row = s.lines().find(|l| l.contains('長')).unwrap();
     assert!(row.contains("…  @bob · task 56  5m"), "{s}");

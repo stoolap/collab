@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::{Ev, tests::app, tsp::EDITOR};
+use crate::tui::{Ev, Panel, tests::app, tsp::EDITOR};
 use serde_json::{Value, json};
 
 mod poll;
@@ -1059,6 +1059,76 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
     tab.until(|s| s == osc);
     assert_eq!(browser.state.copied.as_ref().unwrap().1, PROJECT);
     assert!(app.surface.copied.is_none());
+}
+
+#[test]
+fn branch_commit_copy_goes_only_to_the_requesting_screen() {
+    const FULL: &str = "ab12cd34aabbccddeeff00112233445566778899";
+    const SHORT: &str = "ab12cd34";
+    const CHIP: &str = "layer.branch-screen.branch-split.change:c:ab12cd34.content.commit.meta.sha";
+    let mut app = app();
+    app.tern = true;
+    app.panel = Some((Panel::Branch, 0));
+    app.branch_pick = format!("c:{SHORT}");
+    app.log = Some((
+        vec![
+            crate::tui::Commit {
+                full: FULL.into(),
+                short: SHORT.into(),
+                who: "@alice".into(),
+                when: chrono::Utc::now().timestamp().to_string(),
+                subject: "Branch history (alice #12, task 2677): show a commit identifier and retain the entire subject in the opened preview".into(),
+            },
+            crate::tui::Commit {
+                full: "bc13de45aabbccddeeff00112233445566778899".into(),
+                short: "bc13de45".into(),
+                who: "@bob".into(),
+                when: chrono::Utc::now().timestamp().to_string(),
+                subject: "Keep the search field in the history list".into(),
+            },
+        ],
+        Default::default(),
+        "main".into(),
+    ));
+    app.diff = Some((None, app.branch_pick.clone(), vec![("src/history.rs".into(), "@@ -1 +1 @@\n-old\n+new\n".into(), "+1 −1".into())], 0));
+
+    let now = Instant::now();
+    let inbox = WebScreenInbox::default();
+    let (mut source, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::with_features("collab-web", 16, 144, false, &["dock", "styles", "scroll", "tray"]);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut source, &mut app, &events, |b, _| b.wants_ticks());
+    let (mut other, other_tab, _) = paper_kite_tab(&mut app, Path::new(PROJECT));
+    let initial = paper_kite_frame(&mut source, &tab, &mut app, now, CHIP);
+    let scene = String::from_utf8_lossy(&initial);
+    assert!(scene.contains(r#""sha":"ab12cd34""#) && scene.contains("Copy commit id"), "{scene}");
+    paper_kite_frame(&mut other, &other_tab, &mut app, now, CHIP);
+    tab.event(json!({"ev":"action","sf":"s1","id":CHIP,"act":"click"}));
+    wake_loop(&mut source, &mut app, &events, |b, _| b.state.copied.is_some());
+    let copied = paper_kite_frame(&mut source, &tab, &mut app, now, "copied1");
+    assert!(String::from_utf8_lossy(&copied).contains(&super::super::osc52(FULL)));
+    assert_eq!(source.state.copied.as_ref().unwrap().1, FULL);
+    assert!(app.surface.copied.is_none() && other.state.copied.is_none());
+    assert!(matches!(app.panel, Some((Panel::Branch, 0))));
+    app.log.as_mut().unwrap().2 = "other-screen-frame".into();
+    let other_frame = paper_kite_frame(&mut other, &other_tab, &mut app, now, "other-screen-frame");
+    assert!(!String::from_utf8_lossy(&other_frame).contains("\x1b]52;"));
+    save_paper_kite("branch-commits", &initial);
+    save_paper_kite("branch-commit-copied", &copied);
+
+    tab.input.send(Some(b"BC13".to_vec())).unwrap();
+    wake_loop(&mut source, &mut app, &events, |_, app| app.review.branch_query == "bc13");
+    assert_eq!(app.branch_pick, "c:bc13de45");
+    assert!(app.on_msg(Msg::CopyCommit(FULL.into())).copy.is_none(), "an obsolete chip cannot copy the previous commit");
+    let filtered = paper_kite_frame(&mut source, &tab, &mut app, now, "change:c:bc13de45.content.commit.meta.sha");
+    assert!(!String::from_utf8_lossy(&filtered).contains(r#""sha":"ab12cd34""#));
+    save_paper_kite("branch-commit-search", &filtered);
+
+    tab.input.send(Some(b"\x1b[200~FFFF\x1b[201~".to_vec())).unwrap();
+    wake_loop(&mut source, &mut app, &events, |_, app| app.review.branch_query == "bc13ffff");
+    assert!(app.branch_pick.is_empty() && app.diff.is_none());
+    let no_match = paper_kite_frame(&mut source, &tab, &mut app, now, "No matching commits");
+    save_paper_kite("branch-commit-no-match", &no_match);
 }
 
 #[test]

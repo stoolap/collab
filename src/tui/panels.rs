@@ -571,15 +571,16 @@ impl App {
         }
         rows.push(group("Recent commits", commits.len()));
         let shown = self.commits_shown(commits.len());
-        for [hash, who, when, subject] in &commits[..shown] {
+        for Commit { short, who, when, subject, .. } in &commits[..shown] {
             let (subject, task) = tsp::commit_parts(subject);
             let who = task.map_or(who.clone(), |t| format!("{who} · {t}"));
             let line = Line::from(vec![
+                Span::styled(format!("{short}  "), dim),
                 Span::raw(subject),
                 Span::styled(format!("  {who}"), Style::default().fg(Color::Gray)),
                 Span::styled(format!("  {}", age(when)), dim),
             ]);
-            rows.push((Some(format!("c:{hash}")), line));
+            rows.push((Some(format!("c:{short}")), line));
         }
         if shown < commits.len() {
             rows.push((Some("c:more".into()), Line::styled(format!("{} more", commits.len() - shown), Style::default().fg(Color::Cyan))));
