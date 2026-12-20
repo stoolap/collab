@@ -152,8 +152,9 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     const edit = await change();
     assert.deepEqual(edit, { id: 3, request: edit.request, mode: "edit", title: { base: list[2].title, value: "Show the steps that finished today" },
       accept: { base: work.editAccept, value: criteria } });
-    await sendFrame(2, 3, work, { id: 3, request: "old", ok: true, text: "Too late" });
+    await sendFrame(2, 3, null, { id: 3, request: "old", ok: true, text: "Too late" });
     assert.equal(await evaluate(`${query('.cb-task-form input')}.value`), edit.title.value);
+    assert.equal(await evaluate(`${query('.cb-task-form textarea')}.value`), criteria);
     await sendFrame(3, 3, work, { id: 3, request: edit.request, ok: false, text: "The task changed while you edited it." });
     assert.equal(await evaluate(`${query('.cb-task-form [role="alert"]')}.textContent`), "The task changed while you edited it.");
     assert.equal(await evaluate(`${query('.cb-task-form input')}.value`), edit.title.value);
@@ -174,6 +175,13 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     await type(".cb-task-form input", "The remaining steps moved to another task.");
     if (shots) await capture(`tasks-drop-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
     await click("Drop task");
+    const refusedDrop = await change();
+    await sendFrame(5, 3, null);
+    assert.equal(await evaluate(`${query('.cb-task-form input')}.value`), refusedDrop.reason);
+    await sendFrame(6, 3, edited, { id: 3, request: refusedDrop.request, ok: false, text: "Try again." });
+    assert.equal(await evaluate(`${query('.cb-task-form input')}.value`), refusedDrop.reason);
+    assert.equal(await evaluate(`${query('.cb-task-form [role="alert"]')}.textContent`), "Try again.");
+    await click("Drop task");
     const drop = await change();
     assert.equal(drop.mode, "drop");
     const dropped = detail({ ...edited.row, state: "dropped" }, "Dropped");
@@ -181,7 +189,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     dropped.accept = edited.accept;
     dropped.stages.at(-1).at = at + 60;
     dropped.history = [{ id: 21, at, sentence: "maple dropped it", detail: drop.reason }, ...edited.history];
-    await sendFrame(5, 3, dropped, { id: 3, request: drop.request, ok: true, text: "Task 3 dropped." });
+    await sendFrame(7, 3, dropped, { id: 3, request: drop.request, ok: true, text: "Task 3 dropped." });
     assert.match(await evaluate(`${query(".cb-task-history")}.textContent`), /maple dropped it.*maple edited the title/);
     if (shots) {
       await evaluate(`${query(".cb-task-history")}.scrollIntoView({ block: 'nearest' })`);
@@ -195,7 +203,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     const reopen = await change();
     assert.equal(reopen.mode, "reopen");
     const reopened = { ...detail({ ...edited.row, state: "open", owner: undefined }), accept: edited.accept, editAccept: null, handoff: reopen.reason };
-    await sendFrame(6, 3, reopened, { id: 3, request: reopen.request, ok: true, text: "Task 3 reopened." });
+    await sendFrame(8, 3, reopened, { id: 3, request: reopen.request, ok: true, text: "Task 3 reopened." });
     await click("Edit");
     assert.equal(await evaluate(`${query(".cb-task-form textarea")}.readOnly`), true);
     assert.match(await evaluate(`${query(".cb-task-form")}.textContent`), /hidden text/);

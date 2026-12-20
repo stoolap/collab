@@ -30,7 +30,7 @@ type Form = { id: number; mode: Mode; title?: string; accept?: string; request?:
 const names = { edit: "Edit task", drop: "Drop task", reopen: "Reopen task" };
 
 function TaskForm({ form, detail, error, waiting, close, submit }: {
-  form: Form; detail: Row; error?: string; waiting: boolean; close(): void; submit(value: Row): void;
+  form: Form; detail?: Row; error?: string; waiting: boolean; close(): void; submit(value: Row): void;
 }) {
   const editor = useRef<HTMLFormElement>(null);
   const [title, setTitle] = useState(form.title ?? "");
@@ -54,10 +54,10 @@ function TaskForm({ form, detail, error, waiting, close, submit }: {
     }}>
     <h3>{names[mode]}</h3>
     {mode === "edit" ? <>
-      <label>Title<input value={form.title === undefined && object(detail.row) ? text(detail.row.title) ?? "" : title}
+      <label>Title<input value={form.title === undefined && object(detail?.row) ? text(detail.row.title) ?? "" : title}
         readOnly={waiting || form.title === undefined} onChange={e => setTitle(e.target.value)} /></label>
       <label>Acceptance criteria <small>One criterion per line.</small><textarea rows={5}
-        value={form.accept === undefined ? rows(detail.accept).map(item => text(item.line)).join("\n") : accept}
+        value={form.accept === undefined ? rows(detail?.accept).map(item => text(item.line)).join("\n") : accept}
         readOnly={waiting || form.accept === undefined} onChange={e => setAccept(e.target.value)} /></label>
       {(form.title === undefined || form.accept === undefined) && <p>Fields with hidden text are read-only here. Use <code>/task-edit</code> to edit them.</p>}
     </> : <label>{mode === "drop" ? "Reason" : "Handoff"}<input value={reason} readOnly={waiting} onChange={e => setReason(e.target.value)} /></label>}
@@ -215,7 +215,7 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
         {finished.length > 0 && <section><button type="button" className="cb-task-finished" aria-expanded={finishedOpen} {...localButton(() => setFinishedOpen(!finishedOpen))}>
           Finished {number(p.finishedToday) !== undefined && <span>{number(p.finishedToday)} today</span>}<Icon name={finishedOpen ? "chevron-down" : "chevron-right"} />
         </button>{finishedOpen && finished.map(item => renderRow(item))}</section>}
-      </> : detail && <>
+      </> : <>
         {notice && <p role="status">{notice}</p>}
         {form && <TaskForm key={`${form.id}:${form.mode}`} form={form} detail={detail} error={result?.ok === false ? text(result.text) : undefined}
           waiting={!!form.request && !result} close={() => finish(form.mode)} submit={value => {
@@ -224,7 +224,8 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
             setDraft({ ...form, request });
             emit({ ev: "action", act: "change", value: { ...value, id: form.id, request, mode: form.mode } });
           }} />}
-        <TaskDetail detail={detail} row={row} now={now} go={go} renderRow={renderRow} />{planChildren}</>}
+        {detail && <><TaskDetail detail={detail} row={row} now={now} go={go} renderRow={renderRow} />{planChildren}</>}
+      </>}
     </div>
     {selected !== undefined && settings}
   </section>;
