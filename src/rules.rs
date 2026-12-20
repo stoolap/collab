@@ -833,7 +833,21 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     let words = shell_words(command);
     let mut remaining = words.as_slice();
     let mut step = 0;
+    // a subshell's cd and assignments end at its `)`: where it was, how
+    // many vars there were, and `inside`, as each `(` found them
+    let mut outer = Vec::new();
+    let mut paren = None;
     while !remaining.is_empty() {
+        match paren.take() {
+            Some("(") => outer.push((here.clone(), vars.len(), inside)),
+            Some(_) => {
+                if let Some((h, n, i)) = outer.pop() {
+                    (here, inside) = (h, i);
+                    vars.truncate(n);
+                }
+            }
+            None => {}
+        }
         if (matches!(remaining.first(), Some(Word::Text(t, false)) if t == "for") || matches!(remaining.get(1), Some(Word::Op(op)) if op == "("))
             && simple_group_source(command)
         {
@@ -863,6 +877,10 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         }
         let n = remaining.iter().position(|w| matches!(w, Word::Op(op) if starts(op))).unwrap_or(remaining.len());
         let cmd = &remaining[..n];
+        paren = match remaining.get(n) {
+            Some(Word::Op(op)) if op == "(" || op == ")" => Some(op.as_str()),
+            _ => None,
+        };
         let after = &remaining[n..];
         remaining = &remaining[(n + 1).min(remaining.len())..];
         for (i, w) in cmd.iter().enumerate() {

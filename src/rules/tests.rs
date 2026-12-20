@@ -1668,6 +1668,34 @@ fn a_write_whose_target_this_cannot_tell_is_refused() {
 }
 
 #[test]
+fn a_subshell_s_cd_ends_with_the_subshell() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = data.join("worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/home/u")), c);
+    let bob = cwd.display();
+    // the recorded case: the pipeline's redirect is in scratch, where the
+    // subshell came from
+    for c in [
+        format!("cd /tmp/collab-rules-dir; (cd {bob}; printf '%s\\n' x) | cat > audit-scratch-check.txt"),
+        format!("cd /tmp/collab-rules-dir && (cd {bob} && git diff --no-index a b) | sed s/a/b/ > bar.patch"),
+        format!("cd /tmp/collab-rules-dir; (cd {bob}; (cd /tmp; printf x) ; printf y) > out.txt"),
+    ] {
+        assert_eq!(said(&c), None, "{c}");
+    }
+    for c in [
+        // a redirect inside the subshell is in the worktree
+        format!("cd /tmp/collab-rules-dir; (cd {bob}; printf x > a.txt)"),
+        // the parent is the worktree, or main
+        "(cd /tmp/collab-rules-dir; printf x) | cat > a.txt".to_owned(),
+        "(cd /tmp/collab-rules-dir); printf x > a.txt".to_owned(),
+        "cd /home/u/.collab/p/1/main; (cd /tmp/collab-rules-dir; printf x) | cat > out.txt".to_owned(),
+        format!("cd /tmp/collab-rules-dir; (cd /tmp; (cd {bob}); printf x > {bob}/a.txt)"),
+    ] {
+        assert!(said(&c).is_some(), "{c}");
+    }
+}
+
+#[test]
 fn oldpwd_is_the_hook_s_own_until_a_cd_makes_it_the_command_s() {
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = data.join("worktrees/bob");
