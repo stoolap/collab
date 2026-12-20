@@ -7,6 +7,11 @@
   gap: var(--theme-space-3) var(--theme-space-8); position: relative; min-width: 0; margin-block-start: var(--theme-space-12);
 }
 .cb-message.continued { margin-block-start: var(--theme-space-2); }
+/* Keep the last rendered height when the browser skips an offscreen stream message. */
+.cb-main > .cb-message {
+  content-visibility: auto;
+  contain-intrinsic-size: none auto 140px;
+}
 /* In the reader the conversation's own gap is the whole space between items. */
 .cb-reader .cb-main > .cb-message { margin-block-start: 0; }
 /* An outgoing reply bubble has no author row to put a gap after. */

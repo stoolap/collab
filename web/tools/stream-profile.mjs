@@ -1,9 +1,11 @@
 // Run against a production Web build: vite build && node tools/stream-profile.mjs
+// Compare without offscreen containment: node tools/stream-profile.mjs --no-contain
+// Check distant reveals and reader anchoring: node tools/stream-profile.mjs --check-reveals [--webkit]
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
-import { chromium } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 import { preview } from "vite";
 
 const key = "a".repeat(64);
@@ -13,6 +15,7 @@ const frame = (s, ops) => packet("f", { sf: "stream-profile", s, ops });
 const paragraph = "The field team checked the sample report before the next round. ";
 const label = i => `Update ${i}. `;
 const author = i => ["Reader", "Editor", "Reviewer"][i % 3];
+const noContainCss = ".cb-main > .cb-message { content-visibility: visible; contain-intrinsic-size: none; }";
 
 function message(i) {
   const id = `sample.${i}`;
@@ -79,7 +82,79 @@ function reportTrace(events) {
     styleMs: sum(named("UpdateLayoutTree")), paintMs: sum(named("Paint")), mainBusyPercent: 100 * busy / window };
 }
 
-async function profile(page, base, count, seconds, placement, heap) {
+async function verifyReveals(page, peer, faults, send, count, contain) {
+  const viewport = page.locator(".cb-main-viewport");
+  const row = i => viewport.locator(`[data-id="sample.${i}"]`);
+  const editor = page.locator('[data-id="dock.line.ed"]');
+  const inbox = page.locator('[data-id="layer.inbox"]');
+  const older = Math.floor(count / 4), reading = Math.floor(count / 2);
+  const reveal = i => ["reveal", `sample.${i}.body`, "start"];
+  const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const position = i => row(i).locator(".cb-md").evaluate(body => {
+    const view = body.closest(".cb-main-viewport");
+    return body.getBoundingClientRect().top - view.getBoundingClientRect().top;
+  });
+  // Stub the server replies. The Web UI emits the actual key and Messages action.
+  let inboxOpen = false;
+  let seenKeys = 0;
+  peer.onMessage(message => {
+    if (!Buffer.isBuffer(message)) return;
+    const input = message.toString();
+    if (input === "\x07" || input === "\x1b[103;5u") {
+      seenKeys++;
+      send(inboxOpen ? [["del", "layer.inbox"], reveal(reading), ["focus", "dock.line.ed"]] : [reveal(older)]);
+      inboxOpen = false;
+    } else if (input.startsWith("\x1b_tsp;e;") && input.endsWith("\x1b\\")) {
+      const event = JSON.parse(input.slice(8, -2));
+      if (event.ev !== "action" || event.id !== "dock.line.bar.extras.unread") return;
+      inboxOpen = true;
+      send([["add", "layer.inbox", "layer", null, { id: "layer.inbox", k: "overlay", p: { head: "My messages", side: "right" }, c: [
+        { id: "layer.inbox.summary", k: "text", p: { text: "Ctrl+G to show the selected message in the stream" } },
+      ] }]]);
+    }
+  });
+  const top = () => viewport.evaluate(view => view.scrollTop);
+  const waitForScroll = async before => {
+    await page.waitForFunction(top => Math.abs(document.querySelector(".tsp-surface").shadowRoot.querySelector(".cb-main-viewport").scrollTop - top) > 1000, before);
+    await settle();
+  };
+  await editor.click();
+  const initial = await top();
+  await page.keyboard.press("Control+g");
+  await waitForScroll(initial);
+  const groupOffset = await position(older);
+  const height = () => row(older).evaluate(node => node.getBoundingClientRect().height);
+  const beforeHeight = await height();
+  const group = await top();
+
+  await page.locator('.cb-rail [data-id="dock.line.bar.extras.unread"]').click();
+  await inbox.waitFor();
+  await page.keyboard.press("Control+g");
+  await inbox.waitFor({ state: "detached" });
+  await waitForScroll(group);
+  const inboxOffset = await position(reading);
+  assert.ok(await row(older).evaluate(node => node.getBoundingClientRect().bottom <
+    node.closest(".cb-main-viewport").getBoundingClientRect().top), "the changed row is above the viewport");
+  const updated = `Changed above the viewport. ${paragraph.repeat(90)}`;
+  send([["set", `sample.${older}.body`, { text: updated }]]);
+  await page.waitForFunction(expected => document.querySelector(".tsp-surface").shadowRoot.querySelector(`[data-id="${expected.id}"]`).textContent.startsWith(expected.text),
+    { id: `sample.${older}.body`, text: "Changed above" });
+  await settle();
+  const afterOffset = await position(reading);
+  const offsetStable = Math.abs(afterOffset - inboxOffset) <= 2;
+  const readingTop = await top();
+  send([reveal(older)]);
+  await waitForScroll(readingTop);
+  const grownHeight = await height();
+  assert.ok(grownHeight > beforeHeight, "the changed row grew when rendered");
+  assert.equal(seenKeys, 2);
+  assert.deepEqual(faults, []);
+  const passed = Math.abs(groupOffset) <= 2 && Math.abs(inboxOffset) <= 2 && offsetStable;
+  console.log(JSON.stringify({ contain, groupOffset, inboxOffset, afterOffset, beforeHeight, grownHeight, offsetStable, passed }));
+  assert.ok(passed, "distant reveals and growth above the viewport preserve the intended reading point");
+}
+
+async function profile(page, base, count, seconds, placement, heap, contain, checkReveals) {
   const { initial, nextSequence } = await fixture(count);
   let peer;
   const faults = [];
@@ -97,7 +172,23 @@ async function profile(page, base, count, seconds, placement, heap) {
   await page.locator("#code").fill("123456");
   const lastId = `sample.${count - 1}.body`;
   const lastRow = page.locator(`[data-id="${lastId}"]`);
-  await lastRow.waitFor();
+  await lastRow.waitFor({ state: "attached" });
+  const visibility = await lastRow.evaluate((node, css) => {
+    if (css) {
+      const style = document.createElement("style");
+      style.textContent = css;
+      node.getRootNode().append(style);
+    }
+    return getComputedStyle(node.closest(".cb-message")).contentVisibility;
+  }, contain ? null : noContainCss);
+  assert.equal(visibility, contain ? "auto" : "visible");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  if (checkReveals) {
+    assert.ok(count >= 100, "the reveal checks need distant rows");
+    let sequence = nextSequence;
+    await verifyReveals(page, peer, faults, ops => peer.send(Buffer.from(frame(sequence++, ops))), count, contain);
+    return;
+  }
   const client = await page.context().newCDPSession(page);
   const { nodes: chromiumNodes } = await client.send("Memory.getDOMCounters");
   const dom = await lastRow.evaluate(node => {
@@ -154,7 +245,7 @@ async function profile(page, base, count, seconds, placement, heap) {
   assert.ok((await lastRow.textContent()).startsWith(latestText), "the live page drew the last prose update");
   assert.deepEqual(faults, []);
   const result = reportTrace(events);
-  console.log(JSON.stringify({ placement, frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  console.log(JSON.stringify({ placement, contain, frames, ...result, layoutsPerFrame: result.layouts / frames }));
   if (heap) {
     const { profile: { samples } } = await client.send("HeapProfiler.stopSampling");
     // V8 reports size times its scaled allocation count, not the original object size.
@@ -165,16 +256,21 @@ async function profile(page, base, count, seconds, placement, heap) {
 
 const placement = process.argv.includes("--placement");
 const heap = process.argv.includes("--heap");
-const [seconds = 60, messages = 600] = process.argv.slice(2).filter(arg => arg !== "--placement" && arg !== "--heap").map(Number);
+const contain = !process.argv.includes("--no-contain");
+const checkReveals = process.argv.includes("--check-reveals");
+const safari = process.argv.includes("--webkit");
+const [seconds = 60, messages = 600] = process.argv.slice(2).filter(arg => !arg.startsWith("--")).map(Number);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && Number.isSafeInteger(messages) && messages > 0);
+assert.ok(!safari || checkReveals, "the timeline profiler requires Chromium");
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 } });
 try {
   const base = `http://127.0.0.1:${server.httpServer.address().port}`;
-  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: process.env.CHROMIUM_NO_SANDBOX !== "1" });
+  const browser = safari ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: process.env.CHROMIUM_NO_SANDBOX !== "1" });
   try {
-    console.log(`Chromium ${browser.version()}; fixture uses a local WebSocket route and the live page receive path`);
+    console.log(`${safari ? "WebKit" : "Chromium"} ${browser.version()}; fixture uses a local WebSocket route and the live page receive path`);
     const page = await browser.newPage({ viewport: { width: 1470, height: 900 }, colorScheme: "light" });
-    await profile(page, base, messages, seconds, placement, heap);
+    page.setDefaultTimeout(5000);
+    await profile(page, base, messages, seconds, placement, heap, contain, checkReveals);
   } finally {
     await browser.close();
   }
