@@ -29,6 +29,7 @@ pub mod plan;
 pub mod prompt;
 pub mod run;
 pub mod shell;
+pub mod shots;
 pub mod skills;
 pub mod thread;
 

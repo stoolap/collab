@@ -49,6 +49,24 @@ pub fn view(
     stopped: &dyn Fn() -> bool,
     allowed: &mut dyn FnMut(&Path, bool) -> Result<(), String>,
 ) -> Result<(String, String), String> {
+    let bytes = read(path, dir, data, max, stopped, allowed)?;
+    let kind = kind(&bytes).ok_or_else(|| format!("{path} is not a PNG or JPEG file."))?;
+    let mut url = String::with_capacity(22 + bytes.len().div_ceil(3) * 4);
+    url.push_str("data:image/");
+    url.push_str(kind);
+    url.push_str(";base64,");
+    crate::text::base64(&bytes, &mut url);
+    Ok((format!("{path}: {}, {} bytes", kind.to_uppercase(), bytes.len()), url))
+}
+
+pub(super) fn read(
+    path: &str,
+    dir: &Path,
+    data: &Path,
+    max: u64,
+    stopped: &dyn Fn() -> bool,
+    allowed: &mut dyn FnMut(&Path, bool) -> Result<(), String>,
+) -> Result<Vec<u8>, String> {
     if path.is_empty() {
         return Err("the call has no path.".into());
     }
@@ -98,13 +116,7 @@ pub fn view(
             return Err(format!("{path} has more than {max} bytes. The limit is {max} bytes."));
         }
     }
-    let kind = kind(&bytes).ok_or_else(|| format!("{path} is not a PNG or JPEG file."))?;
-    let mut url = String::with_capacity(22 + bytes.len().div_ceil(3) * 4);
-    url.push_str("data:image/");
-    url.push_str(kind);
-    url.push_str(";base64,");
-    crate::text::base64(&bytes, &mut url);
-    Ok((format!("{path}: {}, {} bytes", kind.to_uppercase(), bytes.len()), url))
+    Ok(bytes)
 }
 
 /// An open file's identity, the same through any path to it: its device
