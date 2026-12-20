@@ -1,6 +1,8 @@
 // Run against a production Web build: vite build && node tools/stream-profile.mjs
 // Compare without offscreen containment: node tools/stream-profile.mjs --no-contain
 // Check distant reveals and reader anchoring: node tools/stream-profile.mjs --check-reveals [--webkit]
+// Compare the same 1414 × 742 stream with --inbox-open and --inbox-closed; add --work-history for dense tool history.
+// Isolate updates with --text-only or --checks-only.
 // Refresh live clocks with each frame: node tools/stream-profile.mjs --clocks
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -18,6 +20,7 @@ const label = i => `Update ${i}. `;
 const author = i => ["Reader", "Editor", "Reviewer"][i % 3];
 const noContainCss = ".cb-main > .cb-message { content-visibility: visible; contain-intrinsic-size: none; }";
 const clocks = process.argv.includes("--clocks");
+const workHistory = process.argv.includes("--work-history");
 const clockNodes = Array.from({ length: 5 }, (_, i) => ({ id: `profile.clock.${i}`, k: "tool",
   p: { name: "Read", title: `Run ${i + 1}`, status: "running", age: 1000 } }));
 
@@ -31,19 +34,40 @@ function message(i) {
   c: [{ id: `${id}.body`, k: "md", p: { text: label(i) + text } }] };
 }
 
-async function fixture(count) {
+function inbox() {
+  const id = "layer.inbox";
+  return { id, k: "overlay", p: { head: "My messages", side: "right", size: "md", role: "collab.inbox" }, c: [
+    { id: `${id}.search`, k: "input", p: { role: "collab.view.inbox.search", variant: "field",
+      placeholder: "Search messages", icon: "search", clear: true } },
+    { id: `${id}.posts`, k: "list", p: { selected: `${id}.posts.0` }, c: Array.from({ length: 120 }, (_, i) => ({
+      id: `${id}.posts.${i}`, k: "item", p: { detail: `Message ${i + 1}. ${paragraph}`,
+        inboxRow: { name: author(i), kind: "reply", count: i % 5 + 1, time: "12:30", unread: i % 3 === 0 } },
+    })) },
+  ] };
+}
+
+async function fixture(count, panel) {
   const dock = (await readFile(new URL("../fixtures/dock.jsonl", import.meta.url), "utf8")).trim().split("\n")
     .map(line => JSON.parse(line)).filter(record => record.verb === "f")
     .flatMap(record => record.body.ops).find(op => op[0] === "add" && op[1] === "dock")[4];
   const main = { id: "main", k: "col" };
   const layer = { id: "layer", k: "col" };
+  if (panel === "open") layer.c = [inbox()];
+  const tool = workHistory ? (await readFile(new URL("../fixtures/kinds/tool.jsonl", import.meta.url), "utf8")).trim().split("\n")
+    .map(line => JSON.parse(line)).flatMap(record => record.body?.ops ?? [])
+    .find(op => op[0] === "add" && op[1] === "main")[4].c.find(node => node.id === "main.bash") : undefined;
   const parts = [packet("o", { id: "stream-profile", mode: "inline", role: "omp.session" }),
     frame(1, [main, dock, layer].map(node => ["add", node.id, "stream-profile", null, node]))];
   for (let first = 0; first < count; first += 100) {
     const ops = Array.from({ length: Math.min(count - first, 100) }, (_, i) => {
       const node = message(first + i);
-      return ["add", node.id, "main", null, node];
-    });
+      const add = node => ["add", node.id, "main", null, node];
+      if (!tool || i % 10 !== 0) return [add(node)];
+      const id = `history.${first + i}`;
+      const history = { ...tool, id, c: tool.c.map(child => ({ ...child, id: `${id}.out` })) };
+      node.c[0].p.text += "\n\n```js\nconst result = check(report);\nconsole.log(result);\n```";
+      return [add(history), add(node)];
+    }).flat();
     parts.push(frame(parts.length, ops));
   }
   if (clocks) parts.push(frame(parts.length, [
@@ -64,8 +88,26 @@ function reportTrace(events) {
   const sum = set => set.reduce((total, event) => total + duration(event), 0) / 1000;
   const named = name => intervals.filter(e => e.name === name);
   const layouts = named("Layout");
+  const percentile = (values, p) => values.sort((a, b) => a - b)[Math.ceil(p * values.length) - 1] ?? null;
+  const layoutTimes = layouts.map(event => duration(event) / 1000);
+  const layoutObjects = layouts.map(event => event.args?.beginData?.totalObjects).filter(Number.isFinite);
+  const updates = events.filter(e => e.name === "stream-profile:update" && e.cat === "blink.user_timing" &&
+    e.pid === start.pid && e.tid === start.tid && e.ts >= start.ts && e.ts < end.ts).sort((a, b) => a.ts - b.ts);
+  const layoutRoots = {};
+  for (const event of layouts) {
+    const depths = event.args?.endData?.layoutRoots?.map(root => root.depth).sort((a, b) => a - b);
+    const key = depths?.length ? depths.join(",") : "unknown";
+    layoutRoots[key] = (layoutRoots[key] ?? 0) + 1;
+  }
   const forced = layouts.filter(e => (e.args?.beginData?.stackTrace ?? e.args?.data?.stackTrace)?.length);
   layouts.sort((a, b) => a.ts - b.ts);
+  // Sum the layout in each update's time window. Other page activity can contribute to that sum.
+  const updateLayout = updates.map(() => 0);
+  let current = -1;
+  for (const event of layouts) {
+    while (updates[current + 1]?.ts <= event.ts) current++;
+    if (current >= 0) updateLayout[current] += duration(event) / 1000;
+  }
   const inside = calls => {
     calls.sort((a, b) => a.ts - b.ts);
     let next = 0, active = [];
@@ -89,6 +131,10 @@ function reportTrace(events) {
   };
   const count = name => events.filter(e => e.name === name && e.pid === start.pid && e.tid === start.tid && e.ts >= start.ts && e.ts < end.ts).length;
   return { seconds: window / 1e6, layouts: layouts.length, layoutMs: sum(layouts),
+    layoutMedianMs: percentile(layoutTimes, .5), layoutP90Ms: percentile(layoutTimes, .9),
+    layoutObjectsMedian: percentile(layoutObjects, .5), layoutRoots,
+    ...(updates.length ? { observedUpdates: updates.length, updateLayoutMedianMs: percentile(updateLayout, .5),
+      updateLayoutP95Ms: percentile(updateLayout, .95) } : {}),
     layoutsWithStacks: forced.length, layoutWithStackMs: sum(forced),
     layoutsInsideFunctionCall: nested.length, layoutInsideFunctionCallMs: sum(nested),
     styleMs: sum(named("UpdateLayoutTree")), paintMs: sum(named("Paint")), mainBusyPercent: 100 * union(tasks) / window,
@@ -168,8 +214,8 @@ async function verifyReveals(page, peer, faults, send, count, contain) {
   assert.ok(passed, "distant reveals and growth above the viewport preserve the intended reading point");
 }
 
-async function profile(page, base, count, seconds, placement, heap, contain, checkReveals) {
-  const { initial, nextSequence } = await fixture(count);
+async function profile(page, base, count, seconds, { placement, heap, contain, checkReveals, panel, update }) {
+  const { initial, nextSequence } = await fixture(count, panel);
   let peer;
   const faults = [];
   page.on("pageerror", error => faults.push(error.message));
@@ -197,6 +243,12 @@ async function profile(page, base, count, seconds, placement, heap, contain, che
   }, contain ? null : noContainCss);
   assert.equal(visibility, contain ? "auto" : "visible");
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  if (panel === "open") {
+    const inbox = page.locator('[data-id="layer.inbox"]');
+    await inbox.locator(".cb-inbox-item").first().waitFor();
+    assert.equal(await inbox.locator(".cb-inbox-item").count(), 120);
+    assert.ok(await inbox.getAttribute("data-beside") !== null, "My messages opens beside the stream");
+  }
   if (checkReveals) {
     assert.ok(count >= 100, "the reveal checks need distant rows");
     let sequence = nextSequence;
@@ -222,7 +274,15 @@ async function profile(page, base, count, seconds, placement, heap, contain, che
     const byKind = Object.entries(totals).sort((a, b) => b[1].nodes - a[1].nodes);
     const messages = byKind.reduce((sum, [, row]) => sum + row.messages, 0);
     const messageNodes = byKind.reduce((sum, [, row]) => sum + row.nodes, 0);
-    return { liveNodes: countNodes(document) + countNodes(shadow), messages, meanNodes: messageNodes / messages, byKind };
+    const work = [...shadow.querySelectorAll(".cb-main > .cb-work")];
+    const view = shadow.querySelector(".cb-main-viewport").getBoundingClientRect();
+    const visible = work.filter(row => {
+      const box = row.getBoundingClientRect();
+      return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+    });
+    return { liveNodes: countNodes(document) + countNodes(shadow), messages, meanNodes: messageNodes / messages, byKind,
+      workRows: { total: work.length, visible: visible.length,
+        auto: work.filter(row => getComputedStyle(row).contentVisibility === "auto").length } };
   });
   assert.equal(dom.messages, count);
   console.log(JSON.stringify({ host: hostname(), chromiumNodes, ...dom }));
@@ -233,17 +293,27 @@ async function profile(page, base, count, seconds, placement, heap, contain, che
   const events = [];
   client.on("Tracing.dataCollected", ({ value }) => events.push(...value));
   const complete = new Promise(resolve => client.once("Tracing.tracingComplete", resolve));
+  if (update !== "mixed") {
+    const changed = update === "checks" ? page.locator('[data-id="dock.checks.c2066.bar"]') : lastRow;
+    await changed.evaluate((node, update) => {
+      const observer = new MutationObserver(() => performance.mark("stream-profile:update"));
+      observer.observe(node, update === "checks" ? { attributeFilter: ["aria-valuenow"] } :
+        { subtree: true, childList: true, characterData: true });
+    }, update);
+  }
   await client.send("Tracing.start", { categories: ["devtools.timeline", "blink.user_timing",
     "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.stack"].join(",") });
   await page.evaluate(() => { performance.mark("stream-profile:start"); });
   const frames = Math.round(seconds * rate);
   const start = performance.now();
-  let latestText;
+  let latestText, latestProgress;
   for (let i = 0; i < frames; i++) {
     let op;
-    if (i % 2 === 1) {
+    if (update === "checks" || update === "mixed" && i % 2 === 1) {
       // A progress frame does not add prose or change the pane's dimensions.
-      op = ["set", "dock.checks.c2066.bar", { value: i % 100 }];
+      // Keep the historical mixed input. Vary the actual drawn fill in the isolated check case.
+      latestProgress = update === "checks" ? (i % 100) / 100 : i % 100;
+      op = ["set", "dock.checks.c2066.bar", { value: latestProgress }];
     } else {
       latestText = `Stream frame ${i}.`;
       op = ["set", lastId, { text: `${latestText} ${paragraph.repeat(3 + i % 5)}` }];
@@ -261,11 +331,13 @@ async function profile(page, base, count, seconds, placement, heap, contain, che
   await page.evaluate(() => { performance.mark("stream-profile:end"); });
   await client.send("Tracing.end");
   await complete;
-  assert.ok((await lastRow.textContent()).startsWith(latestText), "the live page drew the last prose update");
+  if (latestText !== undefined) assert.ok((await lastRow.textContent()).startsWith(latestText), "the live page drew the last prose update");
+  if (latestProgress !== undefined) assert.equal(await page.locator('[data-id="dock.checks.c2066.bar"]').getAttribute("aria-valuenow"),
+    String(Math.round(Math.min(1, latestProgress) * 100)), "the live page drew the last progress update");
   assert.deepEqual(faults, []);
   if (clocks) assert.equal(await page.locator('[data-id^="profile.clock."] [role="timer"]').count(), clockNodes.length);
   const result = reportTrace(events);
-  console.log(JSON.stringify({ placement, contain, clocks, frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  console.log(JSON.stringify({ placement, contain, panel, update, clocks, workHistory, frames, ...result, layoutsPerFrame: result.layouts / frames }));
   if (clocks && process.env.COLLAB_CLOCK_SHOT) await page.screenshot({ path: process.env.COLLAB_CLOCK_SHOT, animations: "disabled" });
   if (heap) {
     const { profile: { samples } } = await client.send("HeapProfiler.stopSampling");
@@ -280,6 +352,8 @@ const heap = process.argv.includes("--heap");
 const contain = !process.argv.includes("--no-contain");
 const checkReveals = process.argv.includes("--check-reveals");
 const safari = process.argv.includes("--webkit");
+const panel = process.argv.includes("--inbox-open") ? "open" : process.argv.includes("--inbox-closed") ? "closed" : undefined;
+const update = process.argv.includes("--text-only") ? "text" : process.argv.includes("--checks-only") ? "checks" : "mixed";
 const [seconds = 60, messages = 600] = process.argv.slice(2).filter(arg => !arg.startsWith("--")).map(Number);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && Number.isSafeInteger(messages) && messages > 0);
 assert.ok(!safari || checkReveals, "the timeline profiler requires Chromium");
@@ -289,9 +363,9 @@ try {
   const browser = safari ? await webkit.launch() : await chromium.launch({ executablePath: process.env.CHROMIUM, chromiumSandbox: process.env.CHROMIUM_NO_SANDBOX !== "1" });
   try {
     console.log(`${safari ? "WebKit" : "Chromium"} ${browser.version()}; fixture uses a local WebSocket route and the live page receive path`);
-    const page = await browser.newPage({ viewport: { width: 1470, height: 900 }, colorScheme: "light" });
+    const page = await browser.newPage({ viewport: panel ? { width: 1414, height: 742 } : { width: 1470, height: 900 }, colorScheme: "light" });
     page.setDefaultTimeout(5000);
-    await profile(page, base, messages, seconds, placement, heap, contain, checkReveals);
+    await profile(page, base, messages, seconds, { placement, heap, contain, checkReveals, panel, update });
   } finally {
     await browser.close();
   }
