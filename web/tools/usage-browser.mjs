@@ -142,6 +142,63 @@ async function traceIdle(page, shots) {
   assert.equal(counts, 0);
 }
 
+function costScene(recording, barsOnly) {
+  return Buffer.from(recording.toString().replace(/(\x1b_tsp;f;)([^\x1b]+)(\x1b\\)/, (_, start, json, end) => {
+    const frame = JSON.parse(json);
+    const layer = frame.ops.find(op => op[0] === "add" && op[1] === "layer")[4];
+    const usage = layer.c.find(node => node.id === "layer.spend");
+    const days = usage.c.find(node => node.id === "layer.spend.days");
+    const values = [8.50, 5.25, 12, 9, 11, 0, 21, 50, 54, 51, 37, 18, 6, 0.47];
+    days.p.series = values.map((value, i) => ({ value, title: `Dec ${i + 1}: $${value.toFixed(2)}` }));
+    days.p.summary = "Reported USD by day · today $0.47";
+    if (barsOnly) usage.c = usage.c.filter(node => node.id !== "layer.spend.merges");
+    return start + JSON.stringify(frame) + end;
+  }));
+}
+
+async function verifyCostPlots(base, browser, initial, shots, scheme, barsOnly) {
+  await withScene(browser, base, costScene(initial, barsOnly), async (page, reader) => {
+    const charts = reader.locator(".cb-usage-cost");
+    const near = (a, b, label) => assert.ok(Math.abs(a - b) <= 1, `${label}: ${a} vs ${b}`);
+    await charts.waitFor();
+    for (const width of barsOnly ? [1100] : [1100, 390]) {
+      await page.setViewportSize({ width, height: 960 });
+      await page.evaluate(() => document.fonts.ready);
+      const geometry = await charts.evaluate(el => {
+        const card = el.querySelector('[data-kind="bars"]');
+        const rect = node => node.getBoundingClientRect();
+        const style = getComputedStyle(card);
+        const bars = [...card.querySelectorAll(".b")];
+        const baseline = rect(card.querySelector(".bars")).bottom;
+        const line = el.querySelector(".plot");
+        return {
+          baseline, peak: Math.min(...bars.map(bar => rect(bar).top)), height: rect(card.querySelector(".bars")).height,
+          plotHeight: parseFloat(style.getPropertyValue("--ph")), gutter: rect(card).bottom - baseline - parseFloat(style.borderBottomWidth),
+          padding: parseFloat(style.paddingBottom), bottoms: bars.map(bar => rect(bar).bottom),
+          zero: rect(bars[5]).height, small: rect(bars.at(-1)).height, tip: bars.at(-1).title,
+          lineBottom: line && rect(line.querySelector(".g:first-child")).bottom,
+          lineTop: line && rect(line.querySelector(".g:last-child")).bottom,
+        };
+      });
+      const { baseline, peak, height, plotHeight, gutter, padding, bottoms, zero, small, tip, lineBottom, lineTop } = geometry;
+      near(height, plotHeight, "daily plot height");
+      near(gutter, padding, "space below bars");
+      assert.equal(bottoms.length, 14);
+      assert.ok(bottoms.every(bottom => Math.abs(bottom - baseline) <= 1));
+      assert.equal(zero, 1);
+      assert.ok(small <= 2);
+      assert.equal(tip, "Dec 14: $0.47");
+      if (barsOnly) assert.equal(lineBottom, null);
+      else if (width === 1100) {
+        near(baseline, lineBottom, "baseline");
+        near(peak, lineTop, "top grid line");
+        console.log(`Chromium: Usage ${scheme} 1100 px · baseline bars ${baseline}, line ${lineBottom} · peak ${peak}, line top ${lineTop}`);
+      } else assert.ok(baseline < lineTop, "charts stack at 390 px");
+      await charts.screenshot({ path: join(shots, `usage-cost-${barsOnly ? "daily-" : ""}${scheme}-${width}.png`) });
+    }
+  }, scheme);
+}
+
 export async function verifyUsageTabs(base, browser, corpus, shots) {
   const [initial, detail, close] = await Promise.all(["open", "detail", "close"].map(scene => readFile(join(corpus, `paper-kite-usage-tabs-${scene}.tsp`))));
   for (const scheme of ["light", "dark"]) {
@@ -213,5 +270,7 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
         socket.send(close);
       } });
     } finally { await appPage.close(); }
+    await verifyCostPlots(base, browser, initial, shots, scheme, false);
   }
+  await verifyCostPlots(base, browser, initial, shots, "light", true);
 }

@@ -59,6 +59,8 @@
   min-width: 0; padding: var(--theme-space-12); border: var(--theme-panel-divider); border-radius: var(--theme-radius-card);
 }
 .cb-usage-cost .sum { order: -1; font-weight: var(--theme-semibold); }
+.cb-usage-cost .cb-chart .bars { height: var(--ph); }
+.cb-usage-cost .cb-chart :is(.bars, .ln) { margin-block-start: auto; }
 .cb-usage-cost .b { max-width: none; }
 .cb-usage-cost .b:not(:last-child) { background: color-mix(in srgb, var(--chart-c) 55%, transparent); }
 .cb-usage-context { display: flex; flex-direction: column; gap: var(--theme-space-12); }
