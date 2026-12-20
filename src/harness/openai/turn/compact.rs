@@ -344,7 +344,7 @@ impl Member<'_> {
         // the next request's prefix is new anyway: it takes the
         // instructions and tools as they are now, kept with the items or
         // neither
-        let web = web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
+        let web = has_web(self.specs) && web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
         let fresh = Some((self.fresh)(web, &mcp_specs(self.specs))).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
@@ -352,18 +352,33 @@ impl Member<'_> {
         let prefix = fresh.as_ref().map(|(i, t)| (i.as_str(), t.get()));
         let route = self.login.route();
         let changed = row.is_some() && route != self.history_route;
-        self.store.items_set_on(&self.session, &new, prefix, row, changed.then_some(route)).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        if !self
+            .store
+            .items_set_on(&self.session, &new, prefix, row, changed.then_some(route), Some(self.stop))
+            .map_err(|e| format!("collab cannot keep the compaction: {e}"))?
+        {
+            return Err(String::new());
+        }
         if changed {
             self.history_route = route;
         }
         *items = new;
-        if let Some((i, t)) = fresh {
+        let added = if let Some((i, t)) = fresh {
+            use super::super::member::{has_questions, has_task_edits};
+            let added = crate::harness::native::prompt::added_tools(self.specs, &t);
+            self.tools.keep_capabilities(has_questions(&t), has_task_edits(&t));
             *self.instructions = i;
             *self.specs = t;
-        }
+            added
+        } else {
+            Vec::new()
+        };
         self.auto = true;
         self.estimate = 0;
         emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0, summary: Some(summary) });
+        if !added.is_empty() {
+            emit(AgentEvent::CompactedTools(added));
+        }
         Ok(())
     }
 
@@ -385,10 +400,13 @@ impl Member<'_> {
     /// Takes the MCP tools out of the session's tools, and keeps it so;
     /// what the person reads of it.
     pub(super) fn mcp_drop(&mut self) -> String {
-        let (i, t) = (self.fresh)(has_web(self.specs), &[]);
-        match self.store.prompt_set(&self.session, &i, Some(t.get())) {
-            Ok(()) => {
-                (*self.instructions, *self.specs) = (i, t);
+        let kept = super::tools::unmcp(self.specs).map_err(|e| e.to_string()).and_then(|specs| {
+            self.store.prompt_set(&self.session, self.instructions, Some(specs.get())).map_err(|e| e.to_string())?;
+            Ok(specs)
+        });
+        match kept {
+            Ok(specs) => {
+                *self.specs = specs;
                 "This session goes on without MCP tools.".to_owned()
             }
             Err(e) => format!("collab cannot keep the tools without MCP tools: {e}"),

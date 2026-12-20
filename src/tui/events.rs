@@ -895,6 +895,7 @@ impl App {
                 }
             }
             AgentEvent::Compacted { auto, before, after, summary } => self.member_compacted(i, name, auto, before, after, summary),
+            AgentEvent::CompactedTools(tools) => self.info(format!("@{name}'s compaction added tools: {}", tools.join(", "))),
             AgentEvent::Jobs(now) => self.update_live_jobs(i, now.into_iter().map(|(id, label)| (id, label, None)), None),
             AgentEvent::NativeJobs(now) => self.update_native_jobs(i, now, None),
             AgentEvent::JobFinished { id, result, jobs } => self.update_native_jobs(i, jobs, Some((id, result))),

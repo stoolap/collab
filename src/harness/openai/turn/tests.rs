@@ -867,6 +867,7 @@ fn stop_in_a_compaction_ends_it_and_keeps_the_conversation() {
     assert_eq!(end(&r.events), (false, ""));
     assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
     assert_eq!(compactions(&r.events), ["start", "end"], "stopped, its end is said (task 1019)");
+    assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::CompactedTools(_))));
     assert_eq!(r.items.len(), 3, "the message, the call and its output");
     assert_eq!(kept(&store), texts(&r.items));
 }

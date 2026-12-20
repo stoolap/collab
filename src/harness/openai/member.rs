@@ -137,7 +137,7 @@ fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool, job_statu
     super::turn::specs(&collab, images, web)
 }
 
-fn has_questions(specs: &RawValue) -> bool {
+pub(super) fn has_questions(specs: &RawValue) -> bool {
     has_function(specs, "ask")
 }
 
@@ -146,7 +146,7 @@ fn has_function(specs: &RawValue, name: &str) -> bool {
         .is_ok_and(|list| list.iter().any(|t| t["type"] == "namespace" && t["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == name))))
 }
 
-fn has_task_edits(specs: &RawValue) -> bool {
+pub(super) fn has_task_edits(specs: &RawValue) -> bool {
     serde_json::from_str::<Vec<Value>>(specs.get()).is_ok_and(|list| {
         list.iter().filter_map(|t| t["tools"].as_array()).flatten().any(|t| t["name"] == "post" && t["parameters"]["properties"]["retry"].is_object())
     })
@@ -165,10 +165,6 @@ struct Own {
     /// The session's kept instructions and tools (turn::Member).
     instructions: String,
     specs: Box<RawValue>,
-    questions: bool,
-    job_status: bool,
-    task_edits: bool,
-    compare_shots: bool,
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
     rejected_images: super::turn::RejectedImages,
@@ -424,11 +420,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         rejected_images: super::turn::RejectedImages::load(&store, &session)?,
         session,
         instructions,
-        job_status: has_function(&specs, "job_status"),
-        task_edits,
-        compare_shots: has_function(&specs, "compare_shots"),
         specs,
-        questions,
         no_images: None,
         mcp: l.hub.and_then(|h| h.mcp()).map(Path::to_owned),
         mcp_due,
@@ -922,7 +914,15 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
         emit(AgentEvent::Text(format!("[collab] {note}\n")));
     }
     let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
-    let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp, own.questions, own.job_status, own.task_edits, own.compare_shots);
+    let specs = tools_with(
+        true,
+        super::turn::has_web(&own.specs),
+        &mcp,
+        has_questions(&own.specs),
+        has_function(&own.specs, "job_status"),
+        has_task_edits(&own.specs),
+        has_function(&own.specs, "compare_shots"),
+    );
     // a start before this one may have kept an offer: this one replaces it
     if specs.get() != own.specs.get() {
         if let Err(e) = own.store.prompt_set(&own.session, &own.instructions, Some(specs.get())) {
@@ -971,6 +971,7 @@ fn turn(
         return false;
     }
     let sources = own.instructions.strip_prefix(BASE).and_then(|rest| rest.strip_prefix(WEB)).is_some_and(|rest| rest.starts_with(WEB_SOURCES));
+    let questions = own.collab.0.is_some();
     let mut m = Member {
         url: &own.url,
         login: &mut own.login,
@@ -983,12 +984,7 @@ fn turn(
         tools: &mut own.collab,
         instructions: &mut own.instructions,
         specs: &mut own.specs,
-        fresh: &|web, mcp| {
-            (
-                instructions(&own.name, &own.place, &own.dir, &own.root, web, sources),
-                tools_with(true, web, mcp, own.questions, own.job_status, own.task_edits, own.compare_shots),
-            )
-        },
+        fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, questions, true, true, true)),
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
         rejected_images: &mut own.rejected_images,

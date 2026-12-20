@@ -613,6 +613,11 @@ impl Local {
         self
     }
 
+    pub(crate) fn keep_capabilities(&mut self, questions: bool, task_edits: bool) {
+        self.conn.questions = questions;
+        self.conn.task_edits = task_edits;
+    }
+
     pub(crate) fn mcp_change(&self, change: crate::mcp_tools::ToolChange) {
         self.conn.hub.mcp_change(change);
     }

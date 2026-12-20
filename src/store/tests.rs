@@ -565,6 +565,9 @@ fn an_openai_conversation_is_kept_in_order_and_resumed() {
     // with new instructions and tools, both or neither
     s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some(("you are @bob", "[4]")), None).unwrap();
     assert_eq!(s.prompt_of("s2").unwrap(), kept("you are @bob", "[4]"));
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    assert!(!s.items_set_on("s2", &[raw(r#"{"n":"stopped"}"#)], Some(("stopped", "[]")), None, None, Some(&stop)).unwrap());
+    assert_eq!(s.prompt_of("s2").unwrap(), kept("you are @bob", "[4]"));
     s.db.execute("DROP TABLE openai_prompts", ()).unwrap();
     assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some(("you are @cy", "[5]")), None).is_err());
     let mut got = Vec::new();

@@ -96,7 +96,7 @@ pub struct Member<'a> {
     /// AGENTS.md, a new tool): a compaction, which sends a new prefix
     /// anyway, moves the session to them.
     /// With the web search if the bool says so, and the MCP tools'
-    /// specs the session offers (they change only in a new session).
+    /// specs the session offers.
     pub fresh: &'a Fresh<'a>,
     /// This run knows the service took the web search: no need to say so
     /// to the store again.

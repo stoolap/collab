@@ -64,6 +64,9 @@ pub trait Tools: Send {
         Err("Collab's screenshot tool is not here.".into())
     }
 
+    /// The session saved a replacement tool list at compaction.
+    fn keep_capabilities(&mut self, _questions: bool, _task_edits: bool) {}
+
     /// The store kept the result of the last call, or could not: what the
     /// call read is read only once its result is kept.
     fn kept(&mut self, _kept: bool) {}

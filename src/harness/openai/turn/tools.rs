@@ -73,6 +73,27 @@ pub fn mcp_specs(specs: &RawValue) -> Vec<Value> {
     }
 }
 
+/// Remove only the MCP tools from the kept list, without taking new tools.
+pub(super) fn unmcp(specs: &RawValue) -> serde_json::Result<Box<RawValue>> {
+    #[derive(Deserialize)]
+    struct Named<'a> {
+        #[serde(borrow)]
+        name: Option<&'a str>,
+    }
+
+    let mut all: Vec<Box<RawValue>> = serde_json::from_str(specs.get())?;
+    if let Some(first) = all.first_mut() {
+        let mut space: std::collections::BTreeMap<String, Box<RawValue>> = serde_json::from_str(first.get())?;
+        if let Some(tools) = space.get_mut("tools") {
+            let mut list: Vec<&RawValue> = serde_json::from_str(tools.get())?;
+            list.retain(|tool| !serde_json::from_str::<Named<'_>>(tool.get()).is_ok_and(|tool| tool.name.is_some_and(|name| name.starts_with("mcp__"))));
+            *tools = serde_json::value::to_raw_value(&list)?;
+            *first = serde_json::value::to_raw_value(&space)?;
+        }
+    }
+    serde_json::value::to_raw_value(&all)
+}
+
 /// The MCP tool among `specs` that a 400 saying `why` names: by its name,
 /// or by its place in the namespace (`tools[0].tools[N]`).
 pub(in crate::harness::openai) fn mcp_refused(why: &str, specs: &RawValue) -> Option<String> {

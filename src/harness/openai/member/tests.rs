@@ -125,7 +125,6 @@ fn own_of(
     let (instructions, specs) = store.prompt_of(session).unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
     // as start() has it
     let estimate = estimated_context(&instructions, &specs, &items);
-    let questions = has_questions(&specs);
     let own = Own {
         name: "ann".into(),
         dir: dir.into(),
@@ -135,11 +134,7 @@ fn own_of(
         session: session.into(),
         history_route: store.request_route(session).unwrap().unwrap_or_default(),
         instructions,
-        job_status: has_function(&specs, "job_status"),
-        task_edits: has_task_edits(&specs),
-        compare_shots: has_function(&specs, "compare_shots"),
         specs,
-        questions,
         no_images: None,
         rejected_images: super::super::turn::RejectedImages::default(),
         mcp: None,
@@ -1393,13 +1388,96 @@ fn a_full_conversation_it_goes_on_with_compacts_before_its_first_request() {
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
         kept_session(&db, WINDOW * share / 100, 4);
-        let (url, _) = server(vec![Some(answer(if want.len() == 2 { "sum" } else { "ok" })), Some(answer("ok"))]);
+        let (url, got) = server(vec![Some(answer(if want.len() == 2 { "sum" } else { "ok" })), Some(answer("ok"))]);
         let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("go on", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "), "{share}%");
         assert_eq!(kinds(&db), want, "{share}%");
+        let got = got.lock().unwrap();
+        let offered = |req: &Value| has_function(&serde_json::value::to_raw_value(&req["tools"]).unwrap(), "job_status");
+        assert!(!offered(&got[0]));
+        assert_eq!(offered(got.last().unwrap()), share == 91);
     }
+}
+
+#[test]
+fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
+    use super::super::turn::tests::{answer, calls, output, server};
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = crate::platform::paths::Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    let (hub, _server) = crate::runtime::server::start(&paths).unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    let store = Session::new(db.clone()).unwrap();
+    let old = tools_with(true, false, &[], false, false, false, false);
+    store.prompt_set("s1", "Old instructions.", Some(old.get())).unwrap();
+    store.items_add("s1", &[item(&json!({"type":"message","role":"user","content":[{"type":"input_text","text":"Earlier."}]}))]).unwrap();
+
+    let shot = paths.data.join("shot.png");
+    let mut encoder = png::Encoder::new(std::fs::File::create(&shot).unwrap(), 1, 1);
+    encoder.set_color(png::ColorType::Grayscale);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[0]).unwrap();
+    writer.finish().unwrap();
+    let (tx, events) = mpsc::channel();
+    let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), "s1", Some(paths.data.clone()));
+    let (job, _) = jobs.start("echo built", dir.path(), None, Duration::from_secs(5), &AtomicBool::new(false)).unwrap();
+    job_ended(&events);
+    let questions: Value = serde_json::from_str(include_str!("../../../tui/question-example.json")).unwrap();
+    let (url, got) = server(vec![
+        Some(answer("before compaction")),
+        Some(answer("summary")),
+        Some(calls("status", "job_status", json!({"id":job}))),
+        Some(calls("shot", "compare_shots", json!({"before":shot,"after":shot}))),
+        Some(calls("edit", "task_accept", json!({"id":1,"add":["another check"]}))),
+        Some(calls("ask", "ask", json!({"questions":questions}))),
+        Some(answer("done")),
+    ]);
+    let (mut own, items) = own_of(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
+    let mut local = crate::runtime::server::Local::join(hub.clone(), &paths, "ann").unwrap().with_questions(false).with_task_edits(false);
+    let args = serde_json::value::to_raw_value(&json!({"title":"Check the parser"})).unwrap();
+    assert!(!local.call("task", Some(&args), "setup", &AtomicBool::new(false)).1);
+    local.kept(true);
+    own.collab = Collab(Some(local));
+    let (mut member, go) = spawn_member(own, items, jobs, tx);
+    drop(go);
+    member.send("Use the old list.", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    member.compact().unwrap();
+    let mut added = Vec::new();
+    loop {
+        match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+            AgentEvent::CompactedTools(names) => added = names,
+            AgentEvent::TurnEnd { is_error, error, .. } => {
+                assert!(!is_error, "{error}");
+                break;
+            }
+            _ => {}
+        }
+    }
+    for name in ["job_status", "compare_shots", "task_accept.add", "task.rename", "post.retry", "ask"] {
+        assert!(added.iter().any(|tool| tool == name), "missing {name}: {added:?}");
+    }
+    member.send("Use the new tools.", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    let got = got.lock().unwrap();
+    let new = tools_with(true, false, &[], true, true, true, true);
+    for request in &got[..2] {
+        assert_eq!(request["tools"], serde_json::from_str::<Value>(old.get()).unwrap());
+    }
+    for request in &got[2..] {
+        assert_eq!(request["tools"], serde_json::from_str::<Value>(new.get()).unwrap());
+        assert_eq!(request["prompt_cache_key"], "s1");
+    }
+    assert!(output(&got[3], "status").contains("built"));
+    assert_eq!(output(&got[4], "shot"), "Same pixels (1x1).");
+    assert!(output(&got[5], "edit").contains("Changed acceptance criteria"));
+    assert!(output(&got[6], "ask").contains("sent. The answer comes as a message."));
+    assert_eq!(store.accept(1).unwrap(), "another check");
+    assert_eq!(store.pending_questions().unwrap().len(), 1);
+    assert_eq!(store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(new.get()));
 }
 
 /// One larger than the window: the compaction's own request

@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 
 use super::chat::{self, Answer, Failure};
 use super::endpoint::{self, Endpoint};
+use crate::harness::native::Tools;
 use crate::harness::native::jobs::{self, Jobs};
 use crate::harness::native::plan::{PLAN_ASK, proposed, unplanned};
 use crate::harness::native::prompt::{self, BASE, Collab, RETAINED, SUMMARIZE, SUMMARY, estimated_tokens};
@@ -175,6 +176,7 @@ struct Own {
     /// The session's kept system message and tools, the same bytes for
     /// each request.
     system: String,
+    instructions: String,
     specs: Box<RawValue>,
     model: Option<String>,
     mode: String,
@@ -226,6 +228,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         home,
         context: estimated(&system(&instructions), &specs, &items),
         system: system(&instructions),
+        instructions,
         session,
         specs,
         model: l.model.map(str::to_owned),
@@ -834,15 +837,23 @@ impl Turn<'_> {
         let before = self.own.context;
         let done = self.summarize(items, next, emit);
         emit(AgentEvent::Compacting(false));
-        let summary = done?;
+        let (summary, added) = done?;
         emit(AgentEvent::Compacted { auto, before, after: 0, summary: Some(summary) });
+        if !added.is_empty() {
+            emit(AgentEvent::CompactedTools(added));
+        }
         Ok(())
     }
 
     /// One request for the conversation's summary, with the same tries and
     /// error text as a turn's; the summary and the user's latest messages
     /// then replace the conversation.
-    fn summarize(&mut self, items: &mut Vec<Box<RawValue>>, next: Option<&RawValue>, emit: &mut dyn FnMut(AgentEvent)) -> Result<String, String> {
+    fn summarize(
+        &mut self,
+        items: &mut Vec<Box<RawValue>>,
+        next: Option<&RawValue>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<(String, Vec<String>), String> {
         let ask = message(&json!({"role": "user", "content": SUMMARIZE}));
         let body = body(self.id, &self.own.system, &self.own.specs, items, Some(&ask));
         let got = self.ask(&body, &mut |h| match h {
@@ -872,10 +883,29 @@ impl Turn<'_> {
         let kept_summary = message(&json!({"role": "user", "content": format!("{SUMMARY}\n{summary}")}));
         let mut new = retained(&self.own.store, items, kept_summary);
         new.extend(next.map(RawValue::to_owned));
-        self.own.store.items_set(&self.own.session, &new, None, None).map_err(|e| format!("collab cannot keep the conversation summary: {e}"))?;
+        let questions = self.own.collab.0.is_some();
+        let specs = tools(questions, true).map_err(|e| e.to_string())?;
+        let changed = specs.get() != self.own.specs.get();
+        let prefix = changed.then_some((self.own.instructions.as_str(), specs.get()));
+        if !self
+            .own
+            .store
+            .items_set_on(&self.own.session, &new, prefix, None, None, Some(self.stop))
+            .map_err(|e| format!("collab cannot keep the conversation summary: {e}"))?
+        {
+            return Err(String::new());
+        }
+        let added = if changed {
+            let added = prompt::added_tools(&self.own.specs, &specs);
+            self.own.collab.keep_capabilities(questions, true);
+            self.own.specs = specs;
+            added
+        } else {
+            Vec::new()
+        };
         self.own.context = estimated(&self.own.system, &self.own.specs, &new);
         *items = new;
-        Ok(answer.text)
+        Ok((answer.text, added))
     }
 }
 

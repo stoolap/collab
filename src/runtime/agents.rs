@@ -414,6 +414,8 @@ pub enum AgentEvent {
         after: u64,
         summary: Option<String>,
     },
+    /// New tools kept with a successful compaction.
+    CompactedTools(Vec<String>),
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.
     Jobs(Vec<(String, String)>),

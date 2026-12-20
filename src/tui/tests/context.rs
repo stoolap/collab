@@ -310,6 +310,13 @@ fn antigravity_compaction_keeps_usage_without_marking_the_current_prompt_as_take
 }
 
 #[test]
+fn compaction_reports_new_tools_in_one_line() {
+    let mut app = App::offline(&["alice"]);
+    app.agent_event(0, AgentEvent::CompactedTools(vec!["job_status".into(), "compare_shots".into()]));
+    assert_eq!(app.entries.last().unwrap().text, "@alice's compaction added tools: job_status, compare_shots");
+}
+
+#[test]
 fn antigravity_compaction_without_usage_does_not_record_zero_tokens() {
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Antigravity;

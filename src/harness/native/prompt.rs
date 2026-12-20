@@ -153,6 +153,12 @@ impl Tools for Collab {
         self.0.as_ref().ok_or("Collab's screenshot tool is not here.")?.compare_shots(args, dir, mode, provider, stop)
     }
 
+    fn keep_capabilities(&mut self, questions: bool, task_edits: bool) {
+        if let Some(local) = &mut self.0 {
+            local.keep_capabilities(questions, task_edits);
+        }
+    }
+
     fn kept(&mut self, kept: bool) {
         if let Some(local) = &mut self.0 {
             local.kept(kept);
@@ -191,6 +197,34 @@ pub fn collab_tools(images: bool, questions: bool, task_edits: bool, compare_sho
         list.push(spec);
     }
     std::mem::take(list)
+}
+
+/// Names added at compaction, including new arguments on existing tools.
+pub(crate) fn added_tools(before: &serde_json::value::RawValue, after: &serde_json::value::RawValue) -> Vec<String> {
+    fn names(specs: &serde_json::value::RawValue) -> Vec<String> {
+        let mut list: Vec<Value> = serde_json::from_str(specs.get()).unwrap_or_default();
+        let namespace = list.first_mut().and_then(|entry| entry.get_mut("tools")).and_then(|tools| tools.as_array_mut()).map(std::mem::take);
+        if let Some(namespace) = namespace {
+            list = namespace;
+        }
+        let mut names = Vec::new();
+        for entry in &list {
+            let tool = entry.get("function").unwrap_or(entry);
+            if let Some(name) = tool["name"].as_str() {
+                names.push(name.to_owned());
+                for key in ["retry", "rename", "add"] {
+                    if matches!((name, key), ("post" | "task", "retry") | ("task", "rename") | ("task_accept", "add"))
+                        && tool["parameters"]["properties"][key].is_object()
+                    {
+                        names.push(format!("{name}.{key}"));
+                    }
+                }
+            }
+        }
+        names
+    }
+    let before = names(before);
+    names(after).into_iter().filter(|name| !before.contains(name)).collect()
 }
 
 /// The tools the model calls that are not collab's: a command, a patch and

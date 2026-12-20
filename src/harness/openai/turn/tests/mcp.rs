@@ -462,6 +462,18 @@ fn a_400_for_an_mcp_tool_ends_the_turn_and_the_session_goes_on_without_them() {
     }
 }
 
+#[test]
+fn dropping_mcp_does_not_replace_the_builtin_tools_or_prevent_dropping_web() {
+    let post = serde_json::json!({"type": "function", "name": "post"});
+    let specs = specs(&[post.clone(), mcp_spec(FULL, &echo())], false, true);
+    let without_mcp = super::super::tools::unmcp(&specs).unwrap();
+    assert!(mcp_specs(&without_mcp).is_empty());
+    assert!(has_web(&without_mcp));
+    let (_, without_both) = super::super::tools::unweb(WEB, &without_mcp);
+    let contents: Value = serde_json::from_str(without_both.get()).unwrap();
+    assert_eq!(contents, serde_json::from_str::<Value>(super::super::specs(&[post], false, false).get()).unwrap());
+}
+
 /// A local server: a refused card and plan mode start no process; the
 /// card shows the program and its arguments; an approved call starts the
 /// process, and the next call goes to the same one.

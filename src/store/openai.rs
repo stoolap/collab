@@ -247,7 +247,7 @@ impl Session {
     /// own, and marks the compaction's request `from` (its row's id), if
     /// any, kept: all or none.
     pub fn items_set(&self, session: &str, items: &[Box<RawValue>], prefix: Option<(&str, &str)>, from: Option<i64>) -> Result<()> {
-        self.items_set_on(session, items, prefix, from, None)
+        self.items_set_on(session, items, prefix, from, None, None).map(drop)
     }
 
     pub(crate) fn items_set_on(
@@ -257,7 +257,12 @@ impl Session {
         prefix: Option<(&str, &str)>,
         from: Option<i64>,
         route: Option<Route>,
-    ) -> Result<()> {
+        stop: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<bool> {
+        let stopped = || stop.is_some_and(|stop| stop.load(std::sync::atomic::Ordering::Acquire));
+        if stopped() {
+            return Ok(false);
+        }
         self.db.execute("BEGIN", ())?;
         let set = self
             .items_drop
@@ -270,13 +275,11 @@ impl Session {
                 None => Ok(()),
             })
             .and_then(|()| route.map_or(Ok(()), |route| self.set_prompt_route(session, route)));
-        match set {
-            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
-            Err(e) => {
-                let _ = self.db.execute("ROLLBACK", ());
-                Err(e)
-            }
+        let result = set.and_then(|()| if stopped() { Ok(false) } else { self.db.execute("COMMIT", ()).map(|_| true) });
+        if !matches!(result, Ok(true)) {
+            let _ = self.db.execute("ROLLBACK", ());
         }
+        result
     }
 
     /// Installs the summary of a credential transition without editing the
