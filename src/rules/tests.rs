@@ -1,5 +1,73 @@
 use super::*;
 
+#[cfg(unix)]
+#[test]
+fn comparison_forms_keep_the_plain_commands_permissions() {
+    use crate::harness::native::permit::{Decision, decide};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/alice");
+    let main = "../../main";
+    let main_bin = "../../main/target/release/prog";
+    let other_bin = "../bob/target/release/prog";
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(cwd.join(main_bin).parent().unwrap()).unwrap();
+    std::fs::create_dir_all(cwd.join(other_bin).parent().unwrap()).unwrap();
+    let verdict = |command: &str, mode: &str| decide(data, ("alice", "openai"), &cwd, mode, "shell", &json!({"command":command}));
+    for (form, plain, read) in [
+        (
+            format!("git -C {main} log --oneline $(git -C {main} merge-base main collab/x)..collab/x"),
+            format!("git -C {main} log --oneline deadbeef..collab/x"),
+            true,
+        ),
+        (format!("for q in a b c; do {main_bin} --case \"$q\"; done"), format!("{main_bin} --case a; {main_bin} --case b; {main_bin} --case c"), false),
+        (format!("BIN={other_bin}; \"$BIN\" --version"), format!("{other_bin} --version"), false),
+        (format!("D={main}; git -C \"$D\" log -1"), format!("git -C {main} log -1"), true),
+    ] {
+        for command in [&form, &plain] {
+            let event = json!({"hook_event_name":"PreToolUse", "tool_name":"Bash", "tool_input":{"command":command}, "cwd":cwd});
+            assert_eq!(hook(data, Some("alice"), &event.to_string()), None, "{command}");
+            assert_eq!(verdict(command, "auto"), Decision::Allow, "{command}");
+            assert_eq!(verdict(command, "default"), if read { Decision::Allow } else { Decision::Ask }, "{command}");
+            let plan = verdict(command, "plan");
+            if read {
+                assert_eq!(plan, Decision::Allow, "{command}");
+            } else {
+                assert!(matches!(plan, Decision::Deny(why) if why.contains("you are planning")), "{command}");
+            }
+        }
+    }
+    for command in [
+        format!("git -C {main} log $(cat f)"),
+        format!("git -C {main} log --oneline $(rm -rf {main}/x)..collab/x"),
+        format!("git -C {main} log --oneline $(sh script)..collab/x"),
+        format!("git -C {main} reset --hard $(git -C {main} merge-base main collab/x)"),
+        format!("git -C {main} log --oneline $(git -C {main} merge-base --all main collab/x)..collab/x"),
+        format!("git -C {main} log --oneline $(git -C {main} merge-base main collab/x)..collab/x > {main}/x"),
+        format!("for q in a $items; do {main_bin} --case \"$q\"; done"),
+        format!("for q in a; do {main_bin} --case \"$q\" > {main}/x; done"),
+        format!("BIN=$unknown/{other_bin}; \"$BIN\" --version"),
+        format!("BIN={other_bin}; \"$BIN\" --version > {main}/x"),
+    ] {
+        assert!(matches!(verdict(&command, "plan"), Decision::Deny(_)), "{command}");
+    }
+    let unknown_output = format!("git -C {main} log $(cat f)");
+    assert!(matches!(verdict(&unknown_output, "plan"), Decision::Deny(why) if why.contains("Run the inner command separately")));
+    assert_eq!(verdict(&unknown_output, "default"), Decision::Ask);
+    for command in [
+        format!("git -C {main} reset --hard $(git -C {main} merge-base main collab/x)"),
+        format!("for q in a $items; do {main_bin} --case \"$q\"; done"),
+        format!("BIN={other_bin}; \"$BIN\" --version > {main}/x"),
+    ] {
+        assert!(matches!(verdict(&command, "auto"), Decision::Deny(_)), "{command}");
+    }
+    std::fs::write(data.join(FILE), format!("Bash | {other_bin} --version | blocked by the group\n")).unwrap();
+    for command in [format!("BIN={other_bin}; \"$BIN\" --version"), format!("{other_bin} --version")] {
+        assert!(matches!(verdict(&command, "auto"), Decision::Deny(why) if why.contains("blocked by the group")), "{command}");
+    }
+}
+
 #[test]
 fn looking_up_a_command_does_not_run_it() {
     use crate::harness::native::permit::{Decision, decide};

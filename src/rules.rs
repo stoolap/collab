@@ -39,6 +39,7 @@ mod loop_guard;
 mod paths;
 pub mod refusals;
 mod shell;
+mod shell_compare;
 
 use loop_guard::looped;
 pub use loop_guard::{LOOP, call_key, keep_loop};
@@ -124,8 +125,18 @@ pub fn reads_only(command: &str) -> bool {
 /// Why a command cannot run without write permission in the current mode.
 pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
     let not_read = || "only a command that reads can run".to_owned();
+    let comparison;
+    let command = if command.contains("$(") {
+        comparison = cfg!(unix).then(|| shell_compare::git_revision(command)).flatten();
+        let Some(plain) = comparison.as_deref() else {
+            return Some("only a command that reads can run. Run the inner command separately and write its result as plain text".into());
+        };
+        plain
+    } else {
+        command
+    };
     // sed -i and the like `reads` leaves to `runs`
-    if ["`", "$(", "<(", ">("].iter().any(|s| command.contains(s)) || runs(command, 0).is_some() {
+    if ["`", "<(", ">("].iter().any(|s| command.contains(s)) || runs(command, 0).is_some() {
         return Some(not_read());
     }
     let words = shell_words(command);
@@ -2140,6 +2151,9 @@ pub(crate) fn verdict_at(
         }
         _ => input,
     };
+    let shell = (tool == "Bash").then(|| input["command"].as_str()).flatten();
+    let comparison = shell.filter(|_| !ps).and_then(shell_compare::built_comparison);
+    let command = comparison.as_deref().or(shell);
     // a Claude Code member's edit of a file of the person's is asked
     // (`asked`), not refused here; a Codex member's patch cannot reach it
     let asks = (!codex).then(|| asked(data, name, cwd, tool, input)).flatten();
@@ -2149,15 +2163,13 @@ pub(crate) fn verdict_at(
         .is_none()
         .then(|| closed(data, name, cwd, tool, input).map(by("protected-edit")))
         .flatten()
-        .or_else(|| match (tool, input["command"].as_str()) {
-            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => {
-                redirected(data, name, cwd, crate::platform::paths::account_home().as_deref(), c).map(by("shell-write"))
-            }
-            _ => None,
+        .or_else(|| {
+            let c = command.filter(|_| !cwd.as_os_str().is_empty())?;
+            redirected(data, name, cwd, crate::platform::paths::account_home().as_deref(), c).map(by("shell-write"))
         })
-        .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0).map(by("in-place")))
+        .or_else(|| runs(command?, 0).map(by("in-place")))
         // codex's events carry a turn_id; Claude Code's Bash types into nothing
-        .or_else(|| Some(("waits", waits(input["command"].as_str().filter(|_| tool == "Bash" && codex)?, false)?)))
+        .or_else(|| Some(("waits", waits(command.filter(|_| codex)?, false)?)))
         .or_else(|| Some(("looped", looped(data, name?, original_tool, tool_input)?)))
         .or_else(|| {
             // no file is no rule; a file collab cannot read hides rules, so the call is refused
@@ -2203,7 +2215,9 @@ pub(crate) fn verdict_at(
                     return refusal;
                 }
             }
-            ruled(&rules, tool, written, input).map(|m| (GROUP_RULE, m))
+            ruled(&rules, tool, written, input)
+                .or_else(|| broken(&rules, tool, &serde_json::json!({"command":comparison.as_deref()?})))
+                .map(|m| (GROUP_RULE, m))
         });
     let Some((rule, message)) = message else { return asks.map(Verdict::Ask) };
     // each harness is named only its own edit tool: codex's events carry a

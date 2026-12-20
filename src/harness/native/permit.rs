@@ -127,7 +127,7 @@ mod tests {
             ("node --version; git status --short", "this `node` command is not a read"),
             ("ls && git commit -m private", "this `git` command is not a read"),
             ("ls && cargo publish", "this `cargo` command is not a read"),
-            ("ls && cat $(echo f)", "only a command that reads can run"),
+            ("ls && cat $(echo f)", "only a command that reads can run. Run the inner command separately and write its result as plain text"),
             ("ls && cat f > /tmp/out", "only a command that reads can run"),
         ] {
             assert_eq!(shell(command), Decision::Deny(format!("you are planning: {want}")), "{command}");
