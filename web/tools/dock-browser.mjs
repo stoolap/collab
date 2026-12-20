@@ -182,7 +182,8 @@ async function composerEdges(page, corner) {
       const inside = read(4);
       const edge = [.2, .55, .9, 1.15].map(read).reduce((best, pixel) =>
         distance(border, pixel) < distance(border, best) ? pixel : best);
-      return { borderError: distance(border, edge), fillError: Math.max(distance(fill, read(2)), distance(fill, inside)),
+      // At 110% zoom, WebKit can still sample the dark inset shadow at 2 px.
+      return { borderError: distance(border, edge), fillError: Math.max(distance(fill, read(3)), distance(fill, inside)),
         contrast: distance(inside, edge) };
     });
   }, { png: png.toString("base64"), clip, box, colors });
