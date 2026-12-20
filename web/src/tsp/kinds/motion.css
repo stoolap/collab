@@ -69,6 +69,8 @@
     display: inline-block;
     animation: var(--cb-roll-name, none) var(--theme-motion-standard) ease-in-out backwards;
   }
+  /* Keep the incoming glyph transformed after the roll to avoid an extra layout. */
+  .cb-elapsed-roll > span { transform: translateY(0); }
   .cb-elapsed-roll[data-phase]::before {
     content: attr(data-from);
     position: absolute;

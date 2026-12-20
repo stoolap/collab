@@ -2758,11 +2758,15 @@ async function verifyWorkingClock({ evaluate, send }, records) {
         }
         if (!digit) return { text: clock.textContent };
         const activity = clock.closest('[data-role="collab.view.hud.activity"]');
-        return { text: clock.textContent, width, now: clock.getBoundingClientRect().width,
+        const glyph = digit.firstElementChild;
+        const rolling = { text: clock.textContent, width, now: clock.getBoundingClientRect().width,
           overflow: activity.scrollHeight - activity.clientHeight,
           durations: animations.map(animation => animation.effect.getTiming().duration),
           oldY: new DOMMatrix(getComputedStyle(digit, '::before').transform).m42,
-          newY: new DOMMatrix(getComputedStyle(digit.firstElementChild).transform).m42 };
+          newY: new DOMMatrix(getComputedStyle(glyph).transform).m42 };
+        for (const animation of animations) animation.currentTime = 301;
+        const resting = getComputedStyle(glyph).transform;
+        return { ...rolling, resting: resting !== 'none' && new DOMMatrix(resting).isIdentity };
       } finally { Date.now = realNow; }
     })()`);
     assert.equal(motion.text, '14m 00s');
@@ -2770,6 +2774,7 @@ async function verifyWorkingClock({ evaluate, send }, records) {
     assert.ok(motion.oldY < 0 && motion.newY > 0, 'the old digit moves up and the new digit enters from below');
     assert.ok(Math.abs(motion.now - motion.width) < 0.25, 'tabular digits keep the same width');
     assert.ok(motion.overflow <= 1, 'moving digits do not add a scrollbar to the activity row');
+    assert.equal(motion.resting, true, 'the new digit keeps the final transform after the animation ends');
     await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
     const reduced = await evaluate(`(() => {
       const clock = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-role="collab.view.working"] [role="timer"]');
