@@ -4,10 +4,14 @@ import { localButton, number, text, type NodeView } from "../common";
 import { opener, returnFocus } from "../input/return-focus";
 import { useStore } from "../view";
 import { short } from "./chart";
+import { Performance } from "./performance";
+import type { PerformancePeriod } from "./performance-period";
 import { Icon, pixelMark } from "./symbols";
 import { ProseLink, spans } from "./text";
 
-const tabs = ["Overview", "Members", "Activity"] as const;
+const usageTabs = ["Overview", "Members", "Activity"] as const;
+const performanceTabs = ["Overview", "Members", "Performance", "Activity"] as const;
+type UsageTab = (typeof performanceTabs)[number];
 const identity = (node: Node | undefined) => node;
 // Usage owns modal keys, including Tab, at its root.
 const usageButton = (click: () => void) => ({ ...localButton(click), onKeyDown: undefined });
@@ -93,7 +97,11 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
   title: ReactNode; close: ReactNode; onClose(): void;
 }) {
   const store = useStore();
-  const [tab, setTab] = useState<(typeof tabs)[number]>("Overview");
+  const hasPerformance = node.children.includes(`${node.id}.performance`);
+  const tabs: readonly UsageTab[] = hasPerformance ? performanceTabs : usageTabs;
+  const [selected, setTab] = useState<UsageTab>(hasPerformance && node.props.initialTab === "Performance" ? "Performance" : "Overview");
+  const tab = !hasPerformance && selected === "Performance" ? "Overview" : selected;
+  const [period, setPeriod] = useState<PerformancePeriod>(7);
   const root = useRef<HTMLDivElement>(null);
   const sectionIds = useMemo(() => node.children.filter(id => id.startsWith(`${node.id}.limits-`)), [node.children, node.id]);
   const list = `${node.id}.members`;
@@ -111,9 +119,10 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
   };
   const tabId = (name: string) => `${node.id}.tab-${name}`;
   const panel = useRef<HTMLDivElement>(null);
-  const focusTab = (next: (typeof tabs)[number]) => {
+  const selectTab = (next: UsageTab, focus = false) => {
+    if (tab === "Performance" && next !== tab) store.emit({ ev: "action", id: node.id, act: "usage-performance", value: null });
     setTab(next);
-    root.current?.querySelector<HTMLElement>(`[data-usage-tab="${next}"]`)?.focus();
+    if (focus) root.current?.querySelector<HTMLElement>(`[data-usage-tab="${next}"]`)?.focus();
   };
   useLayoutEffect(() => {
     const el = root.current;
@@ -127,8 +136,8 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
     event.stopPropagation();
     if (key === "Escape") { event.preventDefault(); onClose(); return; }
     if (key !== "Tab" || !panel.current) return;
-    const stops = [...currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex="0"]')]
-      .filter(el => el.tabIndex >= 0);
+    const stops = [...currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]')]
+      .filter(el => el.tabIndex >= 0 && getComputedStyle(el).visibility !== "hidden" && !el.closest("[hidden]"));
     const order = [stops[0], ...stops.filter(el => panel.current?.contains(el)),
       ...stops.slice(1).filter(el => !panel.current?.contains(el))];
     const index = order.indexOf(target as HTMLElement);
@@ -146,10 +155,10 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
         const next = key === "ArrowLeft" ? (at + tabs.length - 1) % tabs.length : key === "ArrowRight" ? (at + 1) % tabs.length :
           key === "Home" ? 0 : key === "End" ? tabs.length - 1 : undefined;
         if (next === undefined) return;
-        event.preventDefault(); event.stopPropagation(); focusTab(tabs[next]);
+        event.preventDefault(); event.stopPropagation(); selectTab(tabs[next], true);
       }}>
         {tabs.map(name => <button key={name} type="button" id={tabId(name)} role="tab" data-usage-tab={name} aria-selected={tab === name}
-          aria-controls={`${tabId(name)}-panel`} tabIndex={tab === name ? 0 : -1} {...usageButton(() => setTab(name))}>{name}</button>)}
+          aria-controls={`${tabId(name)}-panel`} tabIndex={tab === name ? 0 : -1} {...usageButton(() => selectTab(name))}>{name}</button>)}
       </div>
       <div className="cb-usage-plan">
         {draw("manage-usage")}
@@ -172,7 +181,7 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
         <div className="cb-usage-cost">{draw("days")}{draw("merges")}</div>
         {members.length > 0 && <section className="cb-usage-card" aria-label="Top members">
           <div className="cb-usage-top"><strong>Top members</strong><span>by recorded tokens</span>
-            <button type="button" {...usageButton(() => focusTab("Members"))}>All {members.length} members →</button>
+            <button type="button" {...usageButton(() => selectTab("Members", true))}>All {members.length} members →</button>
           </div>
           {topMembers.length ? <MemberTable members={topMembers} counts={counts} list={list} child={child} /> :
             <span className="cb-usage-reported">No recorded tokens yet</span>}
@@ -182,7 +191,7 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
           {draw("context-legend")}{draw("contexts")}
         </section>}
         <div className="cb-usage-card"><MemberTable members={members} counts={counts} list={list} child={child} /></div>
-      </> : draw("activity-calendar")}
+      </> : name === "Performance" ? <Performance id={node.id} period={period} setPeriod={setPeriod} useNodeValue={useNodeValue} button={usageButton} /> : draw("activity-calendar")}
     </div>)}
   </div>;
 }

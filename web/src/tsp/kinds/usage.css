@@ -97,6 +97,9 @@
   .cb-usage-plan { order: 1; flex-basis: 100%; margin-inline: 0; font-size: var(--theme-detail-size); }
   .cb-usage-tabs { order: 2; margin-inline: 0; width: 100%; }
   .cb-usage .cb-usage-tabs button { flex: 1; min-width: 0; padding-inline: var(--theme-space-4); }
+  .cb-usage .cb-usage-tabs:has([data-usage-tab="Performance"]) button {
+    flex: 1 1 auto; padding-inline: var(--theme-space-2); font-size: var(--theme-detail-size);
+  }
   .cb-usage .cb-usage-body { gap: var(--theme-space-10); padding: var(--theme-space-10); }
   .cb-usage-cost { grid-template-columns: minmax(0, 1fr); }
   .cb-usage-members thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

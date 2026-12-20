@@ -273,4 +273,101 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
     await verifyCostPlots(base, browser, initial, shots, scheme, false);
   }
   await verifyCostPlots(base, browser, initial, shots, "light", true);
+  await verifyUsagePerformance(base, browser, initial, shots);
+}
+
+async function verifyUsagePerformance(base, browser, initial, shots) {
+  const id = "layer.spend", data = `${id}.performance`, bar = "layer.member-bar";
+  const mark = seed => ({ seed, variant: "pixel" });
+  const members = [
+    { name: "cedar", role: "writer", mark: mark("cedar"), work: { merged: 38, firstPass: 28, sentBack: 12, checkBack: 3,
+      days: [3, 4, 6, 5, 10, 4, 6], medianMs: 840000, longestMs: 11520000, dropped: 2, givenBack: 1, reviews: 4 },
+    usage: { input: 251000000, cached: 231000000, output: 4680000, requests: 1862, turns: 192, reportedUsd: 38.5, meanRequestMs: 2700 } },
+    { name: "maple", role: "writer", mark: mark("maple"), work: { merged: 25, firstPass: 12, sentBack: 3,
+      days: [0, 2, 5, 4, 4, 4, 6], medianMs: 1190000 }, usage: { input: 231000000, output: 3770000, reportedUsd: null } },
+    { name: "birch", role: "writer", mark: mark("birch"), left: true, work: { merged: 12, firstPass: 6, sentBack: 4,
+      days: [3, 3, 1, 0, 0, 5, 0], medianMs: 2460000 }, usage: { retained: true, reportedUsd: 26 } },
+    { name: "ash", role: "reviewer", mark: mark("ash"), work: { merged: 0, firstPass: 0, reviews: 74, reviewsBack: 0 }, usage: null },
+  ];
+  for (const colorScheme of ["light", "dark"]) {
+    const appPage = await browser.newPage({ viewport: { width: 1100, height: 940 }, colorScheme, reducedMotion: "reduce", locale: "en-US", timezoneId: "America/New_York" });
+    let sequence = 1;
+    const asked = [];
+    const send = (socket, ops) => socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s: ++sequence, ops })}\x1b\\`));
+    try {
+      await appPage.clock.setFixedTime(new Date("2026-03-08T18:00:00Z"));
+      await withScene(browser, base, initial, async (page, reader) => {
+        const dialog = reader.getByRole("dialog", { name: "Usage" });
+        await dialog.getByRole("tab", { name: "Performance" }).click();
+        const section = dialog.getByRole("tabpanel", { name: "Performance" });
+        const limits = dialog.getByRole("group", { name: "Provider limits" });
+        const first = section.locator(".cb-perf-member").first();
+        const selectPeriod = async text => {
+          await section.getByRole("button", { name: text, exact: true }).click();
+          await first.waitFor();
+        };
+        await first.waitFor();
+        assert.match(await first.innerText(), /cedar/);
+        const passColor = name => section.locator(".cb-perf-member").filter({ hasText: name }).locator(".cb-perf-pass")
+          .evaluate(el => getComputedStyle(el).getPropertyValue("--pass-color").trim());
+        assert.equal(await passColor("birch"), "", "50% keeps the default color");
+        assert.notEqual(await passColor("maple"), "", "48% uses the low color");
+        for (const label of ["Tokens / task", "USD / task"]) {
+          const title = await section.getByRole("columnheader", { name: label }).getByRole("button").getAttribute("title");
+          assert.match(title, /^Period .* divided by merged tasks\.$/);
+        }
+        assert.equal(asked[0].period, 7);
+        assert.equal(asked[0].days.length, 7);
+        await selectPeriod("Today");
+        assert.equal(asked[1].until - asked[1].from, 23 * 3600000, "the local DST day is not 24 hours");
+        await selectPeriod("30 days");
+        assert.equal(asked[2].days.length, 7, "sparklines request at most seven days");
+        await selectPeriod("7 days");
+        const merged = section.getByRole("columnheader", { name: "Merged" }).getByRole("button");
+        await merged.click();
+        assert.match(await first.innerText(), /birch/);
+        await merged.click();
+        const cedar = section.getByRole("button", { name: /cedar/ });
+        await cedar.focus();
+        await page.keyboard.press("Enter");
+        assert.equal(await cedar.getAttribute("aria-expanded"), "true");
+        assert.match(await section.locator(".cb-perf-details").innerText(), /\$38.50/);
+        for (const width of [1100, 390]) {
+          await page.setViewportSize({ width, height: 940 });
+          await page.evaluate(() => document.fonts.ready);
+          assert.ok(await section.evaluate(el => el.scrollWidth === el.clientWidth));
+          assert.ok(await dialog.getByRole("tab").evaluateAll(tabs => tabs.every(tab => tab.scrollWidth <= tab.clientWidth)));
+          assert.ok(await limits.isVisible());
+          assert.equal(await first.evaluate(el => getComputedStyle(el).display), width === 390 ? "grid" : "table-row");
+          await page.screenshot({ path: join(shots, `usage-performance-${colorScheme}-${width}.png`) });
+        }
+        await section.getByRole("heading", { name: "Tokens and cost" }).scrollIntoViewIfNeeded();
+        assert.ok(await limits.isVisible(), "the limit strip does not scroll away with the expanded member");
+        await page.screenshot({ path: join(shots, `usage-performance-detail-${colorScheme}-390.png`) });
+        await section.getByRole("combobox", { name: "Sort by" }).selectOption("7");
+        assert.match(await first.innerText(), /ash/);
+        await page.clock.setFixedTime(new Date("2026-03-09T18:00:00Z"));
+        await page.evaluate(() => window.dispatchEvent(new Event("performance-day")));
+        await section.getByText(/Mar 3.*9 · from task/).waitFor();
+        await first.waitFor();
+        await dialog.getByRole("tab", { name: "Members" }).click();
+        await dialog.getByRole("tabpanel", { name: "Members" }).waitFor();
+        await page.clock.setFixedTime(new Date("2026-03-10T18:00:00Z"));
+        await page.evaluate(() => window.dispatchEvent(new Event("performance-day")));
+        assert.deepEqual(asked.map(value => value?.period ?? null), [7, 1, 30, 7, 7, null]);
+        assert.equal(asked[4].until - asked[3].until, 24 * 3600000);
+      }, colorScheme, 1, { appPage, onConnect(socket) {
+        send(socket, [["add", data, id, null, { id: data, k: "col", p: { performance: { state: "idle" } } }],
+          ["set", bar, { memberOfDay: { today: { name: "cedar", merged: 6, firstPass: 5 }, yesterday: { name: "maple", merged: 8, firstPass: 7 } } }]]);
+      }, onAction(event, socket) {
+        if (event.act === "performance-day") { assert.equal(event.id, bar); return; }
+        assert.deepEqual([event.id, event.act], [id, "usage-performance"]);
+        asked.push(event.value);
+        if (event.value === null) return;
+        const performance = { ...event.value, state: "ready", team: { merged: 75, firstPass: 46, medianMs: 1360000,
+          tokensPerTask: 12600000, cachedShare: 0.92, usdPerTask: 1.57 }, members };
+        send(socket, [["set", data, { performance }]]);
+      } });
+    } finally { await appPage.close(); }
+  }
 }

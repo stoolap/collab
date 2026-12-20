@@ -191,6 +191,82 @@ test("Usage seats limits above its locally selected panel and sends the existing
   view.done();
 });
 
+test("Performance requests only the selected period and keeps one member detail open", async () => {
+  const view = mount(), id = "layer.spend", data = `${id}.performance`;
+  const draw = (s: number, ops: unknown[]) => act(() => { view.tsp.accept(out("f", { sf: "s", s, ops })); });
+  const usage = { head: "Usage", usageLayout: true, modal: true };
+  act(() => { view.tsp.accept(out("o", { id: "s" })); });
+  draw(1, [add("layer", "s", "col", {}, [
+    { id, k: "overlay", p: usage, c: [{ id: data, k: "col" }] },
+    { id: "layer.member-bar", k: "col", p: { memberOfDay: { today: { name: "cedar", merged: 5, firstPass: 3 }, yesterday: null } } },
+  ])]);
+  const user = userEvent.setup();
+  const tab = (name: string) => view.$(`[data-usage-tab="${name}"]`);
+  const request = () => view.sent.at(-1)!;
+  const card = () => view.$(".cb-perf");
+  const rows = () => [...view.shadow().querySelectorAll(".cb-perf-member th strong")].map(el => el.textContent);
+  expect(view.sent).toEqual([]);
+  await user.click(tab("Members"));
+  await user.keyboard("{ArrowRight}");
+  expect(view.shadow().activeElement).toBe(tab("Performance"));
+  const week = request().value as Record<string, unknown>;
+  expect(request()).toMatchObject({ ev: "action", id, act: "usage-performance", value: { period: 7, days: expect.any(Array) } });
+  expect(week.days).toHaveLength(7);
+  await user.click(view.$('.cb-perf-period button:first-child'));
+  const today = request().value as Record<string, unknown>;
+  expect(today).toMatchObject({ period: 1, days: [today.from] });
+  const members = [
+    { name: "pine", left: true, work: { merged: 2, firstPass: 1 }, usage: { retained: true } },
+    { name: "cedar", role: "writer", work: { merged: 3, firstPass: 3 }, usage: { input: 1000, output: 100, reportedUsd: 3 } },
+    { name: "oak", role: "reviewer", work: { merged: 0, firstPass: 0, reviews: 5, reviewsBack: 0 }, usage: null },
+  ];
+  const reply = (s: number, range: Record<string, unknown>) => draw(s, [["set", data, {
+    performance: { ...range, state: "ready", team: { merged: 5, firstPass: 4 }, members },
+  }]]);
+  reply(2, week);
+  expect(card().textContent).toContain("Loading performance");
+  reply(3, today);
+  expect(rows()).toEqual(["cedar", "pine", "oak"]);
+  expect(view.$(".cb-perf-winner").textContent).toContain("cedar");
+  const star = view.$('.cb-perf-member [aria-label="Member of the day"]');
+  expect(star.parentElement?.textContent).toContain("cedar");
+  expect(star.querySelector("svg path")).not.toBeNull();
+  const reviewer = view.$(".cb-perf-member:last-child");
+  expect(reviewer.querySelector("td")?.textContent).toBe("Merged—");
+  expect(reviewer.lastElementChild?.textContent).toContain("5 · 0% back");
+  await user.click(reviewer.querySelector("button")!);
+  const work = view.$(".cb-perf-details dl");
+  expect(work.querySelector("dd")?.textContent).toBe("—");
+  expect(work.textContent).toContain("First pass—Approved at first review");
+  await user.click(view.$('.cb-perf thead th:nth-child(2) button'));
+  expect(rows()).toEqual(["pine", "cedar", "oak"]);
+  const expand = (row: number) => view.$(`.cb-perf-member:nth-of-type(${row}) button`);
+  expand(1).focus();
+  await user.keyboard("{Enter}");
+  expect(view.$('.cb-perf-details').textContent).toContain("removed by retention");
+  expect(expand(1).getAttribute("aria-expanded")).toBe("true");
+  await user.click(expand(3));
+  expect(view.shadow().querySelectorAll(".cb-perf-details")).toHaveLength(1);
+  expect(view.$('.cb-perf-details').textContent).toContain("$3.00");
+  const focused = view.shadow().activeElement;
+  draw(4, [["set", data, { performance: { ...today, state: "loading", dataFrom: today.from, dataUntil: today.until, members } }]]);
+  expect(card().getAttribute("aria-busy")).toBe("true");
+  expect(view.shadow().activeElement).toBe(focused);
+  expect(view.$('.cb-perf-details').textContent).toContain("$3.00");
+  draw(5, [["set", data, { performance: { ...today, state: "stopped" } }]]);
+  expect(card().textContent).toContain("Performance load stopped");
+  await user.click(view.$(".cb-perf [role=status] + button"));
+  expect(request()).toMatchObject({ act: "usage-performance", value: today });
+  await user.click(tab("Overview"));
+  expect(request()).toMatchObject({ act: "usage-performance", value: null });
+  expect(card()).toBeNull();
+  draw(6, [["del", id]]);
+  draw(7, [add(id, "layer", "overlay", { ...usage, initialTab: "Performance" }, [{ id: data, k: "col" }])]);
+  expect(tab("Performance").getAttribute("aria-selected")).toBe("true");
+  expect(request()).toMatchObject({ act: "usage-performance", value: { period: 7 } });
+  view.done();
+});
+
 test("a headStart child draws in the head before the title and nowhere else; a list has no start", () => {
   const view = mount();
   const back = (id: string) => ({ id, k: "button", p: { text: "", title: "Back", aria: "Back", icon: "chevron-left", variant: "quiet", size: "sm", key: "back" } });

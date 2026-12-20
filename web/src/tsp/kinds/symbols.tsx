@@ -8,7 +8,7 @@ import {
   GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
   LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
-  SparklesIcon, SquareLock02Icon, StopIcon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
+  SparklesIcon, SquareLock02Icon, StarIcon, StopIcon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
 } from "@hugeicons/core-free-icons";
 import { useBlob } from "../content/blobs";
@@ -33,7 +33,7 @@ const icons: Record<string, typeof Activity03Icon> = {
   "rail-expand": PanelLeftCloseIcon, "rail-collapse": PanelLeftOpenIcon, "panel-right": SidebarRightIcon,
   "rail-messages": MessagesSquareIcon, "rail-tape": TapeMeasureIcon, "rail-usage": DashboardSpeed02Icon,
   pause: PauseIcon, pen: PencilEdit01Icon, "pencil-edit": PencilEdit02Icon, plus: PlusSignIcon, repeat: RepeatIcon, reply: ArrowTurnBackwardIcon, search: Search01Icon, undo: ArrowTurnBackwardIcon,
-  send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon,
+  send: SentIcon, server: ServerIcon, settings: Settings01Icon, sliders: SlidersHorizontalIcon, sparkle: SparklesIcon, sparkles: SparklesIcon, star: StarIcon,
   square: StopIcon, steer: CornerUpRightIcon, steering: CornerUpRightIcon, terminal: TerminalIcon, user: UserIcon, users: UserGroupIcon, warn: Alert02Icon, x: Cancel01Icon, "x-circle": CancelCircleIcon,
   success: Tick02Icon, done: Tick02Icon, error: Cancel01Icon, failed: Cancel01Icon, warning: Alert02Icon, pending: Clock01Icon, time: Clock01Icon,
   git: GitBranchIcon, host: ServerIcon, agent: UserIcon, agents: UserIcon, session: HistoryIcon, bash: TerminalIcon, shell: TerminalIcon,
