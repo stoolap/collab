@@ -32,14 +32,21 @@
   display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--theme-space-6);
   font: var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans);
 }
+.cb-usage-limit-caption > :first-child {
+  display: flex; align-items: baseline; gap: var(--theme-space-6); min-inline-size: 0; overflow-wrap: anywhere;
+}
 .cb-usage-limit-caption > :last-child { color: var(--theme-muted); font-variant-numeric: var(--theme-numbers); }
 .cb-usage-limit-caption strong { color: var(--t1); }
+/* Center the dot in the first line's capitals, even if the label wraps. */
 .cb-usage-limit-caption i {
-  display: inline-block; inline-size: 7px; block-size: 7px; border-radius: 50%; margin-inline-end: var(--theme-space-4);
+  position: relative; flex: none; inline-size: 7px; block-size: 1cap;
+}
+.cb-usage-limit-caption i::before {
+  content: ""; position: absolute; inset: 0; margin: auto; block-size: 7px; border-radius: 50%;
   background: var(--theme-chart-violet);
 }
-.cb-usage-limit[data-provider="OpenAI"] i { background: var(--theme-chart-teal); }
-.cb-usage-limit[data-provider="Claude"] i { background: var(--theme-chart-orange); }
+.cb-usage-limit[data-provider="OpenAI"] i::before { background: var(--theme-chart-teal); }
+.cb-usage-limit[data-provider="Claude"] i::before { background: var(--theme-chart-orange); }
 .cb-usage .cb-usage-body { overflow-x: hidden; }
 .cb-usage-body[hidden], .cb-usage-cost:empty { display: none; }
 .cb-usage-body:focus-visible { outline: 2px solid var(--cb-c-accent); outline-offset: -2px; }
