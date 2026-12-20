@@ -557,6 +557,7 @@ impl Member<'_> {
             // in plan mode, the bytes of `said` read line by line for the
             // stream, and whether they end in a plan block
             let (mut scanned, mut open) = (0, false);
+            let mut streamed = said.len();
             // the calls this request writes, by output item: their cards
             // show what is whole of their arguments
             let mut writing: Vec<(String, String, String, PartialCall)> = Vec::new();
@@ -594,6 +595,7 @@ impl Member<'_> {
                         last.clear();
                         writing.clear();
                         (scanned, open) = (0, false);
+                        streamed = 0;
                     }
                     emit(AgentEvent::ApiAttempt(attempt));
                 }
@@ -628,7 +630,7 @@ impl Member<'_> {
                     while let Some(n) = said[scanned..].find('\n') {
                         let line = &said[scanned..=scanned + n];
                         if plan_line(&mut open, line) {
-                            shown.push_str(line);
+                            shown.push_str(&crate::text::citations::strip(line));
                         }
                         scanned += n + 1;
                     }
@@ -640,7 +642,14 @@ impl Member<'_> {
                 }
                 Event::Text(d) => {
                     said.push_str(d);
-                    emit(AgentEvent::Delta(d.to_owned()));
+                    let from = streamed;
+                    streamed += crate::text::citations::visible_prefix(&said[from..]);
+                    let shown = crate::text::citations::strip(&said[from..streamed]);
+                    if !shown.is_empty() {
+                        emit(AgentEvent::Delta(shown.into_owned()));
+                    } else {
+                        emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));
+                    }
                 }
                 Event::Summary(d) => {
                     thought.push_str(d);
@@ -659,14 +668,19 @@ impl Member<'_> {
                     match &*it.kind {
                         "message" if !said.is_empty() && planning => {
                             // the plan goes on its card; the rest shows
-                            last = std::mem::take(&mut said);
+                            said.truncate(crate::text::citations::visible_prefix(&said));
+                            last = crate::text::citations::strip_owned(std::mem::take(&mut said));
                             (scanned, open) = (0, false);
                             let shown = unplanned(&last);
                             if !shown.trim().is_empty() {
                                 emit(AgentEvent::Text(shown));
                             }
                         }
-                        "message" if !said.is_empty() => emit(AgentEvent::Text(std::mem::take(&mut said))),
+                        "message" if !said.is_empty() => {
+                            said.truncate(crate::text::citations::visible_prefix(&said));
+                            emit(AgentEvent::Text(crate::text::citations::strip_owned(std::mem::take(&mut said))));
+                            streamed = 0;
+                        }
                         "reasoning" if !thought.is_empty() => emit(AgentEvent::Thinking(std::mem::take(&mut thought))),
                         "function_call" => pending.push(Pending {
                             id: it.call_id.map(Cow::into_owned).unwrap_or_default(),

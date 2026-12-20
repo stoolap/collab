@@ -14,6 +14,7 @@
 
 //! How text shows: markdown and code syntax as styled lines.
 
+pub(crate) mod citations;
 pub mod md;
 pub mod syntax;
 

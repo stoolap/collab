@@ -191,11 +191,12 @@ impl App {
             }
             Kind::Post { to_me }
         };
+        let body = if kind == Kind::Mine { std::borrow::Cow::Borrowed(p.body.as_str()) } else { crate::text::citations::strip(&p.body) };
         let text = match kind {
-            Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
-            _ => p.body.clone(),
+            Kind::Post { .. } => format!("[{}] {body}", p.kind),
+            _ => body.to_string(),
         };
-        let ix = self.entry(&p.author, None, kind, text, p.body.clone());
+        let ix = self.entry(&p.author, None, kind, text, body.into_owned());
         self.entries[ix].post = p.id;
         if p.kind == "plan" && p.about.step.is_some() {
             if p.about.step.as_deref().is_some_and(|s| crate::store::PlanStep::parse(s).can_cancel()) && !self.review.closed_plans.contains_key(&p.id) {

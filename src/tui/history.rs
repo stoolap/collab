@@ -567,6 +567,10 @@ impl App {
             {
                 self.agents[a].plan = agents::plan(&input);
             }
+            if matches!(kind, Kind::Post { .. } | Kind::Text | Kind::Notice | Kind::Thinking) {
+                k.text = crate::text::citations::strip_owned(k.text);
+                k.detail = crate::text::citations::strip_owned(k.detail);
+            }
             let ix = self.push(Entry {
                 serial: 0,
                 at: k.at,
@@ -642,11 +646,12 @@ impl App {
             hub::for_each_addressed(&p.body, |m| to_me |= m == human || m == "all");
             Kind::Post { to_me: to_me || self.answers_mine(&p.body) }
         };
+        let body = if kind == Kind::Mine { p.body } else { crate::text::citations::strip_owned(p.body) };
         let text = match kind {
-            Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
-            _ => p.body.clone(),
+            Kind::Post { .. } => format!("[{}] {body}", p.kind),
+            _ => body.clone(),
         };
-        let ix = self.entry_in(&p.author, None, kind, text, p.body, inbox.is_some());
+        let ix = self.entry_in(&p.author, None, kind, text, body, inbox.is_some());
         if kind == Kind::Mine {
             self.entries[ix].to = self.addressed(&self.entries[ix].detail);
         }

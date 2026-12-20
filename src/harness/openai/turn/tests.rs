@@ -1651,6 +1651,27 @@ fn a_web_search_is_a_line_on_the_screen_and_goes_back_as_it_came() {
     }
 }
 
+#[test]
+fn split_citation_markers_do_not_show_or_change_replayed_items() {
+    let parts = ["Sources. ", "\u{e200}ci", "te\u{e202}turn250998search0", "\u{e202}turn250998search7\u{e201}", " Next."];
+    let text = parts.concat();
+    let message = serde_json::json!({"type":"message", "role":"assistant", "content":[{"type":"output_text", "text":text}]});
+    let deltas: Vec<_> = parts.iter().map(|d| serde_json::json!({"type":"response.output_text.delta", "delta":d})).collect();
+    let interrupted = sse(&deltas[..3]);
+    let complete = sse(&[deltas, vec![serde_json::json!({"type":"response.output_item.done", "item":message}), done(100)]].concat());
+    for (wire, cut) in [(complete, false), (interrupted, true)] {
+        let store = db();
+        let (url, _) = server(vec![Some(wire)]);
+        let (events, ..) = web_turn(&url, &store, "s1", 0);
+        assert_eq!(end(&events).0, cut);
+        assert!(events.iter().all(|e| !matches!(e, AgentEvent::Delta(t) if t.contains(['\u{e200}', '\u{e201}', '\u{e202}']) || t.contains("turn250998"))));
+        if !cut {
+            assert!(events.iter().any(|e| matches!(e, AgentEvent::Text(t) if t == "Sources. Next.")));
+            assert!(kept(&store).contains(&message.to_string()), "the stored item retains the raw marker");
+        }
+    }
+}
+
 /// A refused web search ends the turn with why and sends
 /// nothing again; the session goes on without it, and no new session of
 /// the sign-in gets it until a new sign-in.

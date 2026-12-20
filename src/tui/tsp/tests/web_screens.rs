@@ -70,6 +70,51 @@ fn record(path: &Path, app: &mut App) -> String {
 }
 
 #[test]
+fn restored_citation_markers_do_not_show_in_tern_web_or_terminal() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["astra"]);
+    let raw = concat!(
+        "#35750’deki kaynak işaretlerini düzeltiyorum: çoklu görsel dönüşü ve paralel çağrılar **Function calling** belgesinde. ",
+        "Yerleşik araçlar aynı paralel gruba giremiyor. \u{e200}cite\u{e202}turn250998search3\u{e201} ",
+        "**Tool Search** için Responses tarafında GPT‑5.4 veya sonrası gerekiyor. Keşfedilen tanımlar bağlamın sonuna ekleniyor. ",
+        "\u{e200}cite\u{e202}turn250998search0\u{e202}turn250998search7\u{e201}",
+    );
+    let id = app.hub.post("astra", "answer", raw).unwrap();
+    app.replayed(crate::store::Recent { id, author: "astra".into(), kind: "answer".into(), body: raw.into(), at: None, about: Default::default() });
+    let entry = app.entries.iter().find(|entry| entry.post == id).unwrap();
+    assert!(entry.detail.contains("giremiyor. **Tool Search**"));
+    let (lines, _) = app.render_entry(entry, false, false, 10, 80);
+    assert!(lines.iter().any(|line| line.to_string().contains("Tool Search")));
+    assert!(lines.iter().all(|line| !line.to_string().contains('\u{e200}')));
+    let frames = |app: &mut App, tag: &str| {
+        let tern = record(&dir.path().join(format!("tern-{tag}.jsonl")), app);
+        app.surface.browser = true;
+        let web = record_view(&dir.path().join(format!("web-{tag}.jsonl")), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+        [("tern", tern), ("web", web)]
+    };
+    let after = frames(&mut app, "after");
+    for (_, frame) in &after {
+        assert!(frame.contains("giremiyor. **Tool Search**"));
+        assert!(!frame.contains('\u{e200}'));
+    }
+    if let Some(out) = std::env::var_os("COLLAB_CITATION_SHOTS") {
+        let out = Path::new(&out).canonicalize().unwrap();
+        let tmp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(out.starts_with(&tmp) && out != tmp);
+        let mut before = App::offline(&["astra"]);
+        // The original renderer received the stored body unchanged.
+        before.entry("astra", None, Kind::Post { to_me: false }, format!("[answer] {raw}"), raw.into());
+        for (name, frame) in frames(&mut before, "before") {
+            assert!(frame.contains('\u{e200}'));
+            std::fs::write(out.join(format!("{name}-before.jsonl")), frame).unwrap();
+        }
+        for (name, frame) in after {
+            std::fs::write(out.join(format!("{name}-after.jsonl")), frame).unwrap();
+        }
+    }
+}
+
+#[test]
 fn restored_inbox_draws_the_same_conversations_in_web_and_tern() {
     let dir = tempfile::tempdir().unwrap();
     let mut before = App::offline(&["alice", "bob"]);
