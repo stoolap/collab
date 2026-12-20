@@ -173,6 +173,9 @@ impl App {
 
     pub(super) fn posted(&mut self, p: Posted) {
         self.surface.web_tasks.get_mut().posted(&p);
+        if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.approve" | "review.back")) {
+            self.surface.performance_revision = p.id as u64;
+        }
         let skill = if self.delivery.skill_wakes.is_empty() { None } else { self.delivery.skill_wakes.remove(&p.id) };
         let steer = if self.delivery.steer_wakes.is_empty() { None } else { self.delivery.steer_wakes.remove(&p.id) };
         if p.kind == "ask" {

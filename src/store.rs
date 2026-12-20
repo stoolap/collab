@@ -41,6 +41,7 @@ pub(crate) mod openai_migration;
 #[cfg(test)]
 mod openai_plans;
 pub mod openai_retention;
+pub(crate) mod performance;
 mod plan_delegation;
 mod project_check;
 mod query;

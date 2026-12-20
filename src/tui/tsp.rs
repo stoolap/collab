@@ -57,6 +57,7 @@ mod tape;
 mod text;
 mod transcript;
 mod view;
+mod web_performance;
 mod web_screen;
 mod web_tape;
 mod web_tasks;
@@ -100,6 +101,8 @@ pub(super) struct State {
     flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
     web_tape: web_tape::History,
     pub(super) web_tasks: std::cell::RefCell<web_tasks::Cache>,
+    pub(super) performance_revision: u64,
+    pub(super) performance_stop: u64,
 }
 
 /// Capabilities and the view last shown on one screen.
@@ -117,6 +120,7 @@ pub(super) struct ScreenState {
     tape_stage_bucket: Option<i64>,
     tape_story: web_tape::Selection,
     pub(super) task_detail: Option<i64>,
+    performance: web_performance::State,
     task_assign: bool,
     background: members::Background,
     hour12: bool,
@@ -464,6 +468,7 @@ pub(super) enum Msg {
     HelpSection(u16),
     /// A click on the $ seg: what the group spent opens, or closes.
     Spend,
+    WebPerformance(web_performance::Action),
     SpendDetail(usize),
     SpendContext(usize),
     SpendMember(String, bool),
@@ -611,6 +616,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::FocusField(_)
             | Msg::MemberBarPeek { .. }
             | Msg::BackgroundOpen(_)
+            | Msg::WebPerformance(_)
             | Msg::Review(..)
             | Msg::Model(_)
             | Msg::Effort(_)

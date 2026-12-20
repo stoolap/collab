@@ -371,6 +371,10 @@ impl App {
                     self.open_spend();
                 }
             }
+            Msg::WebPerformance(action) if self.surface.browser && matches!(self.panel, Some((Panel::Spend, _))) => {
+                self.surface.performance.select(action);
+            }
+            Msg::WebPerformance(_) => {}
             Msg::SpendDetail(i) => self.toggle_spend_detail(i),
             Msg::SpendContext(i) => self.toggle_context_selection(i),
             Msg::SpendMember(name, context) => {

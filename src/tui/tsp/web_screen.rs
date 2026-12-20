@@ -513,6 +513,7 @@ impl Browser {
         self.worker = None;
         self.visible = false;
         self.state.background.close();
+        self.state.performance.close();
     }
 
     pub(super) fn hidden_interval(&mut self, group_visible: bool, first_hidden: Option<u64>) {
@@ -580,7 +581,11 @@ impl Browser {
                     }
                     app.surface.cols = cols;
                     let previous = app.window_field();
+                    let usage_open = matches!(app.panel, Some((super::Panel::Spend, _)));
                     let fx = app.tsp_input(*input, &self.surface, &mut self.visible);
+                    if usage_open && !matches!(app.panel, Some((super::Panel::Spend, _))) {
+                        app.surface.performance.close();
+                    }
                     if let Some(copy) = fx.copy {
                         worker.send(Command::Raw(copy));
                     }
@@ -596,6 +601,10 @@ impl Browser {
             }
         }
         Self::ack(app, &self.surface, &mut self.last_ack);
+        let open = matches!(app.panel, Some((super::Panel::Spend, _)));
+        let revision = app.surface.performance_revision;
+        let stop = app.surface.performance_stop;
+        changed |= app.surface.performance.tick(open, revision, stop, &app.hub, &self.notify);
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if worker.ended() {
             self.disconnect();

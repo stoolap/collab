@@ -838,7 +838,17 @@ impl App {
                     .on_action("close", Msg::ClosePanel)
                     .children(self.spend())
                     .end(close_x(true));
-                layer.push(if self.surface.browser { window.prop("usageLayout", true) } else { window }.into());
+                layer.push(
+                    if self.surface.browser {
+                        window
+                            .prop("usageLayout", true)
+                            .on_action_with("usage-performance", |a| Msg::WebPerformance(web_performance::Action::read(a.value.as_ref())))
+                            .child(self.surface.performance.node(self))
+                    } else {
+                        window
+                    }
+                    .into(),
+                );
             }
             // a subagent's steps, following the newest as they come; its
             // head the Agent call's: whose, which kind, what it was asked
