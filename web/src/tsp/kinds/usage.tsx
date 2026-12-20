@@ -103,6 +103,7 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
   const notes = usageRows.filter(row => !object(row.props.usageLimit));
   const limits = usageRows.flatMap(row => object(row.props.usageLimit) ? [{ row, limit: row.props.usageLimit }] : []);
   const members = useMemo(() => membersOf(memberRows), [memberRows]);
+  const topMembers = tab === "Overview" ? members.filter(member => member.total > 0).sort((a, b) => b.total - a.total).slice(0, 4) : [];
   const counts = memberRows.find(row => row.id === `${list}.counts`);
   const draw = (key: string) => {
     const id = `${node.id}.${key}`;
@@ -170,7 +171,8 @@ export function Usage({ node, child, useNodeValue, title, close, onClose }: Pick
           <div className="cb-usage-top"><strong>Top members</strong><span>by recorded tokens</span>
             <button type="button" {...usageButton(() => focusTab("Members"))}>All {members.length} members →</button>
           </div>
-          <MemberTable members={members.filter(member => member.total > 0).sort((a, b) => b.total - a.total).slice(0, 4)} counts={counts} list={list} child={child} />
+          {topMembers.length ? <MemberTable members={topMembers} counts={counts} list={list} child={child} /> :
+            <span className="cb-usage-reported">No recorded tokens yet</span>}
         </section>}
       </> : name === "Members" ? <>
         {node.children.includes(`${node.id}.contexts`) && <section className="cb-usage-card cb-usage-context" aria-label="Context history">

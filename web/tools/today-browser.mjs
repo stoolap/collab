@@ -1936,7 +1936,7 @@ async function dragPanel(page, handle, delta) {
 }
 
 export async function withScene(browser, base, recording, run, colorScheme = "light", deviceScaleFactor = 1,
-  { hasTouch = false, onAction, onConnect, onInput, appPage } = {}) {
+  { hasTouch = false, onAction, onConnect, onInput, onSelect, appPage } = {}) {
   const page = appPage ?? await browser.newPage({ viewport: desktop, colorScheme, deviceScaleFactor, reducedMotion: "reduce", hasTouch });
   try {
     page.setDefaultTimeout(5000);
@@ -1958,6 +1958,7 @@ export async function withScene(browser, base, recording, run, colorScheme = "li
           if (packet.startsWith("\x1b_tsp;e;") && packet.endsWith("\x1b\\")) {
             const event = JSON.parse(packet.slice("\x1b_tsp;e;".length, -2));
             if (event.ev === "action") onAction?.(event, socket);
+            if (event.ev === "select") onSelect?.(event, socket);
           } else onInput?.(packet, socket);
         }
       });

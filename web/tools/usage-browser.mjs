@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { withScene } from "./today-browser.mjs";
 
 export async function verifyContextLegend(base, browser, corpus, shots) {
@@ -10,6 +11,9 @@ export async function verifyContextLegend(base, browser, corpus, shots) {
     const clicks = [];
     await withScene(browser, base, initial, async (page, reader) => {
       const panel = reader.locator('[data-id="layer.spend"]');
+      await panel.waitFor();
+      const members = panel.getByRole("tab", { name: "Members" });
+      if (await members.count()) await members.click();
       const legend = panel.getByRole("group", { name: "Members in the chart" });
       const chips = legend.getByRole("button");
       const cedar = chips.filter({ hasText: "@cedar" });
@@ -111,4 +115,98 @@ export async function verifyContextLegend(base, browser, corpus, shots) {
     } });
   }
   console.log("Chromium: Usage legend filters, colors, keyboard focus and 390 px wrapping checked");
+}
+
+async function traceIdle(page, shots) {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const client = await page.context().newCDPSession(page);
+  const events = [];
+  client.on("Tracing.dataCollected", ({ value }) => events.push(...value));
+  const complete = new Promise(resolve => client.once("Tracing.tracingComplete", resolve));
+  await client.send("Tracing.start", { categories: "devtools.timeline,disabled-by-default-devtools.timeline,blink.user_timing" });
+  await page.evaluate(() => performance.mark("usage-idle-start"));
+  await delay(10_000);
+  await page.evaluate(() => performance.mark("usage-idle-end"));
+  await client.send("Tracing.end");
+  await complete;
+  await client.detach();
+  await writeFile(join(shots, "usage-idle-trace.json"), JSON.stringify({ traceEvents: events }));
+  const start = events.find(e => e.name === "usage-idle-start");
+  const end = events.find(e => e.name === "usage-idle-end");
+  assert.ok(start && end && end.ts - start.ts >= 10_000_000);
+  const counts = events.filter(e => e.pid === start.pid && e.ts >= start.ts && e.ts < end.ts && e.name === "BeginMainThreadFrame").length;
+  console.log(`Chromium: ${counts} Usage main-thread frames in ${((end.ts - start.ts) / 1e6).toFixed(3)} s`);
+  assert.equal(counts, 0);
+}
+
+export async function verifyUsageTabs(base, browser, corpus, shots) {
+  const [initial, detail, close] = await Promise.all(["open", "detail", "close"].map(scene => readFile(join(corpus, `paper-kite-usage-tabs-${scene}.tsp`))));
+  for (const scheme of ["light", "dark"]) {
+    const appPage = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: scheme, reducedMotion: "no-preference" });
+    const events = [];
+    try {
+      await withScene(browser, base, initial, async (page, reader) => {
+        const dialog = reader.getByRole("dialog", { name: "Usage" });
+        const limits = dialog.getByRole("group", { name: "Provider limits" });
+        const tab = name => dialog.getByRole("tab", { name });
+        const visible = name => dialog.getByRole("tabpanel", { name });
+        const shot = async (name, width = 1440) => {
+          await dialog.evaluate(async el => {
+            await new Promise(resolve => requestAnimationFrame(resolve));
+            await Promise.allSettled(el.getAnimations({ subtree: true }).filter(a => a.effect.getComputedTiming().endTime < Infinity).map(a => a.finished));
+          });
+          await page.screenshot({ path: join(shots, `usage-${name}-${scheme}-${width}.png`) });
+        };
+        await visible("Overview").waitFor();
+        assert.equal(await limits.locator('[role="meter"][data-level="warn"]').count(), 1);
+        assert.equal(await limits.locator('[role="meter"][data-level="bad"]').count(), 1);
+        assert.match(await limits.locator('[data-role="collab.stale"]').innerText(), /94%/);
+        assert.equal(await dialog.locator(".cb-usage-cost .cb-chart").count(), 2);
+        assert.equal(await dialog.locator('[data-id$=".contexts"], [data-id$=".activity-calendar"]').count(), 0);
+        await dialog.getByRole("link", { name: "Manage ChatGPT usage" }).waitFor();
+        await shot("overview");
+        if (scheme === "light") await traceIdle(page, shots);
+
+        await tab("Overview").focus();
+        await page.keyboard.press("ArrowRight");
+        await visible("Members").waitFor();
+        await page.keyboard.press("Tab");
+        assert.ok(await visible("Members").evaluate(el => el.getRootNode().activeElement === el));
+        assert.equal(await dialog.locator('.cb-usage-cost, [data-id$=".activity-calendar"]').count(), 0);
+        await dialog.getByRole("group", { name: "Members in the chart" }).waitFor();
+        await dialog.getByRole("table").getByRole("button", { name: "@alice" }).click();
+        await dialog.locator('button[aria-expanded="true"]').waitFor();
+        assert.match(await dialog.locator(".cb-usage-member-counts").innerText(), /225 requests/);
+        await shot("members-open");
+
+        await tab("Activity").click();
+        assert.match(await visible("Activity").innerText(), /active days · longest streak/);
+        assert.equal(await dialog.locator('.cb-usage-cost, [data-id$=".contexts"]').count(), 0);
+        assert.equal(await limits.getByRole("meter").count(), 2);
+        await shot("activity");
+
+        await page.setViewportSize({ width: 390, height: 844 });
+        for (const name of ["Overview", "Members", "Activity"]) {
+          await tab(name).click();
+          assert.ok(await dialog.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
+          assert.equal(await limits.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length), 1);
+          if (name !== "Activity") await shot(name.toLowerCase(), 390);
+        }
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "detached" });
+        assert.deepEqual(events, ["member", "close"]);
+      }, scheme, 1, { appPage, onSelect(event, socket) {
+        assert.deepEqual([event.id, event.item], ["layer.spend.members", "layer.spend.members.1"]);
+        events.push("member");
+        socket.send(detail);
+      }, onAction(event, socket) {
+        assert.deepEqual([event.id, event.act], ["layer.spend", "close"]);
+        events.push("close");
+        socket.send(close);
+      } });
+    } finally { await appPage.close(); }
+  }
 }

@@ -185,6 +185,9 @@ test("Usage seats limits above its locally selected panel and sends the existing
   draw(3, [["del", id]]);
   draw(4, [["add", id, "layer", null, usage]]);
   expect(selected().textContent).toBe("Overview");
+  draw(5, [cedar, member(1, "@finch")].map(row => ["set", row.id, { usageMember: { ...row.p.usageMember, tokens: null } }]));
+  expect(panel().textContent).toContain("No recorded tokens yet");
+  expect(panel().querySelector("table")).toBeNull();
   view.done();
 });
 

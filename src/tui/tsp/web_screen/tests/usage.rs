@@ -35,6 +35,45 @@ fn paper_kite_usage_chart_scene() {
 }
 
 #[test]
+fn paper_kite_usage_tabs_scene() {
+    let mut app = crate::tui::preview::staged("spend").unwrap();
+    for agent in &mut app.agents {
+        agent.status = crate::tui::Status::Idle;
+        agent.since = None;
+    }
+    app.input.set(String::new());
+    app.limits.push(crate::runtime::agents::Limit {
+        name: format!("{}five_hour", crate::tui::OPENAI_LIMIT),
+        used: 0.94,
+        resets: chrono::Utc::now().timestamp() - 3600,
+        status: String::new(),
+    });
+    let now = Instant::now();
+    let root = tempfile::tempdir().unwrap();
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root.path());
+    let initial = paper_kite_frame(&mut browser, &tab, &mut app, now, "usageLayout");
+    let ack = |browser: &mut Browser, app: &mut App, stream: &[u8]| {
+        let wire = String::from_utf8_lossy(stream);
+        let (_, frame) = wire.rsplit_once("\x1b_tsp;f;").unwrap();
+        let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = frame["s"].as_u64().unwrap();
+        tab.ack(&frame);
+        wake_loop(browser, app, &events, |b, _| b.last_ack >= seq);
+    };
+    ack(&mut browser, &mut app, &initial);
+    tab.event(json!({"ev":"select", "sf":"s1", "id":"layer.spend.members", "item":"layer.spend.members.1"}));
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.spend_detail == Some(1));
+    let detail = paper_kite_frame(&mut browser, &tab, &mut app, now, "layer.spend.members.counts");
+    ack(&mut browser, &mut app, &detail);
+    tab.event(json!({"ev":"action", "sf":"s1", "id":"layer.spend", "act":"close"}));
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.panel.is_none());
+    let close = paper_kite_frame(&mut browser, &tab, &mut app, now, r#"["del","layer.spend"]"#);
+    for (suffix, stream) in [("open", initial), ("detail", detail), ("close", close)] {
+        save_paper_kite(&format!("paper-kite-usage-tabs-{suffix}"), &stream);
+    }
+}
+
+#[test]
 fn paper_kite_usage_chart_tern_scene() {
     let Some(dir) = paper_kite_dir() else { return };
     let mut app = scene();

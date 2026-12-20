@@ -185,8 +185,9 @@ async function todayChecks({ base, corpus, shots, kinds, chromium }) {
     return verifyCommitIds(base, browser, corpus, shots);
   }
   if (kinds[0] === "--usage") {
-    const { verifyContextLegend } = await import("./usage-browser.mjs");
-    return verifyContextLegend(base, browser, corpus, shots);
+    const { verifyContextLegend, verifyUsageTabs } = await import("./usage-browser.mjs");
+    await verifyContextLegend(base, browser, corpus, shots);
+    return verifyUsageTabs(base, browser, corpus, shots);
   }
   if (kinds[0] === "--activity") {
     const { verifyActivity } = await import("./activity-browser.mjs");
