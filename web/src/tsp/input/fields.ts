@@ -213,6 +213,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       byData(root, "id", target.id)?.focus({ preventScroll: true });
       return;
     }
+    if (store.tape && own().activeElement?.closest(".cb-task-tape")) return;
     const node = focused();
     const [box, other] = masked(node) ? [boxes.secret, boxes.text] : [boxes.text, boxes.secret];
     box.hidden = false;

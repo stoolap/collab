@@ -22,7 +22,6 @@ const HOUR: i64 = 3_600_000;
 
 #[derive(Default)]
 pub(super) struct History {
-    pub(super) requested: bool,
     midnight: Option<i64>,
     selected: Option<i64>,
     day: std::cell::RefCell<Day>,
@@ -109,7 +108,6 @@ struct Story<'a> {
 
 impl History {
     pub(super) fn set_midnight(&mut self, at: i64) {
-        self.requested = true;
         let now = chrono::Utc::now().timestamp_millis();
         let midnight = valid_midnight(at, now);
         if self.midnight != midnight {
@@ -254,7 +252,22 @@ impl Task {
 }
 
 impl App {
-    pub(super) fn web_tape_history(&self, now: i64) -> Node<Msg> {
+    pub(super) fn web_task_tape(&self) -> Node<Msg> {
+        let number = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(serde_json::Value::as_i64).unwrap_or_default();
+        let members = ui::col().key("members").children(self.agents.iter().filter(|a| !a.removed).map(|a| self.member_avatar(&a.name).key(&a.name)));
+        let tape = ui::col()
+            .key("tape")
+            .role("collab.view.tape")
+            .prop("detail", "task-timeline")
+            .child(self.web_tape_history(chrono::Utc::now().timestamp_millis()))
+            .child(members)
+            .on_action_with("range", move |a| Msg::TapeMidnight(number(a)))
+            .on_action_with("story", move |a| Msg::TapeStory(number(a)))
+            .on_action("fleet.tape", Msg::Tape(false));
+        ui::overlay().key("tape").role("collab.view.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
+    }
+
+    fn web_tape_history(&self, now: i64) -> Node<Msg> {
         let history = &self.surface.web_tape;
         let mut day = history.day.borrow_mut();
         let start = history.midnight.unwrap_or_else(|| if day.start == 0 { now - 24 * HOUR } else { day.start });
@@ -372,8 +385,6 @@ mod tests {
         assert_eq!(app.surface.web_tape.day.borrow().through, None);
         app.surface.browser = true;
         app.tape = true;
-        assert!(!app.tape().to_json().to_string().contains("history"));
-        app.surface.web_tape.set_midnight(0);
         drop(app.view()); // Validate the history node in the Web frame's registry.
         let read = |app: &App| app.web_tape_history(now).to_json();
         let first = read(&app);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readKind } from "./kind-browser.mjs";
 
-export async function verifyNarrowTape({ evaluate, send }, { clickKind, harness }) {
+export async function verifyNarrowTape({ evaluate, send, shots, capture }, { clickKind, harness }) {
   const scene = JSON.stringify(readKind("tape"));
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const cursor = () => evaluate(`${root}.querySelector('.cb-tape-time').textContent`);
@@ -60,6 +60,61 @@ export async function verifyNarrowTape({ evaluate, send }, { clickKind, harness 
       assert.equal(await exits(), 2);
     }
     console.log("Chromium: the narrow Work Tape fits and time and steps respond to mouse, touch, and keyboard in both themes");
+    const day = new Date(2026, 11, 20).getTime(), min = 60_000, now = day + 12 * 60 * min;
+    const tape = "layer.tape.t", history = `${tape}.history`;
+    const task = (id, owner, from, to, rest = {}) => ({ id: `${history}.${id}`, k: "col", p: {
+      detail: { task: id, owner, title: `Keep the saved report columns in their original order`, from: now + from * min, to: to === undefined ? undefined : now + to * min, ...rest },
+    } });
+    const frame = { dir: "out", verb: "f", body: { sf: "s1", s: 2, ops: [
+      ["set", tape, { detail: "task-timeline" }], ["add", history, tape, null, { id: history, k: "col", p: { start: day }, c: [
+        task(17, "cedar", -60, -15, { ticks: [[now - 22 * min, "review-back", "pebble"]] }),
+        task(18, "cedar", -45, -43), task(19, "cedar", -44), task(20, "finch", -100, -60, { hasParts: true }), task(21, "finch", -380, -362),
+      ] }],
+    ] } };
+    const draw = async (width, dark) => {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 730, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`drawKind([...${scene}, ${JSON.stringify(frame)}], ${dark}, 0, { height: 730 })`);
+    };
+    await evaluate(`window.savedTapeClock = Date.now; Date.now = () => ${now}`);
+    try {
+      for (const dark of [false, true]) {
+        await draw(1440, dark);
+        const blocks = await evaluate(`(() => {
+          const tape = ${root}.querySelector('.cb-task-tape');
+          return [17, 18, 19].map(id => {
+            const block = tape.querySelector('[data-task="' + id + '"]');
+            return { label: block.querySelector('.cb-task-tape-no').checkVisibility(), width: block.getBoundingClientRect().width,
+              row: block.style.getPropertyValue('--tape-row'), fill: getComputedStyle(block).backgroundColor };
+          });
+        })()`);
+        assert.deepEqual(blocks.map(b => b.label), [true, false, true]);
+        assert.ok(blocks[0].width >= 44 && blocks[1].width < 44 && blocks[2].width >= 44);
+        assert.deepEqual(blocks.map(b => b.row), ["0", "1", "2"]);
+        assert.notEqual(blocks[0].fill, "rgba(0, 0, 0, 0)", "completed blocks have a visible fill");
+        assert.notEqual(blocks[0].fill, blocks[2].fill, "an open block uses its own state color");
+        assert.equal(await evaluate("window.kindEvents.filter(e => e.act === 'range').length"), 1);
+        if (shots) await capture(`task-tape-4h-1440-${dark ? "dark" : "light"}`);
+        const hover = await evaluate(`centerOf('[data-task="18"]')`);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hover.x, y: hover.y });
+        assert.match(await evaluate(`${root}.querySelector('.cb-task-tape-hint')?.textContent`), /^#18 .* · cedar · worked · 2m$/);
+        if (shots && !dark) await capture("task-tape-hover-1440-light");
+      }
+      const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: start.x + 280, y: start.y });
+      assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-nowline')`), false, "drag pans away from Now");
+      assert.equal(await evaluate("window.kindEvents.filter(e => e.act === 'range').length"), 1, "pan stays in the browser");
+      await draw(390, false);
+      assert.deepEqual(await evaluate(`(() => {
+        const tape = ${root}.querySelector('.cb-task-tape');
+        return { fits: tape.scrollWidth === tape.clientWidth, ids: [...tape.querySelectorAll('[data-task]')].map(el => el.dataset.task), axis: !!tape.querySelector('.cb-task-tape-axis') };
+      })()`), { fits: true, ids: ["19", "18", "17", "20"], axis: false });
+      if (shots) await capture("task-tape-list-390-light");
+      console.log("Chromium: task Tape uses three overlap rows, hides a short number, shows its hover, and fits the 390 px list");
+    } finally {
+      await evaluate("Date.now = window.savedTapeClock; delete window.savedTapeClock");
+    }
   } finally {
     await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   }

@@ -206,6 +206,9 @@ fn step_said(kind: &str, body: &str) -> &'static str {
 impl App {
     /// tern's Work Tape over the whole view, its lanes `tape_lanes`'.
     pub(super) fn tape(&self) -> Node<Msg> {
+        if self.surface.browser {
+            return self.web_task_tape();
+        }
         let (start, now, lanes) = self.tape_lanes();
         let lanes = lanes.into_iter().map(|l| -> Node<Msg> {
             let spans = l.spans.into_iter().map(|s| -> Node<Msg> {
@@ -236,7 +239,7 @@ impl App {
             lane.children(spans).into()
         });
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-        let mut tape = ui::col()
+        let tape = ui::col()
             .key("tape")
             .role(screen_role!(self.surface.browser, "tape"))
             .prop("start", start)
@@ -246,14 +249,6 @@ impl App {
             .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
             .on_action_with("tray.thread", move |a| Msg::Thread(value(a)))
             .on_action_with("tray.retry", move |a| Msg::TrayAction(TrayAction::Retry, value(a)));
-        if self.surface.browser {
-            let number = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(serde_json::Value::as_i64).unwrap_or_default();
-            tape = tape.on_action_with("range", move |a| Msg::TapeMidnight(number(a))).on_action_with("story", move |a| Msg::TapeStory(number(a)));
-            // The old Web renderer does not read task history. Do not build both payloads for it.
-            if self.surface.web_tape.requested {
-                tape = tape.child(self.web_tape_history(now as i64));
-            }
-        }
         ui::overlay().key("tape").role(screen_role!(self.surface.browser, "overlay.tape")).size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
     }
 

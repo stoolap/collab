@@ -7,6 +7,7 @@ import type { ViewStore } from "../store";
 import { railPanelIcon } from "./rail";
 import { Icon } from "./symbols";
 import { useStore } from "../view";
+import { TaskTape } from "./task-tape";
 import {
   categories, category, categoryName, center, focus, merged, pan, panShare, place, shown, stepFrom, zoomBy, zoomTo,
   narrowest, type Category, type Zoom,
@@ -565,8 +566,18 @@ function Door({ target, thread }: { target: Door; thread(ref: string): void }) {
 }
 
 /** Tape's roles and the props each takes on top of its kind's; Tape reads its lanes, spans and commands as data. */
+function TaskTimeline(source: NodeView) {
+  const nodes = useTree(useStore(), source.node.id);
+  return <TaskTape source={source} nodes={nodes} />;
+}
+
+// Older Tern captures still have lane and span nodes. Live Web uses task history.
+function TapeScreen(source: NodeView) {
+  return source.node.props.detail === "task-timeline" ? <TaskTimeline {...source} /> : <Tape {...source} />;
+}
+
 export const tapeRoles = {
-  "collab.view.tape": { View: Tape, props: ["start", "now", "follow"] },
+  "collab.view.tape": { View: TapeScreen, props: ["start", "now", "follow"] },
   "collab.view.tape.lane": { props: ["ref", "name", "kind", "status", "meta"] },
   "collab.view.tape.span": { props: ["t0", "t1", "state", "label", "target", "tool"] },
   "collab.view.tape.cmd": { props: ["t0", "t1", "state", "label", "runs"] },

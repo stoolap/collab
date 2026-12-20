@@ -2,10 +2,11 @@
 import { readFileSync } from "node:fs";
 import { act, createEvent, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
 import { mountTsp } from "../tsp";
 import { axisStep, clock, duration } from "../tsp/kinds/tape";
+import { tapeRange } from "../tsp/kinds/task-tape";
 import { webReplayRoles } from "../tsp/role-names";
 import { webSelector } from "../tsp/sheet";
 import { isPaneReport } from "./tsp-fixture";
@@ -35,6 +36,86 @@ function mount() {
   const done = () => { act(() => tsp.dispose()); host.remove(); };
   return { sent, keys, replies, frame, $, key, text, shadow, done };
 }
+
+test("the task Tape stacks three overlapping tasks, keeps marks in their lane, and moves focus", () => {
+  const view = mount();
+  const day = new Date(2026, 11, 20).getTime(), now = day + 12 * 60 * minute;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const root = "layer.tape.t", history = `${root}.history`;
+    const row = (task: number, owner: string, from: number, to?: number, extra = {}) => ({
+      id: `${history}.${task}`, k: "col", p: { detail: { task, owner, title: "Report", from, to, ...extra } },
+    });
+    view.frame(["set", root, { detail: "task-timeline" }], ["add", history, root, null, { id: history, k: "col", p: { start: day }, c: [
+      row(1, "alice", now - 55 * minute, now - 5 * minute, { ticks: [[now - 24 * minute, "review-back", "carol"]] }),
+      row(2, "alice", now - 30 * minute, now - 20 * minute), row(3, "alice", now - 25 * minute),
+      row(4, "alice", now - 55 * minute, now - 5 * minute, { hasParts: true }), row(5, "bob", now - 47 * minute, now - 45 * minute),
+      row(6, "bob", now - 5 * 60 * minute, now - 4 * 60 * minute - minute),
+    ] }]);
+    const tape = view.$(".cb-task-tape")!;
+    const task = (id: number) => tape.querySelector<HTMLButtonElement>(`[data-task="${id}"]`)!;
+    expect(tape.querySelector('[aria-pressed="true"]')?.textContent).toBe("4 h");
+    expect([1, 2, 3].map(id => task(id).style.getPropertyValue("--tape-row"))).toEqual(["0", "1", "2"]);
+    expect(task(4).hasAttribute("data-parent")).toBe(true);
+    expect(task(6)).toBeNull();
+    expect(tape.querySelector(".cb-task-tape-review[data-back]")?.closest(".cb-task-tape-lane")?.textContent).toContain("carol");
+    expect(task(1).querySelector(".cb-task-tape-return")).not.toBeNull();
+    act(() => task(2).focus());
+    fireEvent.keyDown(task(2), { key: "ArrowRight" });
+    expect(view.shadow().activeElement).toBe(task(3));
+    expect(tape.querySelector(".cb-task-tape-hint")?.textContent).toContain("#3 Report · alice · working now");
+    fireEvent.keyDown(task(3), { key: "ArrowDown" });
+    expect(view.shadow().activeElement).toBe(task(5));
+    fireEvent.keyDown(task(5), { key: "Enter" });
+    expect(view.sent.at(-1)).toMatchObject({ ev: "action", act: "story", value: 5 });
+    fireEvent.keyDown(task(5), { key: "Escape" });
+    expect(view.sent.at(-1)).toMatchObject({ act: "story", value: 0 });
+    fireEvent.keyDown(task(5), { key: "Escape" });
+    expect(view.sent.at(-1)).toMatchObject({ act: "fleet.tape", value: "off" });
+    expect(view.sent.filter(e => e.act === "range")).toEqual([expect.objectContaining({ value: day })]);
+    expect(view.keys).toEqual([]);
+    const wheel = createEvent.wheel(tape.querySelector(".cb-task-tape-grid")!, { deltaX: -10000 });
+    fireEvent(tape.querySelector(".cb-task-tape-grid")!, wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(tape.querySelector(".cb-task-tape-empty")?.textContent).toBe("No task moved in this range");
+    expect(tape.querySelector(".cb-task-tape-nowline")).toBeNull();
+    fireEvent.wheel(tape.querySelector(".cb-task-tape-grid")!, { deltaX: 10000 });
+    expect(tape.querySelector(".cb-task-tape-empty")).toBeNull();
+    expect(task(6)).toBeNull();
+    fireEvent.click([...tape.querySelectorAll("button")].find(b => b.textContent === "Today")!);
+    expect(task(6)?.getAttribute("aria-label")).toContain("worked");
+    fireEvent.click([...tape.querySelectorAll("button")].find(b => b.textContent === "1 h")!);
+    expect(task(6)).toBeNull();
+    expect(tape.querySelector(".cb-tape-keys, .cb-tape-over, .cb-tape-zoom")).toBeNull();
+  } finally { view.done(); clock.mockRestore(); }
+});
+
+test("an empty narrow task Tape ignores arrows and Enter but still closes", () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(max-width: 600px)", addEventListener() {}, removeEventListener() {} }));
+  const view = mount();
+  try {
+    view.frame(["set", "layer.tape.t", { detail: "task-timeline" }]);
+    const tape = view.$(".cb-task-tape")!;
+    expect(tape.querySelector(".cb-task-tape-axis")).toBeNull();
+    expect(tape.querySelector(".cb-task-tape-empty")?.textContent).toBe("No task moved in this range");
+    const before = view.sent.length;
+    for (const key of ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Enter"]) {
+      expect(fireEvent.keyDown(tape, { key })).toBe(false);
+    }
+    expect(view.sent).toHaveLength(before);
+    expect(view.keys).toEqual([]);
+    fireEvent.keyDown(tape, { key: "Escape" });
+    expect(view.sent.at(-1)).toMatchObject({ act: "fleet.tape", value: "off" });
+  } finally { view.done(); vi.unstubAllGlobals(); }
+});
+
+test("the task Tape clamps panning at midnight and at the live edge", () => {
+  const hour = 60 * minute;
+  expect(tapeRange("4 h", 0, 12 * hour, -hour)).toEqual({ from: 0, to: 4 * hour });
+  expect(tapeRange("1 h", 0, 12 * hour, 13 * hour)).toEqual({ from: 11 * hour, to: 12 * hour });
+  expect(tapeRange("Today", 0, 12 * hour, 4 * hour)).toEqual({ from: 0, to: 12 * hour });
+  expect(tapeRange("4 h", 0, hour)).toEqual({ from: 0, to: hour });
+});
 
 test("the Tape sends the events Tern recorded for the same gestures", async () => {
   const view = mount();
