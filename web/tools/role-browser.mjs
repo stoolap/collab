@@ -7,7 +7,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
   const scenes = ["activity", "commands", "group", "help", "member-work", "diff", "spend"];
   for (const scene of scenes) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
-    for (const width of [1100, 360]) for (const dark of [false, true]) {
+    for (const width of scene === "help" ? [1440, 820, 390] : [1100, 360]) for (const dark of [false, true]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
       const checks = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
@@ -29,9 +29,29 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const name = box(role('composer.to.name')), state = box(role('composer.to.doing'));
           checked.address = name.right < state.left && state.right < button.left && button.right < box(chip).right;
         } else if (${JSON.stringify(scene)} === 'help') {
-          const sections = root.querySelectorAll('[data-role="collab.view.hotkeys.group"]');
-          const [a, b] = [...sections].map(box);
-          checked.helpSections = ${width} > 700 ? a.top === b.top && a.right < b.left : a.bottom < b.top && a.left === b.left;
+          const panel = role('overlay.hotkeys');
+          const flow = role('hotkeys.flow');
+          const body = panel.querySelector('.cb-ov-body');
+          const head = panel.querySelector('.cb-ov-head');
+          const close = head.querySelector('.cb-ov-end button');
+          const bottom = new Map();
+          const blocks = [...flow.querySelectorAll('[data-role="collab.view.hotkeys.column"] > *')];
+          for (const block of blocks) {
+            const b = box(block), column = Math.round(b.left);
+            bottom.set(column, Math.max(bottom.get(column) ?? -Infinity, b.bottom));
+          }
+          const ends = [...bottom.values()];
+          const line = parseFloat(getComputedStyle(flow.querySelector('[data-role="collab.keys.what"]')).lineHeight) || 18;
+          checked.helpColumns = ends.length === (${width} >= 820 ? 2 : 1);
+          checked.helpBalance = Math.max(...ends) - Math.min(...ends) <= line * 3;
+          checked.helpRows = blocks.every(child => child.getClientRects().length === 1);
+          checked.helpGroups = [...flow.querySelectorAll('[data-role="collab.view.hotkeys.group"]')]
+            .map(node => node.firstElementChild.textContent.trim()).join('|') === 'Writing|Panels|A member asks|Group|Members|Tasks|Session|Rules';
+          checked.helpFits = body.scrollWidth <= body.clientWidth + 1;
+          const top = box(head).top;
+          body.scrollTop = body.scrollHeight;
+          checked.helpScroll = body.scrollTop > 0 && box(head).top === top && visible(close);
+          body.scrollTop = 0;
         } else if (${JSON.stringify(scene)} === 'member-work') {
           checked.read = visible(role('tool.read')) || [...root.querySelectorAll('.cb-fold-label')]
             .some(label => visible(label) && label.textContent.includes('Read'));

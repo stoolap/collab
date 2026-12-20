@@ -20,7 +20,7 @@ use super::*;
 use crate::runtime::hub::Role;
 use crate::tui::gitdiff::FileDiff;
 use crate::tui::matches::Matches;
-use crate::tui::{COMMANDS, Entry, ci, context_span, diags};
+use crate::tui::{Entry, ci, context_span, diags, help_commands};
 use tern_sdk::ui::Span;
 
 /// A group of keys: its head, then each key's ids and what it does.
@@ -57,49 +57,68 @@ pub(in crate::tui) const KEYS: &[KeyGroup] = &[
     ("A member asks", &[(&["ctrl+y"], "allow once"), (&["ctrl+a"], "always allow, if the card offers it"), (&["ctrl+n"], "deny")]),
 ];
 
-/// The width of the Help sheet's key column, in cells: the longest command,
-/// /review 3 ok note, fits it.
-const KEY_W: &str = "20ch";
+const KEY_W: &str = "16ch";
 
-/// omp's keys overlay: tern's keys, then the commands, each group rows of
-/// keycaps and what they do. Rows, not a table: a table cuts a long
-/// description, a row's text wraps.
+/// Help is one flow of wrapped rows. Each heading shares a block with its
+/// first row, so balancing the columns cannot separate them.
 pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg> {
-    let rows = |rows: Vec<(Vec<Span>, &str)>| {
-        ui::col().key("t").gap(ui::Gap::Sm).children(rows.into_iter().enumerate().map(|(n, (k, what))| {
-            ui::row()
-                .key(n.to_string())
-                .gap(ui::Gap::Md)
-                .prop("align", "start")
-                .role("collab.keys.row")
-                .child(ui::text(k).key("k").prop("min", serde_json::json!({ "w": KEY_W })).prop("max", serde_json::json!({ "w": KEY_W })))
-                .child(ui::text(what).key("a").role("collab.keys.what").prop("grow", 1))
-        }))
+    let row = |id: String, label: Vec<Span>, what: &str| {
+        ui::row()
+            .key(id)
+            .gap(ui::Gap::Md)
+            .prop("align", "start")
+            .role("collab.keys.row")
+            .child(ui::text(label).key("k").prop("min", serde_json::json!({ "w": KEY_W })).prop("max", serde_json::json!({ "w": KEY_W })))
+            .child(ui::text(what).key("a").role("collab.keys.what").prop("grow", 1))
     };
-    let keys = KEYS.iter().map(|(head, keys)| {
-        let keys = keys.iter().map(|(ks, what)| (ks.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), *what)).collect();
-        ui::section().key(head.to_lowercase()).head(*head).role(screen_role!(web, "hotkeys.group")).child(rows(keys).role("collab.keys")).into()
-    });
-    let mut groups: Vec<Node<Msg>> = keys.collect();
-    // what a rule is, one to show its form, and where the two files are, for the person to edit; plain words, not
-    // the rules file's own dense line; beside A member asks, so the commands start a row
-    let example = vec![Span::new("Bash | git stash pop | Never pop the shared stash").style(ui::Token::Code)];
-    let files = rows(vec![(vec![Span::new("rules file")], &rules), (vec![Span::new("always allowed")], &allowed)]);
-    let rule = ui::col()
-        .key("t")
-        .role("collab.keys")
-        .gap(ui::Gap::Sm)
-        .child(ui::text("A rule refuses a member's tool call before it runs, and tells the member why. Each line is a rule: the tool | text its call holds | what to tell it. For example:").key("what"))
-        .child(ui::text(example).key("eg"))
-        .child(files.key("files"))
-        .child(ui::text("Ctrl+A adds to always allowed; delete a line to take it back.").key("ctrl-a"));
-    groups.push(ui::section().key("rules").head("Rules").role(screen_role!(web, "hotkeys.group")).child(rule).into());
-    // the commands in two halves side by side, so the long list takes the sheet's width, not one column
-    let commands = |c: &[(&str, &'static str)]| c.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
-    let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));
-    groups
-        .push(ui::section().key("commands").head("Commands").role(screen_role!(web, "hotkeys.group")).child(rows(commands(first)).role("collab.keys")).into());
-    groups.push(ui::section().key("commands2").head("").role(screen_role!(web, "hotkeys.group")).child(rows(commands(second)).role("collab.keys")).into());
+    let section = |head: &str| {
+        ui::col()
+            .key(head.to_lowercase())
+            .role(screen_role!(web, "hotkeys.group"))
+            .gap(ui::Gap::Sm)
+            .child(ui::text([Span::new(head).style(ui::Token::Strong)]).key("heading"))
+    };
+    let mut flow: Vec<Node<Msg>> = Vec::new();
+    let mut heights = Vec::new();
+    let height = |what: &str| {
+        // Tern's grid needs two explicit columns. Estimate a description's
+        // line count at the middle of the two-column width range.
+        let (lines, _) = what.split_whitespace().fold((1, 0), |(lines, used), word| {
+            let next = used + usize::from(used != 0) + word.len();
+            if next > 40 && used != 0 { (lines + 1, word.len()) } else { (lines, next) }
+        });
+        3 * lines + 1
+    };
+    for (head, keys) in KEYS {
+        for (i, (ids, what)) in keys.iter().enumerate() {
+            let row = row(ids.join("-"), ids.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), what);
+            flow.push(if i == 0 { section(head).child(row).into() } else { row.into() });
+            heights.push(height(what) + 4 * usize::from(i == 0));
+        }
+    }
+    for (head, commands) in help_commands() {
+        for (i, (label, what)) in commands.enumerate() {
+            let row = row(label.to_owned(), vec![Span::new(label).style(ui::Token::Code)], what);
+            flow.push(if i == 0 { section(head).child(row).into() } else { row.into() });
+            heights.push(height(what) + 4 * usize::from(i == 0));
+        }
+    }
+    let intro = "A rule refuses a member's tool call before it runs and tells the member why.";
+    let format = "One rule per line: the tool | text its call holds | what to tell it.";
+    let example = "Bash | git stash pop | Never pop the shared stash";
+    let ctrl_a = "Ctrl+A adds to always allowed; delete a line to take it back.";
+    flow.extend([
+        section("Rules").child(ui::text(intro).key("what")).into(),
+        ui::text(format).key("format").into(),
+        ui::text([Span::new(example).style(ui::Token::Code)]).key("example").into(),
+        row("rule-file".into(), vec![Span::new("rules file")], &rules).into(),
+        row("allowed-file".into(), vec![Span::new("always allowed")], &allowed).into(),
+        ui::text(ctrl_a).key("ctrl-a").into(),
+    ]);
+    heights.extend([height(intro) + 4, height(format), height(example), height(&rules), height(&allowed), height(ctrl_a)]);
+    let split = crate::tui::help_split(heights.iter().copied());
+    let right = flow.split_off(split);
+    let column = |key, blocks| ui::col().key(key).role(screen_role!(web, "hotkeys.column")).gap(ui::Gap::Sm).children(blocks);
     ui::overlay()
         .key("keys")
         .role(screen_role!(web, "overlay.hotkeys"))
@@ -107,7 +126,15 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
         .size(ui::OverlaySize::Lg)
         .prop("actions", serde_json::json!({"outside": "close"}))
         .on_action("close", Msg::ClosePanel)
-        .child(ui::col().key("groups").children(groups))
+        .child(
+            ui::row()
+                .key("groups")
+                .role(screen_role!(web, "hotkeys.flow"))
+                .gap(ui::Gap::Lg)
+                .prop("align", "start")
+                .child(column("first", flow))
+                .child(column("second", right)),
+        )
         .end(close_x(true))
         .into()
 }

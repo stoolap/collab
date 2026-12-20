@@ -1194,6 +1194,25 @@ fn help_sends_the_same_sections_to_web_and_tern() {
 }
 
 #[test]
+#[ignore = "measure on a quiet core"]
+fn help_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    app.panel = Some((super::super::Panel::Keys, 0));
+    let now = Instant::now();
+    let frame = || tern_sdk::reconcile::Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    std::hint::black_box(frame());
+    let loops: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..loops {
+        std::hint::black_box(frame());
+    }
+    let elapsed = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
+#[test]
 fn browser_renders_only_on_credit_and_recovers_on_an_ack_without_input() {
     let mut app = app();
     let inbox = WebScreenInbox::default();

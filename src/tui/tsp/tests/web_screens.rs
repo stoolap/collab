@@ -720,7 +720,7 @@ fn sdk_web_screen_corpus() {
         ("members", "layer.members"),
         ("messages", "My messages"),
         ("message", "Reply to @bob"),
-        ("help", "collab.keys"),
+        ("help", "omp.hotkeys.flow"),
         ("tape", "omp.tape"),
         ("spend", "context-members"),
         ("commands", "omp.autocomplete"),

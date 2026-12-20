@@ -534,68 +534,81 @@ impl App {
         text
     }
 
-    /// The Help panel, as tern's: its keys a group each, the terminal's
-    /// own after them, what a rule is and where the two files are, then
-    /// the commands, in two columns when `width` holds them.
+    /// Help's groups, in two columns when `width` holds them. Divide the
+    /// wrapped body at a row boundary, keeping each heading with the first row.
     pub(super) fn keys_lines(&self, width: usize) -> Vec<Line<'static>> {
-        const KEY_W: usize = 22;
+        const KEY_W: usize = 26;
+        let half = width / 2;
+        let two = half >= KEY_W + 30;
+        let column = if two { half - 2 } else { width };
         let head = |h: &str| Line::styled(h.to_owned(), Style::default().add_modifier(Modifier::BOLD));
         let key = Style::default().fg(Color::Cyan);
-        // a row whose words wrap under its words, not under its key, in
-        // `w` cells; each line its key's cell and its words', unpadded
-        let cells = |k: &str, what: &str, w: usize| -> Vec<(String, String)> {
-            let words = wrap(what, w.saturating_sub(KEY_W + 1).max(20));
-            let mut out = vec![(format!("{k:<KEY_W$} "), words.first().cloned().unwrap_or_default())];
-            out.extend(words.into_iter().skip(1).map(|w| (" ".repeat(KEY_W + 1), w)));
+        let rows = |label: &str, what: &str| -> Vec<Line<'static>> {
+            let label_width = if column > KEY_W + 16 { KEY_W } else { 0 };
+            let mut out = Vec::new();
+            if label_width == 0 {
+                out.extend(wrap(label, column).into_iter().map(|line| Line::styled(line, key)));
+            }
+            out.extend(wrap(what, if label_width == 0 { column } else { column - label_width - 1 }).into_iter().enumerate().map(|(n, wording)| {
+                if label_width == 0 {
+                    Line::raw(wording)
+                } else {
+                    let label = if n == 0 { label } else { "" };
+                    Line::from(vec![Span::styled(format!("{label:<label_width$} "), key), Span::raw(wording)])
+                }
+            }));
             out
         };
-        let line = |(k, what): (String, String)| vec![Span::styled(k, key), Span::raw(what)];
-        let rows = |k: String, what: &str| -> Vec<Line<'static>> { cells(&k, what, width).into_iter().map(|c| Line::from(line(c))).collect() };
-        let mut lines = Vec::new();
-        for (group, keys) in tsp::KEYS {
-            lines.push(head(group));
-            for (ids, what) in *keys {
-                let caps: Vec<String> = ids.iter().map(|id| keycap(id)).collect();
-                lines.extend(rows(caps.join(" "), what));
-            }
-            lines.push(Line::default());
-        }
-        lines.push(head("In a terminal"));
-        lines.extend(rows("Mouse".into(), selection::HELP));
-        lines.extend(TERM_KEYS.iter().flat_map(|(k, what)| rows((*k).to_owned(), what)));
-        lines.push(Line::default());
-        let dim = Style::default().fg(Color::DarkGray);
-        lines.push(head("Rules"));
-        lines.push(Line::raw(
-            "A rule refuses a member's tool call before it runs, and tells the member why. Each line is a rule: the tool | text its call holds | what to tell it. For example:",
-        ));
-        lines.push(Line::styled("  Bash | git stash pop | Never pop the shared stash", key));
-        lines.extend(rows("rules file".into(), &self.paths.data.join(crate::rules::FILE).display().to_string()));
-        lines.extend(rows("always allowed".into(), &self.paths.data.join(agents::ALLOWED).display().to_string()));
-        lines.push(Line::styled("Ctrl+A adds to always allowed; delete a line to take it back.", dim));
-        lines.push(Line::default());
-        lines.push(head("Commands"));
-        // two halves side by side when each has room for its words, as tern's
-        let half = width / 2;
-        if half >= KEY_W + 30 {
-            let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));
-            for (n, (c, what)) in first.iter().enumerate() {
-                let left = cells(c, what, half - 1);
-                let right = second.get(n).map_or(Vec::new(), |(c, what)| cells(c, what, half - 1));
-                for k in 0..left.len().max(right.len()) {
-                    let (key_cell, words) = left.get(k).cloned().unwrap_or_else(|| (" ".repeat(KEY_W + 1), String::new()));
-                    let pad = half.saturating_sub(key_cell.chars().count() + words.chars().count());
-                    let mut spans = line((key_cell, words + &" ".repeat(pad)));
-                    if let Some(c) = right.get(k) {
-                        spans.extend(line(c.clone()));
-                    }
-                    lines.push(Line::from(spans));
+        let mut blocks = Vec::<Vec<Line<'static>>>::new();
+        let mut append = |heading: &str, mut section: Vec<Vec<Line<'static>>>| {
+            if let Some(first) = section.first_mut() {
+                first.insert(0, head(heading));
+                if !blocks.is_empty() {
+                    first.insert(0, Line::default());
                 }
             }
-        } else {
-            lines.extend(COMMANDS.iter().flat_map(|(c, what)| rows((*c).to_owned(), what)));
+            blocks.extend(section);
+        };
+        for (group, keys) in tsp::KEYS {
+            append(group, keys.iter().map(|(ids, what)| rows(&ids.iter().map(|id| keycap(id)).collect::<Vec<_>>().join(" "), what)).collect());
         }
-        lines
+        append("In a terminal", std::iter::once(rows("Mouse", selection::HELP)).chain(TERM_KEYS.iter().map(|(label, what)| rows(label, what))).collect());
+        for (group, commands) in help_commands() {
+            append(group, commands.map(|(label, what)| rows(label, what)).collect());
+        }
+        let prose = |text: &str| wrap(text, column).into_iter().map(Line::raw).collect();
+        append(
+            "Rules",
+            vec![
+                prose("A rule refuses a member's tool call before it runs and tells the member why."),
+                prose("One rule per line: the tool | text its call holds | what to tell it."),
+                wrap("Bash | git stash pop | Never pop the shared stash", column).into_iter().map(|line| Line::styled(line, key)).collect(),
+                rows("rules file", &self.paths.data.join(crate::rules::FILE).display().to_string()),
+                rows("always allowed", &self.paths.data.join(agents::ALLOWED).display().to_string()),
+                prose("Ctrl+A adds to always allowed; delete a line to take it back."),
+            ],
+        );
+        if !two {
+            return blocks.into_iter().flatten().collect();
+        }
+        let split = help_split(blocks.iter().map(Vec::len));
+        let mut right = blocks.split_off(split).into_iter().flatten().peekable();
+        if right.peek().is_some_and(|line| line.spans.is_empty()) {
+            right.next();
+        }
+        let mut left = blocks.into_iter().flatten();
+        std::iter::from_fn(|| match (left.next(), right.next()) {
+            (None, None) => None,
+            (l, r) => {
+                let mut line = l.unwrap_or_default();
+                if let Some(r) = r {
+                    line.spans.push(Span::raw(" ".repeat(half.saturating_sub(line.width()))));
+                    line.spans.extend(r.spans);
+                }
+                Some(line)
+            }
+        })
+        .collect()
     }
 
     /// A click on the terminal screen: the button drawn last under it

@@ -4,7 +4,6 @@
   --omp-role-inset: var(--cb-lh);
   --omp-completion-width: 680px;
   --omp-help-width: 960px;
-  --omp-help-column: 23rem;
 }
 
 /* The closing note's icon is as tall as its first text line, so it centres on it. */
@@ -13,16 +12,10 @@
 [data-role="collab.view.autocomplete"].at-caret > .cb-ov-card { width: var(--omp-completion-width); }
 [data-role="collab.view.overlay.hotkeys"].sz-lg > .cb-ov-card { width: var(--omp-help-width); }
 [data-role="collab.view.overlay.hotkeys"] .cb-ov-body { padding: var(--omp-role-inset); }
-[data-role="collab.view.overlay.hotkeys"] .cb-ov-body > .cb-col {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--omp-help-column)), 1fr));
-  gap: var(--omp-role-inset);
-  align-items: start;
-}
-[data-role="collab.view.hotkeys.group"] > .cb-section-body {
-  padding-inline-start: var(--omp-role-inset);
-  border-inline-start: 1px solid var(--theme-line);
-}
+/* Chromium can balance by measured height. Keep the same reading order as Tern. */
+[data-role="collab.view.hotkeys.flow"] { display: block; columns: 22rem 2; column-gap: var(--theme-space-24); column-fill: balance; }
+[data-role="collab.view.hotkeys.column"] { display: contents; }
+[data-role="collab.view.hotkeys.column"] > *, [data-role="collab.view.hotkeys.group"] { break-inside: avoid-column; margin-block-end: var(--theme-space-6); }
 
 [data-role="collab.view.usage.section"], [data-role="collab.view.usage.activity.foot"] { flex-wrap: wrap; }
 [data-role="collab.view.usage.section.meta"], [data-role="collab.view.usage.activity.foot"],

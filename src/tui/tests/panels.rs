@@ -674,20 +674,28 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 90)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
-    // tern's groups, the terminal's own, the rules, and the commands two a row
-    for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop", "/login [platform]", "type /skill-name"]
-    {
+    for want in [
+        "Writing",
+        "Ctrl+R ",
+        "A member asks",
+        "In a terminal",
+        "Shift+↑ ↓",
+        "Rules",
+        "Bash | git stash pop",
+        "/login [platform]",
+        "type /skill-name",
+        "Group",
+        "Members",
+        "Tasks",
+        "Session",
+    ] {
         assert!(s.contains(want), "{want}: {s}");
     }
-    assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no category"), "{s}");
-    for want in ["drop open, claimed", "scheduled tasks", "@ann: context only"] {
+    assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no"), "{s}");
+    for want in ["drop open,", "claimed and scheduled", "@ann: context"] {
         assert!(s.contains(want), "{want}: {s}");
     }
-    let mut commands = s.lines().filter(|l| l.trim_start().starts_with("│/"));
-    assert!(commands.next().is_some_and(|l| l.contains("/help") && l.contains("show commands and keys") && l.contains("/merge @name")), "{s}");
-    assert!(commands.next().is_some_and(|l| l.contains("/status") && l.contains("show each member's state, model and context")), "{s}");
-    // a long one wraps under its words, not under its key
-    assert!(s.lines().any(|l| l.trim_start().starts_with(&format!("│{}", " ".repeat(23))) && l.contains("/poll close 3")), "{s}");
+    assert!(s.lines().any(|line| line.contains("/help") && line.contains("show commands and keys")), "{s}");
     // longer than the screen, it ends over the composer, never on it
     term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -697,6 +705,37 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     assert!(rows[prompt - 2].contains('┘') && !rows[prompt].contains('│') && !rows[prompt - 1].contains('│'), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn help_groups_cover_each_command_once() {
+    let mut grouped: Vec<_> = help_commands().flat_map(|(_, commands)| commands.map(|(usage, _)| usage)).collect();
+    let mut choices: Vec<_> = COMMANDS.iter().map(|&(usage, _)| usage).collect();
+    grouped.sort_unstable();
+    choices.sort_unstable();
+    assert_eq!(grouped, choices);
+    assert_eq!(HELP_COMMAND_GROUPS.iter().map(|(_, names)| names.len()).sum::<usize>(), choices.len());
+}
+
+#[test]
+fn terminal_help_balances_rendered_rows_without_splitting_a_row() {
+    let app = app();
+    for width in [112, 120, 130, 148, 180, 220] {
+        let lines = app.keys_lines(width);
+        let mut bottom = [0; 2];
+        for (i, line) in lines.iter().enumerate() {
+            assert!(line.width() <= width, "{width}: {line:?}");
+            let text = line.to_string();
+            let half = width / 2;
+            if text.chars().take(half).any(|c| !c.is_whitespace()) {
+                bottom[0] = i;
+            }
+            if text.chars().skip(half).any(|c| !c.is_whitespace()) {
+                bottom[1] = i;
+            }
+        }
+        assert!(bottom[0].abs_diff(bottom[1]) <= 3, "{width}: {bottom:?}");
+    }
 }
 
 #[test]

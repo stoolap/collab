@@ -3123,24 +3123,22 @@ fn help_opens_the_keys_panel() {
     assert_eq!((&o["p"]["role"], &o["p"]["actions"]["outside"]), (&serde_json::json!("omp.overlay.hotkeys"), &serde_json::json!("close")));
     let help = o.to_string();
     assert!(help.contains("always allow, if the card offers it") && help.contains("Antigravity has no category breakdown"));
-    let groups = o["c"][0]["c"].as_array().unwrap();
-    let heads: Vec<&str> = groups.iter().map(|g| g["p"]["head"].as_str().unwrap()).collect();
-    // the commands in two halves side by side, under the keys
-    assert_eq!(heads, ["Writing", "Panels", "A member asks", "Rules", "Commands", ""]);
-    let count = |g: &serde_json::Value| g["c"][0]["c"].as_array().unwrap().len();
-    assert_eq!(count(&groups[4]) + count(&groups[5]), crate::tui::COMMANDS.len());
-    assert!(count(&groups[4]) - count(&groups[5]) <= 1);
-    let rows = groups[4]["c"][0]["c"].as_array().unwrap();
-    assert!(rows[0].to_string().contains("/help") && rows[1].to_string().contains("/status"), "{rows:?}");
-    // each group's keys start under its head by their own role, not tern's inner section body
-    assert!(groups.iter().all(|g| g["c"][0]["p"]["role"] == "collab.keys"));
-    assert!(SHEET.contains("[data-role='collab.keys'] { margin-top: 8px; }") && !SHEET.contains(".sf-section-body"));
+    let flow = &o["c"][0];
+    assert_eq!(flow["p"]["role"], "omp.hotkeys.flow");
+    let blocks = flow["c"].as_array().unwrap().iter().flat_map(|column| column["c"].as_array().unwrap());
+    let sections: Vec<_> = blocks.filter(|block| block["p"]["role"] == "omp.hotkeys.group").collect();
+    let heads: Vec<_> = sections.iter().map(|section| section["c"][0]["p"]["spans"][0]["t"].as_str().unwrap()).collect();
+    assert_eq!(heads, ["Writing", "Panels", "A member asks", "Group", "Members", "Tasks", "Session", "Rules"]);
+    for (section, first) in sections[3..7].iter().zip(["/help", "/model", "/task", "/restart"]) {
+        assert_eq!(section["c"].as_array().unwrap().len(), 2, "{section}");
+        assert!(section["c"][1].to_string().contains(first));
+    }
+    assert!(!SHEET.contains(".sf-section-body"));
     // what a rule is, in plain words, and where the rules and the always allowed are, for the person to edit
     // as JSON strings, so Windows' backslashes are escaped as in r
     let rules = serde_json::Value::from(app.paths.data.join(crate::rules::FILE).display().to_string()).to_string();
     let allowed = serde_json::Value::from(app.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string()).to_string();
-    let r = groups[3].to_string();
-    assert!(r.contains(&rules) && r.contains(&allowed) && r.contains("refuses a member's tool call") && r.contains("Bash | git stash pop"), "{r}");
+    assert!(help.contains(&rules) && help.contains(&allowed) && help.contains("refuses a member's tool call") && help.contains("Bash | git stash pop"));
     let s = o.to_string();
     assert!(s.contains(r#"{"t":"ctrl+t","s":"key"}"#) && s.contains("/restart"), "{s}");
     assert!(s.contains("/login [platform]"), "{s}");

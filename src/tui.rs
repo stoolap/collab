@@ -1292,6 +1292,42 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/web", "open this group in a browser"),
 ];
 
+// Help's reading order, separate from the slash picker's order.
+const HELP_COMMAND_GROUPS: &[(&str, &[&str])] = &[
+    ("Group", &["/help", "/status", "/recap", "/usage", "/uses", "/tape", "/web", "/copy", "/export"]),
+    (
+        "Members",
+        &["/model", "/effort", "/role", "/context", "/compact", "/rewind", "/clear", "/btw", "/stop", "/spawn", "/kill", "/rename", "/login", "/logout"],
+    ),
+    ("Tasks", &["/task", "/assign", "/review", "/plan-delegate", "/poll", "/vote", "/keep", "/merge", "/check"]),
+    ("Session", &["/restart", "/pause", "/resume", "/quit"]),
+];
+
+fn help_commands() -> impl Iterator<Item = (&'static str, impl Iterator<Item = (&'static str, &'static str)>)> {
+    HELP_COMMAND_GROUPS.iter().map(|&(head, names)| {
+        (
+            head,
+            names.iter().filter_map(|name| {
+                COMMANDS.iter().copied().find(|(usage, _)| usage.strip_prefix(*name).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')))
+            }),
+        )
+    })
+}
+
+/// The boundary between whole blocks nearest the middle of their total height.
+fn help_split(heights: impl Iterator<Item = usize> + Clone) -> usize {
+    let total: usize = heights.clone().sum();
+    let mut left = 0usize;
+    heights
+        .enumerate()
+        .min_by_key(|&(_, height)| {
+            let gap = (2 * left).abs_diff(total);
+            left += height;
+            gap
+        })
+        .map_or(0, |(i, _)| i)
+}
+
 /// The terminal's own keys, under tern's in its Help panel: what tern
 /// does with a click or its native editor.
 const TERM_KEYS: &[(&str, &str)] = &[
