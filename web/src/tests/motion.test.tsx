@@ -126,6 +126,22 @@ test("only the member card timer drops seconds at the minute boundary", () => {
   expect(times()).toEqual(["2m", "2m 00s", "2m 00s"]);
 });
 
+test("a new member card age resumes tenths after the local clock switches to minutes", () => {
+  vi.useFakeTimers();
+  const v = mount();
+  v.draw([{ ...node("member", "col", { item: "agent" }), c: [
+    { ...node("head", "row", { role: "collab.view.tray.head" }), c: [
+      node("time", "elapsed", { role: "collab.view.tray.time", age: 59_900 }),
+    ] },
+  ] }]);
+  tick(100);
+  expect(v.node("time").textContent).toBe("1m");
+  v.set("time", { age: 5000 }, 2, "s");
+  expect(v.node("time").textContent).toBe("5.0s");
+  tick(100);
+  expect(v.node("time").textContent).toBe("5.1s");
+});
+
 test("elapsed ticks from the age it got, counts down to zero, and waits while the document is hidden", () => {
   vi.useFakeTimers();
   const v = mount();

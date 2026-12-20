@@ -45,9 +45,10 @@ export function formatElapsed(ms: number, format: "short" | "clock" | "compact")
 }
 
 // Keep the pending tick on frame updates. Read the latest anchor when it fires.
-export function useNow(next: (now: number) => number | undefined, scheduleKey: number | undefined) {
+export function useNow(next: (now: number) => number | undefined, schedule: (now: number) => number | undefined) {
   const [now, setNow] = useState(Date.now);
   const active = next(now) !== undefined;
+  const scheduleKey = schedule(now);
   const nextWait = useEffectEvent(next);
   useEffect(() => {
     if (!active) return;
@@ -117,7 +118,7 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
     if (age < 0 && ms <= 0) return;
     const step = precision(ms);
     return age < 0 ? (ms % step || step) : step - (ms % step);
-  }, precision(Math.abs(age))));
+  }, at => precision(shown(clock(at)))));
   const ms = shown(now);
   const value = formatElapsed(ms, format);
   // Tern rolls the whole-second clock in the working row, not the card clocks or tenths.

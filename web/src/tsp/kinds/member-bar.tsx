@@ -52,7 +52,7 @@ function CacheGauge({ cache }: { cache: Record<string, unknown> }) {
     if (expiresAt === undefined) return;
     const left = expiresAt * 1000 - at;
     return left > 0 ? left % 60_000 || 60_000 : undefined;
-  }, expiresAt);
+  }, () => expiresAt);
   const left = expiresAt === undefined ? undefined : Math.max(0, expiresAt - now / 1000);
   const share = number(cache.share) ?? (left !== undefined && ttl ? left / ttl : undefined);
   // A warm cache lives out its time or reads a share of the input; any other is cold and its track is empty.
