@@ -635,7 +635,11 @@ fn a_full_context_is_compacted_before_the_next_request() {
     // with the member's instructions, tools and cache key
     assert_eq!(reqs[1]["parallel_tool_calls"], false);
     let input = reqs[1]["input"].as_array().unwrap();
-    assert_eq!(input.last().unwrap()["content"][0]["text"], SUMMARIZE);
+    let ask = input.last().unwrap()["content"][0]["text"].as_str().unwrap();
+    assert_eq!(ask, SUMMARIZE);
+    assert!(ask.contains("List the scratch directories and result or measurement files you created and still need."));
+    assert!(ask.contains("Give each absolute path with one line on what it holds."));
+    assert!(ask.contains("List the questions that you asked and that have no answer, by message ID."));
     assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
     for key in ["_instructions", "tools", "prompt_cache_key"] {
         assert_eq!(reqs[1][key], reqs[0][key], "{key}");

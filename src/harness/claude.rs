@@ -759,9 +759,11 @@ pub(crate) fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
 
 /// The /compact collab sends, with what its summary keeps: what is lost is
 /// read again after it, at a cost.
-const COMPACT: &str = "/compact Keep: the tasks you hold or review (ids, titles, state), your branch and what on it is not merged, \
-review findings not yet fixed, decisions the group made, and the files and line ranges you were working in. \
-Drop tool output already acted on.";
+const COMPACT: &str = "/compact List the tasks you own or review with their IDs, titles, and states. \
+Name your branch and its unmerged work. List review findings that are not fixed. Record group decisions. \
+List the files and line ranges you worked on. List the scratch directories and result or measurement files you created and still need. \
+Give each absolute path with one line on what it holds. List the questions that you asked and that have no answer, by message ID. \
+Drop tool output you already used.";
 
 /// Local approval notices for a Claude Code process.
 struct McpNotice {
@@ -2170,13 +2172,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn claude_compact_asks_for_artifacts_and_unanswered_questions() {
+        let wire = user(COMPACT).to_string();
+        assert!(wire.starts_with(r#"{"type":"user","message":{"role":"user","content":"/compact List the tasks you own"#));
+        assert!(wire.contains("List the scratch directories and result or measurement files you created and still need."));
+        assert!(wire.contains("Give each absolute path with one line on what it holds."));
+        assert!(wire.contains("List the questions that you asked and that have no answer, by message ID."));
+    }
+
     /// What collab wrote to Claude Code before the harness split, byte for
     /// byte: a changed message would be a changed prompt.
     #[test]
     fn claude_code_is_sent_what_it_was_before_the_split() {
         let line = |v: Value| v.to_string();
         assert_eq!(line(user("hi")), r#"{"type":"user","message":{"role":"user","content":"hi"}}"#);
-        assert!(line(user(COMPACT)).starts_with(r#"{"type":"user","message":{"role":"user","content":"/compact Keep: the tasks you hold"#));
         assert_eq!(line(interrupt()), r#"{"type":"control_request","request_id":"stop","request":{"subtype":"interrupt"}}"#);
         assert_eq!(line(set_mode("auto")), r#"{"type":"control_request","request_id":"mode","request":{"subtype":"set_permission_mode","mode":"auto"}}"#);
         let (input, rules) = (json!({"command": "ls"}), json!([{"type": "addRules"}]));
