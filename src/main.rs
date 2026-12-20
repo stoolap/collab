@@ -15,7 +15,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use collab::cli::{mcp_server, shim};
+use collab::cli::{locks, mcp_server, shim};
 use collab::harness::provider::Provider;
 use collab::platform::paths::Paths;
 use collab::runtime::agents::Options;
@@ -266,6 +266,24 @@ example:
     ("Tools", "mcp-server", "manage MCP servers for new member sessions", mcp_server::HELP),
     (
         "Tools",
+        "lock",
+        "run a command with a named resource lock",
+        "usage: collab lock NAME -- COMMAND [ARGS ...]\n\
+         Linux/macOS: wait for NAME under COLLAB_HOME and hold it until COMMAND ends.\n\
+         Use a harness background job if waiting plus work can exceed the foreground timeout.\n\
+         Only COMMAND holds the lock; it drops the lock if it exits before its children.\n\
+         Example: collab lock build -- sh -c 'cargo fmt --check && cargo nextest run'\n\
+         Run collab locks to see the holders.",
+    ),
+    (
+        "Tools",
+        "locks",
+        "list held resource locks",
+        "usage: collab locks\n\
+        List active resource locks under COLLAB_HOME on Linux and macOS.",
+    ),
+    (
+        "Tools",
         "main-flow",
         "show or set how this project advances main",
         "usage: collab main-flow [local|pr]\n\n\
@@ -405,7 +423,15 @@ fn main() -> ExitCode {
         unsafe { std::env::remove_var(tui::ResumeToken::ENV) };
         tui::ResumeToken::new(value)
     });
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    // A command's arguments are not collab flags. Keep their original bytes.
+    if let [cmd, rest @ ..] = args.as_slice()
+        && cmd == "lock"
+        && !matches!(rest, [flag] if flag == "-h" || flag == "--help")
+    {
+        return exit(locks::run(rest));
+    }
+    let args: Vec<String> = args.into_iter().map(|arg| arg.into_string().expect("command arguments must be UTF-8")).collect();
     let first = args.first().map(String::as_str);
     // help on a command: `collab help up`, `collab up --help`; else the list
     let help = match first {
@@ -446,6 +472,7 @@ fn main() -> ExitCode {
         Some("mcp") => mcp(&args[1..]),
         Some("mcp-server") => mcp_server::configure(&args[1..], || usage("mcp-server"), hidden_input),
         Some("main-flow") => main_flow(&args[1..]),
+        Some("locks") if args.len() == 1 => locks::list(),
         Some("screen") => screen(&args[1..]),
         Some("hook") if args.len() == 4 && args[3] == "--btw" => std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).map(|_| {
             println!(
@@ -477,6 +504,10 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    exit(result)
+}
+
+fn exit(result: std::io::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {

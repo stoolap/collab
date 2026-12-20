@@ -16,6 +16,7 @@
 //! shim a member starts, and `update`.
 
 pub mod doctor;
+pub mod locks;
 pub mod mcp_server;
 pub mod scratch;
 pub mod shim;

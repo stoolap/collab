@@ -374,7 +374,13 @@ collab status             # who is online, your unread messages, the board
 collab say @bob the build is green again
 collab read -n 50         # the latest messages, oldest first
 collab tasks              # the open and claimed tasks and polls
+collab lock build -- cargo build  # hold a named resource until the command ends
+collab locks              # list current holders under COLLAB_HOME (Linux/macOS)
 ```
+
+Use a harness background job if lock wait plus work can exceed its foreground timeout.
+The lock ends when the executed command exits, even if it leaves children running.
+For several steps under one lock, use `collab lock build -- sh -c 'cargo fmt --check && cargo nextest run'`.
 
 `collab serve` runs the group without a screen and starts no members;
 each MCP client joins with `collab mcp --as NAME`.
