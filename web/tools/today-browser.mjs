@@ -1332,7 +1332,7 @@ async function capturePanels(base, browser, corpus, shots) {
         const dot = time.querySelector('[role="img"][aria-label="Unread"]').getBoundingClientRect();
         return [dot.width, dot.height, line.height, dot.top - line.top];
       });
-      assert.deepEqual(await checkDot(cedar), [10, 10, 20, 5]);
+      assert.deepEqual(await checkDot(cedar), [9, 9, 20, 5.5]);
       assert.equal(await cedar.locator(".cb-inbox-item-name").evaluate(el => getComputedStyle(el).fontWeight), "600");
       const answer = panel.getByRole("option").filter({ hasText: "The morning and afternoon exports agree." });
       assert.equal(await answer.locator(".cb-inbox-item-name").evaluate(el => getComputedStyle(el).fontWeight), "400");
@@ -1352,7 +1352,7 @@ async function capturePanels(base, browser, corpus, shots) {
           });
           assert.equal(coords.overflow, 0, "the time and the tag fit on the first line");
           assert.ok(coords.align < 1, "the tag and time have the same center line");
-          assert.deepEqual(await checkDot(row), [10, 10, 20, 5]);
+          assert.deepEqual(await checkDot(row), [9, 9, 20, 5.5]);
         }
       };
       // every row is as tall as a two-line preview, whatever its text fills
