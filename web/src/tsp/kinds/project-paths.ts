@@ -35,7 +35,7 @@ export function looksLikeFile(value: string, project?: ProjectEntries) {
   const suffix = fileLocation.exec(value);
   const path = suffix ? value.slice(0, suffix.index) : value;
   const bare = !path.includes("/");
-  if (bare && !project?.entries?.has(path)) return false;
+  if (bare && (!project?.entries?.has(path) || (!suffix && !fileName.test(path)))) return false;
   if (!path || /[:@\\<>|*]/.test(path) || numberLike.test(path)) return false;
   if (bare || suffix || fileName.test(path)) return true;
   if (!project?.entries) return false;

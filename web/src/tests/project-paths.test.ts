@@ -47,7 +47,7 @@ test("extensionless paths with a slash need a known first part", () => {
   expect(looksLikeFile("/outside/src/tui/tsp", project)).toBe(false);
 });
 
-test("a bare name needs an exact root listing match, even in code or with a line number", () => {
+test("a bare name needs a file hint and an exact root listing match", () => {
   const names = ["v.s", "e.g", "i.e", "vb.dir", "Node.js", "chat.css"];
   const files = ["AGENTS.md", "Cargo.toml", "AGENTS.md:12"];
   const project = { root, entries: new Set(["AGENTS.md", "Cargo.toml"]) };
@@ -55,4 +55,13 @@ test("a bare name needs an exact root listing match, even in code or with a line
   expect(fileReferences(files.join(" "), { root })).toEqual([]);
   for (const value of names) expect(looksLikeFile(value, project), value).toBe(false);
   for (const value of files) expect(looksLikeFile(value, project), value).toBe(true);
+});
+
+test("a period elsewhere in prose does not turn ordinary words into links", () => {
+  const project = { root, entries: new Set(["tests", "release"]) };
+  for (const prose of ["Run tests before release.", "Run tests before release"]) {
+    expect(fileReferences(prose, project)).toEqual([]);
+  }
+  expect(looksLikeFile("tests", project)).toBe(false);
+  expect(fileReferences("Open ./tests.", project).map(part => part.value)).toEqual(["./tests"]);
 });
