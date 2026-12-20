@@ -2104,7 +2104,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     for (const paint of reader.paints) {
       assert.equal(paint.edgeWidth, "0px", `the dock's permission has no outline at ${width}px`);
       assert.match(paint.fill, /^rgb\(/, `the dock's permission is opaque, so the stream behind it does not show: ${paint.fill}`);
-      assert.notEqual(paint.shadow, "none", `the dock's permission keeps the composer's soft edge at ${width}px`);
+      assert.notEqual(paint.shadow, "none", `the dock's permission keeps its shadow at ${width}px`);
       assert.equal(paint.rule, "1px", `a thin line runs under the permission's head at ${width}px`);
       assert.equal(paint.quiet, "rgba(0, 0, 0, 0)", "Deny remains quiet");
       assert.notEqual(paint.secondary, paint.quiet, "Always keeps the plain button fill, as in Tern");
@@ -2151,7 +2151,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     await evaluate(`window.drawRecording(${JSON.stringify(rest)}, null, ${dark}, true)`);
     const scene = `composer-shadow-rest-${dark ? "dark" : "light"}`;
     if (shots) await capture(scene);
-    await verifyComposerShadowPixels({ evaluate, send }, scene);
+    await verifyComposerShadowPixels({ evaluate, send }, scene, dark);
   }
   await verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords);
   const clockRecords = structuredClone(dockRecords);
@@ -2322,8 +2322,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     assert.ok(trayShadow !== "none" && depth !== "none" && trayShadow !== depth);
     assert.deepEqual(tray, { border: "rgba(0, 0, 0, 0)", width: "1px", shadow: trayShadow },
       "the open tray draws its edge and depth together as a shadow");
-    assert.deepEqual(composer, { border: edge, width: "1px", shadow: depth },
-      "the composer keeps its faint border and uses only the soft depth shadow");
+    assert.deepEqual([composer.border, composer.width], [edge, "1px"], "the composer keeps its faint border");
     const colors = await evaluate(`(async () => {
       const extras = 'dock.line.bar.extras';
       window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
@@ -2647,14 +2646,14 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   console.log("Chromium: the composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
 }
 
-async function verifyComposerShadowPixels({ evaluate, send }, scene, folded = false) {
+async function verifyComposerShadowPixels({ evaluate, send }, scene, dark, folded = false) {
   const composer = `document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-composer-part="composer"]')`;
   const { points, grid } = await evaluate(`(() => {
     const el = ${composer};
     const { left, right, top, bottom, width } = el.getBoundingClientRect();
     const scale = devicePixelRatio, x = Math.floor((left + right) / 2 * scale), y = Math.floor((top + bottom) / 2 * scale);
     return { points: [[x, Math.floor(top * scale) - 1], [Math.floor(left * scale) - 1, y],
-      [Math.ceil(right * scale), y], [x, Math.ceil(bottom * scale)]],
+      [Math.ceil(right * scale), y], [x, Math.ceil(bottom * scale)], [x, Math.floor(bottom * scale) - scale - 1]],
       grid: getComputedStyle(el.parentElement).display === 'grid' && Math.abs(el.parentElement.getBoundingClientRect().width - width) < 1 };
   })()`);
   if (folded) assert.ok(grid, `${scene}: the folded dock is as wide as the composer`);
@@ -2662,8 +2661,14 @@ async function verifyComposerShadowPixels({ evaluate, send }, scene, folded = fa
   await evaluate(`void (${composer}.style.boxShadow = 'none')`);
   const plain = await screenshotPixels({ evaluate, send }, points);
   await evaluate(`${composer}.style.removeProperty('box-shadow')`);
-  assert.equal(shadow[0], plain[0], `${scene}: no shadow above the composer`);
-  assert.ok(shadow.slice(1).every((pixel, i) => pixel < plain[i + 1]), `${scene}: shadow paints left, right and below (${shadow} vs ${plain})`);
+  if (dark) {
+    assert.deepEqual(shadow.slice(0, 4), plain.slice(0, 4), `${scene}: dark theme has no exterior shadow`);
+    assert.ok(shadow[4] > plain[4], `${scene}: the inner edge catches light (${shadow} vs ${plain})`);
+  } else {
+    assert.equal(shadow[0], plain[0], `${scene}: no shadow above the composer`);
+    assert.ok(shadow.slice(1, 4).every((pixel, i) => plain[i + 1] - pixel > 0 && plain[i + 1] - pixel <= 12),
+      `${scene}: a faint shadow paints left, right and below (${shadow} vs ${plain})`);
+  }
 }
 
 async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords) {
@@ -2715,7 +2720,7 @@ async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords)
       }
       if (shots) await capture(name);
       if (width === 800 && (scene === 'open' || scene === 'working'))
-        await verifyComposerShadowPixels({ evaluate, send }, name, scene === 'working');
+        await verifyComposerShadowPixels({ evaluate, send }, name, dark, scene === 'working');
     }
   }
   console.log('Chromium: folded indicators and the task label share one row above the composer');

@@ -86,11 +86,14 @@
 .cb-reader [data-composer-part="composer"] {
   border-color: var(--theme-line);
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill);
-  box-shadow: var(--theme-raised-surface-depth);
+  box-shadow: var(--theme-composer-shadow);
   /* Let the depth paint below and beside the box, not over the rows above it. */
   clip-path: inset(0 calc(-1 * var(--theme-space-24)) calc(-1 * var(--theme-space-24)));
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
+}
+.cb-reader[data-theme="dark"] [data-composer-part="composer"] {
+  box-shadow: var(--theme-composer-shadow-dark);
 }
 .cb-reader [data-composer-part="composer"] .cb-editor { background: none; }
 .cb-reader [data-composer-part="composer"] .cb-editor.focused { box-shadow: none; }
