@@ -10,7 +10,7 @@ import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
-import { connectionPanel } from "./connection";
+import { connectionLogo, connectionPanel } from "./connection";
 import programCss from "./program.css?inline";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
@@ -19,6 +19,12 @@ if (navigator.vendor === "Apple Computer, Inc." && navigator.platform === "MacIn
   root.setAttribute("data-desktop-apple-webkit", "");
 }
 const panel = document.querySelector<HTMLElement>("#connection")!;
+const reconnect = document.querySelector<HTMLDialogElement>("#reconnect")!;
+const reconnectTime = document.querySelector<HTMLElement>("#reconnect-time")!;
+const reconnectLogo = reconnect.querySelector<HTMLElement>(".connection-logo")!;
+reconnectLogo.append(panel.querySelector(".connection-logo svg")!.cloneNode(true));
+connectionLogo(reconnectLogo);
+reconnect.addEventListener("cancel", event => event.preventDefault());
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const offer = document.querySelector<HTMLElement>("#offer")!;
 const offerText = document.querySelector<HTMLElement>("#offer-text")!;
@@ -28,9 +34,12 @@ const storage = "collab-web.1 key";
 const viewStorage = "collab-web.1 position";
 const composer = "dock.line.ed", reply = "layer.inbox.foot", answer = "dock.question.body.other";
 
-let view: ReturnType<typeof mountTsp> | undefined;
+type View = { term: ReturnType<typeof mountTsp>; host: HTMLElement; stopSending(): void };
+let view: View | undefined;
+let displayed: View | undefined;
 let wire: TerminalWire | undefined;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 let disconnectedPosition: Position | undefined;
 let initialPosition: Position | undefined;
 let attachments: Attachments | undefined;
@@ -142,22 +151,55 @@ offerLater.addEventListener("click", () => {
   notices.notNow();
   hideOffer();
 });
-const back = () => { if (!surface.hidden && notices.back()) showOffer(); };
+const back = () => { if (!surface.hidden && !surface.inert && notices.back()) showOffer(); };
 addEventListener("focus", back);
 
-function closeSurface() {
+function disposeView(view: View | undefined) {
+  view?.term.dispose();
+  view?.host.remove();
+}
+
+function stopTransport() {
   const interrupted = attachments?.cancel();
   attachments = undefined;
   wire = undefined;
-  view?.dispose();
+  view?.stopSending();
+  if (view !== displayed) disposeView(view);
   view = undefined;
+  notices.close();
+  return interrupted;
+}
+
+function lockSurface() {
+  if (reconnect.open) return;
+  surface.inert = offer.inert = true;
+  const started = performance.now();
+  const tick = () => {
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    reconnectTime.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  };
+  tick();
+  reconnect.showModal();
+  reconnectTimer = setInterval(tick, 1000);
+}
+
+function unlockSurface() {
+  clearInterval(reconnectTimer);
+  surface.inert = offer.inert = false;
+  reconnect.close();
+}
+
+function closeSurface() {
+  const interrupted = stopTransport();
+  disposeView(displayed);
+  displayed = undefined;
   clearTimeout(noticeTimer);
   notice.hidden = true;
   offer.hidden = true;
   keepClear.disconnect();
-  notices.close();
   root.removeAttribute("data-live-connected");
   surface.hidden = true;
+  unlockSurface();
   panel.hidden = false;
   if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
 }
@@ -169,13 +211,24 @@ try { saved = sessionStorage.getItem(storage); } catch { /* The active link can 
 
 const connection = connectionPanel(panel, value => link.pair(value), () => location.reload());
 const link = new LiveLink(endpoint, saved, {
-  status: connection.status,
+  status(state, text) {
+    if (displayed && state === "retrying") { lockSurface(); return; }
+    if (displayed && state === "connecting") return;
+    if (displayed) closeSurface();
+    connection.status(state, text);
+  },
   open(access, preview, projectAccess) {
     connection.hide();
     root.setAttribute("data-live-connected", "");
     surface.hidden = false;
-    const position = initialPosition;
-    initialPosition = disconnectedPosition = undefined;
+    const replacing = displayed !== undefined;
+    const position = replacing ? disconnectedPosition : initialPosition;
+    initialPosition = undefined;
+    const host = document.createElement("div");
+    host.className = "live-view";
+    host.toggleAttribute("data-staging", replacing);
+    surface.append(host);
+    let forward = link.send.bind(link);
     let greeted = false;
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
@@ -184,7 +237,15 @@ const link = new LiveLink(endpoint, saved, {
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
-    const term = mountTsp(surface, { position, reader: true, roles, css: programCss,
+    const term = mountTsp(host, { position, reader: true, roles, css: programCss,
+      firstDraw: replacing ? () => {
+        disposeView(displayed);
+        displayed = next;
+        disconnectedPosition = undefined;
+        host.removeAttribute("data-staging");
+        unlockSurface();
+        if (shown()) placeNotice();
+      } : undefined,
       rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail",
         notificationSwitch: notifySwitch(notices, hideOffer) },
       panelWidthKey: "collab-web.1 panel widths",
@@ -205,23 +266,25 @@ const link = new LiveLink(endpoint, saved, {
         if (message.verb === "r" && message.body.r === "hello") {
           if (greeted) return;
           greeted = true;
-          link.send(terminalInput({ verb: "r", body: { ...message.body, term: "collab-web" } }));
+          forward(terminalInput({ verb: "r", body: { ...message.body, term: "collab-web" } }));
         } else {
           if (message.verb === "e" && "id" in message.body && typeof message.body.id === "string") {
             const id = message.body.id;
             const field = message.body.ev === "send" ? id : id === "dock.line.bar.send" ? composer : id === "dock.question.foot.save" ? answer : undefined;
             if (field && images.wait(field)) return;
           }
-          link.send(terminalInput(message));
+          forward(terminalInput(message));
         }
       },
     });
-    view = term;
+    const next: View = { term, host, stopSending: () => { forward = () => {}; } };
+    view = next;
+    if (!replacing) displayed = next;
     wire = new TerminalWire({
       message: message => term.accept(message),
       async clipboard(text) {
         try { await navigator.clipboard.writeText(text); }
-        catch { if (view === term) showNotice("Could not copy to the clipboard. Check browser permissions."); }
+        catch { if (view === next) showNotice("Could not copy to the clipboard. Check browser permissions."); }
       },
       error: showNotice,
       status: status => notices.status(status),
@@ -232,8 +295,10 @@ const link = new LiveLink(endpoint, saved, {
   attachmentStopped() { attachments?.cancel("Image upload stopped. Your draft is unchanged."); },
   bytes: bytes => wire?.feed(bytes),
   closed() {
-    disconnectedPosition = view?.position();
-    closeSurface();
+    if (!displayed) return;
+    if (!reconnect.open) disconnectedPosition = displayed.term.position();
+    const interrupted = stopTransport();
+    if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
   },
   key(value) {
     try {

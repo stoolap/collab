@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Surface } from "../engine";
@@ -110,6 +111,8 @@ interface Options {
   foldWork?: boolean;
   foldThinking?: boolean;
   position?: Position;
+  /** Runs once after the first nonempty frame draws, before restoring the position. */
+  firstDraw?: () => void;
   /** Center inline transcripts and keep the editor visible in their dock. */
   reader?: boolean;
   rail?: RailOptions;
@@ -131,6 +134,11 @@ interface Mounted {
 
 let nextScope = 0;
 
+function FirstDraw({ draw }: { draw(): void }) {
+  useLayoutEffect(() => { queueMicrotask(draw); }, [draw]);
+  return null;
+}
+
 /** Mount one program. The caller owns TSP transport, not region layout. */
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
@@ -147,6 +155,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   let greeted = false;
   let listening = 0;
   let position = options.position;
+  let firstDraw = options.firstDraw;
   const send = (body: SurfaceEvent | TerminalEvent) => options.send({ verb: "e", body });
   const reports = terminalReports(host, send);
   const ack = (sf: string, s: number) => send({ ev: "ack", sf, s });
@@ -157,18 +166,26 @@ export function mountTsp(host: HTMLElement, options: Options) {
     write: data => options.send({ verb: "k", body: { data } }),
   };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
+  const restore = (view: Mounted) => {
+    if (position?.surface !== view.store.surface.id || !view.host.isConnected) return;
+    const saved = position;
+    position = undefined;
+    const focus = restorePosition(view.shadow, view.store, saved);
+    if (focus && !view.firstFocusSeen) view.restoredFocus = focus;
+  };
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <ImagePathLoader.Provider value={options.imagePath}>
       <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} version={version} fold={fold} reveal={view.reveal} reader={options.reader} rail={options.rail}
         panelWidthKey={options.panelWidthKey} fileView={options.fileView} />
     </ImagePathLoader.Provider>
-    {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
-      if (!position || !view.host.isConnected) return;
-      const saved = position;
-      position = undefined;
-      const focus = restorePosition(view.shadow, view.store, saved);
-      if (focus && !view.firstFocusSeen) view.restoredFocus = focus;
-    } : undefined} />}
+    {firstDraw && view.store.surface.sequence > 0 && <FirstDraw draw={() => {
+      if (!firstDraw || !view.host.isConnected) return;
+      const ready = firstDraw;
+      firstDraw = undefined;
+      ready();
+      restore(view);
+    }} />}
+    {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => restore(view) : undefined} />}
   </BlobContext.Provider>);
   const theme = (value: boolean) => {
     if (dark === value) return;

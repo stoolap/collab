@@ -103,7 +103,7 @@ async function runChecks() {
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
     if (kinds[0] === "--connection") {
       const { verifyConnection } = await import("./connection-browser.mjs");
-      return verifyConnection(base, browser, shots);
+      return verifyConnection(base, browser, corpus, shots);
     }
     if (kinds[0] === "--branch") {
       const { verifyCommitIds } = await import("./branch-browser.mjs");

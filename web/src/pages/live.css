@@ -25,7 +25,25 @@ body { margin: 0; background-color: var(--page); }
 /* Safari can use the body color for its toolbar. Keep the live surface page-colored. */
 :root[data-live-connected] > body { background-color: var(--theme-docked-panel); }
 :root[data-live-connected][data-desktop-apple-webkit] > body { background-color: var(--theme-safari-body); }
-#surface { --collab-brand: var(--theme-brand); height: 100dvh; background-color: var(--page); }
+#surface { --collab-brand: var(--theme-brand); display: grid; height: 100dvh; background-color: var(--page); }
+.live-view { grid-area: 1 / 1; min-width: 0; min-height: 0; }
+.live-view[data-staging] { visibility: hidden; }
+#reconnect {
+  --connection-logo-size: 24px;
+  inset: calc(var(--theme-member-bar-height) + var(--theme-space-12)) 0 auto;
+  margin: 0 auto;
+  align-items: center;
+  gap: var(--theme-space-10);
+  padding: var(--theme-space-8) var(--theme-space-12);
+  border: 0;
+  border-radius: var(--theme-radius-card);
+  background: var(--floating);
+  color: var(--ink);
+  box-shadow: var(--theme-light-card-shadow);
+}
+#reconnect[open] { display: flex; }
+#reconnect::backdrop { background: color-mix(in srgb, var(--page) 60%, transparent); }
+#reconnect p { margin: 0; color: var(--muted); font-size: var(--theme-badge-size); }
 .connection-logo svg { display: block; width: var(--connection-logo-size, 80px); height: auto; }
 .connection-logo circle { fill: var(--theme-connection-dot); }
 .connection-logo circle[data-lit] { fill: var(--theme-brand); }

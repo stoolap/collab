@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { createHmac } from "node:crypto";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function verifyConnection(base, browser, shots) {
+export async function verifyConnection(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
   for (const colorScheme of ["light", "dark"]) {
     const page = await browser.newPage({ viewport: { width: 720, height: 480 }, colorScheme });
@@ -30,7 +31,7 @@ export async function verifyConnection(base, browser, shots) {
       const firstDot = page.locator(".connection-logo circle").first();
       const animation = () => firstDot.evaluate(dot => getComputedStyle(dot).animationName);
       assert.equal(await animation(), "connection-bloom");
-      await page.locator(".connection-logo").evaluate(logo => {
+      await page.locator("#connection .connection-logo").evaluate(logo => {
         for (const animation of logo.getAnimations({ subtree: true })) {
           animation.pause();
           animation.currentTime = 450;
@@ -52,7 +53,7 @@ export async function verifyConnection(base, browser, shots) {
       await input.pressSequentially("902");
       await state("checking");
       assert.deepEqual(received, [{ t: "code", code: "417902" }]);
-      assert.equal(await page.locator(".connection-logo svg").evaluate(logo => getComputedStyle(logo).animationName), "connection-turn");
+      assert.equal(await page.locator("#connection .connection-logo svg").evaluate(logo => getComputedStyle(logo).animationName), "connection-turn");
       await capture("checking");
       await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
       reply({ t: "no", why: "wrong", left: 3 });
@@ -85,4 +86,133 @@ export async function verifyConnection(base, browser, shots) {
     }
   }
   console.log("Chromium: connection states, reduced motion, code entry, retry button and 360×480 layout passed in both themes");
+  for (const scheme of ["light", "dark"]) {
+    const scene = scheme === "dark" ? "paper-kite-inbox.tsp" : "paper-kite-live.tsp";
+    await verifyReconnect(base, browser, await readFile(join(corpus, scene)), shots, scheme);
+  }
+  console.log("Chromium: the dropped view stays locked until the new frame restores its scroll; a final close clears the page");
+}
+
+async function verifyReconnect(base, browser, recording, shots, colorScheme) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 720 }, colorScheme, reducedMotion: "reduce" });
+  const key = "a".repeat(64), nonce = "b".repeat(64), version = "c".repeat(64);
+  const peers = [];
+  const outgoing = [];
+  let resumed = 0;
+  try {
+    page.setDefaultTimeout(5000);
+    const faults = [];
+    page.on("pageerror", error => faults.push(error.message));
+    await page.routeWebSocket("**/live", socket => {
+      peers.push(socket);
+      const reply = data => socket.send(JSON.stringify(data));
+      socket.onMessage(data => {
+        if (typeof data !== "string") { outgoing.push(data.toString()); return; }
+        const message = JSON.parse(data);
+        if (message.t === "code") {
+          reply({ t: "open", key });
+          socket.send(recording);
+        } else if (message.t === "resume") {
+          if (peers.length > 3) return;
+          const mac = createHmac("sha256", Buffer.from(key, "hex")).update("collab-web.1 server\0")
+            .update(Buffer.from(message.c + nonce, "hex")).update(new URL(base).host).update(Buffer.from(version, "hex")).digest("hex");
+          reply({ t: "proof", s: nonce, mac });
+        } else if (message.t === "answer") {
+          reply({ t: "open" });
+          resumed++;
+        }
+      });
+      reply({ t: "hello", page: version });
+    });
+    await page.goto(`${base}/live.html`);
+    await page.locator("#code").fill("123456");
+    const surface = page.locator("#surface");
+    const reader = surface.locator(".cb-reader[data-mode=inline]");
+    const viewport = reader.locator(".cb-main-viewport");
+    const reconnect = page.locator("#reconnect");
+    await viewport.waitFor();
+    if (colorScheme === "dark") await reader.locator('[data-id="layer.inbox"]').waitFor();
+    const point = await viewport.boundingBox();
+    await page.mouse.move(point.x + point.width / 2, point.y + 110);
+    await page.mouse.wheel(0, -120);
+    await reader.locator(".cb-main-viewport:not([data-following])").waitFor();
+    const scroll = () => viewport.evaluate(pane => pane.scrollTop);
+    const reading = await scroll();
+    assert.ok(reading > 0, "the scene can scroll in both directions");
+    const old = await viewport.elementHandle();
+    await peers[0].close({ code: 4002 });
+    await reconnect.waitFor();
+    assert.equal(await reconnect.getByRole("status").innerText(), "Connection lost");
+    assert.equal(await surface.evaluate(el => el.inert), true);
+    await page.locator("#reconnect-time").filter({ hasText: "0:01" }).waitFor();
+    assert.equal(resumed, 1, "the retry has authenticated but has not yet sent its first frame");
+    assert.equal(await old.evaluate(el => el.isConnected), true);
+    await viewport.evaluate(el => el.focus());
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("a");
+    await page.mouse.click(point.x + 20, point.y + 100);
+    await page.mouse.wheel(0, -100);
+    assert.equal(await old.evaluate(el => el.getRootNode().activeElement), null);
+    assert.equal(await scroll(), reading);
+    assert.equal(outgoing.some(packet => packet === "a"), false);
+    assert.equal(await reconnect.isVisible(), true);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await reconnect.locator(".connection-logo").evaluate(logo => {
+      for (const animation of logo.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = 450;
+      }
+    });
+    await page.screenshot({ path: join(shots, `connection-retrying-${colorScheme}.png`) });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+
+    peers[1].send(recording);
+    await reconnect.waitFor({ state: "hidden" });
+    assert.equal(await surface.evaluate(el => el.inert), false);
+    assert.equal(await old.evaluate(el => el.isConnected), false);
+    assert.ok(Math.abs(await scroll() - reading) <= 1, "the retry restores the reading position");
+    // A local modal stays in its own top layer until the replacement frame arrives.
+    await viewport.evaluate(el => {
+      const modal = document.createElement("dialog");
+      const button = document.createElement("button");
+      button.textContent = "Local dialog action";
+      el.getRootNode().append(modal);
+      modal.append(button);
+      modal.showModal();
+    });
+    const offer = page.locator("#offer");
+    await offer.evaluate(el => { el.hidden = false; });
+    await peers[1].close({ code: 4002 });
+    await reconnect.waitFor();
+    assert.equal(await offer.evaluate(el => el.inert), true);
+    const localModal = page.locator(".live-view dialog");
+    assert.equal(await localModal.evaluate(el => el.open), true);
+    await localModal.getByText("Local dialog action").evaluate(el => el.focus());
+    assert.equal(await localModal.evaluate(el => el.contains(el.getRootNode().activeElement)), false);
+    assert.equal(await reconnect.evaluate(el => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }), true, "the retry capsule is above the local modal");
+    await page.locator(".live-view[data-staging]").waitFor({ state: "attached" });
+    assert.equal(resumed, 2);
+    peers[2].send(recording);
+    await reconnect.waitFor({ state: "hidden" });
+    assert.equal(await localModal.count(), 0);
+    assert.equal(await surface.locator(".live-view").count(), 1, "each retry discards the prior view");
+    assert.ok(Math.abs(await scroll() - reading) <= 1, "a second retry restores the same position");
+    await peers[2].close({ code: 4002 });
+    await reconnect.waitFor();
+    await page.waitForFunction(() => document.querySelector("#reconnect-time").textContent === "0:01");
+    const rejected = colorScheme === "dark";
+    await peers[3].close({ code: rejected ? 4004 : 4001 });
+    await page.getByRole("heading", { name: rejected ? "Your group is not at this address" : "The group has ended" }).waitFor();
+    assert.equal(await reconnect.isVisible(), false);
+    assert.equal(await surface.isVisible(), false);
+    assert.equal(await reader.count(), 0);
+    assert.equal(await offer.isVisible(), false);
+    assert.deepEqual(faults, []);
+  } finally {
+    await page.close();
+  }
 }
