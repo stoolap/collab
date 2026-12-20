@@ -22,6 +22,10 @@ pub(super) use review::ReviewDraft;
 /// and the Tasks sheet's line where its button would be.
 pub(super) const ONE_MEMBER: &str = "No other member can review a plan. Delegation does not replace user approval in a one-member group.";
 
+pub(super) fn task_criteria(text: &str) -> String {
+    text.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 #[derive(Default)]
 pub(super) struct State {
     /// The /btw threads still running when the group closes.
@@ -952,7 +956,7 @@ impl App {
                 let (title, rest) = if title.trim() == "--" { ("", text) } else { (title, rest) };
                 let title = Some(title.trim()).filter(|title| !title.is_empty());
                 let (separator, criteria) = rest.split_once('\n').unwrap_or((rest, ""));
-                let accept = (separator.trim() == "--").then(|| criteria.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n"));
+                let accept = (separator.trim() == "--").then(|| task_criteria(criteria));
                 if (!rest.is_empty() && accept.is_none()) || (title.is_none() && accept.is_none()) {
                     return self.command_reply("Use /task-edit <task id> [title]. To replace criteria, add -- on its own line above the new criteria.".into());
                 }
@@ -963,20 +967,31 @@ impl App {
     }
 
     fn change_person_task(&mut self, id: i64, change: crate::runtime::hub::PersonTaskChange<'_>) {
-        let drop = matches!(change, crate::runtime::hub::PersonTaskChange::Drop(_));
-        match self.hub.person_task_change(id, &self.opts.human, change) {
-            Ok(Ok(reply)) => {
-                self.command_reply(reply);
-                if drop {
-                    use crate::runtime::server::{parts_finished, task_wait_closed};
-                    if let Err(e) = task_wait_closed(&self.hub, id).and_then(|()| parts_finished(&self.hub, &self.paths.root, id)) {
-                        self.error(format!("Task {id} was dropped. Could not notify waiting tasks: {e}"));
-                    }
-                }
-            }
-            Ok(Err(reason)) => self.command_reply(reason),
+        match self.apply_person_task_change(id, change, (None, None)) {
+            Ok(Ok(reply) | Err(reply)) => self.command_reply(reply),
             Err(e) => self.error(format!("Could not change task {id}: {e}")),
         }
+    }
+
+    pub(super) fn apply_person_task_change(
+        &mut self,
+        id: i64,
+        change: crate::runtime::hub::PersonTaskChange<'_>,
+        base: (Option<&str>, Option<&str>),
+    ) -> stoolap::Result<Result<String, String>> {
+        let drop = matches!(change, crate::runtime::hub::PersonTaskChange::Drop(_));
+        let result = if base == (None, None) {
+            self.hub.person_task_change(id, &self.opts.human, change)
+        } else {
+            self.hub.person_task_change_from(id, &self.opts.human, change, base)
+        };
+        if drop && matches!(result, Ok(Ok(_))) {
+            use crate::runtime::server::{parts_finished, task_wait_closed};
+            if let Err(e) = task_wait_closed(&self.hub, id).and_then(|()| parts_finished(&self.hub, &self.paths.root, id)) {
+                self.error(format!("Task {id} was dropped. Could not notify waiting tasks: {e}"));
+            }
+        }
+        result
     }
 
     pub(super) fn assign(&mut self, rest: &str) {

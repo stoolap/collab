@@ -22,6 +22,15 @@ pub(crate) enum PersonTaskChange<'a> {
     Reopen(&'a str),
 }
 
+pub(crate) fn person_task_actions(status: &str) -> &'static [&'static str] {
+    match status {
+        "open" => &["edit", "drop"],
+        "claimed" => &["edit", "drop", "reopen"],
+        "dropped" => &["reopen"],
+        _ => &[],
+    }
+}
+
 pub(super) fn keep_source<'a>(title: &'a str, before: &str) -> Result<Cow<'a, str>, &'static str> {
     // Older titles can name the source anywhere.
     fn sources(title: &str) -> impl Iterator<Item = &str> {
@@ -43,21 +52,35 @@ pub(super) fn keep_source<'a>(title: &'a str, before: &str) -> Result<Cow<'a, st
 impl Hub {
     /// One change and one notice, under the same writer lock and transaction.
     pub(crate) fn person_task_change(&self, id: i64, person: &str, change: PersonTaskChange<'_>) -> stoolap::Result<Result<String, String>> {
+        self.person_task_change_from(id, person, change, (None, None))
+    }
+
+    pub(crate) fn person_task_change_from(
+        &self,
+        id: i64,
+        person: &str,
+        change: PersonTaskChange<'_>,
+        base: (Option<&str>, Option<&str>),
+    ) -> stoolap::Result<Result<String, String>> {
         use PersonTaskChange::*;
         let stopped = || Ok(Err("The task change was stopped before it was saved.".into()));
         let Some(mut st) = self.lock_until(&self.state, || self.is_stopping()) else { return stopped() };
         let Some((status, owner, before, _)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
-        let (verb, allowed) = match change {
-            Edit { .. } => ("edit", matches!(status.as_str(), "open" | "claimed")),
-            Drop(_) => ("drop", matches!(status.as_str(), "open" | "claimed")),
-            Reopen(_) => ("reopen", matches!(status.as_str(), "claimed" | "dropped")),
+        let verb = match change {
+            Edit { .. } => "edit",
+            Drop(_) => "drop",
+            Reopen(_) => "reopen",
         };
-        if !allowed {
+        if !person_task_actions(&status).contains(&verb) {
             return Ok(Err(format!("Cannot {verb} task {id}: it is {status}.")));
         }
         let notice = |step| About { whom: owner.clone(), ..About::of(person, Some(id), Some(step)) };
         let (kind, body, about, reply) = match change {
             Edit { title, accept } => {
+                let old = st.session.accept(id)?;
+                if base.0.is_some_and(|s| s != before) || base.1.is_some_and(|s| s != old) {
+                    return Ok(Err("The task changed while you edited it. Copy your draft before you close the form.".into()));
+                }
                 if title.is_some_and(|s| s.trim().is_empty() || s.contains(['\r', '\n'])) {
                     return Ok(Err("Enter a title on one line.".into()));
                 }
@@ -65,7 +88,6 @@ impl Hub {
                     Ok(title) => title.unwrap_or(Cow::Borrowed(&before)),
                     Err(reason) => return Ok(Err(reason.into())),
                 };
-                let old = st.session.accept(id)?;
                 let accept = accept.unwrap_or(&old);
                 let required = st.session.review_accept(id, &old)?;
                 if let Some(line) = required.lines().find(|line| !accept.lines().any(|a| a == *line)) {

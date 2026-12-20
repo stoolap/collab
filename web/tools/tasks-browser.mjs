@@ -21,7 +21,10 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     accept: [{ line: "Keep the Tern frame the same." }, { line: "$ cargo nextest run", passed: row.state === "merged" }],
     history: [{ id: 19, actor: "cedar", step: "claim", at }, { id: 18, actor: "maple", step: "task", at: at - 780 }],
     parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait }) => ({ id, parent, title, state, owner, wait })) : [],
-    actions: ["export", "copy", ...(row.state === "review" ? ["approve", "send-back"] : row.state === "open" && !row.wait ? ["assign"] : [])],
+    editTitle: row.title,
+    editAccept: "Keep the Tern frame the same.\n$ cargo nextest run",
+    actions: ["export", "copy", ...(row.state === "review" ? ["approve", "send-back"] : row.state === "open" && !row.wait ? ["assign"] : []),
+      ...(["open", "work"].includes(row.state) ? ["edit", "drop"] : []), ...(["work", "dropped"].includes(row.state) ? ["reopen"] : [])],
   });
   const strip = `${layer}.member-bar.tasks`;
   const checklist = { id: strip, k: "checklist", p: { taskLinks: true, mode: "topbar", phases: [{ id: "tasks", items: [
@@ -49,8 +52,8 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     assert.equal(last?.act, act);
     if (value !== undefined) assert.equal(last.value, value);
   };
-  const sendFrame = async (s, selected, value) => {
-    await evaluate(`kind.accept(${JSON.stringify(out("f", { sf, s, ops: [["set", panel, { selected, detail: value }]] }))})`);
+  const sendFrame = async (s, selected, value, result = null) => {
+    await evaluate(`kind.accept(${JSON.stringify(out("f", { sf, s, ops: [["set", panel, { selected, detail: value, changeResult: result }]] }))})`);
     await wait();
   };
 
@@ -115,6 +118,88 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   await sendFrame(5, 5, detail(list[4]));
   await clickKind('.cb-task-head-actions button:first-child');
   await event("assign");
+
+  const button = label => `[data-test-task-button="${label}"]`;
+  const click = async label => {
+    await evaluate(`Array.from(${root}.querySelectorAll('.cb-tasks button')).find(b => b.textContent.trim() === ${JSON.stringify(label)}).dataset.testTaskButton = ${JSON.stringify(label)}`);
+    await clickKind(button(label));
+  };
+  const more = () => clickKind('.cb-tasks button[aria-label="More task actions"]');
+  const query = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+  const change = () => evaluate("window.kindEvents.filter(e => e.act === 'change').at(-1)?.value");
+  const type = async (selector, text) => {
+    await evaluate(`(() => { const el = ${query(selector)}; el.focus(); el.select(); })()`);
+    await harness("commit", text);
+  };
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    const width = dark ? 390 : 1440;
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const work = detail(list[2]);
+    await draw(work, dark);
+    await click("Edit");
+    assert.equal(await evaluate(`${root}.activeElement.tagName`), "INPUT");
+    assert.equal(await evaluate(`${query('.cb-task-form button[type="submit"]')}.disabled`), true);
+    await harness("key", "Escape");
+    assert.equal(await evaluate(`${root}.activeElement.textContent`), "Edit");
+    assert.equal(await change(), undefined);
+    await click("Edit");
+    await type(".cb-task-form input", "Show the steps that finished today");
+    const criteria = "List the finished steps.\n$ cargo nextest run";
+    await type(".cb-task-form textarea", criteria);
+    if (shots) await capture(`tasks-edit-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+    await click("Save");
+    const edit = await change();
+    assert.deepEqual(edit, { id: 3, request: edit.request, mode: "edit", title: { base: list[2].title, value: "Show the steps that finished today" },
+      accept: { base: work.editAccept, value: criteria } });
+    await sendFrame(2, 3, work, { id: 3, request: "old", ok: true, text: "Too late" });
+    assert.equal(await evaluate(`${query('.cb-task-form input')}.value`), edit.title.value);
+    await sendFrame(3, 3, work, { id: 3, request: edit.request, ok: false, text: "The task changed while you edited it." });
+    assert.equal(await evaluate(`${query('.cb-task-form [role="alert"]')}.textContent`), "The task changed while you edited it.");
+    assert.equal(await evaluate(`${query('.cb-task-form input')}.value`), edit.title.value);
+    assert.equal(await evaluate(`${query('.cb-task-form textarea')}.value`), criteria);
+    await click("Save");
+    const retry = await change();
+    assert.notEqual(retry.request, edit.request);
+    const edited = detail({ ...list[2], title: edit.title.value });
+    edited.accept[0].line = "List the finished steps.";
+    edited.editAccept = criteria;
+    edited.history.unshift({ id: 20, at, sentence: "maple edited the title and acceptance criteria",
+      detail: `Title before: ${list[2].title}\nTitle after: ${edit.title.value}\nCriteria before:\n${work.editAccept}\nCriteria after:\n${criteria}` });
+    await sendFrame(4, 3, edited, { id: 3, request: retry.request, ok: true, text: "Edited task 3." });
+    assert.equal(await evaluate(`${query(".cb-task-form")} === null`), true);
+    assert.equal(await evaluate(`${root}.activeElement.textContent`), "Edit");
+    await more();
+    await click("Drop");
+    await type(".cb-task-form input", "The remaining steps moved to another task.");
+    if (shots) await capture(`tasks-drop-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+    await click("Drop task");
+    const drop = await change();
+    assert.equal(drop.mode, "drop");
+    const dropped = detail({ ...edited.row, state: "dropped" }, "Dropped");
+    dropped.note = drop.reason;
+    dropped.accept = edited.accept;
+    dropped.stages.at(-1).at = at + 60;
+    dropped.history = [{ id: 21, at, sentence: "maple dropped it", detail: drop.reason }, ...edited.history];
+    await sendFrame(5, 3, dropped, { id: 3, request: drop.request, ok: true, text: "Task 3 dropped." });
+    assert.match(await evaluate(`${query(".cb-task-history")}.textContent`), /maple dropped it.*maple edited the title/);
+    if (shots) {
+      await evaluate(`${query(".cb-task-history")}.scrollIntoView({ block: 'nearest' })`);
+      await capture(`tasks-history-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
+    }
+    await more();
+    assert.doesNotMatch(await evaluate(`${query(".cb-task-menu")}.textContent`), /Drop/);
+    await click("Reopen");
+    await type(".cb-task-form input", "Check the remaining items.");
+    await click("Reopen task");
+    const reopen = await change();
+    assert.equal(reopen.mode, "reopen");
+    const reopened = { ...detail({ ...edited.row, state: "open", owner: undefined }), accept: edited.accept, editAccept: null, handoff: reopen.reason };
+    await sendFrame(6, 3, reopened, { id: 3, request: reopen.request, ok: true, text: "Task 3 reopened." });
+    await click("Edit");
+    assert.equal(await evaluate(`${query(".cb-task-form textarea")}.readOnly`), true);
+    assert.match(await evaluate(`${query(".cb-task-form")}.textContent`), /hidden text/);
+  }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
-  console.log("Chromium: Tasks groups, filter, top bar links, detail, Back position, Work Tape, Approve and Assign");
+  console.log("Chromium: Tasks groups, filter, top bar links, Back position, Work Tape, and task actions with draft, reply and history");
 }

@@ -43,6 +43,31 @@ pub(super) fn check_first_screen() {
     }
 }
 
+#[test]
+fn web_tasks_change_uses_the_selected_task_on_the_browser_surface() {
+    let now = Instant::now();
+    let mut app = App::offline(&[]);
+    app.submit("/task Read the summary");
+    app.panel = Some((Panel::Tasks, 0));
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));
+    let id = "layer.board.tasks";
+    let frame = read_frame(&paper_kite_frame(&mut browser, &tab, &mut app, now, id));
+    tab.ack(&frame);
+    tab.event(json!({"ev":"action","sf":frame["sf"],"id":id,"act":"detail","value":1}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.task_detail == Some(1));
+    let detail = read_frame(&paper_kite_frame(&mut browser, &tab, &mut app, now, "editTitle"));
+    tab.ack(&detail);
+    tab.event(json!({"ev":"action","sf":frame["sf"],"id":id,"act":"change","value":{
+        "id":1,"request":"edit-summary","mode":"edit","title":{"base":"Read the summary","value":"Read the revised summary"}
+    }}));
+    wake_loop(&mut browser, &mut app, &events, |_, app| {
+        app.hub.try_read(|s| s.task(1).is_ok_and(|r| r.is_some_and(|t| t.2 == "Read the revised summary"))) == Some(true)
+    });
+    let recording = paper_kite_frame(&mut browser, &tab, &mut app, now, "changeResult");
+    let text = String::from_utf8_lossy(&recording);
+    assert!(text.contains("\"changeResult\"") && text.contains("Edited task 1.") && text.contains("edited the title"), "{text}");
+}
+
 fn read_frame(recording: &[u8]) -> Value {
     let text = std::str::from_utf8(recording).unwrap();
     serde_json::from_str(text.split_once("\x1b_tsp;f;").unwrap().1.split_once("\x1b\\").unwrap().0).unwrap()

@@ -20,7 +20,7 @@ const SUMMARY: &str = "SELECT t.id, t.title, t.status, t.owner, t.reviewer, t.pa
     t.status IN ('review', 'done') AND t.check_commands IS NOT NULL AND t.check_passed IS NOT TRUE AND t.check_sha IS NOT NULL \
     FROM tasks t LEFT JOIN task_waits w ON w.task = t.id";
 
-const EVENT: &str = "SELECT id, at, kind, step, COALESCE(actor, CASE WHEN author <> 'collab' THEN author END) FROM messages";
+const EVENT_COLUMNS: &str = "id, at, kind, step, COALESCE(actor, CASE WHEN author <> 'collab' THEN author END)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PanelTaskStage {
@@ -39,6 +39,7 @@ pub struct PanelTaskEvent {
     pub kind: String,
     pub step: Option<String>,
     pub actor: Option<String>,
+    pub body: Option<String>,
 }
 
 pub struct PanelTask {
@@ -74,7 +75,7 @@ pub struct PanelTaskDetail {
     pub commit: Option<String>,
     pub note: Option<String>,
     pub handoff: Option<String>,
-    pub accept: Vec<String>,
+    pub accept: String,
     pub passed_commands: Vec<String>,
     pub parts: Vec<PanelTask>,
     pub history: Vec<PanelTaskEvent>,
@@ -91,7 +92,14 @@ fn seconds(row: &Row, col: usize) -> Option<i64> {
 }
 
 fn event(row: &Row) -> Option<PanelTaskEvent> {
-    Some(PanelTaskEvent { id: int(row, 0), at: seconds(row, 1)?, kind: text(row, 2).to_owned(), step: opt_text(row, 3), actor: opt_text(row, 4) })
+    Some(PanelTaskEvent {
+        id: int(row, 0),
+        at: seconds(row, 1)?,
+        kind: text(row, 2).to_owned(),
+        step: opt_text(row, 3),
+        actor: opt_text(row, 4),
+        body: opt_text(row, 5),
+    })
 }
 
 fn stage(kind: &str, step: &str) -> Option<PanelTaskStage> {
@@ -267,7 +275,6 @@ impl Session {
             return rows.error().map_or(Ok(None), Err);
         }
         let row = rows.current_row();
-        let lines = |col| text(row, col).lines().map(str::to_owned).collect::<Vec<_>>();
         let passed_commands = match (row.get(7).and_then(Value::as_boolean), serde_json::from_str::<(DeliveryCommands, bool)>(text(row, 6))) {
             (Some(true), Ok((DeliveryCommands::Commands { accept, .. }, _))) => accept.lines().map(str::to_owned).collect(),
             _ => Vec::new(),
@@ -281,7 +288,13 @@ impl Session {
             return Err(err);
         }
         let mut history = Vec::new();
-        let mut events = self.db.query(&format!("{EVENT} WHERE task = $1 ORDER BY id DESC LIMIT 50"), (id,))?;
+        let mut events = self.db.query(
+            &format!(
+                "SELECT {EVENT_COLUMNS}, CASE WHEN step IN ('task.edit', 'task.rename', 'task.accept', 'drop.drop', 'drop.reopen') THEN body END \
+                FROM messages WHERE task = $1 ORDER BY id DESC LIMIT 50"
+            ),
+            (id,),
+        )?;
         while events.advance() {
             if let Some(event) = event(events.current_row()) {
                 history.push(event);
@@ -304,7 +317,7 @@ impl Session {
             commit: opt_text(row, 2),
             note: opt_text(row, 3),
             handoff: opt_text(row, 4),
-            accept: lines(5),
+            accept: text(row, 5).to_owned(),
             passed_commands,
             parts,
             history,
@@ -392,7 +405,7 @@ mod tests {
         assert_eq!(detail.task.stages[&PanelTaskStage::Approved], 1_800_000_003);
         assert!(!detail.task.stages.contains_key(&PanelTaskStage::Merged));
         assert_eq!(detail.passed_commands, ["$ check-one"]);
-        assert_eq!(detail.accept, ["in review", "$ check-one", "$ check-two"]);
+        assert_eq!(detail.accept, "in review\n$ check-one\n$ check-two");
         assert_eq!(detail.source, Some(56));
         assert_eq!(detail.measurements.len(), 1);
         assert_eq!(detail.measurements[0].values, [2.5]);

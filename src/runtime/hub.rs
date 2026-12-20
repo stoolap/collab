@@ -42,7 +42,7 @@ mod idle_tasks;
 mod report;
 mod review;
 mod task_edit;
-pub(crate) use task_edit::PersonTaskChange;
+pub(crate) use task_edit::{PersonTaskChange, person_task_actions};
 mod task_waits;
 pub(crate) use task_waits::reply_target;
 

@@ -780,6 +780,16 @@ fn sdk_web_screen_corpus() {
         }
     };
     save("paper-kite", record_day(&temp.path().join("day")), "fixture-check demo/fixtures/queue.json");
+    let mut task = App::offline(&[]);
+    task.surface.browser = true;
+    task.submit("/task Read the summary");
+    let change = |value: serde_json::Value| super::super::web_tasks::Action::Change(serde_json::from_value(value).unwrap());
+    task.on_msg(Msg::WebTask(super::super::web_tasks::Action::Detail(1)));
+    task.on_msg(Msg::WebTask(change(
+        json!({"id":1,"request":"edit-summary","mode":"edit","title":{"base":"Read the summary","value":"Read the revised summary"}}),
+    )));
+    let view = task.view_for_web(None, Instant::now(), &[]);
+    save("browser-task-edited", record_view(&temp.path().join("browser-task-edited"), SurfaceOptions::inline(), view), "changeResult");
     save("setup", setup(&temp.path().join("setup")), "collab.setup.rows");
     let mut suggestions = composer_suggestions_app();
     suggestions.surface.browser = true;

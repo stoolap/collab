@@ -9,7 +9,6 @@
   "col.poll": "Only Web sends the poll header data. The Paper Kite poll scenes cover it.",
   "col.polls": "The Tasks browser fixture covers the Web task list.",
   "col.rows": "The Tasks browser fixture covers the Web task list.",
-  "col.selected": "The Tasks browser fixture covers the Web task detail.",
   "editor.aria": "Only the project check's command field names itself, and the corpus does not open that card.",
   "editor.decor": "The corpus draft holds no picked task://, pr:// or re:// reference.",
   "editor.ghost":"Command-history completion is distinct from the recorded member suggestions.",

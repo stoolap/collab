@@ -25,6 +25,50 @@ const filters = [
   ["Open", (row: Row) => row.state === "open"],
 ] as const;
 
+type Mode = "edit" | "drop" | "reopen";
+type Form = { id: number; mode: Mode; title?: string; accept?: string; request?: string };
+const names = { edit: "Edit task", drop: "Drop task", reopen: "Reopen task" };
+
+function TaskForm({ form, detail, error, waiting, close, submit }: {
+  form: Form; detail: Row; error?: string; waiting: boolean; close(): void; submit(value: Row): void;
+}) {
+  const editor = useRef<HTMLFormElement>(null);
+  const [title, setTitle] = useState(form.title ?? "");
+  const [accept, setAccept] = useState(form.accept ?? "");
+  const [reason, setReason] = useState("");
+  const { mode } = form;
+  const titleChanged = form.title !== undefined && title.trim() !== form.title;
+  const acceptChanged = form.accept !== undefined && accept !== form.accept;
+  const ready = !waiting && (mode === "edit" ? (titleChanged || acceptChanged) && (form.title === undefined || !!title.trim()) : !!reason.trim());
+  useLayoutEffect(() => {
+    editor.current?.querySelector<HTMLElement>("input:not([readonly]), textarea:not([readonly]), button:not([disabled])")?.focus();
+  }, []);
+  return <form ref={editor} className="cb-task-form" aria-label={names[mode]} aria-busy={waiting || undefined}
+    onPointerUp={e => e.stopPropagation()} onSubmit={e => {
+      e.preventDefault();
+      if (!ready) return;
+      submit(mode === "edit" ? {
+        title: titleChanged ? { base: form.title, value: title } : undefined,
+        accept: acceptChanged ? { base: form.accept, value: accept } : undefined,
+      } : { reason });
+    }}>
+    <h3>{names[mode]}</h3>
+    {mode === "edit" ? <>
+      <label>Title<input value={form.title === undefined && object(detail.row) ? text(detail.row.title) ?? "" : title}
+        readOnly={waiting || form.title === undefined} onChange={e => setTitle(e.target.value)} /></label>
+      <label>Acceptance criteria <small>One criterion per line.</small><textarea rows={5}
+        value={form.accept === undefined ? rows(detail.accept).map(item => text(item.line)).join("\n") : accept}
+        readOnly={waiting || form.accept === undefined} onChange={e => setAccept(e.target.value)} /></label>
+      {(form.title === undefined || form.accept === undefined) && <p>Fields with hidden text are read-only here. Use <code>/task-edit</code> to edit them.</p>}
+    </> : <label>{mode === "drop" ? "Reason" : "Handoff"}<input value={reason} readOnly={waiting} onChange={e => setReason(e.target.value)} /></label>}
+    {error && <p role="alert">{error}</p>}
+    <div className="cb-task-form-actions">
+      <button type="submit" disabled={!ready} {...localButton(() => {})}>{mode === "edit" ? "Save" : mode === "drop" ? "Drop task" : "Reopen task"}</button>
+      <button type="button" {...localButton(close)}>Cancel</button>
+    </div>
+  </form>;
+}
+
 function Person({ value }: { value: unknown }) {
   if (!object(value)) return <span>no owner</span>;
   return <span className="cb-task-person">{object(value.mark) && pixelMark(value.mark)}{text(value.name)}</span>;
@@ -58,13 +102,30 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
   const [filter, setFilter] = useState(0);
   const [finishedOpen, setFinishedOpen] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [draft, setDraft] = useState<Form>();
+  const [notice, setNotice] = useState<string>();
   const scroll = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLButtonElement>(null);
+  const edit = useRef<HTMLButtonElement>(null);
+  const more = useRef<HTMLButtonElement>(null);
   const close = useRef<HTMLButtonElement>(null);
   const restore = useRef({ y: 0, id: undefined as number | undefined });
   const previous = useRef<number | undefined>(undefined);
   const selected = number(p.selected);
   const detail = object(p.detail) ? p.detail : undefined;
+  const form = draft?.id === selected ? draft : undefined;
+  const result = form?.request && object(p.changeResult) && p.changeResult.id === form.id && p.changeResult.request === form.request ? p.changeResult : undefined;
+  const finish = (mode: Mode) => {
+    setDraft(undefined);
+    ((mode === "edit" ? edit.current : more.current) ?? back.current)?.focus({ preventScroll: true });
+  };
+  const start = (mode: Mode) => {
+    if (selected === undefined || !detail || !canAct()) return;
+    setMenu(false);
+    setNotice(undefined);
+    setDraft({ id: selected, mode, title: text(detail.editTitle), accept: text(detail.editAccept) });
+    if (scroll.current) scroll.current.scrollTop = 0;
+  };
   const now = useNow(() => 60_000, () => 60_000);
   const go = (act: string, value = selected) => { if (canAct()) emit({ ev: "action", act, value }); };
   const open = (id: number) => {
@@ -82,8 +143,20 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
     }
     previous.current = selected;
     setMenu(false);
+    setDraft(undefined);
+    setNotice(undefined);
   }, [selected]);
+  useLayoutEffect(() => {
+    if (!form || result?.ok !== true) return;
+    finish(form.mode);
+    setNotice(text(result.text));
+  }, [form, result]);
   const move = (e: KeyboardEvent<HTMLElement>) => {
+    if (form && e.key === "Escape" && !e.nativeEvent.isComposing) {
+      e.preventDefault(); e.stopPropagation();
+      finish(form.mode);
+      return;
+    }
     const target = e.target instanceof HTMLElement ? e.target.closest<HTMLButtonElement>("[data-task-row]") : null;
     if (!target || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
     const buttons = [...(scroll.current?.querySelectorAll<HTMLButtonElement>("[data-task-row]") ?? [])];
@@ -117,11 +190,14 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
           {number(row.parent) !== undefined && <><span>/</span><button type="button" {...localButton(() => open(Number(row.parent)))}>#{number(row.parent)}</button></>}
           <span>/</span><strong>#{selected}</strong></span>
         <span className="cb-task-head-actions">{has("assign") && <button type="button" {...localButton(() => go("assign"))}>Assign</button>}
+          {has("edit") && <button ref={edit} type="button" {...localButton(() => { if (!form) start("edit"); })}>Edit</button>}
           {has("approve") && <button type="button" {...localButton(() => go("approve"))}>Approve</button>}
           {has("send-back") && <button type="button" {...localButton(() => go("send-back"))}>Send back</button>}
-          {has("export") && <button type="button" aria-label="More task actions" aria-expanded={menu} {...localButton(() => setMenu(!menu))}>⋯</button>}
+          {has("export") && <button ref={more} type="button" aria-label="More task actions" aria-expanded={menu} {...localButton(() => { if (!form) setMenu(!menu); })}>⋯</button>}
           {menu && <span className="cb-task-menu">{has("export") && <button type="button" {...localButton(() => { setMenu(false); go("export"); })}>Export</button>}
-            {has("copy") && <button type="button" {...localButton(() => { setMenu(false); go("copy"); })}>Copy id</button>}</span>}</span>
+            {has("copy") && <button type="button" {...localButton(() => { setMenu(false); go("copy"); })}>Copy id</button>}
+            {has("drop") && <button type="button" {...localButton(() => start("drop"))}>Drop</button>}
+            {has("reopen") && <button type="button" {...localButton(() => start("reopen"))}>Reopen</button>}</span>}</span>
       </>}
       <button type="button" ref={close} aria-label="Close" {...localButton(() => go("close"))}><Icon name="x" /></button>
     </header>
@@ -139,7 +215,16 @@ function TasksPanel({ node, attrs, emit, canAct, children }: NodeView) {
         {finished.length > 0 && <section><button type="button" className="cb-task-finished" aria-expanded={finishedOpen} {...localButton(() => setFinishedOpen(!finishedOpen))}>
           Finished {number(p.finishedToday) !== undefined && <span>{number(p.finishedToday)} today</span>}<Icon name={finishedOpen ? "chevron-down" : "chevron-right"} />
         </button>{finishedOpen && finished.map(item => renderRow(item))}</section>}
-      </> : detail && <><TaskDetail detail={detail} row={row} now={now} go={go} renderRow={renderRow} />{planChildren}</>}
+      </> : detail && <>
+        {notice && <p role="status">{notice}</p>}
+        {form && <TaskForm key={`${form.id}:${form.mode}`} form={form} detail={detail} error={result?.ok === false ? text(result.text) : undefined}
+          waiting={!!form.request && !result} close={() => finish(form.mode)} submit={value => {
+            if (!canAct()) return;
+            const request = Array.from(crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, "0")).join("");
+            setDraft({ ...form, request });
+            emit({ ev: "action", act: "change", value: { ...value, id: form.id, request, mode: form.mode } });
+          }} />}
+        <TaskDetail detail={detail} row={row} now={now} go={go} renderRow={renderRow} />{planChildren}</>}
     </div>
     {selected !== undefined && settings}
   </section>;
@@ -179,11 +264,12 @@ function TaskDetail({ detail, row, now, go, renderRow }: { detail: Row; row: Row
     {measurements.length > 0 && <section><h3>Measurements</h3><ul>{measurements.map((measurement, i) => <li key={i}>{measurement}</li>)}</ul></section>}
     {parts.length > 0 && <section><h3>Parts</h3>{parts.map(part => renderRow(part, true))}</section>}
     {events.length > 0 && <section><h3>History</h3><ol className="cb-task-history">{events.map(event => <li key={number(event.id)}>
-      <time>{time(event.at)}</time><span>{text(event.actor)} {text(event.step)}</span></li>)}</ol>
+      <time>{time(event.at)}</time><div>{text(event.sentence) ?? `${text(event.actor) ?? ""} ${text(event.step) ?? ""}`}
+        {!!text(event.detail) && <small>{text(event.detail)}</small>}</div></li>)}</ol>
       {!!number(detail.earlier) && <small>{number(detail.earlier)} earlier</small>}</section>}
   </article>;
 }
 
 export const tasksRoles = {
-  "collab.view.tasks": { props: ["rows", "finished", "finishedToday", "polls", "selected", "detail"], View: TasksPanel },
+  "collab.view.tasks": { props: ["rows", "finished", "finishedToday", "polls", "selected", "detail", "changeResult"], View: TasksPanel },
 } satisfies Roles;

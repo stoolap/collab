@@ -13,9 +13,12 @@
 // limitations under the License.
 
 use super::*;
-use crate::runtime::hub::Posted;
+use crate::runtime::hub::{PersonTaskChange, Posted, person_task_actions};
 use crate::store::{PanelTask, PanelTaskDetail, PanelTaskStage as Stage, PanelTasks};
+use crate::tui::{commands::task_criteria, secrets::mask};
+use serde::Deserialize;
 use serde_json::{Value, json};
+use std::collections::VecDeque;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::tui) enum Action {
@@ -29,12 +32,37 @@ pub(in crate::tui) enum Action {
     Export(i64),
     Copy(i64),
     Tape(i64),
+    Change(Change),
+    Ignore,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub(in crate::tui) struct Change {
+    id: i64,
+    request: String,
+    #[serde(flatten)]
+    mode: ChangeMode,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+#[serde(tag = "mode", rename_all = "lowercase")]
+enum ChangeMode {
+    Edit { title: Option<Field>, accept: Option<Field> },
+    Drop { reason: String },
+    Reopen { reason: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+struct Field {
+    base: String,
+    value: String,
 }
 
 #[derive(Default)]
 pub(in crate::tui) struct Cache {
     list: Option<List>,
     detail: Option<(PanelTaskDetail, Value)>,
+    changes: VecDeque<(i64, String, Value)>,
 }
 
 struct List {
@@ -59,7 +87,8 @@ impl Cache {
     }
 
     pub(in crate::tui) fn clear(&mut self) {
-        *self = Self::default();
+        self.list = None;
+        self.detail = None;
     }
 }
 
@@ -95,7 +124,8 @@ impl App {
             .on_action_with("send-back", |a| Msg::WebTask(Action::Review(action_id(a), false)))
             .on_action_with("export", |a| Msg::WebTask(Action::Export(action_id(a))))
             .on_action_with("copy", |a| Msg::WebTask(Action::Copy(action_id(a))))
-            .on_action_with("tape", |a| Msg::WebTask(Action::Tape(action_id(a))));
+            .on_action_with("tape", |a| Msg::WebTask(Action::Tape(action_id(a))))
+            .on_action_with("change", |a| Msg::WebTask(a.value.as_ref().and_then(|v| Change::deserialize(v).ok()).map_or(Action::Ignore, Action::Change)));
         if let Some(id) = screen.task_detail {
             if cache.detail.as_ref().is_none_or(|(d, _)| d.task.id != id) {
                 cache.detail = self.hub.try_read(|s| s.panel_task_detail(id)).and_then(Result::ok).flatten().map(|detail| {
@@ -104,6 +134,9 @@ impl App {
                 });
             }
             body = body.prop("selected", id);
+            if let Some((_, _, result)) = cache.changes.back().filter(|(task, _, _)| *task == id) {
+                body = body.prop("changeResult", result);
+            }
             if let Some((detail, value)) = cache.detail.as_ref() {
                 let mut value = value.clone();
                 if detail.task.status == "claimed" {
@@ -233,12 +266,43 @@ impl App {
         if self.web_task_needs_review(task) {
             actions.extend(["approve", "send-back"]);
         }
+        actions.extend(person_task_actions(&task.status));
+        let edit = actions.contains(&"edit");
+        let edit_title = edit.then(|| mask(&task.title)).filter(|safe| safe == &task.title);
+        let mut masked_lines = detail.accept.lines().map(str::to_owned).collect::<Vec<_>>();
+        crate::tui::secrets::mask_lines(masked_lines.iter_mut());
+        let edit_accept = (edit && detail.accept.lines().eq(masked_lines.iter().map(String::as_str))).then_some(detail.accept.as_str());
         let criteria = detail
             .accept
-            .iter()
-            .map(|line| json!({"line":super::super::secrets::mask(line),"passed":detail.passed_commands.contains(line)}))
+            .lines()
+            .zip(masked_lines)
+            .map(|(line, safe)| json!({"line":safe,"passed":detail.passed_commands.iter().any(|passed| passed == line)}))
             .collect::<Vec<_>>();
-        let history = detail.history.iter().map(|e| json!({"id":e.id,"at":e.at,"actor":e.actor,"step":e.step.as_ref().unwrap_or(&e.kind)})).collect::<Vec<_>>();
+        let history = detail
+            .history
+            .iter()
+            .map(|e| {
+                let mut value = json!({"id":e.id,"at":e.at,"actor":e.actor,"step":e.step.as_ref().unwrap_or(&e.kind)});
+                if let (Some(actor), Some(body)) = (e.actor.as_deref().filter(|a| *a == self.opts.human), e.body.as_deref()) {
+                    let (sentence, detail) = match e.step.as_deref().unwrap_or("") {
+                        "task.edit" => ("edited the title and acceptance criteria", body.split_once('\n').map(|(_, rest)| rest)),
+                        "task.rename" => ("edited the title", body.split_once('\n').map(|(_, rest)| rest)),
+                        "task.accept" => ("edited the acceptance criteria", body.split_once('\n').map(|(_, rest)| rest)),
+                        step @ ("drop.drop" | "drop.reopen") => {
+                            let verb = if step == "drop.drop" { "dropped" } else { "reopened" };
+                            let rest = body.lines().next().and_then(|line| line.strip_prefix(&format!("@{actor} {verb} task {} ", task.id)));
+                            (if step == "drop.drop" { "dropped it" } else { "reopened it" }, rest)
+                        }
+                        _ => return value,
+                    };
+                    value["sentence"] = json!(format!("{actor} {sentence}"));
+                    if let Some(detail) = detail {
+                        value["detail"] = json!(mask(detail));
+                    }
+                }
+                value
+            })
+            .collect::<Vec<_>>();
         let parts = detail.parts.iter().map(|part| self.web_task_row(part, None, &[])).collect::<Vec<_>>();
         let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
         let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
@@ -246,7 +310,7 @@ impl App {
         json!({ "row":self.web_task_row(task,None,&detail.measurements), "author":detail.author, "role":owner_role, "source":detail.source, "pr":detail.pr, "branch":branch,
             "commit":detail.commit, "note":detail.note.as_deref().map(super::super::secrets::mask), "handoff":detail.handoff.as_deref().map(super::super::secrets::mask),
             "added":task.stages.get(&Stage::Added), "stages":stages,"accept":criteria,"parts":parts,"history":history,
-            "earlier":detail.earlier,"measurements":measurements,"actions":actions })
+            "earlier":detail.earlier,"measurements":measurements,"actions":actions,"editTitle":edit_title,"editAccept":edit_accept })
     }
 
     fn web_task_needs_review(&self, task: &PanelTask) -> bool {
@@ -326,8 +390,45 @@ impl App {
                 self.tape = true;
                 self.surface.tape_story.task(selected);
             }
+            Action::Change(change) if selected == Some(change.id) => self.web_task_change(change),
             _ => {}
         }
+    }
+
+    fn web_task_change(&mut self, change: Change) {
+        let Change { id, request, mode } = change;
+        if request.is_empty() || request.len() > 64 {
+            return;
+        }
+        let changes = &mut self.surface.web_tasks.get_mut().changes;
+        if let Some(index) = changes.iter().position(|(task, req, _)| *task == id && req == &request)
+            && let Some(receipt) = changes.remove(index)
+        {
+            changes.push_back(receipt);
+            return;
+        }
+        let result = match &mode {
+            ChangeMode::Edit { title, accept } => {
+                let criteria = accept.as_ref().map(|field| task_criteria(&field.value));
+                let edit = PersonTaskChange::Edit { title: title.as_ref().map(|field| field.value.trim()), accept: criteria.as_deref() };
+                self.apply_person_task_change(id, edit, (title.as_ref().map(|f| f.base.as_str()), accept.as_ref().map(|f| f.base.as_str())))
+            }
+            ChangeMode::Drop { reason } => self.apply_person_task_change(id, PersonTaskChange::Drop(reason), (None, None)),
+            ChangeMode::Reopen { reason } => self.apply_person_task_change(id, PersonTaskChange::Reopen(reason), (None, None)),
+        };
+        let (ok, text) = match result {
+            Ok(Ok(text)) => (true, text),
+            Ok(Err(text)) => (false, text),
+            Err(e) => (false, format!("Could not change task {id}: {e}")),
+        };
+        let cache = self.surface.web_tasks.get_mut();
+        if ok {
+            cache.clear();
+        }
+        if cache.changes.len() == 16 {
+            cache.changes.pop_front();
+        }
+        cache.changes.push_back((id, request.clone(), json!({"id":id,"request":request,"ok":ok,"text":mask(&text)})));
     }
 
     pub(in crate::tui) fn web_tasks_back(&mut self) -> bool {
@@ -351,6 +452,56 @@ fn visible_metric(name: &str) -> bool {
 mod tests {
     use super::*;
     use crate::store::About;
+
+    #[test]
+    fn web_tasks_change_checks_the_target_base_and_request_before_writing() {
+        let mut app = crate::tui::tests::app();
+        app.surface.browser = true;
+        app.submit("/task Read the report");
+        app.on_msg(Msg::WebTask(Action::Detail(1)));
+        let props = |app: &App| app.web_tasks_panel("").to_json()["c"][0]["p"].clone();
+        let apply = |app: &mut App, value: Value| {
+            app.on_msg(Msg::WebTask(Action::Change(Change::deserialize(&value).unwrap())));
+            props(app)
+        };
+        let title = |request: &str, id, base: &str| json!({"id":id,"request":request,"mode":"edit","title":{"base":base,"value":"New title"}});
+        assert!(apply(&mut app, title("other", 2, "Read the report"))["changeResult"].is_null());
+        assert_eq!(props(&app)["detail"]["editTitle"], "Read the report");
+        app.submit("/task-edit 1 Another title");
+        let stale = apply(&mut app, title("stale", 1, "Read the report"));
+        assert_eq!(stale["changeResult"]["ok"], false);
+        assert!(stale["changeResult"]["text"].as_str().unwrap().contains("changed while you edited"));
+        let saved = apply(&mut app, title("edit", 1, "Another title"));
+        assert_eq!(saved["changeResult"]["ok"], true);
+        assert_eq!(saved["detail"]["row"]["title"], "New title");
+        assert!(saved["detail"]["history"][0]["detail"].as_str().unwrap().contains("Title before: Another title\nTitle after: New title"));
+        let drop = json!({"id":1,"request":"drop","mode":"drop","reason":"not needed"});
+        let dropped = apply(&mut app, drop.clone());
+        assert_eq!(dropped["detail"]["row"]["state"], "dropped");
+        assert_eq!(dropped["detail"]["actions"], json!(["export", "copy", "reopen"]));
+        assert_eq!(apply(&mut app, drop.clone())["changeResult"], dropped["changeResult"]);
+        let reopened = apply(&mut app, json!({"id":1,"request":"reopen","mode":"reopen","reason":"test the reader"}));
+        assert_eq!(reopened["detail"]["row"]["state"], "open");
+        assert_eq!(reopened["detail"]["handoff"], "test the reader");
+        let replayed = apply(&mut app, drop);
+        assert_eq!(replayed["changeResult"], dropped["changeResult"]);
+        assert_eq!(replayed["detail"]["row"]["state"], "open");
+    }
+
+    #[test]
+    fn web_tasks_change_does_not_send_hidden_fields_or_history() {
+        let mut app = crate::tui::tests::app();
+        app.surface.browser = true;
+        let hidden = "sk-ant-testsecret1234567890";
+        app.submit(&format!("/task Title {hidden}"));
+        app.submit(&format!("/task-edit 1\n--\nCheck the key {hidden}"));
+        app.on_msg(Msg::WebTask(Action::Detail(1)));
+        let props = app.web_tasks_panel("").to_json()["c"][0]["p"].clone();
+        assert!(props["detail"]["editTitle"].is_null());
+        assert!(props["detail"]["editAccept"].is_null());
+        assert!(!props.to_string().contains(hidden));
+        assert!(props["detail"]["history"][0]["detail"].as_str().unwrap().contains("[secret]"));
+    }
 
     #[test]
     fn web_tasks_actions_keep_the_target_and_reuse_the_list() {
