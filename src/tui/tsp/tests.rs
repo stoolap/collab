@@ -1439,12 +1439,73 @@ fn approval_titles_and_targets_match_across_both_front_ends() {
         assert!(lines.contains(title) && lines.contains(target), "{harness:?}/{tool}: {lines}");
         app.answer(false, false);
     }
-    let old = approval_card("alice", "Bash git status", None, "cancelled");
+    let old = approval_card(Some("alice"), "Bash git status", None, "cancelled");
     assert_eq!(old.props()["title"], "Bash");
     assert_eq!(old.props()["target"], "git status");
-    let kept = approval_card("alice", "Change files\nadd notes.txt, delete old.txt", None, "cancelled");
+    let kept = approval_card(Some("alice"), "Change files\nadd notes.txt, delete old.txt", None, "cancelled");
     assert_eq!(kept.props()["title"], "Change files");
     assert_eq!(kept.props()["target"], "add notes.txt, delete old.txt");
+}
+
+#[test]
+fn stream_actor_marks_use_the_browser_palette_even_without_named_rows() {
+    use crate::store::About;
+    use serde_json::json;
+
+    let mut app = app();
+    app.member_palette.insert("alice".into(), 3);
+    let read = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Read report.txt".into(), String::new());
+    let write = app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Write report.txt".into(), String::new());
+    app.entries[write].preparing = Some(12);
+    let task = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Agent review".into(), String::new());
+    app.entries[task].sub = Some(("reviewer".into(), "Checking the report".into()));
+    let thought = app.entry("alice", Some(0), Kind::Thinking, "Check the report.".into(), String::new());
+    let ask = app.entry("alice", Some(0), Kind::Ask(AskState::Pending), "Bash\ngit log".into(), String::new());
+    let receipt = app.entry("alice", Some(0), Kind::Info, "turn ended".into(), "1 tool call".into());
+    app.entries[receipt].topic = "receipt".into();
+    let note = app.entry("collab", None, Kind::Notice, "@alice claimed task 1: Check".into(), String::new());
+    app.entries[note].about = About::of("alice", Some(1), None);
+    let joins = ["alice", "bob"].map(|who| {
+        let i = app.entry("collab", None, Kind::Notice, format!("@{who} joined"), String::new());
+        app.entries[i].topic = "join".into();
+        i
+    });
+
+    for named in [false, true] {
+        app.surface.browser = false;
+        let tool = app.transcript_node(read, false, false, named);
+        assert!(tool.props().get("actor").is_none());
+        assert_eq!(tool.props()["title"], if named { "@alice · Read" } else { "Read" });
+        assert_eq!(tool.props()["meta"], if named { json!([]) } else { json!(["@alice"]) });
+        assert!(app.transcript_node(thought, false, false, named).child_nodes()[0].props().get("actor").is_none());
+        assert!(app.transcript_node(receipt, false, false, named).child_nodes()[0].props().get("actor").is_none());
+        let notice = app.notice_steps(&[note]);
+        assert_eq!(notice[0].props()["title"], "@alice · claimed task 1: Check");
+        assert!(notice[0].props().get("actor").is_none());
+
+        app.surface.browser = true;
+        let mark = json!({"text":"alice", "seed":"alice", "variant":"pixel", "palette":3});
+        for i in [read, write, task, ask] {
+            let tool = app.transcript_node(i, false, false, named);
+            assert_eq!(tool.props()["actor"], mark);
+            assert!(!tool.props()["title"].as_str().unwrap().starts_with('@'));
+            assert!(!tool.props()["meta"].to_string().contains("@alice"));
+        }
+        let preparing = app.transcript_node(write, false, false, named);
+        assert!(preparing.props()["meta"].to_string().contains("12"));
+        let subagent = app.transcript_node(task, false, false, named);
+        assert_eq!(subagent.props()["meta"], json!(["reviewer"]));
+        let thinking = app.transcript_node(thought, false, false, named);
+        assert_eq!(thinking.child_nodes()[0].props()["actor"], mark);
+        assert!(thinking.child_nodes()[0].props().get("author").is_none());
+        assert_eq!(app.transcript_node(receipt, false, false, named).child_nodes()[0].props()["actor"], mark);
+        let notice = app.notice_steps(&[note]);
+        assert_eq!(notice[0].props()["title"], "claimed task 1: Check");
+        assert_eq!(notice[0].props()["actor"], mark);
+        let joint = app.notice_steps(&joins);
+        assert_eq!(joint[0].props()["title"], "@alice, @bob joined");
+        assert!(joint[0].props().get("actor").is_none());
+    }
 }
 
 #[test]
@@ -10685,11 +10746,13 @@ fn browser_marks_an_active_thought_without_advertising_pace() {
     assert_eq!(tern["c"][0]["p"]["text"], "@alice · Check the parser.");
     app.surface.browser = true;
     assert_eq!(thought(&app)["p"]["live"], true);
-    assert_eq!(thought(&app)["p"]["author"], "@alice");
+    assert_eq!(thought(&app)["p"]["actor"]["text"], "alice");
+    assert!(thought(&app)["p"]["author"].is_null());
     assert_eq!(thought(&app)["c"][0]["p"]["text"], "Check the parser.");
     assert!(thought(&app)["c"][0]["p"]["stream"].is_null());
     let unnamed = app.transcript_node(row, false, false, false).to_json();
     assert!(unnamed["c"][0]["p"]["author"].is_null());
+    assert_eq!(unnamed["c"][0]["p"]["actor"], thought(&app)["p"]["actor"]);
     app.surface.browser = false;
     assert_eq!(thought(&app), tern);
     app.surface.browser = true;
@@ -10897,7 +10960,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert!(tool.props().get("note").is_none());
     // an older one, its output no longer held, still says it
     let line = tool_line("Bash cargo test → exit 101: error[E0425]");
-    assert_eq!(tool_card_parts("alice", line, ToolStyle::from_heading("Bash", ""), "error", 0, true, false).props()["note"], "error[E0425]");
+    assert_eq!(tool_card_parts(Some("alice"), line, ToolStyle::from_heading("Bash", ""), "error", 0, true, false).props()["note"], "error[E0425]");
     assert_eq!((tool.props()["collapsed"].clone(), tool.props()["preview"]["tail"].clone()), (serde_json::json!(true), serde_json::json!(3)));
     assert_eq!(tool.child_nodes()[0].props()["text"], "Compiling\nerror[E0425]");
     assert_eq!(main.child_nodes()[kinds.len() - 1].props()["side"], "end");

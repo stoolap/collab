@@ -165,6 +165,12 @@ export async function verifyRecordedChanges({ evaluate, send, capture, shots }, 
   // Narrow, with a 100-character folder: the files over the diff; only the diff scrolls sideways.
   await viewport(360);
   await draw(JSON.parse(JSON.stringify(scene()).replaceAll('"path":"demo/', `"path":"${"d".repeat(100)}/`)), true);
+  await evaluate(`(() => {
+    const view = ${root}.querySelector('.cb-main-viewport');
+    view.scrollTop = 0;
+    view.dispatchEvent(new Event('scroll'));
+  })()`);
+  await settle();
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
   await mouse(".cb-changes-stat", false);
   await new Promise(r => setTimeout(r, 450));

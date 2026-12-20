@@ -63,12 +63,12 @@ test("Paper Kite plays its conversation and decisions through the TSP view", asy
   const workHeads = () => [...host.firstElementChild!.shadowRoot!.querySelectorAll(".cb-work-head")].map(row => row.textContent);
   try {
     play(32_000);
-    expect(workHeads()).toContain("Working+1");
+    expect(workHeads().some(head => head?.startsWith("Working") && head.endsWith("+1"))).toBe(true);
     const edit = [...host.firstElementChild!.shadowRoot!.querySelectorAll(".cb-work-line")].find(row => row.textContent?.includes("Edit"));
-    expect(edit?.querySelector(".cb-fold-stat")?.textContent).toBe("+1");
+    expect(edit?.parentElement?.querySelector(".cb-fold-stat")?.textContent).toBe("+1");
     play(64_500);
     expect(workHeads().some(head => head?.includes("+26"))).toBe(true);
-    expect(node("main.24")?.querySelector(".cb-fold-stat .add")?.textContent).toBe("+26");
+    expect(node("main.24")?.querySelector(".cb-tool-meta")?.textContent).toBe("26 lines");
     expect(workHeads().some(head => head?.includes("−0"))).toBe(false);
     play(74_000);
     const report = node("main.27.t");

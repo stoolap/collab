@@ -112,6 +112,16 @@ fn thought_text(text: &str, who: &str) -> String {
     labeled
 }
 
+#[derive(serde::Serialize)]
+struct MemberMark<'a> {
+    text: &'a str,
+    seed: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    palette: Option<u8>,
+}
+
 impl App {
     pub(in crate::tui) fn member_avatar(&self, name: &str) -> ui::Avatar<Msg> {
         let avatar = ui::avatar(name).seed(name).size(ui::AvatarSize::Sm);
@@ -126,14 +136,16 @@ impl App {
     }
 
     pub(super) fn member_mark(&self, name: &str) -> serde_json::Value {
-        let mut mark = serde_json::json!({"text": name, "seed": name});
-        if self.surface.browser {
-            mark["variant"] = "pixel".into();
-            if let Some(&slot) = self.member_palette.get(name) {
-                mark["palette"] = slot.into();
-            }
+        serde_json::json!(self.member_mark_fields(name))
+    }
+
+    fn member_mark_fields<'a>(&self, name: &'a str) -> MemberMark<'a> {
+        MemberMark {
+            text: name,
+            seed: name,
+            variant: self.surface.browser.then_some("pixel"),
+            palette: if self.surface.browser { self.member_palette.get(name).copied() } else { None },
         }
-        mark
     }
 
     /// A tool call's card carries its output: it is among the last
@@ -181,19 +193,38 @@ impl App {
     /// later notice answers it. Joins and leaves next to each other are one
     /// step, "@a, @b left; @a, @b joined": a restart is not six steps.
     pub(super) fn notice_steps(&self, run: &[usize]) -> Vec<Node<Msg>> {
-        let step = |i: usize, title: String, body: &str| -> Node<Msg> {
-            let t = ui::node("tool").key(self.entries[i].serial).prop("name", "collab").prop("title", title).prop("status", "done");
-            if body.is_empty() { t } else { t.prop("collapsible", true).prop("collapsed", true).child(ui::md(body.to_owned()).key("t")) }
-        };
         // "@ann added task 7: Lexer" as "@ann · added task 7: Lexer"
         let named = |first: &str| match first.split_once(' ') {
             Some((who, did)) if who.starts_with('@') => format!("{who} · {did}"),
             _ => first.to_owned(),
         };
+        let step = |i: usize, title: String, body: &str, actor: Option<&str>| -> Node<Msg> {
+            let mut t = ui::node("tool").key(self.entries[i].serial).prop("name", "collab").prop("title", title).prop("status", "done");
+            if let Some(who) = actor {
+                t = t.prop("actor", self.member_mark_fields(who));
+            }
+            if body.is_empty() { t } else { t.prop("collapsible", true).prop("collapsed", true).child(ui::md(body.to_owned()).key("t")) }
+        };
+        let named_step = |i, title: &str, body: &str, actor: Option<&str>| {
+            if let Some(who) = actor.filter(|_| self.surface.browser) {
+                let title = title.strip_prefix('@').and_then(|s| s.split_once(' ')).filter(|(name, _)| *name == who).map_or(title, |(_, rest)| rest);
+                return step(i, title.to_owned(), body, Some(who));
+            }
+            step(i, named(title), body, None)
+        };
         let mut steps = Vec::new();
         let mut crowd: Vec<(&str, Vec<&str>)> = Vec::new();
         let mut crowd_at = 0;
         let said = |crowd: &[(&str, Vec<&str>)]| crowd.iter().map(|(verb, who)| format!("{} {verb}", who.join(", "))).collect::<Vec<_>>().join("; ");
+        let presence_step = |i, crowd: &[(&str, Vec<&str>)]| {
+            if let [(verb, people)] = crowd
+                && let [who] = people.as_slice()
+                && let Some(actor) = who.strip_prefix('@').filter(|_| self.surface.browser)
+            {
+                return step(i, (*verb).to_owned(), "", Some(actor));
+            }
+            step(i, said(crowd), "", None)
+        };
         for &i in run {
             let e = &self.entries[i];
             if let Some((who, verb)) = presence(e) {
@@ -207,13 +238,13 @@ impl App {
                 continue;
             }
             if !crowd.is_empty() {
-                steps.push(step(crowd_at, said(&crowd), ""));
+                steps.push(presence_step(crowd_at, &crowd));
                 crowd.clear();
             }
             let Some(tone) = loud(e) else {
                 // the whole text always, as a thought's: only Tern knows
                 // where its proportional line cuts
-                steps.push(step(i, named(e.text.lines().next().unwrap_or_default()), &e.text));
+                steps.push(named_step(i, e.text.lines().next().unwrap_or_default(), &e.text, e.about.actor.as_deref()));
                 continue;
             };
             let (title, note) = self.loud_step(e);
@@ -223,14 +254,14 @@ impl App {
                 _ if !self.settled.contains(&e.post) => Some("collab.step.waits"),
                 _ => None,
             };
-            let s = step(i, named(&title), &note);
+            let s = named_step(i, &title, &note, e.about.actor.as_deref());
             steps.push(match state {
                 Some(role) => s.role(role),
                 None => s,
             });
         }
         if !crowd.is_empty() {
-            steps.push(step(crowd_at, said(&crowd), ""));
+            steps.push(presence_step(crowd_at, &crowd));
         }
         steps
     }
@@ -253,12 +284,12 @@ impl App {
             // Use Tern's native brain icon and thought typography.
             .role(screen_role!(self.surface.browser, "thinking"))
             .prop("chatPart", "thought")
-            .head(if named { format!("@{} · {title}", e.who) } else { title.to_owned() })
+            .head(if named && !self.surface.browser { format!("@{} · {title}", e.who) } else { title.to_owned() })
             .prop("collapsible", true)
             .prop("collapsed", true)
             .child(if pacing { body.stream(true) } else { body });
-        if named && self.surface.browser {
-            thought = thought.prop("author", format!("@{}", e.who));
+        if self.surface.browser {
+            thought = thought.prop("actor", self.member_mark_fields(&e.who));
         }
         if live {
             thought = thought.prop("live", true);
@@ -430,16 +461,25 @@ impl App {
                 // say the error again
                 let out = if self.carries(i) { output(&e.detail) } else { "" };
                 let out = if patch.is_some() && state == ToolState::Failed && out.is_empty() { line.why } else { out };
+                let denied = state == ToolState::Failed && (line.why == "Denied" || out == "Denied");
                 let tail = state == ToolState::Failed && e.diff.is_empty() && !out.is_empty();
                 let run = if self.filter == Filter::All { 0 } else { e.run };
                 let serial = e.serial;
                 let path = line.target;
                 let writes = line.name == "Write";
-                let head = tool_card_parts(&e.who, line, style, status, run, !tail && patch.is_none(), named).key(serial);
+                let browser = self.surface.browser;
+                let owner = (!browser).then_some(e.who.as_str());
+                let mut head = tool_card_parts(owner, line, style, status, run, !tail && patch.is_none(), named).key(serial);
+                if browser {
+                    head = head.prop("actor", self.member_mark_fields(&e.who));
+                    if denied {
+                        head = head.prop("approved", "denied");
+                    }
+                }
                 let mut t = timed(head, e.remote_start.unwrap_or(e.since), e.took, state).on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
                 // a call the model still writes: "42 lines · Preparing"
                 if let Some(lines) = e.preparing.filter(|_| state == ToolState::Running) {
-                    t = t.prop("meta", (!named).then(|| format!("@{}", e.who)).into_iter().chain(prepared(lines)).collect::<Vec<_>>());
+                    t = t.prop("meta", owner.filter(|_| !named).map(|who| format!("@{who}")).into_iter().chain(prepared(lines)).collect::<Vec<_>>());
                 }
                 if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
                     let lang = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or_default();
@@ -469,7 +509,7 @@ impl App {
                 // the first line of its report once done
                 if let Some((kind, doing)) = &e.sub {
                     if !kind.is_empty() {
-                        t = t.prop("meta", [format!("@{}", e.who), kind.clone()]);
+                        t = t.prop("meta", owner.map(|who| format!("@{who}")).into_iter().chain([kind.clone()]).collect::<Vec<_>>());
                     }
                     let note = match state {
                         ToolState::Running => doing.as_str(),
@@ -554,7 +594,10 @@ impl App {
                     AskState::Denied => "error",
                     AskState::Withdrawn => "cancelled",
                 };
-                let mut card = approval_card(&e.who, &e.text, e.tool_style, status).key(e.serial);
+                let mut card = approval_card((!self.surface.browser).then_some(e.who.as_str()), &e.text, e.tool_style, status).key(e.serial);
+                if self.surface.browser {
+                    card = card.prop("actor", self.member_mark_fields(&e.who));
+                }
                 if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
                     card = card.child(ui::md(body.to_owned()).key("body"));
                 }
@@ -622,7 +665,7 @@ impl App {
                     .child(ui::text(verb).key("verb").role(screen_role!(self.surface.browser, "fleet.receipt.verb")))
                     .child(ui::text(numbers.to_owned()).key("meta").role(screen_role!(self.surface.browser, "fleet.receipt.meta")));
                 let show = if self.surface.browser { Msg::MemberBarPeek { name: e.who.clone(), show: true } } else { Msg::Peek(e.who.clone()) };
-                let receipt = ui::col()
+                let mut receipt = ui::col()
                     .key("receipt")
                     .role(screen_role!(self.surface.browser, "fleet.receipt"))
                     .prop("ref", e.who.clone())
@@ -635,6 +678,9 @@ impl App {
                             .role(screen_role!(self.surface.browser, "fleet.receipt.acts"))
                             .child(ui::button("Show").key("show").on_click(show)),
                     );
+                if self.surface.browser {
+                    receipt = receipt.prop("actor", self.member_mark_fields(&e.who));
+                }
                 // Tern folds a top-level omp receipt into the previous
                 // work, even without chatPart. Keep the full receipt out.
                 ui::col().key(e.serial).child(receipt).into()

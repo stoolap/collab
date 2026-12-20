@@ -107,7 +107,7 @@
   .cb-tool-head:not(:hover, :focus-within) > .cb-tool-copy:not([data-result]),
   .cb-tool:not(.cb-work-now) > .cb-tool-head:has(> .cb-tool-copy):not(:hover, :focus-within) > .cb-tool-time.fast { opacity: 0; pointer-events: none; }
 }
-.cb-work-now:not(.st-ask) > .cb-tool-head > .cb-tool-ic { display: inline-flex; flex: none; }
+.cb-work-now:not(.st-ask, .cb-step-tool) > .cb-tool-head > .cb-tool-ic { display: inline-flex; flex: none; }
 .cb-work-now:not(.st-ask) > .cb-tool-head button { line-height: var(--theme-detail-line); padding-block: 0; }
 .cb-work-now:not(.st-ask) > .cb-tool-head > :is(.cb-tool-meta, .cb-tool-note, .cb-tool-time, .cb-tool-acts, .cb-tool-copy, .cb-chev) { order: 1; }
 .cb-work-now:not(.st-ask) > .cb-tool-head > :is(.cb-tool-meta, .cb-tool-note, .cb-tool-time, .cb-tool-exit) { white-space: nowrap; }

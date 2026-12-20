@@ -67,136 +67,110 @@ export async function verifyApprovalLooks({ evaluate, send }) {
   console.log("Chromium: scope rows and warning strips match their Tern geometry in both themes");
 }
 
-export async function verifyWorkRows({ evaluate, send }) {
+export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   const dimensions = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-  const tool = (id, props, children = []) => ({ id, k: "tool", p: props, c: children });
-  const edit = tool("edit", { name: "edit", title: "Edit", status: "done", target: "demo/report.ts", targetKind: "path", meta: ["+1"] });
-  const read = tool("read", { name: "read", title: "Read", status: "done", target: "demo/queue.ts", targetKind: "path", meta: ["26 lines"] });
-  const command = tool("command", { name: "bash", title: "Bash", status: "running", age: 900, collapsible: true, collapsed: true, target: "cargo check --all-targets", targetKind: "command" }, [
-    { id: "output", k: "text", p: { text: "Checking the report" } },
-  ]);
+  const member = (text, palette) => ({ text, seed: text, variant: "pixel", palette });
+  const cedar = member("cedar", 4), pebble = member("pebble", 3), long = member("member-with-a-32-character-name!", 2);
+  const tool = (id, p = {}, c = []) => ({ id, k: "tool", p: { name: "read", title: "Read", status: "done", actor: cedar, ...p }, c });
+  const text = (id, text) => ({ id, k: "text", p: { text } });
+  const read = tool("read", { target: "demo/queue.ts", targetKind: "path", meta: ["26 lines"] });
+  const edit = tool("edit", { name: "edit", title: "Edit", target: "demo/report.ts", targetKind: "path", meta: ["+1"], access: "write" });
+  const command = tool("command", { name: "bash", title: "Bash", status: "running", age: 900, actor: pebble,
+    collapsible: true, collapsed: true, target: "cargo check --all-targets", targetKind: "command", access: "execute" }, [text("output", "Checking the report")]);
   const out = (verb, body) => ({ dir: "out", verb, body });
   const frame = (s, ops) => out("f", { sf: "work", s, ops });
-  const records = [out("o", { id: "work", mode: "inline" }), frame(1, [["add", "main", "work", null, { id: "main", k: "col", c: [edit, read, command] }]])];
-  const inspect = () => {
-    const root = document.querySelector('.tsp-surface').shadowRoot;
-    const rows = [...root.querySelectorAll('.cb-work-step > .cb-tool-head, .cb-work-now > .cb-tool-head')];
-    const box = el => {
-      const r = el.getBoundingClientRect();
-      return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, height: r.height };
-    };
-    const icon = row => box(row.querySelector('svg'));
-    const card = root.querySelector('[data-id="command"]');
-    const head = card.querySelector('.cb-tool-head');
-    const style = getComputedStyle(card);
-    const visible = el => !!el?.getBoundingClientRect().height;
-    const title = root.querySelector('.cb-work-head-line > span:first-child');
-    const titleStyle = getComputedStyle(title);
-    return {
-      rail: style.borderInlineStartWidth, fill: style.backgroundColor,
-      rows: rows.map(row => ({ box: box(row), icon: icon(row), label: box(row.querySelector('.cb-fold-label, .cb-tool-title')),
-        color: getComputedStyle(row.querySelector('.cb-work-line') ?? row).color })),
-      running: box(head), clock: visible(head.querySelector('.cb-tool-time')), output: visible(card.querySelector('.cb-tool-body')),
-      exit: visible(head.querySelector('.cb-tool-exit')), heading: root.querySelector('.cb-work-head').textContent,
-      title: { text: title.textContent, animations: title.getAnimations().length, color: titleStyle.color,
-        fontSize: titleStyle.fontSize, background: titleStyle.backgroundImage },
-      cmdTone: getComputedStyle(head.querySelector('.cmd')).color, flagsTone: getComputedStyle(head.querySelector('.flag')).color,
-    };
-  };
-  const snapshot = () => evaluate(`(${inspect})()`);
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const draw = (c, dark = false) => evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "work", mode: "inline" }),
+    frame(1, [["add", "main", "work", null, { id: "main", k: "col", c }]])])}, ${dark}, 0, { reader: true, height: 700 })`);
+  const query = (selector, property) => evaluate(`${root}.querySelector(${JSON.stringify(selector)})?.${property}`);
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
-  const thought = (id, author, text) => ({ id, k: "col", p: { chatPart: "reply" }, c: [
-    { id: `${id}.section`, k: "section", p: { chatPart: "thought", author, collapsible: true }, c: [
-      { id: `${id}.md`, k: "md", p: { text } },
-    ] },
-  ] });
-  const mixed = [...["read", "read", "edit", "bash", "ls", "web"].map((name, i) => tool(`old.${i}`, { name, status: "done" })),
-    thought("old.thought", "@cedar", "**Older**"),
-    thought("first", "@cedar", "**Check the input**\n\n**Read the report**\n\nDetails below the heading."),
-    thought("more", "@pebble", "**Verify the result**"),
-    tool("mixed.command", { name: "bash", title: "Bash", target: "cargo check", targetKind: "command", status: "done" }),
-    thought("plain", "@pebble", "This plain thought must wrap on a narrow screen without centering the brain on the entire paragraph."),
-    { id: "boundary", k: "text", p: { text: "Answer" } }];
-  const mixedRecords = [records[0], frame(1, [["add", "main", "work", null, { id: "main", k: "col", c: mixed }]])];
-  const mixedGeometry = () => {
-    const root = document.querySelector('.tsp-surface').shadowRoot;
-    const visible = el => el.getClientRects().length > 0;
-    const rows = [...root.querySelectorAll('.cb-thought-step, .cb-work-step > .cb-tool-head')].filter(visible);
-    const old = root.querySelector('.cb-fold-older');
-    const head = root.querySelector('.cb-work-head');
-    const header = head.querySelector('.cb-work-head-line') ?? head;
-    return {
-      older: old.textContent, icons: old.querySelectorAll('svg').length,
-      secondLine: old.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
-      rows: rows.map(row => {
-        const marker = row.querySelector('.cb-thought-marker, .cb-fold-icon, svg');
-        const tag = marker.tagName.toLowerCase();
-        const emblem = tag === 'svg' ? marker : marker.querySelector('svg');
-        const icon = marker.getBoundingClientRect();
-        const { height, top, bottom } = row.getBoundingClientRect();
-        const label = row.querySelector('.cb-head, .cb-fold-label, p').getBoundingClientRect();
-        const body = row.querySelector('p')?.getBoundingClientRect();
-        const command = row.querySelector('.cb-fold-detail');
-        return { center: icon.left + icon.width / 2, y: icon.top + icon.height / 2 - top,
-          label: label.x, body: body?.x, top, bottom, height, brain: row.matches('.cb-thought-step') && !!emblem,
-          commandFont: command && getComputedStyle(command).fontFamily, labelFont: getComputedStyle(row).fontFamily };
-      }),
-    };
-  };
-  for (const width of [360, 1100]) {
+  const boundary = text("boundary", "The report is ready for review.");
+  for (const width of [390, 1100]) {
     await dimensions(width);
-    await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 200, { reader: true, height: 700 })`);
-    const active = await snapshot();
-    assert.equal(active.rail, "0px", `${width}px: the active command has no rail`);
-    assert.equal(active.fill, "rgba(0, 0, 0, 0)");
-    assert.ok(active.output && active.clock);
-    assert.equal(active.title.text, "Working");
-    assert.equal(active.title.animations, 0, `${width}px: a running group's title is static`);
-    assert.equal(active.title.background, "none");
-    assert.notEqual(active.cmdTone, active.rows[2].color);
-    assert.notEqual(active.flagsTone, active.rows[2].color);
-    assert.notEqual(active.rows[0].color, active.rows[2].color);
-    for (const [i, row] of active.rows.entries()) {
-      assert.equal(row.icon.x, active.rows[0].icon.x);
-      assert.equal(row.label.x, active.rows[0].label.x);
-      assert.ok(row.box.height >= 26 && row.box.height <= 28, `${width}px row ${i}: ${JSON.stringify(row)}`);
-      if (i) assert.ok(Math.abs(active.rows[i - 1].box.bottom - row.box.y) < 1);
-    }
+    await draw([edit, read, command]);
+    assert.equal(await query(".cb-work-head strong", "textContent"), "Working");
+    assert.equal(await query('[data-id="edit"] .cb-step-face', "dataset.avatarPalette"), "4");
+    assert.equal(await query('[data-id="read"] .cb-work-line', 'getAttribute("aria-label")'), "cedar · Read · demo/queue.ts");
+    assert.equal(await query('[data-id="read"] .cb-step-face', "dataset.avatarPalette"), undefined);
+    assert.ok(await query('[data-id="command"] .cb-tool-time', "getBoundingClientRect().height"));
+    assert.ok(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"));
+    assert.equal(await query(".cb-work-toggle", "tagName"), undefined);
     await apply(frame(2, [["set", "command", { status: "error", took: 1800, exit: 101 }]]));
-    const failure = await snapshot();
-    assert.equal(failure.heading, "Working+1");
-    assert.ok(failure.exit && failure.output);
-    assert.deepEqual(failure.running, active.running);
-    await apply(frame(3, [["add", "reply", "main", null, { id: "reply", k: "col", p: { chatPart: "reply" }, c: [{ id: "answer", k: "md", p: { text: "The report failed." } }] }]]));
-    const settled = await snapshot();
-    assert.ok(!settled.output && settled.exit);
-    assert.deepEqual(settled.title, { ...active.title, text: "Worked for 1.8s" }, `${width}px: titles use the same plain text style`);
-    assert.equal(settled.rows[2].icon.x, active.rows[2].icon.x);
-    assert.equal(settled.rows[2].label.x, active.rows[2].label.x);
-    assert.equal(settled.rows[2].box.y, active.rows[2].box.y);
-    const at = await evaluate(`(() => {
-      const r = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="command"] .cb-work-line').getBoundingClientRect();
-      return { x: r.right - 5, y: r.top + r.height / 2 };
+    assert.equal(await query('[data-id="command"] .cb-step-state', "textContent"), "exit 101");
+    assert.ok(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"));
+    await apply(frame(3, [["add", boundary.id, "main", null, boundary]]));
+    assert.equal(await query(".cb-work-head strong", "textContent"), "Worked");
+    assert.equal(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"), 0);
+  }
+
+  const statuses = [tool("old-edit", { name: "edit" }), tool("old-bash", { name: "bash" }), edit, read,
+    tool("long", { actor: long }), tool("preparing", { status: "pending" }), tool("denied", { status: "error", approved: "denied" }),
+    tool("joint", { title: "cedar and pebble joined", name: "collab", actor: undefined }), tool("unknown-error", { status: "error" }),
+    tool("error", { status: "error", exit: 1 }), tool("cancelled", { status: "cancelled" }), tool("allowed", { approved: "once" }),
+    tool("wait", { status: "ask", ask: { text: "Allow this command?" } }), command];
+  for (const [width, dark] of [[1100, false], [1100, true], [390, true]]) {
+    await dimensions(width);
+    await draw(statuses, dark);
+    assert.equal(await query(".cb-fold-older", "textContent"), "9 earlier steps");
+    assert.ok(await query(".cb-work-run", "getBoundingClientRect().height"));
+    await evaluate(`${root}.querySelector('.cb-work-toggle').click()`);
+    const labels = await evaluate(`[...${root}.querySelectorAll('.cb-step-state')].map(node => node.textContent)`);
+    assert.deepEqual(labels.slice(0, -1), ["Preparing", "Denied", "Error", "exit 1", "Cancelled", "Allowed once", "Needs your permission"]);
+    assert.equal(await query('[data-id="wait"] .cb-tool-ask', "tagName"), undefined);
+    assert.equal(await query('[data-id="unknown-error"] .cb-step-name', "textContent"), "cedar", "a joint notice clears the actor");
+    const tip = await query('[data-id="long"] .cb-step-name', "title");
+    assert.equal(tip.length, 32);
+    assert.equal(await query('[data-id="long"] .cb-work-line', 'getAttribute("aria-label")'), `${tip} · Read`);
+    if (width > 390) {
+      assert.equal(await query('[data-id="long"] .cb-step-name', "clientWidth"), 72);
+      assert.ok(await query('[data-id="long"] .cb-step-name', "scrollWidth") > 72);
+      assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[data-id="long"] .cb-step-name')).textOverflow`), "ellipsis",
+        "a 32-character name truncates visually, not in the tooltip or accessible name");
+    } else {
+      const name = await query('[data-id="long"] .cb-step-name', "getBoundingClientRect().top");
+      const action = await query('[data-id="long"] .cb-work-line', "getBoundingClientRect().top");
+      assert.ok(action > name, "a long name in a narrow row moves above the action");
+    }
+    if (shots) await capture(`a2-trail-states-${width}-${dark ? "dark" : "light"}`);
+  }
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  try {
+    await draw([read, command]);
+    assert.equal(await query('.cb-work-ring[data-running]', "getAnimations().length"), 0);
+  } finally { await send("Emulation.setEmulatedMedia", { features: [] }); }
+
+  await dimensions(1000);
+  const filler = prefix => Array.from({ length: 44 }, (_, i) => text(`${prefix}-${i}`, `Report note ${i}`));
+  for (const mode of ["selection", "focus", "open"]) {
+    const first = tool("first", { collapsible: true, collapsed: true }, [text("first.body", "Keep this old output in view.")]);
+    await draw([...filler("before"), first, ...Array.from({ length: 4 }, (_, i) => tool(`step-${i}`)), boundary, ...filler("after")]);
+    await evaluate(`(async () => {
+      const root = ${root}, view = root.querySelector('.cb-main-viewport'), row = root.querySelector('[data-id="first"]');
+      const button = row.querySelector('.cb-work-line'), body = row.querySelector('.cb-tool-body');
+      const mode = ${JSON.stringify(mode)};
+      if (mode === 'focus') button.focus({ preventScroll: true }); else button.click();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      view.scrollTop += row.getBoundingClientRect().top - view.getBoundingClientRect().top - 32;
+      view.dispatchEvent(new Event('scroll'));
+      if (mode === 'selection') root.getSelection().selectAllChildren(body);
+      if (mode === 'selection' && root.getSelection().toString() !== 'Keep this old output in view.') throw new Error('selection is not in the first output');
+      if (mode === 'focus' && root.activeElement !== button) throw new Error('the first row is not focused');
+      if (mode !== 'focus' && body.hidden) throw new Error('the first output is still closed');
+      if (!view.scrollTop) throw new Error('the stream did not scroll');
+      window.workWitness = { view, row, button, body, top: row.getBoundingClientRect().top, scroll: view.scrollTop,
+        selection: root.getSelection().toString(), focus: root.activeElement, hidden: body.hidden };
     })()`);
-    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
-    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
-    assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.cb-work-line')[2].getAttribute('aria-expanded')`), "true");
-    await evaluate(`window.drawKind(${JSON.stringify(mixedRecords)}, false, 200, { reader: true, height: 700 })`);
-    const group = await evaluate(`(${mixedGeometry})()`);
-    const got = `${width}px: ${JSON.stringify(group)}`;
-    assert.ok(group.secondLine && group.older === "+7" && group.icons === 4, `older work has its own row and at most four distinct icons: ${got}`);
-    assert.equal(group.rows.length, 5, got);
-    assert.deepEqual(group.rows.map(row => row.brain), [true, false, false, false, true], `member changes keep the chain; a command breaks it: ${got}`);
-    const [first, , , toolRow, plain] = group.rows;
-    assert.ok(group.rows.every(({ center, label, body }, i) => Math.abs(center - toolRow.center) < 1 && Math.abs(label - toolRow.label) < 1 &&
-      (body === undefined || Math.abs(body - label) < 1) && (!i || Math.abs(group.rows[i - 1].bottom - group.rows[i].top) < 1)), `columns and vertical rhythm: ${got}`);
-    assert.equal(first.height, 26, got);
-    assert.equal(toolRow.height, 26, got);
-    assert.ok(Math.abs(plain.y - toolRow.y) < 1 && (width !== 360 || plain.height > 26), `a wrapped thought places the marker on its first line: ${got}`);
-    assert.ok(toolRow.commandFont.includes("monospace") && toolRow.commandFont !== toolRow.labelFont, got);
+    await apply(frame(2, [["add", "sixth", "main", "boundary", tool("sixth")]]));
+    assert.deepEqual(await evaluate(`(() => {
+      const root = ${root}, { view, row, button, body, top, scroll, selection, focus, hidden } = window.workWitness;
+      return { row: root.querySelector('[data-id="first"]') === row && row.getBoundingClientRect().height > 0,
+        button: row.querySelector('.cb-work-line') === button, body: row.querySelector('.cb-tool-body') === body && body.hidden === hidden,
+        focus: root.activeElement === focus, selection: root.getSelection().toString() === selection,
+        scroll: Math.abs(view.scrollTop - scroll) < 1 && Math.abs(row.getBoundingClientRect().top - top) < 1 };
+    })()`), { row: true, button: true, body: true, focus: true, selection: true, scroll: true }, mode);
   }
   await dimensions(1000);
-  console.log("Chromium: work rows align; the failed last step keeps its output and exit code until the reply");
+  console.log("Chromium: A2 states, actor names, reduced motion and a sixth step preserve selection, focus, open output and scroll");
 }
 
 // The task list as Tern draws it (#28765): a title on one line with its count at the end, the items under the

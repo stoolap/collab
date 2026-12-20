@@ -4,12 +4,13 @@ import { chatPart, liveThought } from "../parts";
 import { recordsMove } from "./diff";
 import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { toolIcon } from "./symbols";
-import { changeCount, preparingWrite } from "./work-meta";
+import { changeCount, preparingWrite, workActor } from "./work-meta";
 
 type Lookup = (id: string) => Node | undefined;
 export type Step = {
   id: string;
   members: string[];
+  actor?: string;
   label: string;
   detail?: string;
   command?: boolean;
@@ -66,6 +67,7 @@ function toolStep(node: Node, lookup: Lookup): Step {
   const target = text(p.command) ?? text(p.target);
   const intent = text(p.intent);
   return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
+    actor: text(workActor(p.actor)?.text),
     command: p.targetKind === "command" || typeof p.command === "string",
     icon: toolIcon(name), access: text(p.access),
     at: number(p.at), took: number(p.took) ?? 0, ...counts, status: text(p.status) };
@@ -132,7 +134,7 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
         const live = segmented ? thoughtLive(section, body) : streaming(section, lookup);
         const count = segmented ? readThought(body, live).steps.length : 1;
         for (let index = 0; index < count; index++) steps.push({
-          id, members: [], label: "Thought", icon: "brain", at: number(node.props.at),
+          id, members: [], actor: text(workActor(section.props.actor)?.text), label: "Thought", icon: "brain", at: number(node.props.at),
           took: index === count - 1 ? number(section.props.took) ?? 0 : 0, added: 0, removed: 0,
           thought: { section: section.id, index, live: live && index === count - 1, segmented },
         });

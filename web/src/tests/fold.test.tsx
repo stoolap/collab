@@ -8,7 +8,9 @@ import { fixture } from "./tsp-fixture";
 test("a work run times the answer, adds the lines and leaves its opening thoughts inside it", async () => {
   const { node, shadow, sent } = fixture(recording);
   const heads = [...shadow.querySelectorAll(".cb-work-head")];
-  expect(heads.map(head => head.textContent)).toEqual(["Worked for 4.4s+8 −2", "Worked for 0.7s"]);
+  expect(heads.map(head => [...head.querySelectorAll(".cb-work-head-line > :not(.cb-work-ring)")].map(part => part.textContent)))
+    .toEqual([["Worked", "4.4s", "3 steps"], ["Worked", "0.7s"]]);
+  expect(heads[0].querySelector(".cb-changes-stat")?.textContent).toBe("+8 −2");
   expect(heads.every(head => head.tagName === "DIV" && !head.hasAttribute("aria-expanded"))).toBe(true);
   expect(shadow.querySelectorAll(".cb-work-line")).toHaveLength(3);
   expect(node("note").classList.contains("cb-folded")).toBe(true);
@@ -68,12 +70,13 @@ test("a run shows five lines, then all on request; a nested call is not a step",
   ]);
   const head = shadow.querySelector<HTMLElement>(".cb-work-head.cb-work-toggles")!;
   const labels = () => [...shadow.querySelectorAll(".cb-work-line")].map(line => line.textContent);
-  expect(head.querySelector(".cb-work-head-line")?.textContent).toContain("+9 −5");
-  expect(head.querySelector(".cb-fold-older")?.textContent).toBe("+5");
+  expect(head.querySelector(".cb-changes-stat")?.textContent).toBe("+9 −5");
+  expect(head.querySelector(".cb-fold-older")?.textContent).toBe("5 earlier steps");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
   const user = userEvent.setup();
   await user.click(head.querySelector(".cb-work-toggle")!);
-  expect(labels()).toEqual(["Readsrc/parser.rs", "Edit+9 −5src/parser.rs", "Testcargo nextest run", ...Array.from({ length: 7 }, (_, i) => `Call ${i}`)]);
+  expect(labels()).toEqual(["Read", "Edit", "Testcargo nextest run", ...Array.from({ length: 7 }, (_, i) => `Call ${i}`)]);
+  expect(node("read").querySelector(".cb-tool-target.path")?.textContent).toBe("src/parser.rs");
   await user.keyboard("{Enter}");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
   expect(node("nested").classList.contains("cb-work")).toBe(false);
@@ -136,7 +139,7 @@ test("thoughts take work slots; a manually opened older thought stays visible af
   frame(5, [["set", "thoughts", { live: false }]]);
   expect(steps.map(step => step.hidden)).toEqual([false, true]);
   const head = shadow.querySelector<HTMLElement>(".cb-work-head.cb-work-toggles")!;
-  expect(head.querySelector(".cb-fold-older")?.textContent).toBe("+1");
+  expect(head.querySelector(".cb-fold-older")?.textContent).toBe("1 earlier step");
   await user.click(head.querySelector(".cb-work-toggle")!);
   expect(steps.map(step => step.hidden)).toEqual([false, false]);
 });

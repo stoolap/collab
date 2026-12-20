@@ -6,6 +6,7 @@ import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, t
 import { markdownBlocks, MarkdownTitle } from "./markdown";
 import { spans } from "./text";
 import { Icon } from "./symbols";
+import { WorkActor, workActor } from "./work-meta";
 
 const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
 
@@ -87,8 +88,9 @@ function Section(view: NodeView) {
   return thoughtSection(view.node) ? <ThoughtSection {...view} /> : <Disclosure {...view} />;
 }
 
-const ThoughtLine = memo(function ThoughtLine({ step, index, links, windowHidden, streaming, showHead, author, collapsible, press, emit, sectionKey, pin }: {
+const ThoughtLine = memo(function ThoughtLine({ step, index, links, windowHidden, streaming, showHead, author, actor, lead, collapsible, press, emit, sectionKey, pin }: {
   step: ThoughtBlock; index: number; links: number; windowHidden: boolean; streaming: boolean; showHead: boolean; author?: string;
+  actor?: ReturnType<typeof workActor>; lead?: boolean;
   collapsible: boolean; sectionKey?: string; pin?: NonNullable<NodeView["thought"]>["pin"];
 } & Pick<NodeView, "press" | "emit">) {
   const [closed, setClosed] = useState(false);
@@ -99,12 +101,15 @@ const ThoughtLine = memo(function ThoughtLine({ step, index, links, windowHidden
     emit({ ev: "toggle", collapsed: !hidden, ...(sectionKey !== undefined ? { key: sectionKey } : {}) });
   };
   const before = !!(links & thoughtBefore), after = !!(links & thoughtAfter);
+  const stepHead = actor !== undefined || lead !== undefined;
   return <div className={classes("cb-thought-step", !!step.title && "titled", before && "links-before", after && "links-after")}
     data-thought-step={index} hidden={windowHidden}>
-    <div className="cb-section-head" role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
-      aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible && !step.title ? "Thought details" : undefined}
+    <div className={classes("cb-section-head", stepHead && "cb-step-head")} role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
+      data-trail={lead !== undefined ? "" : undefined} data-lead={actor && (lead ?? true) ? "" : undefined} data-solo={actor && lead === undefined ? "" : undefined}
+      aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible ? (actor ? `${text(actor.text)} · ${step.title || "Thought details"}` : !step.title ? "Thought details" : undefined) : undefined}
       {...(collapsible ? press(current => current.props.collapsible === true ? "toggle" : undefined, toggle) : {})}>
-      <span className="cb-thought-marker" aria-hidden="true">{before ? <i /> : <Icon name="brain" />}</span>
+      {stepHead ? <WorkActor actor={actor} lead={lead ?? true} /> :
+        <span className="cb-thought-marker" aria-hidden="true">{before ? <i /> : <Icon name="brain" />}</span>}
       {step.title && <div className="cb-head">{author && `${author} · `}<MarkdownTitle title={step.title} /></div>}
     </div>
     <div className="cb-section-body cb-stack" hidden={hidden}>
@@ -121,13 +126,14 @@ function ThoughtSection(view: NodeView) {
   if (body?.kind !== "md") return <Disclosure {...view} legacyThought />;
   const collapsible = p.collapsible === true;
   const live = thoughtLive(node, body);
-  const author = text(p.author);
+  const actor = workActor(p.actor);
+  const author = actor ? undefined : text(p.author);
   const parsed = prior.current = readThought(body, live, prior.current);
   return <div {...attrs}><div {...attrsFor(body, true)}>
     {parsed.steps.map((step, index) => <ThoughtLine key={index} step={step} index={index} windowHidden={thought?.hidden?.has(index) === true}
       links={thought ? thought.links[index] ?? 0 : (index ? thoughtBefore : 0) | (index < parsed.steps.length - 1 ? thoughtAfter : 0)}
       streaming={live && index === parsed.steps.length - 1} showHead={body.props.head === "always"}
-      collapsible={collapsible} author={author} press={press} emit={emit} sectionKey={text(p.key)} pin={thought?.pin} />)}
+      collapsible={collapsible} author={author} actor={actor} lead={thought?.leads[index]} press={press} emit={emit} sectionKey={text(p.key)} pin={thought?.pin} />)}
   </div></div>;
 }
 
@@ -238,7 +244,7 @@ const foldProps = ["head", "collapsible", "collapsed"];
 export const layout = {
   // A reply's `at` is taken and not drawn: the web draws no live clock on it.
   col: { props: [...stackProps, "at", "memberOfDay", "usageLimit", "performance"], View: Stack }, row: { props: stackProps, View: Stack },
-  section: { props: [...foldProps, "took", "author"], View: Section },
+  section: { props: [...foldProps, "took", "author", "actor"], View: Section },
   card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant"], View: Disclosure },
   rule: { props: ["variant", "label", "time", "icon", "end"], View: Rule },
   spacer: { props: ["size"], View: Spacer },

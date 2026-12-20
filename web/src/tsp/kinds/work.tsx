@@ -13,7 +13,7 @@ import { markdownBlocks } from "./markdown";
 import { useSecondClock } from "./second-clock";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
-import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
+import { ChangeCounts, WorkActor, changeCount, preparingWrite, workActor } from "./work-meta";
 import { clipLines, sameClip, type Clip } from "./layout";
 import { fileLocation } from "./project-paths";
 
@@ -173,8 +173,11 @@ function CopyCommand({ command, canAct }: { command: string; canAct: NodeView["c
 }
 
 function Tool(view: NodeView) {
-  const { node, attrs, children, press, canAct, emit, work } = view;
+  const { node, attrs, children, press, canAct, emit, work, trail } = view;
   const p = node.props;
+  const actor = workActor(p.actor);
+  const step = trail !== undefined || actor !== undefined;
+  const lead = trail ?? true;
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled", "ask"]) ?? "pending";
   const live = status === "pending" || status === "running";
   const confirm = pick(p.confirm, ["strip", "scopes"]) ?? "card";
@@ -227,32 +230,56 @@ function Tool(view: NodeView) {
     <Icon name={clamped === (tail === undefined) ? "chevron-down" : "chevron-up"} /></button>;
   const exit = typeof p.exit === "number" && Number.isInteger(p.exit) && p.exit !== 0 ? p.exit : undefined;
   const intent = work && text(p.intent);
-  const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")}>{intent || spans(p.title ?? (work ? text(p.name) ?? "Tool" : undefined))}</span>;
+  const heading = intent || p.title || (step || work ? text(p.name) ?? "Tool" : undefined);
+  const access = text(p.access) ?? (target === "command" ? "execute" : undefined);
+  const counts = work && !preparing && (work.added !== 0 || work.removed !== 0) &&
+    <span className="cb-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>;
+  const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")} data-access={step ? access : undefined}>{spans(heading)}</span>;
   const detail = !intent && <span className={classes("cb-tool-target", target, repeatsCommand && "in-ask", !!work && "cb-fold-detail")}
-    title={text(p.href)}><Target kind={target} value={targetValue} /></span>;
+    title={text(p.href) ?? (step ? command : undefined)}><Target kind={target} value={targetValue} /></span>;
+  const label = actor && [text(actor.text), plain(heading), text(targetValue)].filter(Boolean).join(" · ");
+  const pending = preparing || status === "pending";
+  const chip = status === "ask" ? "Needs your permission" : approved ? approvalLabel[approved] : status === "cancelled" ? "Cancelled"
+    : status === "error" ? (exit === undefined ? "Error" : `exit ${exit}`) : pending ? "Preparing" : undefined;
+  const chipTone = status === "ask" ? "ask" : approved === "denied" || status === "error" ? "error"
+    : approved ? "allowed" : pending || status === "running" ? "live" : "idle";
+  const clock = <Clock className={classes("cb-tool-time", !live && (number(p.took) ?? number(p.age) ?? 1000) < 1000 && "fast")}
+    age={number(p.age)} took={number(p.took)} live={live} />;
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",
-      hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`)}
+      hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`,
+      step && "cb-step-tool")}
     style={{ ...attrs.style, ...(clamped && (!clip || clip.height) && { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${Math.floor(limit)} * var(--cb-lh))` }) } as CSSProperties}>
-    <div className="cb-tool-head" {...!work && fold.head}>
-      {work ? <button type="button" className="cb-work-line" aria-expanded={work.open} {...fold.local}>
-        <span className="cb-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
-        {title}{(work.added !== 0 || work.removed !== 0) && <span className="cb-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>}{detail}
+    <div className={classes("cb-tool-head", step && "cb-step-head")} data-state={step ? chipTone : undefined}
+      data-lead={step && lead && actor ? "" : undefined} data-trail={trail !== undefined ? "" : undefined}
+      data-solo={step && trail === undefined ? "" : undefined} role={label && !fold.enabled ? "group" : undefined}
+      {...!work && fold.head} aria-label={work ? undefined : label}>
+      {step && <WorkActor actor={actor} lead={lead} />}
+      {work ? <button type="button" className="cb-work-line" aria-expanded={work.open} aria-label={label} {...fold.local}>
+        {!step && <span className="cb-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>}
+        {title}{target !== "path" && <>{detail}{counts}</>}
       </button> : <><span className="cb-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>{title}{detail}</>}
+      {work && target === "path" && <>{detail}{counts}</>}
       {Array.isArray(p.meta) && p.meta.map((item, i) => {
-        const count = changeCount(item, preparing);
+        if (step && item === "Preparing") return null;
+        const count = preparing ? undefined : changeCount(item, false);
         if (count && (work || !count[0] && !count[1])) return null;
         return <span className="cb-tool-meta" key={i}>{count ? <ChangeCounts added={count[0]} removed={count[1]} /> : spans(item)}</span>;
       })}
       <Badges value={p.badges} />
-      {status === "ask" && confirm === "card" && <span className="cb-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
+      {!step && status === "ask" && confirm === "card" && <span className="cb-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
       <span className="cb-tool-sp" />
       {p.note !== undefined && <span className="cb-tool-note">{spans(p.note)}</span>}
-      {exit !== undefined && <span className="cb-chip st-error cb-tool-exit">exit {exit}</span>}
-      <Clock className={classes("cb-tool-time", !live && (number(p.took) ?? number(p.age) ?? 1000) < 1000 && "fast")} age={number(p.age)} took={number(p.took)} live={live} />
-      {approved && <span className="cb-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
-      {status === "error" && <span className="cb-tool-st" aria-label="Error">⊗</span>}
-      {status === "cancelled" && <span className="cb-tool-st" aria-label="Cancelled">⊘</span>}
+      {step ? <>
+        {chip && <span className={classes("cb-step-state", exit !== undefined && "cb-tool-exit")} data-tone={chipTone}>{chip}</span>}
+        {status === "running" && !chip ? <span className="cb-step-state" data-tone="live"><span className="cb-work-ring" data-running aria-hidden="true" />
+          {number(p.age) === undefined ? "Running" : clock}</span> : status !== "ask" && clock}
+      </> : <>
+        {exit !== undefined && <span className="cb-chip st-error cb-tool-exit">exit {exit}</span>}{clock}
+        {approved && <span className="cb-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
+        {status === "error" && <span className="cb-tool-st" aria-label="Error">⊗</span>}
+        {status === "cancelled" && <span className="cb-tool-st" aria-label="Cancelled">⊘</span>}
+      </>}
       {fold.enabled && !work && <span className="cb-chev" aria-hidden="true" />}
       {command && !hasActions && <CopyCommand command={command} canAct={canAct} />}
       {hasActions && <span className="cb-tool-acts">{actions.map(button => {
@@ -270,7 +297,7 @@ function Tool(view: NodeView) {
           {text(button.label) ?? id}{button.keys !== undefined && <Keys keys={button.keys} />}</button>;
       })}</span>}
     </div>
-    {status === "ask" && <ToolApproval view={view} look={confirm} />}
+    {status === "ask" && trail === undefined && <ToolApproval view={view} look={confirm} />}
     {tail !== undefined && more}<div className="cb-tool-body" ref={body} hidden={hidden}><HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
   </div>;
 }
@@ -518,10 +545,10 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
 }
 
 export const work = {
-  tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent", "access",
+  tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent", "access", "actor",
     "frame", "collapsible", "collapsed", "preview", "command", "tools", "confirm", "ask", "approved", "permission"], View: (view: NodeView) => {
       const { permission, status } = view.node.props;
-      return status === "ask" && object(permission) ? Permission(view, permission) : <Tool {...view} />;
+      return status === "ask" && view.trail === undefined && object(permission) ? Permission(view, permission) : <Tool {...view} />;
     } },
   agent: { props: ["name", "agent", "badges", "task", "status", "model", "thinking", "stats", "tool", "retry", "depth", "collapsible", "collapsed", "open"], View: Agent },
   "background-jobs": { props: ["open", "states"], View: BackgroundJobs, ownClick: true },
@@ -532,5 +559,5 @@ export const work = {
 /** A fleet receipt is a `col` that work.css colours by its status. */
 export const workRoles = {
   "collab.view.background.row": { View: BackgroundRow, props: [] },
-  "collab.view.fleet.receipt": { props: ["ref", "status"] },
+  "collab.view.fleet.receipt": { props: ["ref", "status", "actor"] },
 } satisfies Roles;

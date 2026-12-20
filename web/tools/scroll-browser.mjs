@@ -623,7 +623,7 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         return { titles, copies, older, pinned };
       } finally { tsp.dispose(); host.remove(); }
     })()`);
-    assert.deepEqual(result, { titles: ["First", "Second", "Third"], copies: 1, older: "+4", pinned: true },
+    assert.deepEqual(result, { titles: ["First", "Second", "Third"], copies: 1, older: "4 earlier steps", pinned: true },
       `${width}px: each thought heading takes one work slot and an opened step stays visible`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });

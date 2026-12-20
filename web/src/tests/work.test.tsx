@@ -10,7 +10,7 @@ import folded from "../../fixtures/kinds/work-fold.jsonl?raw";
 import type { NodeView } from "../tsp";
 import { fixture } from "./tsp-fixture";
 
-test("tool heads, approvals, agent rows and folded steps choose the icon from the tool name", () => {
+test("standalone tool heads, approvals and agent rows choose the icon from the tool name", () => {
   const bare = fixture(tool, undefined, { foldWork: false });
   const foldedView = fixture(folded);
   const unknown = { name: "deploy", targetKind: "command", access: "execute", icon: "rocket" };
@@ -27,8 +27,24 @@ test("tool heads, approvals, agent rows and folded steps choose the icon from th
     tool: bare.node("main.read").querySelector(".cb-tool-ic svg"),
     approval: bare.node("main.card").querySelector(".cb-tool-ic svg"),
     member: bare.node("worker").querySelector(".cb-agent-now .ic svg"),
-    folded: foldedView.shadow.querySelector('.cb-fold-icon[data-access="write"] svg'),
   })) expect(glyph?.innerHTML, surface).toBe(plug);
+  expect(foldedView.node("edit").querySelector(".cb-work-line [data-access=write]")).toBeTruthy();
+});
+
+test("a named tool uses its actor mark without duplicating the title prefix", () => {
+  const { frame, node } = fixture(folded);
+  const actor = { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 };
+  frame(2, [["set", "read", { actor, title: "Read" }], ["set", "edit", { actor, title: "Edit" }]]);
+  const read = node("read"), edit = node("edit");
+  expect(read.querySelector(".cb-step-face")?.getAttribute("data-avatar-palette")).toBe("4");
+  expect(read.querySelector(".cb-step-name")?.textContent).toBe("cedar");
+  expect(read.querySelector(".cb-tool-title")?.textContent).toBe("Read");
+  expect(edit.querySelector(".cb-step-face")).toBeNull();
+  expect(edit.querySelector(".cb-work-line")?.getAttribute("aria-label")).toBe("cedar · Edit · src/parser.rs");
+  const standalone = fixture(folded, undefined, { foldWork: false });
+  standalone.frame(2, [["set", "read", { actor, title: "Read" }]]);
+  expect(standalone.node("read").querySelector(".cb-step-name")?.textContent).toBe("cedar");
+  expect(standalone.node("read").querySelector(".cb-step-head")?.hasAttribute("data-trail")).toBe(false);
 });
 
 test("tool heads, previews and the three approval looks use the reported labels", async () => {

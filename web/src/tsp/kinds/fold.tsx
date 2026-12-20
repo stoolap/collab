@@ -5,28 +5,29 @@ import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, t
 import { foldLayout, mayFoldChildren, seconds, type FoldLayout, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
-import { ChangeCounts } from "./work-meta";
+import { ChangeCounts, WorkActor, workActor } from "./work-meta";
 import { ChangesButton } from "./changes";
 import { recordsMove } from "./diff";
 
 export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
-export type FoldSlot = { mark?: string; before?: ReactNode; work?: WorkFold; thought?: NodeView["thought"] };
+export type FoldSlot = { mark?: string; before?: ReactNode; work?: WorkFold; trail?: boolean; thought?: NodeView["thought"] };
 export type FoldSlots = ReadonlyMap<string, FoldSlot>;
 export type RevealFold = (id: string) => void;
-type Mark = (id: string, mark?: string, children?: FoldSlots, work?: WorkFold) => ReactNode;
+type Mark = (id: string, mark?: string, children?: FoldSlots, work?: WorkFold, trail?: boolean) => ReactNode;
 type Anchor = { item: HTMLElement; top: number; viewport: HTMLElement };
 const empty: readonly string[] = [];
 
 const foldProps = ["chatPart", "role", "head", "live", "interrupted", "hidden", "stream", "at", "took", "name", "icon", "access", "command", "target", "targetKind", "status", "title", "intent", "meta"];
 const same = (before: Node | undefined, next: Node | undefined) => before === next || !!before && !!next && before.kind === next.kind &&
-  before.children === next.children && foldProps.every(key => before.props[key] === next.props[key]);
+  before.children === next.children && workActor(before.props.actor)?.text === workActor(next.props.actor)?.text &&
+  foldProps.every(key => before.props[key] === next.props[key]);
 
 const sameList = <T,>(a: readonly T[], b: readonly T[], eq: (a: T, b: T) => boolean) =>
   a === b || a.length === b.length && a.every((value, i) => eq(value, b[i]));
 const sameIds = (a: readonly string[], b: readonly string[]) => sameList(a, b, (x, y) => x === y);
 const sameThought = (a: Step["thought"], b: Step["thought"]) => a === b || !!a && !!b &&
   a.section === b.section && a.index === b.index && a.live === b.live && a.segmented === b.segmented;
-const sameStep = (a: Step, b: Step) => a.id === b.id && sameIds(a.members, b.members) && a.label === b.label &&
+const sameStep = (a: Step, b: Step) => a.id === b.id && sameIds(a.members, b.members) && a.actor === b.actor && a.label === b.label &&
   a.detail === b.detail && a.command === b.command && a.icon === b.icon && a.access === b.access && a.at === b.at &&
   a.took === b.took && a.added === b.added && a.removed === b.removed && a.moved === b.moved && a.status === b.status &&
   sameThought(a.thought, b.thought);
@@ -122,9 +123,15 @@ function reading(root: HTMLElement, range: Range | undefined): Anchor | undefine
   if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 2) return;
   const top = viewport.getBoundingClientRect().top;
   for (const child of root.children) {
-    if (!(child instanceof HTMLElement) || !child.dataset.id) continue;
+    if (!(child instanceof HTMLElement)) continue;
     const rect = child.getBoundingClientRect();
-    if (rect.bottom > top && rect.height) return { viewport, item: child, top: rect.top };
+    if (rect.bottom <= top || !rect.height) continue;
+    if (child.dataset.id) return { viewport, item: child, top: rect.top };
+    if (child.classList.contains("cb-work-run")) for (const row of child.children) {
+      if (!(row instanceof HTMLElement) || !row.dataset.id) continue;
+      const box = row.getBoundingClientRect();
+      if (box.bottom > top && box.height) return { viewport, item: row, top: box.top };
+    }
   }
 }
 
@@ -133,13 +140,15 @@ function Stat({ added, removed }: { added: number; removed: number }) {
   return <span className="cb-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
 }
 
-function StepLine({ step, open, toggle }: { step: Step; open: boolean; toggle: () => void }) {
-  return <button type="button" className="cb-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
-    {...localButton(toggle)}>
-    <span className="cb-fold-icon" data-access={step.access} data-status={step.status}><Icon name={step.icon} /></span>
-    <span className="cb-fold-label">{step.label}</span><Stat added={step.added} removed={step.removed} />
-    {step.detail && <span className={classes("cb-fold-detail", step.command && "command")}>{step.detail}</span>}
-  </button>;
+function StepLine({ step, actor, lead, open, toggle }: { step: Step; actor: ReturnType<typeof workActor>; lead: boolean; open: boolean; toggle: () => void }) {
+  return <div className="cb-step-head" data-trail="" data-lead={lead && actor ? "" : undefined} data-state={step.status}>
+    <WorkActor actor={actor} lead={lead} />
+    <button type="button" className="cb-work-line cb-step-content" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
+      aria-label={[step.actor, step.label, step.detail].filter(Boolean).join(" · ")} {...localButton(toggle)}>
+      <span className="cb-fold-label" data-access={step.access}>{step.label}</span><Stat added={step.added} removed={step.removed} />
+      {step.detail && <span className={classes("cb-fold-detail", step.command && "command")}>{step.detail}</span>}
+    </button>
+  </div>;
 }
 
 function OlderSteps({ steps }: { steps: readonly Step[] }) {
@@ -148,7 +157,7 @@ function OlderSteps({ steps }: { steps: readonly Step[] }) {
     if (step.icon) icons.add(step.icon);
     if (icons.size === 4) break;
   }
-  return <span className="cb-fold-older">{[...icons].map(name => <Icon key={name} name={name} />)}+{steps.length}</span>;
+  return <span className="cb-fold-older">{steps.length} earlier {steps.length === 1 ? "step" : "steps"}{[...icons].map(name => <Icon key={name} name={name} />)}</span>;
 }
 
 export const FoldedMain = memo(function FoldedMain({ store, root, options, reveal, render }: {
@@ -230,7 +239,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const nested = new Map<string, FoldSlots>();
   const opening = new Map<string, string[]>();
   const workOpening = new Map<string, string>();
-  const thoughtSlots = new Map<string, { reply: string; count: number; hidden: Set<number>; links: number[] }>();
+  const thoughtSlots = new Map<string, { reply: string; count: number; hidden: Set<number>; links: number[]; leads: boolean[] }>();
   const mark = (id: string, slot: FoldSlot, owner?: string) => {
     let slots = owner ? nested.get(owner) as Map<string, FoldSlot> | undefined : main;
     if (!slots && owner) { slots = new Map(); nested.set(owner, slots); }
@@ -244,30 +253,36 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const start = Math.max(0, run.steps.length - 5);
     const keep = (step: Step) => step.thought ? step.thought.live || keepThought(step.thought.section, step.thought.index)
       : work.get(step.id) ?? (step.members.some(id => open.has(id)) || protectedStep(step.members));
-    const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
+    const keepsHead = (step: Step) => focusedHead?.getAttribute("data-id") === step.id;
+    const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step) && !keepsHead(step));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const title = <span>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>;
+    const title = <span className="cb-work-head-line"><span className="cb-work-ring" data-running={run.working || undefined} aria-hidden="true" />
+      <strong>{run.working ? "Working" : "Worked"}</strong>
+      {run.took > 0 && <span>{seconds(run.took)}</span>}
+      {run.steps.length > 0 && <span>{run.steps.length} {run.steps.length === 1 ? "step" : "steps"}</span>}</span>;
     // The toggle covers the head; the count is its own button above it, never inside it.
-    mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")}>
-      <span className="cb-work-head-line">
-        {earlier ? <button type="button" className="cb-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>{title}</button> : title}
-        <ChangesButton store={store} steps={run.steps} added={run.added} removed={run.removed} />
-        {earlier > 0 && <span aria-hidden="true">{all ? "⌄" : "›"}</span>}
-      </span>
-      {earlier > 0 && !all && <OlderSteps steps={earlierSteps} />}
+    mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")} data-older={earlier > 0 && !all ? "" : undefined}>
+      {earlier ? <button type="button" className="cb-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>
+        {title}{!all && <OlderSteps steps={earlierSteps} />}
+      </button> : title}
+      <ChangesButton store={store} steps={run.steps} added={run.added} removed={run.removed} />
+      {earlier > 0 && <Icon name={all ? "chevron-down" : "chevron-right"} />}
     </div> });
     const replies = new Map<string, boolean>();
     let prevLinks: number[] | undefined, prevIndex = 0;
+    let priorActor: string | undefined;
     for (const [i, step] of run.steps.entries()) {
       const inWindow = all || i >= start;
+      const lead = step.actor !== undefined && step.actor !== priorActor;
       if (step.thought) {
         const { section, index, segmented } = step.thought;
         let slot = thoughtSlots.get(section);
-        if (!slot) thoughtSlots.set(section, slot = { reply: step.id, count: 0, hidden: new Set(), links: [] });
+        if (!slot) thoughtSlots.set(section, slot = { reply: step.id, count: 0, hidden: new Set(), links: [], leads: [] });
         slot.count++;
         const shown = inWindow || keep(step);
         if (!shown) slot.hidden.add(index);
+        else { slot.leads[index] = lead; priorActor = step.actor; }
         if (!segmented) prevLinks = undefined;
         else if (shown) {
           slot.links[index] = prevLinks ? thoughtBefore : 0;
@@ -283,14 +298,19 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       const now = run.working && i === run.steps.length - 1;
       const shown = now || keep(step);
       const node = store.node(step.id);
-      const integrated = !now && node?.kind === "tool" && node.props.status !== "ask";
-      const line = !integrated && !now && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
+      const standaloneAsk = node?.props.status === "ask" && !step.actor;
+      const integrated = !now && node?.kind === "tool" && !standaloneAsk;
+      const visible = shown || inWindow || keepsHead(step);
+      if (visible) priorActor = step.actor;
+      const line = !integrated && !now && visible && <StepLine step={step} actor={workActor(node?.props.actor)} lead={lead}
+        open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
       if (line) mark(step.id, { before: <>{main.get(step.id)?.before}{line}</> });
       for (const id of step.members) {
         if (integrated) workOpening.set(id, step.id);
         else opening.set(id, step.members);
-        const toolbar = integrated && id === step.id && (shown || inWindow || focusedHead?.dataset.id === id);
+        const toolbar = integrated && id === step.id && visible;
         mark(id, { work: toolbar ? { open: shown, added: step.added, removed: step.removed, setOpen: setWorkOpen } : undefined,
+          trail: id === step.id && !standaloneAsk ? lead : undefined,
           mark: classes("cb-work", now && "cb-work-now", toolbar && "cb-work-step", shown ? !now && "cb-work-open" : !toolbar && "cb-folded") });
       }
     }
@@ -298,7 +318,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   }
   for (const [id, slot] of thoughtSlots) {
     mark(id, { mark: slot.hidden.size === slot.count ? "cb-folded" : undefined,
-      thought: { hidden: slot.hidden, links: slot.links, pin: (index, show) => pin(id, [index], show) } }, slot.reply);
+      thought: { hidden: slot.hidden, links: slot.links, leads: slot.leads, pin: (index, show) => pin(id, [index], show) } }, slot.reply);
   }
   for (const chain of layout.chains) {
     const shown = chain.some(id => open.has(id)) || protectedStep(chain);
@@ -336,10 +356,20 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     return () => { reveal.current = null; };
   });
   const children: ReactNode[] = [];
+  const runs = new Map(layout.runs.map(run => [run.before, run]));
+  let workRun: { id: string; last: string; hasActor: boolean; rows: ReactNode[] } | undefined;
   for (const id of layout.ids) {
+    const run = runs.get(id);
+    const last = run?.steps.at(-1);
+    if (run && last && !workRun) workRun = { id, last: last.members.at(-1) ?? last.id, hasActor: run.steps.some(step => !!step.actor), rows: [] };
     const slot = main.get(id);
-    if (slot?.before) children.push(<Fragment key={`fold:${id}`}>{slot.before}</Fragment>);
-    children.push(render(id, slot?.mark, nested.get(id), slot?.work));
+    const destination = workRun?.rows ?? children;
+    if (slot?.before) destination.push(<Fragment key={`fold:${id}`}>{slot.before}</Fragment>);
+    destination.push(render(id, slot?.mark, nested.get(id), slot?.work, slot?.trail));
+    if (workRun?.last === id) {
+      children.push(<div className="cb-work-run" key={`run:${workRun.id}`} data-actors={workRun.hasActor ? "" : undefined}>{workRun.rows}</div>);
+      workRun = undefined;
+    }
   }
   return children;
 });

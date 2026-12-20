@@ -1,4 +1,19 @@
-import type { Node } from "../../engine";
+import { object, type Node } from "../../engine";
+import { text } from "../common";
+import { pixelMark } from "./symbols";
+
+export function workActor(value: unknown) {
+  return object(value) && text(value.text) ? value : undefined;
+}
+
+export function WorkActor({ actor, lead }: { actor: ReturnType<typeof workActor>; lead: boolean }) {
+  const name = text(actor?.text);
+  if (!lead || !actor || !name) return null;
+  return <>
+    {pixelMark(actor, "cb-step-face")}
+    <span className="cb-step-name" title={name} aria-hidden="true">{name}</span>
+  </>;
+}
 
 export function preparingWrite(node: Node) {
   const { name, status, meta } = node.props;

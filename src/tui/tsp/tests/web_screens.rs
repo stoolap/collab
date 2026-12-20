@@ -72,6 +72,53 @@ fn record(path: &Path, app: &mut App) -> String {
 }
 
 #[test]
+#[ignore = "export the same work run for Web and Tern screenshot comparisons"]
+fn stream_redesign_comparison_recording() {
+    let dir = Path::new(&std::env::var_os("COLLAB_STREAM_INVENTORY").unwrap()).canonicalize().unwrap();
+    assert!(dir.starts_with(std::env::temp_dir()) && dir != std::env::temp_dir());
+    let (mut app, now) = stream_redesign_scene();
+    record(&dir.join("tern-stream-work.jsonl"), &mut app);
+    app.surface.browser = true;
+    record_view(&dir.join("web-stream-work.jsonl"), SurfaceOptions::inline(), app.view_for_web(None, now, &[]));
+}
+
+fn stream_redesign_scene() -> (App, Instant) {
+    use crate::runtime::agents::{AgentEvent, TurnRetry::Never};
+
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.tern = true;
+    let now = Instant::now();
+    app.agents[0].since = Some(now - Duration::from_secs(12));
+    app.entry("robin", None, Kind::Mine, "Keep the saved export unchanged. Add its missing preview header.".into(), String::new());
+    app.agent_event(0, AgentEvent::Thinking("**Compare headers**\n\nThe saved report includes both column names. The fix belongs in the preview.".into()));
+    let cases = [
+        ("Read", json!({"file_path":"demo/report.ts"}), "export const columns = ['Date', 'Amount'];", false),
+        (
+            "Edit",
+            json!({"file_path":"demo/report.ts", "old_string":"  return rows.map(format);", "new_string":"  if (!rows.length) return header(report);\n  return rows.map(format);"}),
+            "Updated the empty preview.",
+            false,
+        ),
+        ("Write", json!({"file_path":"demo/header.txt", "content":"Date · Amount\n"}), "Saved the preview fixture.", false),
+        ("Bash", json!({"command":"git push origin collab/cedar"}), "Denied", true),
+        (
+            "TodoWrite",
+            json!({"todos":[{"content":"Read the saved columns", "status":"completed"},{"content":"Check the preview fixture", "status":"in_progress"},{"content":"Record the comparison", "status":"pending"}]}),
+            "Checklist updated.",
+            false,
+        ),
+    ];
+    for (i, (name, input, text, is_error)) in cases.into_iter().enumerate() {
+        let id = format!("preview-{i}");
+        app.agent_event(0, AgentEvent::ToolUse { id: id.clone(), name: name.into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id, is_error, text: text.into() });
+    }
+    app.agent_event(0, AgentEvent::Text("The empty preview now keeps both columns. The saved export did not change.".into()));
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+    (app, now)
+}
+
+#[test]
 fn restored_citation_markers_do_not_show_in_tern_web_or_terminal() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["astra"]);
@@ -738,7 +785,7 @@ fn record_browser_thought(path: &Path) -> String {
     session.close().unwrap();
 
     let log = normalized(path);
-    assert!(log.contains(r#""author":"@cedar""#));
+    assert!(log.contains(r#""actor":{"text":"cedar","seed":"cedar","variant":"pixel""#));
     let frame = log.lines().rev().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|line| line["verb"] == "f").unwrap();
     let ops = frame["body"]["ops"].as_array().unwrap();
     let thought_ops: Vec<_> = ops.iter().filter(|op| op[1].as_str().is_some_and(|id| id.contains(".thought"))).collect();
@@ -821,6 +868,13 @@ fn sdk_web_screen_corpus() {
         }
     };
     save("paper-kite", record_day(&temp.path().join("day")), "fixture-check demo/fixtures/queue.json");
+    let (mut work, now) = stream_redesign_scene();
+    work.surface.browser = true;
+    save(
+        "browser-work-actors",
+        record_view(&temp.path().join("browser-work-actors"), SurfaceOptions::inline(), work.view_for_web(None, now, &[])),
+        "fleet.receipt",
+    );
     let mut task = App::offline(&[]);
     task.surface.browser = true;
     task.submit("/task Read the summary");

@@ -559,7 +559,7 @@ pub(super) fn sub_card(a: &Agent, id: &str, e: &Entry) -> Node<Msg> {
         .into()
 }
 
-pub(super) fn approval_card(who: &str, text: &str, style: Option<ToolStyle>, status: &str) -> Node<Msg> {
+pub(super) fn approval_card(who: Option<&str>, text: &str, style: Option<ToolStyle>, status: &str) -> Node<Msg> {
     let line = match text.split_once('\n') {
         Some((name, target)) => ToolLine { name, target, size: "", why: "" },
         None => tool_line(text),
@@ -570,7 +570,7 @@ pub(super) fn approval_card(who: &str, text: &str, style: Option<ToolStyle>, sta
 
 /// A tool card's head: its name, target, owner, count and optional note.
 pub(super) fn tool_card_parts(
-    who: &str,
+    who: Option<&str>,
     ToolLine { name, target, size, why }: ToolLine<'_>,
     style: ToolStyle,
     status: &str,
@@ -579,7 +579,7 @@ pub(super) fn tool_card_parts(
     named: bool,
 ) -> Node<Msg> {
     let mut meta = Vec::new();
-    if !named {
+    if let Some(who) = who.filter(|_| !named) {
         meta.push(format!("@{who}"));
     }
     if !size.is_empty() {
@@ -587,7 +587,7 @@ pub(super) fn tool_card_parts(
     }
     let mut t = ui::node("tool")
         .prop("name", style.name(name))
-        .prop("title", if named { std::borrow::Cow::Owned(format!("@{who} · {name}")) } else { std::borrow::Cow::Borrowed(name) })
+        .prop("title", who.filter(|_| named).map_or(std::borrow::Cow::Borrowed(name), |who| std::borrow::Cow::Owned(format!("@{who} · {name}"))))
         .prop("target", target)
         .prop("targetKind", style.target_kind())
         .prop("meta", meta)

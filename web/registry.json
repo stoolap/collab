@@ -13,7 +13,7 @@
     "chart": ["cells","cols","key","kind","last","marks","role","rows","series","size","summary","tips","unit"],
     "checklist": ["key","mode","phases","role","taskLinks"],
     "code": ["actions","key","lang","numbers","text","tone"],
-    "col": ["actions","align","at","changeResult","chatPart","detail","finished","finishedToday","follow","gap","grow","hidden","item","key","kind","look","memberCard","memberOfDay","meta","name","now","peek","performance","poll","polls","quiet","ref","role","rows","selected","start","status","tone","usageLimit","waiting","watched"],
+    "col": ["actions","actor","align","at","changeResult","chatPart","detail","finished","finishedToday","follow","gap","grow","hidden","item","key","kind","look","memberCard","memberOfDay","meta","name","now","peek","performance","poll","polls","quiet","ref","role","rows","selected","start","status","tone","usageLimit","waiting","watched"],
     "diff": ["hunks","key","path","text"],
     "editor": ["anchor","aria","cursor","decor","ghost","key","maxLines","placeholder","readonly","ref","role","sendable","text","variant"],
     "effort": ["key","level","shrink","title"],
@@ -37,7 +37,7 @@
     "row": ["actions","align","chatPart","gap","justify","key","label","min","ref","role","shrink","state","status","t0","t1","target","title","tone","tool","wrap"],
     "rule": ["chatPart","key","label","time"],
     "scroll": ["gap","grow","key","role","stick"],
-    "section": ["author","chatPart","collapsed","collapsible","head","key","live","role","took"],
+    "section": ["actor","chatPart","collapsed","collapsible","head","key","live","role","took"],
     "seg": ["actions","count","hovercard","icon","key","max","priority","project","role","side","spans","text","title","tone"],
     "shimmer": ["key","mode","palette","role","text"],
     "spacer": ["grow"],
@@ -48,7 +48,7 @@
     "suggestions": ["items","key","role"],
     "text": ["actions","chatPart","grow","key","lines","role","shrink","spans","status","text","title","tone","truncate","wrap"],
     "toast": ["action","key","label","signal","sub","text","time","tone"],
-    "tool": ["access","age","ask","at","badges","collapsed","collapsible","command","confirm","exit","frame","key","meta","name","note","permission","preview","role","status","target","targetKind","title","took"]
+    "tool": ["access","actor","age","approved","ask","at","badges","collapsed","collapsible","command","confirm","exit","frame","key","meta","name","note","permission","preview","role","status","target","targetKind","title","took"]
   },
   "roles": [
       "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body",

@@ -50,13 +50,14 @@ function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: Vi
   return useSelection(useContext(StoreContext)!, id, select);
 }
 
-const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, added = 0, removed = 0, setWorkOpen, rail }: {
+const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, added = 0, removed = 0, setWorkOpen, trail, rail }: {
   store: ViewStore; id: string; mark?: string; slots?: FoldSlots; thought?: NodeView["thought"];
-  workOpen?: boolean; added?: number; removed?: number; setWorkOpen?: WorkFold["setOpen"]; rail?: (id: string) => void;
+  workOpen?: boolean; added?: number; removed?: number; setWorkOpen?: WorkFold["setOpen"]; trail?: boolean; rail?: (id: string) => void;
 }) {
   const node = useSelection(store, id, identity);
   const child = useCallback((childId: string): ReactNode => <Fragment key={childId}>
-    {slots?.get(childId)?.before}<Item id={childId} store={store} mark={slots?.get(childId)?.mark} thought={slots?.get(childId)?.thought} />
+    {slots?.get(childId)?.before}<Item id={childId} store={store} mark={slots?.get(childId)?.mark} thought={slots?.get(childId)?.thought}
+      trail={slots?.get(childId)?.trail} />
   </Fragment>, [store, slots]);
   const ids = node?.children ?? noChildren;
   const children = useMemo(() => ids.map(child), [ids, child]);
@@ -95,7 +96,7 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
     }
   }
   const work = workOpen !== undefined && setWorkOpen ? { open: workOpen, added, removed, setOpen: setWorkOpen } : undefined;
-  return <renderer.View node={node} attrs={attrs} thought={thought} work={work} rail={!!rail} useNodeValue={useNodeValue} child={child} children={children}
+  return <renderer.View node={node} attrs={attrs} thought={thought} work={work} trail={trail} rail={!!rail} useNodeValue={useNodeValue} child={child} children={children}
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 
@@ -133,9 +134,9 @@ function Region({ store, id, scope, app, fold, reveal, reading }: {
 }) {
   const node = useSelection(store, id, identity);
   const region = useRef<HTMLDivElement>(null);
-  const render = useCallback((child: string, mark?: string, slots?: FoldSlots, work?: WorkFold) =>
+  const render = useCallback((child: string, mark?: string, slots?: FoldSlots, work?: WorkFold, trail?: boolean) =>
     <Item key={`item:${child}`} id={child} store={store} mark={mark} slots={slots} workOpen={work?.open}
-      added={work?.added} removed={work?.removed} setWorkOpen={work?.setOpen} />, [store]);
+      added={work?.added} removed={work?.removed} setWorkOpen={work?.setOpen} trail={trail} />, [store]);
   const rootId = store.surface.id;
   const subscribe = useCallback((notify: () => void) => store.subscribe(rootId, notify), [store, rootId]);
   const roots = useSyncExternalStore(subscribe, store.roots);

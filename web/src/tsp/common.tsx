@@ -34,7 +34,8 @@ export interface NodeView {
   attrs: NodeAttrs;
   rail?: boolean;
   work?: WorkFold;
-  thought?: { hidden?: ReadonlySet<number>; links: readonly number[]; pin(index: number, open: boolean): void };
+  trail?: boolean;
+  thought?: { hidden?: ReadonlySet<number>; links: readonly number[]; leads: readonly boolean[]; pin(index: number, open: boolean): void };
   // Call unconditionally at the top of a renderer. Return a stable value, not a new object.
   // `lookup` reads other nodes, but only a change of node `id` runs `select` again.
   useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: (id: string) => Node | undefined) => T): T;

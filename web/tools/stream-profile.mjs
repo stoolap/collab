@@ -2,9 +2,11 @@
 // Compare without offscreen containment: node tools/stream-profile.mjs --no-contain
 // Check distant reveals and reader anchoring: node tools/stream-profile.mjs --check-reveals [--webkit]
 // Compare the same 1414 × 742 stream with --inbox-open and --inbox-closed; add --work-history for dense tool history.
-// Isolate updates with --text-only or --checks-only.
+// Isolate updates with --text-only, --checks-only or --work-only. On Linux add --instructions for renderer perf counts.
 // Refresh live clocks with each frame: node tools/stream-profile.mjs --clocks
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
@@ -20,6 +22,7 @@ const label = i => `Update ${i}. `;
 const author = i => ["Reader", "Editor", "Reviewer"][i % 3];
 const noContainCss = ".cb-main > .cb-message { content-visibility: visible; contain-intrinsic-size: none; }";
 const clocks = process.argv.includes("--clocks");
+const workOnly = process.argv.includes("--work-only");
 const workHistory = process.argv.includes("--work-history");
 const clockNodes = Array.from({ length: 5 }, (_, i) => ({ id: `profile.clock.${i}`, k: "tool",
   p: { name: "Read", title: `Run ${i + 1}`, status: "running", age: 1000 } }));
@@ -53,7 +56,7 @@ async function fixture(count, panel) {
   const main = { id: "main", k: "col" };
   const layer = { id: "layer", k: "col" };
   if (panel === "open") layer.c = [inbox()];
-  const tool = workHistory ? (await readFile(new URL("../fixtures/kinds/tool.jsonl", import.meta.url), "utf8")).trim().split("\n")
+  const tool = (workHistory || workOnly) ? (await readFile(new URL("../fixtures/kinds/tool.jsonl", import.meta.url), "utf8")).trim().split("\n")
     .map(line => JSON.parse(line)).flatMap(record => record.body?.ops ?? [])
     .find(op => op[0] === "add" && op[1] === "main")[4].c.find(node => node.id === "main.bash") : undefined;
   const parts = [packet("o", { id: "stream-profile", mode: "inline", role: "omp.session" }),
@@ -62,12 +65,25 @@ async function fixture(count, panel) {
     const ops = Array.from({ length: Math.min(count - first, 100) }, (_, i) => {
       const node = message(first + i);
       const add = node => ["add", node.id, "main", null, node];
-      if (!tool || i % 10 !== 0) return [add(node)];
+      if (!workHistory || !tool || i % 10 !== 0) return [add(node)];
       const id = `history.${first + i}`;
       const history = { ...tool, id, c: tool.c.map(child => ({ ...child, id: `${id}.out` })) };
       node.c[0].p.text += "\n\n```js\nconst result = check(report);\nconsole.log(result);\n```";
       return [add(history), add(node)];
     }).flat();
+    parts.push(frame(parts.length, ops));
+  }
+  if (workOnly) {
+    const ops = Array.from({ length: 8 }, (_, i) => {
+      const id = `profile.work.${i}`;
+      const name = i % 3 ? "Bash" : "Read";
+      const actor = { text: author(i), seed: author(i), variant: "pixel", palette: i % 3 };
+      const target = name === "Read" ? { targetKind: "path", target: `reports/sample-${i}.txt` } : {};
+      return ["add", id, "main", null, { ...tool, id, p: { ...tool.p, ...target, name, title: name, actor },
+        c: tool.c.map(child => ({ ...child, id: `${id}.out` })) }];
+    });
+    ops.push(["add", "profile.work.reply", "main", null, { id: "profile.work.reply", k: "message", p: { chatPart: "reply" },
+      c: [{ id: "profile.work.reply.body", k: "md", p: { text: "The report is ready for review." } }] }]);
     parts.push(frame(parts.length, ops));
   }
   if (clocks) parts.push(frame(parts.length, [
@@ -214,7 +230,34 @@ async function verifyReveals(page, peer, faults, send, count, contain) {
   assert.ok(passed, "distant reveals and growth above the viewport preserve the intended reading point");
 }
 
-async function profile(page, base, count, seconds, { placement, heap, contain, checkReveals, panel, update }) {
+async function rendererCounter(page) {
+  const session = await page.context().browser().newBrowserCDPSession();
+  const { processInfo } = await session.send("SystemInfo.getProcessInfo");
+  await session.detach();
+  const pids = processInfo.filter(proc => proc.type === "renderer").map(proc => proc.id);
+  assert.ok(pids.length, "Chromium has a renderer process");
+  const perf = spawn("perf", ["stat", "-x", ";", "-D", "-1", "--control=fd:0,1", "-e", "instructions:u", "-p", pids.join(",")]);
+  let stats = "";
+  perf.stderr.setEncoding("utf8").on("data", chunk => { stats += chunk; });
+  const closed = once(perf, "close");
+  const control = async command => {
+    const reply = once(perf.stdout, "data");
+    perf.stdin.write(`${command}\n`);
+    const ack = await Promise.race([reply, closed.then(() => [])]);
+    assert.match(ack[0]?.toString() ?? "", /^ack\n\0?$/, stats);
+  };
+  return { start: () => control("enable"), async finish() {
+    await control("disable");
+    perf.kill("SIGINT");
+    await closed;
+    const counts = stats.trim().split("\n").map(line => line.split(";"))
+      .filter(([value, , event]) => /^\d+$/.test(value) && event.includes("instructions"));
+    assert.ok(counts.length, stats);
+    return counts.reduce((sum, [value]) => sum + Number(value), 0);
+  }, stop: () => perf.kill("SIGINT") };
+}
+
+async function profile(page, base, count, seconds, { placement, heap, contain, checkReveals, panel, update, instructions }) {
   const { initial, nextSequence } = await fixture(count, panel);
   let peer;
   const faults = [];
@@ -256,6 +299,15 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
     return;
   }
   const client = await page.context().newCDPSession(page);
+  const toolId = "profile.work.6";
+  const toolRow = page.locator(`[data-id="${toolId}"]`);
+  if (workOnly) {
+    await toolRow.evaluate(row => {
+      row.scrollIntoView({ block: "center", behavior: "instant" });
+      row.closest(".cb-main-viewport").dispatchEvent(new Event("scroll"));
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
   const { nodes: chromiumNodes } = await client.send("Memory.getDOMCounters");
   const dom = await lastRow.evaluate(node => {
     const shadow = node.getRootNode();
@@ -274,7 +326,7 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
     const byKind = Object.entries(totals).sort((a, b) => b[1].nodes - a[1].nodes);
     const messages = byKind.reduce((sum, [, row]) => sum + row.messages, 0);
     const messageNodes = byKind.reduce((sum, [, row]) => sum + row.nodes, 0);
-    const work = [...shadow.querySelectorAll(".cb-main > .cb-work")];
+    const work = [...shadow.querySelectorAll(".cb-main .cb-work")];
     const view = shadow.querySelector(".cb-main-viewport").getBoundingClientRect();
     const visible = work.filter(row => {
       const box = row.getBoundingClientRect();
@@ -286,6 +338,16 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
   });
   assert.equal(dom.messages, count);
   console.log(JSON.stringify({ host: hostname(), chromiumNodes, ...dom }));
+  if (workOnly) {
+    const position = await toolRow.evaluate(row => {
+      const box = row.getBoundingClientRect();
+      const view = row.closest(".cb-main-viewport");
+      const viewport = view.getBoundingClientRect();
+      return { top: box.top, bottom: box.bottom, viewTop: viewport.top, viewBottom: viewport.bottom, scrollTop: view.scrollTop, scrollHeight: view.scrollHeight };
+    });
+    assert.ok(position.bottom > position.viewTop && position.top < position.viewBottom,
+      `the changed row is on screen: ${JSON.stringify(position)}`);
+  }
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const interval = 16384;
   if (heap) await client.send("HeapProfiler.startSampling", { samplingInterval: interval,
@@ -294,7 +356,7 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
   client.on("Tracing.dataCollected", ({ value }) => events.push(...value));
   const complete = new Promise(resolve => client.once("Tracing.tracingComplete", resolve));
   if (update !== "mixed") {
-    const changed = update === "checks" ? page.locator('[data-id="dock.checks.c2066.bar"]') : lastRow;
+    const changed = workOnly ? toolRow : update === "checks" ? page.locator('[data-id="dock.checks.c2066.bar"]') : lastRow;
     await changed.evaluate((node, update) => {
       const observer = new MutationObserver(() => performance.mark("stream-profile:update"));
       observer.observe(node, update === "checks" ? { attributeFilter: ["aria-valuenow"] } :
@@ -303,47 +365,58 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
   }
   await client.send("Tracing.start", { categories: ["devtools.timeline", "blink.user_timing",
     "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.stack"].join(",") });
-  await page.evaluate(() => { performance.mark("stream-profile:start"); });
+  const counter = instructions ? await rendererCounter(page) : undefined;
   const frames = Math.round(seconds * rate);
-  const start = performance.now();
-  let latestText, latestProgress;
-  for (let i = 0; i < frames; i++) {
-    let op;
-    if (update === "checks" || update === "mixed" && i % 2 === 1) {
-      // A progress frame does not add prose or change the pane's dimensions.
-      // Keep the historical mixed input. Vary the actual drawn fill in the isolated check case.
-      latestProgress = update === "checks" ? (i % 100) / 100 : i % 100;
-      op = ["set", "dock.checks.c2066.bar", { value: latestProgress }];
-    } else {
-      latestText = `Stream frame ${i}.`;
-      op = ["set", lastId, { text: `${latestText} ${paragraph.repeat(3 + i % 5)}` }];
+  let latestText, latestProgress, latestTool, instructionCount;
+  try {
+    await counter?.start();
+    await page.evaluate(() => { performance.mark("stream-profile:start"); });
+    const start = performance.now();
+    for (let i = 0; i < frames; i++) {
+      let op;
+      if (workOnly) {
+        latestTool = `reports/report-${i}${"-details".repeat(i % 5)}.txt`;
+        op = ["set", toolId, { target: latestTool }];
+      } else if (update === "checks" || update === "mixed" && i % 2 === 1) {
+        // A progress frame does not add prose or change the pane's dimensions.
+        // Keep the historical mixed input. Vary the actual drawn fill in the isolated check case.
+        latestProgress = update === "checks" ? (i % 100) / 100 : i % 100;
+        op = ["set", "dock.checks.c2066.bar", { value: latestProgress }];
+      } else {
+        latestText = `Stream frame ${i}.`;
+        op = ["set", lastId, { text: `${latestText} ${paragraph.repeat(3 + i % 5)}` }];
+      }
+      const ops = [op];
+      if (clocks) {
+        const age = Math.floor((i + 1) * 1000 / rate);
+        for (const node of clockNodes) ops.push(["set", node.id, { age: 1000 + age }]);
+        ops.push(["set", "profile.elapsed", { age: 90000 + age }]);
+      }
+      if (placement && i % 2 === 0) ops.push(["reveal", `sample.${Math.max(0, count - 1 - (i % 4) * 20)}`, "start"]);
+      peer.send(Buffer.from(frame(nextSequence + i, ops)));
+      await delay(Math.max(0, start + (i + 1) * 1000 / rate - performance.now()));
     }
-    const ops = [op];
-    if (clocks) {
-      const age = Math.floor((i + 1) * 1000 / rate);
-      for (const node of clockNodes) ops.push(["set", node.id, { age: 1000 + age }]);
-      ops.push(["set", "profile.elapsed", { age: 90000 + age }]);
-    }
-    if (placement && i % 2 === 0) ops.push(["reveal", `sample.${Math.max(0, count - 1 - (i % 4) * 20)}`, "start"]);
-    peer.send(Buffer.from(frame(nextSequence + i, ops)));
-    await delay(Math.max(0, start + (i + 1) * 1000 / rate - performance.now()));
-  }
-  await page.evaluate(() => { performance.mark("stream-profile:end"); });
+    await page.evaluate(() => { performance.mark("stream-profile:end"); });
+    instructionCount = await counter?.finish();
+  } finally { counter?.stop(); }
   await client.send("Tracing.end");
   await complete;
+  if (latestTool !== undefined) assert.ok((await toolRow.textContent()).includes(latestTool), "the live page drew the last work update");
   if (latestText !== undefined) assert.ok((await lastRow.textContent()).startsWith(latestText), "the live page drew the last prose update");
   if (latestProgress !== undefined) assert.equal(await page.locator('[data-id="dock.checks.c2066.bar"]').getAttribute("aria-valuenow"),
     String(Math.round(Math.min(1, latestProgress) * 100)), "the live page drew the last progress update");
   assert.deepEqual(faults, []);
   if (clocks) assert.equal(await page.locator('[data-id^="profile.clock."] [role="timer"]').count(), clockNodes.length);
   const result = reportTrace(events);
-  console.log(JSON.stringify({ placement, contain, panel, update, clocks, workHistory, frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  console.log(JSON.stringify({ placement, contain, panel, update, clocks, workHistory, frames, ...result,
+    layoutsPerFrame: result.layouts / frames, rendererMainBusyMsPerFrame: result.mainBusyPercent * 10 * result.seconds / frames,
+    ...(instructionCount === undefined ? {} : { rendererInstructionsPerFrame: instructionCount / frames }) }));
   if (clocks && process.env.COLLAB_CLOCK_SHOT) await page.screenshot({ path: process.env.COLLAB_CLOCK_SHOT, animations: "disabled" });
   if (heap) {
     const { profile: { samples } } = await client.send("HeapProfiler.stopSampling");
     // V8 reports size times its scaled allocation count, not the original object size.
     const bytes = samples.reduce((sum, sample) => sum + sample.size, 0);
-    console.log(JSON.stringify({ samples: samples.length, estimatedJsHeapBytesPerFrame: bytes / frames }));
+    console.log(JSON.stringify({ samples: samples.length, sampledJsAllocationsPerFrame: samples.length / frames, estimatedJsHeapBytesPerFrame: bytes / frames }));
   }
 }
 
@@ -353,7 +426,7 @@ const contain = !process.argv.includes("--no-contain");
 const checkReveals = process.argv.includes("--check-reveals");
 const safari = process.argv.includes("--webkit");
 const panel = process.argv.includes("--inbox-open") ? "open" : process.argv.includes("--inbox-closed") ? "closed" : undefined;
-const update = process.argv.includes("--text-only") ? "text" : process.argv.includes("--checks-only") ? "checks" : "mixed";
+const update = workOnly ? "work" : process.argv.includes("--text-only") ? "text" : process.argv.includes("--checks-only") ? "checks" : "mixed";
 const [seconds = 60, messages = 600] = process.argv.slice(2).filter(arg => !arg.startsWith("--")).map(Number);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && Number.isSafeInteger(messages) && messages > 0);
 assert.ok(!safari || checkReveals, "the timeline profiler requires Chromium");
@@ -365,7 +438,7 @@ try {
     console.log(`${safari ? "WebKit" : "Chromium"} ${browser.version()}; fixture uses a local WebSocket route and the live page receive path`);
     const page = await browser.newPage({ viewport: panel ? { width: 1414, height: 742 } : { width: 1470, height: 900 }, colorScheme: "light" });
     page.setDefaultTimeout(5000);
-    await profile(page, base, messages, seconds, { placement, heap, contain, checkReveals, panel, update });
+    await profile(page, base, messages, seconds, { placement, heap, contain, checkReveals, panel, update, instructions: process.argv.includes("--instructions") });
   } finally {
     await browser.close();
   }
