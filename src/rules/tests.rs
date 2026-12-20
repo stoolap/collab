@@ -1262,6 +1262,12 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     std::fs::create_dir_all(root.join("linked")).unwrap();
     std::fs::write(root.join("linked/.git"), "gitdir: /elsewhere\n").unwrap();
     std::fs::create_dir_all(root.join("empty/.git")).unwrap();
+    // a .git that links to a real repository's: it can lead anywhere
+    #[cfg(unix)]
+    {
+        std::fs::create_dir_all(root.join("link")).unwrap();
+        std::os::unix::fs::symlink(root.join("alone/.git"), root.join("link/.git")).unwrap();
+    }
     let r = root.display();
     for c in
         [format!("git -C {r}/alone checkout -q -B main"), format!("git -C '{r}/alone' branch -f main HEAD"), format!("git -C {r}/alone switch -C collab/alice")]
@@ -1272,6 +1278,7 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
         format!("git -C {r}/shared checkout -q -B main"),
         format!("git -C {r}/linked checkout -q -B main"),
         format!("git -C {r}/empty checkout -q -B main"),
+        format!("git -C {r}/link checkout -q -B main"),
         format!("git -C {r}/missing checkout -q -B main"),
         format!("git -C {r} checkout -q -B main"),
         format!("git -C {r}/alone push origin collab/alice"),

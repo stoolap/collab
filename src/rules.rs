@@ -1602,13 +1602,15 @@ fn standalone_repo(path: &str) -> bool {
     }
     let (Some(root), Some(repo)) = (paths::real(Path::new("/tmp"), 0), paths::real(Path::new(path), 0)) else { return false };
     let git = repo.join(".git");
-    let dir = |p: &str| std::fs::symlink_metadata(git.join(p)).is_ok_and(|m| m.is_dir());
+    // symlink_metadata of a path itself: a joined "" would add a slash
+    // and follow a .git link
+    let kind = |p: &Path, dir: bool| std::fs::symlink_metadata(p).is_ok_and(|m| if dir { m.is_dir() } else { m.is_file() });
     repo != root
         && under(&repo, &root)
-        && dir("")
-        && std::fs::symlink_metadata(git.join("HEAD")).is_ok_and(|m| m.is_file())
-        && dir("objects")
-        && dir("refs")
+        && kind(&git, true)
+        && kind(&git.join("HEAD"), false)
+        && kind(&git.join("objects"), true)
+        && kind(&git.join("refs"), true)
         && !git.join("objects/info/alternates").exists()
         && !git.join("commondir").exists()
 }
