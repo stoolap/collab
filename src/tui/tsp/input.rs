@@ -555,19 +555,35 @@ impl App {
                 if on && !self.tape && self.surface.browser {
                     self.surface.web_tape.clear_range();
                 }
+                if self.surface.browser && (!on || !self.tape) {
+                    self.surface.screen.tape_stage_bucket = None;
+                    self.surface.screen.tape_story = Default::default();
+                }
                 self.tape = on;
             }
             Msg::TapeMidnight(at) => {
+                if self.tape && self.surface.browser && self.surface.web_tape.set_midnight(at) {
+                    self.surface.screen.tape_stage_bucket = None;
+                    self.surface.screen.tape_story = Default::default();
+                }
+            }
+            Msg::TapeStageWindow(at) => {
                 if self.tape && self.surface.browser {
-                    self.surface.web_tape.set_midnight(at);
+                    self.surface.screen.tape_stage_bucket = self.surface.web_tape.stage_bucket(at);
                 }
             }
             Msg::TapeStory(id) => {
                 if self.tape && self.surface.browser {
-                    self.surface.web_tape.select(id);
+                    self.surface.screen.tape_story.task(self.surface.web_tape.task(id));
                 }
             }
-            Msg::TapeSteps(id) if self.tape && self.surface.browser => self.surface.web_tape.show_steps(id),
+            Msg::TapeSteps(id) if self.tape && self.surface.browser => self.surface.screen.tape_story.legacy_steps(id),
+            Msg::TapeActivityStory(value) if self.tape && self.surface.browser => self.web_tape_select_activity(&value),
+            Msg::TapeExpandSteps(index) if self.tape && self.surface.browser => {
+                if let Ok(index) = usize::try_from(index) {
+                    self.surface.screen.tape_story.expand(index, &self.surface.web_tape);
+                }
+            }
             Msg::TapeTask(id) if self.tape && self.surface.browser => {
                 if self.hub.read(|s| s.task(id)).is_ok_and(|task| task.is_some()) {
                     self.tape = false;
@@ -582,7 +598,7 @@ impl App {
                 }
             }
             Msg::TapeDecision(value) if self.tape && self.surface.browser => self.web_tape_decision(&value),
-            Msg::TapeSteps(_) | Msg::TapeTask(_) | Msg::TapeMember(_) | Msg::TapeDecision(_) => {}
+            Msg::TapeSteps(_) | Msg::TapeActivityStory(_) | Msg::TapeExpandSteps(_) | Msg::TapeTask(_) | Msg::TapeMember(_) | Msg::TapeDecision(_) => {}
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
             Msg::BackgroundOpen(open) => self.set_background_open(open),
             Msg::BackgroundPeek(name) => self.surface.background.peek = Some(name).filter(|n| !n.is_empty()),

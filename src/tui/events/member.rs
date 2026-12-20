@@ -525,6 +525,9 @@ impl App {
             };
             (since, verb)
         });
+        if let Some((since, _)) = receipt {
+            self.surface.tape_turn_ended(&name, since, Instant::now());
+        }
         let was_context = self.agents[i].context_asked;
         // a work boundary: its turn ended with no task of its own
         // under way, so a big context is compacted, as after a merge,

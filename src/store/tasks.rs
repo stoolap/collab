@@ -133,11 +133,12 @@ pub(crate) struct TapeNotice {
     pub parent: Option<i64>,
     pub has_parts: bool,
     pub no_commit: bool,
+    pub reviewer: String,
 }
 
 const TAPE_NOTICES: &str = "SELECT m.task, m.at, m.kind, m.step, \
-    CASE WHEN m.step = 'review.back' OR (m.kind = 'claim' AND m.actor IS NULL) THEN m.body END, m.actor, t.title, t.parent, \
-    EXISTS (SELECT 1 FROM tasks part WHERE part.parent = t.id), t.no_commit \
+    CASE WHEN m.step IN ('review.back', 'check.back', 'check.fail') OR (m.kind = 'claim' AND m.actor IS NULL) THEN m.body END, m.actor, t.title, t.parent, \
+    EXISTS (SELECT 1 FROM tasks part WHERE part.parent = t.id), t.no_commit, m.whom \
     FROM messages m JOIN tasks t ON t.id = m.task WHERE m.author = 'collab' AND \
     (m.kind IN ('claim', 'done', 'check', 'review', 'merge', 'drop') OR \
     (m.kind = 'task' AND (m.step IS NULL OR m.step = 'task.rename')))";
@@ -431,6 +432,7 @@ impl Session {
                 parent: r.get(7).and_then(Value::as_int64),
                 has_parts: flag(8),
                 no_commit: flag(9),
+                reviewer: text(r, 10).to_owned(),
             });
         }
         rows.error().map_or(Ok(()), Err)

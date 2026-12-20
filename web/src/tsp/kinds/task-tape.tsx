@@ -88,7 +88,10 @@ function model(node: Node, nodes: readonly Node[]) {
     return task ? [task] : [];
   }).sort((a, b) => a.from - b.from || a.id - b.id) ?? [];
   const detail = history?.props.detail;
-  return { day: number(history?.props.start), avatars, roster, activeRows, idleRows, waiting, tasks, detail: object(detail) ? detail : undefined };
+  const story: Record<string, unknown> | undefined = object(detail)
+    ? { ...detail, stepCount: lookup.get(`${history?.id}.task-steps`)?.props.detail ?? detail.stepCount }
+    : undefined;
+  return { day: number(history?.props.start), avatars, roster, activeRows, idleRows, waiting, tasks, detail: story };
 }
 
 export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly Node[] }) {

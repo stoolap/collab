@@ -112,6 +112,8 @@ pub(super) struct ScreenState {
     no_tray: bool,
     /// The Web member whose details this screen requested, and whether the receipt opened them.
     member_bar_peek: Option<(String, bool)>,
+    tape_stage_bucket: Option<i64>,
+    tape_story: web_tape::Selection,
     background: members::Background,
     hour12: bool,
     pace: bool,
@@ -411,8 +413,11 @@ pub(super) enum Msg {
     /// The tray's Tape button (true) or the Tape's Esc (false).
     Tape(bool),
     TapeMidnight(i64),
+    TapeStageWindow(i64),
     TapeStory(i64),
     TapeSteps(i64),
+    TapeActivityStory(String),
+    TapeExpandSteps(i64),
     TapeTask(i64),
     TapeMember(String),
     TapeDecision(String),

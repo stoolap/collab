@@ -1365,6 +1365,18 @@ impl Session {
         rows.error().map_or(Ok((first, n)), Err)
     }
 
+    /// Work Tape uses the recorded end when a turn's start is not known.
+    pub(crate) fn tape_turn_ends(&self, from: At, before: At, mut each: impl FnMut(&str, i64)) -> Result<()> {
+        let mut rows = self.db.query("SELECT name, at FROM turns WHERE at >= $1 AND at < $2 ORDER BY at, id", (from, before))?;
+        while rows.advance() {
+            let row = rows.current_row();
+            if let Some(at) = row.get(1).and_then(Value::as_timestamp) {
+                each(text(row, 0), at.timestamp_millis());
+            }
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
     /// Records member `name`'s turn as it ended: its spend in all, what of
     /// it was in the sessions it left, its context, and what its requests
     /// used (AgentEvent::Used). Returns the turn's spend as days counts

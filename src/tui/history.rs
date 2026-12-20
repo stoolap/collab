@@ -629,6 +629,9 @@ impl App {
             }
             any = true;
         }
+        if let Some(entry) = self.entries.last() {
+            self.surface.tape_restored_through(entry.serial);
+        }
         any
     }
 

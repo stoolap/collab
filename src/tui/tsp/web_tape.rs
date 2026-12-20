@@ -14,22 +14,59 @@
 
 //! Task history for the Web Work Tape. Tern keeps its own lanes.
 
+use super::super::Entry;
 use super::*;
 use crate::store::TapeNotice;
 use std::collections::BTreeMap;
+
+mod activity;
 
 const HOUR: i64 = 3_600_000;
 
 #[derive(Default)]
 pub(super) struct History {
     midnight: Option<i64>,
-    selected: Option<i64>,
-    steps: bool,
     pub(super) task_target: Option<i64>,
     pub(super) question_target: Option<i64>,
     day: std::cell::RefCell<Day>,
     clock: std::cell::OnceCell<(Instant, i64)>,
     post_times: std::cell::RefCell<BTreeMap<i64, Option<i64>>>,
+    activity: activity::Activity,
+}
+
+#[derive(Default)]
+pub(super) struct Selection {
+    detail: Option<Selected>,
+    legacy_steps: bool,
+    expanded: Vec<usize>,
+}
+
+enum Selected {
+    Task(i64),
+    Activity(String, i64),
+}
+
+impl Selection {
+    pub(super) fn task(&mut self, id: Option<i64>) {
+        *self = Self { detail: id.map(Selected::Task), ..Self::default() };
+    }
+
+    pub(super) fn legacy_steps(&mut self, id: i64) {
+        if matches!(self.detail, Some(Selected::Task(task)) if task == id) {
+            self.legacy_steps = !self.legacy_steps;
+        }
+    }
+
+    pub(super) fn expand(&mut self, index: usize, history: &History) {
+        let valid = match self.detail {
+            Some(Selected::Task(id)) => history.day.borrow().tasks.get(&id).is_some_and(|task| index < task.periods.len()),
+            Some(Selected::Activity(..)) => index == 0,
+            None => false,
+        };
+        if valid && !self.expanded.contains(&index) {
+            self.expanded.push(index);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -75,7 +112,8 @@ struct Day {
     tasks: BTreeMap<i64, Task>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 enum Stage {
     Work,
     Check,
@@ -93,6 +131,17 @@ impl Stage {
 struct StageTotal {
     count: u32,
     millis: i64,
+}
+
+#[derive(serde::Serialize)]
+struct Period {
+    stage: Stage,
+    from: i64,
+    to: Option<i64>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    actor: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    result: Option<&'static str>,
 }
 
 #[derive(serde::Serialize)]
@@ -116,6 +165,7 @@ struct Task {
     outcome: Option<&'static str>,
     active: Option<(Stage, i64)>,
     stages: [StageTotal; 4],
+    periods: Vec<Period>,
     marks: Vec<Mark>,
 }
 
@@ -140,15 +190,62 @@ struct TaskSummary<'a> {
 struct Story<'a> {
     task: i64,
     stages: &'a [StageTotal; 4],
+    periods: &'a [Period],
     marks: &'a [Mark],
     #[serde(skip_serializing_if = "Option::is_none")]
     active_stage: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stage_since: Option<i64>,
     parts: Vec<i64>,
-    step_count: usize,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     steps: Vec<(&'a str, &'a str)>,
+}
+
+#[derive(serde::Serialize)]
+struct Step<'a> {
+    at: i64,
+    tool: &'a str,
+    target: &'a str,
+    label: &'a str,
+    state: &'static str,
+    millis: Option<u128>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    file: bool,
+}
+
+type TimedStep<'a> = (&'a Entry, i64);
+
+fn step_row(entry: &Entry, at: i64) -> Node<Msg> {
+    let label = entry.text.lines().next().unwrap_or_default();
+    let line = tool_line(label);
+    let (tool, target, state) = match entry.kind {
+        Kind::Tool(ToolState::Running) => (line.name, line.target, "running"),
+        Kind::Tool(ToolState::Failed) => (line.name, line.target, "failed"),
+        Kind::Tool(ToolState::Interrupted) => (line.name, line.target, "interrupted"),
+        Kind::Ask(state) => (
+            "Permission",
+            label,
+            match state {
+                AskState::Pending => "running",
+                AskState::Denied | AskState::Withdrawn => "failed",
+                AskState::Allowed => "done",
+            },
+        ),
+        _ => (line.name, line.target, "done"),
+    };
+    let file = matches!(tool, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && !target.is_empty();
+    ui::col().key(entry.serial).prop("detail", Step { at, tool, target, label, state, millis: entry.took.map(|took| took.as_millis()), file }).into()
+}
+
+fn step_group(index: usize, steps: &[TimedStep<'_>], selection: &Selection) -> Node<Msg> {
+    let take = if selection.expanded.contains(&index) { steps.len() } else { 20 };
+    ui::col().key(index).prop("detail", steps.len()).children(steps.iter().take(take).map(|&(entry, at)| step_row(entry, at))).into()
+}
+
+impl Period {
+    fn owns(&self, who: &str, at: i64) -> bool {
+        self.actor == who && self.from <= at && self.to.is_none_or(|end| at < end)
+    }
 }
 
 impl History {
@@ -159,33 +256,52 @@ impl History {
         utc + at.saturating_duration_since(base).as_millis() as i64 - base.saturating_duration_since(at).as_millis() as i64
     }
 
-    pub(super) fn set_midnight(&mut self, at: i64) {
+    pub(super) fn set_midnight(&mut self, at: i64) -> bool {
         let now = chrono::Utc::now().timestamp_millis();
         let midnight = valid_midnight(at, now);
         if self.midnight != midnight {
             self.midnight = midnight;
-            self.selected = None;
-            self.steps = false;
             *self.day.get_mut() = Day::default();
+            true
+        } else {
+            false
         }
     }
 
-    pub(super) fn select(&mut self, id: i64) {
-        self.selected = self.day.get_mut().tasks.get(&id).and_then(|task| task.start.map(|_| id));
-        self.steps = false;
+    pub(super) fn task(&self, id: i64) -> Option<i64> {
+        self.day.borrow().tasks.get(&id).and_then(|task| task.start.map(|_| id))
     }
 
-    pub(super) fn show_steps(&mut self, id: i64) {
-        if self.selected == Some(id) {
-            self.steps = !self.steps;
-        }
+    fn step_time(&self, entry: &super::super::Entry) -> Option<i64> {
+        (self.activity.restored_through.is_none_or(|serial| entry.serial > serial)
+            && entry.preparing.is_none()
+            && entry.under.is_empty()
+            && !entry.inbox_only
+            && entry.attempt != super::super::AttemptLine::Discarded
+            && (entry.is_tool_step() || matches!(entry.kind, Kind::Ask(_))))
+        .then(|| self.timestamp(entry.remote_start.unwrap_or(entry.since)))
+    }
+
+    pub(super) fn stage_bucket(&self, at: i64) -> Option<i64> {
+        let now = chrono::Utc::now().timestamp_millis();
+        let day = valid_midnight(self.midnight?, now)?;
+        ((day..=now).contains(&at) && (at - day) % HOUR == 0).then_some(at)
     }
 
     pub(super) fn clear_range(&mut self) {
         self.midnight = None;
-        self.selected = None;
-        self.steps = false;
         *self.day.get_mut() = Day::default();
+    }
+}
+
+impl State {
+    pub(in crate::tui) fn tape_turn_ended(&mut self, who: &str, from: Instant, to: Instant) {
+        let history = &mut self.web_tape;
+        history.activity.ended(who, history.timestamp(from), history.timestamp(to));
+    }
+
+    pub(in crate::tui) fn tape_restored_through(&mut self, serial: u64) {
+        self.web_tape.activity.restored_through = Some(serial);
     }
 }
 
@@ -200,6 +316,10 @@ impl Day {
             for (&id, task) in &mut self.tasks {
                 if id != notice.task && task.owner == notice.actor && task.active.is_some_and(|(stage, _)| stage == Stage::Merge) {
                     task.finish(notice.at, "merged");
+                    if let Some(period) = task.periods.last_mut() {
+                        period.result = Some("merged");
+                        period.actor.clone_from(&notice.actor);
+                    }
                     task.marks.push(Mark { at: notice.at, kind: "merged", actor: notice.actor.clone(), finding: String::new() });
                 }
             }
@@ -218,6 +338,7 @@ impl Day {
             task.end = None;
             task.outcome = None;
         }
+        let closing = task.active.and_then(|_| task.periods.len().checked_sub(1));
         match (notice.kind.as_str(), notice.step.as_str()) {
             ("claim", _) => {
                 task.start.get_or_insert(at);
@@ -245,6 +366,14 @@ impl Day {
             ("drop", "drop.give") => task.finish(at, "released"),
             _ => return,
         }
+        if let Some(period) = task.periods.last_mut().filter(|p| p.stage == Stage::Review && p.to.is_none() && !notice.reviewer.is_empty()) {
+            period.actor = notice.reviewer;
+        }
+        if let Some(period) = closing.and_then(|i| task.periods.get_mut(i)).filter(|p| p.to.is_some() && !notice.actor.is_empty())
+            && matches!(period.stage, Stage::Review | Stage::Merge)
+        {
+            period.actor.clone_from(&notice.actor);
+        }
         let kind = match notice.step.as_str() {
             "done.check" | "done.review" | "done.alone" => "done",
             "check.back" | "check.fail" => "check-back",
@@ -254,12 +383,18 @@ impl Day {
             "drop.drop" => "dropped",
             _ => return,
         };
-        let finding = if kind == "review-back" {
+        if let Some(period) = closing.and_then(|i| task.periods.get_mut(i)).filter(|period| period.to.is_some())
+            && matches!(kind, "check-back" | "review-back" | "approved" | "merged" | "dropped")
+        {
+            period.result = Some(kind);
+        }
+        let finding = if matches!(kind, "review-back" | "check-back") {
             super::super::secrets::mask(
                 notice
                     .body
                     .lines()
                     .find_map(|line| line.strip_prefix("- ").filter(|s| !s.starts_with("checked:") && !s.starts_with("nit:")))
+                    .or_else(|| (kind == "check-back").then(|| notice.body.lines().next()).flatten())
                     .unwrap_or_default(),
             )
         } else {
@@ -300,10 +435,15 @@ impl Task {
         }
         if let Some((stage, since)) = self.active.take() {
             self.stages[stage.index()].millis += (at - since).max(0);
+            if let Some(period) = self.periods.last_mut() {
+                period.to = Some(at.max(since));
+            }
         }
         if let Some(stage) = to {
             self.stages[stage.index()].count += 1;
             self.active = Some((stage, at));
+            let actor = if stage == Stage::Work { self.owner.clone() } else { String::new() };
+            self.periods.push(Period { stage, from: at, to: None, actor, result: None });
         }
     }
 
@@ -325,8 +465,11 @@ impl App {
             .child(self.web_tape_history(chrono::Utc::now().timestamp_millis()))
             .child(self.web_tape_now(board))
             .on_action_with("range", move |a| Msg::TapeMidnight(number(a)))
+            .on_action_with("stage-window", move |a| Msg::TapeStageWindow(number(a)))
             .on_action_with("story", move |a| Msg::TapeStory(number(a)))
             .on_action_with("steps", move |a| Msg::TapeSteps(number(a)))
+            .on_action_with("activity-story", move |a| Msg::TapeActivityStory(value(a)))
+            .on_action_with("show-all-steps", move |a| Msg::TapeExpandSteps(number(a)))
             .on_action_with("task", move |a| Msg::TapeTask(number(a)))
             .on_action_with("member", move |a| Msg::TapeMember(value(a)))
             .on_action_with("decision", move |a| Msg::TapeDecision(value(a)))
@@ -524,6 +667,65 @@ impl App {
         self.panel = None;
     }
 
+    pub(super) fn web_tape_select_activity(&mut self, value: &str) {
+        let history = &self.surface.web_tape;
+        let selected = value.rsplit_once(':').and_then(|(who, at)| {
+            let at = at.parse().ok()?;
+            let day = history.day.borrow().start;
+            let agent = self.agents.iter().find(|a| !a.removed && a.name == who)?;
+            let spans = history.activity.spans(day, who, agent.since.map(|since| history.timestamp(since)));
+            spans.iter().any(|span| span.from == at).then(|| Selected::Activity(who.to_owned(), at))
+        });
+        self.surface.screen.tape_story = Selection { detail: selected, ..Selection::default() };
+    }
+
+    fn web_tape_task_steps(&self, day: &Day, id: i64, task: &Task) -> Vec<Vec<TimedStep<'_>>> {
+        let history = &self.surface.web_tape;
+        let mut steps = vec![Vec::new(); task.periods.len()];
+        for entry in &self.entries {
+            let Some(at) = history.step_time(entry) else { continue };
+            let Some(ix) = task.periods.iter().rposition(|period| period.owns(&entry.who, at)) else { continue };
+            // A member can hold several tasks at once. A tool that does not
+            // name its task stays in the member story if the periods overlap.
+            let belongs = entry.about.task.map_or_else(
+                || !day.tasks.iter().any(|(&other, task)| other != id && task.periods.iter().any(|period| period.owns(&entry.who, at))),
+                |named| named == id,
+            );
+            if belongs {
+                steps[ix].push((entry, at));
+            }
+        }
+        for rows in &mut steps {
+            rows.sort_unstable_by_key(|(entry, at)| (*at, entry.serial));
+        }
+        steps
+    }
+
+    fn web_tape_activity_story(&self, agent: &Agent, span: activity::Span, selection: &Selection) -> Node<Msg> {
+        let history = &self.surface.web_tape;
+        let mut steps = self
+            .entries
+            .iter()
+            .filter(|entry| entry.who == agent.name)
+            .filter_map(|entry| {
+                let at = history.step_time(entry)?;
+                (span.from <= at && span.to.is_none_or(|end| at <= end)).then_some((entry, at))
+            })
+            .collect::<Vec<_>>();
+        steps.sort_unstable_by_key(|(entry, at)| (*at, entry.serial));
+        let mut story = ui::col().key("activity-story").prop(
+            "detail",
+            serde_json::json!({
+                "name": agent.name, "from": span.from, "to": span.to, "knownStart": span.known_start,
+                "meta": self.member_usage(agent).map(|usage| usage.compact()),
+            }),
+        );
+        if !steps.is_empty() {
+            story = story.child(step_group(0, &steps, selection));
+        }
+        story.into()
+    }
+
     fn web_tape_history(&self, now: i64) -> Node<Msg> {
         let history = &self.surface.web_tape;
         let mut day = history.day.borrow_mut();
@@ -534,6 +736,7 @@ impl App {
         {
             self.hub.try_read(|s| day.read(s, since, through));
         }
+        history.activity.read(self, start);
         let mut node = ui::col().key("history").prop("start", start).children(day.tasks.iter().filter_map(|(&id, task)| -> Option<Node<Msg>> {
             let from = task.start?;
             if task.end.is_some_and(|end| end < start) {
@@ -557,38 +760,87 @@ impl App {
             };
             Some(ui::col().key(id).prop("detail", detail).into())
         }));
-        if let Some(id) = history.selected
+        if let Some(bucket) = self.surface.screen.tape_stage_bucket.and_then(|at| history.stage_bucket(at)) {
+            let from = (bucket - HOUR).max(start);
+            let to = bucket + HOUR;
+            let rows = day
+                .tasks
+                .iter()
+                .filter_map(|(&id, task)| {
+                    let periods = task.periods.iter().filter(|p| p.from < to && p.to.is_none_or(|end| end > from));
+                    let periods = periods.map(|p| (p.from, p.to, p.stage == Stage::Work)).collect::<Vec<_>>();
+                    (!periods.is_empty()).then_some((id, periods))
+                })
+                .collect::<Vec<_>>();
+            node = node.child(ui::col().key("segments").prop("start", bucket).prop("detail", rows));
+        }
+        let selection = &self.surface.screen.tape_story;
+        let mut activity_story = None;
+        let activity = self
+            .agents
+            .iter()
+            .filter(|agent| !agent.removed)
+            .filter_map(|agent| {
+                let spans = history.activity.spans(start, &agent.name, agent.since.map(|since| history.timestamp(since)));
+                if let Some(Selected::Activity(who, at)) = &selection.detail
+                    && who == &agent.name
+                    && let Some(span) = spans.iter().find(|span| span.from == *at)
+                {
+                    activity_story = Some(self.web_tape_activity_story(agent, *span, selection));
+                }
+                (!spans.is_empty()).then(|| {
+                    (
+                        agent.name.as_str(),
+                        spans
+                            .iter()
+                            .map(|span| {
+                                let offset = span.from - start;
+                                (offset, span.to.map(|to| to - start))
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                })
+            })
+            .collect::<BTreeMap<_, _>>();
+        if !activity.is_empty() {
+            node = node.child(ui::col().key("activity").prop("detail", activity));
+        }
+        if let Some(story) = activity_story {
+            node = node.child(story);
+        }
+        if let Some(Selected::Task(id)) = selection.detail
             && let Some(task) = day.tasks.get(&id)
-            && let Some(from) = task.start
         {
             let mut parts = Vec::new();
             if task.has_parts {
                 self.hub.try_read(|s| s.all_parts(id, &mut parts));
             }
-            let mut step_count = 0;
-            let mut steps = Vec::new();
-            for e in self.entries.iter().filter(|e| e.who == task.owner && matches!(e.kind, Kind::Tool(_))) {
-                let at = now.saturating_sub(e.remote_start.unwrap_or(e.since).elapsed().as_millis() as i64);
-                if (from..=task.end.unwrap_or(now)).contains(&at) {
-                    step_count += 1;
-                    if history.steps {
-                        steps.push((e.at.as_str(), e.text.lines().next().unwrap_or_default()));
-                    }
-                }
-            }
-            node = node.prop(
-                "detail",
-                Story {
-                    task: id,
-                    stages: &task.stages,
-                    marks: &task.marks,
-                    active_stage: task.active.map(|(stage, _)| stage.index()),
-                    stage_since: task.active.map(|(_, since)| since),
-                    parts: parts.into_iter().map(|part| part.id).collect(),
-                    step_count,
-                    steps,
-                },
-            );
+            let groups = self.web_tape_task_steps(&day, id, task);
+            let steps = if selection.legacy_steps {
+                groups.iter().flatten().map(|(entry, _)| (entry.at.as_str(), entry.text.lines().next().unwrap_or_default())).collect()
+            } else {
+                Vec::new()
+            };
+            node = node
+                .prop(
+                    "detail",
+                    Story {
+                        task: id,
+                        stages: &task.stages,
+                        periods: &task.periods,
+                        marks: &task.marks,
+                        active_stage: task.active.map(|(stage, _)| stage.index()),
+                        stage_since: task.active.map(|(_, since)| since),
+                        parts: parts.into_iter().map(|part| part.id).collect(),
+                        steps,
+                    },
+                )
+                .child(
+                    ui::col()
+                        .key("task-steps")
+                        .prop("detail", groups.iter().map(Vec::len).sum::<usize>())
+                        .children(groups.iter().enumerate().filter(|(_, rows)| !rows.is_empty()).map(|(index, rows)| step_group(index, rows, selection))),
+                );
         }
         node.into()
     }
@@ -597,6 +849,175 @@ impl App {
 mod tests {
     use super::*;
     use crate::runtime::hub::{About, SYSTEM};
+
+    fn child<'a>(node: &'a serde_json::Value, key: &str) -> &'a serde_json::Value {
+        node["c"].as_array().and_then(|children| children.iter().find(|node| node["p"]["key"] == key)).unwrap_or(&serde_json::Value::Null)
+    }
+
+    #[test]
+    fn web_tape_shows_only_selected_steps_and_expands_one_period() {
+        let mut app = App::offline(&["alice"]);
+        app.tape = true;
+        app.surface.browser = true;
+        for id in [7, 8] {
+            app.hub.write(|s| s.add_task(id, "Write the report", "alice", None, None)).unwrap();
+            app.hub.post_about(SYSTEM, "claim", "Task claimed", &About::of("alice", Some(id), None)).unwrap();
+        }
+        for n in 1..=24 {
+            let ix = app.entry("alice", Some(0), Kind::Tool(ToolState::Failed), format!("Read report-{n}.md"), String::new());
+            let e = &mut app.entries[ix];
+            e.about.task = Some(7);
+            e.took = Some(Duration::from_millis(12));
+        }
+        app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Edit ambiguous.md".into(), String::new());
+        let read = |app: &App| app.web_tape_history(chrono::Utc::now().timestamp_millis()).to_json();
+        let grouped = |app: &App| child(&read(app), "task-steps")["c"][0].clone();
+        assert!(!read(&app).to_string().contains("report-1.md"));
+        app.on_msg(Msg::TapeStory(7));
+        let limited = grouped(&app);
+        assert_eq!(limited["p"]["detail"], 24);
+        assert_eq!(limited["c"].as_array().unwrap().len(), 20);
+        let first = &limited["c"][0]["p"]["detail"];
+        assert_eq!((first["tool"].as_str(), first["target"].as_str(), first["state"].as_str()), (Some("Read"), Some("report-1.md"), Some("failed")));
+        assert_eq!(first["millis"], 12);
+        assert_eq!(first["file"], true);
+        app.on_msg(Msg::TapeExpandSteps(1));
+        assert_eq!(grouped(&app), limited);
+        app.on_msg(Msg::TapeExpandSteps(0));
+        let all = grouped(&app);
+        assert_eq!(all["c"].as_array().unwrap().len(), 24);
+        assert_eq!(all["c"][0], limited["c"][0]);
+        assert!(!all.to_string().contains("ambiguous.md"));
+        drop(app.view()); // Check the selected story's vocabulary.
+
+        let previous = read(&app);
+        let ix = app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Read new.md".into(), String::new());
+        app.entries[ix].about.task = Some(7);
+        let current = read(&app);
+        assert_eq!(current["p"], previous["p"]);
+        let group = grouped(&app);
+        assert_eq!(group["p"]["detail"], 25);
+        assert_eq!(&group["c"].as_array().unwrap()[..24], all["c"].as_array().unwrap());
+        assert_eq!(group["c"][24]["p"]["detail"]["state"], "running");
+
+        let prior = std::mem::take(&mut app.surface.screen);
+        app.surface.browser = true;
+        assert!(child(&read(&app), "task-steps").is_null());
+        app.surface.screen = prior;
+        assert_eq!(grouped(&app), group);
+
+        app.on_msg(Msg::TapeSteps(7));
+        let legacy = read(&app);
+        assert_eq!(child(&legacy, "task-steps")["p"]["detail"], 25);
+        assert_eq!(legacy["p"]["detail"]["steps"].as_array().unwrap().len(), 25);
+        assert!(!legacy["p"]["detail"]["steps"].to_string().contains("ambiguous.md"));
+        app.on_msg(Msg::TapeStory(8));
+        app.on_msg(Msg::TapeSteps(8));
+        let other = read(&app);
+        assert_eq!(child(&other, "task-steps")["p"]["detail"], 0);
+        assert!(other["p"]["detail"].get("steps").is_none());
+        app.surface.tape_restored_through(app.entries[ix].serial);
+        app.on_msg(Msg::TapeStory(7));
+        app.on_msg(Msg::TapeSteps(7));
+        let restored = read(&app);
+        assert_eq!(child(&restored, "task-steps")["p"]["detail"], 0);
+        assert!(restored["p"]["detail"].get("steps").is_none());
+    }
+
+    #[test]
+    fn web_tape_reopens_without_the_previous_story_before_the_range_arrives() {
+        let mut app = App::offline(&["alice"]);
+        app.tape = true;
+        app.surface.browser = true;
+        let now = chrono::Utc::now().timestamp_millis();
+        app.on_msg(Msg::TapeMidnight(now - HOUR));
+        app.on_msg(Msg::TapeStageWindow(now));
+        app.hub.write(|s| s.add_task(7, "Report", "alice", None, None)).unwrap();
+        app.hub.post_about(SYSTEM, "claim", "Task claimed", &About::of("alice", Some(7), None)).unwrap();
+        app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Read old-story.md".into(), String::new());
+        let read = |app: &App| app.web_tape_history(now).to_json();
+        read(&app);
+        app.on_msg(Msg::TapeStory(7));
+        assert!(child(&read(&app), "task-steps").to_string().contains("old-story.md"));
+        assert!(!child(&read(&app), "segments").is_null());
+        app.on_msg(Msg::TapeTask(7));
+        assert!(!app.tape && matches!(app.panel, Some((Panel::Tasks, _))));
+        app.on_msg(Msg::Tape(true));
+        let reopened = read(&app);
+        assert!(reopened["p"].get("detail").is_none());
+        assert!(child(&reopened, "task-steps").is_null());
+        assert!(child(&reopened, "segments").is_null());
+    }
+
+    #[test]
+    fn web_tape_has_activity_without_tasks_and_keeps_archived_ends_honest() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.tape = true;
+        app.surface.browser = true;
+        let now = chrono::Utc::now();
+        let archived = now - chrono::Duration::minutes(10);
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        db.execute("INSERT INTO turns (name, cost, context, at) VALUES ('bob', 0, 0, $1)", (archived,)).unwrap();
+        app.hub = std::sync::Arc::new(crate::runtime::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        let ended = Instant::now();
+        let started = ended - Duration::from_secs(100);
+        app.surface.tape_turn_ended("alice", started, ended - Duration::from_secs(90));
+        app.surface.tape_turn_ended("alice", ended - Duration::from_secs(45), ended);
+        let from = app.surface.web_tape.timestamp(started);
+        let step = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Read no-task.txt".into(), String::new());
+        app.entries[step].since = ended - Duration::from_secs(30);
+        let read = |app: &App| app.web_tape_history(now.timestamp_millis()).to_json();
+        let initial = read(&app);
+        let pairs = &child(&initial, "activity")["p"]["detail"];
+        assert_eq!(pairs["alice"].as_array().unwrap().len(), 1);
+        assert_eq!(pairs["bob"][0][0], pairs["bob"][0][1]);
+        assert!(!initial.to_string().contains("no-task.txt"));
+        app.on_msg(Msg::TapeActivityStory(format!("alice:{from}")));
+        assert!(child(&read(&app), "activity-story").to_string().contains("no-task.txt"));
+        let serial = app.entries[step].serial;
+        app.surface.tape_restored_through(serial);
+        assert!(child(&read(&app), "activity-story")["c"].is_null());
+        app.on_msg(Msg::TapeActivityStory(format!("bob:{}", archived.timestamp_millis())));
+        let old = read(&app);
+        let story = child(&old, "activity-story");
+        assert_eq!(story["p"]["detail"]["knownStart"], false);
+        assert_eq!(story["p"]["detail"]["to"], archived.timestamp_millis());
+        assert!(story["c"].is_null());
+        app.on_msg(Msg::TapeActivityStory("bob:0".into()));
+        assert!(child(&read(&app), "activity-story").is_null());
+    }
+
+    #[test]
+    fn web_tape_limits_stage_projection_to_the_requesting_screen_and_bucket() {
+        let mut app = App::offline(&["alice"]);
+        app.tape = true;
+        app.surface.browser = true;
+        let now = chrono::Utc::now().timestamp_millis();
+        let day = now - 2 * HOUR;
+        app.on_msg(Msg::TapeMidnight(day));
+        app.hub.write(|s| s.add_task(7, "Report", "alice", None, None)).unwrap();
+        app.hub.post_about(SYSTEM, "claim", "Claimed", &About::of("alice", Some(7), None)).unwrap();
+        let read = |app: &App| app.web_tape_history(now).to_json();
+        assert!(child(&read(&app), "segments").is_null());
+        for bucket in [day - HOUR, day + 1, now + HOUR] {
+            app.on_msg(Msg::TapeStageWindow(bucket));
+            assert!(child(&read(&app), "segments").is_null());
+        }
+        app.on_msg(Msg::TapeStageWindow(now));
+        let first = read(&app);
+        let segments = child(&first, "segments");
+        assert_eq!(segments["p"]["start"], now);
+        assert_eq!(segments["p"]["detail"][0][0], 7);
+        assert_eq!(segments["p"]["detail"][0][1][0][2], true);
+        let prior = std::mem::take(&mut app.surface.screen);
+        assert!(child(&read(&app), "segments").is_null());
+        app.surface.screen = prior;
+        app.hub.post_about(SYSTEM, "done", "Ready for checks", &About::of("alice", Some(7), Some("done.check"))).unwrap();
+        let updated = read(&app);
+        assert_eq!(child(&updated, "segments")["p"]["detail"][0][1][1][2], false);
+        assert_eq!(read(&app), updated);
+    }
 
     #[test]
     fn tape_now_marks_the_exact_waiting_task_and_uses_the_decision_time() {
@@ -738,11 +1159,11 @@ mod tests {
         app.on_msg(Msg::TapeStory(7));
         let story = |app: &App| read(app)["p"]["detail"].clone();
         assert_eq!(story(&app)["parts"], serde_json::json!([8]));
-        assert_eq!(story(&app)["stepCount"], 0);
+        assert_eq!(read(&app)["c"][1]["p"]["detail"], 0);
         assert!(story(&app).get("steps").is_none());
         app.entry("bob", None, Kind::Tool(ToolState::Ok), "Not Alice's step".into(), String::new());
         app.entry("alice", Some(0), Kind::Tool(ToolState::Failed), "Read report".into(), String::new());
-        assert_eq!(story(&app)["stepCount"], 1);
+        assert_eq!(read(&app)["c"][1]["p"]["detail"], 1);
         assert!(story(&app).get("steps").is_none());
         app.on_msg(Msg::TapeSteps(8));
         assert!(story(&app).get("steps").is_none());
@@ -859,7 +1280,7 @@ mod tests {
         assert_eq!(first["c"][0]["p"]["detail"]["title"], "Report");
         assert!(first["p"].get("detail").is_none());
         assert_eq!(read(&app), first);
-        app.surface.web_tape.select(7);
+        app.on_msg(Msg::TapeStory(7));
         assert_eq!(read(&app)["p"]["detail"]["stages"][0]["count"], 1);
         app.hub.post_about(SYSTEM, "drop", "@ann dropped task 7", &About::of("ann", Some(7), Some("drop.drop"))).unwrap();
         let second = read(&app);
@@ -898,6 +1319,7 @@ mod tests {
                 step: step.into(),
                 actor: actor.into(),
                 no_commit,
+                reviewer: String::new(),
                 title: "Report".into(),
                 parent: None,
                 has_parts: false,
@@ -924,6 +1346,18 @@ mod tests {
         let a = &day.tasks[&1];
         assert_eq!((a.start, a.end, a.outcome), (Some(10), Some(90), Some("merged")));
         assert_eq!(a.stages.each_ref().map(|s| (s.count, s.millis)), [(3, 40), (1, 10), (2, 20), (1, 10)]);
+        assert_eq!(
+            a.periods.iter().map(|p| (p.from, p.to, p.result)).collect::<Vec<_>>(),
+            [
+                (10, Some(20), None),
+                (20, Some(30), Some("check-back")),
+                (30, Some(40), None),
+                (40, Some(50), Some("review-back")),
+                (50, Some(70), None),
+                (70, Some(80), Some("approved")),
+                (80, Some(90), Some("merged")),
+            ],
+        );
         assert!(a.marks.iter().any(|m| m.at == 30 && m.kind == "check-back"));
         assert!(a.marks.iter().any(|m| m.at == 50 && m.actor == "bob" && m.kind == "review-back" && m.finding == "First finding"));
         assert_eq!(day.tasks[&2].outcome, Some("approved"));
