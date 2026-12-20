@@ -535,58 +535,69 @@ impl App {
     }
 
     /// Help's groups, in two columns when `width` holds them. Divide the
-    /// wrapped body at a row boundary, keeping each heading with the first row.
+    /// wrapped body between groups, not between rows of a group.
     pub(super) fn keys_lines(&self, width: usize) -> Vec<Line<'static>> {
-        const KEY_W: usize = 26;
         let half = width / 2;
-        let two = half >= KEY_W + 30;
+        let two = half >= 56;
         let column = if two { half - 2 } else { width };
         let head = |h: &str| Line::styled(h.to_owned(), Style::default().add_modifier(Modifier::BOLD));
         let key = Style::default().fg(Color::Cyan);
-        let rows = |label: &str, what: &str| -> Vec<Line<'static>> {
-            let label_width = if column > KEY_W + 16 { KEY_W } else { 0 };
-            let mut out = Vec::new();
+        let quiet = Style::default().add_modifier(Modifier::DIM);
+        let rows = |label_width: usize, label: &str, what: &str, detail: &str| -> Vec<Line<'static>> {
+            let label_width = if column > label_width + 16 && label.chars().count() <= label_width { label_width } else { 0 };
+            let mut lines = Vec::new();
             if label_width == 0 {
-                out.extend(wrap(label, column).into_iter().map(|line| Line::styled(line, key)));
+                lines.extend(wrap(label, column).into_iter().map(|line| Line::styled(line, key)));
             }
-            out.extend(wrap(what, if label_width == 0 { column } else { column - label_width - 1 }).into_iter().enumerate().map(|(n, wording)| {
-                if label_width == 0 {
-                    Line::raw(wording)
-                } else {
-                    let label = if n == 0 { label } else { "" };
-                    Line::from(vec![Span::styled(format!("{label:<label_width$} "), key), Span::raw(wording)])
+            let indent = if label_width == 0 { 0 } else { label_width + 1 };
+            for (words, style) in [(what, Style::default()), (detail, quiet)] {
+                if words.is_empty() {
+                    continue;
                 }
-            }));
-            out
+                for wording in wrap(words, column - indent) {
+                    let mut spans = Vec::new();
+                    if indent != 0 {
+                        let prefix = if lines.is_empty() { label } else { "" };
+                        spans.push(Span::styled(format!("{prefix:<indent$}"), key));
+                    }
+                    spans.push(Span::styled(wording, style));
+                    lines.push(Line::from(spans));
+                }
+            }
+            lines
         };
         let mut blocks = Vec::<Vec<Line<'static>>>::new();
-        let mut append = |heading: &str, mut section: Vec<Vec<Line<'static>>>| {
-            if let Some(first) = section.first_mut() {
-                first.insert(0, head(heading));
-                if !blocks.is_empty() {
-                    first.insert(0, Line::default());
-                }
-            }
-            blocks.extend(section);
+        let mut append = |heading: &str, section: &mut dyn Iterator<Item = Line<'static>>| {
+            let mut block = if blocks.is_empty() { Vec::new() } else { vec![Line::default()] };
+            block.push(head(heading));
+            block.extend(section);
+            blocks.push(block);
         };
-        for (group, keys) in tsp::KEYS {
-            append(group, keys.iter().map(|(ids, what)| rows(&ids.iter().map(|id| keycap(id)).collect::<Vec<_>>().join(" "), what)).collect());
+        for (group, keys) in help::KEYS {
+            let mut keys = keys.iter().flat_map(|(ids, what)| {
+                let label = ids.iter().map(|id| keycap(id)).collect::<Vec<_>>().join(" ");
+                rows(16, &label, what.short, what.detail)
+            });
+            append(group, &mut keys);
         }
-        append("In a terminal", std::iter::once(rows("Mouse", selection::HELP)).chain(TERM_KEYS.iter().map(|(label, what)| rows(label, what))).collect());
+        let mut terminal = std::iter::once(("Mouse", selection::HELP)).chain(TERM_KEYS.iter().copied()).flat_map(|(label, what)| rows(20, label, what, ""));
+        append("In a terminal", &mut terminal);
         for (group, commands) in help_commands() {
-            append(group, commands.map(|(label, what)| rows(label, what)).collect());
+            append(group, &mut commands.flat_map(|(label, what)| rows(25, label, what.short, what.detail)));
         }
         let prose = |text: &str| wrap(text, column).into_iter().map(Line::raw).collect();
         append(
             "Rules",
-            vec![
+            &mut [
                 prose("A rule refuses a member's tool call before it runs and tells the member why."),
                 prose("One rule per line: the tool | text its call holds | what to tell it."),
                 wrap("Bash | git stash pop | Never pop the shared stash", column).into_iter().map(|line| Line::styled(line, key)).collect(),
-                rows("rules file", &self.paths.data.join(crate::rules::FILE).display().to_string()),
-                rows("always allowed", &self.paths.data.join(agents::ALLOWED).display().to_string()),
+                rows(14, "rules file", &self.paths.data.join(crate::rules::FILE).display().to_string(), ""),
+                rows(14, "always allowed", &self.paths.data.join(agents::ALLOWED).display().to_string(), ""),
                 prose("Ctrl+A adds to always allowed; delete a line to take it back."),
-            ],
+            ]
+            .into_iter()
+            .flatten(),
         );
         if !two {
             return blocks.into_iter().flatten().collect();

@@ -1255,7 +1255,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     assert!(text.lines().nth(top).is_some_and(|l| l.starts_with(&format!("  {fourth}"))), "{text}");
     assert!(text.lines().nth(top + LIST_ROWS - 2).is_some_and(|l| l.starts_with("› /")), "{text}");
     // the longest name keeps two spaces before its description; a long one ends in … on its row
-    let mut narrow = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 34)).unwrap();
+    let mut narrow = ratatui::Terminal::new(ratatui::backend::TestBackend::new(64, 34)).unwrap();
     let mut narrow_app = App::offline(&["alice"]);
     narrow_app.input.insert_str("/");
     narrow_app.pick = narrow_app.list().iter().position(|(command, _)| command == "/review 3 ok [note]").unwrap();
@@ -1263,7 +1263,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     let text = buffer_text(narrow.backend().buffer(), false);
     let row = text.lines().find(|l| l.contains("/review 3 ok [note]")).unwrap_or_else(|| panic!("{text}"));
     let description = row.split_once("/review 3 ok [note]  ").map(|(_, s)| s.trim_start());
-    assert!(description.is_some_and(|s| s.starts_with("approve")) && row.ends_with('…') && row.chars().count() <= 70, "{text}");
+    assert!(description.is_some_and(|s| s.starts_with("Approve")) && row.ends_with('…') && row.chars().count() <= 64, "{text}");
     app.handle(Ev::Click(4, top as u16));
     assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
     // on a short terminal no row's Pick hit is over the message line

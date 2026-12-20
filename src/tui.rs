@@ -42,6 +42,7 @@ use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, 
 use crate::runtime::server;
 use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::text::md;
+use help::{COMMANDS, help_commands};
 use prompt::Prompt;
 
 mod activity;
@@ -55,6 +56,7 @@ mod delivery;
 mod diags;
 mod events;
 mod gitdiff;
+mod help;
 mod history;
 mod job_output;
 mod keys;
@@ -1252,67 +1254,6 @@ fn members_effort_label<'a>(kind: harness::Kind, effort: &'a str, claude_default
 
 /// The roles a member can be given in the Members window, none first.
 const ROLES: [Option<Role>; 4] = [None, Some(Role::Writer), Some(Role::Reviewer), Some(Role::Advisor)];
-
-const COMMANDS: &[(&str, &str)] = &[
-    ("/help", "show commands and keys"),
-    ("/status", "show each member's state, model and context"),
-    ("/model @name M", "switch a member's model; /model @name lists its choices"),
-    ("/login [platform]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
-    ("/stop @name", "stop a member's turn (@all: everyone; $: your own running $ commands)"),
-    ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
-    ("/recap", "show what merged, runs or waits for you since your last message"),
-    ("/check", "show the project's check command or open its setup card"),
-    ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
-    ("/context @name", "show context use; Antigravity has no category breakdown"),
-    ("/task title", "add a task now or schedule it with /task at 18:00 @bob title"),
-    ("/assign 4 @bob", "give task 4 to bob and wake him"),
-    ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members vote (/poll close 3 ends it)"),
-    ("/vote 3 a why", "vote by option number or text, then say why; /vote alone reopens polls put off"),
-    ("/review 3 ok [note]", "approve a task or plan, or use back with a reason to send it back"),
-    ("/plan-delegate 3 [revoke]", "let a member approve plans for task 3 and its parts; revoke to take back approval"),
-    ("/keep 12", "keep message 12 as a standing decision, or run again to stop keeping it"),
-    ("/export 12", "save task 12's thread as Markdown; /export alone saves every message"),
-    ("/merge @name", "fast-forward main to the member's ready commit after it rebases"),
-    ("/compact @name", "compact a member's context after its turn (@all: everyone)"),
-    ("/rewind @name", "take a member's conversation back to before a message without changing its files"),
-    ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
-    ("/role @name R", "set a member's role: writer, reviewer, advisor or none (Members window: r)"),
-    ("/btw @name Q", "ask a member aside, even mid-turn, without showing the group"),
-    ("/spawn name", "add a member while the group runs; a model after the name: on it"),
-    ("/logout openai", "choose to sign out of ChatGPT or remove the saved OpenAI API key"),
-    ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
-    ("/rename …", "rename a member or the session; /rename - clears the session name"),
-    ("/restart", "rebuild Collab in its own project, then restart without losing member conversations"),
-    ("/pause", "let turns finish and hold new posts and wakes until /resume or restart"),
-    ("/resume", "end /pause: what waited goes to the members"),
-    ("/clear", "clear contexts and stream; drop open, claimed and scheduled tasks (@ann: context only)"),
-    ("/uses", "show local command and button counts, with never-used commands last"),
-    ("/usage", "show group spending, limits, daily turns and each member's context"),
-    ("/tape", "show tools and task stages in time; select a member's name to open its stream"),
-    ("/web", "open this group in a browser"),
-];
-
-// Help's reading order, separate from the slash picker's order.
-const HELP_COMMAND_GROUPS: &[(&str, &[&str])] = &[
-    ("Group", &["/help", "/status", "/recap", "/usage", "/uses", "/tape", "/web", "/copy", "/export"]),
-    (
-        "Members",
-        &["/model", "/effort", "/role", "/context", "/compact", "/rewind", "/clear", "/btw", "/stop", "/spawn", "/kill", "/rename", "/login", "/logout"],
-    ),
-    ("Tasks", &["/task", "/assign", "/review", "/plan-delegate", "/poll", "/vote", "/keep", "/merge", "/check"]),
-    ("Session", &["/restart", "/pause", "/resume", "/quit"]),
-];
-
-fn help_commands() -> impl Iterator<Item = (&'static str, impl Iterator<Item = (&'static str, &'static str)>)> {
-    HELP_COMMAND_GROUPS.iter().map(|&(head, names)| {
-        (
-            head,
-            names.iter().filter_map(|name| {
-                COMMANDS.iter().copied().find(|(usage, _)| usage.strip_prefix(*name).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')))
-            }),
-        )
-    })
-}
 
 /// The boundary between whole blocks nearest the middle of their total height.
 fn help_split(heights: impl Iterator<Item = usize> + Clone) -> usize {

@@ -3122,7 +3122,7 @@ fn help_opens_the_keys_panel() {
     let o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
     assert_eq!((&o["p"]["role"], &o["p"]["actions"]["outside"]), (&serde_json::json!("omp.overlay.hotkeys"), &serde_json::json!("close")));
     let help = o.to_string();
-    assert!(help.contains("always allow, if the card offers it") && help.contains("Antigravity has no category breakdown"));
+    assert!(help.contains("Always allow, if the card offers it") && help.contains("Antigravity has no category breakdown"));
     let flow = &o["c"][0];
     assert_eq!(flow["p"]["role"], "omp.hotkeys.flow");
     let blocks = flow["c"].as_array().unwrap().iter().flat_map(|column| column["c"].as_array().unwrap());

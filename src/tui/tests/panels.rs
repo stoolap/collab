@@ -683,7 +683,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
         "Rules",
         "Bash | git stash pop",
         "/login [platform]",
-        "type /skill-name",
+        "Type /skill-name",
         "Group",
         "Members",
         "Tasks",
@@ -691,11 +691,11 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     ] {
         assert!(s.contains(want), "{want}: {s}");
     }
-    assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no"), "{s}");
-    for want in ["drop open,", "claimed and scheduled", "@ann: context"] {
+    assert!(s.contains("Always allow, if the card offers it") && s.contains("Antigravity has no"), "{s}");
+    for want in ["Drops open,", "claimed and scheduled", "@ann: context"] {
         assert!(s.contains(want), "{want}: {s}");
     }
-    assert!(s.lines().any(|line| line.contains("/help") && line.contains("show commands and keys")), "{s}");
+    assert!(s.lines().any(|line| line.contains("/help") && line.contains("Show commands and keys")), "{s}");
     // longer than the screen, it ends over the composer, never on it
     term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -714,35 +714,95 @@ fn help_groups_cover_each_command_once() {
     grouped.sort_unstable();
     choices.sort_unstable();
     assert_eq!(grouped, choices);
-    assert_eq!(HELP_COMMAND_GROUPS.iter().map(|(_, names)| names.len()).sum::<usize>(), choices.len());
+    assert_eq!(choices.len(), 36);
+    assert_eq!(
+        COMMANDS.iter().map(|(usage, _)| usage.split(' ').next().unwrap()).collect::<Vec<_>>(),
+        [
+            "/help",
+            "/status",
+            "/model",
+            "/login",
+            "/stop",
+            "/copy",
+            "/recap",
+            "/check",
+            "/quit",
+            "/context",
+            "/task",
+            "/assign",
+            "/poll",
+            "/vote",
+            "/review",
+            "/plan-delegate",
+            "/keep",
+            "/export",
+            "/merge",
+            "/compact",
+            "/rewind",
+            "/effort",
+            "/role",
+            "/btw",
+            "/spawn",
+            "/logout",
+            "/kill",
+            "/rename",
+            "/restart",
+            "/pause",
+            "/resume",
+            "/clear",
+            "/uses",
+            "/usage",
+            "/tape",
+            "/web",
+        ]
+    );
 }
 
 #[test]
-fn terminal_help_balances_rendered_rows_without_splitting_a_row() {
+fn terminal_help_keeps_whole_groups_at_narrow_and_wide_widths() {
     let app = app();
-    for width in [112, 120, 130, 148, 180, 220] {
+    for width in [50, 80, 111, 112, 120, 130, 148, 180, 220] {
         let lines = app.keys_lines(width);
-        let mut bottom = [0; 2];
-        for (i, line) in lines.iter().enumerate() {
+        let mut columns = [Vec::new(), Vec::new()];
+        for line in &lines {
             assert!(line.width() <= width, "{width}: {line:?}");
             let text = line.to_string();
-            let half = width / 2;
-            if text.chars().take(half).any(|c| !c.is_whitespace()) {
-                bottom[0] = i;
-            }
-            if text.chars().skip(half).any(|c| !c.is_whitespace()) {
-                bottom[1] = i;
+            let end = if width < 112 { text.len() } else { text.char_indices().nth(width / 2).map_or(text.len(), |(at, _)| at) };
+            let (left, right) = text.split_at(end);
+            columns[0].push(left.trim().to_owned());
+            columns[1].push(right.trim().to_owned());
+        }
+        for column in &columns {
+            if let Some(line) = column.iter().find(|line| !line.is_empty()) {
+                assert!(
+                    help::KEYS.iter().any(|(name, _)| name == line)
+                        || line == "In a terminal"
+                        || line == "Rules"
+                        || help_commands().any(|(name, _)| name == line),
+                    "{width}: {line}"
+                );
             }
         }
-        assert!(bottom[0].abs_diff(bottom[1]) <= 3, "{width}: {bottom:?}");
+        for (heading, entries) in help_commands() {
+            let column = columns.iter().find(|column| column.iter().any(|line| line == heading)).unwrap();
+            let start = column.iter().position(|line| line == heading).unwrap() + 1;
+            let section = column[start..].iter().take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+            for (label, _) in entries {
+                assert!(section.iter().any(|line| line.starts_with(label)), "{width}: {heading}: {label}: {section:?}");
+            }
+        }
     }
 }
 
 #[test]
-fn help_descriptions_fit_in_ninety_characters() {
-    let keys = tsp::KEYS.iter().flat_map(|(_, keys)| keys.iter().map(|(_, what)| *what));
-    for what in COMMANDS.iter().chain(TERM_KEYS).map(|(_, what)| *what).chain(keys).chain([selection::HELP]) {
-        assert!(what.chars().count() <= 90 && !what.contains('\n'), "{what}");
+fn help_summaries_fit_and_the_picker_keeps_safety_warnings() {
+    let keys = help::KEYS.iter().flat_map(|(_, keys)| keys.iter().map(|(_, what)| what.short));
+    assert_eq!(keys.clone().count(), 18);
+    for short in COMMANDS.iter().map(|(_, short)| *short).chain(keys) {
+        assert!(!short.is_empty() && short.chars().count() <= 45 && !short.contains('\n'), "{short}");
+    }
+    for (usage, warning) in [("/clear", "Drop tasks"), ("/kill @name", "remove"), ("/quit", "without asking")] {
+        assert!(COMMANDS.iter().any(|&(command, summary)| command == usage && summary.contains(warning)));
     }
 }
 
@@ -988,7 +1048,8 @@ fn role_sets_a_members_role_as_the_members_window_does() {
     assert_eq!((app.hub.role("alice"), last(&app)), (None, "@alice has no role now".to_owned()));
     assert!(app.paths.roles().is_empty());
     // listed when / is typed, and in /help
-    assert!(COMMANDS.iter().any(|(c, what)| c.starts_with("/role ") && what.contains("Members window")));
+    assert!(COMMANDS.iter().any(|(c, what)| c.starts_with("/role ") && what.contains("member's role")));
+    assert!(help_commands().flat_map(|(_, entries)| entries).any(|(c, what)| c.starts_with("/role ") && what.detail.contains("Members window")));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);

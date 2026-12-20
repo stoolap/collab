@@ -19,43 +19,10 @@
 use super::*;
 use crate::runtime::hub::Role;
 use crate::tui::gitdiff::FileDiff;
+use crate::tui::help::KEYS;
 use crate::tui::matches::Matches;
 use crate::tui::{Entry, ci, context_span, diags, help_commands};
 use tern_sdk::ui::Span;
-
-/// A group of keys: its head, then each key's ids and what it does.
-pub(in crate::tui) type KeyGroup = (&'static str, &'static [(&'static [&'static str], &'static str)]);
-
-/// What tern's keys do in collab, a group each: the key ids tern draws as
-/// its platform's keycaps, and what they do.
-pub(in crate::tui) const KEYS: &[KeyGroup] = &[
-    (
-        "Writing",
-        &[
-            (&["enter"], "send to the group; @name only to that member, !@name delivers it now"),
-            (&["alt+enter", "ctrl+j"], "a new line"),
-            (&["$"], "run a shell command in the main checkout without member spend; /stop $ ends it"),
-            (&["paste"], "an image's path pasted goes to the members to open (.png .jpg .gif .webp)"),
-            (&["up", "down"], "what you sent before; past the newest, your draft"),
-            (&["ctrl+r"], "search sent messages; Enter takes the pick, Esc restores your draft"),
-            (&["alt+up"], "take back your newest message no member has yet, to edit"),
-            (&["tab"], "take the / or @ pick; click twice to take it, or type /skill-name for a member's skill"),
-            (&["esc"], "close a panel or clear the draft; in Web and Tern, an empty draft shows everyone"),
-        ],
-    ),
-    (
-        "Panels",
-        &[
-            (&["ctrl+t"], "the task board (the pill over the composer too)"),
-            (&["ctrl+o"], "the members (a tray card's click: its closer look)"),
-            (&["ctrl+p"], "My Messages, the posts to you, opened or closed"),
-            (&["ctrl+g"], "jump to the oldest message for you, or edit your draft in Tern if it has text"),
-            (&["ctrl+f"], "show everything, only the group, or one member"),
-            (&["ctrl+d"], "ask to close (with nothing written); again closes, esc goes back"),
-        ],
-    ),
-    ("A member asks", &[(&["ctrl+y"], "allow once"), (&["ctrl+a"], "always allow, if the card offers it"), (&["ctrl+n"], "deny")]),
-];
 
 const KEY_W: &str = "16ch";
 
@@ -91,16 +58,18 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
     };
     for (head, keys) in KEYS {
         for (i, (ids, what)) in keys.iter().enumerate() {
-            let row = row(ids.join("-"), ids.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), what);
+            let what = what.combined();
+            let row = row(ids.join("-"), ids.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), &what);
             flow.push(if i == 0 { section(head).child(row).into() } else { row.into() });
-            heights.push(height(what) + 4 * usize::from(i == 0));
+            heights.push(height(&what) + 4 * usize::from(i == 0));
         }
     }
     for (head, commands) in help_commands() {
         for (i, (label, what)) in commands.enumerate() {
-            let row = row(label.to_owned(), vec![Span::new(label).style(ui::Token::Code)], what);
+            let what = what.combined();
+            let row = row(label.to_owned(), vec![Span::new(label).style(ui::Token::Code)], &what);
             flow.push(if i == 0 { section(head).child(row).into() } else { row.into() });
-            heights.push(height(what) + 4 * usize::from(i == 0));
+            heights.push(height(&what) + 4 * usize::from(i == 0));
         }
     }
     let intro = "A rule refuses a member's tool call before it runs and tells the member why.";
