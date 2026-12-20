@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { files } from "./image-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
-import { visibleContrast } from "./theme-browser.mjs";
+import { choiceRing, visibleContrast } from "./theme-browser.mjs";
 
 const css = readFileSync(join(files, "collab.css"), "utf8");
 const questions = "dock.question.body.options0";
@@ -86,6 +86,16 @@ export async function verifyQuestionCard({ corpus, evaluate, send, shots, captur
       assert.equal(got.editor, kind === "other" ? "q-choices" : null, label);
       assert.match(got.primary, kind === "other" ? /Save answer.*⏎/ : /Send answers.*⏎/, label);
       assert.ok(got.overflow <= 1 && !got.low.length && Object.fromEntries(got.samples)[got.status] >= 4.5, JSON.stringify({ label, got }));
+      if (kind === "single" || kind === "multi") {
+        const row = `${card}.querySelector('.q-choice[aria-checked="false"]')`;
+        const center = await evaluate(`(() => { const r = ${row}.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+        for (const hover of [false, true]) {
+          await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...(hover ? center : { x: 0, y: 0 }) });
+          const ring = await evaluate(`(${choiceRing})(${row})`);
+          assert.ok(ring.hover === hover && ring.width && ring.contrast >= 3, JSON.stringify({ label, ring }));
+        }
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+      }
       if (shots) await capture(label);
       if (kind === "single") {
         const from = await evaluate(`(${card}.querySelector('.q-choice').focus(), window.recordingSent.length)`);
@@ -96,6 +106,7 @@ export async function verifyQuestionCard({ corpus, evaluate, send, shots, captur
         assert.deepEqual(await sentSince(from), [], label);
         await key("Enter", "Enter", 13);
         assert.deepEqual(await sentSince(from), [{ ev: "change", item: "0", value: "1" }], label);
+        if (shots) await capture(`${label}-picked`);
         await evaluate(`${card}.querySelector('.cb-decision-band [data-variant="primary"]').focus()`);
         await key("Enter", "Enter", 13);
         assert.deepEqual((await sentSince(from)).at(-1), { ev: "action", act: "submit", value: { "0": "1" } }, label);

@@ -2,6 +2,25 @@ import assert from "node:assert/strict";
 import { brandRecording, imagesReady } from "./image-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
 
+// Measure the mark against its actual row and card fills, with the pointer in or out of the row.
+export function choiceRing(row) {
+  const canvas = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const luminance = (...colors) => {
+    canvas.clearRect(0, 0, 1, 1);
+    for (const color of colors) { canvas.fillStyle = color; canvas.fillRect(0, 0, 1, 1); }
+    const rgb = canvas.getImageData(0, 0, 1, 1).data;
+    return [.2126, .7152, .0722].reduce((sum, weight, i) => {
+      const s = rgb[i] / 255;
+      return sum + weight * (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4);
+    }, .05);
+  };
+  const shadow = getComputedStyle(row.querySelector(".q-mark")).boxShadow;
+  const color = shadow.match(/(?:rgba?|color)\([^)]*\)/)?.[0];
+  const fills = [row.closest(".cb-decision-card"), row].map(el => getComputedStyle(el).backgroundColor);
+  const background = luminance(...fills), ink = color ? luminance(...fills, color) : background;
+  return { width: shadow.includes("1.5px inset"), contrast: Math.max(ink, background) / Math.min(ink, background), hover: row.matches(":hover") };
+}
+
 const panelFill = dark => dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)";
 const lifecycleText = {
   welcome: ["collab.version", "collab.tip"],

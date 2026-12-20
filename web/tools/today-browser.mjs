@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DashboardSpeed02Icon, MessagesSquareIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, TapeMeasureIcon } from "@hugeicons/core-free-icons";
+import { choiceRing } from "./theme-browser.mjs";
 
 const desktop = { width: 1440, height: 900 };
 const segment = (root, key) => root.locator(`[data-id="dock.line.bar.extras.${key}"]`);
@@ -1715,6 +1716,15 @@ async function capturePoll(base, browser, corpus, shots) {
           });
           assert.deepEqual(layout, { avatar: 20, overflow: false, wrapped: viewport.width === 390 });
           await pollContrast(band);
+          if (scene === "picked") {
+            const row = card.getByRole("radio", { checked: false }).first();
+            for (const hover of [false, true]) {
+              if (hover) await row.hover();
+              const ring = await row.evaluate(choiceRing);
+              assert.ok(ring.hover === hover && ring.width && ring.contrast >= 3, JSON.stringify({ scheme, viewport, ring }));
+            }
+            await page.mouse.move(0, 0);
+          }
           if (scene !== "reason") await capture(page, shots, `paper-kite-poll-${scene}-${scheme}-${viewport.width}`);
         }
       }, scheme);
