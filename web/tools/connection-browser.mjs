@@ -35,7 +35,7 @@ export async function verifyConnection(base, browser, corpus, shots) {
           const style = getComputedStyle(label);
           return {
             short: innerHeight < 520, top: rect(brand).top, logo: rect(logo).width,
-            name: label.textContent, nameSize: style.fontSize, weight: style.fontWeight,
+            name: label.textContent, nameSize: style.fontSize, weight: style.fontWeight, spacing: style.letterSpacing,
             ink: style.color === getComputedStyle(brand).color,
             logoGap: rect(label).top - rect(logo).bottom, detailsGap: rect(details).top - rect(label).bottom,
             accessible: logo.getAttribute("aria-label") === "Collab" && label.getAttribute("aria-hidden") === "true",
@@ -44,8 +44,8 @@ export async function verifyConnection(base, browser, corpus, shots) {
         });
         const { short, top, ...measures } = sizes;
         assert.deepEqual(measures, {
-          logo: short ? 80 : 120, name: "collab", nameSize: short ? "20px" : "24px", weight: "600",
-          ink: true, logoGap: 12, detailsGap: 28, accessible: true, fits: true,
+          logo: short ? 80 : 120, name: "collab", nameSize: short ? "24px" : "32px", weight: "600", spacing: short ? "-0.24px" : "-0.32px",
+          ink: true, logoGap: 14, detailsGap: 28, accessible: true, fits: true,
         }, `${name} brand and viewport`);
         if (!short) {
           fullSizeBrandTop ??= top;

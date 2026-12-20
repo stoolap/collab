@@ -67,12 +67,13 @@ body { margin: 0; background-color: var(--page); }
   padding: var(--theme-connection-gutter);
   text-align: center;
 }
-.connection-brand { grid-row: 2; display: grid; justify-items: center; gap: var(--theme-space-12); }
+.connection-brand { grid-row: 2; display: grid; justify-items: center; gap: var(--theme-space-14); }
 .connection-name {
   margin: 0;
   color: var(--ink);
   font-size: var(--theme-connection-name-size);
   font-weight: var(--theme-semibold);
+  letter-spacing: var(--theme-tracking-heading);
   line-height: normal;
 }
 .connection-details {
