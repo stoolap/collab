@@ -15,6 +15,10 @@ function typeErrors(root) {
     // exempt a whole message, tool, picker, chart, or code card around them.
     if (within('svg title, .av-face, .cb-picker-mark, .cb-tool-st, .cb-in-stepb, .cb-term-clip .tv-mini, .cb-md pre, .cb-code-lines, .cb-diff-lines')) return null;
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
+    if (within('[data-role="collab.help.caption"]')) return [11, 20, 400];
+    if (within('[data-role="collab.help.title"]')) return [18, 24, 600];
+    if (within('[data-role="collab.help.intro"], [data-role="collab.help.detail"]')) return [12, 15, 400];
+    if (within('[data-role="collab.help.summary"]')) return [14, 17, 400];
     if (within('[data-role="collab.choice.tag"]')) return [13, 20, 600];
     if (within('[data-role="collab.question.heading"], .q-prompt')) return weight(ui, 600);
     if (within('[data-role="collab.view.plan.approval"] > .cb-text')) return weight(detail, 600);
