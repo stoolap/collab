@@ -12,21 +12,26 @@
 <script type="module" src="/src/pages/live-page.ts"></script>
 <main id="surface" aria-label="Collab group" hidden></main>
 <section id="connection" aria-label="Connect to Collab" data-state="connecting">
-  <div class="connection-logo" data-loop role="img" aria-label="Collab"><!-- collab-logo --></div>
-  <form id="pair" hidden>
-    <div class="code-entry">
-      <div class="code-slots" aria-hidden="true">
-        <span></span><span></span><span></span><b>-</b><span></span><span></span><span></span>
-      </div>
-      <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false" required aria-label="Six-digit connection code" aria-describedby="status">
-    </div>
-  </form>
-  <div id="status" role="status">
-    <h1 id="connection-title" hidden></h1>
-    <p id="connection-message">Connecting to the local group…</p>
-    <p id="connection-hint" hidden>Get the code: type <kbd>/web</kbd> in Tern, or press <kbd>Enter</kbd> where <kbd>collab web serve</kbd> runs.</p>
+  <div class="connection-brand">
+    <div class="connection-logo" data-loop role="img" aria-label="Collab"><!-- collab-logo --></div>
+    <p class="connection-name" aria-hidden="true">collab</p>
   </div>
-  <button id="connection-reload" type="button" hidden>Use it here</button>
+  <div class="connection-details">
+    <form id="pair" hidden>
+      <div class="code-entry">
+        <div class="code-slots" aria-hidden="true">
+          <span></span><span></span><span></span><b>-</b><span></span><span></span><span></span>
+        </div>
+        <input id="code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" spellcheck="false" required aria-label="Six-digit connection code" aria-describedby="status">
+      </div>
+    </form>
+    <div id="status" role="status">
+      <h1 id="connection-title" hidden></h1>
+      <p id="connection-message">Connecting to the local group…</p>
+      <p id="connection-hint" hidden>Get the code: type <kbd>/web</kbd> in Tern, or press <kbd>Enter</kbd> where <kbd>collab web serve</kbd> runs.</p>
+    </div>
+    <button id="connection-reload" type="button" hidden>Use it here</button>
+  </div>
 </section>
 <dialog id="reconnect" aria-labelledby="reconnect-title">
   <div class="connection-logo" data-loop aria-hidden="true"></div>

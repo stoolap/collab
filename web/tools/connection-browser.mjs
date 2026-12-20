@@ -6,7 +6,8 @@ import { join } from "node:path";
 export async function verifyConnection(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
   for (const colorScheme of ["light", "dark"]) {
-    const page = await browser.newPage({ viewport: { width: 720, height: 480 }, colorScheme });
+    const fullSize = { width: 1280, height: 800 };
+    const page = await browser.newPage({ viewport: fullSize, colorScheme });
     try {
       await page.clock.install();
       let peer;
@@ -23,9 +24,33 @@ export async function verifyConnection(base, browser, corpus, shots) {
       const fromHistory = () => page.evaluate(() => {
         for (const type of ["pagehide", "pageshow"]) dispatchEvent(new PageTransitionEvent(type, { persisted: true }));
       });
+      let fullSizeBrandTop;
       const capture = async name => {
-        assert.ok(await page.evaluate(() => document.documentElement.scrollHeight === innerHeight &&
-          document.documentElement.scrollWidth === innerWidth), `${name} fits the viewport`);
+        const sizes = await page.evaluate(() => {
+          const brand = document.querySelector(".connection-brand");
+          const logo = brand.querySelector(".connection-logo");
+          const label = brand.querySelector(".connection-name");
+          const details = document.querySelector(".connection-details");
+          const rect = element => element.getBoundingClientRect();
+          const style = getComputedStyle(label);
+          return {
+            short: innerHeight < 520, top: rect(brand).top, logo: rect(logo).width,
+            name: label.textContent, nameSize: style.fontSize, weight: style.fontWeight,
+            ink: style.color === getComputedStyle(brand).color,
+            logoGap: rect(label).top - rect(logo).bottom, detailsGap: rect(details).top - rect(label).bottom,
+            accessible: logo.getAttribute("aria-label") === "Collab" && label.getAttribute("aria-hidden") === "true",
+            fits: document.documentElement.scrollHeight === innerHeight && document.documentElement.scrollWidth === innerWidth,
+          };
+        });
+        const { short, top, ...measures } = sizes;
+        assert.deepEqual(measures, {
+          logo: short ? 80 : 120, name: "collab", nameSize: short ? "20px" : "24px", weight: "600",
+          ink: true, logoGap: 12, detailsGap: 28, accessible: true, fits: true,
+        }, `${name} brand and viewport`);
+        if (!short) {
+          fullSizeBrandTop ??= top;
+          assert.equal(top, fullSizeBrandTop, `${name} keeps the same brand position`);
+        }
         await page.screenshot({ path: join(shots, `connection-${name}-${colorScheme}.png`) });
       };
       const firstDot = page.locator(".connection-logo circle").first();
@@ -47,9 +72,11 @@ export async function verifyConnection(base, browser, corpus, shots) {
       const input = page.locator("#code");
       await input.pressSequentially("417");
       await capture("code");
+      await page.setViewportSize({ width: 1280, height: 480 });
+      await capture("code-short");
       await page.setViewportSize({ width: 360, height: 480 });
       await capture("code-360");
-      // All remaining states also fit in a short, narrow window.
+      await page.setViewportSize(fullSize);
       await input.pressSequentially("902");
       await state("checking");
       assert.deepEqual(received, [{ t: "code", code: "417902" }]);
@@ -85,7 +112,7 @@ export async function verifyConnection(base, browser, corpus, shots) {
       await page.close();
     }
   }
-  console.log("Chromium: connection states, reduced motion, code entry, retry button and 360×480 layout passed in both themes");
+  console.log("Chromium: six connection states share the same brand position; code entry fits at 1280×480 and 360×480 in both themes");
   for (const scheme of ["light", "dark"]) {
     const scene = scheme === "dark" ? "paper-kite-inbox.tsp" : "paper-kite-live.tsp";
     await verifyReconnect(base, browser, await readFile(join(corpus, scene)), shots, scheme);
@@ -157,6 +184,8 @@ async function verifyReconnect(base, browser, recording, shots, colorScheme) {
     assert.equal(await scroll(), reading);
     assert.equal(outgoing.some(packet => packet === "a"), false);
     assert.equal(await reconnect.isVisible(), true);
+    assert.equal(await reconnect.locator("svg").evaluate(logo => getComputedStyle(logo).width), "24px");
+    assert.equal(await reconnect.locator(".connection-name").count(), 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await reconnect.locator(".connection-logo").evaluate(logo => {
       for (const animation of logo.getAnimations({ subtree: true })) {

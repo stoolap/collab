@@ -57,18 +57,36 @@ body { margin: 0; background-color: var(--page); }
 }
 @keyframes connection-turn { to { transform: rotate(360deg); } }
 #connection {
-  --connection-logo-size: 72px;
+  --connection-logo-size: 120px;
   --code-focus: 2px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  display: grid;
+  grid-template-rows: 2fr auto 3fr;
+  justify-items: center;
   min-height: 100dvh;
-  gap: var(--theme-space-16);
   padding: var(--theme-connection-gutter);
   text-align: center;
 }
-#connection:has(#pair:not([hidden])) { --connection-logo-size: 88px; }
+.connection-brand { grid-row: 2; display: grid; justify-items: center; gap: var(--theme-space-12); }
+.connection-name {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--theme-connection-name-size);
+  font-weight: var(--theme-semibold);
+  line-height: normal;
+}
+.connection-details {
+  grid-row: 3;
+  align-self: start;
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  margin-block-start: calc(var(--theme-space-16) + var(--theme-space-12));
+  gap: var(--theme-space-16);
+}
+@media (height < 520px) {
+  #connection { --connection-logo-size: 80px; }
+  .connection-name { font-size: var(--theme-connection-name-size-short); }
+}
 #connection-title { margin: 0; color: var(--ink); font-size: var(--theme-prose-size); font-weight: var(--theme-semibold); }
 #status { color: var(--muted); max-width: 40rem; }
 #status p { margin: 0; }
