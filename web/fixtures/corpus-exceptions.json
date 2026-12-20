@@ -2,7 +2,6 @@
   "agent.agent": "The member panel uses a plain agent row, not the optional assigned subagent label.",
   "agent.tool": "The member panel has no simultaneous tool in flight.",
   "card.end": "The closing-note card has no attached review controls; the corpus records review controls in the separate Diff panel.",
-  "card.tone": "The folded closing note has no tone; the corpus does not include the loud notice variant.",
   "col.look": "The corpus does not open a background job as a separate tray card.",
   "col.peek": "The corpus opens members as a panel, not as a floating tray preview.",
   "col.poll": "Only Web sends the poll header data. The Paper Kite poll scenes cover it.",

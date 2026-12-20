@@ -11,6 +11,9 @@ mod web_screens;
 
 type Script = Vec<serde_json::Value>;
 
+#[path = "tests/notice_probe.rs"]
+mod notice_probe;
+
 #[derive(Default)]
 struct Peer {
     input: std::collections::VecDeque<Vec<u8>>,

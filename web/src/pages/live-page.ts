@@ -43,9 +43,9 @@ try {
   if (value) initialPosition = asPosition(JSON.parse(value));
 } catch { /* Position restoration is optional. */ }
 
-// The notice sits above the dock, the local scroll jump, an open panel's foot and collab's own toast.
+// The connection notice and notifications offer clear the dock, scroll jump and panel foot.
 const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-surface")]
-  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".cb-dock, .cb-main-jump, .cb-ov-foot, .cb-toast-layer > *") ?? []]);
+  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".cb-dock, .cb-main-jump, .cb-ov-foot") ?? []]);
 // A panel without a foot can hold the focused field low on the screen. The keys go to a hidden 1 px box; this is the drawn field.
 const focusedField = () => surface.hidden ? undefined : [...surface.querySelectorAll(".tsp-surface")]
   .map(host => host.shadowRoot?.querySelector(".cb-editor.focused, .cb-input.focused")).find(Boolean);

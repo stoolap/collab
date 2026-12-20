@@ -114,6 +114,8 @@ pub(super) struct ScreenState {
     replies: reply_pace::Replies,
     /// Feedback for an action on this screen. It is not part of the group stream.
     notice: Option<ScreenNotice>,
+    /// First live entry for this Web connection. Older entries stay in My messages.
+    pub(super) web_notices_from: std::cell::Cell<u64>,
     pub(super) shown_decisions: super::layout::ShownDecisions,
     /// While Tern hides the pane, the serial the next entry gets: a
     /// message from then on opens when Tern shows the pane again. None

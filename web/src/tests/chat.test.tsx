@@ -154,11 +154,12 @@ test("suggestions, toast controls and segments emit their own actions", async ()
   const user = userEvent.setup();
   await user.click(within(s.node("main.chips")).getByRole("button", { name: "Türkçe bir öneri" }));
   expect(s.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "activate", id: "main.chips", item: "Türkçe bir öneri" } });
-  expect(t.shadow.querySelectorAll(".cb-toast-layer > .toast")).toHaveLength(1);
-  expect(t.shadow.querySelector(".cb-toast-layer > .toast")?.textContent).toContain("An action without a label");
-  await user.click(within(t.shadow.querySelector<HTMLElement>(".cb-toast-layer")!).getByRole("button", { name: "Retry" }));
-  expect(t.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: "dock.named", act: "retry" } });
-  expect(t.shadow.querySelector(".cb-toast-layer > .toast")).toBeNull();
+  t.frame(3, [["add", "dock.retry", "dock", null, { id: "dock.retry", k: "toast", p: { text: "An action without a label", action: "retry" } }]]);
+  expect(t.shadow.querySelectorAll(".cb-toast-layer > .cb-notice")).toHaveLength(3);
+  expect(t.shadow.querySelector(".cb-toast-layer > .cb-notice")?.textContent).toContain("An action without a label");
+  await user.click(within(t.shadow.querySelector<HTMLElement>(".cb-toast-layer > .cb-notice")!).getByRole("button", { name: "Retry" }));
+  expect(t.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: "dock.retry", act: "retry" } });
+  expect(t.shadow.querySelectorAll(".cb-toast-layer > .cb-notice")).toHaveLength(3);
   expect(g.node("dock.bar.right").parentElement?.className).toBe("cb-st-r");
   const right = g.node("dock.bar.right");
   await user.click(g.node("dock.bar.click"));

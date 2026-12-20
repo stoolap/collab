@@ -209,8 +209,10 @@ impl App {
         }
         let mut main = self.transcript();
         let mut dock: Vec<Node<Msg>> = Vec::new();
-        self.dock_toasts(&mut dock);
-        if let Some(warning) = link.and_then(|link| link.warning.as_deref()) {
+        let warning_link = if self.surface.browser { self.commands.web.as_ref() } else { link };
+        let warning = warning_link.and_then(|link| link.warning.as_deref());
+        self.dock_toasts(&mut dock, warning.is_some());
+        if let Some(warning) = warning {
             dock.push(
                 ui::node("toast").key("browser-update").prop("text", super::super::browser_link::UPDATE_FAILED).prop("sub", warning).prop("tone", "info"),
             );
@@ -347,8 +349,14 @@ impl App {
         main
     }
 
-    fn dock_toasts(&self, dock: &mut Vec<Node<Msg>>) {
-        if let Some((i, head, sub, tone, message)) = self.toast() {
+    fn dock_toasts(&self, dock: &mut Vec<Node<Msg>>, browser_warning: bool) {
+        if self.surface.browser {
+            const WEB_TOAST_LIMIT: usize = 8;
+            let local = usize::from(self.surface.copied.is_some()) + usize::from(self.surface.notice.is_some()) + usize::from(browser_warning);
+            let start = dock.len();
+            dock.extend(self.web_notices(WEB_TOAST_LIMIT - local));
+            dock[start..].reverse();
+        } else if let Some((i, head, sub, tone, message)) = self.toast() {
             // keyed by the entry's serial: a cut of the stream is no new toast
             let serial = self.entries[i].serial;
             let mut toast = ui::node("toast").key(format!("toast{serial}")).prop("text", head).prop("sub", sub).prop("tone", tone);
@@ -361,7 +369,11 @@ impl App {
         // what /copy put on the clipboard, its first line
         if let Some((n, text)) = &self.surface.copied {
             let line = cut(text.lines().next().unwrap_or_default(), 60);
-            dock.push(ui::node("toast").key(format!("copied{n}")).prop("text", "Copied").prop("sub", line).prop("tone", "success"));
+            let mut copied = ui::node("toast").key(format!("copied{n}")).prop("text", "Copied").prop("sub", line).prop("tone", "success");
+            if self.surface.browser {
+                copied = copied.prop("signal", super::inbox::NoticeSignal::Copy);
+            }
+            dock.push(copied);
         }
         if let Some(notice) = &self.surface.notice {
             dock.push(

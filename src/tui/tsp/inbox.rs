@@ -87,6 +87,22 @@ pub(super) fn preview_line(body: &str) -> &str {
     prose_lines(reply).map(notice_line).find(|l| !l.is_empty() && !l.starts_with('|')).unwrap_or_default()
 }
 
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub(super) enum NoticeSignal<'a> {
+    Message {
+        member: &'a str,
+        #[serde(rename = "postKind", skip_serializing_if = "str::is_empty")]
+        post_kind: &'a str,
+    },
+    Task {
+        task: i64,
+        event: &'static str,
+        member: &'a str,
+    },
+    Copy,
+}
+
 impl App {
     pub(in crate::tui) fn unseen_failures(&self) -> impl Iterator<Item = (usize, usize, &'static str)> + '_ {
         self.surface.unseen_failures.iter().filter_map(|(&member, &(entry, why))| {
@@ -120,6 +136,80 @@ impl App {
         // tern's toast has no warning tone: error is the one with the warn icon
         let tone = if loud(e) == Some(ui::Token::Success) { "success" } else { "error" };
         Some((i, head.to_owned(), title.to_owned(), tone, false))
+    }
+
+    pub(super) fn web_notices(&self, limit: usize) -> impl Iterator<Item = Node<Msg>> + '_ {
+        let start = self.entries.partition_point(|e| e.serial < self.surface.web_notices_from.get());
+        let open = self.can_open();
+        self.entries[start..]
+            .iter()
+            .enumerate()
+            .rev()
+            .take(SHOWN)
+            .filter_map(move |(i, e)| {
+                let key = || format!("toast{}", e.serial);
+                let toast = || ui::node("toast").key(key()).prop("time", self.surface.clock(&e.at));
+                if matches!(e.kind, Kind::Post { to_me: true }) && self.unread.contains(&(start + i)) {
+                    let (post_kind, body) = e.post_kind();
+                    let preview: String = notice_chars(preview_line(body)).collect();
+                    let mut node = toast()
+                        .prop("text", format!("@{} wrote to you", e.who))
+                        .prop("sub", preview)
+                        .prop("tone", "info")
+                        .prop("signal", NoticeSignal::Message { member: &e.who, post_kind })
+                        .child(self.member_avatar(&e.who).key("avatar"));
+                    if open {
+                        node = node.prop("action", "open").prop("label", "Open").on_action("open", Msg::Entry(e.serial, EntryAction::Open));
+                    }
+                    return Some((e.serial, node));
+                }
+                if e.kind != Kind::Notice || e.inbox_only {
+                    return None;
+                }
+                let (event, tone) = match e.about.step.as_deref() {
+                    Some("done.check" | "done.review" | "done.alone") => (Some("finished"), "success"),
+                    Some("review.approve") => (Some("approved"), "success"),
+                    Some("merge.ok") => (Some("merged"), "success"),
+                    Some("review.back" | "check.back") => (Some("sent back"), "error"),
+                    _ => match loud(e) {
+                        Some(ui::Token::Success) => (None, "success"),
+                        Some(ui::Token::Warning) => (None, "error"),
+                        _ => return None,
+                    },
+                };
+                let (head, title, note) = notice_parts(&e.text);
+                let mut node = toast().prop("text", head).prop("tone", tone);
+                if let (Some(event), Some(task), Some(member)) =
+                    (event, e.about.task, e.about.whom.as_deref().filter(|_| e.topic == "review").or(e.about.actor.as_deref()))
+                {
+                    // A done's note can be in parentheses without a following colon.
+                    let preview = if title.is_empty() {
+                        e.text[head.len()..]
+                            .strip_prefix(" ")
+                            .filter(|rest| rest.starts_with('('))
+                            .and_then(|rest| text::closing(rest).map(|end| &rest[1..end]))
+                            .unwrap_or(note)
+                            .lines()
+                            .find(|line| !line.trim().is_empty())
+                            .unwrap_or(head)
+                    } else {
+                        title
+                    };
+                    node = node.prop("signal", NoticeSignal::Task { task, event, member }).prop("sub", preview);
+                } else {
+                    node = node.prop("sub", title);
+                }
+                Some((e.serial, node))
+            })
+            .take(limit)
+            .enumerate()
+            .map(move |(count, (serial, node))| {
+                // Reading a newer message frees its slot, not a reason to replay an older notice.
+                if count + 1 == limit {
+                    self.surface.web_notices_from.set(serial);
+                }
+                node
+            })
     }
 
     pub(in crate::tui) fn inbox(&self) -> Vec<(usize, String, String, bool, Option<&'static str>)> {

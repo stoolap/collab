@@ -53,9 +53,10 @@ function typeErrors(root) {
     }
     if (within('.cb-stat-value')) return [22, 30, 600];
     if (within('.cb-tape-title')) return [19, 27, 600];
-    // Tern's notice: the title in the detail size on a body line, the details in the badge size below it.
-    if (within('.toast-head')) return [13, 20, 400];
-    if (within('.toast-sub')) return [12, 18, 400];
+    if (within('.cb-notice-time')) return [10.5, 15, 400];
+    if (within('.cb-notice-caption')) return [10.5, 15, within('.cb-notice-copied-line') ? 400 : 600];
+    if (within('.cb-notice-preview')) return [12.5, 17, 400];
+    if (within('.cb-notice-more')) return [11, 16, 400];
     // Tern's Members preview: a smaller name and small effort and role chips.
     if (within('.cb-picker-pv .cb-agent-name')) return [13, 20, 600];
     if (within('.cb-picker-pv .cb-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .cb-button')) return [12, 18, 500];
@@ -86,6 +87,7 @@ function typeErrors(root) {
     if (within('.cb-chart .rl')) return [12, within('.cb-chart[data-size="sm"]') ? 8 : within('.cb-chart[data-size="lg"]') ? 13 : 11, 400];
     if (within('.cb-chart .ml, [data-role="collab.version"]')) return weight(badge, 400);
     // A card head reads as body text, as in Tern; a strong span in it (a closing note's author) stays bold.
+    if (within('.cb-card:not(.collapsible) > .cb-card-head > .cb-head')) return weight(ui, 600);
     if (within('.cb-card-head :is(.cb-head, .cb-card-meta)')) return bold(el) ? weight(ui, 600) : ui;
     if (within('.cb-field-t')) return weight(ui, 500);
     if (within('.cb-work-line, .cb-work-head, .cb-tool-target, .cb-tool-title')) return ui;

@@ -1,7 +1,7 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 import { object } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
-import { Notices } from "./notices";
+import { classes, number, text, type NodeView, type Renderers } from "../common";
+import { Toast } from "./notices";
 import { inRail, RailExtras, RailSegment } from "./rail";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -96,39 +96,9 @@ export function Segment({ attrs, node, children, useNodeValue, canAct, emit, ele
   </div>;
 }
 
-export function Toast({ node, attrs, press, emit }: NodeView) {
-  const p = node.props;
-  const host = useContext(Notices);
-  const body = text(p.text) ?? "";
-  const action = text(p.action);
-  const label = text(p.label) ?? action?.replace(/[._=-].*$/, "").replace(/^./, ch => ch.toUpperCase());
-  const tone = p.tone === "warn" ? "warning" : pick(p.tone, ["error", "warning", "info", "accent", "neutral", "pending", "muted", "success"]) ?? "success";
-  const urgent = tone === "warning" || tone === "error";
-  const sub = text(p.sub);
-  const ttl = Math.min(number(p.ttl) ?? Infinity, action ? 6000 : tone === "success" ? 2200 : 5200);
-  useEffect(() => {
-    if (!host || !(body || sub) || !ttl || document.hidden) return;
-    const token = Symbol();
-    const dismiss = () => host.hide(token);
-    const handlers = ownClick(press(current => text(current.props.action), act => { dismiss(); emit({ ev: "action", act }); }));
-    host.show({ token, remaining: ttl, important: !!action || urgent, body:
-      <div className={classes("toast", tone === "error" ? "err" : tone === "warning" ? "warn" : tone !== "success" && "info")}
-        role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"}>
-        <Icon name={tone === "success" ? "check" : urgent ? "warn" : "info"} />
-        <div className="toast-text">
-          {body && <span className="toast-head" title={body}>{body}</span>}
-          {sub && <span className="toast-sub" title={sub}>{sub}</span>}
-        </div>
-        {action && <button type="button" className="cb-button" {...handlers}>{label}</button>}
-      </div> });
-    return dismiss;
-  }, [host, body, sub, tone, ttl, label, action, urgent]);
-  return <div {...attrs} aria-hidden="true" />;
-}
-
 export const chrome = {
   status: { View: Status, props: ["transparent"] },
   // `hovercard` is taken and not drawn: the web shows no card over a reference chip.
   seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority", "hovercard", "project", "count"] },
-  toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label"] },
+  toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label", "signal", "time"] },
 } satisfies Renderers;

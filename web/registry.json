@@ -47,7 +47,7 @@
     "status": ["grow","key","role","transparent"],
     "suggestions": ["items","key","role"],
     "text": ["actions","chatPart","grow","key","lines","max","min","role","shrink","spans","status","text","title","tone","truncate","wrap"],
-    "toast": ["action","key","label","sub","text","tone"],
+    "toast": ["action","key","label","signal","sub","text","time","tone"],
     "tool": ["access","age","ask","at","badges","collapsed","collapsible","command","confirm","exit","frame","key","meta","name","note","permission","preview","role","status","target","targetKind","title","took"]
   },
   "roles": [

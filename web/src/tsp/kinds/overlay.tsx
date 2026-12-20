@@ -74,7 +74,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   // A caret anchor counts only on an editor or input.
   const field = useNodeValue(anchor?.id ?? "", target => target?.kind === "editor" || target?.kind === "input");
   useCover(root, p.hidden !== true && (modal || size === "full"));
-  useNoticeCover(p.hidden !== true);
+  useNoticeCover(p.hidden !== true, root);
   useLayoutEffect(() => {
     const el = root.current!;
     if (!anchor) (store.sheets ??= new SheetMotion()).draw(node.id, el, !el.closest(".cb-hidden"), store.sheetMotionReady);

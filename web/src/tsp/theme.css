@@ -28,6 +28,12 @@
   --theme-badge-size: 12px;
   --theme-badge-line: 16px;
   --theme-inbox-chip-size: 11px;
+  --theme-notice-caption-size: 10.5px;
+  --theme-notice-caption-line: 15px;
+  --theme-notice-preview-size: 12.5px;
+  --theme-notice-preview-line: 17px;
+  --theme-notice-pill-line: 16px;
+  --theme-notice-clock-room: 8ch;
   --theme-code-size: 14px;
   --theme-code-line: 21px;
   --theme-inline-code-size: .9em;
@@ -170,11 +176,6 @@
   --theme-tape-cursor-width: 1.5px;
   --theme-tape-command-indent: 58px;
   --theme-tape-span-top: 11px;
-  --theme-toast-empty-bottom: 28px;
-  --theme-toast-width: 560px;
-  --theme-toast-icon-size: var(--theme-space-16);
-  --theme-toast-action-fill: color-mix(in srgb, var(--theme-accent) 12%, var(--theme-panel));
-  --theme-toast-action-hover: color-mix(in srgb, var(--theme-accent) 20%, var(--theme-panel));
   --theme-jump-size: 34px;
   --theme-jump-inset: var(--theme-space-20);
   --theme-jump-label-size: 20ch;

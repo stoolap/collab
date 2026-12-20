@@ -302,8 +302,8 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await apply([add("approval", "dock", { k: "text", p: { text: "Approval\n".repeat(5) } })]);
     await outside(jump, dock);
     assert.equal((await state()).top, readTop, "a taller dock keeps the reading position");
-    await apply([add("notice", "dock", { k: "toast", p: { head: "Notice", text: "A notice next to the composer", ttl: 10000 } })]);
-    await outside(jump, get(".cb-toast-layer > .toast"));
+    await apply([add("notice", "dock", { k: "toast", p: { text: "A notice at the top of the conversation", ttl: 10000 } })]);
+    await outside(get(".cb-toast-layer > .cb-notice"), jump);
     await apply([["del", "notice"], ["del", "approval"], side]);
     await evaluate(`Promise.all([...${root}.querySelectorAll('.cb-main-area, .cb-ov-card')].flatMap(el => el.getAnimations().map(a => a.finished)))`);
     await ticks();

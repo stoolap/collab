@@ -40,6 +40,7 @@ import { trayRoles } from "./kinds/tray";
 import { SurfaceView } from "./view";
 import { work, workRoles } from "./kinds/work";
 import chatCss from "./kinds/chat.css?inline";
+import noticesCss from "./kinds/notices.css?inline";
 import codeCss from "./kinds/code.css?inline";
 import diffCss from "./kinds/diff.css?inline";
 import ansiCss from "./kinds/ansi.css?inline";
@@ -67,7 +68,7 @@ import ompLayoutCss from "./kinds/omp-layout.css?inline";
 import themeCss from "./theme.css?inline";
 
 // Vite minifies these strings in production. The host installs them only in its shadow root.
-const css = themeCss + layoutCss + dockCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
+const css = themeCss + layoutCss + dockCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + noticesCss + editorCss + elCss
   + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + changesCss + filesCss + ompLayoutCss + railCss + memberBarCss;
 export const rendererFamilies = {
   layout, panes, symbols, controls, prose, markdown, code, diff, ansi, work, images, chat, questions: questionKinds, chrome, editor, elements, overlay, picker,

@@ -18,6 +18,7 @@ import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
+import { verifySignalCards } from "./notice-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMemberSheet } from "./member-sheet-browser.mjs";
@@ -207,6 +208,7 @@ async function chromiumChecks() {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
+    if (run("layout")) await verifySignalCards(ctx, gestures);
     if (run("layout") || run("files")) await verifyProjectFiles(ctx, gestures);
     if (run("styles")) {
       await verifyRichSpans(ctx);

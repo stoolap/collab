@@ -16,6 +16,8 @@ mod approval;
 mod filter;
 #[path = "web_screens/member_sheet.rs"]
 mod member_sheet;
+#[path = "web_screens/notices.rs"]
+mod notices;
 #[path = "web_screens/permission.rs"]
 mod permission;
 #[path = "web_screens/question.rs"]
@@ -688,6 +690,9 @@ fn sdk_web_screen_corpus() {
     browser.surface.browser = true;
     let log = record_view(&temp.path().join("browser-messages"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
     save("browser-messages", log, "inboxRow");
+    let browser = notices::scene();
+    let log = record_view(&temp.path().join("browser-notices"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
+    save("browser-notices", log, "Saved the export headers");
     for (name, cols) in [("browser-reply", 180), ("browser-reply-phone", 48), ("browser-reply-table", 180)] {
         let mut app = staged("message").unwrap();
         app.tern = true;

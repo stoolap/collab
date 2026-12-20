@@ -40,17 +40,19 @@ function gestures(evaluate, send) {
 export async function installKindPage({ evaluate, send }) {
   await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
+    const { memberBar } = await import('/src/tsp/kinds/member-bar.tsx');
     const { webReplayRoles } = await import('/src/tsp/role-names.ts');
     const { webSelector } = await import('/src/tsp/sheet.ts');
     const host = document.createElement('main');
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles, fileView, rail } = {}) => {
+    window.drawKind = async (records, dark, settle = 300, { height, reader = false, imagePath, roles, fileView, rail, liveMemberBar } = {}) => {
       window.kind?.dispose();
       window.kindEvents = [];
       if (height !== undefined) host.style.height = height + 'px';
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
+      if (liveMemberBar) roles = { ...roles, 'collab.member-bar': memberBar };
       window.kind = mountTsp(host, { dark, reader, imagePath, roles, fileView, rail, send: msg => {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });

@@ -51,7 +51,7 @@ export async function verifySurfaceEdges(base, browser, corpus, shots) {
         ['add', 'dock.notice', 'dock', null, { id: 'dock.notice', k: 'toast',
           p: { text: 'Ada wrote to you', sub: 'The preview is ready.', action: 'open=ada', label: 'Open', ttl: 10000 } }],
       ] })}\x1b\\`));
-      await check(page, reader.locator('.cb-toast-layer > .toast'), 'toast');
+      await check(page, reader.locator('.cb-toast-layer > .cb-notice'), 'toast');
     }, theme, 1, { onConnect(value) { socket = value; } });
 
     await withScene(browser, base, detail, async (page, reader) => {

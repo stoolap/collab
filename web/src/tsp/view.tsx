@@ -371,13 +371,13 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
           onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
           onPointerUp={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); followEnd(); }}><span className="cb-jump-label" aria-hidden="true" /></ScrollJump>
-        <ToastLayer />
       </div>
+      <ToastLayer />
     </div>
     <Region store={store} id="dock" scope={scope} app={app} reading={reading} />
     <Region store={store} id="layer" scope={scope} app={app} />
   </>;
-  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("cb-surface", reading && "cb-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
+  return <StoreContext.Provider value={store}><ToastProvider store={store}><div className={classes("cb-surface", reading && "cb-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
     style={toolbar.width ? { "--cb-rail-width": `${toolbar.width}px` } as CSSProperties : undefined}
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <RailExtras.Provider value={toolbar.width ? rail?.extras : undefined}>

@@ -167,7 +167,8 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const get = s => root.querySelector(s);
     const box = el => el.getBoundingClientRect();
-    const notice = get('.toast'), icon = get('.toast > svg'), head = get('.toast-head'), sub = get('.toast-sub'), action = get('.toast > button');
+    const notice = get('.cb-notice'), area = get('.cb-main-area'), icon = get('.cb-notice-tile'), head = get('.cb-notice-caption');
+    const sub = get('.cb-notice-preview'), action = get('.cb-notice-open');
     const dock = get('.cb-dock'), row = get('[data-role="collab.view.hud.activity"]'), label = get('[data-role="collab.view.working.label"]');
     const pill = get('.cb-ck-pill'), count = pill.querySelector('.n');
     // The band's light is the palette's high color, as collab sends it ("accent"), not the default text color.
@@ -176,20 +177,16 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const accent = getComputedStyle(probe).color;
     probe.remove();
     const band = getComputedStyle(label.querySelector('.cb-fx-shimmer')).backgroundImage;
-    const centerY = el => (box(el).top + box(el).bottom) / 2;
     const oneLine = el => el && box(el).height === parseFloat(getComputedStyle(el).lineHeight);
     return { light: band.includes(accent) ? 'accent' : band,
-      clear: box(notice).bottom <= box(dock).top, width: box(notice).width,
-      headLine: oneLine(head), subLine: oneLine(sub),
-      stacked: !!head && !!sub && box(head).bottom <= box(sub).top && box(head).left === box(sub).left,
-      iconAligned: !!head && box(icon).right <= box(head).left && Math.abs(centerY(icon) - centerY(head)) <= 1,
-      actionAligned: !!action && !!sub && box(sub).right <= box(action).left && Math.abs(centerY(action) - centerY(notice)) <= 1,
-      cut: sub?.scrollWidth > sub?.clientWidth, tip: sub?.title, ellipsis: sub && getComputedStyle(sub).textOverflow,
-      glyph: icon.innerHTML,
+      clear: box(notice).bottom <= box(dock).top, width: box(notice).width, area: box(area).width, gutter: box(area).right - box(notice).right,
+      top: box(notice).top - box(area).top, headLine: oneLine(head), lines: sub && box(sub).height / parseFloat(getComputedStyle(sub).lineHeight),
+      stacked: !!head && !!sub && box(head).bottom <= box(sub).top && box(head).left === box(sub).left && box(icon).right <= box(head).left,
+      tip: sub?.title, clamp: sub && getComputedStyle(sub).webkitLineClamp,
       status: row.scrollWidth <= row.clientWidth && box(pill).right <= box(row).right + 1,
       statusTip: label.title, time: get('[data-id="dock.time"]').textContent,
       count: count.textContent, ring: box(pill.firstElementChild).width > 0,
-      role: notice.getAttribute('role'), action: notice.querySelector('button')?.textContent,
+      role: notice.querySelector('[role]').getAttribute('role'), action: action?.getAttribute('aria-label'),
       spill: notice.scrollWidth > notice.clientWidth };
   })()`);
   for (const width of [360, 480, 1100]) {
@@ -197,11 +194,11 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     for (const dark of shots ? [false, true] : [false]) {
       await draw({ text: "@sol wrote to you", sub: preview, tone: "info", action: "open" }, dark);
       const notice = await layout();
-      assert.ok(notice.stacked && notice.headLine && notice.subLine && notice.iconAligned && notice.actionAligned,
-        `notice title and detail stack beside Open at ${width}px`);
-      assert.ok(notice.cut && notice.ellipsis === "ellipsis", `the detail ends in an ellipsis at ${width}px`);
+      assert.ok(notice.stacked && notice.headLine && notice.lines === 2 && notice.action === "Open", `notice title and two preview lines at ${width}px`);
+      assert.equal(notice.clamp, "2", `the detail wraps to two lines at ${width}px`);
       assert.equal(notice.tip, preview, "the uncut preview is in the tooltip");
-      assert.equal(notice.width, Math.min(560, width - 32), "the toast uses Tern's width cap and window gutter");
+      assert.equal(notice.width, width <= 600 ? notice.area - 24 : 312);
+      assert.deepEqual([notice.top, notice.gutter], [12, 12]);
       assert.ok(notice.clear && !notice.spill && notice.status && notice.ring, `notice and status fit at ${width}px`);
       assert.equal(notice.statusTip, status);
       assert.equal(notice.light, "accent", `the working label's light is the palette's accent at ${width}px`);
@@ -209,33 +206,29 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
       assert.equal(notice.count, "0/1");
       assert.equal(notice.role, "status");
       if (shots) await capture(`notice-status-${width}-${dark ? "dark" : "light"}`);
-      await clickKind(".toast button");
+      await clickKind(".cb-notice-open");
       assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { ev: "action", id: "dock.notice", act: "open", sf: "s1" });
       if (width === 480) continue;
-      let triangle;
       for (const props of [warning, error, success]) {
         await draw(props, dark);
         const passive = await layout();
-        assert.ok(passive.clear && !passive.spill && passive.stacked && passive.headLine && passive.subLine && passive.iconAligned,
-          `${props.tone} has two aligned lines at ${width}px`);
-        assert.equal(passive.ellipsis, "ellipsis");
+        assert.ok(passive.clear && !passive.spill && passive.stacked && passive.headLine && passive.lines <= 2,
+          `${props.tone} fits at ${width}px`);
+        assert.equal(passive.clamp, "2");
         assert.equal(passive.tip, props.sub);
         assert.equal(passive.action, undefined);
         assert.equal(passive.role, props.tone === "error" ? "alert" : "status");
-        if (props.tone === "warn") triangle = passive.glyph;
-        if (props.tone === "error") assert.equal(passive.glyph, triangle, "errors use the same triangle as warnings");
-        if (props !== success) assert.ok(passive.cut, `${props.tone} clips the long detail at ${width}px`);
         if (shots && props !== warning) await capture(`notice-${props.tone}-${width}-${dark ? "dark" : "light"}`);
       }
       await draw({ text: "Saved" }, dark);
       const single = await layout();
-      assert.ok(single.headLine && !single.subLine && single.iconAligned, "a title without a detail fits on one line");
+      assert.ok(single.headLine && !single.lines, "a title without a detail fits on one line");
       await draw({ sub: warning.sub, tone: "error" }, dark);
       const detail = await layout();
-      assert.ok(!detail.headLine && detail.subLine && detail.cut && !detail.spill, "a notice with only a detail also fits on one line");
+      assert.ok(!detail.headLine && detail.lines === 2 && !detail.spill, "a detail without a title stays in the card");
     }
   }
-  console.log("Chromium: notices keep two single lines, align Open on the right and leave room for the task count");
+  console.log("Chromium: signal cards wrap two lines inside their width and leave the composer alone");
 }
 
 export async function verifyComposerLayout({ corpus, evaluate, send, shots, capture }, { clickKind, harness }) {
@@ -295,7 +288,7 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
     ]);
     const noticeState = () => evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      return { focus: root.activeElement?.dataset.id, notice: !!root.querySelector('.cb-toast-layer .toast') };
+      return { focus: root.activeElement?.dataset.id, notice: !!root.querySelector('.cb-toast-layer .cb-notice') };
     })()`);
     await new Promise(resolve => setTimeout(resolve, 1200));
     assert.deepEqual(await noticeState(), { focus: "layer.form.save", notice: false }, "a deferred notice leaves focus in the form");
@@ -310,7 +303,7 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
     await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
     assert.equal((await noticeState()).notice, true, "notice survives longer than its normal display time while a sheet is open");
     if (shots) await capture(`notice-after-panel-${width}`);
-    await clickKind(".cb-toast-layer .toast button");
+    await clickKind(".cb-notice-open");
     assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
       { ev: "action", act: "open", id: "dock.footer.notice", sf: "s1" }, "the preserved notice action still works");
   }

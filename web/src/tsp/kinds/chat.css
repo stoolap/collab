@@ -297,26 +297,6 @@
 .cb-seg.cb-act .cb-seg-t { font-weight: var(--theme-medium); }
 .cb-seg :is(.cb-seg-k, .cb-seg-t):empty, .cb-seg-ic:not(:has(svg)) { display: none; }
 
-.cb-toast { display: none; }
-.cb-toast-layer > .toast {
-  pointer-events: auto; margin: 0 auto var(--theme-space-12);
-  display: flex; align-items: center; gap: var(--theme-space-10); padding: var(--theme-space-10) var(--theme-space-12);
-  width: max-content; max-width: min(var(--theme-toast-width), calc(100% - 2 * max(0px, var(--theme-space-16) - var(--cb-pane-inset))));
-  background: var(--card); border-radius: var(--theme-radius-card); box-shadow: var(--theme-light-card-shadow);
-}
-.cb-main-area:has(+ .cb-dock:empty) .cb-toast-layer > .toast { margin-block-end: var(--theme-toast-empty-bottom); }
-.toast > .ico { width: var(--theme-toast-icon-size); height: var(--theme-toast-icon-size); color: var(--work-good); }
-.toast:has(.toast-head + .toast-sub) > .ico { align-self: start; margin-block-start: calc((var(--theme-ui-line) - var(--theme-toast-icon-size)) / 2); }
-.toast.info > .ico { color: var(--cb-c-accent); }
-.toast.warn > .ico { color: var(--work-warn); }
-.toast.err > .ico { color: var(--work-bad); }
-.toast-text { display: grid; gap: var(--theme-space-2); min-width: 0; }
-.toast-text > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.toast-head { color: var(--theme-text); font-size: var(--theme-detail-size); line-height: var(--theme-ui-line); }
-.toast-sub { color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-detail-line); }
-.toast > .cb-button { align-self: center; color: var(--theme-accent-on-tint); background: var(--theme-toast-action-fill); }
-.toast > .cb-button:hover { background: var(--theme-toast-action-hover); }
-
 [data-composer-part="composer"] { border: 1px solid var(--theme-line); border-radius: var(--theme-radius-card); background: var(--card); padding: var(--theme-space-4) var(--theme-space-8); }
 [data-composer-part="bar"] { min-height: 24px; align-items: center; }
 [data-composer-part="extras"] { margin-inline-start: auto; }
