@@ -34,7 +34,7 @@ const sameFold = (a: FoldLayout, b: FoldLayout) => sameList(a.chains, b.chains, 
   x.before === y.before && x.working === y.working && x.took === y.took && x.added === y.added && x.removed === y.removed &&
   sameList(x.steps, y.steps, sameStep));
 
-function observe(store: ViewStore, options: FoldOptions, before: () => void) {
+function observe(store: ViewStore, options: FoldOptions, before: (canMove: boolean) => void) {
   const collect = () => {
     const ids = store.node("main")?.children ?? empty;
     return { ids, ...foldLayout(ids, store.node, options.foldWork, options.foldThinking) };
@@ -78,11 +78,13 @@ function observe(store: ViewStore, options: FoldOptions, before: () => void) {
         const foldChanged = !sameFold(snapshot, next);
         const idsChanged = !sameIds(snapshot.ids, next.ids);
         // The store has the next fold, but React still draws the old one here.
-        // A plain append cannot move a row above the reader.
-        if (foldChanged || idsChanged && !snapshot.ids.every((id, i) => id === next.ids[i])) before();
-        if (foldChanged || idsChanged) snapshot = next;
+        const redraw = foldChanged || idsChanged;
+        if (redraw) {
+          before(foldChanged || !snapshot.ids.every((id, i) => id === next.ids[i]));
+          snapshot = next;
+        }
         sync();
-        if (foldChanged || idsChanged) notify();
+        if (redraw) notify();
       }
       const off = store.subscribe("main", () => changed("main"));
       sync();
@@ -100,6 +102,15 @@ function selected(root: HTMLElement) {
   const selection = root.ownerDocument.getSelection();
   if (selection?.rangeCount && !selection.isCollapsed) return selection.getRangeAt(0);
 }
+
+function foldFocus(root: HTMLElement | null) {
+  const focus = (root?.getRootNode() as ShadowRoot | undefined)?.activeElement;
+  return focus && root?.contains(focus) ? focus : null;
+}
+
+const protection = (focus: Element | null, range: Range | undefined) => focus || range ?
+  [focus, range?.startContainer, range?.startOffset, range?.endContainer, range?.endOffset] as const : noProtection;
+const noProtection = [] as const;
 
 function reading(root: HTMLElement, range: Range | undefined): Anchor | undefined {
   const viewport = root.closest<HTMLElement>(".cb-main-viewport");
@@ -145,6 +156,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
 }) {
   const anchor = useRef<Anchor | undefined>(undefined);
   const selection = useRef<Range | undefined>(undefined);
+  const drawnProtection = useRef<ReturnType<typeof protection>>(noProtection);
   useEffect(() => {
     const doc = root.current?.ownerDocument;
     if (!doc) return;
@@ -153,9 +165,10 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     doc.addEventListener("selectionchange", update);
     return () => doc.removeEventListener("selectionchange", update);
   }, [root]);
-  const read = useCallback(() => {
+  const read = useCallback((canMove = true) => {
     const area = root.current;
-    if (!area) return;
+    // Even an append can close an output if its selection or focus protection changed.
+    if (!area || !canMove && sameList(drawnProtection.current, protection(foldFocus(area), selection.current), (a, b) => a === b)) return;
     // A real fold can arrive before the browser delivers selectionchange.
     selection.current = selected(area);
     anchor.current ??= reading(area, selection.current);
@@ -191,7 +204,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   };
   const area = root.current;
   const range = selection.current;
-  const focus = area && (area.getRootNode() as ShadowRoot).activeElement;
+  const focus = foldFocus(area);
+  const held = protection(focus, range);
   const protectedIds = new Set<string>();
   const protectedThoughts = new Set<HTMLElement>();
   const focusedThought = focus?.closest<HTMLElement>("[data-thought-step]");
@@ -303,6 +317,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     }
   }
   useLayoutEffect(() => {
+    drawnProtection.current = held;
     const was = anchor.current;
     anchor.current = undefined;
     if (was?.item.isConnected && was.item.getClientRects().length) was.viewport.scrollTop += was.item.getBoundingClientRect().top - was.top;

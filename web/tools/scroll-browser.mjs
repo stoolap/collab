@@ -687,15 +687,26 @@ async function verifyFoldReads(evaluate) {
       const held = picked.endsWith('Output acr') && selection.toString().endsWith('Output acr') && item('live.out').checkVisibility();
       await draw();
       const event = changes > beforeEvent;
+      frame(4, [...Array.from({ length: 30 }, (_, i) => {
+        const n = row('after.' + i);
+        return ['add', n.id, 'main', null, n];
+      }), ['reveal', 'end', 'start']]);
+      await draw();
+      const prior = item('end').getBoundingClientRect().top;
       selection.removeAllRanges();
-      return { opened, closed, openShift, closeShift, sync, held, event };
+      await draw();
+      frame(5, [['add', 'tail', 'main', null, row('tail')]]);
+      await draw();
+      const dropped = !item('live.out').checkVisibility();
+      const dropShift = item('end').getBoundingClientRect().top - prior;
+      return { opened, closed, openShift, closeShift, sync, held, event, dropped, dropShift };
     } finally {
       document.removeEventListener('selectionchange', selectionChanged);
       tsp.dispose();
       host.remove();
     }
   })()`);
-  assert.deepEqual(result, { opened: true, closed: true, openShift: 0, closeShift: 0, sync: true, held: true, event: true });
+  assert.deepEqual(result, { opened: true, closed: true, openShift: 0, closeShift: 0, sync: true, held: true, event: true, dropped: true, dropShift: 0 });
   console.log("Chromium: folds above the viewport preserve the anchor and a settling fold preserves selection before selectionchange");
 }
 
