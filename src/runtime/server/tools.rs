@@ -126,7 +126,7 @@ impl Conn {
         if call.name == "ask" && self.questions {
             return self.tool_async(id_str, call.arguments, false, b);
         }
-        if call.name == "compare_shots" && self.query == mcp::Query::CompareShots {
+        if call.name == "compare_shots" && matches!(self.query, mcp::Query::CompareShots | mcp::Query::HoldReply) {
             return self.tool_async(id_str, call.arguments, true, b);
         }
         let ok = match self.tool(call, id_str, Some(jobs), None, b) {
@@ -509,7 +509,7 @@ impl Conn {
                     };
                     return Ok(Some(true));
                 }
-                let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply)?;
+                let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply, a.hold_after_reply)?;
                 if wait.is_some() && (a.claim || a.at.is_some()) {
                     return Err("Add a waiting task without claim or at.".into());
                 }
@@ -605,7 +605,7 @@ impl Conn {
             }
             "task_wait" => {
                 let a: TaskWaitArgs = args(call.arguments).map_err(bad)?;
-                let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply)?;
+                let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply, a.hold_after_reply)?;
                 let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
                 if let Some(n) = super::task_waits::wait_is_merged(&self.hub, &self.root, wait, &cancelled).map_err(db)? {
                     return Err(format!("Task {n} already merged."));
@@ -1143,6 +1143,8 @@ struct TaskArgs<'a> {
     at: Option<String>,
     wait_for_task: Option<i64>,
     wait_for_reply: Option<i64>,
+    #[serde(default)]
+    hold_after_reply: bool,
 }
 
 #[derive(Deserialize)]
@@ -1150,6 +1152,8 @@ struct TaskWaitArgs {
     id: i64,
     wait_for_task: Option<i64>,
     wait_for_reply: Option<i64>,
+    #[serde(default)]
+    hold_after_reply: bool,
 }
 
 #[derive(Deserialize)]

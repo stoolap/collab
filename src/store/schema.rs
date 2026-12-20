@@ -141,6 +141,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
     // subtask is part of, the commit a task was done at and the commit of
     // a member's branch last approved
     for sql in [
+        "ALTER TABLE task_waits ADD COLUMN hold_after_reply BOOLEAN",
+        "ALTER TABLE task_waits ADD COLUMN reply INTEGER",
         "ALTER TABLE tasks ADD COLUMN reviewer TEXT",
         "ALTER TABLE tasks ADD COLUMN parent INTEGER",
         "ALTER TABLE tasks ADD COLUMN done_at TEXT",

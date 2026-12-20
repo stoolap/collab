@@ -104,6 +104,7 @@ fn history_verb(key: &str) -> Option<&'static str> {
         "task.idle.wake" => "offered the task to idle members",
         "task.idle.advisor" => "asked the advisor about the idle task",
         "task.wait.set" => "set a wait",
+        "task.wait.reply" => "recorded a reply and kept the wait",
         "task.wait.release" => "ended the wait",
         "parts.done" => "reported that all parts finished",
         "drop" | "drop.drop" => "dropped it",

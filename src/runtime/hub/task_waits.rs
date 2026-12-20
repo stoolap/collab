@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use super::*;
-use crate::store::{WAIT_RELEASE, WaitTarget};
+use crate::store::{WAIT_RELEASE, WAIT_REPLY, WaitTarget};
 
 /// Only a reply heading, not a reference in the body, answers a wait.
 pub(crate) fn reply_target(body: &str) -> Option<i64> {
@@ -35,7 +35,7 @@ pub(super) fn validate(st: &State, id: i64, new_parent: Option<i64>, wait: TaskW
             _ if s.wait_cycle(id, target, new_parent)? => format!("Task {id} cannot wait for task {target}: it would create a cycle."),
             _ => return Ok(Ok(())),
         },
-        TaskWait::Reply(question) => {
+        TaskWait::Reply(question) | TaskWait::HeldReply { question, .. } => {
             let Some(person) = st.person.as_deref() else { return Ok(Err("There is no user to answer the question.".into())) };
             let record = if question <= seen { s.wait_question(question)? } else { None };
             if !record.is_some_and(|(by, kind, body)| {
@@ -67,14 +67,19 @@ impl Hub {
         let Some(mut st) = self.lock_until(&self.state, &stop) else { return Ok(Err("The edit was stopped before it was saved.".into())) };
         let Some((status, owner, title, _)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
         let author = st.session.author(id)?;
+        let is_person = st.person.as_deref() == Some(who);
+        let old = st.session.task_wait(id)?;
+        if matches!(old, Some(TaskWait::HeldReply { .. })) && who != author && !is_person {
+            return Ok(Err(format!("Task {id}: only @{author} or the user can change this wait.")));
+        }
         let has_task = owner.as_deref() == Some(who) || (status == "open" && author == who);
         let can_clear = has_task || author == who || role_of(&st.roles, who) == Some(Role::Advisor);
-        if !matches!(status.as_str(), "open" | "claimed") || !(if wait.is_some() { has_task } else { can_clear }) {
+        let author_replaces_hold = who == author && matches!(old, Some(TaskWait::HeldReply { .. }));
+        if !matches!(status.as_str(), "open" | "claimed") || !(is_person || if wait.is_some() { has_task || author_replaces_hold } else { can_clear }) {
             return Ok(Err(format!(
                 "Task {id}: only the owner or the author of an unclaimed task can set a wait. Its owner, author or an advisor can clear it."
             )));
         }
-        let old = st.session.task_wait(id)?;
         if old == wait {
             return Ok(Ok(false));
         }
@@ -95,7 +100,7 @@ impl Hub {
             to.retain(|to| to != who);
             let body = format!("@{who} cleared the wait for task {id}.");
             let notices = wait_notices(id, who, to);
-            self.publish_wait(st, id, old, &body, &notices, true, status == "open")?;
+            self.publish_wait(st, id, old, None, &body, &notices, true, status == "open")?;
         }
         Ok(Ok(true))
     }
@@ -105,9 +110,13 @@ impl Hub {
         let Some(wait) = st.session.task_wait(id)? else { return Ok(None) };
         let Some((_, owner, ..)) = st.session.task(id)? else { return Ok(None) };
         let author = st.session.author(id)?;
-        let who = match owner {
-            Some(o) if o != author => format!("@{o}, @{author} or an advisor"),
-            _ => format!("@{author} or an advisor"),
+        let who = if matches!(wait, TaskWait::HeldReply { .. }) {
+            if addressed(&st, &author) { format!("@{author} or the user") } else { "The user".into() }
+        } else {
+            match owner {
+                Some(o) if o != author => format!("@{o}, @{author} or an advisor"),
+                _ => format!("@{author} or an advisor"),
+            }
         };
         let reason = wait.reason(st.person.as_deref().unwrap_or("the user"));
         Ok(Some(format!("Task {id}: {reason}. {who} can clear the wait. Take another task.")))
@@ -138,7 +147,22 @@ impl Hub {
         let to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
         let body = format!("Task {id} is no longer waiting. {outcome}");
         let notices = wait_notices(id, SYSTEM, to);
-        self.publish_wait(st, id, wait, &body, &notices, live, status == "open")
+        self.publish_wait(st, id, wait, None, &body, &notices, live, status == "open")
+    }
+
+    pub(crate) fn note_task_wait_reply(&self, id: i64, question: i64, reply: i64, live: bool) -> stoolap::Result<()> {
+        let st = self.lock();
+        let wait = TaskWait::HeldReply { question, reply: None };
+        if st.session.task_wait(id)? != Some(wait) {
+            return Ok(());
+        }
+        let author = st.session.author(id)?;
+        let mut about = About::of(SYSTEM, Some(id), Some(WAIT_REPLY));
+        about.whom = addressed(&st, &author).then_some(author);
+        let body = format!(
+            "Reply #{reply} to question #{question} arrived. Task {id} stays held. Read the reply. Call task_wait with id {id} and no target to release it."
+        );
+        self.publish_wait(st, id, wait, Some(reply), &body, &[about], live, false)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -147,12 +171,13 @@ impl Hub {
         mut st: MutexGuard<'_, State>,
         id: i64,
         wait: TaskWait,
+        answer: Option<i64>,
         body: &str,
         notices: &[About],
         live: bool,
         reopen: bool,
     ) -> stoolap::Result<()> {
-        if st.session.finish_task_wait(id, wait, st.next_msg, body, notices, reopen)? {
+        if st.session.finish_task_wait(id, wait, answer, st.next_msg, body, notices, reopen)? {
             st.board_ok = false;
             self.publish_task_wakes(st, body, notices, live);
         }

@@ -418,6 +418,7 @@ impl App {
             if let Some(marker) = match p.about.step.as_deref() {
                 Some(crate::store::questions::ANSWER) => Some(agents::QUESTION_REPLY),
                 Some(crate::store::WAIT_RELEASE) => Some(agents::TASK_WAIT_ENDED),
+                Some(crate::store::WAIT_REPLY) => Some(agents::TASK_WAIT_ANSWERED),
                 Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => Some(agents::OPEN_TASKS),
                 _ => None,
             } {
@@ -1217,6 +1218,7 @@ impl App {
                     } else {
                         let marker = match step.as_deref() {
                             Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => agents::OPEN_TASKS,
+                            Some(crate::store::WAIT_REPLY) => agents::TASK_WAIT_ANSWERED,
                             _ if author == SYSTEM => agents::TASK_WAIT_ENDED,
                             _ => agents::QUESTION_REPLY,
                         };

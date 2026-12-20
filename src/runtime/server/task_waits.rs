@@ -22,10 +22,14 @@ thread_local! {
     pub(super) static BEFORE_WAIT_SAVE: WaitHook = const { std::cell::RefCell::new(None) };
 }
 
-pub(super) fn wait_arg(task: Option<i64>, question: Option<i64>) -> Result<Option<TaskWait>, String> {
+pub(super) fn wait_arg(task: Option<i64>, question: Option<i64>, hold: bool) -> Result<Option<TaskWait>, String> {
+    if hold && question.is_none() {
+        return Err("Use hold_after_reply with wait_for_reply.".into());
+    }
     match (task, question) {
         (Some(_), Some(_)) => Err("Give only one wait target.".into()),
         (Some(id), None) => Ok(Some(TaskWait::Task(id))),
+        (None, Some(question)) if hold => Ok(Some(TaskWait::HeldReply { question, reply: None })),
         (None, Some(id)) => Ok(Some(TaskWait::Reply(id))),
         (None, None) => Ok(None),
     }
@@ -50,11 +54,12 @@ fn merged(root: &Path, t: &WaitTarget, stop: &dyn Fn() -> bool) -> bool {
         && t.sha.as_deref().is_some_and(|sha| hub::in_head(root, sha, Duration::from_secs(3), stop) == Some(true))
 }
 
-fn finish(hub: &Hub, wait: TaskWait, reason: &str, target: Option<&WaitTarget>, live: bool) -> stoolap::Result<()> {
-    let ids = hub.read(|s| s.waiting_on(wait))?;
+fn finish(hub: &Hub, target: &WaitTarget, reason: &str, live: bool) -> stoolap::Result<()> {
+    let wait = TaskWait::Task(target.id);
+    let ids = hub.read(|s| s.waiting_on_task(target.id))?;
     let writer = if ids.is_empty() { None } else { taker(hub, SYSTEM, true) };
     for id in ids {
-        hub.release_task_wait(id, wait, reason, writer.as_deref(), target, live)?;
+        hub.release_task_wait(id, wait, reason, writer.as_deref(), Some(target), live)?;
     }
     Ok(())
 }
@@ -75,7 +80,7 @@ fn finish_closed(hub: &Hub, target: &WaitTarget, live: bool) -> stoolap::Result<
         "done" if !target.checking && (target.no_commit || target.sha.is_none()) => format!("Task {id} closed without a commit."),
         _ => return Ok(()),
     };
-    finish(hub, TaskWait::Task(id), &why, Some(target), live)
+    finish(hub, target, &why, live)
 }
 
 pub(super) fn task_wait_merges(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool, live: bool) -> stoolap::Result<()> {
@@ -98,19 +103,52 @@ pub(super) fn wait_saved(hub: &Hub, root: &Path, wait: Option<TaskWait>, stop: &
     Ok(())
 }
 
-fn reconcile(hub: &Hub, root: &Path, target: &WaitTarget, stop: &dyn Fn() -> bool, live: bool) -> stoolap::Result<()> {
-    if merged(root, target, stop) {
-        finish(hub, TaskWait::Task(target.id), &format!("Task {} merged.", target.id), Some(target), live)
-    } else {
-        finish_closed(hub, target, live)
+pub(crate) fn person_task_wait(hub: &Hub, root: &Path, id: i64, wait: Option<TaskWait>) -> stoolap::Result<Result<bool, String>> {
+    let Some(person) = hub.person() else { return Ok(Err("There is no user to change the wait.".into())) };
+    let stop = || hub.is_stopping();
+    if let Some(n) = wait_is_merged(hub, root, wait, &stop)? {
+        return Ok(Err(format!("Task {n} already merged.")));
     }
+    let writer = wait.is_none().then(|| taker(hub, SYSTEM, true)).flatten();
+    let result = hub.change_task_wait(id, &person, wait, hub.next_msg() - 1, writer.as_deref(), stop)?;
+    if result == Ok(true) {
+        wait_saved(hub, root, wait, &stop)?;
+    }
+    Ok(result)
+}
+
+fn reconcile(hub: &Hub, root: &Path, target: &WaitTarget, stop: &dyn Fn() -> bool, live: bool) -> stoolap::Result<()> {
+    if merged(root, target, stop) { finish(hub, target, &format!("Task {} merged.", target.id), live) } else { finish_closed(hub, target, live) }
 }
 
 pub(crate) fn wait_answered(hub: &Hub, author: &str, reply: i64, body: &str) -> stoolap::Result<()> {
     if let Some(question) = hub::reply_target(body).filter(|q| *q < reply)
         && hub.person().as_deref() == Some(author)
     {
-        finish(hub, TaskWait::Reply(question), &format!("Read reply #{reply} before starting."), None, true)?;
+        finish_reply(hub, author, question, reply, true)?;
+    }
+    Ok(())
+}
+
+fn finish_reply(hub: &Hub, person: &str, question: i64, reply: i64, live: bool) -> stoolap::Result<()> {
+    let wait = TaskWait::Reply(question);
+    let ids = hub.read(|s| s.waiting_on_reply(question))?;
+    // Two input paths can process saved replies out of order. A held wait keeps the first stored reply.
+    let first = if live && ids.iter().any(|&(_, hold)| hold) {
+        hub.read(|s| s.wait_replies(question, person, |body| hub::reply_target(body) == Some(question)))?
+    } else {
+        Some(reply)
+    };
+    let prepare = std::cell::OnceCell::new();
+    for (id, hold) in ids {
+        if hold {
+            if let Some(first) = first {
+                hub.note_task_wait_reply(id, question, first, live)?;
+            }
+        } else {
+            let (reason, writer) = prepare.get_or_init(|| (format!("Read reply #{reply} before starting."), taker(hub, SYSTEM, true)));
+            hub.release_task_wait(id, wait, reason, writer.as_deref(), None, live)?;
+        }
     }
     Ok(())
 }
@@ -121,7 +159,7 @@ pub(crate) fn recover_task_waits(hub: &Hub, root: &Path) -> stoolap::Result<()> 
     if let Some(person) = hub.person() {
         for question in hub.read(Session::waiting_questions)? {
             if let Some(reply) = hub.read(|s| s.wait_replies(question, &person, |body| hub::reply_target(body) == Some(question)))? {
-                finish(hub, TaskWait::Reply(question), &format!("Read reply #{reply} before starting."), None, false)?;
+                finish_reply(hub, &person, question, reply, false)?;
             }
         }
     }
@@ -249,6 +287,62 @@ mod tests {
         assert_eq!(hub.read(|s| s.task_wait(1)).unwrap(), None);
         let (out, err) = call(&mut ann, "task_wait", json!({"id":1,"wait_for_reply":q}));
         assert!(err && out.contains(&format!("reply #{reply}")), "{out}");
+    }
+
+    #[test]
+    fn a_held_reply_wakes_the_author_once_and_needs_an_explicit_release() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("socket"));
+        let (hub, server) = start(&paths).unwrap();
+        hub.set_person("robin");
+        let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+        let q = hub.post("ann", "question", "@robin Is the PR merged?").unwrap();
+        call(&mut ann, "read", json!({}));
+        ann.kept(true);
+        assert!(!call(&mut ann, "task", json!({"title":"Follow-up for @bob","wait_for_reply":q,"hold_after_reply":true})).1);
+        let body = format!("@ann re://{q} Not yet");
+        let reply = hub.post("robin", "say", &body).unwrap();
+        // Exit after saving the answer, before updating the wait.
+        drop(ann);
+        server.close().unwrap();
+        drop(hub);
+
+        let (hub, server) = start(&paths).unwrap();
+        hub.set_person("robin");
+        hub.set_roles(vec![("bob".into(), Role::Advisor)]);
+        let ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+        let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
+        for _ in 0..2 {
+            recover_task_waits(&hub, &paths.root).unwrap();
+        }
+        let later = hub.post("robin", "say", &body).unwrap();
+        wait_answered(&hub, "robin", later, &body).unwrap();
+        assert_eq!(hub.read(|s| s.task_wait(1)).unwrap(), Some(TaskWait::HeldReply { question: q, reply: Some(reply) }));
+        let saved = hub.read(Session::question_deliveries).unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].member, "ann");
+        assert!(saved[0].body.contains(&format!("Reply #{reply} to question #{q} arrived")));
+        let (out, _) = call(&mut bob, "claim", json!({"id":1}));
+        assert!(out.contains(&format!("Reply #{reply}")) && out.contains("@ann or the user"), "{out}");
+        assert!(call(&mut bob, "task_wait", json!({"id":1})).1);
+        let wake = crate::runtime::hub::QuestionWake::new(&hub, "ann", vec![saved[0].id]);
+        let item = serde_json::value::to_raw_value(&json!({"type":"message", "content":saved[0].body})).unwrap();
+        assert!(wake.keep_native("resume", &item, None, || false).unwrap());
+        drop(wake);
+        drop((ann, bob));
+        server.close().unwrap();
+        drop(hub);
+
+        let (hub, _server) = start(&paths).unwrap();
+        hub.set_person("robin");
+        hub.set_roster(vec!["bob".into()]);
+        let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
+        recover_task_waits(&hub, &paths.root).unwrap();
+        assert!(hub.read(Session::question_deliveries).unwrap().is_empty());
+        let (out, _) = call(&mut bob, "claim", json!({"id":1}));
+        assert!(out.contains(&format!("Reply #{reply}")) && out.contains("The user can clear") && !out.contains("@ann"), "{out}");
+        assert_eq!(person_task_wait(&hub, &paths.root, 1, None).unwrap(), Ok(true));
+        assert!(!call(&mut bob, "claim", json!({"id":1})).1);
     }
 
     #[test]

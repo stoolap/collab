@@ -61,7 +61,7 @@ pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, sl
 pub use news::read_for;
 pub use review::{IN_PLAN_MODE, PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
 pub(crate) use review::{parts_finished, review_user};
-pub(crate) use task_waits::{recover_task_waits, task_wait_closed, wait_answered};
+pub(crate) use task_waits::{person_task_wait, recover_task_waits, task_wait_closed, wait_answered};
 
 /// About the most message text one read returns; more is a catch-up.
 const READ_BYTES: usize = 16 * 1024;
@@ -465,13 +465,16 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
             | "btw task-edits"
             | "managed compare-shots"
             | "acp compare-shots"
-            | "btw compare-shots"),
+            | "btw compare-shots"
+            | "managed hold-reply"
+            | "btw hold-reply"),
         )) => (n, m),
         _ => (hello.trim_end(), ""),
     };
     let acp = mode.starts_with("acp");
     let managed = mode.starts_with("managed") || acp;
     let query = match mode {
+        _ if mode.ends_with(" hold-reply") => mcp::Query::HoldReply,
         _ if mode.ends_with(" compare-shots") => mcp::Query::CompareShots,
         _ if mode.ends_with(" task-edits") => mcp::Query::TaskEdits,
         _ if acp || mode.ends_with(" refusals") => mcp::Query::Refusals,
@@ -508,7 +511,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         acp,
         questions,
         query,
-        task_edits: matches!(query, mcp::Query::TaskEdits | mcp::Query::CompareShots),
+        task_edits: matches!(query, mcp::Query::TaskEdits | mcp::Query::CompareShots | mcp::Query::HoldReply),
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),

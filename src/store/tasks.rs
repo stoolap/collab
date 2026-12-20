@@ -71,9 +71,11 @@ impl PlanStep {
 pub(crate) enum TaskWait {
     Task(i64),
     Reply(i64),
+    HeldReply { question: i64, reply: Option<i64> },
 }
 
 pub(crate) const WAIT_RELEASE: &str = "task.wait.release";
+pub(crate) const WAIT_REPLY: &str = "task.wait.reply";
 pub(crate) const IDLE_TASK_WAKE: &str = "task.idle.wake";
 pub(crate) const IDLE_TASK_ADVISOR: &str = "task.idle.advisor";
 
@@ -95,23 +97,25 @@ pub(crate) struct WaitTarget {
 }
 
 impl TaskWait {
-    fn fields(self) -> (Option<i64>, Option<i64>) {
+    fn fields(self) -> (Option<i64>, Option<i64>, bool) {
         match self {
-            Self::Task(id) => (Some(id), None),
-            Self::Reply(id) => (None, Some(id)),
+            Self::Task(id) => (Some(id), None, false),
+            Self::Reply(id) => (None, Some(id), false),
+            Self::HeldReply { question, .. } => (None, Some(question), true),
         }
     }
 
     pub(crate) fn reason(self, person: &str) -> String {
         match self {
             Self::Task(id) => format!("Waiting for task {id} to merge"),
-            Self::Reply(id) => format!("Waiting for {person}’s answer to #{id}"),
+            Self::Reply(id) | Self::HeldReply { question: id, reply: None } => format!("Waiting for {person}’s answer to #{id}"),
+            Self::HeldReply { reply: Some(id), .. } => format!("Reply #{id} received; task stays held"),
         }
     }
 }
 
-const SET_WAIT: &str = "INSERT INTO task_waits (task, target_task, question) VALUES ($1, $2, $3) \
-                        ON CONFLICT (task) DO UPDATE SET target_task = $2, question = $3";
+const SET_WAIT: &str = "INSERT INTO task_waits (task, target_task, question, hold_after_reply) VALUES ($1, $2, $3, $4) \
+                        ON CONFLICT (task) DO UPDATE SET target_task = $2, question = $3, hold_after_reply = $4, reply = NULL";
 
 pub(crate) struct TaskNotice<'a> {
     pub task: i64,
@@ -196,13 +200,13 @@ pub(super) const SET_APPROVED: &str = "INSERT INTO agents (name, approved) VALUE
 
 impl Session {
     pub(crate) fn task_wait(&self, id: i64) -> Result<Option<TaskWait>> {
-        let mut rows = self.db.query("SELECT target_task, question FROM task_waits WHERE task = $1", (id,))?;
-        rows.next().transpose().and_then(|row| row.map(|r| Ok(wait_from(r.get(0)?, r.get(1)?))).transpose().map(Option::flatten))
+        let mut rows = self.db.query("SELECT target_task, question, hold_after_reply, reply FROM task_waits WHERE task = $1", (id,))?;
+        rows.next().transpose().and_then(|row| row.map(|r| Ok(wait_from(r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).transpose().map(Option::flatten))
     }
 
     pub(crate) fn set_task_wait(&self, id: i64, wait: TaskWait) -> Result<()> {
-        let (target, question) = wait.fields();
-        self.db.execute(SET_WAIT, (id, target, question)).map(drop)
+        let (target, question, hold) = wait.fields();
+        self.db.execute(SET_WAIT, (id, target, question, hold)).map(drop)
     }
 
     pub(crate) fn clear_task_wait(&self, id: i64) -> Result<()> {
@@ -275,29 +279,58 @@ impl Session {
     }
 
     pub(crate) fn waiting_questions(&self) -> Result<Vec<i64>> {
-        self.db.query("SELECT DISTINCT question FROM task_waits WHERE question IS NOT NULL ORDER BY question", ())?.map(|r| r?.get(0)).collect()
+        self.db
+            .query("SELECT DISTINCT question FROM task_waits WHERE question IS NOT NULL AND reply IS NULL ORDER BY question", ())?
+            .map(|r| r?.get(0))
+            .collect()
     }
 
     pub(crate) fn waiting_holders(&self) -> Result<Vec<i64>> {
         self.db.query("SELECT w.task FROM task_waits w JOIN tasks t ON t.id = w.task WHERE t.status = 'claimed'", ())?.map(|r| r?.get(0)).collect()
     }
 
-    pub(crate) fn waiting_on(&self, wait: TaskWait) -> Result<Vec<i64>> {
-        let (query, target) = match wait {
-            TaskWait::Task(n) => ("SELECT task FROM task_waits WHERE target_task = $1 ORDER BY task", n),
-            TaskWait::Reply(n) => ("SELECT task FROM task_waits WHERE question = $1 ORDER BY task", n),
-        };
-        self.db.query(query, (target,))?.map(|r| r?.get(0)).collect()
+    pub(crate) fn waiting_on_task(&self, task: i64) -> Result<Vec<i64>> {
+        self.db.query("SELECT task FROM task_waits WHERE target_task = $1 ORDER BY task", (task,))?.map(|r| r?.get(0)).collect()
     }
 
-    /// Clear one specific wait, recording its notices and transport deliveries together.
-    pub(crate) fn finish_task_wait(&self, task: i64, wait: TaskWait, msg: i64, body: &str, notices: &[About], reopen: bool) -> Result<bool> {
+    pub(crate) fn waiting_on_reply(&self, question: i64) -> Result<Vec<(i64, bool)>> {
+        self.db
+            .query("SELECT task, hold_after_reply FROM task_waits WHERE question = $1 AND reply IS NULL ORDER BY task", (question,))?
+            .map(|r| {
+                let row = r?;
+                Ok((row.get(0)?, row.get::<Option<bool>>(1)?.unwrap_or(false)))
+            })
+            .collect()
+    }
+
+    /// Clear one wait or mark its first held reply. Record the notices and deliveries in the same transaction.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn finish_task_wait(
+        &self,
+        task: i64,
+        wait: TaskWait,
+        answer: Option<i64>,
+        msg: i64,
+        body: &str,
+        notices: &[About],
+        reopen: bool,
+    ) -> Result<bool> {
         let mut tx = self.db.begin()?;
-        let (query, target) = match wait {
-            TaskWait::Task(n) => ("DELETE FROM task_waits WHERE task = $1 AND target_task = $2", n),
-            TaskWait::Reply(n) => ("DELETE FROM task_waits WHERE task = $1 AND question = $2", n),
+        let changed = match (wait, answer) {
+            (TaskWait::HeldReply { question, reply: None }, Some(reply)) => tx.execute(
+                "UPDATE task_waits SET reply = $3 WHERE task = $1 AND question = $2 AND hold_after_reply = TRUE AND reply IS NULL",
+                (task, question, reply),
+            )?,
+            (TaskWait::Task(n), None) => tx.execute("DELETE FROM task_waits WHERE task = $1 AND target_task = $2", (task, n))?,
+            (TaskWait::Reply(n), None) => {
+                tx.execute("DELETE FROM task_waits WHERE task = $1 AND question = $2 AND COALESCE(hold_after_reply, FALSE) = FALSE", (task, n))?
+            }
+            (TaskWait::HeldReply { question, .. }, None) => {
+                tx.execute("DELETE FROM task_waits WHERE task = $1 AND question = $2 AND hold_after_reply = TRUE", (task, question))?
+            }
+            _ => return Ok(false),
         };
-        if tx.execute(query, (task, target))? == 0 {
+        if changed == 0 {
             return Ok(false);
         }
         if reopen {
@@ -672,7 +705,7 @@ impl Session {
                 let _ = write!(out, " [PR #{n}]");
             }
             let _ = write!(out, " {}", text(r, 3));
-            if let Some(wait) = wait_from(r.get(8).and_then(Value::as_int64), r.get(9).and_then(Value::as_int64)) {
+            if let Some(wait) = wait_from(r.get(8).and_then(Value::as_int64), r.get(9).and_then(Value::as_int64), None, None) {
                 let _ = write!(out, " · {}", wait.reason(person));
             }
             out.push('\n');
@@ -708,8 +741,8 @@ impl Session {
             "INSERT INTO tasks (id, title, author, parent, accept, review_accept) VALUES ($1, $2, $3, $4, $5, '')",
             (id, title, author, parent, accept),
         )?;
-        let (target, question) = wait.fields();
-        tx.execute(SET_WAIT, (id, target, question))?;
+        let (target, question, hold) = wait.fields();
+        tx.execute(SET_WAIT, (id, target, question, hold))?;
         tx.commit()
     }
 
@@ -1057,7 +1090,11 @@ impl Session {
         let mut tx = self.db.begin()?;
         let changed = statement.execute_in(&mut tx, args)? == 1;
         if changed {
-            tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
+            // Giving work back changes the owner, not a hold set for the author.
+            tx.execute(
+                "DELETE FROM task_waits WHERE task = $1 AND (COALESCE(hold_after_reply, FALSE) = FALSE OR NOT EXISTS (SELECT 1 FROM tasks WHERE id = $1 AND status = 'open'))",
+                (id,),
+            )?;
             if let Some(at) = offer_at {
                 tx.execute("INSERT INTO project_check_offer (id, state, sha) VALUES (1, 'pending', $1) ON CONFLICT (id) DO NOTHING", (at,))?;
             }
@@ -1240,7 +1277,7 @@ impl Session {
         self.release_scheduled.execute_in(&mut tx, (owner,))?;
         let changed = changed_tasks(self.release.query_in(&mut tx, (owner,))?)?;
         for &id in &changed {
-            tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
+            tx.execute("DELETE FROM task_waits WHERE task = $1 AND COALESCE(hold_after_reply, FALSE) = FALSE", (id,))?;
         }
         tx.commit()?;
         ids.extend(changed);
@@ -1248,8 +1285,10 @@ impl Session {
     }
 }
 
-fn wait_from(target: Option<i64>, question: Option<i64>) -> Option<TaskWait> {
-    target.map(TaskWait::Task).or_else(|| question.map(TaskWait::Reply))
+fn wait_from(target: Option<i64>, question: Option<i64>, hold: Option<bool>, reply: Option<i64>) -> Option<TaskWait> {
+    target
+        .map(TaskWait::Task)
+        .or_else(|| question.map(|question| if hold == Some(true) { TaskWait::HeldReply { question, reply } } else { TaskWait::Reply(question) }))
 }
 
 fn changed_tasks(mut rows: Rows) -> Result<Vec<i64>> {

@@ -5,6 +5,36 @@ fn reply(app: &App, expected: &str) {
 }
 
 #[test]
+fn task_wait_command_holds_after_a_reply_and_can_replace_or_release_the_wait() {
+    use crate::store::TaskWait;
+    let mut app = App::offline(&["ann"]);
+    let human = app.opts.human.clone();
+    app.hub.set_person(&human);
+    app.hub.set_roster(vec!["ann".into()]);
+    let question = app.hub.post("ann", "question", &format!("@{human} Can we start?")).unwrap();
+    app.hub
+        .write(|s| {
+            s.add_task(1, "Follow-up", "ann", None, None)?;
+            s.add_task(2, "Dependency", "ann", None, None)
+        })
+        .unwrap();
+    app.submit("/task-wait 1 bad");
+    reply(&app, "Use /task-wait N");
+    app.submit(&format!("/task-wait 1 reply {question}"));
+    reply(&app, "Changed the wait");
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(TaskWait::HeldReply { question, reply: None }));
+    let body = format!("@ann re://{question} Not yet");
+    let first = app.hub.post(&human, "say", &body).unwrap();
+    let second = app.hub.post(&human, "say", &body).unwrap();
+    crate::runtime::server::wait_answered(&app.hub, &human, second, &body).unwrap();
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(TaskWait::HeldReply { question, reply: Some(first) }));
+    app.submit("/task-wait 1 2");
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(TaskWait::Task(2)));
+    app.submit("/task-wait 1");
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), None);
+}
+
+#[test]
 fn task_edit_commands_keep_review_commands_and_change_only_the_target() {
     let mut app = App::offline(&["ann"]);
     app.hub

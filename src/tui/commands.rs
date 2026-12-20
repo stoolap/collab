@@ -230,6 +230,7 @@ impl App {
             "/export" => self.export(rest.trim()),
             "/assign" => self.assign(rest),
             "/task-edit" | "/task-drop" | "/task-reopen" => self.task_edit_command(cmd, rest),
+            "/task-wait" => self.task_wait_command(rest),
             "/merge" => self.merge(rest, None),
             "/spawn" => self.spawn(rest),
             "/kill" => self.remove(rest),
@@ -992,6 +993,27 @@ impl App {
             }
         }
         result
+    }
+
+    fn task_wait_command(&mut self, rest: &str) {
+        use crate::store::TaskWait;
+        let mut words = rest.split_whitespace();
+        let usage = "Use /task-wait N to release, /task-wait N M to wait for task M, or /task-wait N reply Q to hold for the answer to #Q until release.";
+        let Some(id) = words.next().and_then(|n| n.parse().ok()) else { return self.command_reply(usage.into()) };
+        let Some(wait) = (match (words.next(), words.next(), words.next()) {
+            (None, None, None) => Some(None),
+            (Some(n), None, None) => n.parse().ok().map(|n| Some(TaskWait::Task(n))),
+            (Some("reply"), Some(q), None) => q.parse().ok().map(|question| Some(TaskWait::HeldReply { question, reply: None })),
+            _ => None,
+        }) else {
+            return self.command_reply(usage.into());
+        };
+        match crate::runtime::server::person_task_wait(&self.hub, &self.paths.root, id, wait) {
+            Ok(Ok(true)) => self.command_reply(format!("Changed the wait for task {id}.")),
+            Ok(Ok(false)) => self.command_reply(format!("The wait for task {id} is unchanged.")),
+            Ok(Err(reason)) => self.command_reply(reason),
+            Err(e) => self.error(format!("Could not change the wait for task {id}: {e}")),
+        }
     }
 
     pub(super) fn assign(&mut self, rest: &str) {

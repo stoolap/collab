@@ -196,7 +196,7 @@ pub fn collab_tools(images: bool, questions: bool, task_edits: bool, compare_sho
     }
     list.retain(|t| t["name"] != "wait" && (questions || t["name"] != "ask"));
     if images && questions {
-        crate::runtime::mcp::with_task_waits(list);
+        crate::runtime::mcp::with_task_waits(list, true);
     }
     if task_edits {
         crate::runtime::mcp::with_task_edits(list);
@@ -220,9 +220,11 @@ pub(crate) fn added_tools(before: &serde_json::value::RawValue, after: &serde_js
             let tool = entry.get("function").unwrap_or(entry);
             if let Some(name) = tool["name"].as_str() {
                 names.push(name.to_owned());
-                for key in ["retry", "rename", "add"] {
-                    if matches!((name, key), ("post" | "task", "retry") | ("task", "rename") | ("task_accept", "add"))
-                        && tool["parameters"]["properties"][key].is_object()
+                for key in ["retry", "rename", "add", "hold_after_reply"] {
+                    if matches!(
+                        (name, key),
+                        ("post" | "task", "retry") | ("task", "rename") | ("task_accept", "add") | ("task" | "task_wait", "hold_after_reply")
+                    ) && tool["parameters"]["properties"][key].is_object()
                     {
                         names.push(format!("{name}.{key}"));
                     }

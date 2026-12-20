@@ -215,10 +215,10 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
             Query::BeforeAsks => before_asks(tools),
             Query::Asks => tools.iter_mut().filter(|t| t["name"] == "query").for_each(|t| t["description"] = QUERY_BEFORE_REFUSALS.into()),
             Query::Refusals => {}
-            Query::TaskEdits | Query::CompareShots => with_task_edits(tools),
+            Query::TaskEdits | Query::CompareShots | Query::HoldReply => with_task_edits(tools),
         }
-        with_task_waits(tools);
-        if query == Query::CompareShots {
+        with_task_waits(tools, query == Query::HoldReply);
+        if matches!(query, Query::CompareShots | Query::HoldReply) {
             tools.push(serde_json::from_str(crate::harness::native::shots::SPEC).expect("compare_shots spec is JSON"));
         }
     }
@@ -233,6 +233,7 @@ pub enum Query {
     Refusals,
     TaskEdits,
     CompareShots,
+    HoldReply,
 }
 
 /// query's description before the refusals table, byte for byte.
@@ -278,7 +279,7 @@ pub(crate) fn with_task_edits(tools: &mut [serde_json::Value]) {
     }
 }
 
-pub(crate) fn with_task_waits(tools: &mut Vec<serde_json::Value>) {
+pub(crate) fn with_task_waits(tools: &mut Vec<serde_json::Value>, hold_reply: bool) {
     let Some(i) = tools.iter().position(|t| t["name"] == "task") else { return };
     let fields = serde_json::json!({
         "wait_for_task": {"type":"integer", "description":"Wait for this task to finish and merge its changes."},
@@ -297,6 +298,11 @@ pub(crate) fn with_task_waits(tools: &mut Vec<serde_json::Value>) {
             }, "required":["id"]}
         }),
     );
+    if hold_reply {
+        let hold = serde_json::json!({"type":"boolean", "description":"With wait_for_reply, notify the author but keep the task held until release."});
+        tools[i]["inputSchema"]["properties"]["hold_after_reply"] = hold.clone();
+        tools[i + 1]["inputSchema"]["properties"]["hold_after_reply"] = hold;
+    }
 }
 
 pub(super) fn append_tools(list: String, mut extra: Vec<serde_json::Value>) -> String {
@@ -416,5 +422,19 @@ pub(crate) mod tests {
         let tool = list["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "plan_mode").unwrap();
         let description = tool["description"].as_str().unwrap();
         assert!(description.starts_with("Enter plan mode for work wider than one commit or one area."));
+    }
+
+    #[test]
+    fn only_the_new_tool_set_lists_hold_after_reply() {
+        let list = |at| serde_json::from_str::<serde_json::Value>(&tools(true, false, true, true, at)).unwrap();
+        let before = list(Query::CompareShots);
+        let mut after = list(Query::HoldReply);
+        let all = after["tools"].as_array_mut().unwrap();
+        for name in ["task", "task_wait"] {
+            let tool = all.iter_mut().find(|tool| tool["name"] == name).unwrap();
+            let field = tool["inputSchema"]["properties"].as_object_mut().unwrap().remove("hold_after_reply").unwrap();
+            assert_eq!(field["type"], "boolean");
+        }
+        assert_eq!(before, after);
     }
 }

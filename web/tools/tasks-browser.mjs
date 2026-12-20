@@ -37,6 +37,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     handoff: row.state === "dropped" ? "Moved to `#42`." : undefined,
     history: [
       ...(row.state === "merged" ? [{ id: 20, at, sentence: "collab merged it", ref: "fedcba9" }] : []),
+      ...(row.id === 3 ? [{ id: 23, at, sentence: "collab recorded a reply and kept the wait" }] : []),
       { id: 19, actor: "cedar", step: "claim", sentence: "cedar claimed the task", at },
       { id: 18, actor: "maple", step: "task", sentence: "maple added the task from", ref: "#181", at: at - 780 },
       { id: 17, actor: "maple", step: "old.unrecognized", at: at - 780 },
@@ -144,7 +145,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
         })`), Array.from({ length: 5 }, (_, i) => [!final && i === activeStage ? "step" : null, !reached(i) || (!final && i === activeStage),
           i === 4 ? null : i < activeStage && reached(i) && reached(i + 1), i === activeStage ? "600" : "400"]));
         const history = await evaluate(`Array.from(${root}.querySelectorAll('.cb-task-history li > div'), el => el.textContent)`);
-        assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : []),
+        assert.deepEqual(history, [...(scene === "merged" ? ["collab merged it fedcba9"] : scene === "work" ? ["collab recorded a reply and kept the wait"] : []),
           "cedar claimed the task", "maple added the task from #181", "maple old.unrecognized"]);
         if (scene === "parent") {
           const part = await evaluate(`${root}.querySelector('[data-task-row="3"]').textContent`);

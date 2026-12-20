@@ -1555,12 +1555,13 @@ pub const FOR_ADVISOR: &str = "everyone, for you to handle";
 pub const ADVISOR_ACTION: &str = "\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.";
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
 pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
+pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
 pub(crate) const OPEN_TASKS: &str = " has open tasks";
 pub(crate) const SKILL_HINT_START: &str = " (use the ";
 pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
 
 fn saved_wake_header(head: &str) -> bool {
-    head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED) || head.ends_with(OPEN_TASKS)
+    head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED) || head.ends_with(TASK_WAIT_ANSWERED) || head.ends_with(OPEN_TASKS)
 }
 
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {

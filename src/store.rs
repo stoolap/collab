@@ -62,7 +62,7 @@ use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
 pub use task_panel::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage, PanelTasks};
 pub(crate) use tasks::DeliveryCommands;
-pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, TaskWait, WAIT_RELEASE, WaitTarget};
+pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, TaskWait, WAIT_RELEASE, WAIT_REPLY, WaitTarget};
 pub(crate) use tasks::{PlanState, PlanStep, TapeNotice};
 pub use tasks::{TaskState, task_states};
 

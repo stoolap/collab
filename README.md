@@ -217,6 +217,7 @@ compact between turns to limit context growth.
 | --- | --- |
 | `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
+| `/task-wait 4` | release the wait on task 4; add `7` to wait for task 7, or `reply 17` to wait for a reply to message #17 and keep task 4 held until release |
 | `/review 3 ok [note]` | approve task 3 or a pending plan with that number; `back` needs a reason |
 | `/poll q \| a \| b`, `/vote 3 a why` | open a poll; vote on poll 3 |
 | `/keep 12` | keep message 12 as a standing decision |
