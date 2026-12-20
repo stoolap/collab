@@ -143,6 +143,7 @@ impl App {
                 // welcome says it all
                 if named.is_empty() {
                     self.drop_oldest(self.entries.len());
+                    self.restore_open_questions();
                     let text = format!(
                         "Cleared: every member starts a new conversation, after its turn if it is in one. \
                          Dropped {} unfinished task{}; the tasks table keeps them. Tasks in review, finished tasks, branches, worktrees and spend stay. \
@@ -314,7 +315,10 @@ impl App {
                 let reply = match self.approve_written_plan(body) {
                     Some(Ok(reply)) => Some(reply),
                     Some(Err(reason)) => return self.info(reason),
-                    None => reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)),
+                    None => reply_in_inbox.then(|| self.replying()).flatten().map(|e| {
+                        let to = self.open_question(e.post).map_or(e.who.as_str(), |q| q.asker.as_str());
+                        hub::reply(to, e.post, &e.detail, &human, body)
+                    }),
                 };
                 let sent = reply.as_deref().unwrap_or(body);
                 if let Some(id) = self.post_text_id(sent, reply.is_some(), None)
@@ -349,6 +353,7 @@ impl App {
         if let Err(e) = server::wait_answered(&self.hub, human, id, sent) {
             self.error(format!("could not update task waits: {e}"));
         }
+        self.refresh_open_questions();
         if replied {
             // answered: Tern's middle window may go back
             self.surface.held = None;
@@ -650,6 +655,9 @@ impl App {
         self.held.retain(|(_, about, _)| *about != id);
         if let Err(e) = self.hub.unpost(id, &self.opts.human) {
             return self.info(format!("cancel: {e}"));
+        }
+        if self.refresh_open_questions() {
+            self.restore_open_questions();
         }
         if let Some(e) = self.entries.iter_mut().rev().find(|e| e.post == id && e.kind == Kind::Mine) {
             let first = e.text.lines().next().unwrap_or_default();

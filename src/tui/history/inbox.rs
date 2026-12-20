@@ -23,6 +23,10 @@ pub(in crate::tui) struct InboxHistory {
     pub(in crate::tui) unread: HashSet<i64>,
     #[serde(skip)]
     pub(super) restored: usize,
+    #[serde(skip)]
+    questions_version: u64,
+    #[serde(skip)]
+    questions: HashMap<i64, store::open_questions::OpenQuestion>,
 }
 
 struct Link {
@@ -45,6 +49,58 @@ impl Link {
 }
 
 impl App {
+    pub(in crate::tui) fn refresh_open_questions(&mut self) -> bool {
+        let version = self.hub.open_questions_version();
+        if version == self.inbox_history.questions_version {
+            return false;
+        }
+        match self.hub.read(|s| s.person_open_questions(&self.opts.human)) {
+            Ok(questions) => {
+                self.inbox_history.questions = questions;
+                self.inbox_history.questions_version = version;
+                true
+            }
+            Err(e) => {
+                crate::log!("collab: could not read open questions: {e}");
+                false
+            }
+        }
+    }
+
+    pub(in crate::tui) fn open_question(&self, id: i64) -> Option<&store::open_questions::OpenQuestion> {
+        let question = self.inbox_history.questions.get(&id)?;
+        self.agents.iter().any(|a| !a.removed && a.name == question.asker).then_some(question)
+    }
+
+    pub(super) fn open_question_ids(&self) -> impl Iterator<Item = i64> + '_ {
+        self.inbox_history.questions.keys().copied().filter(|&id| self.open_question(id).is_some())
+    }
+
+    pub(in crate::tui) fn restore_open_questions(&mut self) {
+        if self.inbox_history.questions.is_empty() {
+            return;
+        }
+        let present: HashSet<_> = self.entries.iter().map(|entry| entry.post).collect();
+        let mut missing: Vec<_> = self.open_question_ids().filter(|id| !present.contains(id)).collect();
+        missing.sort_unstable();
+        if missing.is_empty() {
+            return;
+        }
+        let mut posts = Vec::with_capacity(missing.len());
+        if let Err(e) = self.hub.read(|s| {
+            s.inbox_posts(&missing, |post| {
+                posts.push(post);
+                true
+            })
+        }) {
+            crate::log!("collab: could not restore open questions: {e}");
+            return;
+        }
+        for post in posts {
+            self.restore_post(post, Some(true));
+        }
+    }
+
     /// Load only the conversations in My messages. Store bodies stay borrowed
     /// until the link pass has found the conversations to retain.
     pub(super) fn restore_inbox(&mut self, waiting: &[i64]) {
@@ -129,6 +185,6 @@ impl App {
             let listed = self.inbox_post_ids();
             unread.retain(|post| listed.contains(post));
         }
-        InboxHistory { after: self.inbox_history.after, unread, restored: 0 }
+        InboxHistory { after: self.inbox_history.after, unread, ..Default::default() }
     }
 }

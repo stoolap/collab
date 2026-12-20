@@ -293,8 +293,9 @@ and clear it. Press Esc to clear it without another action.
   permission card. When Tern brings collab over your tab, the window
   stays while you read a message. It goes back when you reply, close
   the conversation or leave the window.
-- A member's normal `read` lists its open questions to you. Any reply
-  you link to the question closes it, even if you say you will answer later.
+- **My messages** keeps open questions at the top. A member's normal `read`
+  lists its own open questions to you. Any reply you link to the question
+  closes it, even if you say you will answer later.
 - When a member reads several files in a row, Tern shows one `Read (N)`
   card. Open it to see each file and its line ranges. **Output** shows
   the individual calls.

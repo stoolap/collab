@@ -237,7 +237,8 @@ fn a_decision_leaves_the_top_once_made_on_each_path() {
             }
             "answer in another window" => {
                 let body = format!("@bob re://{asked} Yes, first.");
-                let reply = app.hub.post(&human, "say", &body).unwrap();
+                let reply = post(&mut app, &human, "say", &body, About::default());
+                let reply = app.entries[reply].post;
                 crate::runtime::server::wait_answered(&app.hub, &human, reply, &body).unwrap();
                 question
             }
@@ -251,9 +252,13 @@ fn a_decision_leaves_the_top_once_made_on_each_path() {
             }
             _ => unreachable!(),
         };
-        let left: Vec<usize> = [question, review, plan].into_iter().filter(|&i| i != gone).collect();
         let now = waiting(&app);
-        assert!(now.ends_with(&left) && !now.contains(&gone), "{path}: {now:?}");
+        if matches!(path, "wait cleared" | "task dropped") {
+            assert_eq!(now, [question, review, plan], "The question stays open independently of the task: {path}");
+        } else {
+            let left: Vec<usize> = [question, review, plan].into_iter().filter(|&i| i != gone).collect();
+            assert!(now.ends_with(&left) && !now.contains(&gone), "{path}: {now:?}");
+        }
     }
 }
 
@@ -368,7 +373,7 @@ fn decisions_stay_on_top_after_a_restart_even_when_the_stream_dropped_them() {
 }
 
 #[test]
-fn the_restarted_inbox_counts_waiting_conversations_not_waiting_posts() {
+fn the_restarted_inbox_keeps_distinct_open_questions_in_one_conversation() {
     let (mut app, [plan, review, question]) = waiting_scene(MEMBER_SHOWN);
     let question = app.entries[question].post;
     let plan = app.entries[plan].post;
@@ -393,10 +398,51 @@ fn the_restarted_inbox_counts_waiting_conversations_not_waiting_posts() {
     let rows = resumed.inbox();
     assert_eq!(rows.len(), MEMBER_SHOWN);
     assert_eq!(
-        rows[..3].iter().map(|r| (resumed.entries[r.0].post, r.4)).collect::<Vec<_>>(),
-        [(followup, Some("needs answer")), (review, Some("needs review")), (plan, Some("needs approval"))]
+        rows[..4].iter().map(|r| (resumed.entries[r.0].post, r.4)).collect::<Vec<_>>(),
+        [(followup, Some("needs answer")), (question, Some("needs answer")), (review, Some("needs review")), (plan, Some("needs approval"))]
     );
-    assert_eq!(rows.last().unwrap().2, "Note 3.");
+    assert_eq!(rows.last().unwrap().2, "Note 4.");
+}
+
+#[test]
+fn an_open_question_keeps_its_own_reply_target_and_hides_when_the_asker_leaves() {
+    let (mut app, [_, _, first]) = waiting_scene(0);
+    let id = app.entries[first].post;
+    let second = post(&mut app, "bob", "question", &format!("@robin re #{id} (\"First?\"): Is the export ready?"), About::default());
+    let post_id = app.entries[second].post;
+    let open = |app: &App| app.inbox_rows().into_iter().filter(|row| row.age.is_some()).map(|row| app.entries[row.entry].post).collect::<Vec<_>>();
+    assert_eq!(open(&app), [post_id, id]);
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(first));
+    assert_eq!(app.replying().unwrap().post, id);
+    app.read(Some(second));
+    assert_eq!(app.replying().unwrap().post, post_id);
+    app.read(None);
+    assert_eq!(open(&app), [post_id, id]);
+    post(&mut app, "robin", "say", &format!("@bob re://{post_id} I'll look later."), About::default());
+    assert_eq!(open(&app), [id]);
+    let bob = app.agents.iter_mut().find(|member| member.name == "bob").unwrap();
+    bob.remove();
+    assert!(open(&app).is_empty());
+}
+
+#[test]
+fn an_open_question_survives_trim_and_clear_without_returning_to_the_stream() {
+    let mut app = App::offline(&["alice"]);
+    app.hub.set_person("robin");
+    let index = post(&mut app, "alice", "question", "@robin Which commit should we check?", About::default());
+    let id = app.entries[index].post;
+    for n in 0..crate::tui::MAX_ENTRIES {
+        app.info(format!("Stream item {n}"));
+    }
+    let check = |app: &App| {
+        let row = app.inbox_rows().into_iter().find(|row| app.entries[row.entry].post == id).unwrap();
+        assert!(row.age.is_some());
+        assert!(app.entries[row.entry].inbox_only);
+    };
+    check(&app);
+    app.submit("/clear");
+    check(&app);
 }
 
 #[test]

@@ -151,6 +151,47 @@ fn restored_inbox_draws_the_same_conversations_in_web_and_tern() {
     }
 }
 
+#[test]
+fn open_questions_use_existing_inbox_rows_in_all_three_frontends() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.set_person("robin");
+    for (author, kind, body) in [
+        ("alice", "question", "@robin Shall we keep the existing report format?"),
+        ("bob", "question", "@robin Can we publish the audit results?"),
+        ("alice", "finding", "@robin The export tests passed."),
+    ] {
+        let id = app.hub.post(author, kind, body).unwrap();
+        app.posted(crate::tui::Posted {
+            id,
+            author: author.into(),
+            kind: kind.into(),
+            body: body.into(),
+            mentions: vec!["robin".into()],
+            about: Default::default(),
+        });
+    }
+    app.panel = Some((Panel::Inbox, 0));
+    app.tern = false;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let terminal = crate::tui::preview::buffer_text(term.backend().buffer(), false);
+    assert!(terminal.contains("@bob · question  needs answer · now"), "{terminal}");
+    app.tern = true;
+    let tern = record(&dir.path().join("tern"), &mut app);
+    app.surface.browser = true;
+    let web = record_view(&dir.path().join("web"), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+    assert!(tern.contains("needs answer") && tern.contains(" · now"));
+    assert!(web.contains(r#""state":"answer""#) && web.contains(r#""time":"now""#));
+    if let Some(out) = std::env::var_os("COLLAB_OPEN_QUESTION_SHOTS") {
+        let out = Path::new(&out).canonicalize().unwrap();
+        let temp = std::env::temp_dir().canonicalize().unwrap();
+        assert!(out.starts_with(&temp) && out != temp);
+        std::fs::write(out.join("web-open-questions.jsonl"), web).unwrap();
+        std::fs::write(out.join("terminal-open-questions.ansi"), crate::tui::preview::buffer_text(term.backend().buffer(), true)).unwrap();
+    }
+}
+
 fn inbox_search_scene() -> (App, i64, i64) {
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;

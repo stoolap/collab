@@ -779,12 +779,18 @@ impl App {
                     .into_iter()
                     .map(|row| {
                         let e = &self.entries[row.entry];
-                        let at = self.surface.clock(&e.at);
+                        let clock;
+                        let at = if let Some(age) = &row.age {
+                            age
+                        } else {
+                            clock = self.surface.clock(&e.at);
+                            &clock
+                        };
                         let serial = e.serial;
                         if web {
                             return ui::node("item")
                                 .key(serial)
-                                .prop("inboxRow", row.web_props(&at))
+                                .prop("inboxRow", row.web_props(at))
                                 .prop("mark", self.member_mark(row.name))
                                 .prop("detail", ui::Text::from(row.first))
                                 .on_select(move |_| Msg::Entry(serial, EntryAction::Read));
@@ -795,7 +801,7 @@ impl App {
                         let when = match (row.waits(), row.unread) {
                             (Some(w), _) => vec![ui::span(w).style(ui::Token::Warning), ui::span(format!(" · {at}"))],
                             (None, true) => vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {at}"))],
-                            (None, false) => vec![ui::span(at)],
+                            (None, false) => vec![ui::span(at.as_str())],
                         };
                         let who = match row.unread {
                             true => vec![ui::span("● ").style(ui::Token::Accent), ui::span(row.label()).style(ui::Token::Strong)],

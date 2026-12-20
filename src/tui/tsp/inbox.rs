@@ -27,18 +27,19 @@ enum InboxState {
     Failed,
 }
 
-pub(super) struct InboxRow<'a> {
-    pub(super) entry: usize,
+pub(in crate::tui) struct InboxRow<'a> {
+    pub(in crate::tui) entry: usize,
     pub(super) name: &'a str,
     kind: &'a str,
     count: usize,
-    pub(super) first: String,
-    pub(super) unread: bool,
+    pub(in crate::tui) first: String,
+    pub(in crate::tui) unread: bool,
+    pub(in crate::tui) age: Option<String>,
     state: Option<InboxState>,
 }
 
 impl InboxRow<'_> {
-    pub(super) fn label(&self) -> String {
+    pub(in crate::tui) fn label(&self) -> String {
         let mut label = if self.kind.is_empty() { format!("@{}", self.name) } else { format!("@{} · {}", self.name, self.kind) };
         if self.count > 1 {
             use std::fmt::Write;
@@ -47,7 +48,7 @@ impl InboxRow<'_> {
         label
     }
 
-    pub(super) fn waits(&self) -> Option<&'static str> {
+    pub(in crate::tui) fn waits(&self) -> Option<&'static str> {
         match self.state? {
             InboxState::Approval => Some("needs approval"),
             InboxState::Review => Some("needs review"),
@@ -224,7 +225,7 @@ impl App {
 
     /// Rows that wait for a decision come first, newest first, until the
     /// person decides. The other rows follow, newest first.
-    pub(super) fn inbox_rows(&self) -> Vec<InboxRow<'_>> {
+    pub(in crate::tui) fn inbox_rows(&self) -> Vec<InboxRow<'_>> {
         let me = format!("@{}", self.opts.human);
         let roots = self.threads();
         let root = |j: usize| roots[j].unwrap_or(j);
@@ -236,15 +237,30 @@ impl App {
             stats.0 += 1;
             stats.1 |= unread(j);
         }
-        let row = |i: usize, state: Option<InboxState>| {
+        let mut now = None;
+        let mut row = |i: usize, state: Option<InboxState>| {
             let e = &self.entries[i];
+            let open = self.open_question(e.post);
+            let age = open.map(|q| {
+                let secs = (*now.get_or_insert_with(chrono::Utc::now) - q.at).num_seconds();
+                text::short_age(secs)
+            });
             let (count, unread) = threads.get(&root(i)).copied().unwrap_or_else(|| (1, unread(i)));
             let (kind, body) = e.post_kind();
             let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
             // all of them are to the person: its name leading one says nothing
             let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
             // plain text: no markdown marks in a one-line glimpse
-            InboxRow { entry: i, name: &e.who, kind, count, first: first.replace(['*', '`'], ""), unread, state }
+            InboxRow {
+                entry: i,
+                name: open.map_or(e.who.as_str(), |q| q.asker.as_str()),
+                kind,
+                count,
+                first: first.replace(['*', '`'], ""),
+                unread,
+                age,
+                state,
+            }
         };
         // the board is the hub's copy, read again only after a change
         let mut board = String::new();
@@ -258,13 +274,18 @@ impl App {
             } else if self.review_for_me(e) {
                 Some(InboxState::Review)
             } else {
-                (e.post > 0 && asked.contains(&e.post)).then_some(InboxState::Answer)
+                (self.open_question(e.post).is_some() || (e.post > 0 && asked.contains(&e.post))).then_some(InboxState::Answer)
             }
         };
         let mut waiting: Vec<_> = (0..self.entries.len()).rev().filter_map(|i| Some((i, waits(i)?))).collect();
         // a post brought back after a restart comes last in the stream
         waiting.sort_by_key(|&(i, _)| std::cmp::Reverse(self.entries[i].post));
-        let mut rows: Vec<_> = waiting.into_iter().filter(|&(i, _)| seen.insert(root(i))).map(|(i, waits)| row(i, Some(waits))).collect();
+        let mut rows: Vec<_> = waiting
+            .into_iter()
+            .filter(|&(i, _)| self.open_question(self.entries[i].post).is_some() || seen.insert(root(i)))
+            .map(|(i, waits)| row(i, Some(waits)))
+            .collect();
+        seen.extend(rows.iter().map(|r| root(r.entry)));
         let mut failed: Vec<_> = self.unseen_failures().collect();
         failed.sort_unstable_by_key(|&(_, i, _)| std::cmp::Reverse(i));
         let failed = failed.into_iter().map(|(member, i, why)| InboxRow {
@@ -274,6 +295,7 @@ impl App {
             count: 1,
             first: why.to_owned(),
             unread: true,
+            age: None,
             state: Some(InboxState::Failed),
         });
         rows.extend(failed);
@@ -328,9 +350,12 @@ impl App {
             }
             // the whole conversation shows, so all of it is read
             let thread = self.thread(i);
-            if let Ok(waiting) = self.hub.read(crate::store::Session::waiting_questions) {
-                if waiting.contains(&self.entries[i].post) {
-                    self.surface.task_wait_reply = Some(self.entries[i].post);
+            let post = self.entries[i].post;
+            if self.open_question(post).is_some() {
+                self.surface.task_wait_reply = Some(post);
+            } else if let Ok(waiting) = self.hub.read(crate::store::Session::waiting_questions) {
+                if waiting.contains(&post) {
+                    self.surface.task_wait_reply = Some(post);
                 } else {
                     self.surface.task_wait_reply = thread.iter().rev().map(|&j| self.entries[j].post).find(|post| waiting.contains(post));
                 }
@@ -357,7 +382,8 @@ impl App {
         let row = match (self.reading, i) {
             (Some(r), None) => {
                 let thread = self.thread(r);
-                self.inbox().iter().position(|row| thread.contains(&row.0)).unwrap_or(0) as u16
+                let rows = self.inbox();
+                rows.iter().position(|row| row.0 == r).or_else(|| rows.iter().position(|row| thread.contains(&row.0))).unwrap_or(0) as u16
             }
             _ => 0,
         };

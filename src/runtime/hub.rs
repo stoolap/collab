@@ -21,7 +21,7 @@
 
 use std::collections::VecDeque;
 use std::fmt::Write;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -87,6 +87,7 @@ pub struct Hub {
     /// Socket question calls that have not returned. `/stop` must reach
     /// these even while a call waits for `state`.
     question_calls: Mutex<Vec<(String, Arc<AtomicBool>)>>,
+    open_questions_version: AtomicU64,
     /// Read marks dropped unwritten while another held `state`: slot,
     /// position before, epoch, the changes the read carried. The next lock
     /// that reads a position sets them back (`undo_dropped`), so a drop
@@ -486,6 +487,7 @@ impl Hub {
             check_worker: Mutex::new(()),
             check_result: Mutex::new(()),
             question_calls: Mutex::new(Vec::new()),
+            open_questions_version: AtomicU64::new(1),
             undone: Mutex::new(Vec::new()),
             held_calls: held_calls::HeldCalls::default(),
         })
@@ -1029,7 +1031,14 @@ impl Hub {
     /// Takes back `author`'s message `id`: no `read` shows it any more.
     pub fn unpost(&self, id: i64, author: &str) -> stoolap::Result<()> {
         let st = self.lock();
-        if st.person.as_deref() == Some(author) { st.session.unpost_question_reply(id, author, reply_target) } else { st.session.unpost(id, author) }
+        if st.person.as_deref() == Some(author) {
+            if st.session.unpost_question_reply(id, author, reply_target)? {
+                self.open_questions_version.fetch_add(1, Ordering::Release);
+            }
+            Ok(())
+        } else {
+            st.session.unpost(id, author)
+        }
     }
 
     /// Like `post`, but writes nothing and returns `None` when someone other
@@ -1112,7 +1121,9 @@ impl Hub {
         } else if kind == "plan" && about.step.is_some() {
             st.session.post_plan(id, author, body, about)?;
         } else if let Some(change) = open_questions::change(st.person.as_deref(), id, author, kind, body) {
-            st.session.post_with_question(id, author, kind, body, about, change)?;
+            if st.session.post_with_question(id, author, kind, body, about, change)? {
+                self.open_questions_version.fetch_add(1, Ordering::Release);
+            }
         } else {
             st.session.post(id, author, kind, body, about)?;
         }
@@ -1358,6 +1369,7 @@ impl Hub {
             return Err(stoolap::Error::internal(why));
         }
         st.session.rename_member(old, new, undo)?;
+        self.open_questions_version.fetch_add(1, Ordering::Release);
         st.session.rename_folded(old, new);
         self.api_spend.rename_member(old, new);
         // its MCP servers' processes are kept by its name

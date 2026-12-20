@@ -41,6 +41,10 @@ fn question_text(body: &str) -> (Option<&str>, &str) {
 }
 
 impl Hub {
+    pub(crate) fn open_questions_version(&self) -> u64 {
+        self.open_questions_version.load(Ordering::Acquire)
+    }
+
     pub(crate) fn member_open_questions(&self, name: &str, out: &mut String) -> stoolap::Result<()> {
         let st = self.lock();
         match st.person.as_deref() {

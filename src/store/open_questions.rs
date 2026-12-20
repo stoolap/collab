@@ -9,11 +9,16 @@ pub(crate) enum QuestionChange<'a> {
     Reply { question: i64, by_user: bool },
 }
 
+pub(crate) struct OpenQuestion {
+    pub asker: String,
+    pub at: At,
+}
+
 impl Session {
-    pub(crate) fn post_with_question(&self, id: i64, author: &str, kind: &str, body: &str, about: &About, change: QuestionChange<'_>) -> Result<()> {
+    pub(crate) fn post_with_question(&self, id: i64, author: &str, kind: &str, body: &str, about: &About, change: QuestionChange<'_>) -> Result<bool> {
         self.atomic(|| {
             self.post(id, author, kind, body, about)?;
-            match change {
+            let changed = match change {
                 QuestionChange::Ask { person, preview } => {
                     let preview = match preview.char_indices().nth(100) {
                         Some((end, _)) => std::borrow::Cow::Owned(format!("{}…", &preview[..end])),
@@ -22,7 +27,7 @@ impl Session {
                     self.db.execute(
                         "INSERT INTO open_questions (question, asker, person, preview, at) SELECT id, author, $2, $3, at FROM messages WHERE id = $1",
                         (id, person, preview.as_ref()),
-                    )?;
+                    )?
                 }
                 QuestionChange::Reply { question, by_user } => {
                     let sql = if by_user {
@@ -30,14 +35,14 @@ impl Session {
                     } else {
                         "UPDATE open_questions SET closed_by = $1 WHERE question = $2 AND asker = $3 AND closed_by = 0"
                     };
-                    self.db.execute(sql, (id, question, author))?;
+                    self.db.execute(sql, (id, question, author))?
                 }
-            }
-            Ok(())
+            };
+            Ok(changed > 0)
         })
     }
 
-    pub(crate) fn unpost_question_reply(&self, id: i64, person: &str, reply_target: impl Fn(&str) -> Option<i64>) -> Result<()> {
+    pub(crate) fn unpost_question_reply(&self, id: i64, person: &str, reply_target: impl Fn(&str) -> Option<i64>) -> Result<bool> {
         let mut tx = self.db.begin()?;
         self.delete_msg.execute_in(&mut tx, (id, person))?;
         let question = tx
@@ -48,6 +53,7 @@ impl Session {
                 Ok::<_, stoolap::Error>((row.get::<i64>(0)?, row.get::<String>(1)?))
             })
             .transpose()?;
+        let mut reopened = false;
         if let Some((question, asker)) = question {
             let mut first = 0i64;
             for row in tx.query(
@@ -61,8 +67,21 @@ impl Session {
                 }
             }
             tx.execute("UPDATE open_questions SET closed_by = $1 WHERE question = $2", (first, question))?;
+            reopened = first == 0;
         }
-        tx.commit()
+        tx.commit()?;
+        Ok(reopened)
+    }
+
+    pub(crate) fn person_open_questions(&self, person: &str) -> Result<HashMap<i64, OpenQuestion>> {
+        self.db
+            .query("SELECT question, asker, at FROM open_questions WHERE person = $1 AND closed_by = 0", (person,))?
+            .map(|row| {
+                let row = row?;
+                let at = row.get::<Value>(2)?.as_timestamp().ok_or_else(|| stoolap::Error::internal("open question has no timestamp"))?;
+                Ok((row.get(0)?, OpenQuestion { asker: row.get(1)?, at }))
+            })
+            .collect()
     }
 
     pub(crate) fn member_open_questions(&self, asker: &str, person: &str, out: &mut String) -> Result<()> {

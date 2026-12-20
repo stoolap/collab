@@ -172,6 +172,7 @@ impl App {
     }
 
     pub(super) fn posted(&mut self, p: Posted) {
+        self.refresh_open_questions();
         if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.back")) {
             self.surface.day_history.post(&p, chrono::Utc::now().timestamp_millis());
         }
@@ -1047,6 +1048,8 @@ impl App {
         // a convenience: without it `collab` alone starts the first three
         let _ = self.paths.keep_members(&names);
         self.hub.set_roster(names);
+        self.refresh_open_questions();
+        self.restore_open_questions();
         self.tell_pays();
     }
 

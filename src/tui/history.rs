@@ -81,12 +81,17 @@ impl App {
     fn trim_stream(&mut self) {
         let drop = MAX_ENTRIES / 2;
         let failures = || self.surface.unseen_failures.values().map(|&(i, _)| i);
-        if self.asks.front().is_none_or(|&i| i >= drop) && failures().all(|i| i >= drop) {
+        let open = self.open_question_ids().next().is_some();
+        if !open && self.asks.front().is_none_or(|&i| i >= drop) && failures().all(|i| i >= drop) {
             self.drop_oldest(drop);
             return;
         }
         let mut kept: Vec<_> = self.asks.iter().copied().chain(failures()).collect();
+        if open {
+            kept.extend(self.entries.iter().enumerate().filter_map(|(i, e)| self.open_question(e.post).is_some().then_some(i)));
+        }
         kept.sort_unstable();
+        kept.dedup();
         let mut cut = drop;
         kept.retain(|&i| {
             if i >= cut {
@@ -97,6 +102,10 @@ impl App {
         });
         // Move the protected cards to the prefix, then drain the rest of it.
         for (to, &from) in kept.iter().enumerate() {
+            if self.open_question(self.entries[from].post).is_some() && !self.entries[from].inbox_only {
+                self.entries[from].inbox_only = true;
+                self.inbox_history.restored += 1;
+            }
             self.entries.swap(to, from);
         }
         cut = cut.min(self.entries.len());
@@ -382,14 +391,17 @@ impl App {
         // none is posted while no collab runs, so its posts
         // are all there are
         let kept = self.paths.data.join(STREAM_FILE).exists();
-        if !self.restore() {
+        let restored = self.restore();
+        self.refresh_open_questions();
+        if !restored {
             // kept empty: it was cleared, so it starts at the welcome
             if kept {
                 if self.inbox_history.after > 0 {
                     self.restore_inbox(&[]);
                     self.restore_plan_states();
-                    self.prune_inbox_unread();
                 }
+                self.restore_open_questions();
+                self.prune_inbox_unread();
                 return false;
             }
             let mut recent = Vec::new();
@@ -410,13 +422,14 @@ impl App {
             crate::log!("collab: the posts that wait for a decision: {e}");
         }
         waiting.retain(|p| p.id > self.inbox_history.after);
-        let waiting_ids: Vec<_> = waiting.iter().map(|p| p.id).collect();
+        let waiting_ids: Vec<_> = waiting.iter().map(|p| p.id).chain(self.open_question_ids()).collect();
         for p in waiting {
             if !self.entries.iter().any(|e| e.post == p.id) {
                 self.replayed(p);
             }
         }
         self.restore_inbox(&waiting_ids);
+        self.restore_open_questions();
         self.restore_plan_states();
         self.prune_inbox_unread();
         self.recap_replayed();
