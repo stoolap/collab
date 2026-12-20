@@ -1,6 +1,7 @@
 // Run against a production Web build: vite build && node tools/stream-profile.mjs
 // Compare without offscreen containment: node tools/stream-profile.mjs --no-contain
 // Check distant reveals and reader anchoring: node tools/stream-profile.mjs --check-reveals [--webkit]
+// Refresh live clocks with each frame: node tools/stream-profile.mjs --clocks
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { hostname } from "node:os";
@@ -16,6 +17,9 @@ const paragraph = "The field team checked the sample report before the next roun
 const label = i => `Update ${i}. `;
 const author = i => ["Reader", "Editor", "Reviewer"][i % 3];
 const noContainCss = ".cb-main > .cb-message { content-visibility: visible; contain-intrinsic-size: none; }";
+const clocks = process.argv.includes("--clocks");
+const clockNodes = Array.from({ length: 5 }, (_, i) => ({ id: `profile.clock.${i}`, k: "tool",
+  p: { name: "Read", title: `Run ${i + 1}`, status: "running", age: 1000 } }));
 
 function message(i) {
   const id = `sample.${i}`;
@@ -42,6 +46,10 @@ async function fixture(count) {
     });
     parts.push(frame(parts.length, ops));
   }
+  if (clocks) parts.push(frame(parts.length, [
+    ...clockNodes.map(node => ["add", node.id, "main", null, node]),
+    ["add", "profile.elapsed", "main", null, { id: "profile.elapsed", k: "elapsed", p: { age: 90000 } }],
+  ]));
   return { initial: Buffer.from(parts.join("")), nextSequence: parts.length };
 }
 
@@ -68,18 +76,24 @@ function reportTrace(events) {
     });
   };
   const nested = inside(named("FunctionCall"));
-  const tasks = named("RunTask").sort((a, b) => a.ts - b.ts);
+  const tasks = named("RunTask");
   assert.ok(tasks.length, "Chromium traced renderer main-thread tasks");
-  let last = start.ts, busy = 0;
-  for (const task of tasks) {
-    const until = Math.min(task.ts + task.dur, end.ts);
-    busy += Math.max(0, until - Math.max(last, task.ts));
-    last = Math.max(last, until);
-  }
+  const union = list => {
+    let last = start.ts, busy = 0;
+    for (const task of list.sort((a, b) => a.ts - b.ts)) {
+      const until = Math.min(task.ts + task.dur, end.ts);
+      busy += Math.max(0, until - Math.max(last, task.ts));
+      last = Math.max(last, until);
+    }
+    return busy;
+  };
+  const count = name => events.filter(e => e.name === name && e.pid === start.pid && e.tid === start.tid && e.ts >= start.ts && e.ts < end.ts).length;
   return { seconds: window / 1e6, layouts: layouts.length, layoutMs: sum(layouts),
     layoutsWithStacks: forced.length, layoutWithStackMs: sum(forced),
     layoutsInsideFunctionCall: nested.length, layoutInsideFunctionCallMs: sum(nested),
-    styleMs: sum(named("UpdateLayoutTree")), paintMs: sum(named("Paint")), mainBusyPercent: 100 * busy / window };
+    styleMs: sum(named("UpdateLayoutTree")), paintMs: sum(named("Paint")), mainBusyPercent: 100 * union(tasks) / window,
+    mainScriptMs: union(intervals.filter(e => ["FunctionCall", "EvaluateScript", "RunMicrotasks"].includes(e.name))) / 1000,
+    timerInstalls: count("TimerInstall"), timerRemoves: count("TimerRemove") };
 }
 
 async function verifyReveals(page, peer, faults, send, count, contain) {
@@ -235,6 +249,11 @@ async function profile(page, base, count, seconds, placement, heap, contain, che
       op = ["set", lastId, { text: `${latestText} ${paragraph.repeat(3 + i % 5)}` }];
     }
     const ops = [op];
+    if (clocks) {
+      const age = Math.floor((i + 1) * 1000 / rate);
+      for (const node of clockNodes) ops.push(["set", node.id, { age: 1000 + age }]);
+      ops.push(["set", "profile.elapsed", { age: 90000 + age }]);
+    }
     if (placement && i % 2 === 0) ops.push(["reveal", `sample.${Math.max(0, count - 1 - (i % 4) * 20)}`, "start"]);
     peer.send(Buffer.from(frame(nextSequence + i, ops)));
     await delay(Math.max(0, start + (i + 1) * 1000 / rate - performance.now()));
@@ -244,8 +263,10 @@ async function profile(page, base, count, seconds, placement, heap, contain, che
   await complete;
   assert.ok((await lastRow.textContent()).startsWith(latestText), "the live page drew the last prose update");
   assert.deepEqual(faults, []);
+  if (clocks) assert.equal(await page.locator('[data-id^="profile.clock."] [role="timer"]').count(), clockNodes.length);
   const result = reportTrace(events);
-  console.log(JSON.stringify({ placement, contain, frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  console.log(JSON.stringify({ placement, contain, clocks, frames, ...result, layoutsPerFrame: result.layouts / frames }));
+  if (clocks && process.env.COLLAB_CLOCK_SHOT) await page.screenshot({ path: process.env.COLLAB_CLOCK_SHOT, animations: "disabled" });
   if (heap) {
     const { profile: { samples } } = await client.send("HeapProfiler.stopSampling");
     // V8 reports size times its scaled allocation count, not the original object size.

@@ -3,6 +3,7 @@ import { object, type Node } from "../../engine";
 import { classes, number, text, type NodeView } from "../common";
 import { useStore } from "../view";
 import { railPanelIcon } from "./rail";
+import { useSecondClock } from "./second-clock";
 import { Icon } from "./symbols";
 
 const hour = 3_600_000;
@@ -98,7 +99,7 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   const { node, attrs, child, emit } = source;
   const store = useStore();
   const { day: receivedDay, avatars, roster, activeRows, idleRows, waiting, tasks, detail } = useMemo(() => model(node, nodes), [node, nodes]);
-  const [now, setNow] = useState(Date.now);
+  const now = useSecondClock(true);
   const [range, setRange] = useState<Range>("4 h");
   const [right, setRight] = useState<number>();
   const [selected, setSelected] = useState<number>();
@@ -116,9 +117,8 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
   useEffect(() => {
     const media = window.matchMedia?.("(max-width: 600px)");
     const resize = () => setNarrow(!!media?.matches);
-    const clock = setInterval(() => setNow(Date.now()), 1000);
     media?.addEventListener("change", resize);
-    return () => { clearInterval(clock); media?.removeEventListener("change", resize); };
+    return () => media?.removeEventListener("change", resize);
   }, []);
   const day = Math.min(now, Math.max(localDay, receivedDay ?? localDay));
   const { from, to } = tapeRange(range, day, now, right);

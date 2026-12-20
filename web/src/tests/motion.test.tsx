@@ -33,7 +33,52 @@ function mount() {
   return { sent, $, $$, node, play, draw, set };
 }
 let view: { done(): void } | undefined;
-afterEach(() => { view?.done(); view = undefined; vi.useRealTimers(); });
+afterEach(() => { view?.done(); view = undefined; vi.restoreAllMocks(); vi.useRealTimers(); });
+
+test("a live tool shows each new age without replacing its interval and uses took when stopped", () => {
+  vi.useFakeTimers();
+  const install = vi.spyOn(globalThis, "setInterval");
+  const remove = vi.spyOn(globalThis, "clearInterval");
+  const v = mount();
+  v.draw([node("tool", "tool", { status: "running", age: 1000 })]);
+  const time = () => v.node("tool").querySelector(".cb-tool-time")?.textContent;
+  expect(time()).toBe("1.0s");
+  expect(install).toHaveBeenCalledTimes(1);
+  install.mockClear();
+  for (let i = 1; i <= 100; i++) v.set("tool", { age: 1000 + i * 10 }, i + 1, "s");
+  expect(time()).toBe("2.0s");
+  expect(install).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  tick(1000);
+  expect(time()).toBe("3.0s");
+  v.set("tool", { status: "done", took: 477 }, 102, "s");
+  expect(time()).toBe("477ms");
+  tick(1000);
+  expect(time()).toBe("477ms");
+  expect(remove).toHaveBeenCalledTimes(1);
+});
+
+test("five live work clocks share one ticker and the last unmount clears it", () => {
+  vi.useFakeTimers();
+  const install = vi.spyOn(globalThis, "setInterval");
+  const remove = vi.spyOn(globalThis, "clearInterval");
+  const v = mount();
+  v.draw([...Array.from({ length: 4 }, (_, i) => node(`tool.${i}`, "tool", { status: "running", age: 1000 })),
+    node("retry", "agent", { status: "failed", retry: { attempt: 1, max: 2, age: 1000, delay: 4000 } })]);
+  const retry = () => v.node("retry").querySelector('[role="timer"]')?.textContent;
+  expect(v.$$('[role="timer"]')).toHaveLength(5);
+  expect(install).toHaveBeenCalledExactlyOnceWith(expect.any(Function), 1000);
+  expect(retry()).toBe("3.0s");
+  tick(1000);
+  expect(retry()).toBe("2.0s");
+  for (let i = 0; i < 4; i++) v.set(`tool.${i}`, { status: "done" }, i + 2, "s");
+  expect(remove).not.toHaveBeenCalled();
+  tick(3000);
+  expect(retry()).toBe("0ms");
+  view?.done();
+  view = undefined;
+  expect(remove).toHaveBeenCalledTimes(1);
+});
 
 test("elapsed reads as Tern's short and clock formats", () => {
   expect([4200, 12399, 59999, 185000, 3723000, -5].map(ms => formatElapsed(ms, "short"))).toEqual(["4.2s", "12.3s", "59.9s", "3m 05s", "1h 02m", "0.0s"]);
@@ -124,6 +169,20 @@ test("a new age long after the last tick counts from now, not from that tick", (
   expect(v.node("e").textContent).toBe("5.0s");
   tick(1000);
   expect(v.node("e").textContent).toBe("4.0s");
+});
+
+test("elapsed keeps its pending timeout across new age values at the same precision", () => {
+  vi.useFakeTimers();
+  const v = mount();
+  v.draw([node("e", "elapsed", { age: 5000 })]);
+  const install = vi.spyOn(globalThis, "setTimeout");
+  const remove = vi.spyOn(globalThis, "clearTimeout");
+  for (let i = 1; i <= 100; i++) v.set("e", { age: 5000 + i * 11 }, i + 1, "s");
+  expect(v.node("e").textContent).toBe("6.1s");
+  expect(install).not.toHaveBeenCalled();
+  expect(remove).not.toHaveBeenCalled();
+  tick(200);
+  expect(v.node("e").textContent).toBe("6.3s");
 });
 
 test("an open wave stops moving once reduced motion is turned on", () => {

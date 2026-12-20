@@ -10,6 +10,7 @@ import { useClipboard } from "./clipboard";
 import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
 import { markdownBlocks } from "./markdown";
+import { useSecondClock } from "./second-clock";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
 import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
@@ -28,13 +29,8 @@ function Clock({ age, took, live, countdown, className }: {
   age?: number; took?: number; live?: boolean; countdown?: number; className: string;
 }) {
   const [started, setStarted] = useState(() => ({ age, at: Date.now() }));
-  const [now, setNow] = useState(started.at);
+  const now = useSecondClock(!!live && age !== undefined);
   if (started.age !== age) setStarted({ age, at: Date.now() });
-  useEffect(() => {
-    if (!live || age === undefined) return;
-    const interval = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(interval);
-  }, [live, age]);
   const value = live ? age : took ?? age;
   if (value === undefined) return null;
   const elapsed = value + (live ? Math.max(0, now - started.at) : 0);

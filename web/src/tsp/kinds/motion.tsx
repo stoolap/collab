@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, pick, plain, text, tone, type NodeView, type Renderers } from "../common";
 import { ink, spans } from "./text";
@@ -44,23 +44,39 @@ export function formatElapsed(ms: number, format: "short" | "clock" | "compact")
   return s < 60 ? `${s}.${tenths % 10}s` : h ? `${h}h ${pad(m)}m` : format === "compact" ? `${m}m` : `${m}m ${pad(sec)}s`;
 }
 
-// The view's own clock: it waits while the document is hidden and reads the time again when it shows.
-export function useNow(next: (now: number) => number | undefined) {
-  const [now, setNow] = useState(() => Date.now());
-  const wait = next(now);
+// Keep the pending tick on frame updates. Read the latest anchor when it fires.
+export function useNow(next: (now: number) => number | undefined, scheduleKey: number | undefined) {
+  const [now, setNow] = useState(Date.now);
+  const active = next(now) !== undefined;
+  const nextWait = useEffectEvent(next);
   useEffect(() => {
-    if (wait === undefined) return;
+    if (!active) return;
     const doc = document;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = () => {
-      clearTimeout(timer);
-      if (!doc.hidden) timer = setTimeout(() => setNow(Date.now()), Math.max(16, wait));
+    const clear = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
     };
-    const show = () => { if (!doc.hidden) setNow(Date.now()); else clearTimeout(timer); };
-    arm();
+    const arm = (at: number) => {
+      const wait = nextWait(at);
+      if (!doc.hidden && wait !== undefined) timer = setTimeout(() => {
+        timer = undefined;
+        refresh();
+      }, Math.max(16, wait));
+    };
+    const refresh = () => {
+      const at = Date.now();
+      setNow(at);
+      arm(at);
+    };
+    const show = () => {
+      clear();
+      if (!doc.hidden) refresh();
+    };
+    arm(Date.now());
     doc.addEventListener("visibilitychange", show);
-    return () => { clearTimeout(timer); doc.removeEventListener("visibilitychange", show); };
-  }, [wait, now]);
+    return () => { clear(); doc.removeEventListener("visibilitychange", show); };
+  }, [active, scheduleKey]);
   return now;
 }
 
@@ -94,13 +110,14 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
   const shown = (now: number) => stopped ?? (age < 0 ? Math.max(0, -age - (now - anchor.at)) : age + now - anchor.at);
   // The clock's last tick may be older than a new anchor: then the anchor's time is now.
   const clock = (at: number) => Math.max(at, anchor.at);
+  const precision = (ms: number) => format === "clock" ? 1000 : ms < 60000 ? 100 : format === "compact" ? 60000 : 1000;
   const now = clock(useNow(at => {
     if (stopped !== undefined) return;
     const ms = shown(clock(at));
     if (age < 0 && ms <= 0) return;
-    const step = format === "clock" ? 1000 : ms < 60000 ? 100 : format === "compact" ? 60000 : 1000;
+    const step = precision(ms);
     return age < 0 ? (ms % step || step) : step - (ms % step);
-  }));
+  }, precision(Math.abs(age))));
   const ms = shown(now);
   const value = formatElapsed(ms, format);
   // Tern rolls the whole-second clock in the working row, not the card clocks or tenths.
