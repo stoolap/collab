@@ -675,7 +675,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     // tern's groups, the terminal's own, the rules, and the commands two a row
-    for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop", "/login [platform]", "Type /skill-name"]
+    for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop", "/login [platform]", "type /skill-name"]
     {
         assert!(s.contains(want), "{want}: {s}");
     }
@@ -684,7 +684,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     assert!(commands.next().is_some_and(|l| l.contains("/help") && l.contains("show commands and keys") && l.contains("/merge @name")), "{s}");
     assert!(commands.next().is_some_and(|l| l.contains("/status") && l.contains("show each member's state, model and context")), "{s}");
     // a long one wraps under its words, not under its key
-    assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
+    assert!(s.lines().any(|l| l.trim_start().starts_with(&format!("│{}", " ".repeat(23))) && l.contains("/poll close 3")), "{s}");
     // longer than the screen, it ends over the composer, never on it
     term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -694,6 +694,31 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     assert!(rows[prompt - 2].contains('┘') && !rows[prompt].contains('│') && !rows[prompt - 1].contains('│'), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn help_descriptions_fit_in_ninety_characters() {
+    let keys = tsp::KEYS.iter().flat_map(|(_, keys)| keys.iter().map(|(_, what)| *what));
+    for what in COMMANDS.iter().chain(TERM_KEYS).map(|(_, what)| *what).chain(keys).chain([selection::HELP]) {
+        assert!(what.chars().count() <= 90 && !what.contains('\n'), "{what}");
+    }
+}
+
+#[test]
+fn command_usage_keeps_details_out_of_help_rows() {
+    let mut app = app();
+    app.tern = true;
+    for (command, details) in [
+        ("/task", ["2026-12-08 18:00", "group if no member is named"]),
+        ("/role", ["Writers get open tasks first", "write no code"]),
+        ("/btw", ["without tools", "last 3 side exchanges"]),
+        ("/compact name", ["Antigravity must advertise", "does not compact Antigravity automatically"]),
+        ("/export ?", ["notices and posts", "data directory"]),
+    ] {
+        app.submit(command);
+        let said = &app.entries.last().unwrap().text;
+        assert!(details.iter().all(|detail| said.contains(detail)), "{command}: {said}");
+    }
 }
 
 #[test]

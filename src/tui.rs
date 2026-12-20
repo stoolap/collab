@@ -218,6 +218,8 @@ enum Ev {
 
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.
 type Scheduled<'a> = (i64, Option<&'a str>, &'a str);
+const TASK_AT_USAGE: &str = "/task at 18:00 @bob title: use a future time (18:00, 2026-12-08 18:00, +30m, +2h or +1d). \
+The task opens on the board then; @bob is woken, or the group if no member is named.";
 
 /// /task's `rest` read as `at TIME [@name] title`: the time (unix
 /// seconds), whom it is held for and the title; None without `at`, or with
@@ -225,26 +227,25 @@ type Scheduled<'a> = (i64, Option<&'a str>, &'a str);
 /// one test" is a title. TIME is [`hub::parse_due`]'s, a date and a time
 /// two words.
 fn scheduled(rest: &str, now: chrono::DateTime<chrono::Local>) -> Result<Option<Scheduled<'_>>, String> {
-    const USE: &str = "/task at 18:00 @bob title: 18:00, 2026-12-08 18:00, +30m, +2h or +1d, a time to come; @name optional";
     let Some(rest) = rest.strip_prefix("at ") else { return Ok(None) };
     let rest = rest.trim_start();
     if !rest.starts_with(|c: char| c.is_ascii_digit() || c == '+') {
         return Ok(None);
     }
-    let (first, after) = rest.split_once(' ').ok_or(USE)?;
+    let (first, after) = rest.split_once(' ').ok_or(TASK_AT_USAGE)?;
     // a date takes the time after it
     let (when, after) = match after.trim_start().split_once(' ') {
         Some((time, title)) if first.len() == 10 && first.as_bytes()[4] == b'-' => (format!("{first} {time}"), title),
         _ => (first.to_owned(), after),
     };
-    let at = hub::parse_due(&when, now).ok_or(USE)?;
+    let at = hub::parse_due(&when, now).ok_or(TASK_AT_USAGE)?;
     let after = after.trim_start();
     let (who, title) = match after.strip_prefix('@') {
-        Some(a) => a.split_once(' ').map(|(w, t)| (Some(w), t.trim_start())).ok_or(USE)?,
+        Some(a) => a.split_once(' ').map(|(w, t)| (Some(w), t.trim_start())).ok_or(TASK_AT_USAGE)?,
         None => (None, after),
     };
     if title.is_empty() {
-        return Err(USE.into());
+        return Err(TASK_AT_USAGE.into());
     }
     Ok(Some((at, who, title)))
 }
@@ -1259,50 +1260,35 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/login [platform]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
     ("/stop @name", "stop a member's turn (@all: everyone; $: your own running $ commands)"),
     ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
-    ("/recap", "summarize group activity: what merged, what runs and what waits for you since your last message"),
+    ("/recap", "show what merged, runs or waits for you since your last message"),
     ("/check", "show the project's check command or open its setup card"),
     ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
     ("/context @name", "show context use; Antigravity has no category breakdown"),
-    (
-        "/task title",
-        "add a task to the board; /task at 18:00 @bob title schedules it: then on the board and @bob, or everyone, woken (+2h, 2026-12-08 18:00 too)",
-    ),
+    ("/task title", "add a task now or schedule it with /task at 18:00 @bob title"),
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
-    ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members voted (/poll close 3 ends it)"),
-    ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why; /vote alone brings back the polls put off"),
-    ("/review 3 ok [note]", "approve task 3 or its numbered plan. Back needs a reason. Use task:3 to select a task over a plan."),
+    ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members vote (/poll close 3 ends it)"),
+    ("/vote 3 a why", "vote by option number or text, then say why; /vote alone reopens polls put off"),
+    ("/review 3 ok [note]", "approve a task or plan, or use back with a reason to send it back"),
     ("/plan-delegate 3 [revoke]", "let a member approve plans for task 3 and its parts; revoke to take back approval"),
-    ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
-    ("/export 12", "write task 12's thread (its notices and the posts that name it) to a markdown file in the data dir; /export alone, every message"),
-    ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
-    (
-        "/compact @name",
-        "compact a member's context after its turn (@all: everyone). Antigravity must advertise /compact. Collab does not request it automatically for Antigravity",
-    ),
-    ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
+    ("/keep 12", "keep message 12 as a standing decision, or run again to stop keeping it"),
+    ("/export 12", "save task 12's thread as Markdown; /export alone saves every message"),
+    ("/merge @name", "fast-forward main to the member's ready commit after it rebases"),
+    ("/compact @name", "compact a member's context after its turn (@all: everyone)"),
+    ("/rewind @name", "take a member's conversation back to before a message without changing its files"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
-    (
-        "/role @name R",
-        "set a member's role. A writer gets open tasks first. A reviewer gets code reviews first. An advisor gets your messages to no one, designs and plans first, and writes no code. none takes the role away (Members window: r)",
-    ),
-    (
-        "/btw @name Q",
-        "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
-    ),
+    ("/role @name R", "set a member's role: writer, reviewer, advisor or none (Members window: r)"),
+    ("/btw @name Q", "ask a member aside, even mid-turn, without showing the group"),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
     ("/logout openai", "choose to sign out of ChatGPT or remove the saved OpenAI API key"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
-    ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
-    ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
-    ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
+    ("/rename …", "rename a member or the session; /rename - clears the session name"),
+    ("/restart", "rebuild Collab in its own project, then restart without losing member conversations"),
+    ("/pause", "let turns finish and hold new posts and wakes until /resume or restart"),
     ("/resume", "end /pause: what waited goes to the members"),
-    (
-        "/clear",
-        "clear every member's context, the stream and the board (open, claimed and scheduled tasks are dropped); /clear @ann: only ann's context. A member in a turn is cleared after it; tasks in review, finished tasks, branches and spend stay",
-    ),
-    ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
-    ("/usage", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
-    ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
+    ("/clear", "clear member contexts, the stream and open tasks; /clear @ann clears only ann's context"),
+    ("/uses", "show local command and button counts, with never-used commands last"),
+    ("/usage", "show group spending, limits, daily turns and each member's context"),
+    ("/tape", "show tools and task stages in time; select a member's name to open its stream"),
     ("/web", "open this group in a browser"),
 ];
 
@@ -1312,7 +1298,7 @@ const TERM_KEYS: &[(&str, &str)] = &[
     ("Shift+↑ ↓  PgUp PgDn", "select a line in the stream; Enter opens it; Esc goes back to the end"),
     ("← → Home End", "move in the message; Ctrl+W deletes a word, Ctrl+U the line"),
     ("a click", "takes the button under it; Shift+drag selects text"),
-    ("Ctrl+B", "the branches: each member's, the last commits and the pull requests, with the change picked"),
+    ("Ctrl+B", "show member branches, recent commits and pull requests, with the selected change"),
 ];
 
 /// A key id of tern's ("ctrl+r", "alt+up") as the terminal writes it:

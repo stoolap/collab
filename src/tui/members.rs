@@ -391,6 +391,12 @@ impl App {
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let choices = "writer, reviewer, advisor, none";
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            if rest.is_empty() {
+                return self.command_reply(format!(
+                    "/role @name ROLE: one of {choices}. Writers get open tasks first. Reviewers get code reviews first. \
+                     Advisors get unaddressed messages, designs and plans first and write no code. Use none to remove a role."
+                ));
+            }
             return self.command_reply(format!("/role @name ROLE: one of {choices}"));
         };
         match words.next() {

@@ -158,8 +158,9 @@ impl App {
                 self.copy_pick.clear();
                 self.panel = Some((Panel::Copy, 0));
             }
+            "/task" if rest.is_empty() => self.command_reply(format!("/task title adds a task now. {TASK_AT_USAGE}")),
             // the user sees everything, so is never behind
-            "/task" if !rest.is_empty() => {
+            "/task" => {
                 let (due, title) = match scheduled(rest, chrono::Local::now()) {
                     Ok(Some((at, who, title))) => {
                         if let Some(w) = who
@@ -249,7 +250,9 @@ impl App {
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
                 if named.is_empty() {
-                    return self.command_reply("/compact @name or /compact @all".into());
+                    return self.command_reply(
+                        "/compact @name or /compact @all. Antigravity must advertise /compact. Collab does not compact Antigravity automatically.".into(),
+                    );
                 }
                 for i in 0..self.agents.len() {
                     if named.iter().any(|n| n == "all" || *n == self.agents[i].name)
@@ -474,14 +477,20 @@ impl App {
         let (name, question) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         let name = name.trim_start_matches('@');
         let question = question.trim();
-        let usage = "/btw @name QUESTION: ask a member aside; a fork of its conversation answers, without tools";
+        let usage = || {
+            format!(
+                "/btw @name QUESTION: a fork answers without tools; the member and group do not see it. \
+                 It keeps the last {} side exchanges; /btw @name alone forgets them.",
+                agents::SIDE,
+            )
+        };
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.command_reply(usage.into());
+            return self.command_reply(usage());
         };
         if question.is_empty() {
             let a = &mut self.agents[i];
             if a.side.is_empty() {
-                return self.command_reply(usage.into());
+                return self.command_reply(usage());
             }
             a.side.clear();
             let name = a.name.clone();
@@ -897,7 +906,12 @@ impl App {
                     Ok(None) => return self.command_reply(format!("there is no task {id}")),
                     Err(e) => return self.error(format!("database error: {e}")),
                 },
-                Err(_) => return self.command_reply("/export 12: task 12's thread; /export alone: every message".into()),
+                Err(_) => {
+                    return self.command_reply(
+                        "/export 12 saves task 12's notices and posts that name it to a Markdown file in the data directory; /export alone saves every message."
+                            .into(),
+                    );
+                }
             },
         };
         let mut all = Vec::new();
