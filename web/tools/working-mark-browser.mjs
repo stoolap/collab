@@ -26,20 +26,38 @@ export async function verifyWorkingMark(base, browser, corpus, shots) {
           count.disconnect();
           return { writes, animations: el.getAnimations({ subtree: true }).length,
             fills: Array.from(el.querySelectorAll("circle"), circle => getComputedStyle(circle).fillOpacity) };
-        }), { writes: 0, animations: 0, fills: Array(13).fill("1") });
+        }), { writes: 0, animations: 0, fills: Array(21).fill("1") });
       };
       assert.equal(await mark.getAttribute("data-active"), "", "the SDK says members are working");
       await assertStill(); // withScene starts with reduced motion.
-      const source = await page.locator("#connection .connection-logo circle").evaluateAll(dots => dots.slice(0, 13).map(dot => [
-        dot.cx.baseVal.value, dot.cy.baseVal.value, dot.r.baseVal.value * 1.3,
+      const source = await page.locator("#connection .connection-logo circle").evaluateAll(dots => dots.slice(0, 21).map(dot => [
+        dot.cx.baseVal.value, dot.cy.baseVal.value, dot.r.baseVal.value * 1.15,
       ]));
       const dots = mark.locator("circle");
       const positions = () => dots.evaluateAll(elements => elements.map(dot => [dot.cx.baseVal.value, dot.cy.baseVal.value, dot.r.baseVal.value]));
       const looks = await positions();
-      assert.equal(looks.length, 13);
+      assert.equal(looks.length, 21);
       for (const [i, dot] of looks.entries()) assert.ok(dot.every((n, j) => Math.abs(n - source[i][j]) < .0001));
       const box = await mark.boundingBox();
-      assert.deepEqual([box.width, box.height], [18, 18]);
+      assert.deepEqual([box.width, box.height], [22, 22]);
+      const viewport = page.viewportSize();
+      for (const width of [viewport.width, 390]) {
+        await page.setViewportSize({ ...viewport, width });
+        const geometry = await row.evaluate(el => {
+          const svg = el.querySelector('[data-role="collab.view.working.mark"] > svg');
+          const label = el.querySelector('[data-role="collab.view.working.label"]');
+          const positions = () => [el.getBoundingClientRect().height, label.getBoundingClientRect().top];
+          const size = svg.getBoundingClientRect().height;
+          const now = positions();
+          svg.style.width = svg.style.height = "18px";
+          const before = positions();
+          svg.removeAttribute("style");
+          return { size, now, before };
+        });
+        assert.equal(geometry.size, width > 480 ? 22 : 20);
+        assert.deepEqual(geometry.now, geometry.before, "the larger mark keeps the row height and text position");
+      }
+      await page.setViewportSize(viewport);
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: "no-preference" });
       await reader.and(page.locator(`[data-theme="${scheme}"]`)).waitFor();
       const label = row.locator('[data-role="collab.view.working.label"]');
@@ -72,5 +90,5 @@ export async function verifyWorkingMark(base, browser, corpus, shots) {
       await row.screenshot({ path: join(shots, `working-mark-${scheme}-${scale}x-waiting.png`) });
     }, scheme, scale, { onConnect: socket => { peer = socket; } });
   }
-  console.log("Chromium: working mark uses 13 stationary logo dots; waiting and reduced motion keep full light");
+  console.log("Chromium: working mark uses 21 stationary logo dots; waiting and reduced motion keep full light");
 }

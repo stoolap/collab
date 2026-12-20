@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link/recording";
+import { workingMark } from "../pages/working-mark";
 import { mountTsp } from "../tsp";
+import type { Renderers } from "../tsp/common";
 import { webReplayRoles } from "../tsp/role-names";
 import { short, withUnit } from "../tsp/kinds/chart";
 import { formatElapsed } from "../tsp/kinds/motion";
@@ -13,11 +15,11 @@ const node = (id: string, k: string, p = {}) => ({ id, k, p });
 // Each step runs in its own act, so the timer a render arms runs in the next step.
 const tick = (ms: number) => { for (let left = ms; left > 0; left -= 50) act(() => { vi.advanceTimersByTime(Math.min(50, left)); }); };
 
-function mount() {
+function mount(roles?: Renderers) {
   const host = document.createElement("main");
   document.body.append(host);
   const sent: Record<string, unknown>[] = [];
-  const tsp = mountTsp(host, { send: message => { if (message.verb === "e") sent.push(message.body); } });
+  const tsp = mountTsp(host, { roles, send: message => { if (message.verb === "e") sent.push(message.body); } });
   const $ = (selector: string) => host.firstElementChild!.shadowRoot!.querySelector<HTMLElement>(selector)!;
   const $$ = (selector: string) => Array.from(host.firstElementChild!.shadowRoot!.querySelectorAll<HTMLElement>(selector));
   const node = (id: string) => $(`[data-id="${id}"]`);
@@ -34,6 +36,21 @@ function mount() {
 }
 let view: { done(): void } | undefined;
 afterEach(() => { view?.done(); view = undefined; vi.restoreAllMocks(); vi.useRealTimers(); });
+
+test("the working mark centres the drawn logo dots in its viewBox", () => {
+  const logo = new DOMParser().parseFromString(readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/tui/logo.svg", "utf8"), "image/svg+xml");
+  const role = "collab.view.working.mark";
+  const v = mount({ [role]: workingMark(logo.querySelector("svg")!) });
+  v.draw([node("mark", "col", { role })]);
+  const [x, y, width, height] = v.$('[data-id="mark"] svg').getAttribute("viewBox")!.split(" ").map(Number);
+  const dots = v.$$('[data-id="mark"] circle');
+  expect(dots).toHaveLength(21);
+  for (const [axis, centre] of [["cx", x + width / 2], ["cy", y + height / 2]] as const) {
+    const lo = Math.min(...dots.map(dot => Number(dot.getAttribute(axis)) - Number(dot.getAttribute("r"))));
+    const hi = Math.max(...dots.map(dot => Number(dot.getAttribute(axis)) + Number(dot.getAttribute("r"))));
+    expect(Math.abs((lo + hi) / 2 - centre)).toBeLessThan(0.5);
+  }
+});
 
 test("a live tool shows each new age without replacing its interval and uses took when stopped", () => {
   vi.useFakeTimers();

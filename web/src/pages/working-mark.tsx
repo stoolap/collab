@@ -5,19 +5,19 @@ const phaseCount = 18;
 const phaseMs = 1300 / phaseCount;
 
 export function workingMark(logo: SVGSVGElement): Renderer {
-  const centerX = 36, centerY = 34;
-  const dots = Array.from(logo.querySelectorAll("circle")).slice(0, 13).map(circle => {
-    const cx = Number(circle.getAttribute("cx"));
-    const cy = Number(circle.getAttribute("cy"));
-    const r = Number(circle.getAttribute("r")) * 1.3;
-    const angle = Math.atan2(cy - centerY, cx - centerX) / (2 * Math.PI);
-    const phase = Math.round(angle * phaseCount);
-    return { cx, cy, r, phase };
-  });
+  const dots = Array.from(logo.querySelectorAll("circle")).slice(0, 21).map(circle => ({
+    cx: Number(circle.getAttribute("cx")),
+    cy: Number(circle.getAttribute("cy")),
+    r: Number(circle.getAttribute("r")) * 1.15,
+  }));
+  const center = (axis: "cx" | "cy") => (Math.min(...dots.map(dot => dot[axis] - dot.r))
+    + Math.max(...dots.map(dot => dot[axis] + dot.r))) / 2;
+  const centerX = center("cx"), centerY = center("cy");
   const reach = Math.max(...dots.map(({ cx, cy, r }) => Math.hypot(cx - centerX, cy - centerY) + r));
   const viewBox = `${centerX - reach} ${centerY - reach} ${2 * reach} ${2 * reach}`;
   const circles = dots.map(({ cx, cy, r }, index) => <circle key={index} cx={cx} cy={cy} r={r} />);
-  const light = Array.from({ length: phaseCount }, (_, step) => dots.map(({ phase }) =>
+  const phases = dots.map(({ cx, cy }) => Math.round(Math.atan2(cy - centerY, cx - centerX) * phaseCount / (2 * Math.PI)));
+  const light = Array.from({ length: phaseCount }, (_, step) => phases.map(phase =>
     (Math.max(20, 100 - 8 * ((step - phase + phaseCount) % phaseCount)) / 100).toString()));
 
   function View({ attrs, node }: NodeView) {
@@ -62,7 +62,7 @@ export function workingMark(logo: SVGSVGElement): Renderer {
       };
     }, [active]);
     return <span {...attrs} aria-hidden="true" data-active={active ? "" : undefined}>
-      <svg ref={svg} viewBox={viewBox} width={18} height={18} fill="currentColor">{circles}</svg>
+      <svg ref={svg} viewBox={viewBox} width={22} height={22} fill="currentColor">{circles}</svg>
     </span>;
   }
   return { props: ["quiet"], View };

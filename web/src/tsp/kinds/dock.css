@@ -40,6 +40,8 @@
 .cb-reader [data-role="collab.view.working.sep"] { color: var(--theme-faint); }
 [data-role="collab.view.working.mark"] { flex: none; color: var(--theme-accent); }
 [data-theme="dark"] [data-role="collab.view.working.mark"] { color: var(--theme-brand); }
+/* Keep the narrow working row at its 20 px line height. */
+@media (max-width: 480px) { [data-role="collab.view.working.mark"] > svg { width: 20px; height: 20px; } }
 .cb-reader [data-role="collab.view.hud.todo"] { flex: none; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
 .cb-reader [data-role="collab.view.hud.todo"] > .cb-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
   padding: 0 var(--theme-dock-row-inset); gap: var(--theme-task-label-gap); border: 0;
