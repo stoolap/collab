@@ -14,7 +14,17 @@ pub(crate) fn shell_words(command: &str) -> Vec<Word> {
     shell_words_with_patches(command, |_| {})
 }
 
-pub(super) fn shell_words_with_patches(command: &str, mut patch: impl FnMut(&str)) -> Vec<Word> {
+pub(super) fn shell_words_with_patches(command: &str, patch: impl FnMut(&str)) -> Vec<Word> {
+    scan(command, patch, false)
+}
+
+/// Keep heredoc redirects and distinguish stdin from redirects on other fds.
+/// Leave heredoc bodies out, as in the other scans.
+pub(super) fn shell_words_with_stdin(command: &str) -> Vec<Word> {
+    scan(command, |_| {}, true)
+}
+
+fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
     let mut out = Vec::new();
     let mut word = String::new();
     let (mut in_word, mut quoted) = (false, false);
@@ -83,7 +93,9 @@ pub(super) fn shell_words_with_patches(command: &str, mut patch: impl FnMut(&str
             }
             '>' | '<' | '|' | '&' | ';' | '(' | ')' => {
                 // 2> and 1>>: the fd is the operator's
-                if c == '>' && in_word && word.chars().all(|d| d.is_ascii_digit()) {
+                let mut other_fd = false;
+                if (c == '>' || (stdin && c == '<' && !quoted)) && in_word && word.chars().all(|d| d.is_ascii_digit()) {
+                    other_fd = c == '<' && word.bytes().any(|d| d != b'0');
                     word.clear();
                     in_word = false;
                 }
@@ -91,7 +103,7 @@ pub(super) fn shell_words_with_patches(command: &str, mut patch: impl FnMut(&str
                 let mut op = c.to_string();
                 while let Some(&n) = chars.peek() {
                     let two = matches!((op.as_str(), n), (">", '>' | '|' | '&') | ("&", '>' | '&') | ("&>", '>') | ("<", '<') | ("<<", '<' | '-') | ("|", '|'));
-                    if !two {
+                    if !two && !(stdin && op == "<" && matches!(n, '&' | '>')) {
                         break;
                     }
                     op.push(n);
@@ -124,9 +136,14 @@ pub(super) fn shell_words_with_patches(command: &str, mut patch: impl FnMut(&str
                         }
                         let segment = out.rsplit(|w| matches!(w, Word::Op(op) if starts(op))).next().unwrap_or_default();
                         let args = texts(segment);
-                        heredocs.push((d, args.get(command_at(&args)).is_some_and(|p| program(p) == "apply_patch")));
+                        let is_patch = args.get(command_at(&args)).is_some_and(|p| program(p) == "apply_patch");
+                        if stdin {
+                            out.push(Word::Op(if other_fd { format!("fd{op}") } else { op }));
+                            out.push(Word::Text(d.clone(), true));
+                        }
+                        heredocs.push((d, is_patch));
                     }
-                    _ => out.push(Word::Op(op)),
+                    _ => out.push(Word::Op(if other_fd { format!("fd{op}") } else { op })),
                 }
             }
             c => {

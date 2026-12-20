@@ -48,7 +48,7 @@ use paths::{
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
 pub(crate) use shell::{Word, shell_words};
-use shell::{read_group, shell_words_with_patches, simple_group_source, starts};
+use shell::{read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
 
 pub const FILE: &str = "rules";
 
@@ -229,8 +229,8 @@ fn runs(command: &str, depth: u32) -> Option<String> {
 /// it says why to the member, and what holds the rest (`cat | sh`, a
 /// screen editor, another REPL) is its shell, which gives no command a
 /// terminal.
-fn waits(command: &str) -> Option<String> {
-    let words = shell_words(command);
+fn waits(command: &str, inherited_stdin: bool) -> Option<String> {
+    let words = shell_words_with_stdin(command);
     let mut from = 0;
     (0..=words.len()).find_map(|i| {
         if matches!(words.get(i), Some(Word::Text(..))) || matches!(words.get(i), Some(Word::Op(op)) if !starts(op)) {
@@ -238,27 +238,32 @@ fn waits(command: &str) -> Option<String> {
         }
         let (cmd, piped) = (&words[from..i], matches!(from.checked_sub(1).map(|p| &words[p]), Some(Word::Op(op)) if op == "|"));
         from = i + 1;
-        // a heredoc leaves no word behind: any in the command counts
-        let fed = piped || command.contains("<<") || cmd.iter().any(|w| matches!(w, Word::Op(op) if op.starts_with('<')));
+        // The last stdin redirect takes precedence over the pipe or parent shell.
+        let fed = cmd
+            .iter()
+            .rev()
+            .find_map(|w| match w {
+                Word::Op(op) if op.starts_with('<') => Some(matches!(op.as_str(), "<" | "<<" | "<<-" | "<<<")),
+                _ => None,
+            })
+            .unwrap_or(piped || inherited_stdin);
         let args = texts(cmd);
         let (first, rest) = args.get(command_at(&args)..)?.split_first()?;
         let name = program(first);
         let shell = matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish");
-        if let Some(run) = inner(name, rest).filter(|_| shell) {
-            return waits(&run);
-        }
+        let (interactive, run) = if shell { shell_wait_flags(rest) } else { (false, None) };
         let typed = shell || matches!(name, "python" | "python3" | "node" | "perl" | "ruby" | "ed" | "ex");
         let flags = rest.iter().take_while(|a| a.starts_with('-')).count();
-        // -i keeps it open after its script: a shell's anywhere, python's
-        // and node's before the script
+        // Explicit interactive mode is not made safe by a finite input source.
         let kept = match name {
-            _ if shell => rest.contains(&"-i"),
+            _ if shell => interactive,
             "node" if rest[..flags].iter().any(|a| *a == "--interactive" || a.starts_with("--interactive=")) => true,
             "python" | "python3" | "node" => rest[..flags].iter().any(|a| short_flags(a).any(|f| f == 'i')),
-            // a line editor reads its commands of its input, file or not
-            "ed" | "ex" => true,
             _ => false,
         };
+        if !kept && let Some(run) = run {
+            return waits(run, fed);
+        }
         // python's -VV is its version with the build: no other program's flag
         let python = matches!(name, "python" | "python3");
         // python's -c'…' and -mpip bring their code joined to the flag
@@ -266,10 +271,40 @@ fn waits(command: &str) -> Option<String> {
         let node_mode = name == "node" && node_exits_without_input(rest);
         let bare =
             flags == rest.len() && !code && !node_mode && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v") || (python && *a == "-VV"));
-        (typed && !fed && (bare || kept)).then(|| {
+        // A line editor reads commands from stdin even when it has a file argument.
+        (typed && (kept || (!fed && (bare || matches!(name, "ed" | "ex"))))).then(|| {
             format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own.")
         })
     })
+}
+
+/// Read shell options, not the script's arguments. Some options take a value.
+fn shell_wait_flags<'a>(rest: &[&'a str]) -> (bool, Option<&'a str>) {
+    let mut args = rest.iter().copied();
+    let (mut interactive, mut command) = (false, false);
+    while let Some(arg) = args.next() {
+        match arg {
+            "-" | "--" => break,
+            "--rcfile" | "--init-file" => {
+                args.next();
+            }
+            _ if arg.starts_with("--") => continue,
+            _ => {
+                let Some(short) = arg.strip_prefix(['-', '+']) else { return (interactive, command.then_some(arg)) };
+                for flag in short.chars() {
+                    match flag {
+                        'i' => interactive = arg.starts_with('-'),
+                        'c' => command = true,
+                        'o' | 'O' => {
+                            args.next();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    (interactive, if command { args.next() } else { None })
 }
 
 fn node_exits_without_input(args: &[&str]) -> bool {
@@ -1880,7 +1915,7 @@ pub(crate) fn verdict_at(
         })
         .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))
         // codex's events carry a turn_id; Claude Code's Bash types into nothing
-        .or_else(|| waits(input["command"].as_str().filter(|_| tool == "Bash" && codex)?))
+        .or_else(|| waits(input["command"].as_str().filter(|_| tool == "Bash" && codex)?, false))
         .or_else(|| looped(data, name?, original_tool, tool_input))
         .or_else(|| {
             // no file is no rule; a file collab cannot read hides rules, so the call is refused

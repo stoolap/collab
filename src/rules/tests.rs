@@ -542,6 +542,57 @@ fn a_codex_member_leaves_no_shell_open_to_type_into() {
 }
 
 #[test]
+fn nested_shells_pass_finite_stdin_to_the_command_that_receives_it() {
+    use crate::harness::native::permit::{Decision, decide};
+
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    for command in [
+        "taskset -c 2-5 sh -c 'cd x; node --input-type=module' <<'JS'\nconsole.log(1)\nJS\n",
+        "echo 1 | sh -c 'python3'",
+        "bash -c 'node' < x.js",
+        "sh -c \"sh -c 'node'\" 0< x.js",
+        "sh -c 'node <<-JS\n\t1\n\tJS\n'",
+        "bash build.sh -input data",
+        "bash -- build.sh -input data",
+        "bash -c 'node' -i < x.js",
+        "bash -eo pipefail -c 'node' < x.js",
+        "bash -eOc extglob 'node' < x.js",
+    ] {
+        let input = json!({"command":command});
+        let claude = json!({"cwd":cwd, "tool_name":"Bash", "tool_input":input});
+        let agy = json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"run_command", "args":{"CommandLine":command}}});
+        assert!(hook(data, Some("alice"), &claude.to_string()).is_none(), "{command}");
+        assert_eq!(decide(data, "alice", &cwd, "auto", "shell", &input), Decision::Allow, "{command}");
+        assert_eq!(crate::harness::antigravity::hook(data, "alice", &cwd, &data.join("probe"), "fixture", &agy.to_string())["decision"], "allow", "{command}");
+    }
+    for command in [
+        "sh -c 'node'",
+        "bash -lc 'ed x'",
+        "sh -c 'python3 -i x.py' <<EOF\n1\nEOF\n",
+        "sh -ic 'node' < x.js",
+        "bash -ic 'node'",
+        "bash -o pipefail -c 'node'",
+        "bash -eo pipefail -c 'node'",
+        "bash -eoc pipefail 'node'",
+        "bash -eOc extglob 'node'",
+        "bash +e -c -- 'node'",
+        "sh -c 'node' 3< x.js",
+        "sh -c 'node' 3<<JS\n1\nJS\n",
+        "sh -c 'node <&3' <<JS\n1\nJS\n",
+        "sh -c 'node'; cat <<JS\n1\nJS\n",
+        "sh -c 'echo \"<<\"; node'",
+    ] {
+        let result = decide(data, "alice", &cwd, "auto", "shell", &json!({"command":command}));
+        assert!(matches!(result, Decision::Deny(why) if why.contains("open to type into")), "{command}");
+    }
+    let edit = json!({"command":"sh -c 'sed -i s/a/b/ x; node' <<JS\n1\nJS\n"});
+    assert!(matches!(decide(data, "alice", &cwd, "auto", "shell", &edit), Decision::Deny(why) if why.contains("not sed in place")));
+}
+
+#[test]
 fn openai_allows_node_test_runs_without_a_script_operand() {
     use crate::harness::native::permit::{Decision, decide};
 
