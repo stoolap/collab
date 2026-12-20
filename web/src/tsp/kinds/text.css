@@ -88,6 +88,7 @@
 .cb-md .task { display: flex; align-items: baseline; gap: var(--theme-space-6); }
 .cb-md .task.done > .li-t { color: var(--theme-muted); text-decoration: line-through; }
 .cb-md .cb { display: inline-grid; place-items: center; width: 12px; height: 12px; flex: none; border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small); }
+.cb-md .cb:not(.on) { border-color: var(--theme-control-ring); }
 .cb-md .cb.on { color: var(--cb-c-accent); }
 .cb-md .cb.on::before { content: "✓"; line-height: var(--theme-lh-tight); }
 .cb-md blockquote { border-inline-start: 2px solid var(--theme-line); padding-inline-start: var(--theme-space-10); }

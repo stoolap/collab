@@ -193,6 +193,9 @@
   --theme-press-fill: color-mix(in srgb, var(--theme-text) 10%, transparent);
   --theme-inline-code-fill: color-mix(in srgb, var(--theme-text) 9%, transparent);
   --theme-muted: light-dark(#59636e, #9198a1);
+  /* A control boundary, not a surface border or divider (#34140). */
+  --theme-control-ring: var(--theme-muted);
+  --theme-control-ring-width: 1.5px;
   /* A step under muted, for a count or a separator beside muted text: 4.5:1 still holds on the page and a panel. */
   --theme-faint: light-dark(#687079, #80878f);
   --theme-page: light-dark(#ffffff, #0d1117);
@@ -257,7 +260,6 @@
   --theme-permission-rule: color-mix(in srgb, var(--theme-warning) 22%, transparent);
   --theme-permission-badge-fill: color-mix(in srgb, var(--theme-warning) 12%, transparent);
   --theme-permission-dot-size: 6px;
-  --theme-permission-scope-ring: 1.5px;
   --theme-permission-draft-cap: 28cqh;
   --theme-black: #000;
   --theme-white: #fff;
