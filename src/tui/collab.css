@@ -3,12 +3,32 @@
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }
 :where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
-/* Keep each column in its reading order when the Help sheet narrows. */
-[data-role='omp.hotkeys.flow'] { flex-wrap: wrap; }
-[data-role='omp.hotkeys.column'] { flex: 1 1 350px; min-width: 0; }
-/* In a narrow sheet a description can go under its key. */
-[data-role='collab.keys.row'] { flex-wrap: wrap; row-gap: 2px; }
-[data-role='collab.keys.what'] { flex-basis: 18ch; min-width: 0; }
+/* Help keeps its section list outside the detail's scroll area. */
+[data-role='collab.help.layout'] { min-height: 0; min-width: 0; height: min(700px, calc(100vh - 100px)); gap: 0; }
+[data-role='omp.help.sections'] { flex: 0 0 158px; min-width: 0; gap: 2px; align-items: stretch; padding-inline-end: 12px; border-inline-end: 1px solid rgb(from var(--t1) r g b / 9%); }
+[data-role='collab.help.section'] { justify-content: flex-start; text-align: left; font-family: inherit; }
+[data-role='collab.help.caption'] { margin: 8px 0 2px 8px; font-size: 11px; color: var(--sf-c-muted); }
+[data-role='collab.help.body'] { flex: 1; min-height: 0; min-width: 0; }
+[data-role='collab.help.content'] { gap: 0; padding-inline: 16px; min-width: 0; }
+[data-role='collab.help.title'] { font-size: 18px; font-weight: 600; line-height: 24px; }
+[data-role='collab.help.intro'] { margin-bottom: 8px; }
+[data-role='collab.help.row'] { min-width: 0; gap: 12px; padding-block: 5px; border-top: 1px solid rgb(from var(--t1) r g b / 9%); }
+[data-role='collab.help.key'] { flex: 0 0 138px; }
+[data-role='collab.help.command'] { flex: 0 0 218px; font-family: monospace; }
+[data-role='collab.help.words'] { flex: 1; min-width: 0; gap: 1px; }
+[data-role='collab.help.summary'] { font-size: 14px; line-height: 17px; }
+:is([data-role='collab.help.title'], [data-role='collab.help.summary'], [data-role='collab.help.intro'], [data-role='collab.help.detail']) { font-family: system-ui; }
+:is([data-role='collab.help.intro'], [data-role='collab.help.detail']) { color: var(--sf-c-muted); font-size: 12px; line-height: 15px; overflow-wrap: anywhere; }
+@media (max-width: 600px) {
+  /* Tern gives row and col an inline direction. Change it only in narrow Help. */
+  [data-role='collab.help.layout'] { flex-direction: column !important; }
+  [data-role='omp.help.sections'] { flex: none; flex-direction: row !important; flex-wrap: wrap; overflow-x: auto; padding: 0 0 6px; border: 0; }
+  [data-role='collab.help.caption'] { display: none; }
+  [data-role='collab.help.section'] { flex: none; border-radius: 999px; }
+  [data-role='collab.help.content'] { padding-inline: 0; padding-top: 4px; }
+  [data-role='collab.help.row'] { flex-direction: column !important; gap: 3px; }
+  :is([data-role='collab.help.key'], [data-role='collab.help.command'], [data-role='collab.help.words']) { flex: none; max-width: 100%; }
+}
 /* Let CSS fit the task title to the final row width, after reserving the button. */
 [data-role='collab.plans'] > .sf-row > .sf-text:first-child { flex: 1 1 auto; min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-role='collab.plans'] > .sf-row > .sf-text:not(:first-child) { max-width: 50%; }

@@ -323,6 +323,12 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (/^F(?:[1-9]|1[0-2])$/.test(e.key) || e.metaKey && store.tape) return;
     const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "Escape") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey &&
+      root.querySelector('[data-role="collab.view.overlay.hotkeys"]:not(.cb-sheet-exit)')) {
+      const data = encode(e, program.keys);
+      if (data !== undefined) write(data);
+      return e.preventDefault(), keys();
+    }
     if (isBox(target) && e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const copy = root.querySelector<HTMLButtonElement>('[data-id="layer.branch-screen"] button[aria-label="Copy commit id"]');
       if (copy?.checkVisibility() && !copy.closest("[inert]")) {

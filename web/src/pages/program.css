@@ -3,6 +3,19 @@
  * extra class outweighs the program sheet's selector. */
 .cb-host [data-role="collab.choice"] > .cb-row { border-top-color: var(--theme-line); }
 
+[data-role="collab.help.layout"]:is(.cb-row) { flex: 1; height: auto; }
+[data-role="collab.help.body"] > .cb-scroll-view { height: 100%; }
+.cb-host :is([data-role="collab.help.section"], [data-role="collab.help.title"], [data-role="collab.help.summary"],
+  [data-role="collab.help.intro"], [data-role="collab.help.detail"]) { font-family: var(--theme-sans); }
+.cb-host [data-role="collab.help.command"] { font-family: var(--theme-mono); }
+.cb-host :is([data-role="collab.help.caption"], [data-role="collab.help.intro"], [data-role="collab.help.detail"]) { color: var(--theme-muted); }
+.cb-host [data-role="collab.view.help.sections"] { border-inline-end-color: var(--theme-line); }
+.cb-host [data-role="collab.help.row"] { border-top-color: var(--theme-line); }
+/* The browser can reveal the selected chip on a single scrolling row. */
+@media (max-width: 600px) {
+  .cb-host [data-role="collab.view.help.sections"] { flex-wrap: nowrap; }
+}
+
 /* A notice's preferred width must not move the welcome past the conversation column. */
 .cb-host [data-role="collab.welcome"] { max-inline-size: 100%; }
 

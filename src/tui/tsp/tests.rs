@@ -3121,32 +3121,54 @@ fn help_opens_the_keys_panel() {
     let view = app.view();
     let o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
     assert_eq!((&o["p"]["role"], &o["p"]["actions"]["outside"]), (&serde_json::json!("omp.overlay.hotkeys"), &serde_json::json!("close")));
-    let help = o.to_string();
-    assert!(help.contains("Always allow, if the card offers it") && help.contains("Antigravity has no category breakdown"));
-    let flow = &o["c"][0];
-    assert_eq!(flow["p"]["role"], "omp.hotkeys.flow");
-    let blocks = flow["c"].as_array().unwrap().iter().flat_map(|column| column["c"].as_array().unwrap());
-    let sections: Vec<_> = blocks.filter(|block| block["p"]["role"] == "omp.hotkeys.group").collect();
-    let heads: Vec<_> = sections.iter().map(|section| section["c"][0]["p"]["spans"][0]["t"].as_str().unwrap()).collect();
-    assert_eq!(heads, ["Writing", "Panels", "A member asks", "Group", "Members", "Tasks", "Session", "Rules"]);
-    for (section, first) in sections[3..7].iter().zip(["/help", "/model", "/task", "/restart"]) {
-        assert_eq!(section["c"].as_array().unwrap().len(), 2, "{section}");
-        assert!(section["c"][1].to_string().contains(first));
-    }
-    assert!(!SHEET.contains(".sf-section-body"));
-    // what a rule is, in plain words, and where the rules and the always allowed are, for the person to edit
-    // as JSON strings, so Windows' backslashes are escaped as in r
+    let layout = keyed(&o, "layout");
+    let sections = keyed(layout, "sections")["c"].as_array().unwrap().iter().filter(|node| node["p"]["role"] == "collab.help.section").collect::<Vec<_>>();
+    assert_eq!(
+        sections.iter().map(|node| node["p"]["text"].as_str().unwrap()).collect::<Vec<_>>(),
+        ["Writing  9", "Panels  6", "A member asks  3", "Group  9", "Members  14", "Tasks  9", "Session  4", "Rules  5"]
+    );
+    assert_eq!(sections[0]["p"]["on"], true);
+    let writing = keyed(layout, "detail0").to_string();
+    assert!(writing.contains("Send to the group") && !o.to_string().contains("Antigravity has no category breakdown"));
+
+    app.on_msg(Msg::HelpSection(1));
+    let view = app.view();
+    let panels = view.regions()[2].unwrap().to_json().to_string();
+    assert!(panels.contains(r#"{"t":"ctrl+t","s":"key"}"#) && panels.contains(r#"{"t":"ctrl+d","s":"key"}"#));
+    app.on_msg(Msg::HelpSection(4));
+    let view = app.view();
+    let members = view.regions()[2].unwrap().to_json().to_string();
+    assert!(members.contains("Antigravity has no category breakdown") && members.contains(" [platform]"));
+    assert!(!members.contains("Browse what you sent"));
+
+    app.on_msg(Msg::HelpSection(u16::MAX));
     let rules = serde_json::Value::from(app.paths.data.join(crate::rules::FILE).display().to_string()).to_string();
     let allowed = serde_json::Value::from(app.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string()).to_string();
+    let view = app.view();
+    let help = view.regions()[2].unwrap().to_json().to_string();
     assert!(help.contains(&rules) && help.contains(&allowed) && help.contains("refuses a member's tool call") && help.contains("Bash | git stash pop"));
-    let s = o.to_string();
-    assert!(s.contains(r#"{"t":"ctrl+t","s":"key"}"#) && s.contains("/restart"), "{s}");
-    assert!(s.contains("/login [platform]"), "{s}");
-    // Ctrl+D leaves, not Ctrl+C
-    assert!(s.contains(r#"{"t":"ctrl+d","s":"key"}"#) && !s.contains("ctrl+c"), "{s}");
-    // Esc closes it, as any panel
-    app.key(KeyEvent::from(KeyCode::Esc));
+    app.tsp_input(Input::Key(Key::named("escape")), "s1", &mut true);
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn help_arrows_choose_a_section_without_recalling_history() {
+    let mut app = app();
+    app.tern = true;
+    app.input.set("sent before".into());
+    app.key(KeyEvent::from(KeyCode::Enter));
+    app.input.set("unsent draft".into());
+    app.panel = Some((Panel::Keys, 20));
+    app.on_msg(Msg::Keys);
+    app.on_msg(Msg::Keys);
+    assert!(app.panel == Some((Panel::Keys, 0)));
+    for (key, expected) in [("up", Some(0)), ("down", Some(1)), ("down", Some(2)), ("up", Some(1)), ("escape", None)] {
+        app.tsp_input(Input::Key(Key::named(key)), "s1", &mut true);
+        assert!(app.panel == expected.map(|i| (Panel::Keys, i)), "{key}");
+        assert_eq!(app.input.text(), "unsent draft");
+    }
+    assert!(app.recall(&KeyEvent::from(KeyCode::Up)));
+    assert_eq!(app.input.text(), "sent before");
 }
 
 #[test]
@@ -10152,7 +10174,7 @@ fn pause_holds_what_members_are_sent_until_resume() {
     app.submit("/resume");
     assert!(app.entries.last().unwrap().text.contains("not paused"));
     // the Help sheet lists both
-    let help = super::keys_panel(String::new(), String::new(), false).to_json().to_string();
+    let help = super::keys_panel(String::new(), String::new(), false, super::HELP_SECTIONS - 2).to_json().to_string();
     assert!(help.contains("/pause") && help.contains("/resume"));
 }
 

@@ -720,7 +720,7 @@ fn sdk_web_screen_corpus() {
         ("members", "layer.members"),
         ("messages", "My messages"),
         ("message", "Reply to @bob"),
-        ("help", "omp.hotkeys.flow"),
+        ("help", "collab.help.layout"),
         ("tape", "omp.tape"),
         ("spend", "context-members"),
         ("commands", "omp.autocomplete"),
@@ -731,6 +731,13 @@ fn sdk_web_screen_corpus() {
             app.spend.context_menu = true;
         }
         save(name, record(&temp.path().join(name), &mut app), marker);
+    }
+    for (name, section, marker) in [("help-members", 4, "Manage members"), ("help-rules", 7, "Never pop the shared stash")] {
+        let mut app = staged("help").unwrap();
+        app.panel = Some((Panel::Keys, section));
+        app.tern = true;
+        app.paths.data = Path::new("demo").join("long-directory-name-without-a-break".repeat(4));
+        save(name, record_view(&temp.path().join(name), SurfaceOptions::screen(), app.view()), marker);
     }
 
     let mut browser = staged("messages").unwrap();

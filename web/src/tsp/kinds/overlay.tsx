@@ -64,6 +64,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const store = useStore();
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
+  const help = p.role === "collab.view.overlay.hotkeys";
   const side = pick(p.side, ["right", "left", "bottom"]);
   const anchor = side ? undefined : anchorOf(p.anchor);
   const fraction = side && typeof p.size === "number" && p.size > 0 && p.size <= 1 ? p.size : undefined;
@@ -84,6 +85,22 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     const el = root.current!;
     return () => store.sheets?.forget(node.id, el);
   }, [store, node.id]);
+  useLayoutEffect(() => {
+    const strip = help && card.current?.querySelector<HTMLElement>('[data-role="collab.view.help.sections"]');
+    if (!strip) return;
+    const reveal = () => {
+      const button = strip.querySelector('[aria-pressed="true"]');
+      if (!button || strip.scrollWidth <= strip.clientWidth) return;
+      const at = button.getBoundingClientRect(), clip = strip.getBoundingClientRect();
+      strip.scrollLeft += at.left < clip.left ? at.left - clip.left : Math.max(0, at.right - clip.right);
+    };
+    reveal();
+    const choice = new MutationObserver(reveal);
+    choice.observe(strip, { subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
+    const size = new ResizeObserver(reveal);
+    size.observe(strip);
+    return () => { choice.disconnect(); size.disconnect(); };
+  }, [help]);
   const spot = useRef(() => {});
   spot.current = () => { if (anchor && root.current && card.current) place(root.current, card.current, anchor, field); };
   useLayoutEffect(() => spot.current());
@@ -165,7 +182,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
         <span className={classes("cb-ov-ic", !icon && "cb-hidden")} aria-hidden="true"><Icon name={icon} /></span>
         <span className="cb-ov-title">{spans(head)}</span>
         <span className="cb-ov-meta">{spans(p.meta)}</span>
-        {Switch && p.role === "collab.view.overlay.hotkeys" && <Switch compact />}
+        {Switch && help && <Switch compact />}
         {endId && <div className="cb-ov-end">{child(endId)}</div>}
       </div>}
       <div className="cb-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>

@@ -10,12 +10,9 @@
 .cb-reader [data-role="collab.view.recap"] > .cb-icon { height: var(--theme-prose-line); }
 
 [data-role="collab.view.autocomplete"].at-caret > .cb-ov-card { width: var(--omp-completion-width); }
-[data-role="collab.view.overlay.hotkeys"].sz-lg > .cb-ov-card { width: var(--omp-help-width); }
-[data-role="collab.view.overlay.hotkeys"] .cb-ov-body { padding: var(--omp-role-inset); }
-/* Chromium can balance by measured height. Keep the same reading order as Tern. */
-[data-role="collab.view.hotkeys.flow"] { display: block; columns: 22rem 2; column-gap: var(--theme-space-24); column-fill: balance; }
-[data-role="collab.view.hotkeys.column"] { display: contents; }
-[data-role="collab.view.hotkeys.column"] > *, [data-role="collab.view.hotkeys.group"] { break-inside: avoid-column; margin-block-end: var(--theme-space-6); }
+[data-role="collab.view.overlay.hotkeys"].sz-lg > .cb-ov-card { width: var(--omp-help-width); height: 778px; }
+[data-role="collab.view.overlay.hotkeys"] .cb-ov-body { padding: var(--theme-space-14); overflow: hidden; }
+[data-role="collab.view.help.sections"] { scrollbar-width: thin; }
 
 [data-role="collab.view.usage.section"], [data-role="collab.view.usage.activity.foot"] { flex-wrap: wrap; }
 [data-role="collab.view.usage.section.meta"], [data-role="collab.view.usage.activity.foot"],

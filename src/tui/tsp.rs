@@ -436,6 +436,7 @@ pub(super) enum Msg {
     Inbox,
     /// A click on the keys seg: the keys and commands open, or close.
     Keys,
+    HelpSection(u16),
     /// A click on the $ seg: what the group spent opens, or closes.
     Spend,
     SpendDetail(usize),

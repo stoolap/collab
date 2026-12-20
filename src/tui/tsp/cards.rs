@@ -19,75 +19,94 @@
 use super::*;
 use crate::runtime::hub::Role;
 use crate::tui::gitdiff::FileDiff;
-use crate::tui::help::KEYS;
+use crate::tui::help::{COMMAND_GROUPS, KEYS};
 use crate::tui::matches::Matches;
-use crate::tui::{Entry, ci, context_span, diags, help_commands};
+use crate::tui::{Entry, ci, context_span, diags};
 use tern_sdk::ui::Span;
 
-const KEY_W: &str = "16ch";
+pub(super) const HELP_SECTIONS: u16 = (KEYS.len() + COMMAND_GROUPS.len() + 1) as u16;
 
-/// Help is one flow of wrapped rows. Each heading shares a block with its
-/// first row, so balancing the columns cannot separate them.
-pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg> {
-    let row = |id: String, label: Vec<Span>, what: &str| {
+pub(super) fn keys_panel(rules: String, allowed: String, web: bool, selected: u16) -> Node<Msg> {
+    let selected = selected.min(HELP_SECTIONS - 1);
+    let rules_rows = [
+        ("Format", "One rule per line", "Tool | text its call holds | what to tell it."),
+        ("Example", "Bash | git stash pop | Never pop the shared stash", ""),
+        ("Rules file", "Edit rules here", rules.as_str()),
+        ("Always allowed", "Ctrl+A adds a permission", allowed.as_str()),
+        ("Remove", "Delete the line to take back a permission", ""),
+    ];
+    let row = |i: usize, label: Vec<Span>, short: &str, detail: &str, command| {
+        let mut words = ui::col().key("words").role("collab.help.words").child(ui::text(short).key("summary").role("collab.help.summary"));
+        if !detail.is_empty() {
+            words = words.child(ui::text(detail).key("detail").role("collab.help.detail"));
+        }
         ui::row()
-            .key(id)
-            .gap(ui::Gap::Md)
+            .key(i)
             .prop("align", "start")
-            .role("collab.keys.row")
-            .child(ui::text(label).key("k").prop("min", serde_json::json!({ "w": KEY_W })).prop("max", serde_json::json!({ "w": KEY_W })))
-            .child(ui::text(what).key("a").role("collab.keys.what").prop("grow", 1))
+            .role("collab.help.row")
+            .child(ui::text(label).key("label").role(if command { "collab.help.command" } else { "collab.help.key" }))
+            .child(words)
     };
-    let section = |head: &str| {
-        ui::col()
-            .key(head.to_lowercase())
-            .role(screen_role!(web, "hotkeys.group"))
-            .gap(ui::Gap::Sm)
-            .child(ui::text([Span::new(head).style(ui::Token::Strong)]).key("heading"))
+    let rules_head = ("Rules", "A rule refuses a member's tool call before it runs and tells the member why.");
+    let mut index = 0;
+    let mut button = |name, count| -> Node<Msg> {
+        let i = index;
+        index += 1;
+        let active = i == selected;
+        // Tern keeps the button's original paint on a variant change. Replace only the two buttons that change state.
+        let button = ui::button(format!("{name}  {count}"));
+        let button = if active && !web { button.key(format!("{i}-selected")) } else { button.key(u32::from(i)) };
+        button
+            .role("collab.help.section")
+            .size(ui::ButtonSize::Sm)
+            .variant(if active { ui::ButtonVariant::Primary } else { ui::ButtonVariant::Quiet })
+            .on(active)
+            .on_click(Msg::HelpSection(i))
+            .into()
     };
-    let mut flow: Vec<Node<Msg>> = Vec::new();
-    let mut heights = Vec::new();
-    let height = |what: &str| {
-        // Tern's grid needs two explicit columns. Estimate a description's
-        // line count at the middle of the two-column width range.
-        let (lines, _) = what.split_whitespace().fold((1, 0), |(lines, used), word| {
-            let next = used + usize::from(used != 0) + word.len();
-            if next > 40 && used != 0 { (lines + 1, word.len()) } else { (lines, next) }
+    let caption = |name| ui::text(name).key(name).role("collab.help.caption");
+    let nav = ui::col()
+        .key("sections")
+        .role(screen_role!(web, "help.sections"))
+        .child(caption("Keys"))
+        .children(KEYS.iter().map(|&(name, _, entries)| button(name, entries.len())))
+        .child(caption("Commands"))
+        .children(COMMAND_GROUPS.iter().map(|&(name, _, entries)| button(name, entries.len())))
+        .child(caption("More"))
+        .child(button(rules_head.0, rules_rows.len()));
+    let (name, intro, rows): (_, _, Vec<Node<Msg>>) = if let Some(&(name, intro, entries)) = KEYS.get(usize::from(selected)) {
+        let rows = entries
+            .iter()
+            .enumerate()
+            .map(|(i, (keys, what))| row(i, keys.iter().map(|key| Span::new(*key).style(ui::Token::Key)).collect(), what.short, what.detail, false).into());
+        (name, intro, rows.collect())
+    } else if let Some(&(name, intro, entries)) = COMMAND_GROUPS.get(usize::from(selected) - KEYS.len()) {
+        let rows = entries.iter().enumerate().map(|(i, &(_, label, what))| {
+            let mut label = label.splitn(2, ' ');
+            let mut spans = vec![Span::new(label.next().unwrap_or_default()).style(ui::Token::Code)];
+            if let Some(args) = label.next() {
+                spans.push(Span::new(format!(" {args}")).style(ui::Token::Muted));
+            }
+            row(i, spans, what.short, what.detail, true).into()
         });
-        3 * lines + 1
+        (name, intro, rows.collect())
+    } else {
+        (
+            rules_head.0,
+            rules_head.1,
+            rules_rows
+                .into_iter()
+                .enumerate()
+                .map(|(i, (label, short, detail))| row(i, vec![Span::new(label).style(ui::Token::Code)], short, detail, false).into())
+                .collect(),
+        )
     };
-    for (head, keys) in KEYS {
-        for (i, (ids, what)) in keys.iter().enumerate() {
-            let what = what.combined();
-            let row = row(ids.join("-"), ids.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), &what);
-            flow.push(if i == 0 { section(head).child(row).into() } else { row.into() });
-            heights.push(height(&what) + 4 * usize::from(i == 0));
-        }
-    }
-    for (head, commands) in help_commands() {
-        for (i, (label, what)) in commands.enumerate() {
-            let what = what.combined();
-            let row = row(label.to_owned(), vec![Span::new(label).style(ui::Token::Code)], &what);
-            flow.push(if i == 0 { section(head).child(row).into() } else { row.into() });
-            heights.push(height(&what) + 4 * usize::from(i == 0));
-        }
-    }
-    let intro = "A rule refuses a member's tool call before it runs and tells the member why.";
-    let format = "One rule per line: the tool | text its call holds | what to tell it.";
-    let example = "Bash | git stash pop | Never pop the shared stash";
-    let ctrl_a = "Ctrl+A adds to always allowed; delete a line to take it back.";
-    flow.extend([
-        section("Rules").child(ui::text(intro).key("what")).into(),
-        ui::text(format).key("format").into(),
-        ui::text([Span::new(example).style(ui::Token::Code)]).key("example").into(),
-        row("rule-file".into(), vec![Span::new("rules file")], &rules).into(),
-        row("allowed-file".into(), vec![Span::new("always allowed")], &allowed).into(),
-        ui::text(ctrl_a).key("ctrl-a").into(),
-    ]);
-    heights.extend([height(intro) + 4, height(format), height(example), height(&rules), height(&allowed), height(ctrl_a)]);
-    let split = crate::tui::help_split(heights.iter().copied());
-    let right = flow.split_off(split);
-    let column = |key, blocks| ui::col().key(key).role(screen_role!(web, "hotkeys.column")).gap(ui::Gap::Sm).children(blocks);
+    let content = ui::col()
+        .key("content")
+        .role("collab.help.content")
+        .child(ui::text(name).key("title").role("collab.help.title"))
+        .child(ui::text(intro).key("intro").role("collab.help.intro"))
+        .children(rows);
     ui::overlay()
         .key("keys")
         .role(screen_role!(web, "overlay.hotkeys"))
@@ -97,12 +116,11 @@ pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg>
         .on_action("close", Msg::ClosePanel)
         .child(
             ui::row()
-                .key("groups")
-                .role(screen_role!(web, "hotkeys.flow"))
-                .gap(ui::Gap::Lg)
-                .prop("align", "start")
-                .child(column("first", flow))
-                .child(column("second", right)),
+                .key("layout")
+                .role("collab.help.layout")
+                .prop("align", "stretch")
+                .child(nav)
+                .child(ui::scroll().key(format!("detail{selected}")).role("collab.help.body").grow(1.0).child(content)),
         )
         .end(close_x(true))
         .into()

@@ -573,7 +573,7 @@ impl App {
             block.extend(section);
             blocks.push(block);
         };
-        for (group, keys) in help::KEYS {
+        for (group, _, keys) in help::KEYS {
             let mut keys = keys.iter().flat_map(|(ids, what)| {
                 let label = ids.iter().map(|id| keycap(id)).collect::<Vec<_>>().join(" ");
                 rows(16, &label, what.short, what.detail)

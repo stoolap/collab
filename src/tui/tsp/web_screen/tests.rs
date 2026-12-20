@@ -1177,18 +1177,30 @@ fn the_web_rail_tasks_segment_counts_live_tasks_and_toggles_the_panel() {
 }
 
 #[test]
-fn help_sends_the_same_sections_to_web_and_tern() {
+fn help_clicks_reach_the_app_and_render_the_same_section_in_web_and_tern() {
+    use super::super::Panel;
     let now = Instant::now();
     let mut app = app();
     app.tern = true;
-    app.panel = Some((super::super::Panel::Keys, 0));
+    app.panel = Some((Panel::Keys, 0));
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));
+    assert!(browser.draw(&mut app, true, now));
+    const MEMBERS: &str = "layer.keys.layout.sections.4";
+    let opening = tab.frame_with(MEMBERS);
+    tab.ack(&opening);
+    tab.event(json!({"ev":"action","sf":opening["sf"],"id":MEMBERS,"act":"click"}));
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.panel == Some((Panel::Keys, 4)));
+    assert!(browser.draw(&mut app, true, now));
+    tab.frame_with("Manage members");
     let tern = app.view_for_tern(None, now);
     let help = tern.regions()[2].unwrap().to_json();
-    let (browser, _) = browser(&WebScreenInbox::default());
     let web = app.view_for_web(None, now, &browser.bar);
     let mut web_help = web.regions()[2].unwrap().to_json();
     web_help["c"].as_array_mut().unwrap().retain(|node| node["p"]["key"] != "member-bar");
-    let expected = help.to_string().replace(concat!("\"role\":\"", env!("COLLAB_TERN_ROLE_PREFIX")), concat!("\"role\":\"", env!("COLLAB_WEB_ROLE_PREFIX")));
+    let expected = help
+        .to_string()
+        .replace(concat!("\"role\":\"", env!("COLLAB_TERN_ROLE_PREFIX")), concat!("\"role\":\"", env!("COLLAB_WEB_ROLE_PREFIX")))
+        .replace("\"key\":\"4-selected\"", "\"key\":4");
     assert_eq!(web_help.to_string(), expected);
     assert_eq!(app.local_tern_view(None, now).regions()[2].unwrap().to_json().to_string(), help.to_string());
 }

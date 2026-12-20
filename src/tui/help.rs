@@ -24,17 +24,12 @@ const fn words(short: &'static str, detail: &'static str) -> Words {
     Words { short, detail }
 }
 
-impl Words {
-    pub(super) fn combined(self) -> std::borrow::Cow<'static, str> {
-        if self.detail.is_empty() { self.short.into() } else { format!("{}. {}", self.short, self.detail).into() }
-    }
-}
-
-type KeyGroup = (&'static str, &'static [(&'static [&'static str], Words)]);
+type KeyGroup = (&'static str, &'static str, &'static [(&'static [&'static str], Words)]);
 
 pub(super) const KEYS: &[KeyGroup] = &[
     (
         "Writing",
+        "Write, send and find your messages.",
         &[
             (&["enter"], words("Send to the group", "@name sends only to that member. !@name delivers it now.")),
             (&["alt+enter", "ctrl+j"], words("Add a new line", "")),
@@ -49,6 +44,7 @@ pub(super) const KEYS: &[KeyGroup] = &[
     ),
     (
         "Panels",
+        "Open panels and change what you see.",
         &[
             (&["ctrl+t"], words("Open the task board", "The pill over the composer also opens it.")),
             (&["ctrl+o"], words("Open the members list", "Click a tray card for a closer look.")),
@@ -60,15 +56,17 @@ pub(super) const KEYS: &[KeyGroup] = &[
     ),
     (
         "A member asks",
+        "Answer a member's tool permission request.",
         &[(&["ctrl+y"], words("Allow once", "")), (&["ctrl+a"], words("Always allow, if the card offers it", "")), (&["ctrl+n"], words("Deny", ""))],
     ),
 ];
 
 type Command = (usize, &'static str, Words);
 
-pub(super) const COMMAND_GROUPS: &[(&str, &[Command])] = &[
+pub(super) const COMMAND_GROUPS: &[(&str, &str, &[Command])] = &[
     (
         "Group",
+        "See what the group is doing and save its work.",
         &[
             (0, "/help", words("Show commands and keys", "")),
             (1, "/status", words("Show member state, model and context", "")),
@@ -83,6 +81,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &[Command])] = &[
     ),
     (
         "Members",
+        "Manage members, their models and their conversations.",
         &[
             (2, "/model @name M", words("Switch a member's model", "/model @name lists its choices.")),
             (21, "/effort @name L", words("Set how hard a member thinks", "low, medium, high, xhigh, max or default")),
@@ -102,6 +101,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &[Command])] = &[
     ),
     (
         "Tasks",
+        "Assign work, review it and make decisions.",
         &[
             (10, "/task title", words("Add a task now or schedule it", "/task at 18:00 @bob title")),
             (11, "/assign 4 @bob", words("Give task 4 to bob and wake him", "")),
@@ -116,6 +116,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &[Command])] = &[
     ),
     (
         "Session",
+        "Pause, restart or close Collab.",
         &[
             (28, "/restart", words("Restart Collab without losing conversations", "Rebuilds Collab in its own project first.")),
             (29, "/pause", words("Hold new posts and wakes", "Turns finish. /resume or restart ends the pause.")),
@@ -128,7 +129,7 @@ pub(super) const COMMAND_GROUPS: &[(&str, &[Command])] = &[
 const COMMAND_COUNT: usize = {
     let (mut count, mut i) = (0, 0);
     while i < COMMAND_GROUPS.len() {
-        count += COMMAND_GROUPS[i].1.len();
+        count += COMMAND_GROUPS[i].2.len();
         i += 1;
     }
     count
@@ -138,7 +139,7 @@ pub(super) const COMMANDS: &[(&str, &str)] = &{
     let mut picker = [("", ""); COMMAND_COUNT];
     let mut group = 0;
     while group < COMMAND_GROUPS.len() {
-        let entries = COMMAND_GROUPS[group].1;
+        let entries = COMMAND_GROUPS[group].2;
         let mut row = 0;
         while row < entries.len() {
             let (position, usage, text) = entries[row];
@@ -152,5 +153,5 @@ pub(super) const COMMANDS: &[(&str, &str)] = &{
 };
 
 pub(super) fn help_commands() -> impl Iterator<Item = (&'static str, impl Iterator<Item = (&'static str, Words)>)> {
-    COMMAND_GROUPS.iter().map(|&(heading, entries)| (heading, entries.iter().map(|&(_, usage, text)| (usage, text))))
+    COMMAND_GROUPS.iter().map(|&(heading, _, entries)| (heading, entries.iter().map(|&(_, usage, text)| (usage, text))))
 }

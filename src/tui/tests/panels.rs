@@ -775,7 +775,7 @@ fn terminal_help_keeps_whole_groups_at_narrow_and_wide_widths() {
         for column in &columns {
             if let Some(line) = column.iter().find(|line| !line.is_empty()) {
                 assert!(
-                    help::KEYS.iter().any(|(name, _)| name == line)
+                    help::KEYS.iter().any(|(name, ..)| name == line)
                         || line == "In a terminal"
                         || line == "Rules"
                         || help_commands().any(|(name, _)| name == line),
@@ -796,7 +796,7 @@ fn terminal_help_keeps_whole_groups_at_narrow_and_wide_widths() {
 
 #[test]
 fn help_summaries_fit_and_the_picker_keeps_safety_warnings() {
-    let keys = help::KEYS.iter().flat_map(|(_, keys)| keys.iter().map(|(_, what)| what.short));
+    let keys = help::KEYS.iter().flat_map(|(_, _, keys)| keys.iter().map(|(_, what)| what.short));
     assert_eq!(keys.clone().count(), 18);
     for short in COMMANDS.iter().map(|(_, short)| *short).chain(keys) {
         assert!(!short.is_empty() && short.chars().count() <= 45 && !short.contains('\n'), "{short}");

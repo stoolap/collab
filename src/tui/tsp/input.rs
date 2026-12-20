@@ -317,6 +317,11 @@ impl App {
             Msg::Keys => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
             }
+            Msg::HelpSection(index) => {
+                if matches!(self.panel, Some((Panel::Keys, _))) {
+                    self.panel = Some((Panel::Keys, index.min(HELP_SECTIONS - 1)));
+                }
+            }
             Msg::Spend => {
                 if matches!(self.panel, Some((Panel::Spend, _))) {
                     self.panel = None;
@@ -1342,8 +1347,18 @@ impl App {
             }
             Input::Key(k) => {
                 if let Some(k) = key_event(&k) {
-                    // Tern can send raw keys even with an editor focused.
-                    if self.tern_question_editing() && self.question_edit_key(k) {
+                    // Help uses the panel index for its section, not terminal scrolling.
+                    if let Some((Panel::Keys, index)) = self.panel
+                        && k.modifiers.is_empty()
+                        && matches!(k.code, KeyCode::Up | KeyCode::Down | KeyCode::Esc)
+                    {
+                        let index = index.min(HELP_SECTIONS - 1);
+                        effect = self.on_msg(match k.code {
+                            KeyCode::Up => Msg::HelpSection(index.saturating_sub(1)),
+                            KeyCode::Down => Msg::HelpSection(index + 1),
+                            _ => Msg::ClosePanel,
+                        });
+                    } else if self.tern_question_editing() && self.question_edit_key(k) {
                         if !self.tern_question_editing() {
                             effect.caret = Some(self.editor_focus());
                         }

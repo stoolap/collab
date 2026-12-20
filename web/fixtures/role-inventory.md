@@ -25,7 +25,7 @@ description also covers that exact role.
 | `omp.working`, `omp.queue` | Both roles and `working.label`, `working.sep`, `queue.count` and `queue.item` belong to #2087. |
 | `omp.composer` | `agent` is a label used by the focus row and as a name source for the tray. `bar`, `exit`, `extras`, `focus`, `send` and `stop` have part or renderer hooks. `to`, `to.doing` and `to.name` have target chip rules. |
 | `omp.autocomplete`, `omp.select` | The suggestion sheet has a wider caret-anchored card. The inner list owns its selection, keys, and scrolling. |
-| `omp.hotkeys`, `omp.overlay` | `hotkeys.group` and `overlay.hotkeys` have a two-column Help layout that falls back to one column. `overlay.tape` has tape layout rules. |
+| `omp.help`, `omp.overlay` | `overlay.hotkeys` holds `help.sections` next to one scrollable Help section. The section buttons form a horizontal strip in narrow windows. `overlay.tape` has tape layout rules. |
 | `omp.review`, `omp.tool` | `review.diff` uses list items within a split, keeping paths at left and lines at right. `tool.file` uses an icon row with explicit gap and text truncation. `tool.read` uses the inline tool and work-fold renderers for the header and file rows. |
 | `omp.tape` | Tape, `lane` and `span` use role renderers and tape styles. |
 | `omp.tray` | Tray, `card` and `ev` have role renderers; `doing`, `dot`, `head`, `id`, `meta`, `model`, `name`, `out`, `peek`, `peek.head`, `peek.meta`, `peek.task`, `stats`, `tail`, `time` and `why` have CSS rules. `call`, `ev.text`, `ev.tool`, `role` and `runs` use their enclosing tray row and node text properties. |

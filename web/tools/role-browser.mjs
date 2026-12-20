@@ -4,11 +4,12 @@ import { join } from "node:path";
 
 // Draw the same SDK scenes in both themes, then inspect the role layout, not its CSS text.
 export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
-  const scenes = ["activity", "commands", "group", "help", "member-work", "diff", "spend"];
+  const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "spend"];
   for (const scene of scenes) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
-    for (const width of scene === "help" ? [1440, 820, 390] : [1100, 360]) for (const dark of [false, true]) {
-      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    const help = scene.startsWith("help");
+    for (const width of help ? [1440, 820, 390] : [1100, 360]) for (const dark of [false, true]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: width === 1440 ? 900 : 700, deviceScaleFactor: 1, mobile: false });
       const checks = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
         const root = document.querySelector('main .tsp-surface').shadowRoot;
@@ -28,29 +29,36 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const chip = role('composer.to'), button = box(chip.querySelector('button'));
           const name = box(role('composer.to.name')), state = box(role('composer.to.doing'));
           checked.address = name.right < state.left && state.right < button.left && button.right < box(chip).right;
-        } else if (${JSON.stringify(scene)} === 'help') {
+        } else if (${help}) {
           const panel = role('overlay.hotkeys');
-          const flow = role('hotkeys.flow');
-          const body = panel.querySelector('.cb-ov-body');
+          const find = part => panel.querySelector('[data-role="collab.help.' + part + '"]');
+          const nav = role('help.sections'), content = find('content'), title = find('title');
+          const body = find('body').querySelector('.cb-scroll-view');
           const head = panel.querySelector('.cb-ov-head');
           const close = head.querySelector('.cb-ov-end button');
-          const bottom = new Map();
-          const blocks = [...flow.querySelectorAll('[data-role="collab.view.hotkeys.column"] > *')];
-          for (const block of blocks) {
-            const b = box(block), column = Math.round(b.left);
-            bottom.set(column, Math.max(bottom.get(column) ?? -Infinity, b.bottom));
+          const chips = [...nav.querySelectorAll('button')];
+          const narrow = ${width} === 390;
+          const section = ${JSON.stringify(scene === "help-members" ? "Members" : scene === "help-rules" ? "Rules" : "Writing")};
+          const selected = chips.filter(button => button.getAttribute('aria-pressed') === 'true');
+          const firstRow = find('row'), label = firstRow.firstElementChild, words = find('words');
+          checked.helpSelection = title.textContent === section && selected.length === 1 && selected[0].textContent.startsWith(section);
+          checked.helpGroups = chips.map(button => button.textContent.trim().replace(/ +/g, ' ')).join('|') ===
+            'Writing 9|Panels 6|A member asks 3|Group 9|Members 14|Tasks 9|Session 4|Rules 5';
+          checked.helpRows = content.querySelectorAll('[data-role="collab.help.row"]').length === ({ Writing: 9, Members: 14, Rules: 5 })[section];
+          checked.helpDivider = parseFloat(getComputedStyle(firstRow).borderTopWidth) === 1;
+          checked.helpLayout = narrow
+            ? box(nav).bottom <= box(body).top && chips.every(chip => Math.abs(box(chip).top - box(chips[0]).top) <= 1) && box(label).bottom <= box(words).top
+            : box(nav).right <= box(body).left + 1 && box(label).right <= box(words).left;
+          checked.helpChipVisible = box(selected[0]).left >= box(nav).left - 1 && box(selected[0]).right <= box(nav).right + 1;
+          checked.helpFits = body.scrollWidth <= body.clientWidth + 1 && panel.querySelector('.cb-ov-body').scrollTop === 0;
+          if (section === 'Rules' && narrow) {
+            const paths = [...content.querySelectorAll('[data-role="collab.help.detail"]')].filter(node => node.textContent.startsWith('demo/'));
+            checked.rulePathsWrap = paths.length === 2 && paths.every(node => node.textContent.length > 140 && box(node).height > 15);
           }
-          const ends = [...bottom.values()];
-          const line = parseFloat(getComputedStyle(flow.querySelector('[data-role="collab.keys.what"]')).lineHeight) || 18;
-          checked.helpColumns = ends.length === (${width} >= 820 ? 2 : 1);
-          checked.helpBalance = Math.max(...ends) - Math.min(...ends) <= line * 3;
-          checked.helpRows = blocks.every(child => child.getClientRects().length === 1);
-          checked.helpGroups = [...flow.querySelectorAll('[data-role="collab.view.hotkeys.group"]')]
-            .map(node => node.firstElementChild.textContent.trim()).join('|') === 'Writing|Panels|A member asks|Group|Members|Tasks|Session|Rules';
-          checked.helpFits = body.scrollWidth <= body.clientWidth + 1;
-          const top = box(head).top;
+          checked.helpFullHeight = ${width} !== 1440 || (box(panel.querySelector('.cb-ov-card')).height >= 777 && body.scrollHeight <= body.clientHeight + 1);
+          const top = box(head).top, navTop = box(nav).top;
           body.scrollTop = body.scrollHeight;
-          checked.helpScroll = body.scrollTop > 0 && box(head).top === top && visible(close);
+          checked.helpScroll = (section !== 'Members' || !narrow || body.scrollTop > 0) && box(head).top === top && box(nav).top === navTop && visible(close);
           body.scrollTop = 0;
         } else if (${JSON.stringify(scene)} === 'member-work') {
           checked.read = visible(role('tool.read')) || [...root.querySelectorAll('.cb-fold-label')]
@@ -67,6 +75,22 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
       })()`);
       assert.ok(Object.values(checks).every(Boolean), `${scene}, ${width}px, dark=${dark}: ${JSON.stringify(checks)}`);
       await capture(`roles-${scene}-${width}-${dark ? "dark" : "light"}`);
+      if (scene === "help" && width === 1440 && !dark) {
+        const button = await evaluate(`(() => {
+          const root = document.querySelector('main .tsp-surface').shadowRoot;
+          const members = [...root.querySelectorAll('[data-role="collab.help.section"]')].find(b => b.textContent.startsWith('Members'));
+          const { x, y, width, height } = members.getBoundingClientRect();
+          return { x: x + width / 2, y: y + height / 2 };
+        })()`);
+        for (const type of ["mousePressed", "mouseReleased"]) {
+          await send("Input.dispatchMouseEvent", { type, button: "left", clickCount: 1, ...button });
+        }
+        assert.ok(await evaluate(`window.recordingSent.some(m => m.verb === 'e' && m.body.id === 'layer.keys.layout.sections.4' && m.body.act === 'click')`));
+        await evaluate(`document.querySelector('main .tsp-surface').shadowRoot.querySelector('.cb-ime').focus()`);
+        await send("Input.dispatchKeyEvent", { type: "keyDown", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", key: "ArrowDown", code: "ArrowDown", windowsVirtualKeyCode: 40 });
+        assert.ok(await evaluate(`window.recordingSent.some(m => m.verb === 'k' && m.body.data === '\\x1b[B')`), "Help sends Down to the program from the composer");
+      }
     }
     if (scene === "activity") await verifyWarningPanel(records, { send, evaluate, capture });
   }

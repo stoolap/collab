@@ -766,10 +766,11 @@ impl App {
                 };
                 layer.push(inbox("My messages".into(), body).end(buttons_row("nav").child(close_x(true).key("x"))).into());
             }
-            Some((Panel::Keys, _)) => layer.push(keys_panel(
+            Some((Panel::Keys, selected)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
                 self.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string(),
                 web,
+                selected,
             )),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
