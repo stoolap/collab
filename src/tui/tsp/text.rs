@@ -438,7 +438,7 @@ fn quote_end(rest: &str) -> Option<usize> {
 }
 
 /// A reply without its head, which a conversation shows already.
-pub(super) fn unheaded(text: &str) -> &str {
+pub(in crate::tui) fn unheaded(text: &str) -> &str {
     let Some((_, rest)) = reply_address(text) else { return text };
     quote_end(rest).map_or_else(|| rest.strip_prefix(':').unwrap_or(rest), |at| &rest[at + 4..]).trim_start()
 }

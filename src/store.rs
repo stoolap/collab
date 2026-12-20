@@ -117,6 +117,17 @@ pub struct Recent {
     pub about: About,
 }
 
+#[cfg(test)]
+pub(crate) struct InboxSearchPost<'a> {
+    pub id: i64,
+    pub author: &'a str,
+    pub kind: &'a str,
+    pub body: &'a str,
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    pub task: Option<i64>,
+    pub step: &'a str,
+}
+
 /// What a notice of collab's is about: its member (the one who claimed,
 /// finished, reviewed, measured or asked, or whose branch it merged or
 /// did not), its task and its commit, the step it tells of and the other
@@ -904,6 +915,35 @@ impl Session {
                 return Ok(());
             }
         }
+    }
+
+    /// One bounded page for a search that releases the session between pages.
+    #[cfg(test)]
+    pub(crate) fn inbox_search_page(&self, after: i64, through: i64, mut each: impl FnMut(InboxSearchPost<'_>) -> bool) -> Result<Option<i64>> {
+        const PAGE: i64 = 2048;
+        // Keep one SQL bound so the engine can use its ordered keyset path.
+        let mut rows = self.db.query("SELECT id, author, kind, body, at, task, step FROM messages WHERE id > $1 ORDER BY id LIMIT $2", (after, PAGE))?;
+        let (mut last, mut count) = (after, 0);
+        while rows.advance() {
+            let r = rows.current_row();
+            last = int(r, 0);
+            if last > through {
+                return Ok(None);
+            }
+            if !each(InboxSearchPost {
+                id: last,
+                author: text(r, 1),
+                kind: text(r, 2),
+                body: text(r, 3),
+                at: r.get(4).and_then(Value::as_timestamp),
+                task: r.get(5).and_then(Value::as_int64),
+                step: text(r, 6),
+            }) {
+                return Ok(None);
+            }
+            count += 1;
+        }
+        rows.error().map_or(Ok((count == PAGE && last < through).then_some(last)), Err)
     }
 
     /// Loads the full posts selected by the inbox's link pass.

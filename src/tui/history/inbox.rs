@@ -14,6 +14,10 @@
 
 use super::*;
 
+// The search field will also use this module once the panel is wired.
+#[cfg(test)]
+mod search;
+
 /// An optional header in the kept stream. It stores no message bodies.
 #[derive(Default, serde::Deserialize, serde::Serialize)]
 pub(in crate::tui) struct InboxHistory {
@@ -27,6 +31,19 @@ struct Link {
     root: i64,
     mine: bool,
     to_me: bool,
+}
+
+impl Link {
+    fn post(links: &HashMap<i64, Self>, id: i64, author: &str, body: &str, human: &str) -> Self {
+        let up = tsp::answers(body).and_then(|id| links.get(&id));
+        let root = up.map_or(id, |link| link.root);
+        let mine = author == human;
+        let mut to_me = !mine && up.is_some_and(|link| link.mine);
+        if !mine && !to_me {
+            hub::for_each_addressed(body, |name| to_me |= name == human || name == "all");
+        }
+        Self { root, mine, to_me }
+    }
 }
 
 impl App {
@@ -46,17 +63,11 @@ impl App {
                 if author == SYSTEM {
                     return true;
                 }
-                let up = tsp::answers(body).and_then(|id| links.get(&id));
-                let root = up.map_or(id, |link| link.root);
-                let mine = author == human;
-                let mut to_me = !mine && up.is_some_and(|link| link.mine);
-                if !mine && !to_me {
-                    hub::for_each_addressed(body, |name| to_me |= name == human || name == "all");
+                let link = Link::post(&links, id, author, body, human);
+                if link.to_me {
+                    addressed.push((id, link.root, kind == "plan"));
                 }
-                if to_me {
-                    addressed.push((id, root, kind == "plan"));
-                }
-                links.insert(id, Link { root, mine, to_me });
+                links.insert(id, link);
                 true
             })?;
             if stop() || (addressed.is_empty() && waiting.is_empty()) {
