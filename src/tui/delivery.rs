@@ -172,6 +172,9 @@ impl App {
     }
 
     pub(super) fn posted(&mut self, p: Posted) {
+        if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.back")) {
+            self.surface.day_history.post(&p, chrono::Utc::now().timestamp_millis());
+        }
         self.surface.web_tasks.get_mut().posted(&p);
         if matches!(p.about.step.as_deref(), Some("merge.ok" | "review.approve" | "review.back")) {
             self.surface.performance_revision = p.id as u64;

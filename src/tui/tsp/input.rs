@@ -375,6 +375,15 @@ impl App {
                 self.surface.performance.select(action);
             }
             Msg::WebPerformance(_) => {}
+            Msg::OpenPerformance if self.surface.browser => {
+                self.open_spend();
+                self.surface.performance_first = true;
+                self.surface.member_bar_peek = None;
+            }
+            Msg::PerformanceDay(bounds) if self.surface.browser => {
+                self.surface.member_day.get_mut().set(bounds, chrono::Utc::now().timestamp_millis());
+            }
+            Msg::OpenPerformance | Msg::PerformanceDay(_) => {}
             Msg::SpendDetail(i) => self.toggle_spend_detail(i),
             Msg::SpendContext(i) => self.toggle_context_selection(i),
             Msg::SpendMember(name, context) => {

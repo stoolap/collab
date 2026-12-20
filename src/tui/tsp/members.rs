@@ -356,7 +356,7 @@ impl App {
         });
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let waits = self.waits_for_person(board);
-        ui::col()
+        let mut bar = ui::col()
             .key("member-bar")
             .role("collab.member-bar")
             .prop("peek", chosen.and_then(|(_, a, show)| show.then_some(&a.name)))
@@ -376,7 +376,17 @@ impl App {
             })
             .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
             .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
-            .into()
+            .on_action_with("performance-day", |a| Msg::PerformanceDay(a.value.clone().and_then(|v| serde_json::from_value(v).ok())))
+            .on_action("open-performance", Msg::OpenPerformance);
+        if self.surface.day_history.ready {
+            let mut day = self.surface.member_day.borrow_mut();
+            let winners = day.value(&self.surface.day_history, |name| {
+                self.agents.iter().any(|a| !a.removed && a.name == name)
+                    && !matches!(self.hub.role(name), Some(crate::runtime::hub::Role::Advisor | crate::runtime::hub::Role::Reviewer))
+            });
+            bar = bar.prop("memberOfDay", winners);
+        }
+        bar.into()
     }
 
     pub(super) fn tray_action(&mut self, action: TrayAction, reference: &str) {

@@ -205,6 +205,12 @@ fn run_inner(
     // only a member going on with its session: a new one's table is not it
     let resumed: Vec<String> = agents.iter().filter(|a| a.session.is_some()).map(|a| a.name.clone()).collect();
     let usages = kept_usages(&paths, &resumed);
+    let day_db = hub.read(crate::store::Session::database);
+    let mut surface = tsp::State::default();
+    surface.day_history = tsp::member_day::History::seed(&day_db, chrono::Utc::now().timestamp_millis()).unwrap_or_else(|e| {
+        crate::log!("collab: reading member of the day: {e}");
+        Default::default()
+    });
     let close_screen = close_screen::State { openai_before: hub.api_spend.group().api, ..Default::default() };
     let merged = tx.clone();
     let merges = server::Merges::start(hub.clone(), paths.clone(), server::MERGE_TIME, move |news| {
@@ -259,7 +265,7 @@ fn run_inner(
         building: false,
         branches: HashMap::new(),
         head: String::new(),
-        surface: Default::default(),
+        surface,
         reviews: Vec::new(),
         diff: None,
         notes: Vec::new(),

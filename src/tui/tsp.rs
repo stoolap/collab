@@ -45,6 +45,7 @@ pub(super) use frames::Frames;
 mod inbox;
 pub(super) use inbox::picked;
 mod input;
+pub(super) mod member_day;
 mod members;
 mod reads;
 mod reply_pace;
@@ -100,6 +101,7 @@ pub(super) struct State {
     /// The Tape's task lanes and next message ID when they were read.
     flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
     web_tape: web_tape::History,
+    pub(super) day_history: member_day::History,
     pub(super) web_tasks: std::cell::RefCell<web_tasks::Cache>,
     pub(super) performance_revision: u64,
     pub(super) performance_stop: u64,
@@ -117,6 +119,8 @@ pub(super) struct ScreenState {
     no_tray: bool,
     /// The Web member whose details this screen requested, and whether the receipt opened them.
     member_bar_peek: Option<(String, bool)>,
+    member_day: std::cell::RefCell<member_day::Day>,
+    pub(super) performance_first: bool,
     tape_stage_bucket: Option<i64>,
     tape_story: web_tape::Selection,
     pub(super) task_detail: Option<i64>,
@@ -469,6 +473,8 @@ pub(super) enum Msg {
     /// A click on the $ seg: what the group spent opens, or closes.
     Spend,
     WebPerformance(web_performance::Action),
+    OpenPerformance,
+    PerformanceDay(Option<member_day::Bounds>),
     SpendDetail(usize),
     SpendContext(usize),
     SpendMember(String, bool),
@@ -615,6 +621,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Focus
             | Msg::FocusField(_)
             | Msg::MemberBarPeek { .. }
+            | Msg::PerformanceDay(_)
             | Msg::BackgroundOpen(_)
             | Msg::WebPerformance(_)
             | Msg::Review(..)

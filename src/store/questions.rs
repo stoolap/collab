@@ -292,7 +292,7 @@ impl Session {
         if tx.execute("DELETE FROM pending_questions WHERE id = $1", (card,))? == 0 {
             return Ok(false);
         }
-        let About { actor, task, sha, step, whom } = about;
+        let About { actor, task, sha, step, whom, .. } = about;
         tx.execute(INSERT_MESSAGE, (id, person, "ask", body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
         if track && step.as_deref() == Some(ANSWER) {
             tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (id,))?;

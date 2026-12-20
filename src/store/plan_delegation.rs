@@ -95,7 +95,7 @@ impl Session {
         if changed == 0 {
             return Ok(false);
         }
-        let About { actor, task, sha, step, whom } = about;
+        let About { actor, task, sha, step, whom, .. } = about;
         tx.execute(INSERT_MESSAGE, (id, "collab", "task", body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
         tx.commit()?;
         Ok(true)
@@ -108,7 +108,7 @@ impl Session {
         if self.plan_set.execute_in(&mut tx, (plan, about.step.as_deref(), from))? != 1 {
             return Ok(false);
         }
-        let About { actor, task, sha, step, whom } = about;
+        let About { actor, task, sha, step, whom, .. } = about;
         tx.execute(INSERT_MESSAGE, (id, "collab", "review", body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
         tx.commit()?;
         Ok(true)

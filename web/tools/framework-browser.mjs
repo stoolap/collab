@@ -190,9 +190,10 @@ async function todayChecks({ base, corpus, shots, kinds, chromium }) {
     return verifyCommitIds(base, browser, corpus, shots);
   }
   if (kinds[0] === "--usage") {
-    const { verifyContextLegend, verifyUsageTabs } = await import("./usage-browser.mjs");
+    const { verifyContextLegend, verifyMemberDay, verifyUsageTabs } = await import("./usage-browser.mjs");
     await verifyContextLegend(base, browser, corpus, shots);
-    return verifyUsageTabs(base, browser, corpus, shots);
+    await verifyUsageTabs(base, browser, corpus, shots);
+    return verifyMemberDay(base, browser, corpus, shots);
   }
   if (kinds[0] === "--activity") {
     const { verifyActivity } = await import("./activity-browser.mjs");

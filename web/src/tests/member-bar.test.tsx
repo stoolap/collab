@@ -55,6 +55,26 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("the member of the day gets one avatar star and an action in the existing card", async () => {
+  const { activity, bar, frame, sent, section } = activityFixture();
+  frame(4, [["set", bar, { memberOfDay: { today: { name: "cedar", merged: 4, firstPass: 3 }, yesterday: null } }]]);
+  expect(section.querySelectorAll(".cb-member-avatar .cb-member-star")).toHaveLength(1);
+  const packets = sent as { body: { act?: string; value?: unknown } }[];
+  const range = packets.find(packet => packet.body.act === "performance-day")?.body.value;
+  const now = new Date();
+  expect(range).toEqual({ yesterday: +new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1),
+    today: +new Date(now.getFullYear(), now.getMonth(), now.getDate()), tomorrow: +new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1) });
+  const user = userEvent.setup();
+  await user.click(activity.getByRole("button", { name: "@cedar, working, member of the day" }));
+  const card = activity.getByRole("group", { name: "@cedar details" });
+  expect(card.textContent).toContain("3 of 4 merges passed their first review today.");
+  await user.click(within(card).getByRole("button", { name: "Open Performance" }));
+  expect(packets.some(packet => packet.body.act === "open-performance")).toBe(true);
+  frame(5, [["set", bar, { memberOfDay: { today: null, yesterday: { name: "cedar", merged: 4, firstPass: 3 } } }]]);
+  expect(section.querySelector(".cb-member-star")).toBeNull();
+  expect(packets.filter(packet => packet.body.act === "performance-day")).toHaveLength(1);
+});
+
 test("the member sheet reads the live capsule and has its own session, activity and actions", async () => {
   const { frame, shadow, sent, bar } = activityFixture();
   const member = `${bar}.cedar`, panel = "layer.member", details = `${panel}.details`, session = `${details}.session`;

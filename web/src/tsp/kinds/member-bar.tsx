@@ -16,13 +16,14 @@ const statusText = (card: Pick<Card, "waiting" | "status">) => card.waiting ? "w
 const urgentMember = (cards: Card[]) => cards.find(card => card.status === "failed") ?? cards.find(card => card.waiting);
 const part = (card: Pick<Card, "id">, key: string) => `${card.id}.${key}`;
 
-function Capsule({ card, child, useNodeValue, ...attrs }: Pick<NodeView, "child" | "useNodeValue"> &
-  ComponentPropsWithoutRef<"button"> & { card: Card }) {
+function Capsule({ card, child, useNodeValue, star, ...attrs }: Pick<NodeView, "child" | "useNodeValue"> &
+  ComponentPropsWithoutRef<"button"> & { card: Card; star: boolean }) {
   const value = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value));
   const name = `@${card.ref}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}`;
   return <button {...attrs} className="cb-member-capsule" type="button" data-member={card.ref} data-status={card.status}
-    data-waiting={card.waiting || undefined} aria-label={name}>
-    <span className="cb-member-avatar">{child(part(card, "avatar"))}</span><span className="cb-member-name">{card.ref}</span>
+    data-waiting={card.waiting || undefined} aria-label={star ? `${name}, member of the day` : name}>
+    <span className="cb-member-avatar">{child(part(card, "avatar"))}{star && <span className="cb-member-star" aria-hidden="true"><Icon name="star" /></span>}</span>
+    <span className="cb-member-name">{card.ref}</span>
     <span className="cb-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>
       <i style={{ "--cb-member-share": Math.min(1, value ?? 0) } as CSSProperties} /></span>
   </button>;
@@ -95,8 +96,8 @@ function HistoryRow({ id, child, useNodeValue }: Pick<NodeView, "child" | "useNo
   </div>;
 }
 
-function MemberDetails({ card, detailId, popup, session, child, useNodeValue, actions }: Pick<NodeView, "child" | "useNodeValue"> &
-  { card: Card; detailId?: string; popup?: boolean; session?: string; actions: ReactNode }) {
+function MemberDetails({ card, detailId, popup, session, child, useNodeValue, actions, honour }: Pick<NodeView, "child" | "useNodeValue"> &
+  { card: Card; detailId?: string; popup?: boolean; session?: string; actions: ReactNode; honour?: ReactNode }) {
   const role = useNodeValue(part(card, "head"), (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "collab.view.tray.role"));
   const elapsed = useNodeValue(part(card, "head.time"), node => node?.id);
   const model = useNodeValue(part(card, "meta.runs"), node => text(node?.props.title));
@@ -141,6 +142,7 @@ function MemberDetails({ card, detailId, popup, session, child, useNodeValue, ac
       {actions}
     </div>
     <div className="cb-member-detail-body">
+      {honour}
       {failure && <div className="cb-member-detail-section"><DetailRow icon="warn">{child(failure)}</DetailRow></div>}
       {gauges && <div className="cb-member-detail-section">
         {(context !== undefined || used !== undefined) && <Gauge label="Context" icon="gauge" share={context}>
@@ -219,6 +221,9 @@ function MemberSheet({ node, attrs, child, useNodeValue, emit, canAct }: NodeVie
 
 function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const store = useStore();
+  const memberOfDay = object(node.props.memberOfDay) ? node.props.memberOfDay : undefined;
+  const winner = object(memberOfDay?.today) ? memberOfDay.today : undefined;
+  const dayEnabled = !!memberOfDay;
   const { cards, peek } = useTrayChildren(store, node.children);
   const checklist = node.children.find(id => store.node(id)?.kind === "checklist");
   const bar = useRef<HTMLElement>(null), strip = useRef<HTMLDivElement>(null), row = useRef<HTMLDivElement>(null);
@@ -240,6 +245,22 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   const detailId = useId();
   const wire = useRef({ canAct, emit });
   useLayoutEffect(() => { wire.current = { canAct, emit }; }, [canAct, emit]);
+  useEffect(() => {
+    if (!dayEnabled) return;
+    let timer: number;
+    const sendDay = () => {
+      const now = new Date();
+      const midnight = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).getTime();
+      const tomorrow = midnight(1);
+      if (wire.current.canAct()) wire.current.emit({ ev: "action", act: "performance-day", value: { yesterday: midnight(-1), today: midnight(0), tomorrow } });
+      timer = window.setTimeout(() => {
+        sendDay();
+        window.dispatchEvent(new Event("performance-day"));
+      }, tomorrow - now.getTime());
+    };
+    sendDay();
+    return () => window.clearTimeout(timer);
+  }, [dayEnabled]);
   // Mark the Reader for the bar's layout. A `:has()` selector here restyled the whole Reader on each key in the file editor.
   useLayoutEffect(() => {
     const layer = bar.current?.parentElement, reader = layer?.parentElement;
@@ -386,7 +407,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     onBlur={event => { if (open?.via !== "hover" && !bar.current?.contains(event.relatedTarget)) close(); }}>
     <div className="cb-member-strip-wrap">
       <div ref={strip} className="cb-member-strip" data-more-left={moreLeft || undefined} data-more-right={moreRight || undefined} onScroll={measure}>
-        <div ref={row} className="cb-member-row">{cards.map(member => <Capsule key={member.id} card={member} child={child} useNodeValue={useNodeValue}
+        <div ref={row} className="cb-member-row">{cards.map(member => <Capsule key={member.id} card={member} star={winner?.name === member.ref} child={child} useNodeValue={useNodeValue}
           aria-expanded={card === member}
           aria-controls={card === member ? detailId : undefined}
           onPointerEnter={event => { if (event.pointerType === "mouse" && open?.via !== "press") show(event.currentTarget, member.ref, "hover"); }}
@@ -418,7 +439,13 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     {card && <div ref={detail} className="cb-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
-      <MemberDetails card={card} popup detailId={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue} actions={<div className="cb-member-actions">
+      <MemberDetails card={card} popup detailId={peek?.ref === card.ref ? peek.id : undefined} child={child} useNodeValue={useNodeValue}
+        honour={winner?.name === card.ref && <div className="cb-member-detail-section cb-member-award">
+          <strong><Icon name="star" />Member of the day</strong>
+          <span>{number(winner.firstPass)} of {number(winner.merged)} merges passed their first review today.</span>
+          <button type="button" className="cb-link" onClick={() => command("open-performance")}>Open Performance</button>
+        </div>}
+        actions={<div className="cb-member-actions">
         {card.status === "running" && <DetailAction icon="steer" label={`Steer @${card.ref}'s current turn`} onClick={() => command("agent.steer")} />}
         <DetailAction icon="message" label={`Show only @${card.ref} in the stream`} pressed={card.watched} onClick={() => command("tray.open")} />
         <DetailAction icon="panel-right" label={`Open @${card.ref} in the side panel`} onClick={event => {
@@ -432,5 +459,5 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
   </section>;
 }
 
-export const memberBar: Renderer = { props: [], View: MemberBar };
+export const memberBar: Renderer = { props: ["memberOfDay"], View: MemberBar };
 export const memberDetailRoles = { "collab.view.member-details": { props: ["memberCard", "detail"], View: MemberSheet } };

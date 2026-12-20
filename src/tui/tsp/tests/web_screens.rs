@@ -794,6 +794,12 @@ fn sdk_web_screen_corpus() {
     filter.surface.browser = true;
     let view = filter.view_for_web(None, Instant::now(), &[]);
     save("browser-filter", record_view(&temp.path().join("browser-filter"), SurfaceOptions::inline(), view), "collab.view.composer.watch");
+    let mut performance = staged("spend").unwrap();
+    performance.surface.browser = true;
+    performance.surface.day_history.ready = true;
+    performance.on_msg(Msg::OpenPerformance);
+    let view = performance.view_for_web(None, Instant::now(), &[]);
+    save("browser-performance", record_view(&temp.path().join("browser-performance"), SurfaceOptions::inline(), view), "initialTab");
     for (name, marker) in [
         ("group", "task 31 is ready"),
         ("tasks", "Task panel: the board row"),

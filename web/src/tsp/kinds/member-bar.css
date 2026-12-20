@@ -120,6 +120,12 @@
 .cb-member-capsule:is([data-status="stopped"], [data-status="queued"]) .cb-member-name { color: var(--theme-muted); }
 .cb-member-avatar { position: relative; flex: none; }
 .cb-member-avatar > .cb-avatar { --av: var(--theme-space-16); --av-grid-size: var(--theme-space-10); }
+.cb-member-star { position: absolute; display: grid; inset: calc(-1 * var(--theme-space-4)) auto auto calc(-1 * var(--theme-space-5)); pointer-events: none; }
+.cb-member-star .ico { inline-size: var(--theme-space-10); block-size: var(--theme-space-10); }
+.cb-member-star, .cb-member-award strong { color: var(--theme-warning); }
+.cb-member-award strong { display: flex; align-items: center; gap: var(--theme-space-4); }
+.cb-member-award { display: grid; justify-items: start; gap: var(--theme-space-4); }
+.cb-member-award button { padding: 0; border: 0; background: none; font: inherit; color: var(--cb-c-accent); }
 .cb-member-capsule:is([data-waiting], [data-status="failed"]) .cb-member-avatar::after {
   content: ""; position: absolute; inset: calc(-1 * var(--theme-space-2)) calc(-1 * var(--theme-space-2)) auto auto;
   width: var(--theme-space-5); height: var(--theme-space-5); background: var(--member-ink); box-shadow: 0 0 0 1px var(--theme-page);

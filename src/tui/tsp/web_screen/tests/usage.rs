@@ -74,6 +74,39 @@ fn paper_kite_usage_tabs_scene() {
 }
 
 #[test]
+fn paper_kite_member_day_scene() {
+    let mut app = App::offline(&["cedar", "finch"]);
+    let db = app.hub.read(crate::store::Session::database);
+    for task in 1..=3 {
+        app.hub.post_about("collab", "merge", "Synthetic merge", &crate::store::About::of("cedar", Some(task), Some("merge.ok"))).unwrap();
+    }
+    let now = chrono::Utc::now().timestamp_millis();
+    app.surface.day_history = super::super::super::member_day::History::seed(&db, now).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root.path());
+    let at = Instant::now();
+    let initial = paper_kite_frame(&mut browser, &tab, &mut app, at, "memberOfDay");
+    let ack = |browser: &mut Browser, app: &mut App, stream: &[u8]| {
+        let wire = std::str::from_utf8(stream).unwrap();
+        let frame: Value = serde_json::from_str(wire.rsplit_once("\x1b_tsp;f;").unwrap().1.strip_suffix("\x1b\\").unwrap()).unwrap();
+        tab.ack(&frame);
+        wake_loop(browser, app, &events, |browser, _| browser.last_ack >= frame["s"].as_u64().unwrap());
+    };
+    ack(&mut browser, &mut app, &initial);
+    tab.event(json!({"ev":"action", "sf":"s1", "id":"layer.member-bar", "act":"performance-day",
+        "value":{"yesterday":now-90_000_000,"today":now-3_600_000,"tomorrow":now+82_800_000}}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.member_day.borrow().has_bounds());
+    let award = paper_kite_frame(&mut browser, &tab, &mut app, at, r#""firstPass":3"#);
+    ack(&mut browser, &mut app, &award);
+    tab.event(json!({"ev":"action", "sf":"s1", "id":"layer.member-bar", "act":"open-performance"}));
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.panel == Some((Panel::Spend, 0)));
+    let usage = paper_kite_frame(&mut browser, &tab, &mut app, at, r#""initialTab":"Performance""#);
+    for (name, stream) in [("initial", initial), ("award", award), ("usage", usage)] {
+        save_paper_kite(&format!("paper-kite-member-day-{name}"), &stream);
+    }
+}
+
+#[test]
 fn paper_kite_usage_chart_tern_scene() {
     let Some(dir) = paper_kite_dir() else { return };
     let mut app = scene();

@@ -1097,6 +1097,13 @@ impl Hub {
         about: &About,
     ) -> stoolap::Result<i64> {
         let id = st.next_msg;
+        let timed;
+        let about = if matches!(about.step.as_deref(), Some("merge.ok" | "review.back")) {
+            timed = About { recorded_at: Some(chrono::Utc::now()), ..about.clone() };
+            &timed
+        } else {
+            about
+        };
         let report = st.report.post_through(author, kind);
         if let Some((through, message_through)) = report {
             if !st.session.post_report(id, author, kind, body, through, message_through)? {

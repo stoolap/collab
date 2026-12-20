@@ -158,6 +158,9 @@ pub struct About {
     /// The other member: the reviewer a done or a check's pass wakes, the
     /// owner a review goes to, the member a review is handed to.
     pub whom: Option<String>,
+    /// For a live merge or review return, the same timestamp as messages.at.
+    #[serde(skip)]
+    pub recorded_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 impl About {
@@ -861,8 +864,15 @@ impl Session {
     }
 
     pub fn post(&self, id: i64, author: &str, kind: &str, body: &str, about: &About) -> Result<()> {
-        let About { actor, task, sha, step, whom } = about;
-        self.insert_msg.execute((id, author, kind, body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
+        let About { actor, task, sha, step, whom, recorded_at } = about;
+        if let Some(at) = recorded_at {
+            self.db.execute(
+                "INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom, at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+                (id, author, kind, body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref(), *at),
+            )?;
+        } else {
+            self.insert_msg.execute((id, author, kind, body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
+        }
         Ok(())
     }
 
@@ -872,7 +882,7 @@ impl Session {
             "UPDATE messages SET step = $1 WHERE step IN ('plan.review', 'plan.user', 'plan.member', 'plan.back') AND kind = 'plan' AND author = $2",
             (format!("plan.replaced:{id}"), author),
         )?;
-        let About { actor, task, sha, step, whom } = about;
+        let About { actor, task, sha, step, whom, .. } = about;
         self.insert_msg.execute_in(&mut tx, (id, author, "plan", body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
         tx.commit()
     }
@@ -1769,7 +1779,7 @@ fn recent(r: &Row) -> Recent {
 
 fn about(r: &Row, i: usize) -> About {
     let text = |at: usize| r.get(at).and_then(Value::as_str).map(str::to_owned);
-    About { actor: text(i), task: r.get(i + 1).and_then(Value::as_int64), sha: text(i + 2), step: text(i + 3), whom: text(i + 4) }
+    About { actor: text(i), task: r.get(i + 1).and_then(Value::as_int64), sha: text(i + 2), step: text(i + 3), whom: text(i + 4), recorded_at: None }
 }
 
 #[cfg(test)]

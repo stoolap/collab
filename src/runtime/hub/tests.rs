@@ -31,6 +31,23 @@ fn poll_cards_keep_votes_when_a_member_is_renamed_or_the_hub_reopens() {
 }
 
 #[test]
+fn member_day_live_notice_uses_its_stored_timestamp() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    hub.set_listener(send);
+    for (kind, step) in [("merge", "merge.ok"), ("review", "review.back")] {
+        let id = hub.post_about(SYSTEM, kind, "Synthetic notice", &About::of("ann", Some(1), Some(step))).unwrap();
+        let notice = receive.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut row = db.query("SELECT at FROM messages WHERE id = $1", (id,)).unwrap();
+        assert!(row.advance());
+        assert_eq!(row.current_row().get(0).and_then(stoolap::Value::as_timestamp), notice.about.recorded_at);
+        assert!(notice.about.recorded_at.is_some());
+    }
+}
+
+#[test]
 fn task_accept_stops_while_waiting_for_the_writer() {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();

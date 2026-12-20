@@ -628,6 +628,7 @@ impl App {
 
     pub(super) fn open_spend(&mut self) {
         let opening = !matches!(self.panel, Some((Panel::Spend, _)));
+        self.surface.performance_first = false;
         self.spend_detail = None;
         self.panel = Some((Panel::Spend, 0));
         self.read_codex_limits();

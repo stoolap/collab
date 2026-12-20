@@ -371,3 +371,32 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
     } finally { await appPage.close(); }
   }
 }
+
+export async function verifyMemberDay(base, browser, corpus, shots) {
+  const [initial, award, usage] = await Promise.all(["initial", "award", "usage"].map(name => readFile(join(corpus, `paper-kite-member-day-${name}.tsp`))));
+  for (const scheme of ["light", "dark"]) {
+    let respond;
+    const received = new Promise(resolve => { respond = resolve; });
+    await withScene(browser, base, initial, async (page, reader) => {
+      const plain = reader.getByRole("button", { name: /^@cedar, (?!.*member of the day)/ });
+      const before = await plain.boundingBox();
+      (await received).send(award);
+      const capsule = reader.getByRole("button", { name: /@cedar, .*member of the day/ });
+      const card = reader.getByRole("group", { name: "@cedar details" });
+      await capsule.waitFor();
+      assert.deepEqual(await capsule.boundingBox(), before, "the star does not move or resize the member capsule");
+      await capsule.click();
+      await card.getByText("3 of 3 merges passed their first review today.").waitFor();
+      assert.equal(await reader.locator(".cb-member-star").count(), 1);
+      await page.screenshot({ path: join(shots, `usage-member-star-${scheme}.png`) });
+      await card.getByRole("button", { name: "Open Performance" }).click();
+      await reader.getByRole("dialog", { name: "Usage" }).getByRole("tab", { name: "Performance", selected: true }).waitFor();
+    }, scheme, 1, { onAction(event, socket) {
+      if (event.act === "performance-day") {
+        assert.equal(event.id, "layer.member-bar");
+        assert.ok(event.value.yesterday < event.value.today && event.value.today < event.value.tomorrow);
+        respond(socket);
+      } else if (event.act === "open-performance") socket.send(usage);
+    } });
+  }
+}
