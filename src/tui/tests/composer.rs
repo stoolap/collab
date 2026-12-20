@@ -365,6 +365,49 @@ fn uses_lists_the_commands_used_most_first_then_those_never_used() {
 }
 
 #[test]
+fn command_use_keeps_the_snapshot_and_the_plain_detail() {
+    use super::super::history::{CommandUse, USES_TOPIC};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths.data = dir.path().to_path_buf();
+    app.uses();
+    let empty = CommandUse::from_entry(app.entries.last().unwrap()).unwrap();
+    assert!(empty.used.is_empty());
+    assert_eq!(empty.never, COMMANDS.iter().map(|(c, _)| c.split_whitespace().next().unwrap()).collect::<Vec<_>>());
+    for name in ["/help", "/status", "/model", "/login", "/stop", "/copy", "/recap", "/check", "/quit", "/context", "/task", "/assign"] {
+        app.used(name);
+    }
+    app.used("/status");
+    app.uses();
+    let report = CommandUse::from_entry(app.entries.last().unwrap()).unwrap();
+    assert_eq!(report.used[..3], [("/status".into(), 2), ("/help".into(), 1), ("/model".into(), 1)]);
+    assert_eq!(report.ranked().len(), 10);
+    assert_eq!(report.used[10..], [("/task".into(), 1), ("/assign".into(), 1)]);
+    assert_eq!(report.share(1), 0.5);
+    assert_eq!(report.never[0], "/poll");
+    let legacy = "Used: /stop 1\nNever used: /help";
+    app.info(legacy.into());
+    app.keep().unwrap();
+
+    let mut next = super::app();
+    next.paths.data = dir.path().to_path_buf();
+    assert!(next.restore());
+    let index = next.entries.iter().rposition(|e| e.topic == USES_TOPIC).unwrap();
+    let restored = CommandUse::from_entry(&next.entries[index]).unwrap();
+    assert_eq!(restored.used, report.used);
+    assert_eq!(restored.never, report.never);
+    assert!(next.entries.iter().any(|e| e.text == legacy && CommandUse::from_entry(e).is_none()));
+
+    next.detail = Some((index, 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
+    term.draw(|f| next.draw(f)).unwrap();
+    let screen = preview::buffer_text(term.backend().buffer(), false);
+    assert!(screen.contains("Used: /status 2"), "{screen}");
+    assert!(!screen.contains(r#"{"used""#), "{screen}");
+}
+
+#[test]
 fn pasted_images_with_the_same_name_keep_their_own_paths() {
     let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
     let paths = dirs.each_ref().map(|dir| dir.path().join("screen.png"));

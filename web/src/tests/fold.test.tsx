@@ -26,6 +26,23 @@ test("a work run times the answer, adds the lines and leaves its opening thought
   expect(sent).toHaveLength(sentBefore);
 });
 
+test("the Command use card stays visible after a collapsed tool step", () => {
+  const { node, frame } = fixture(recording);
+  frame(2, [
+    ["add", "uses-tool", "main", null, { id: "uses-tool", k: "tool", p: { title: "List files", status: "done" }, c: [
+      { id: "uses-output", k: "text", p: { text: "src" } },
+    ] }],
+    ["add", "uses", "main", null, { id: "uses", k: "col", p: { role: "collab.view.uses" }, c: [
+      { id: "uses-card", k: "card", p: { head: "Command use" }, c: [
+        { id: "uses-scope", k: "text", p: { text: "Kept on this machine only" } },
+      ] },
+    ] }],
+  ]);
+  expect(node("uses-tool").querySelector(".cb-tool-body")?.hasAttribute("hidden")).toBe(true);
+  expect(node("uses").classList.contains("cb-folded")).toBe(false);
+  expect(node("uses").textContent).toContain("Command use");
+});
+
 test("work off bypasses grouping and the optional thought fold chains finished sections", async () => {
   const bare = fixture(recording, undefined, { foldWork: false });
   expect(bare.shadow.querySelector(".cb-work-head")).toBeNull();

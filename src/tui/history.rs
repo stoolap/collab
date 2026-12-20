@@ -19,6 +19,35 @@ use super::*;
 mod inbox;
 pub(super) use inbox::InboxHistory;
 
+pub(super) const USES_TOPIC: &str = "uses";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct CommandUse {
+    pub(super) used: Vec<(String, i64)>,
+    pub(super) never: Vec<String>,
+}
+
+impl CommandUse {
+    pub(super) const RANKED: usize = 10;
+
+    pub(super) fn from_entry(entry: &Entry) -> Option<Self> {
+        (entry.kind == Kind::Info && entry.topic == USES_TOPIC).then(|| serde_json::from_str(&entry.detail).ok()).flatten()
+    }
+
+    pub(super) fn ranked(&self) -> &[(String, i64)] {
+        &self.used[..self.used.len().min(Self::RANKED)]
+    }
+
+    pub(super) fn share(&self, count: i64) -> f64 {
+        let peak = self.used.first().map_or(1, |(_, n)| (*n).max(1));
+        (count as f64 / peak as f64).clamp(0.0, 1.0)
+    }
+
+    pub(super) fn count_width(&self) -> usize {
+        self.used.first().map_or(1, |(_, n)| n.to_string().len())
+    }
+}
+
 impl App {
     fn push(&mut self, mut e: Entry) -> usize {
         // no key on screen; the person's own message keeps its detail, which
@@ -252,13 +281,26 @@ impl App {
     /// /uses: what the person used, the most first, then the commands
     /// never used.
     pub(super) fn uses(&mut self) {
-        let uses = match self.hub.write(|s| s.uses()) {
+        let mut used = match self.hub.write(|s| s.uses()) {
             Ok(u) => u,
             Err(e) => return self.error(format!("database error: {e}")),
         };
-        let used = uses.iter().map(|(name, n)| format!("{name} {n}")).collect::<Vec<_>>().join(" · ");
-        let never: Vec<&str> = COMMANDS.iter().filter_map(|(c, _)| c.split(' ').next()).filter(|c| !uses.iter().any(|(name, _)| name == c)).collect();
-        self.info(format!("Used: {used}\nNever used: {}", never.join(", ")));
+        let commands = || COMMANDS.iter().filter_map(|(c, _)| c.split(' ').next());
+        let rank = |name: &str| commands().position(|c| c == name).unwrap_or(usize::MAX);
+        used.sort_by(|(a, na), (b, nb)| nb.cmp(na).then_with(|| rank(a).cmp(&rank(b))).then_with(|| a.cmp(b)));
+        let never = commands().filter(|c| !used.iter().any(|(name, _)| name == c)).map(str::to_owned).collect();
+        let report = CommandUse { used, never };
+        let plain = report.used.iter().map(|(name, n)| format!("{name} {n}")).collect::<Vec<_>>().join(" · ");
+        let text = format!("Used: {plain}\nNever used: {}", report.never.join(", "));
+        let detail = match serde_json::to_string(&report) {
+            Ok(detail) => detail,
+            Err(e) => {
+                crate::log!("collab: encoding command use: {e}");
+                return self.info(text);
+            }
+        };
+        let ix = self.entry(SYSTEM, None, Kind::Info, text, detail);
+        self.entries[ix].topic = USES_TOPIC.into();
     }
 
     /// A notice of collab's own release, as omp's: "update", a newer one

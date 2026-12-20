@@ -17,10 +17,11 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use unicode_width::UnicodeWidthChar;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use tern_sdk::ui::Token;
 
+use super::history::{CommandUse, USES_TOPIC};
 use super::tsp::{
     EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, prepared, presence, shot_of,
     thought_head, tool_line,
@@ -447,6 +448,44 @@ impl App {
                     usage.push(Span::styled(url, Style::default().fg(Color::Cyan)));
                     lines.push(Line::from(usage));
                 }
+            }
+            Kind::Info if e.topic == USES_TOPIC => {
+                let report = CommandUse::from_entry(e)?;
+                let strong = Style::default().add_modifier(Modifier::BOLD);
+                let mut first = head("ℹ", dim);
+                first.push(Span::styled("Command use", strong));
+                lines.push(Line::from(first));
+                let row = |mut spans: Vec<Span<'static>>| {
+                    spans.splice(..0, [pad(), Span::styled("│ ", dim)]);
+                    Line::from(spans)
+                };
+                let w = body_w.saturating_sub(2);
+                let text = |text: &str, style| row(vec![Span::styled(cut(text, w), style)]);
+                let wrap = |text: String| super::render::wrap(&text, w.max(1)).into_iter().map(|line| row(vec![Span::styled(line, dim)]));
+                lines.push(text("Kept on this machine only", dim));
+                lines.push(text("Used", strong));
+                if report.used.is_empty() {
+                    lines.push(text("No command used yet", dim));
+                }
+                let digits = report.count_width();
+                let room = w.saturating_sub(digits + 2);
+                let names = report.ranked().iter().map(|(name, _)| name.width()).max().unwrap_or(0).min(room.div_ceil(2));
+                let bar = room.saturating_sub(names).min(20);
+                for (name, n) in report.ranked() {
+                    let name = cut(name, names);
+                    let filled = (report.share(*n) * bar as f64).round() as usize;
+                    lines.push(row(vec![
+                        Span::raw(format!("{name}{} ", " ".repeat(names.saturating_sub(name.width())))),
+                        Span::styled("▄".repeat(filled), Style::default().fg(Color::Cyan)),
+                        Span::styled("▄".repeat(bar - filled), dim),
+                        Span::raw(format!(" {n:>digits$}")),
+                    ]));
+                }
+                if report.used.len() > CommandUse::RANKED {
+                    lines.extend(wrap(report.used[CommandUse::RANKED..].iter().map(|(name, n)| format!("[{name} {n}]")).collect::<Vec<_>>().join(" ")));
+                }
+                lines.push(text(&format!("Never used ({})", report.never.len()), strong));
+                lines.extend(wrap(report.never.iter().map(|name| format!("[{name}]")).collect::<Vec<_>>().join(" ")));
             }
             Kind::Text if e.fold => {
                 if super::md::inline_fits(&e.text, super::CLOSING_NOTE_WIDTH) {

@@ -374,7 +374,7 @@ impl App {
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
             let area = room;
-            let body = if e.detail.is_empty() && e.diff.is_empty() { &e.text } else { &e.detail };
+            let body = if e.topic == super::history::USES_TOPIC || e.detail.is_empty() && e.diff.is_empty() { &e.text } else { &e.detail };
             let w = area.width.saturating_sub(2) as usize;
             let text: Text = match e.kind {
                 Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into(),

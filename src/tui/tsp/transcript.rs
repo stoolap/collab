@@ -16,6 +16,42 @@
 //! its line on the rail.
 
 use super::*;
+use crate::tui::history::{CommandUse, USES_TOPIC};
+
+fn command_use_card(report: CommandUse, key: u64, web: bool) -> Node<Msg> {
+    let width = report.count_width();
+    let mut card = ui::card()
+        .key("card")
+        .head("Command use")
+        .child(ui::text(ui::span("Kept on this machine only").style(ui::Token::Dim)).key("scope"))
+        .child(ui::text(ui::span("Used").style(ui::Token::Strong)).key("used"));
+    if report.used.is_empty() {
+        card = card.child(ui::text(ui::span("No command used yet").style(ui::Token::Dim)).key("empty"));
+    }
+    for (i, (name, n)) in report.ranked().iter().enumerate() {
+        let row = ui::row()
+            .key(format!("rank.{i}"))
+            .gap(ui::Gap::Md)
+            .child(ui::text(ui::span(name.to_owned()).style(ui::Token::Code)).key("name"))
+            .child(ui::meter().key("bar").style(ui::MeterStyle::Bar).size(ui::Size::Sm).value(report.share(*n)))
+            .child(ui::text(format!("{n:>width$}")).key("count").prop("shrink", 0));
+        card = card.child(if web { row.role("collab.view.uses.rank") } else { row });
+    }
+    if report.used.len() > CommandUse::RANKED {
+        card = card.child(
+            ui::row()
+                .key("more")
+                .gap(ui::Gap::Sm)
+                .wrap(true)
+                .children(report.used.into_iter().skip(CommandUse::RANKED).enumerate().map(|(i, (name, n))| ui::badge(format!("{name} {n}")).key(i))),
+        );
+    }
+    let card = card
+        .child(ui::text(ui::span(format!("Never used ({})", report.never.len())).style(ui::Token::Strong)).key("never"))
+        .child(ui::row().key("never-names").gap(ui::Gap::Sm).wrap(true).children(report.never.into_iter().enumerate().map(|(i, name)| ui::badge(name).key(i))));
+    let wrapper = ui::col().key(key).child(card);
+    if web { wrapper.role("collab.view.uses").into() } else { wrapper.into() }
+}
 
 /// A message with Tern's native copy button.
 pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
@@ -730,6 +766,10 @@ impl App {
                         .map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))),
                 )
                 .into(),
+            Kind::Info if e.topic == USES_TOPIC => match CommandUse::from_entry(e) {
+                Some(report) => command_use_card(report, e.serial, self.surface.browser),
+                None => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).into(),
+            },
             // the color is the span's: tern draws no text's tone in the stream;
             // collab's word dim as its quiet notices, its errors red
             Kind::Info => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice").into(),
