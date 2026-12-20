@@ -21,7 +21,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     accept: [{ line: "Keep the Tern frame the same." }, { line: "$ cargo nextest run", passed: row.state === "merged" }],
     history: [{ id: 19, actor: "cedar", step: "claim", at }, { id: 18, actor: "maple", step: "task", at: at - 780 }],
     parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait }) => ({ id, parent, title, state, owner, wait })) : [],
-    actions: row.state === "review" ? ["approve", "send-back", "export", "copy"] : ["assign", "export", "copy"],
+    actions: ["export", "copy", ...(row.state === "review" ? ["approve", "send-back"] : row.state === "open" && !row.wait ? ["assign"] : [])],
   });
   const strip = `${layer}.member-bar.tasks`;
   const checklist = { id: strip, k: "checklist", p: { taskLinks: true, mode: "topbar", phases: [{ id: "tasks", items: [
