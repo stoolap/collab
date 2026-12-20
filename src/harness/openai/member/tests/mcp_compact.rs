@@ -167,3 +167,50 @@ fn stop_during_mcp_discovery_keeps_the_old_list_and_items() {
     f.reopen();
     assert_eq!(f.items.iter().map(|item| item.get()).collect::<Vec<_>>(), old_items);
 }
+
+#[test]
+fn a_stopped_offer_reports_a_locked_approval_withdrawal_once() {
+    let (url, _) = server(vec![Some(answer("stopped summary")), Some(answer("kept summary"))]);
+    let mut f = Fixture::new(&url);
+    let old_tool = echo();
+    let changed = json!([{"name": old_tool.name, "description": "Changed", "inputSchema": old_tool.input_schema}]);
+    let (mcp_url, _) = serve(move |req| {
+        let request = req.json();
+        if request["method"] != "tools/list" {
+            return recorded("call_json")(req);
+        }
+        let body = json!({"jsonrpc":"2.0", "id":request["id"], "result":{"tools":changed}}).to_string();
+        Some(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes())
+    });
+    mcp_config::save(&f.mcp, "fixture", &mcp_url, None, std::slice::from_ref(&old_tool)).unwrap();
+    let server = mcp_config::read(&f.mcp, "fixture").unwrap().unwrap();
+    mcp_config::allow_always(&f.mcp, "fixture", server.registration(), &old_tool.name, &mcp_config::fingerprint(&old_tool), || Ok(())).unwrap();
+
+    // Discovery visits fixture before zstop. Interrupt only the first offer.
+    let stop = Arc::new(AtomicBool::new(false));
+    let during = stop.clone();
+    let first = AtomicBool::new(true);
+    let (stop_url, _) = serve(move |req| {
+        if first.swap(false, Ordering::AcqRel) {
+            during.store(true, Ordering::Release);
+            return None;
+        }
+        recorded("call_json")(req)
+    });
+    mcp_config::save(&f.mcp, "zstop", &stop_url, None, &[old_tool]).unwrap();
+    let lock = std::fs::File::options().read(true).write(true).open(f.mcp.join(".lock")).unwrap();
+    lock.try_lock().unwrap();
+    let old = f.own.store.prompt_of("s1").unwrap();
+    let old_items = f.items.iter().map(|item| item.get().to_owned()).collect::<Vec<_>>();
+    let warning = |e: &&AgentEvent| matches!(e, AgentEvent::McpNotice(note) if note.contains("collab mcp-server revoke fixture fixture_echo"));
+    let stopped = f.run(None, &stop);
+    assert_eq!(stopped.iter().filter(warning).count(), 1);
+    assert!(!stopped.iter().any(|e| matches!(e, AgentEvent::Compacted { .. } | AgentEvent::CompactedTools(_))));
+    f.reopen();
+    assert_eq!(f.own.store.prompt_of("s1").unwrap(), old);
+    assert_eq!(f.items.iter().map(|item| item.get()).collect::<Vec<_>>(), old_items);
+    stop.store(false, Ordering::Release);
+    let kept = f.run(None, &stop);
+    assert_eq!(kept.iter().filter(warning).count(), 0);
+    assert!(kept.iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+}

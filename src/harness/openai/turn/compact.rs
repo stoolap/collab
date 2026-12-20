@@ -345,12 +345,19 @@ impl Member<'_> {
         // instructions and tools as they are now, kept with the items or
         // neither
         let web = has_web(self.specs) && web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
-        let offer = match self.mcp {
+        let mut offer = match self.mcp {
             Some(dir) if !self.store.mcp_refused(&self.session).map_err(|e| format!("collab cannot read the session's MCP refusal: {e}"))? => {
                 Some(crate::mcp_tools::offer(dir, crate::mcp_tools::OPENAI, self.stop))
             }
             _ => None,
         };
+        // A withdrawal already took effect during discovery. Its warning
+        // must reach the person even if the new offer is not kept.
+        if let Some(offer) = &mut offer {
+            for notice in offer.notices.drain(..) {
+                emit(AgentEvent::McpNotice(notice));
+            }
+        }
         if self.stop.load(Ordering::Acquire) {
             return Err(String::new());
         }
@@ -391,9 +398,6 @@ impl Member<'_> {
         }
         if let Some(mut offer) = offer {
             self.tools.report_mcp_changes(&mut offer);
-            for notice in offer.notices {
-                emit(AgentEvent::McpNotice(notice));
-            }
             for note in offer.notes {
                 emit(AgentEvent::Text(format!("[collab] {note}\n")));
             }
