@@ -118,8 +118,12 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
       const page = new DOMParser().parseFromString(html, 'text/html');
       page.querySelectorAll('script').forEach(script => script.remove());
       page.documentElement.style.colorScheme = ${JSON.stringify(dark ? "dark" : "light")};
-      page.querySelector('#pair').hidden = page.querySelector('#offer').hidden = false;
-      page.querySelector('#status').textContent = 'Enter the code shown in Collab.';
+      page.querySelector('#connection').dataset.state = 'other-tab';
+      const title = page.querySelector('#connection-title');
+      title.textContent = 'This group is open in another tab';
+      title.hidden = false;
+      page.querySelector('#connection-message').hidden = true;
+      page.querySelector('#connection-reload').hidden = page.querySelector('#offer').hidden = false;
       page.querySelector('#offer-text').textContent = 'Show system notifications?';
       const iframe = document.createElement('iframe');
       iframe.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;border:0';
@@ -128,7 +132,7 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
     })()`);
     try {
       if (shots) await capture(`accent-live-${dark ? "dark" : "light"}`);
-      for (const selector of ["#pair button", "#offer-on"]) results.push([selector, await sample(selector, true)]);
+      for (const selector of ["#connection-reload", "#offer-on"]) results.push([selector, await sample(selector, true)]);
     } finally {
       await evaluate("document.querySelector('iframe').remove()");
     }
