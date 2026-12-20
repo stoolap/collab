@@ -50,6 +50,16 @@ fn list(home: &Path, dir: &Path) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+#[test]
+fn resource_lock_help_explains_the_inherited_descriptor_and_lifetime() {
+    let out = Command::new(env!("CARGO_BIN_EXE_collab")).args(["help", "lock"]).output().unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.lines().count() <= 6, "{help}");
+    assert!(help.contains("even if children keep running"), "{help}");
+    assert!(help.contains("close or reuse the inherited lock descriptor can release the lock early and are not supported"), "{help}");
+}
+
 fn long(home: &Path, dir: &Path, who: &str) -> ChildGuard {
     ChildGuard(cli(home, dir).env("COLLAB_MEMBER", who).args(["lock", "cargo", "--", "sh", "-c", "exec sleep 9"]).spawn().unwrap())
 }

@@ -380,6 +380,7 @@ collab locks              # list current holders under COLLAB_HOME (Linux/macOS)
 
 Use a harness background job if lock wait plus work can exceed its foreground timeout.
 The lock ends when the executed command exits, even if it leaves children running.
+Commands that close or reuse the inherited lock descriptor can release the lock early and are not supported.
 For several steps under one lock, use `collab lock build -- sh -c 'cargo fmt --check && cargo nextest run'`.
 
 `collab serve` runs the group without a screen and starts no members;

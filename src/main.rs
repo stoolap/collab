@@ -269,11 +269,11 @@ example:
         "lock",
         "run a command with a named resource lock",
         "usage: collab lock NAME -- COMMAND [ARGS ...]\n\
-         Linux/macOS: wait for NAME under COLLAB_HOME and hold it until COMMAND ends.\n\
+         Linux/macOS: wait for NAME under COLLAB_HOME. Run collab locks to see the holders.\n\
          Use a harness background job if waiting plus work can exceed the foreground timeout.\n\
-         Only COMMAND holds the lock; it drops the lock if it exits before its children.\n\
-         Example: collab lock build -- sh -c 'cargo fmt --check && cargo nextest run'\n\
-         Run collab locks to see the holders.",
+         The lock ends when COMMAND exits, even if children keep running.\n\
+         Commands that close or reuse the inherited lock descriptor can release the lock early and are not supported.\n\
+         Example: collab lock build -- sh -c 'cargo fmt --check && cargo nextest run'",
     ),
     (
         "Tools",
