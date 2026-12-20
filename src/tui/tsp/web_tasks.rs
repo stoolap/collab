@@ -46,10 +46,14 @@ struct List {
 
 impl Cache {
     pub(in crate::tui) fn posted(&mut self, post: &Posted) {
-        if self.detail.as_ref().is_some_and(|(detail, _)| post.about.task == Some(detail.task.id)) {
+        let task_changed = matches!(post.kind.as_str(), "task" | "claim" | "assign" | "done" | "check" | "review" | "merge" | "drop" | "leave");
+        if self.detail.as_ref().is_some_and(|(detail, _)| {
+            let Some(id) = post.about.task else { return false };
+            id == detail.task.id || task_changed && (detail.parts.iter().any(|part| part.id == id) || added_part_of(post, id) == Some(detail.task.id))
+        }) {
             self.detail = None;
         }
-        if matches!(post.kind.as_str(), "task" | "claim" | "assign" | "done" | "check" | "review" | "merge" | "drop" | "poll" | "plan" | "metric") {
+        if task_changed || matches!(post.kind.as_str(), "poll" | "plan" | "metric") {
             self.list = None;
         }
     }
@@ -57,6 +61,18 @@ impl Cache {
     pub(in crate::tui) fn clear(&mut self) {
         *self = Self::default();
     }
+}
+
+// The built-in add_task notice places the parent before the title. Read it
+// only for a new task, so no per-notice database lookup is needed.
+fn added_part_of(post: &Posted, id: i64) -> Option<i64> {
+    if post.kind != "task" || post.author != crate::runtime::hub::SYSTEM || post.about.step.is_some() {
+        return None;
+    }
+    let (_, rest) = post.body.split_once(" added task ")?;
+    let (task, rest) = rest.split_once(" (part of ")?;
+    (task.parse().ok() == Some(id)).then_some(())?;
+    rest.split_once(')')?.0.parse().ok()
 }
 
 fn action_id(action: &tern_sdk::wire::Action) -> i64 {
@@ -223,8 +239,7 @@ impl App {
             .map(|line| json!({"line":super::super::secrets::mask(line),"passed":detail.passed_commands.contains(line)}))
             .collect::<Vec<_>>();
         let history = detail.history.iter().map(|e| json!({"id":e.id,"at":e.at,"actor":e.actor,"step":e.step.as_ref().unwrap_or(&e.kind)})).collect::<Vec<_>>();
-        let parts =
-            detail.parts.iter().map(|part| json!({"id":part.id,"title":super::super::secrets::mask(&part.title),"state":part.status})).collect::<Vec<_>>();
+        let parts = detail.parts.iter().map(|part| self.web_task_row(part, None, &[])).collect::<Vec<_>>();
         let measurements = detail.measurements.iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>();
         let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
         let owner_role = task.owner.as_deref().and_then(|owner| self.hub.role(owner)).map(|role| role.name());
@@ -404,5 +419,42 @@ mod tests {
             app.on_msg(Msg::Send(format!("{draft}Read the result.")));
             assert_eq!(app.hub.read(|s| s.task(1)).unwrap().unwrap().0, expected);
         }
+    }
+
+    #[test]
+    fn web_tasks_refresh_open_parent_for_its_parts_only() {
+        let mut app = crate::tui::tests::app();
+        app.surface.browser = true;
+        let mut body = String::new();
+        let parent = app.hub.add_task("Parent", "alice", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+        app.on_msg(Msg::WebTask(Action::Detail(parent)));
+        let read = |app: &App| app.web_tasks_panel("").to_json()["c"][0]["p"]["detail"]["parts"].clone();
+        assert_eq!(read(&app), json!([]));
+        let post = |app: &mut App, kind: &str, id, body: &str| {
+            app.surface.web_tasks.get_mut().posted(&Posted {
+                id: 100,
+                author: crate::runtime::hub::SYSTEM.into(),
+                kind: kind.into(),
+                body: body.into(),
+                mentions: Vec::new(),
+                about: About::of("alice", Some(id), None),
+            });
+        };
+        let other = app.hub.add_task("Unrelated (part of 1)", "alice", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+        post(&mut app, "task", other, &body);
+        assert!(app.surface.web_tasks.get_mut().detail.is_some());
+        let part = app.hub.add_task("Part", "alice", Some(parent), &[], i64::MAX, &mut body).unwrap().unwrap();
+        post(&mut app, "task", part, &body);
+        assert!(app.surface.web_tasks.get_mut().detail.is_none());
+        assert_eq!(read(&app)[0]["state"], "open");
+        app.hub.write(|s| s.claim(part, "alice", &mut body)).unwrap();
+        post(&mut app, "claim", part, &body);
+        let parts = read(&app);
+        assert_eq!(parts[0]["state"], "work");
+        assert_eq!(parts[0]["owner"]["name"], "alice");
+        app.hub.write(|s| s.done(part, "alice", None, None, &mut body)).unwrap();
+        post(&mut app, "done", part, &body);
+        assert_eq!(read(&app)[0]["state"], "done");
+        assert_eq!(app.surface.task_detail, Some(parent));
     }
 }

@@ -76,7 +76,7 @@ pub struct PanelTaskDetail {
     pub handoff: Option<String>,
     pub accept: Vec<String>,
     pub passed_commands: Vec<String>,
-    pub parts: Vec<Part>,
+    pub parts: Vec<PanelTask>,
     pub history: Vec<PanelTaskEvent>,
     pub earlier: i64,
     pub measurements: Vec<Measured>,
@@ -268,7 +268,13 @@ impl Session {
             _ => Vec::new(),
         };
         let mut parts = Vec::new();
-        self.all_parts(id, &mut parts)?;
+        let mut children = self.db.query(&format!("{SUMMARY} WHERE t.parent = $1 ORDER BY t.id"), (id,))?;
+        while children.advance() {
+            parts.push(PanelTask::of(children.current_row()));
+        }
+        if let Some(err) = children.error() {
+            return Err(err);
+        }
         let mut history = Vec::new();
         let mut events = self.db.query(&format!("{EVENT} WHERE task = $1 ORDER BY id DESC LIMIT 50"), (id,))?;
         while events.advance() {

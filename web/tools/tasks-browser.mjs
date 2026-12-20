@@ -20,7 +20,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
     now: row.state === "work" ? { label: "Edit src/tui/tsp/board.rs", at: at + 60, steps: 41, requests: 38, input: 3_700_000, output: 9000 } : undefined,
     accept: [{ line: "Keep the Tern frame the same." }, { line: "$ cargo nextest run", passed: row.state === "merged" }],
     history: [{ id: 19, actor: "cedar", step: "claim", at }, { id: 18, actor: "maple", step: "task", at: at - 780 }],
-    parts: row.id === 2 ? list.filter(part => part.parent === 2) : [],
+    parts: row.id === 2 ? list.filter(part => part.parent === 2).map(({ id, parent, title, state, owner, wait }) => ({ id, parent, title, state, owner, wait })) : [],
     actions: row.state === "review" ? ["approve", "send-back", "export", "copy"] : ["assign", "export", "copy"],
   });
   const strip = `${layer}.member-bar.tasks`;
@@ -74,6 +74,11 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
           const scroll = ${root}.querySelector('.cb-tasks-scroll'), track = scroll.querySelector('.cb-task-stages');
           return [scroll.scrollWidth === scroll.clientWidth, track.children.length, track.scrollWidth === track.clientWidth];
         })()`), [true, 5, true], `${width}px ${theme} ${scene}`);
+        if (scene === "parent") {
+          const part = await evaluate(`${root}.querySelector('[data-task-row="3"]').textContent`);
+          assert.match(part, /In work.*cedar/);
+          assert.doesNotMatch(part, /no owner/);
+        }
         if (shots) await capture(`tasks-${scene}-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
       }
       if (width === 1440) {
