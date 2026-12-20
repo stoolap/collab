@@ -39,12 +39,12 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const live = await geometry();
       assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
       console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
-      // The footer lines up with the `Worked` tool row above it and keeps its 18 px spinner.
+      // The footer lines up with the `Worked` tool row above it.
       const linesUp = async where => {
         const edges = await footer.evaluate(el => {
           const head = el.previousElementSibling.querySelector(".cb-tool-head"), box = head.getBoundingClientRect();
           const row = [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
-          const spin = el.querySelector('[data-role="collab.spin"]');
+          const spin = el.querySelector('[data-role="collab.view.working.mark"] svg');
           const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="collab.view.working"]');
           const label = type.querySelector('[data-role="collab.view.working.label"]');
           const sizes = selectors => selectors.map(selector => {
@@ -53,14 +53,14 @@ export async function verifyActivity(base, browser, corpus, shots) {
           });
           return { row, spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
             end: last.right, fits: label.clientWidth === label.scrollWidth,
-            labels: sizes(['[data-role="collab.view.working.label"]', '[data-role="collab.view.working.sep"]', '[data-role="collab.checks"] .cb-text', '.cb-background-mark > span:last-child']),
+            labels: sizes(['[data-role="collab.view.working.label"]', '[data-role="collab.checks"] .cb-text', '.cb-background-mark > span:last-child']),
             times: sizes(['[data-role="collab.view.working"] .cb-elapsed', '[data-role="collab.checks"] .cb-elapsed']) };
         });
         assert.ok(edges.fits, `the full working count fits ${where}`);
         assert.ok(Math.abs(edges.spin - edges.row[0]) <= 0.5, `the spinner starts at the stream rows' left edge ${where}: ${edges.spin} vs ${edges.row[0]}`);
         assert.ok(Math.abs(edges.end - edges.row[1]) <= 0.5, `the footer ends at the stream rows' right edge ${where}: ${edges.end} vs ${edges.row[1]}`);
-        assert.equal(edges.spinSize, 18, `the spinner keeps its size ${where}`);
-        assert.deepEqual(edges.labels, Array(4).fill(width === 390 ? "14px/20px" : "15px/22px"), `activity label type ${where}`);
+        assert.equal(edges.spinSize, width === 390 ? 20 : 22, `the working mark keeps its size ${where}`);
+        assert.deepEqual(edges.labels, Array(3).fill(width === 390 ? "14px/20px" : "15px/22px"), `activity label type ${where}`);
         assert.deepEqual(edges.times, Array(2).fill(width === 390 ? "13px/18px" : "14px/22px"), `activity elapsed type ${where}`);
         console.log(`Chromium: the stream footer spans ${edges.row[0]}–${edges.row[1]} px ${where}`);
       };
@@ -78,29 +78,46 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, await stream.elementHandle());
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
-      const markSpace = await button.evaluate((el, width) => {
+      const markSpace = () => button.evaluate(el => {
+        const row = el.closest('[data-role="collab.view.stream.activity"]');
+        const working = row.querySelector('[data-role="collab.view.working"]');
+        const label = working.querySelector('[data-role="collab.view.working.label"]');
+        const end = () => [...working.children].findLast(node => node.getClientRects().length).getBoundingClientRect().right;
+        const checkParts = [...row.querySelectorAll('[data-role="collab.checks"], [data-role="collab.checks"] :is(.track, .cb-text, .cb-elapsed)')];
         const read = () => {
           const style = getComputedStyle(el);
-          const working = el.closest('[data-role="collab.view.stream.activity"]').querySelector('[data-role="collab.view.working"]');
+          const icon = el.querySelector('svg');
           return { padding: [style.paddingInlineStart, style.paddingInlineEnd, style.paddingBlockStart, style.paddingBlockEnd],
-            gap: el.querySelector('svg').getBoundingClientRect().left - working.getBoundingClientRect().right };
+            gap: el.getBoundingClientRect().left - end(), iconGap: icon.getBoundingClientRect().left - end(),
+            checks: checkParts.map(node => node.getBoundingClientRect().toJSON()) };
         };
         const actual = read();
-        if (width <= 480) return { actual };
-        // Restore the old padding and margin on the same scene to compare the icon's position.
-        el.style.paddingInline = 'var(--theme-space-6)';
-        el.style.marginInlineStart = '0';
-        try { return { actual, before: read() }; }
+        if (innerWidth <= 480) return { actual };
+        // Restore the old margin in the same frame, so the elapsed text cannot change between readings.
+        el.style.marginInlineStart = 'calc(var(--theme-space-6) - var(--theme-space-12))';
+        const before = read();
+        el.style.removeProperty('margin-inline-start');
+        const sep = working.querySelector('[data-role="collab.view.working.sep"]');
+        label.hidden = sep.hidden = true;
+        try { return { actual, before, elapsedGap: read().gap }; }
         finally {
-          el.style.removeProperty('padding-inline');
-          el.style.removeProperty('margin-inline-start');
+          label.hidden = sep.hidden = false;
         }
-      }, width);
+      });
+      const { actual, before, elapsedGap } = await markSpace();
       const pad = width > 480 ? "12px" : "4px";
-      assert.deepEqual(markSpace.actual.padding, [pad, pad, "4px", "4px"], `mark padding at ${width}px`);
-      if (markSpace.before) {
-        console.log(`Chromium: mark icon after working text (${scheme}): ${markSpace.before.gap}px → ${markSpace.actual.gap}px`);
-        assert.ok(Math.abs(markSpace.actual.gap - markSpace.before.gap) <= 1, "mark icon stays in place");
+      assert.deepEqual(actual.padding, [pad, pad, "4px", "4px"], `mark padding at ${width}px`);
+      if (before) {
+        assert.equal(actual.gap, 8, "fill starts 8 px after the working text");
+        assert.equal(elapsedGap, 8, "fill starts 8 px after elapsed time when it is last");
+        assert.ok(actual.iconGap <= 20, "the icon stays within 20 px of the text at rest");
+        assert.deepEqual(actual.checks, before.checks, "right-hand check and progress geometry stays put");
+        console.log(`Chromium: background mark fill gap ${before.gap}px → ${actual.gap}px (${scheme}); check and progress rects unchanged`);
+      } else {
+        await page.setViewportSize({ width: 360, height: 844 });
+        const narrow = (await markSpace()).actual;
+        assert.ok(narrow.gap >= 4, `the working count clears the fill at 360 px: ${narrow.gap}px`);
+        await page.setViewportSize({ width, height: 844 });
       }
       assert.ok(await footer.evaluate(el => el.scrollWidth <= el.clientWidth), `whole activity line fits at ${width}px`);
       const checkSpaces = async at => {
@@ -154,6 +171,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
         "the footer is the last stream row");
       assert.equal(await dock.locator('[data-role="collab.view.working"], [data-role="collab.checks"], [data-item="job"]').count(), 0);
       await page.screenshot({ path: join(shots, `paper-kite-activity-closed-${suffix}.png`) });
+      if (width > 390) await footer.screenshot({ path: join(shots, `background-rest-${scheme}.png`) });
       assert.deepEqual(await geometry(), rest, "another job does not move the composer");
       assert.equal(await popup.count(), 0, "no popup opens by itself");
       if (width > 390) {
@@ -200,8 +218,18 @@ export async function verifyActivity(base, browser, corpus, shots) {
       assert.match(await failed.textContent(), /12\/40 · 2 failed/);
       await failedMark.waitFor();
       const popupBox = await popup.boundingBox(), buttonBox = await button.boundingBox();
-      assert.ok(popupBox.y + popupBox.height < buttonBox.y, "the card opens above its mark");
+      assert.ok(Math.abs(buttonBox.y - popupBox.y - popupBox.height - 8) <= 0.5, "the card opens 8 px above its mark");
       assert.ok(popupBox.x >= 0 && popupBox.x + popupBox.width <= width, "the popup stays within the window");
+      const edge = await button.evaluate(el => {
+        const anchor = el.getBoundingClientRect();
+        const surface = el.closest('.cb-surface').getBoundingClientRect();
+        const card = el.getRootNode().getElementById(el.getAttribute('aria-controls')).getBoundingClientRect();
+        return Math.min(Math.max(surface.left + 8, anchor.left), surface.right - card.width - 8);
+      });
+      assert.ok(Math.abs(popupBox.x - edge) <= 0.5, "the card aligns to the capsule within the surface inset");
+      const openGap = (await markSpace()).actual.gap;
+      assert.ok(width > 480 ? openGap === 8 : openGap >= 4, "the open fill clears the working count");
+      if (width > 390) await footer.screenshot({ path: join(shots, `background-hover-${scheme}.png`) });
       await page.screenshot({ path: join(shots, `paper-kite-activity-open-${suffix}.png`) });
       await failed.click();
       await popup.getByText("Audit failed: missing header").waitFor();

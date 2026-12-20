@@ -330,8 +330,7 @@
     margin-block-end: var(--theme-space-12);
     .cb-background-mark {
       padding-inline: var(--theme-space-12);
-      /* Extend the hover fill without moving the icon. */
-      margin-inline-start: calc(var(--theme-space-6) - var(--theme-space-12));
+      margin-inline-start: calc(var(--theme-space-8) - var(--theme-space-6));
     }
     :is([data-role="collab.view.working.label"], [data-role="collab.view.working.sep"], [data-role="collab.view.hud.progress"] > .cb-text, .cb-background-mark) {
       font-size: var(--theme-stream-activity-size); line-height: var(--theme-stream-activity-line);
