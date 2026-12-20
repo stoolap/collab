@@ -629,6 +629,74 @@ export async function verifyThoughtSteps({ evaluate, send }) {
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: distinct thoughts share the five-step window and an opened older step stays visible");
   await verifyPlainThoughtSteps(evaluate);
+  await verifyFoldReads(evaluate);
+}
+
+async function verifyFoldReads(evaluate) {
+  const result = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    host.style.cssText = 'position:fixed;inset:0';
+    document.body.append(host);
+    const tsp = mountTsp(host, { reader: true, send() {} });
+    const out = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const frame = (s, ops) => out('f', { sf: 'fold-reads', s, ops });
+    const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const tool = (id, status) => ({ id, k: 'tool', p: { title: id, status }, c: [
+      { id: id + '.out', k: 'md', p: { text: 'Output across the fold. '.repeat(80) } },
+    ] });
+    const row = id => ({ id, k: 'text', p: { text: id } });
+    const selectionChanged = () => { changes++; };
+    let changes = 0;
+    document.addEventListener('selectionchange', selectionChanged);
+    try {
+      out('o', { id: 'fold-reads', mode: 'inline' });
+      frame(1, [['add', 'main', 'fold-reads', null, { id: 'main', k: 'col', c: [
+        tool('earlier', 'done'), ...Array.from({ length: 18 }, (_, i) => row('above.' + i)), row('reading'),
+        ...Array.from({ length: 35 }, (_, i) => row('below.' + i)), tool('live', 'running'),
+      ] }]]);
+      await draw();
+      const root = host.querySelector('.tsp-surface').shadowRoot;
+      const item = id => root.querySelector('[data-id="' + id + '"]');
+      const view = root.querySelector('.cb-main-viewport');
+      view.style.overflowAnchor = 'none'; // Test the fold anchor, not native scroll anchoring.
+      frame(2, [['reveal', 'reading', 'start']]);
+      await draw();
+      const position = () => item('reading').getBoundingClientRect().top;
+      const initial = position();
+      const head = item('earlier').querySelector('.cb-work-line');
+      head.click();
+      await draw();
+      const openShift = position() - initial;
+      const opened = item('earlier.out').checkVisibility();
+      head.click();
+      await draw();
+      const closeShift = position() - initial;
+      const closed = !item('earlier.out').checkVisibility();
+
+      const range = document.createRange();
+      range.setStart(item('below.34'), 0);
+      range.setEnd(item('live.out').querySelector('p').firstChild, 10);
+      const selection = root.getSelection();
+      selection.addRange(range);
+      const picked = selection.toString();
+      const beforeEvent = changes;
+      // The reveal op commits the update in this task, ahead of the browser's event.
+      frame(3, [['set', 'live', { status: 'done' }], ['add', 'end', 'main', null, row('end')], ['reveal', 'reading', 'start']]);
+      const sync = changes === beforeEvent && !item('live').classList.contains('cb-work-now');
+      const held = picked.endsWith('Output acr') && selection.toString().endsWith('Output acr') && item('live.out').checkVisibility();
+      await draw();
+      const event = changes > beforeEvent;
+      selection.removeAllRanges();
+      return { opened, closed, openShift, closeShift, sync, held, event };
+    } finally {
+      document.removeEventListener('selectionchange', selectionChanged);
+      tsp.dispose();
+      host.remove();
+    }
+  })()`);
+  assert.deepEqual(result, { opened: true, closed: true, openShift: 0, closeShift: 0, sync: true, held: true, event: true });
+  console.log("Chromium: folds above the viewport preserve the anchor and a settling fold preserves selection before selectionchange");
 }
 
 // Tern's steps for untitled thoughts (#29101): before the first title each paragraph is a step, named by the

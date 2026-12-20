@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import recording from "../../fixtures/kinds/work-fold.jsonl?raw";
 import { fixture } from "./tsp-fixture";
 
@@ -254,4 +254,30 @@ test("a stream does not redraw an unchanged card, and settling preserves its par
   expect(tool.parentElement).toBe(parent);
   expect(tool.classList.contains("cb-folded")).toBe(false);
   expect((keep.getRootNode() as ShadowRoot).activeElement).toBe(keep);
+});
+
+test("100 text updates and unrelated rows read no selection or position in FoldedMain", () => {
+  const { frame, node, shadow } = fixture(recording);
+  const viewport = shadow.querySelector<HTMLElement>(".cb-main-viewport")!;
+  Object.defineProperties(viewport, { scrollHeight: { value: 900 }, clientHeight: { value: 200 } });
+  viewport.removeAttribute("data-following");
+  const calls: string[] = [];
+  const count = (name: string) => { if (new Error().stack?.includes("fold.tsx:")) calls.push(name); };
+  const selection = document.getSelection.bind(document);
+  const readSelection = vi.spyOn(document, "getSelection").mockImplementation(() => { count("getSelection"); return selection(); });
+  const rect = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => {
+    count("getBoundingClientRect"); return new DOMRect(0, 0, 100, 20);
+  });
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockImplementation(() => {
+    count("getClientRects"); return [new DOMRect(0, 0, 100, 20)] as unknown as DOMRectList;
+  });
+  try {
+    for (let i = 0; i < 100; i++) frame(i + 2, [
+      ["set", "follow-answer", { text: `Frame ${i}` }],
+      ["add", `tail.${i}`, "main", null, { id: `tail.${i}`, k: "text", p: { text: "Outside the run" } }],
+    ]);
+    expect(node("follow-answer").textContent).toBe("Frame 99");
+    expect(node("tail.99").textContent).toBe("Outside the run");
+    expect(calls).toEqual([]);
+  } finally { readSelection.mockRestore(); rect.mockRestore(); rects.mockRestore(); }
 });

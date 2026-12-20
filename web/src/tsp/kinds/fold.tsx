@@ -1,8 +1,8 @@
-import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Node } from "../../engine";
 import { classes, localButton, type NodeView, type WorkFold } from "../common";
 import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
-import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
+import { foldLayout, mayFoldChildren, seconds, type FoldLayout, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { ChangeCounts } from "./work-meta";
@@ -20,6 +20,19 @@ const empty: readonly string[] = [];
 const foldProps = ["chatPart", "role", "head", "live", "interrupted", "hidden", "stream", "at", "took", "name", "icon", "access", "command", "target", "targetKind", "status", "title", "intent", "meta"];
 const same = (before: Node | undefined, next: Node | undefined) => before === next || !!before && !!next && before.kind === next.kind &&
   before.children === next.children && foldProps.every(key => before.props[key] === next.props[key]);
+
+const sameList = <T,>(a: readonly T[], b: readonly T[], eq: (a: T, b: T) => boolean) =>
+  a === b || a.length === b.length && a.every((value, i) => eq(value, b[i]));
+const sameIds = (a: readonly string[], b: readonly string[]) => sameList(a, b, (x, y) => x === y);
+const sameThought = (a: Step["thought"], b: Step["thought"]) => a === b || !!a && !!b &&
+  a.section === b.section && a.index === b.index && a.live === b.live && a.segmented === b.segmented;
+const sameStep = (a: Step, b: Step) => a.id === b.id && sameIds(a.members, b.members) && a.label === b.label &&
+  a.detail === b.detail && a.command === b.command && a.icon === b.icon && a.access === b.access && a.at === b.at &&
+  a.took === b.took && a.added === b.added && a.removed === b.removed && a.moved === b.moved && a.status === b.status &&
+  sameThought(a.thought, b.thought);
+const sameFold = (a: FoldLayout, b: FoldLayout) => sameList(a.chains, b.chains, sameIds) && sameList(a.runs, b.runs, (x, y) =>
+  x.before === y.before && x.working === y.working && x.took === y.took && x.added === y.added && x.removed === y.removed &&
+  sameList(x.steps, y.steps, sameStep));
 
 function observe(store: ViewStore, options: FoldOptions, before: () => void) {
   const collect = () => {
@@ -61,10 +74,15 @@ function observe(store: ViewStore, options: FoldOptions, before: () => void) {
             if (readThought(node, live, prior).steps.length === prior.steps.length) return;
           }
         }
-        before();
-        snapshot = collect();
+        const next = collect();
+        const foldChanged = !sameFold(snapshot, next);
+        const idsChanged = !sameIds(snapshot.ids, next.ids);
+        // The store has the next fold, but React still draws the old one here.
+        // A plain append cannot move a row above the reader.
+        if (foldChanged || idsChanged && !snapshot.ids.every((id, i) => id === next.ids[i])) before();
+        if (foldChanged || idsChanged) snapshot = next;
         sync();
-        notify();
+        if (foldChanged || idsChanged) notify();
       }
       const off = store.subscribe("main", () => changed("main"));
       sync();
@@ -83,10 +101,9 @@ function selected(root: HTMLElement) {
   if (selection?.rangeCount && !selection.isCollapsed) return selection.getRangeAt(0);
 }
 
-function reading(root: HTMLElement): Anchor | undefined {
+function reading(root: HTMLElement, range: Range | undefined): Anchor | undefined {
   const viewport = root.closest<HTMLElement>(".cb-main-viewport");
   if (!viewport || viewport.hasAttribute("data-following") || !viewport.clientHeight) return;
-  const range = selected(root);
   const focus = (root.getRootNode() as ShadowRoot).activeElement;
   const point = range?.startContainer;
   const box = (point instanceof Element ? point : point?.parentElement ?? focus)?.closest<HTMLElement>("[data-id]");
@@ -127,7 +144,22 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   store: ViewStore; root: RefObject<HTMLElement | null>; options: FoldOptions; reveal?: RefObject<RevealFold | null>; render: Mark;
 }) {
   const anchor = useRef<Anchor | undefined>(undefined);
-  const read = useMemo(() => () => { if (root.current) anchor.current ??= reading(root.current); }, [root]);
+  const selection = useRef<Range | undefined>(undefined);
+  useEffect(() => {
+    const doc = root.current?.ownerDocument;
+    if (!doc) return;
+    const update = () => { selection.current = root.current ? selected(root.current) : undefined; };
+    update();
+    doc.addEventListener("selectionchange", update);
+    return () => doc.removeEventListener("selectionchange", update);
+  }, [root]);
+  const read = useCallback(() => {
+    const area = root.current;
+    if (!area) return;
+    // A real fold can arrive before the browser delivers selectionchange.
+    selection.current = selected(area);
+    anchor.current ??= reading(area, selection.current);
+  }, [root]);
   const source = useMemo(() => observe(store, options, read), [store, options, read]);
   const layout = useSyncExternalStore(source.subscribe, source.get);
   const [rows, setRows] = useState<ReadonlySet<string>>(() => new Set());
@@ -158,7 +190,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     });
   };
   const area = root.current;
-  const range = area && selected(area);
+  const range = selection.current;
   const focus = area && (area.getRootNode() as ShadowRoot).activeElement;
   const protectedIds = new Set<string>();
   const protectedThoughts = new Set<HTMLElement>();
