@@ -126,6 +126,29 @@ fn known_reads_pass_in_a_protected_directory() {
     assert!(why.contains("rm") && why.contains("2") && !why.contains("null"), "{why}");
     let why = check("cd ../../main && /usr/bin/time -f '%e s' rm x").unwrap();
     assert!(why.contains("Command 2 (rm)") && !why.contains("%e s"), "{why}");
+    // the recorded member loop: its label holds the variable inside a word
+    for command in [
+        "for m in sol opus; do echo \"== $m\"; git -C $m log --oneline main..HEAD | head; git -C $m status --short | head -20; done",
+        "for m in sol opus; do echo \"== ${m} ==\"; cat ../$m/Cargo.toml; done",
+    ] {
+        assert!(check(&format!("cd .. && {command}")).is_none(), "{command}");
+    }
+    for command in [
+        "for m in sol opus; do echo \"$m $(rm x)\"; done",
+        "for m in sol opus; do echo \"$m $HOME\"; done",
+        "for m in sol opus; do cat \"$mx\"; done",
+        "for m in sol opus; do echo \"== $m\"; rm $m/x; done",
+        "for m in sol opus; do echo \"== $m\" > $m.log; done",
+        "for m in sol opus; do cat $m/*.rs; done",
+        // an item in a program's text makes it write: checked as written
+        "for m in sol opus; do sed -n \"1p;w $m\" x; done",
+        "for m in p w; do sed -n \"1$m out\" x; done",
+        "for m in p e; do sed -n \"1$m\" x; done",
+        "for m in a.rs b.rs; do sed -i \"s/x/y/\" $m; done",
+        "for m in sol opus; do git -C x$m checkout main; done",
+    ] {
+        assert!(check(&format!("cd .. && {command}")).is_some(), "{command}");
+    }
     let why = check("cd ../../main && for f in $(ls); do cat \"$f\"; done").unwrap();
     assert!(why.contains("command 2 (for)") && why.contains("Run plain reads in separate calls"), "{why}");
 }

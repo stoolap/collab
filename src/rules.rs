@@ -1253,17 +1253,56 @@ fn sed_script_runs(script: &str) -> bool {
 
 fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, mut safe_path: impl FnMut(&str) -> bool) -> bool {
     let Some((&name, rest)) = args.split_first() else { return false };
+    // the command as each loop item makes it: `$m` and `${m}`, alone or in
+    // a word ("== $m", ../$m/src), become the literal item, and the whole
+    // command is checked again as written (a sed or awk program too)
+    if let Some((var, items)) = var
+        && rest.iter().any(|arg| arg.contains('$'))
+    {
+        return items.iter().all(|w| {
+            matches!(w, Word::Text(item, _) if !item.starts_with('-') && {
+                let words: Vec<String> = rest.iter().map(|arg| put_item(arg, var, item)).collect();
+                let line: Vec<&str> = std::iter::once(name).chain(words.iter().map(String::as_str)).collect();
+                written_read(&line, &mut safe_path)
+            })
+        });
+    }
+    written_read(args, &mut safe_path)
+}
+
+/// Whether `args`, as written, only read: a known reader whose words hold
+/// no variable, substitution or glob and whose paths pass `safe_path`.
+fn written_read(args: &[&str], safe_path: &mut dyn FnMut(&str) -> bool) -> bool {
+    let Some((&name, rest)) = args.split_first() else { return false };
     if name != program(name) || matches!(name, "cargo" | "python" | "python3") || !reads(name, rest) || read_option(name, &[], rest).is_some() {
         return false;
     }
-    rest.iter().all(|arg| {
-        if let Some((var, items)) = var
-            && arg.strip_prefix('$').is_some_and(|name| name == var || name.strip_prefix('{').and_then(|name| name.strip_suffix('}')) == Some(var))
+    rest.iter().all(|arg| !arg.contains(['$', '*', '?', '[', ']', '{', '}', '~']) && paths(arg).into_iter().all(&mut *safe_path))
+}
+
+/// `arg` with each `$var` and `${var}` in it replaced by `item`; a longer
+/// name (`$var2`) stays, so the caller sees its `$`.
+fn put_item(arg: &str, var: &str, item: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + item.len());
+    let mut rest = arg;
+    while let Some(at) = rest.find('$') {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + 1..];
+        if let Some(tail) = after.strip_prefix('{').and_then(|a| a.strip_prefix(var)).and_then(|a| a.strip_prefix('}')) {
+            out.push_str(item);
+            rest = tail;
+        } else if let Some(tail) = after.strip_prefix(var)
+            && !tail.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
         {
-            return items.iter().all(|w| matches!(w, Word::Text(item, _) if !item.starts_with('-') && paths(item).into_iter().all(&mut safe_path)));
+            out.push_str(item);
+            rest = tail;
+        } else {
+            out.push('$');
+            rest = after;
         }
-        !arg.contains(['$', '*', '?', '[', ']', '{', '}', '~']) && paths(arg).into_iter().all(&mut safe_path)
-    })
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The paths a word may name: itself, what follows its `=` (of=x,
