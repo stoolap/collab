@@ -1634,6 +1634,8 @@ fn mcp_settings_are_not_writable_from_a_member() {
         format!("rm '{}'", file.display()),
         "collab mcp-server add test https://example.invalid".to_owned(),
         "sh -c 'collab mcp-server remove test'".to_owned(),
+        "collab mcp-server disable test".to_owned(),
+        "collab mcp-server enable test".to_owned(),
     ] {
         assert!(reason("Bash", json!({"command": cmd})).is_some(), "{cmd}");
     }

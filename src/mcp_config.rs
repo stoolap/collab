@@ -188,6 +188,53 @@ pub fn list(dir: &Path) -> io::Result<Vec<(String, Server)>> {
     Ok(entries)
 }
 
+fn off_marks(dir: &Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.off"))
+}
+
+pub(crate) fn project_disabled(dir: &Path, name: &str, project: u64) -> io::Result<bool> {
+    checked_name(name)?;
+    let marks = off_marks(dir, name);
+    if !settings_dir(&marks)? {
+        return Ok(false);
+    }
+    match marks.join(format!("{project:016x}")).symlink_metadata() {
+        Ok(mark) if mark.is_file() => Ok(true),
+        Ok(_) => Err(io::Error::other(format!("Invalid project setting for MCP server {name}."))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+pub(crate) fn set_project_disabled(dir: &Path, name: &str, project: u64, disabled: bool) -> io::Result<()> {
+    checked_name(name)?;
+    let unknown = || io::Error::other(format!("No MCP server named {name} is configured."));
+    if !settings_dir(dir)? {
+        return Err(unknown());
+    }
+    let _guard = lock(dir)?;
+    read(dir, name)?.ok_or_else(unknown)?;
+    if project_disabled(dir, name, project)? != disabled {
+        let marks = off_marks(dir, name);
+        let mark = marks.join(format!("{project:016x}"));
+        if disabled {
+            private_dir(&marks)?;
+            File::options().write(true).create_new(true).open(mark)?;
+        } else {
+            fs::remove_file(mark)?;
+        }
+    }
+    Ok(())
+}
+
+fn clear_off_marks(dir: &Path, name: &str) -> io::Result<()> {
+    let marks = off_marks(dir, name);
+    if settings_dir(&marks)? {
+        fs::remove_dir_all(marks).map_err(|e| io::Error::other(format!("Cannot remove project settings for MCP server {name}: {e}")))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn names(dir: &Path) -> io::Result<Vec<String>> {
     if !settings_dir(dir)? {
         return Ok(Vec::new());
@@ -349,6 +396,8 @@ fn publish(dir: &Path, name: &str, mut server: Server, secret: Option<(&str, imp
     if fs::symlink_metadata(&record).is_ok() {
         return Err(io::Error::other(format!("Remove MCP server {name} before adding it again.")));
     }
+    // A stopped removal can leave marks. A new registration starts on.
+    clear_off_marks(dir, name)?;
     let id = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).map_err(|_| io::Error::other("Cannot create the MCP registration ID."))?;
     server.id = format!("{:032x}", u128::from_be_bytes(id.expose()));
     let bytes = serde_json::to_vec_pretty(&server)?;
@@ -455,6 +504,7 @@ pub fn remove(dir: &Path, name: &str) -> io::Result<bool> {
     for suffix in ["token", "env"] {
         secret |= remove_if_exists(suffix).map_err(|_| io::Error::other(format!("MCP server {name} is inactive, but its credential could not be removed.")))?;
     }
+    clear_off_marks(dir, name)?;
     // only an empty one: a running process may still use its files
     let _ = fs::remove_dir(work_dir(dir, name));
     Ok(removed || secret)

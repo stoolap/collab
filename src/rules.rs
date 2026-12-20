@@ -377,7 +377,7 @@ fn ran(args: &[&str], depth: u32, scratch: Option<&Path>) -> Option<String> {
         "gh" if rest.windows(2).any(|w| w == ["pr", "merge"]) && rest.contains(&"--admin") => {
             return Some("Never merge past a pull request's checks and review with --admin: ask the person.".into());
         }
-        "collab" if matches!(rest, ["mcp-server", "add" | "remove", ..]) => {
+        "collab" if matches!(rest, ["mcp-server", "add" | "remove" | "enable" | "disable", ..]) => {
             return Some(mcp_settings_message());
         }
         _ => false,

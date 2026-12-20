@@ -33,7 +33,7 @@ pub struct Paths {
 impl Paths {
     pub fn for_dir(dir: &Path) -> io::Result<Paths> {
         let root = canonical(dir)?;
-        let id = fnv1a(root.as_os_str().as_encoded_bytes());
+        let id = project_id(&root);
         let data = home_data(&root)?;
         let sock = match (std::env::var_os("COLLAB_HOME"), std::env::var_os("XDG_RUNTIME_DIR")) {
             (None, Some(run)) => PathBuf::from(run).join(format!("collab-{id:016x}.sock")),
@@ -301,7 +301,12 @@ fn home_data(root: &Path) -> io::Result<PathBuf> {
     let home = collab_home()?;
     // a ? would end the database's path in its DSN
     let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy().replace('?', "_"));
-    Ok(home.join(name).join(format!("{:08x}", fnv1a(root.as_os_str().as_encoded_bytes()) >> 32)))
+    Ok(home.join(name).join(format!("{:08x}", project_id(root) >> 32)))
+}
+
+/// The full identity of a group from its canonical root.
+pub(crate) fn project_id(root: &Path) -> u64 {
+    fnv1a(root.as_os_str().as_encoded_bytes())
 }
 
 /// collab's home: COLLAB_HOME, else `~/.collab`.

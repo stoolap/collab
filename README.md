@@ -685,9 +685,19 @@ Add a server for all members from your terminal, outside collab:
 collab mcp-server add docs https://docs.example.com/mcp
 collab mcp-server add notes --env NOTES_TOKEN -- notes-mcp --stdio
 collab mcp-server list
+collab mcp-server disable docs
+collab mcp-server enable docs
 collab mcp-server revoke docs search
 collab mcp-server remove docs
 ```
+
+Run `disable` or `enable` from the project directory. The setting applies
+only to that project and does not change saved approvals. `list` shows the
+project setting, not the tools in a running session. New sessions use the
+setting. Running OpenAI sessions use it after their next successful
+compaction. For Claude Code and ACP, use `/clear @member` to start a new
+session. This setting does not control MCP servers configured outside
+Collab.
 
 A server is a remote address or a local command. Both use MCP `2025-11-25`.
 `add` lists the tools without sending your conversation or worktree

@@ -23,11 +23,14 @@ use std::time::Duration;
 use crate::mcp::stdio::{self, quoted};
 use crate::mcp::{self, Discovery, Tool};
 use crate::mcp_config;
+use crate::platform::paths::{Paths, project_id};
 
 pub const HELP: &str = "\
 usage: collab mcp-server add NAME URL
        collab mcp-server add NAME [--env VAR]... -- COMMAND [ARG]...
        collab mcp-server list
+       collab mcp-server disable NAME
+       collab mcp-server enable NAME
        collab mcp-server remove NAME
        collab mcp-server revoke NAME TOOL
 
@@ -36,6 +39,12 @@ the hidden prompt, or leave it blank for a server that needs no token. Use
 HTTPS, or plain HTTP with a loopback IP. The server and tools appear in new
 sessions. Removing a server blocks its calls at once; a local server's
 process can live until the next MCP step.
+
+Run disable or enable in the project directory to change its setting.
+List shows the project setting, not the tools in a running session.
+New sessions use the setting.
+Running OpenAI sessions use it after their next successful compaction.
+For Claude Code and ACP, use /clear @member to start a new session.
 
 With --, add shows the command, its program resolved to an absolute path,
 and asks before it starts it, with no shell, to list its tools. Enter each
@@ -46,7 +55,19 @@ pub fn configure(args: &[String], usage: impl FnOnce() -> io::Error, hidden_inpu
     let person = || require_person(io::stdin().is_terminal() && io::stderr().is_terminal(), std::env::var_os("COLLAB_MEMBER").is_some());
     let [subcommand, args @ ..] = args else { return Err(usage()) };
     match (subcommand.as_str(), args) {
-        ("list", []) => list(&dir, io::stdout().lock()),
+        ("list", []) => list(&dir, project_id(&Paths::near(Path::new("."))?.root), io::stdout().lock()),
+        ("disable" | "enable", [name]) => {
+            person()?;
+            let paths = Paths::near(Path::new("."))?;
+            let disabled = subcommand == "disable";
+            mcp_config::set_project_disabled(&dir, name, project_id(&paths.root), disabled)?;
+            let state = if disabled { "off" } else { "on" };
+            println!("MCP server {name} is {state} for {}.", paths.root.display());
+            println!("New sessions use the setting.");
+            println!("Running OpenAI sessions use it after their next successful compaction.");
+            println!("For Claude Code and ACP, use /clear @member to start a new session.");
+            Ok(())
+        }
         ("add", [name, rest @ ..]) if !rest.is_empty() => {
             person()?;
             if !mcp_config::valid_name(name) {
@@ -349,11 +370,12 @@ pub fn added(name: &str, mut output: impl Write) -> io::Result<()> {
     writeln!(output, "Added {name}. Members get its tools in a new conversation. To start one, type /clear @member in collab.")
 }
 
-pub fn list(dir: &Path, mut output: impl Write) -> io::Result<()> {
+fn list(dir: &Path, project: u64, mut output: impl Write) -> io::Result<()> {
     for (name, server) in mcp_config::list(dir)? {
+        let state = if mcp_config::project_disabled(dir, &name, project)? { "off" } else { "on" };
         match server.command() {
-            Some((program, _)) => writeln!(output, "{name}\t{}", quoted(program))?,
-            None => writeln!(output, "{name}\t{}", mcp_config::endpoint(&server.address).map_err(io::Error::other)?.escape_debug())?,
+            Some((program, _)) => writeln!(output, "{name}\t{}\t{state}", quoted(program))?,
+            None => writeln!(output, "{name}\t{}\t{state}", mcp_config::endpoint(&server.address).map_err(io::Error::other)?.escape_debug())?,
         }
         for tool in server.always_allowed_tools() {
             writeln!(output, "  Always Allow: {}", tool.escape_debug())?;
@@ -393,8 +415,8 @@ mod tests {
         assert!(text.contains("Skipped long: the name is too long"));
         assert!(!text.contains('\x1b'));
         let mut out = Vec::new();
-        list(&dir, &mut out).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "one\texample.invalid\n");
+        list(&dir, 1, &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "one\texample.invalid\ton\n");
     }
 
     fn strings(args: &[&str]) -> Vec<String> {
@@ -466,8 +488,8 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains(&format!("Tools from {shown}:\n  peek: Look\nAdd local with these tools? Type yes: ")));
         let mut out = Vec::new();
-        list(&dir, &mut out).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), format!("local\t{shown}\n"));
+        list(&dir, 1, &mut out).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), format!("local\t{shown}\ton\n"));
 
         // files an earlier server left: kept at remove, and no new add takes them
         let work = mcp_config::work_dir(&dir, "local");
@@ -495,13 +517,47 @@ mod tests {
         mcp_config::save(&dir, "test", "https://example.invalid/mcp", None, std::slice::from_ref(&tool)).unwrap();
         let id = mcp_config::read(&dir, "test").unwrap().unwrap().registration().to_owned();
         mcp_config::allow_always(&dir, "test", &id, &tool.name, &mcp_config::fingerprint(&tool), || Ok(())).unwrap();
-        let mut out = Vec::new();
-        list(&dir, &mut out).unwrap();
-        assert_eq!(out, b"test\texample.invalid\n  Always Allow: read\n");
+        let a = project_id(&home.path().join("a"));
+        let b = project_id(&home.path().join("b"));
+        let listed = |project| {
+            let mut out = Vec::new();
+            list(&dir, project, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        let on = "test\texample.invalid\ton\n  Always Allow: read\n";
+        let off = "test\texample.invalid\toff\n  Always Allow: read\n";
+        assert_eq!(listed(a), on);
+        mcp_config::set_project_disabled(&dir, "test", a, true).unwrap();
+        assert_eq!(listed(a), off);
+        assert_eq!(listed(b), on);
+        mcp_config::set_project_disabled(&dir, "test", a, false).unwrap();
+        assert_eq!(listed(a), on);
+        mcp_config::set_project_disabled(&dir, "test", a, true).unwrap();
         assert!(mcp_config::revoke_always(&dir, "test", "read").unwrap());
         assert!(!mcp_config::revoke_always(&dir, "test", "read").unwrap());
-        let mut out = Vec::new();
-        list(&dir, &mut out).unwrap();
-        assert_eq!(out, b"test\texample.invalid\n");
+        assert_eq!(listed(a), "test\texample.invalid\toff\n");
+        assert_eq!(listed(b), "test\texample.invalid\ton\n");
+    }
+
+    #[test]
+    fn mcp_project_switch_requires_a_registered_name_and_remove_clears_every_project() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("mcp");
+        let add = || mcp_config::save(&dir, "test", "https://example.invalid/mcp", None, &[]).unwrap();
+        add();
+        for name in ["../test", "test/other", "..", "test.off", "unknown"] {
+            assert!(mcp_config::set_project_disabled(&dir, name, 1, true).is_err(), "{name}");
+        }
+        for project in [1, 2] {
+            mcp_config::set_project_disabled(&dir, "test", project, true).unwrap();
+            mcp_config::set_project_disabled(&dir, "test", project, true).unwrap();
+            assert!(mcp_config::project_disabled(&dir, "test", project).unwrap());
+        }
+        assert!(mcp_config::remove(&dir, "test").unwrap());
+        assert!(!dir.join("test.off").exists());
+        add();
+        for project in [1, 2] {
+            assert!(!mcp_config::project_disabled(&dir, "test", project).unwrap());
+        }
     }
 }
