@@ -180,6 +180,7 @@ enum Ev {
     BranchRead(Option<BranchLog>),
     BranchPreview(String, Result<Vec<DiffFile>, String>),
     InboxSearch(u64, Result<Option<history::inbox::search::Answer>, String>),
+    TaskWaitChanged(i64, Result<Result<bool, String>, String>),
     /// The repository's pull requests and issues gh listed, for `#`.
     Refs(Vec<refs::GhRef>),
     /// What gh read of the CI run a background shell waits on: the shell's

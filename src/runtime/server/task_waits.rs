@@ -37,7 +37,7 @@ pub(super) fn wait_arg(task: Option<i64>, question: Option<i64>, hold: bool) -> 
 
 pub(super) fn wait_is_merged(hub: &Hub, root: &Path, wait: Option<TaskWait>, stop: &dyn Fn() -> bool) -> stoolap::Result<Option<i64>> {
     let Some(TaskWait::Task(id)) = wait else { return Ok(None) };
-    let item = hub.read(|s| s.wait_target(id))?;
+    let item = hub.read_until(stop, |s| s.wait_target(id)).transpose()?.flatten();
     let merged = item.filter(|t| merged(root, t, stop)).map(|t| t.id);
     #[cfg(test)]
     if let Some(hook) = BEFORE_WAIT_SAVE.with(|hook| hook.borrow_mut().take()) {
@@ -96,21 +96,30 @@ pub(super) fn task_wait_merges(hub: &Hub, root: &Path, stop: &dyn Fn() -> bool, 
 /// A merge may have scanned the wait table after the preflight but before this wait was written.
 pub(super) fn wait_saved(hub: &Hub, root: &Path, wait: Option<TaskWait>, stop: &dyn Fn() -> bool) -> stoolap::Result<()> {
     if let Some(TaskWait::Task(task)) = wait
-        && let Some(target) = hub.read(|s| s.wait_target(task))?
+        && let Some(target) = hub.read_until(stop, |s| s.wait_target(task)).transpose()?.flatten()
     {
         reconcile(hub, root, &target, stop, true)?;
     }
     Ok(())
 }
 
-pub(crate) fn person_task_wait(hub: &Hub, root: &Path, id: i64, wait: Option<TaskWait>) -> stoolap::Result<Result<bool, String>> {
-    let Some(person) = hub.person() else { return Ok(Err("There is no user to change the wait.".into())) };
-    let stop = || hub.is_stopping();
+pub(crate) fn person_task_wait(
+    hub: &Hub,
+    root: &Path,
+    person: &str,
+    id: i64,
+    wait: Option<TaskWait>,
+    cancelled: impl Fn() -> bool,
+) -> stoolap::Result<Result<bool, String>> {
+    let stop = || cancelled() || hub.is_stopping();
+    if stop() {
+        return Ok(Err("The edit was stopped before it was saved.".into()));
+    }
     if let Some(n) = wait_is_merged(hub, root, wait, &stop)? {
         return Ok(Err(format!("Task {n} already merged.")));
     }
     let writer = wait.is_none().then(|| taker(hub, SYSTEM, true)).flatten();
-    let result = hub.change_task_wait(id, &person, wait, hub.next_msg() - 1, writer.as_deref(), stop)?;
+    let result = hub.change_task_wait(id, person, wait, i64::MAX, writer.as_deref(), stop)?;
     if result == Ok(true) {
         wait_saved(hub, root, wait, &stop)?;
     }
@@ -118,7 +127,11 @@ pub(crate) fn person_task_wait(hub: &Hub, root: &Path, id: i64, wait: Option<Tas
 }
 
 fn reconcile(hub: &Hub, root: &Path, target: &WaitTarget, stop: &dyn Fn() -> bool, live: bool) -> stoolap::Result<()> {
-    if merged(root, target, stop) { finish(hub, target, &format!("Task {} merged.", target.id), live) } else { finish_closed(hub, target, live) }
+    let is_merged = merged(root, target, stop);
+    if stop() {
+        return Ok(());
+    }
+    if is_merged { finish(hub, target, &format!("Task {} merged.", target.id), live) } else { finish_closed(hub, target, live) }
 }
 
 pub(crate) fn wait_answered(hub: &Hub, author: &str, reply: i64, body: &str) -> stoolap::Result<()> {
@@ -341,7 +354,7 @@ mod tests {
         assert!(hub.read(Session::question_deliveries).unwrap().is_empty());
         let (out, _) = call(&mut bob, "claim", json!({"id":1}));
         assert!(out.contains(&format!("Reply #{reply}")) && out.contains("The user can clear") && !out.contains("@ann"), "{out}");
-        assert_eq!(person_task_wait(&hub, &paths.root, 1, None).unwrap(), Ok(true));
+        assert_eq!(person_task_wait(&hub, &paths.root, "robin", 1, None, || false).unwrap(), Ok(true));
         assert!(!call(&mut bob, "claim", json!({"id":1})).1);
     }
 

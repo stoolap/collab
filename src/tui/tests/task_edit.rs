@@ -28,10 +28,68 @@ fn task_wait_command_holds_after_a_reply_and_can_replace_or_release_the_wait() {
     let second = app.hub.post(&human, "say", &body).unwrap();
     crate::runtime::server::wait_answered(&app.hub, &human, second, &body).unwrap();
     assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(TaskWait::HeldReply { question, reply: Some(first) }));
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
     app.submit("/task-wait 1 2");
+    app.handle(rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap());
     assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(TaskWait::Task(2)));
     app.submit("/task-wait 1");
     assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), None);
+}
+
+#[cfg(unix)]
+#[test]
+fn task_wait_dependency_stops_before_and_during_git() {
+    use crate::store::TaskWait;
+    use std::time::{Duration, Instant};
+    const SHIM: &str = "COLLAB_TEST_TASK_WAIT_GIT";
+    let Some(dir) = std::env::var_os(SHIM) else {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let git = tmp.path().join("git");
+        std::fs::write(&git, "#!/bin/sh\nif [ \"$3\" != cherry ]; then exit 1; fi\n: > \"$COLLAB_TEST_TASK_WAIT_GIT/started\"\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let path = std::env::join_paths(std::iter::once(tmp.path().to_owned()).chain(std::env::split_paths(&path))).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "tui::tests::task_edit::task_wait_dependency_stops_before_and_during_git", "--nocapture"])
+            .env("PATH", path)
+            .env(SHIM, tmp.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    };
+    let started = std::path::PathBuf::from(dir).join("started");
+    let mut app = App::offline(&["ann"]);
+    let person = app.opts.human.clone();
+    app.hub.set_person(&person);
+    let old = TaskWait::HeldReply { question: 17, reply: None };
+    app.hub.write(|s| {
+        s.add_waiting_task(1, "Follow-up", "ann", None, None, old).unwrap();
+        s.add_task(2, "Dependency", "ann", None, None).unwrap();
+        let mut title = String::new();
+        assert!(s.claim(2, "ann", &mut title).unwrap().is_none());
+        assert!(s.done(2, "ann", None, None, &mut title).unwrap().is_none());
+        s.set_done_at(2, "test-head").unwrap();
+    });
+    let result = crate::runtime::server::person_task_wait(&app.hub, &app.paths.root, &person, 1, Some(TaskWait::Task(2)), || true).unwrap();
+    assert!(result.unwrap_err().contains("stopped"));
+    assert!(!started.exists());
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(old));
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("/task-wait 1 2");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !started.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.exists(), "Git must start while the screen can still handle commands");
+    app.submit("/stop @all");
+    app.handle(rx.recv_timeout(Duration::from_secs(1)).unwrap());
+    reply(&app, "stopped before it was saved");
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), Some(old));
 }
 
 #[test]

@@ -30,6 +30,7 @@ pub(super) fn task_criteria(text: &str) -> String {
 pub(super) struct State {
     /// The /btw threads still running when the group closes.
     pub(super) side_runs: Vec<SideWork>,
+    task_wait_stop: Option<Arc<AtomicBool>>,
     /// Tool IDs ended by /stop $. On Windows their exit code does not say why.
     pub(super) stopped: HashSet<String>,
     /// When a requested restart began waiting for members to finish.
@@ -692,6 +693,9 @@ impl App {
             }
         }
         if all {
+            if let Some(stop) = &self.commands.task_wait_stop {
+                stop.store(true, Ordering::Release);
+            }
             self.surface.performance_stop = self.surface.performance_stop.wrapping_add(1);
             self.cancel_model_choice(None);
             for who in self.merges.as_ref().map(server::Merges::stop).unwrap_or_default() {
@@ -1008,7 +1012,30 @@ impl App {
         }) else {
             return self.command_reply(usage.into());
         };
-        match crate::runtime::server::person_task_wait(&self.hub, &self.paths.root, id, wait) {
+        if self.commands.task_wait_stop.is_some() {
+            return self.command_reply("A task wait is already being checked. Use /stop @all to stop it.".into());
+        }
+        if matches!(wait, Some(TaskWait::Task(_))) {
+            let Some(tx) = self.tx.clone() else { return self.command_reply("Open the group to check a task dependency.".into()) };
+            let (hub, root, person) = (self.hub.clone(), self.paths.root.clone(), self.opts.human.clone());
+            let stop = Arc::new(AtomicBool::new(false));
+            let worker_stop = stop.clone();
+            match std::thread::Builder::new().name("task wait".into()).spawn(move || {
+                let result = server::person_task_wait(&hub, &root, &person, id, wait, || worker_stop.load(Ordering::Acquire)).map_err(|e| e.to_string());
+                let _ = tx.send(Ev::TaskWaitChanged(id, result));
+            }) {
+                Ok(_) => self.commands.task_wait_stop = Some(stop),
+                Err(e) => self.error(format!("Could not check the wait for task {id}: {e}")),
+            }
+            return;
+        }
+        let result = server::person_task_wait(&self.hub, &self.paths.root, &self.opts.human, id, wait, || false).map_err(|e| e.to_string());
+        self.task_wait_changed(id, result);
+    }
+
+    pub(super) fn task_wait_changed(&mut self, id: i64, result: Result<Result<bool, String>, String>) {
+        self.commands.task_wait_stop = None;
+        match result {
             Ok(Ok(true)) => self.command_reply(format!("Changed the wait for task {id}.")),
             Ok(Ok(false)) => self.command_reply(format!("The wait for task {id} is unchanged.")),
             Ok(Err(reason)) => self.command_reply(reason),
