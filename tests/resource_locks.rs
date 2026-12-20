@@ -5,7 +5,10 @@ use std::io::Write;
 use std::os::unix::{fs::PermissionsExt, process::ExitStatusExt};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
+
+use collab::harness::native::{jobs, shell};
 
 fn cli(home: &Path, dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_collab"));
@@ -155,4 +158,58 @@ fn an_unwritable_owner_record_does_not_prevent_locking() {
     owner.signal(libc::SIGKILL);
     owner.wait();
     assert_eq!(list(home, dir), "No locks held.\n");
+}
+
+fn native_cli(home: &Path) -> String {
+    let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
+    format!("COLLAB_HOME={} {}", quote(home.to_str().unwrap()), quote(env!("CARGO_BIN_EXE_collab")))
+}
+
+#[test]
+fn a_native_foreground_shell_keeps_member_cli_authority() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let cli = native_cli(home.path());
+    let env = shell::Env { member: Some("native"), target: None };
+    for (args, code, expected) in [
+        ("lock cargo -- sh -c 'echo \"$COLLAB_MEMBER\"'", 0, "native\n"),
+        ("say do-not-send", 1, "a member cannot say as the person"),
+        ("main-flow pr", 1, "Only the user can change the main flow"),
+        ("mcp-server disable fixture", 1, "Only the person"),
+    ] {
+        let ran = shell::run_moving(&format!("{cli} {args}"), work.path(), env, Duration::from_secs(8), &AtomicBool::new(false), None, |_| Ok(())).unwrap();
+        assert_eq!(ran.end, shell::End::Exited(Some(code)), "{args}: {ran:?}");
+        assert!(ran.output.contains(expected), "{args}: {ran:?}");
+    }
+}
+
+#[test]
+fn native_background_jobs_keep_the_member_lock_until_stopped() {
+    let home = tempfile::tempdir().unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
+    collab::store::init_schema(&db).unwrap();
+    let session = collab::store::Session::new(db).unwrap();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let jobs = jobs::Jobs::new(0, tx, session, "s", Some(data.path().into()));
+    let cli = native_cli(home.path());
+    let stop = AtomicBool::new(false);
+    let start = |tail, member| {
+        jobs.start(&format!("{cli} lock cargo -- {tail}"), work.path(), shell::Env { member: Some(member), target: None }, Duration::from_secs(12), &stop)
+            .unwrap()
+    };
+    let (holder, _) = start("sleep 12", "native");
+    let held = || list(home.path(), work.path());
+    until(|| held().contains("cargo: held by native").then_some(()));
+    let (waiter, report) = start("touch should-not-run", "waiting");
+    until(|| std::fs::read_to_string(&report).unwrap().contains("Waits for lock cargo: held by native").then_some(()));
+    assert!(held().contains("cargo: held by native"));
+    jobs.stop(&waiter, jobs::Why::Person).unwrap();
+    until(|| jobs.take().into_iter().any(|job| job.id == waiter).then_some(()));
+    assert!(held().contains("cargo: held by native"));
+    jobs.stop(&holder, jobs::Why::Person).unwrap();
+    until(|| jobs.take().into_iter().any(|job| job.id == holder).then_some(()));
+    assert_eq!(held(), "No locks held.\n");
+    assert!(!work.path().join("should-not-run").exists());
 }

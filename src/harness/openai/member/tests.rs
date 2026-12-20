@@ -1425,7 +1425,7 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     writer.finish().unwrap();
     let (tx, events) = mpsc::channel();
     let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), "s1", Some(paths.data.clone()));
-    let (job, _) = jobs.start("echo built", dir.path(), None, Duration::from_secs(5), &AtomicBool::new(false)).unwrap();
+    let (job, _) = jobs.start("echo built", dir.path(), Default::default(), Duration::from_secs(5), &AtomicBool::new(false)).unwrap();
     job_ended(&events);
     let questions: Value = serde_json::from_str(include_str!("../../../tui/question-example.json")).unwrap();
     let (url, got) = server(vec![

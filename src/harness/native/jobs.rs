@@ -29,7 +29,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use super::shell::Held;
+use super::shell::{Env, Held};
 use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
 use crate::platform::proc;
 use crate::runtime::agents::{AgentEvent, JobOutcome, JobResult, JobSource, NativeJob};
@@ -199,10 +199,10 @@ impl Jobs {
         rotated
     }
 
-    /// Starts `command` in `dir`, ended after `limit`; `target` its
-    /// CARGO_TARGET_DIR. None starts once `stop` (the turn's /stop) is set
+    /// Starts `command` in `dir` with `env`, ended after `limit`.
+    /// None starts once `stop` (the turn's /stop) is set
     /// or the member ends. Its id and output file, or why not.
-    pub fn start(&self, command: &str, dir: &Path, target: Option<&Path>, limit: Duration, stop: &AtomicBool) -> Result<(String, PathBuf), String> {
+    pub fn start(&self, command: &str, dir: &Path, env: Env<'_>, limit: Duration, stop: &AtomicBool) -> Result<(String, PathBuf), String> {
         let running = lock(&self.0.running);
         if self.0.closed.load(Ordering::SeqCst) {
             return Err("collab is ending this member, so the job did not start.".into());
@@ -225,9 +225,7 @@ impl Jobs {
         let (read, write) = io::pipe().map_err(|e| failed(e.to_string()))?;
         let mut cmd = crate::platform::command_shell::merged(command);
         cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(write)).stderr(Stdio::null());
-        if let Some(target) = target {
-            cmd.env(crate::harness::TARGET_VAR, target);
-        }
+        env.apply(&mut cmd);
         let mut child = proc::spawn_tied(&mut cmd).map_err(|e| failed(e.to_string()))?;
         // its write end closes here: the pipe ends with the group
         drop(cmd);

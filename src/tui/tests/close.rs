@@ -666,7 +666,7 @@ fn close_keeps_a_native_member_s_job_stopped_and_ends_its_group() {
     let flag = || Arc::new(AtomicBool::new(false));
     let handle = harness::native::thread::Handle::new(cmds, answers, flag(), flag(), Arc::default(), live, thread::spawn(|| {}));
     app.agents[0].run_on(Box::new(handle));
-    jobs.start("sleep 300 & echo $$ $! > pids; sleep 300", work.path(), None, Duration::from_secs(300), &AtomicBool::new(false)).unwrap();
+    jobs.start("sleep 300 & echo $$ $! > pids; sleep 300", work.path(), Default::default(), Duration::from_secs(300), &AtomicBool::new(false)).unwrap();
     let until = Instant::now() + Duration::from_secs(5);
     let pids = loop {
         if let Some((a, b)) = std::fs::read_to_string(work.path().join("pids")).unwrap_or_default().trim().split_once(' ') {

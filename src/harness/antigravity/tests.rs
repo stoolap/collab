@@ -450,6 +450,7 @@ fn antigravity_fake_agent() {
     use std::os::unix::fs::PermissionsExt;
 
     let Ok(case) = std::env::var("COLLAB_TEST_AGY_CASE") else { return };
+    assert_eq!(std::env::var("COLLAB_MEMBER").unwrap(), "alice");
     let marker = PathBuf::from(std::env::var_os("COLLAB_TEST_AGY_MARKER").unwrap());
     let mut r = io::stdin().lock();
     let mut w = io::stdout().lock();

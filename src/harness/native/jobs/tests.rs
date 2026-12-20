@@ -49,12 +49,12 @@ impl Fixture {
     }
 
     fn start(&self, command: &str, limit: Duration) -> (String, PathBuf) {
-        self.jobs.start(command, self.work.path(), None, limit, &AtomicBool::new(false)).unwrap()
+        self.jobs.start(command, self.work.path(), Env::default(), limit, &AtomicBool::new(false)).unwrap()
     }
 
     /// A job started by a turn `stopped` or not; why not, if none.
     fn try_start(&self, stopped: bool) -> Result<(String, PathBuf), String> {
-        self.jobs.start(GROUP, self.work.path(), None, Duration::from_secs(300), &AtomicBool::new(stopped))
+        self.jobs.start(GROUP, self.work.path(), Env::default(), Duration::from_secs(300), &AtomicBool::new(stopped))
     }
 
     /// The events up to the next job's end; panics if none comes.
@@ -330,7 +330,7 @@ fn a_restarted_member_s_jobs_take_new_ids_and_leave_the_old_files() {
     let (first, path) = f.start("echo first", Duration::from_secs(30));
     f.ended();
     let (restarted, rx) = on(&f.db, f.out.path(), "s");
-    let (second, _) = restarted.start("echo second", f.work.path(), None, Duration::from_secs(30), &AtomicBool::new(false)).unwrap();
+    let (second, _) = restarted.start("echo second", f.work.path(), Default::default(), Duration::from_secs(30), &AtomicBool::new(false)).unwrap();
     while !matches!(rx.recv_timeout(Duration::from_secs(20)).unwrap().1, AgentEvent::JobEnded) {}
     assert_ne!(first, second);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "first\n");
@@ -544,7 +544,7 @@ fn held_to(f: &Fixture, call: &str, command: &str, after: Duration, open: crate:
         })
     };
     let moving = shell::Move { asked: &asked, open };
-    let ran = shell::run_moving(command, f.work.path(), None, Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
+    let ran = shell::run_moving(command, f.work.path(), Env::default(), Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
         s.call_group("s", call, i64::from(pid), super::super::group::started_at(pid).unwrap()).map_err(|e| io::Error::other(e.to_string()))
     })
     .unwrap();
@@ -566,7 +566,7 @@ fn a_command_ended_as_its_move_is_asked_gives_its_usual_result_only() {
     let moving = shell::Move { asked: &asked, open: f.jobs.open() };
     // the hook below waits before the reader starts: the output fits the pipe
     let command = "printf done";
-    let ran = shell::run_moving(command, f.work.path(), None, Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
+    let ran = shell::run_moving(command, f.work.path(), Env::default(), Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
         // waits for its exit without taking it, so the watch sees it first
         // SAFETY: a zeroed siginfo_t is valid for waitid to fill
         let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };

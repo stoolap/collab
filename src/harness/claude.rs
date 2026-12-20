@@ -1720,6 +1720,9 @@ mod tests {
         l.session = Some("old");
         l.mode = "auto";
         let (old, _, _) = member(&l).unwrap();
+        for launched in [&fresh, &old] {
+            assert!(launched.get_envs().any(|(key, value)| key == "COLLAB_MEMBER" && value.is_some_and(|value| value == "alice")));
+        }
         assert_eq!(mcp_args(&old)[3], "--managed");
         assert_eq!(mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap().len(), 5);
         assert!(contains(&old, "--resume") && contains(&old, "old") && !contains(&old, "--disallowedTools"));

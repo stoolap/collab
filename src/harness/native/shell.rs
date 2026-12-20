@@ -69,13 +69,30 @@ pub struct Move<'a> {
     pub(crate) open: Open,
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct Env<'a> {
+    pub member: Option<&'a str>,
+    pub target: Option<&'a Path>,
+}
+
+impl Env<'_> {
+    pub(super) fn apply(self, cmd: &mut Command) {
+        if let Some(member) = self.member {
+            cmd.env("COLLAB_MEMBER", member);
+        }
+        if let Some(target) = self.target {
+            cmd.env(crate::harness::TARGET_VAR, target);
+        }
+    }
+}
+
 /// Runs `cmd` in the shell in `dir` until it exits, `timeout` passes or
 /// `stop` is set; then whatever is left of its group is killed. `started`
 /// is told its group's pid as it starts, to keep it; if it cannot, the
 /// command is ended and that is the error. Stopped before it starts, it
 /// never starts. `target`, when given, is its CARGO_TARGET_DIR.
 pub fn run(cmd: &str, dir: &Path, target: Option<&Path>, timeout: Duration, stop: &AtomicBool, started: impl FnOnce(u32) -> io::Result<()>) -> io::Result<Ran> {
-    run_moving(cmd, dir, target, timeout, stop, None, started)
+    run_moving(cmd, dir, Env { target, ..Env::default() }, timeout, stop, None, started)
 }
 
 /// `run`; with `moving`, a move asked while it runs returns it running
@@ -83,7 +100,7 @@ pub fn run(cmd: &str, dir: &Path, target: Option<&Path>, timeout: Duration, stop
 pub fn run_moving(
     cmd: &str,
     dir: &Path,
-    target: Option<&Path>,
+    env: Env<'_>,
     timeout: Duration,
     stop: &AtomicBool,
     moving: Option<Move>,
@@ -95,9 +112,7 @@ pub fn run_moving(
     let (out, write) = io::pipe()?;
     let mut cmd = crate::platform::command_shell::merged(cmd);
     cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(write)).stderr(Stdio::null());
-    if let Some(target) = target {
-        cmd.env(crate::harness::TARGET_VAR, target);
-    }
+    env.apply(&mut cmd);
     run_piped(cmd, out, timeout, stop, moving, started)
 }
 
