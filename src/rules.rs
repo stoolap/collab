@@ -1594,12 +1594,21 @@ fn git_one_dir<'a>(args: &[&'a str]) -> Option<&'a str> {
 }
 
 /// Whether `path` is a repository of its own under /tmp: its .git is a
-/// directory, not a linked worktree's file, and borrows no objects.
+/// directory, not a linked worktree's file, that git takes as a repository
+/// (HEAD, objects, refs), and it borrows no objects.
 fn standalone_repo(path: &str) -> bool {
-    let git = Path::new(path).join(".git");
-    literal_scratch_path(path)
-        && paths::real(Path::new(path), 0).is_some_and(|r| under(&r, Path::new("/tmp")) && r != Path::new("/tmp"))
-        && std::fs::symlink_metadata(&git).is_ok_and(|m| m.is_dir())
+    if !literal_scratch_path(path) {
+        return false;
+    }
+    let (Some(root), Some(repo)) = (paths::real(Path::new("/tmp"), 0), paths::real(Path::new(path), 0)) else { return false };
+    let git = repo.join(".git");
+    let dir = |p: &str| std::fs::symlink_metadata(git.join(p)).is_ok_and(|m| m.is_dir());
+    repo != root
+        && under(&repo, &root)
+        && dir("")
+        && std::fs::symlink_metadata(git.join("HEAD")).is_ok_and(|m| m.is_file())
+        && dir("objects")
+        && dir("refs")
         && !git.join("objects/info/alternates").exists()
         && !git.join("commondir").exists()
 }

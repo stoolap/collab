@@ -1251,13 +1251,17 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
     let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
-    let root = PathBuf::from(format!("/tmp/collab-rules-clones-{}", std::process::id()));
-    // a clone of its own, one that shares objects, and a linked worktree
-    std::fs::create_dir_all(root.join("alone/.git")).unwrap();
-    std::fs::create_dir_all(root.join("shared/.git/objects/info")).unwrap();
+    let tmp = tempfile::tempdir_in("/tmp").unwrap();
+    let root = tmp.path();
+    let init = |dir: &str| assert!(std::process::Command::new("git").args(["init", "-q"]).arg(root.join(dir)).status().unwrap().success());
+    // a repository of its own, one that shares objects, a linked
+    // worktree's .git file, and an empty .git that is no repository
+    init("alone");
+    init("shared");
     std::fs::write(root.join("shared/.git/objects/info/alternates"), "/elsewhere\n").unwrap();
     std::fs::create_dir_all(root.join("linked")).unwrap();
     std::fs::write(root.join("linked/.git"), "gitdir: /elsewhere\n").unwrap();
+    std::fs::create_dir_all(root.join("empty/.git")).unwrap();
     let r = root.display();
     for c in
         [format!("git -C {r}/alone checkout -q -B main"), format!("git -C '{r}/alone' branch -f main HEAD"), format!("git -C {r}/alone switch -C collab/alice")]
@@ -1267,6 +1271,7 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     for c in [
         format!("git -C {r}/shared checkout -q -B main"),
         format!("git -C {r}/linked checkout -q -B main"),
+        format!("git -C {r}/empty checkout -q -B main"),
         format!("git -C {r}/missing checkout -q -B main"),
         format!("git -C {r} checkout -q -B main"),
         format!("git -C {r}/alone push origin collab/alice"),
@@ -1279,7 +1284,6 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     ] {
         assert!(said(&c).is_some(), "{c}");
     }
-    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// Windows, where Claude Code's Bash is Git Bash: a path written /c/
