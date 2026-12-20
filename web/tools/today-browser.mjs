@@ -474,7 +474,7 @@ async function checkFirstRail(base, browser, corpus, shots) {
   const doors = [
     ["unread", "inbox", "Nothing for you yet"], ["tasks", "board", "no open tasks"],
     ["crew", "members", "No members yet"], ["head", "branch-screen", "No branch history yet"],
-    ["tape", "tape", "Nothing ran yet"], ["spend", "spend", "0 active days · longest streak 0 days"], ["keys", "keys", "Help"],
+    ["tape", "tape", "No task moved in this range"], ["spend", "spend", "0 active days · longest streak 0 days"], ["keys", "keys", "Help"],
   ];
   const titleIcons = new Map([
     ["unread", "My messages"], ["tasks", "Tasks"], ["tape", "Work Tape"], ["spend", "Usage"], ["keys", "Help"],
@@ -524,13 +524,19 @@ async function checkFirstRail(base, browser, corpus, shots) {
           const drawing = await door.locator(".ico").innerHTML();
           await door.click();
           const sheet = reader.locator(`[data-id="layer.${layer}"]`);
+          if (key === "spend") {
+            // The empty calendar now lives on a separate tab.
+            await sheet.getByRole("tab", { name: "Overview", selected: true }).waitFor();
+            await sheet.getByRole("tab", { name: "Activity", exact: true }).click();
+          }
           await fullyShown(sheet.getByText(marker, { exact: true }).first(), `${key} opens on the first screen`);
+          if (key === "spend") await sheet.getByRole("tab", { name: "Overview", exact: true }).click();
           if (key === "unread") await capture(page, shots, `paper-kite-rail-first-inbox-${scheme}`);
           const close = sheet.getByRole("button", { name: /^Close(?: \(Esc\))?$/ });
           const title = titleIcons.get(key);
           if (title) {
-            const header = sheet.locator(key === "tape" ? ".cb-tape-top" : ".cb-ov-head").first();
-            const icon = header.locator(key === "tape" ? ".cb-tape-title .ico" : ".cb-ov-ic .ico");
+            const header = sheet.locator(key === "tape" ? ".cb-task-tape-head" : ".cb-ov-head").first();
+            const icon = header.locator(key === "tape" ? "h1 .ico" : ".cb-ov-ic .ico");
             await fullyShown(icon, `${title} heading icon`);
             assert.equal(await icon.innerHTML(), drawing, `${title} uses the toolbar drawing`);
             assert.equal(await icon.getAttribute("aria-hidden"), "true");
@@ -552,6 +558,8 @@ async function checkFirstRail(base, browser, corpus, shots) {
         }
         assert.deepEqual(actions, doors.map(([key]) => key));
       }, scheme, 1, { appPage: page, onAction(action, socket) {
+        // The empty recording already has the range data. Keep the Tape open.
+        if (action.id === "layer.tape.tape" && action.act === "range") return;
         const key = action.id.split(".").at(-1);
         const next = action.act === "click" && action.id === `dock.line.bar.extras.${key}` ? panels.get(key) : undefined;
         const ops = panel ? [["del", panel.id]] : [];
