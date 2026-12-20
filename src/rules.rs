@@ -1048,11 +1048,17 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         && !shut(Path::new(dest))
                 }) => {}
             // a scratch directory made from a protected cwd: each whole
-            // path, a variable put in, is under /tmp and no tree's
+            // path, a variable put in, is under /tmp and no tree's. The
+            // words lost their quotes, so a $ counts only in a command
+            // with no ' or \ (where the shell expands each $), and a value
+            // with a blank, which the shell may split, is refused
             "mkdir"
                 if mkdir_dirs(rest).is_some_and(|dirs| {
-                    dirs.iter()
-                        .all(|d| expand(d, &vars, home, here.as_deref()).is_some_and(|d| scratch_path(&d) && !ours(Path::new(&d)) && !shut(Path::new(&d))))
+                    dirs.iter().all(|d| {
+                        (!d.contains('$') || !command.contains(['\'', '\\']))
+                            && expand(d, &vars, home, here.as_deref())
+                                .is_some_and(|d| !d.contains(char::is_whitespace) && scratch_path(&d) && !ours(Path::new(&d)) && !shut(Path::new(&d)))
+                    })
                 }) => {}
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
                 if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1)) {

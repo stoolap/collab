@@ -108,6 +108,13 @@ fn known_reads_pass_in_a_protected_directory() {
         "mkdir -p /tmp",
         "mkdir --context=x /tmp/collab-rules-dir/a",
         "S=/tmp/collab-rules-dir; touch \"$S/mshots\"",
+        // a $ the shell keeps as text: a relative directory in main
+        "S=/tmp/collab-rules-dir; mkdir -p '$S/mshots'",
+        "S=/tmp/collab-rules-dir; mkdir -p \\$S/mshots",
+        "S=/tmp/collab-rules-dir; mkdir -p \"\\$S/mshots\"",
+        "T=/tmp/collab-rules-dir; S='$T'; mkdir -p \"$S\"",
+        // split at the blank: b is a relative directory in main
+        "S=\"/tmp/collab-rules-dir b\"; mkdir -p $S",
         "env GIT_DIR=../bob/.git git rev-parse HEAD",
         "env GIT_WORK_TREE=../bob git rev-parse HEAD",
         "env CARGO_TARGET_DIR=../bob cargo build",
