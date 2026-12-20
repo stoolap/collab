@@ -43,17 +43,42 @@ impl Paths {
         Ok(Paths { root, data, dsn, sock })
     }
 
-    /// The group for a command from the shell in `dir`: of the nearest
-    /// directory at or above it where a group has run (its database is
-    /// there), as git finds its repository from a subdirectory; else `dir`'s.
+    /// The group for a command from the shell in `dir`: the group that owns
+    /// its managed worktree, else the nearest ancestor with a group database,
+    /// else `dir`'s.
     pub fn near(dir: &Path) -> io::Result<Paths> {
-        for d in canonical(dir)?.ancestors() {
+        let dir = canonical(dir)?;
+        if let Some(paths) = Self::for_managed_worktree(&dir) {
+            return Ok(paths);
+        }
+        for d in dir.ancestors() {
             let p = Paths::for_dir(d)?;
             if p.data.join("db").exists() {
                 return Ok(p);
             }
         }
-        Paths::for_dir(dir)
+        Paths::for_dir(&dir)
+    }
+
+    fn for_managed_worktree(dir: &Path) -> Option<Paths> {
+        let home = canonical(&collab_home().ok()?).ok()?;
+        let mut parts = dir.strip_prefix(&home).ok()?.components();
+        let data = home.join(parts.next()?).join(parts.next()?);
+        if parts.next()?.as_os_str() != "worktrees" {
+            return None;
+        }
+        let member = parts.next()?.as_os_str().to_str()?;
+        if !crate::runtime::hub::valid_name(member) || !data.join("worktrees").join(member).join(".git").is_file() {
+            return None;
+        }
+        // Only use the root the server recorded for this exact data directory.
+        let root = std::fs::read_to_string(data.join("root")).ok()?;
+        let root = Path::new(root.strip_suffix('\n')?);
+        if !root.is_absolute() {
+            return None;
+        }
+        let paths = Paths::for_dir(root).ok()?;
+        (canonical(&paths.data).ok()? == data && data.join("db").exists()).then_some(paths)
     }
 
     /// Explicit socket path, the data in the project's `.collab/`: for tests.

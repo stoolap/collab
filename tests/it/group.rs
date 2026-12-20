@@ -3193,6 +3193,75 @@ fn the_person_works_with_the_group_from_the_shell() {
 }
 
 #[test]
+fn shell_commands_find_the_group_that_owns_a_managed_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let repo = dir.path().join("repo");
+    let project = repo.join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    // Nextest runs this test in its own process.
+    unsafe { std::env::set_var("COLLAB_HOME", &home) };
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").current_dir(&repo).args(args).output().unwrap();
+        assert!(out.status.success(), "{args:?}: {out:?}");
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "base", "--allow-empty"]);
+    let unmanaged = dir.path().join("unmanaged");
+    git(&["worktree", "add", "--detach", unmanaged.to_str().unwrap(), "HEAD"]);
+
+    let outer = Paths::for_dir(&repo).unwrap();
+    let (outer_hub, outer_server) = server::start(&outer).unwrap();
+    outer_hub.add_task("Outer board", "robin", None, &[], 0, &mut String::new()).unwrap();
+    let inner = Paths::for_dir(&project).unwrap();
+    let (hub, server) = server::start(&inner).unwrap();
+    hub.add_task("Inner board", "robin", None, &[], 0, &mut String::new()).unwrap();
+    let tree = collab::runtime::agents::workdir(&inner, "alice");
+    assert_eq!(tree, inner.data.join("worktrees/alice"));
+    let nested = tree.join("src");
+    std::fs::create_dir(&nested).unwrap();
+
+    let cli = |cwd: &Path, args: &[&str], member: bool| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.current_dir(cwd).args(args).env("USER", "robin").env("PATH", dir.path().join("no-programs")).env_remove("COLLAB_MEMBER");
+        if member {
+            cmd.env("COLLAB_MEMBER", "alice");
+        }
+        cmd.output().unwrap()
+    };
+    for (cwd, title) in
+        [(&repo, "Outer board"), (&project, "Inner board"), (&project.join("src"), "Inner board"), (&tree, "Inner board"), (&nested, "Inner board")]
+    {
+        for args in [&["tasks"][..], &["read", "-n", "1"]] {
+            let out = cli(cwd, args, false);
+            assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(title), "{cwd:?} {args:?}: {out:?}");
+        }
+    }
+    let out = cli(&nested, &["status"], false);
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Inner board"), "{out:?}");
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // This CLI is a child of the process that serves the group.
+        let out = cli(&tree, &["say", "Not the person"], false);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains(&format!("the group of {}", inner.root.display())) && error.contains("a member cannot say as the person"), "{out:?}");
+    }
+    let out = cli(&tree, &["say", "Not the person"], true);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("a member cannot say as the person"), "{out:?}");
+    for cwd in [&unmanaged, dir.path()] {
+        let out = cli(cwd, &["tasks"], false);
+        let root = Paths::for_dir(cwd).unwrap().root;
+        assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(&format!("not running for {}", root.display())), "{out:?}");
+    }
+    // A recorded project root from a different group must not route to it.
+    std::fs::write(inner.data.join("root"), format!("{}\n", outer.root.display())).unwrap();
+    let out = cli(&tree, &["tasks"], false);
+    assert!(!out.status.success(), "{out:?}");
+    server.close().unwrap();
+    outer_server.close().unwrap();
+}
+
+#[test]
 fn a_wake_carries_the_read_and_marks_it_read() {
     let g = group();
     let mut a = Client::join(&g, "alice");
