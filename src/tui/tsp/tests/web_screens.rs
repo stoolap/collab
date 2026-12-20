@@ -217,6 +217,17 @@ fn inbox_search_recordings(dir: &Path) -> Vec<(&'static str, String, &'static st
     assert_eq!(app.surface.inbox_search.selected, Some(1));
     assert_eq!(app.input.text(), "A separate draft");
     assert_eq!(app.entries.iter().filter(|entry| entry.post > 0).map(|entry| entry.post).collect::<Vec<_>>(), [id]);
+
+    let search = &app.surface.inbox_search;
+    app.on_msg(Msg::InboxSearchOpen(search.list_revision, search.hits[1].root));
+    assert_eq!(app.entries[app.reply_index().unwrap()].post, reply);
+    let draft = "A private reply";
+    app.on_msg(Msg::Edit(0, 0, draft.into(), draft.len(), 0));
+    assert_eq!(app.input.text(), draft);
+    assert_eq!(app.on_msg(Msg::ClosePanel).caret, Some(EDITOR));
+    assert!(app.panel.is_none() && app.reading.is_none() && app.surface.draft.is_none());
+    assert_eq!(app.input.text(), "A separate draft");
+    assert_eq!(app.entries.iter().filter(|entry| entry.post > 0).map(|entry| entry.post).collect::<Vec<_>>(), [id]);
     frames
 }
 

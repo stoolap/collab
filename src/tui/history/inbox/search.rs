@@ -216,6 +216,12 @@ impl App {
     }
 
     pub(in crate::tui) fn reset_inbox_search(&mut self) {
+        // Removing the temporary anchor can clear `reading`. Restore the
+        // group draft first so an unsent reply never becomes a group draft.
+        if self.surface.inbox_search.opened.is_some() {
+            self.reading = None;
+            self.left_post();
+        }
         self.drop_inbox_search_posts();
         let revision = self.surface.inbox_search.revision;
         self.surface.inbox_search = State { revision, ..State::default() };
