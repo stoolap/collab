@@ -148,6 +148,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const input = node.kind === "input";
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const caret = useRef<HTMLSpanElement>(null);
   const textId = useId();
   const presses = useRef<{ time: number; x: number; y: number; count: number }>(undefined);
   const value = text(p.text) ?? "";
@@ -182,7 +183,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const atCaret = <span key="caret" style={{ display: "contents" }}>
     {ahead && <span className="cb-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
     {preedit && <span className="cb-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
-    <span className="cb-caret" />
+    <span className="cb-caret" ref={caret} />
     {!preedit && !ahead && (ghost && value ? <span className="cb-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
       : !value && !ghost && placeholder ? <span className="cb-ed-ph" data-o={0} data-pt="" aria-hidden="true">{runs(placeholder)}</span> : null)}
   </span>;
@@ -190,6 +191,12 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: readDecor(p.decor, value.length),
     gutter: Array.isArray(p.gutter) ? p.gutter : [], virt: Array.isArray(p.virt) ? p.virt : [], prompt: runs(p.prompt), atCaret,
   });
+
+  // Restart the finite blink without replacing the caret or reading layout.
+  useLayoutEffect(() => {
+    const el = caret.current;
+    if (focused && el) el.toggleAttribute("data-blink-alt");
+  }, [focused, value, cursor, range?.[0], range?.[1], preedit, ahead]);
 
   useLayoutEffect(() => {
     const el = box.current;

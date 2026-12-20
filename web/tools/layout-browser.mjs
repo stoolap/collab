@@ -2548,9 +2548,10 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
     assert.ok(withoutTray, `${width}px: suggestions and the project check clear the composer without member cards`);
   }
   await verifyWorkingClock({ evaluate, send }, clockRecords);
+  await verifyCaretRest({ evaluate, send, shots, capture }, dockRecords);
 
   async function dockAt(width, member, at) {
-      const dock = await evaluate(`(async () => {
+    const dock = await evaluate(`(async () => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const box = el => el.getBoundingClientRect();
         const role = name => root.querySelector('[data-role="' + name + '"]');
@@ -2779,4 +2780,47 @@ async function verifyWorkingClock({ evaluate, send }, records) {
     await send('Emulation.setEmulatedMedia', { features: [] });
   }
   console.log('Chromium: only changed working-clock digits roll up, and reduced motion stays plain');
+}
+
+async function verifyCaretRest({ evaluate, send, shots, capture }, records) {
+  const media = value => send("Emulation.setEmulatedMedia", { features: value ? [{ name: "prefers-reduced-motion", value }] : [] });
+  const caret = `document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .cb-caret')`;
+  const animations = `${caret}.getAnimations()`;
+  const finish = () => evaluate(`[...${animations}].forEach(animation => animation.finish())`);
+  const state = () => evaluate(`(() => {
+    const caret = ${caret};
+    const blink = caret.getAnimations().find(animation => animation.playState === 'running');
+    return [getComputedStyle(caret).opacity, blink?.effect.getTiming().iterations ?? 0];
+  })()`);
+  let sequence = 2;
+  const frame = ops => evaluate(`(async () => {
+    window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s: sequence++, ops } })});
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  })()`);
+  const edit = values => frame([["set", "dock.line.ed", values]]);
+  try {
+    await media("no-preference");
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
+    assert.equal((await state())[1], 5, "focus starts a finite blink");
+    await finish();
+    assert.deepEqual(await state(), ["1", 0], "the idle caret stays visible without an animation");
+    if (shots) await capture("composer-idle-caret-visible");
+    await frame([["set", "dock.checks.c2066.bar", { value: 50 }]]);
+    assert.deepEqual(await state(), ["1", 0], "unrelated frames leave the caret still");
+    await edit({ text: "Draft", cursor: 4 });
+    assert.equal((await state())[1], 5, "a text edit restarts the blink");
+    await finish();
+    await edit({ anchor: 2 });
+    assert.equal((await state())[1], 5, "a selection change restarts the blink without moving the caret");
+    await frame([["focus", null]]);
+    assert.equal((await state())[1], 0, "blur stops the blink");
+    await frame([["focus", "dock.line.ed"]]);
+    assert.equal((await state())[1], 5, "refocus restarts the blink");
+    await media("reduce");
+    await edit({ text: "Draft text", cursor: 5 });
+    assert.deepEqual(await state(), ["1", 0], "reduced motion keeps the caret visible after editing");
+  } finally {
+    await media();
+  }
+  console.log("Chromium: the focused caret comes to rest and restarts only after editor activity");
 }

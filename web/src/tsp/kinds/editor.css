@@ -47,8 +47,10 @@
   background: var(--tv-cur, var(--cb-c-accent)); opacity: .3;
 }
 .cb-editor.readonly:not(.focused) .cb-caret, .cb-input.readonly:not(.focused) .cb-caret { display: none; }
-.cb-editor.focused .cb-caret, .cb-input.focused .cb-caret { opacity: 1; animation: cb-blink var(--theme-motion-caret) steps(1) infinite; }
+.cb-editor.focused .cb-caret, .cb-input.focused .cb-caret { opacity: 1; animation: var(--cb-blink-name, cb-blink) var(--theme-motion-caret) steps(1) 5; }
+.cb-caret[data-blink-alt] { --cb-blink-name: cb-blink-alt; }
 @keyframes cb-blink { 50% { opacity: 0; } }
+@keyframes cb-blink-alt { 50% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .cb-editor.focused .cb-caret, .cb-input.focused .cb-caret { animation: none; } }
 :is(.cb-still, .cb-paused, .cb-unfocused) .cb-caret { animation: none !important; }
 /* In a sans region a framed field shows its caret only while it has the focus, as an app's field does. */
