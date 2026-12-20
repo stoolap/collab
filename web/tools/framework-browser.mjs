@@ -159,7 +159,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
 
 async function todayChecks({ base, corpus, shots, kinds, chromium }) {
   assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection"];
+  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection", "--working-mark"];
   assert.ok(!kinds.length || kinds.length === 1 && captures.includes(kinds[0]),
     `Pass only one today capture after the screenshot directory: ${captures.join(", ")}.`);
   if (kinds[0] === "--titlebar") {
@@ -172,6 +172,10 @@ async function todayChecks({ base, corpus, shots, kinds, chromium }) {
     return verifyTitlebar(base, browser, corpus, shots);
   }
   browser = await chromium.launch({ executablePath: process.env.CHROMIUM });
+  if (kinds[0] === "--working-mark") {
+    const { verifyWorkingMark } = await import("./working-mark-browser.mjs");
+    return verifyWorkingMark(base, browser, corpus, shots);
+  }
   if (kinds[0] === "--connection") {
     const { verifyConnection } = await import("./connection-browser.mjs");
     return verifyConnection(base, browser, corpus, shots);
