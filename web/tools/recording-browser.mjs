@@ -161,6 +161,7 @@ export async function verifyReaderTypography({ corpus, shots, capture, evaluate,
 export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send }) {
   if (!corpus) return;
   const path = "/fixtures/attachments/" + "a79d".repeat(20) + "/Screenshot 2026-12-17 at 22.05.48.png";
+  const insets = {};
   try {
     for (const { name, width, panelWidth, table, rich } of [
       { name: "desktop", width: 1440, panelWidth: 415, rich: true }, { name: "minimum", width: 1440, panelWidth: 320 },
@@ -215,6 +216,7 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
           const editor = box(panel.querySelector('.cb-ov-foot .cb-editor'));
           const bubble = el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)';
           return { variant: row.dataset.variant, panelWidth: Math.round(box(card).width),
+            inset: avatar.left - box(card).left, seam: card.clientLeft,
             quoteFits: !quote || lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
             overflow: view.scrollWidth - view.clientWidth, gap: box(next).top - box(member).bottom,
             pageOverflow: document.documentElement.scrollWidth - innerWidth,
@@ -225,7 +227,8 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
             fullLine: Math.abs(body.left - box(row).left) < 1 && avatar.bottom <= body.top,
             shape: bubble(member) ? [avatar.width, body.left - avatar.right, style.borderRadius] : null,
             rich: ${Boolean(rich)} ? { list: member.querySelectorAll('li').length, code: Boolean(member.querySelector('pre')),
-              own: bubble(next) && Math.abs(box(next).right - box(next.parentElement).right) <= 1 && getComputedStyle(next, '::before').content !== 'none',
+              own: bubble(next) && Math.abs(box(next).right - box(next.parentElement).right) <= 1 && getComputedStyle(next, '::before').content !== 'none' &&
+                box(next).right - parseFloat(getComputedStyle(next, '::before').right) <= port.left + view.clientWidth,
               plan: bubble(view.querySelector('.approval-pending > .cb-msg-body')),
               narrow: avatar.width === 20 && style.padding === '0px' && Math.abs(box(member.firstElementChild).left - port.left) <= 1 &&
                 port.left - box(card).left <= 16 && box(card).right - body.right <= 16 + view.offsetWidth - view.clientWidth } : null };
@@ -233,7 +236,10 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
         // collab sends a bubble above 56 columns; the panel draws it only when at least 640 px wide.
         const bubble = !table && width !== 390, drawn = bubble && panelWidth >= 640;
         const label = `${name}, ${dark ? "dark" : "light"}`;
-        assert.deepEqual(actual, { variant: bubble ? "bubble" : "auto", panelWidth: panelWidth ?? Math.min(width, 400),
+        const { inset, seam, ...layout } = actual;
+        assert.ok(Math.abs(inset - seam - 14) <= 1, `${label}: avatar is ${inset}px from panel edge (${seam}px seam)`);
+        if (!dark && rich) insets[panelWidth] = inset;
+        assert.deepEqual(layout, { variant: bubble ? "bubble" : "auto", panelWidth: panelWidth ?? Math.min(width, 400),
           quoteFits: true, overflow: 0, gap: 46, pageOverflow: 0, composerFits: true, hasTable: Boolean(table), usesColumn: !rich || !drawn,
           tail: drawn ? ["-6px", "8px", true, true] : null, fullLine: !drawn,
           shape: drawn ? [28, 12, "0px 12px 12px"] : null,
@@ -241,6 +247,8 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
         if (shots) await capture(`inbox-bubbles-${name}-${dark ? "dark" : "light"}`);
       }
     }
+    assert.ok(Math.abs(insets[700] - insets[415]) <= 1, "dragging the panel keeps the avatar inset");
+    console.log(`Chromium: My messages avatar inset is ${insets[415]}px at 415px and ${insets[700]}px at 700px`);
   } finally {
     await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   }

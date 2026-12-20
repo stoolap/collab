@@ -17,10 +17,13 @@
 .cb-reader [data-role="collab.inbox"] > .cb-ov-card:has([data-id="layer.inbox.thread"]) {
   container: inbox-thread / inline-size;
 }
+.cb-reader [data-role="collab.inbox"] > .cb-ov-card > .cb-ov-body:has([data-id="layer.inbox.thread"]) {
+  padding-inline-start: var(--theme-space-14);
+}
 /* The docked card's 1 px seam is outside the query's content box. */
 @container inbox-thread (width < 639px) {
   .cb-reader [data-role="collab.inbox"] > .cb-ov-card > .cb-ov-body:has([data-id="layer.inbox.thread"]) {
-    padding-inline: var(--theme-space-14) var(--theme-space-10);
+    padding-inline-end: var(--theme-space-10);
   }
   .cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-side="start"]:not(.approval-pending) {
     --msg-av: 20px; --msg-av-grid: 15px; column-gap: var(--theme-space-8);
