@@ -260,6 +260,11 @@ impl App {
         self.entry("collab", None, Kind::Info, text, String::new());
     }
 
+    pub(super) fn command_reply(&mut self, text: String) {
+        let ix = self.entry("collab", None, Kind::Info, text, String::new());
+        self.entries[ix].topic = "command-reply".into();
+    }
+
     /// The Spend sheet's days, read as collab starts.
     pub(super) fn read_days(&mut self) {
         match self.hub.write(|s| s.days(DAYS)) {

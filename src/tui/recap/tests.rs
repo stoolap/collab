@@ -23,7 +23,7 @@ fn end(app: &mut App) {
 }
 
 fn recaps(app: &App) -> Vec<String> {
-    app.entries.iter().filter(|e| e.topic == "recap").map(|e| e.text.clone()).collect()
+    app.entries.iter().filter(|e| matches!(e.topic.as_str(), "recap" | "command-recap")).map(|e| e.text.clone()).collect()
 }
 
 /// A group with news for the person: task 5 merged, task 1 claimed by
@@ -217,7 +217,7 @@ impl io::Write for Screen {
 /// A model's recap under way, as `recap` starts one: its stop.
 fn running(app: &mut App) -> Arc<AtomicBool> {
     let stop = Arc::new(AtomicBool::new(false));
-    app.recap.running = Some((stop.clone(), app.newest_post()));
+    app.recap.running = Some((stop.clone(), app.newest_post(), false));
     stop
 }
 

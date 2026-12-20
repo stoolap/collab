@@ -68,7 +68,7 @@ impl App {
             );
             return;
         }
-        let Some(link) = &mut self.commands.web else { return self.info(PLAIN.into()) };
+        let Some(link) = &mut self.commands.web else { return self.command_reply(PLAIN.into()) };
         if let Err(error) = link.request(&self.paths.data, self.tx.clone()) {
             link.notice(Window::Note(error.to_string()));
         }

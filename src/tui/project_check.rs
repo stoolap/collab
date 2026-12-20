@@ -143,7 +143,7 @@ impl App {
                         check.automatic_done = true;
                         self.close_project_check();
                         if manual {
-                            self.info(format!("Project check: {}\n{command}", path.display()));
+                            self.command_reply(format!("Project check: {}\n{command}", path.display()));
                         }
                     }
                     Ok(Some(Loaded { offer, suggestion, .. })) => {

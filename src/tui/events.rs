@@ -119,7 +119,7 @@ impl App {
                 self.hub.report_changed();
             }
             Ev::Merge(server::MergeNews::Slow(who)) => self.info(server::slow(&who)),
-            Ev::Merge(server::MergeNews::Ended { who, merged, .. }) => self.merged(&who, merged),
+            Ev::Merge(server::MergeNews::Ended { who, merged, requested }) => self.merged(&who, merged, requested),
             Ev::Built(Ok(())) => {
                 if !self.sign_in.as_ref().is_some_and(|group| group.window.using_api_key()) {
                     self.sign_in = None;
@@ -632,7 +632,7 @@ impl App {
                 // terminal's /context @name says it in the stream too
                 if !self.tern && !matches!(self.panel, Some((Panel::Context, _))) {
                     let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {} ({share}%)", k(*n))).collect::<Vec<_>>().join(" · ");
-                    self.info(format!("@{name}'s context: {} of {} · {rows}", k(u.used), k(u.window)));
+                    self.command_reply(format!("@{name}'s context: {} of {} · {rows}", k(u.used), k(u.window)));
                 }
                 let file = context_file(&self.paths, &name);
                 if let Err(e) = std::fs::create_dir_all(file.parent().unwrap_or(&self.paths.data)).and_then(|()| std::fs::write(&file, &t)) {
@@ -882,7 +882,7 @@ impl App {
             AgentEvent::CompactUnavailable => {
                 self.agents[i].skip_compaction();
                 if !self.agents[i].compact_auto {
-                    self.info(format!("@{name}'s Antigravity session did not advertise /compact. Try again after its next turn."));
+                    self.command_reply(format!("@{name}'s Antigravity session did not advertise /compact. Try again after its next turn."));
                 }
                 self.flush_member(i);
             }

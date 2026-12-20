@@ -50,9 +50,9 @@ pub(super) struct State {
     off: bool,
     /// `COLLAB_RECAP_IDLE`, in seconds.
     pub(super) idle: Duration,
-    /// The model's recap under way: its stop, and the newest group message
-    /// it covers once written.
-    running: Option<(Arc<AtomicBool>, i64)>,
+    /// The model's recap under way: its stop, the newest group message it
+    /// covers, and whether the person asked for it.
+    running: Option<(Arc<AtomicBool>, i64, bool)>,
     /// A login was refused (401, 403, the plan's codes): no recap goes on
     /// its own until collab starts again.
     refused: bool,
@@ -77,7 +77,7 @@ impl State {
     pub(super) fn disarm(&mut self) {
         self.armed = false;
         self.settled = None;
-        if let Some((stop, _)) = self.running.take() {
+        if let Some((stop, ..)) = self.running.take() {
             stop.store(true, Ordering::Release);
         }
     }
@@ -186,18 +186,18 @@ impl App {
     /// group settled, a member's model writes it from the records block;
     /// else the records line goes at once, as a member's turn would stop
     /// the model's.
-    pub(super) fn recap(&mut self) {
+    pub(super) fn recap(&mut self, requested: bool) {
         let newest = self.newest_post();
         let since = self.recap_since();
         let f = self.recap_facts(since);
         self.recap.disarm();
         let line = recap_line(&f);
         if newest <= since || self.group_busy() {
-            return self.write_recap(line, newest);
+            return self.write_recap(line, newest, requested);
         }
         let records = self.recap_records(&f, since);
         let Some((tx, (name, run))) = self.tx.clone().and_then(|tx| Some((tx, self.recap_author(&records)?))) else {
-            return self.write_recap(line, newest);
+            return self.write_recap(line, newest, requested);
         };
         let stop = Arc::new(AtomicBool::new(false));
         let (hub, worker_stop, fallback) = (self.hub.clone(), stop.clone(), line.clone());
@@ -208,10 +208,10 @@ impl App {
             let _ = tx.send(Ev::Recap(worker_stop, answer, fallback));
         }) {
             Ok(thread) => {
-                self.recap.running = Some((stop.clone(), newest));
+                self.recap.running = Some((stop.clone(), newest, requested));
                 self.commands.side_runs.push(SideWork { name, stop, thread });
             }
-            Err(_) => self.write_recap(line, newest),
+            Err(_) => self.write_recap(line, newest, requested),
         }
     }
 
@@ -221,9 +221,9 @@ impl App {
     }
 
     /// Writes a recap that covers group messages up to `newest`.
-    fn write_recap(&mut self, text: String, newest: i64) {
+    fn write_recap(&mut self, text: String, newest: i64, requested: bool) {
         let ix = self.entry("collab", None, Kind::Info, text, String::new());
-        self.entries[ix].topic = "recap".into();
+        self.entries[ix].topic = if requested { "command-recap" } else { "recap" }.into();
         self.recap.seen = self.recap.seen.max(newest);
     }
 
@@ -231,7 +231,7 @@ impl App {
     /// (/stop, the person's input, a turn) writes nothing and covers
     /// nothing. A refused login stops the recap that comes on its own.
     pub(super) fn recap_answer(&mut self, stop: &Arc<AtomicBool>, answer: io::Result<harness::SideAnswer>, line: String) {
-        let Some((_, newest)) = self.recap.running.take_if(|(r, _)| Arc::ptr_eq(r, stop)) else { return };
+        let Some((_, newest, requested)) = self.recap.running.take_if(|(r, ..)| Arc::ptr_eq(r, stop)) else { return };
         if stop.load(Ordering::Acquire) {
             return;
         }
@@ -253,7 +253,7 @@ impl App {
                 line
             }
         };
-        self.write_recap(text, newest);
+        self.write_recap(text, newest, requested);
     }
 
     /// The member whose model writes the recap, with its request: the
@@ -321,7 +321,7 @@ impl App {
         // a member's turn: the wait starts again, and a recap under way stops
         if self.group_busy() {
             self.recap.settled = None;
-            if let Some((stop, _)) = self.recap.running.take() {
+            if let Some((stop, ..)) = self.recap.running.take() {
                 stop.store(true, Ordering::Release);
             }
             return None;
@@ -332,7 +332,7 @@ impl App {
         let settled = *self.recap.settled.get_or_insert(now);
         let left = self.recap.idle.saturating_sub(now.saturating_duration_since(settled));
         if left.is_zero() {
-            self.recap();
+            self.recap(false);
             return None;
         }
         Some(left)

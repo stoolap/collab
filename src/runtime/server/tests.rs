@@ -988,8 +988,8 @@ fn merges_run_in_order_and_a_stop_ends_the_running_and_waiting_ones_only() {
     let merges = Merges::start(hub.clone(), paths.clone(), Duration::from_secs(30), move |news| {
         let _ = tx.send(match news {
             MergeNews::Slow(who) => format!("slow {who}"),
-            MergeNews::Ended { who, merged: Merged::Done { .. } } => format!("done {who}"),
-            MergeNews::Ended { who, merged: Merged::Not(why) | Merged::Failed(why) } => format!("not {who}: {why}"),
+            MergeNews::Ended { who, merged: Merged::Done { .. }, .. } => format!("done {who}"),
+            MergeNews::Ended { who, merged: Merged::Not(why) | Merged::Failed(why), .. } => format!("not {who}: {why}"),
         });
     })
     .unwrap();

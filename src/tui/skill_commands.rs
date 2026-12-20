@@ -75,11 +75,11 @@ impl App {
         let reply = (!named && reply).then(|| self.replying()).flatten();
         let implicit = (!named).then(|| reply.map(|entry| entry.who.as_str()).or(watched)).flatten();
         if bare_address {
-            self.info("Put a member name after @. No message sent.".into());
+            self.command_reply("Put a member name after @. No message sent.".into());
             return Some(Submission::Keep);
         }
         if let Some(target) = unknown.as_deref().or_else(|| implicit.filter(|&target| !active(target))) {
-            self.info(format!("No member named @{target}. No message sent."));
+            self.command_reply(format!("No member named @{target}. No message sent."));
             return Some(Submission::Keep);
         }
         let (sent, replied) = if named {
@@ -112,7 +112,7 @@ impl App {
         if !pending.is_empty() {
             let _ = write!(note, "Skills not reported yet by {}. ", names(&pending));
             // Do not send a guessed name. Let the person confirm a normal request.
-            self.info(format!("/{name} is not a collab command. {note}Press Enter to send a normal message."));
+            self.command_reply(format!("/{name} is not a collab command. {note}Press Enter to send a normal message."));
             let separator = if args.trim().is_empty() { "" } else { ": " };
             return Some(Submission::Replace(format!("Use the {name} skill{separator}{}", args.trim_start())));
         }
@@ -122,7 +122,7 @@ impl App {
             note = format!("unknown command /{name}; /help lists them");
         }
         if targets.is_empty() || !note.is_empty() {
-            self.info(if note.is_empty() { "No members have reported skills yet.".into() } else { note.trim_end().to_owned() });
+            self.command_reply(if note.is_empty() { "No members have reported skills yet.".into() } else { note.trim_end().to_owned() });
             return Some(Submission::Keep);
         }
         let skill = targets.first().and_then(|&i| listed(i)).cloned()?;

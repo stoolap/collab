@@ -371,7 +371,7 @@ impl App {
                     lines.extend(md(&e.detail, Style::default()));
                 }
             }
-            Kind::Info if e.topic == "recap" => {
+            Kind::Info if matches!(e.topic.as_str(), "recap" | "command-recap") => {
                 // omp's idle recap: "※ recap: …", dim and italic
                 let style = dim.add_modifier(Modifier::ITALIC);
                 for (n, part) in super::wrap(&format!("recap: {}", e.text), body_w).into_iter().enumerate() {

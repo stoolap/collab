@@ -121,7 +121,7 @@ impl App {
             self.error(format!("could not close @{name}'s question: {e}"));
         }
         if !self.agents[i].clear() {
-            return self.info(format!("@{name} starts a new conversation once its turn ends"));
+            return self.command_reply(format!("@{name} starts a new conversation once its turn ends"));
         }
         if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
             self.error(format!("could not forget @{name}'s session: {e}"));
@@ -130,7 +130,7 @@ impl App {
         self.usages.remove(&name);
         self.mcp_cut.remove(&name);
         let _ = std::fs::remove_file(context_file(&self.paths, &name));
-        self.info(format!("@{name} starts a new conversation; its tasks, branch and worktree stay"));
+        self.command_reply(format!("@{name} starts a new conversation; its tasks, branch and worktree stay"));
     }
 
     /// Claude member `i` started, its server's tools listed: the person
@@ -299,7 +299,7 @@ impl App {
     /// started.
     pub(super) fn stop_shells(&mut self) {
         if self.shells.is_empty() {
-            return self.info("no command of yours runs".into());
+            return self.command_reply("no command of yours runs".into());
         }
         self.commands.stopped.extend(self.shells.iter().map(|pid| format!("$ {pid}")));
         if let Err(e) = crate::platform::proc::kill_groups(&self.shells, true) {
@@ -391,15 +391,15 @@ impl App {
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let choices = "writer, reviewer, advisor, none";
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/role @name ROLE: one of {choices}"));
+            return self.command_reply(format!("/role @name ROLE: one of {choices}"));
         };
         match words.next() {
             Some("none") => self.set_role(i, None),
             Some(r) if Role::parse(r).is_some() => self.set_role(i, Role::parse(r)),
-            Some(r) => self.info(format!("/role @{name} {r}: not one of {choices}")),
+            Some(r) => self.command_reply(format!("/role @{name} {r}: not one of {choices}")),
             None => {
                 let on = hub::role_of(&self.hub.roles(), &self.agents[i].name).map_or("none", Role::name);
-                self.info(format!("@{name} is {on}: /role @{name} ROLE, one of {choices}"))
+                self.command_reply(format!("@{name} is {on}: /role @{name} ROLE, one of {choices}"))
             }
         }
     }
@@ -420,9 +420,9 @@ impl App {
         self.hub.report_changed();
         if let Some(role) = role {
             let article = if role == Role::Advisor { "an" } else { "a" };
-            self.info(format!("@{name} is {article} {} now", role.name()));
+            self.command_reply(format!("@{name} is {article} {} now", role.name()));
         } else {
-            self.info(format!("@{name} has no role now"));
+            self.command_reply(format!("@{name} has no role now"));
         }
     }
 
@@ -430,13 +430,13 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info("/rewind @name: that member's messages, to go back to before one".into());
+            return self.command_reply("/rewind @name: that member's messages, to go back to before one".into());
         };
         if !self.agents[i].harness.features().rewind {
-            return self.info(format!("@{name}'s program does not support /rewind"));
+            return self.command_reply(format!("@{name}'s program does not support /rewind"));
         }
         if self.agents[i].turns.is_empty() {
-            return self.info(format!("@{name} has no message to go back to before yet in this run of collab"));
+            return self.command_reply(format!("@{name} has no message to go back to before yet in this run of collab"));
         }
         match words.next().map(str::parse::<usize>) {
             None => {
@@ -448,7 +448,7 @@ impl App {
                 let k = self.agents[i].turns.len() - n;
                 self.rewind_to(i, k);
             }
-            Some(_) => self.info(format!("/rewind @{name} N: N from 1 to {}", self.agents[i].turns.len())),
+            Some(_) => self.command_reply(format!("/rewind @{name} N: N from 1 to {}", self.agents[i].turns.len())),
         }
     }
 
@@ -498,7 +498,7 @@ impl App {
     pub(super) fn rewind_to(&mut self, i: usize, k: usize) {
         let name = self.agents[i].name.clone();
         if !self.agents[i].harness.features().rewind {
-            return self.info(format!("@{name}'s program does not support /rewind"));
+            return self.command_reply(format!("@{name}'s program does not support /rewind"));
         }
         if self.agents[i].turns.get(k).is_some_and(|t| t.uuid.is_empty()) {
             self.error(format!("@{name} has that message queued for after its turn; rewind once the turn ends"));
@@ -517,7 +517,7 @@ impl App {
             first_line(&turn.text)
         );
         self.hub.rewind_to(&name, turn.seen);
-        self.info(format!("@{name} goes back to before its message of {}; its files stay as they are", turn.at));
+        self.command_reply(format!("@{name} goes back to before its message of {}; its files stay as they are", turn.at));
         let a = &mut self.agents[i];
         a.rewind_at = Some(turn.uuid);
         a.last_reply.clear();
@@ -539,27 +539,27 @@ impl App {
         let old = words.next().unwrap_or_default().trim_start_matches('@');
         let new = words.next().unwrap_or_default().trim_start_matches('@');
         if !crate::runtime::hub::valid_name(new) || new == self.opts.human || words.next().is_some() {
-            return self.info("/rename @name new: a new name of 1 to 32 of a-z 0-9 _ -, not yours".into());
+            return self.command_reply("/rename @name new: a new name of 1 to 32 of a-z 0-9 _ -, not yours".into());
         }
         let Some(i) = agents::find(&self.agents, old).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/rename @{old} {new}: @{old} is not a member"));
+            return self.command_reply(format!("/rename @{old} {new}: @{old} is not a member"));
         };
         if agents::find(&self.agents, new).is_some() {
-            return self.info(format!("@{new} is a member here, or was: /spawn {new} brings it back"));
+            return self.command_reply(format!("@{new} is a member here, or was: /spawn {new} brings it back"));
         }
         if matches!(self.agents[i].status, Status::Working | Status::Asking) {
-            return self.info(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
+            return self.command_reply(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
         }
         // what would still go to the old name
         match self.hub.rename_held(old) {
             Ok(None) => {}
-            Ok(Some(why)) => return self.info(format!("/rename @{old}: {why}; rename it once that is done")),
+            Ok(Some(why)) => return self.command_reply(format!("/rename @{old}: {why}; rename it once that is done")),
             Err(e) => return self.error(format!("database error: {e}")),
         }
         // one left unfinished is the next start's to finish
         match self.paths.pending_rename() {
             Ok(None) => {}
-            Ok(Some((o, n))) => return self.info(format!("the rename of @{o} to @{n} is not finished: /restart finishes it, then /rename again")),
+            Ok(Some((o, n))) => return self.command_reply(format!("the rename of @{o} to @{n} is not finished: /restart finishes it, then /rename again")),
             Err(e) => return self.error(format!("could not rename @{old}: {e}")),
         }
         // a collab stopped from here on finishes it at its next start: onto
@@ -655,6 +655,6 @@ impl App {
         if let Err(e) = self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is collab/{new}; its tasks and reviews went with it")) {
             self.error(format!("database error: {e}"));
         }
-        self.info(format!("@{old} is now @{new}; it goes on with its conversation on its next message"));
+        self.command_reply(format!("@{old} is now @{new}; it goes on with its conversation on its next message"));
     }
 }

@@ -154,11 +154,11 @@ impl App {
 
     pub(super) fn send_review(&mut self, text: &str) -> bool {
         let Some(draft) = ReviewDraft::parse(text) else {
-            self.info(USAGE.into());
+            self.command_reply(USAGE.into());
             return false;
         };
         if !draft.approve && draft.note.is_empty() {
-            self.info("Write what to fix before sending it back.".into());
+            self.command_reply("Write what to fix before sending it back.".into());
             return false;
         }
         let now = match self.resolve_review(draft.key) {
@@ -174,7 +174,7 @@ impl App {
             && !matches!(now, Some(Target::ClosedPlan(_)))
         {
             selected.changed = true;
-            self.info("The review target changed. Open the review again, or retype its number.".into());
+            self.command_reply("The review target changed. Open the review again, or retype its number.".into());
             return false;
         }
         let id = draft.id();
@@ -188,7 +188,7 @@ impl App {
                     text.push_str(draft.note);
                 }
                 if !self.plan_followup(id, draft.approve, &mut text) {
-                    self.info(format!("Plan {id} could not be settled. Open the review again."));
+                    self.command_reply(format!("Plan {id} could not be settled. Open the review again."));
                     return false;
                 }
                 self.submit(&text);
@@ -196,11 +196,11 @@ impl App {
             }
             Some(Target::Task(done)) => self.send_task_review(draft, done.as_deref()),
             Some(Target::ClosedPlan(reason)) => {
-                self.info(reason);
+                self.command_reply(reason);
                 false
             }
             None => {
-                self.info(format!("There is no task {id} in review or plan {id} waiting for approval."));
+                self.command_reply(format!("There is no task {id} in review or plan {id} waiting for approval."));
                 false
             }
         }
@@ -231,7 +231,7 @@ impl App {
                     self.notes.retain(|x| x.task != id);
                     self.read_task_verdict(id, i64::MAX);
                 }
-                self.info(out);
+                self.command_reply(out);
                 sent
             }
             Err(e) => {

@@ -248,7 +248,7 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/model @name MODEL: one of {}", models_shown(true)));
+            return self.command_reply(format!("/model @name MODEL: one of {}", models_shown(true)));
         };
         match words.next() {
             // the picker, on both screens; the terminal's on the one it runs on
@@ -274,7 +274,7 @@ impl App {
                 // Signed-out catalogs have no OpenAI rows, but an explicit
                 // request still needs the sign-in refusal, not "unknown model".
                 if self.check_model_sign_in(i, harness::sign_in::Provider::for_model(m)) {
-                    self.info(format!("/model @{name} {m}: not one of {}", models_shown(true)));
+                    self.command_reply(format!("/model @{name} {m}: not one of {}", models_shown(true)));
                 }
             }
         }
@@ -389,13 +389,13 @@ impl App {
         // what it goes back to when the move is not kept
         let back = (changed.is_ok() && moves && !thread).then(|| (before, self.opts.model.clone()));
         match changed {
-            Ok(()) if thread && runs_in_collab => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
-            Ok(()) if thread => self.info(format!(
+            Ok(()) if thread && runs_in_collab => self.command_reply(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
+            Ok(()) if thread => self.command_reply(format!(
                 "@{name} now runs on {}; it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
                 shown(m)
             )),
-            Ok(()) if moves => self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
-            Ok(()) => self.info(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
+            Ok(()) if moves => self.command_reply(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
+            Ok(()) => self.command_reply(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
         let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
@@ -597,7 +597,7 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/effort @name LEVEL: one of {}", EFFORTS.join(", ")));
+            return self.command_reply(format!("/effort @name LEVEL: one of {}", EFFORTS.join(", ")));
         };
         let levels = efforts_for(self.agents[i].harness);
         match words.next() {
@@ -607,7 +607,7 @@ impl App {
                 self.panel = Some((Panel::Effort(i), at as u16));
             }
             Some(e) if levels.contains(&e) => self.set_effort(i, e),
-            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", levels.join(", "))),
+            Some(e) => self.command_reply(format!("/effort @{name} {e}: not one of {}", levels.join(", "))),
         }
     }
 
@@ -618,7 +618,7 @@ impl App {
         let a = &mut self.agents[i];
         let name = a.name.clone();
         match a.set_effort(own) {
-            Ok(()) => self.info(format!("@{name} now thinks at {e}")),
+            Ok(()) => self.command_reply(format!("@{name} now thinks at {e}")),
             Err(err) => self.error(format!("could not switch @{name}'s effort: {err}")),
         }
         self.keep_picks();
@@ -786,32 +786,33 @@ impl App {
                 return match harness::provider::Provider::group_account().remove_key() {
                     Ok(note) => {
                         self.sign_state();
-                        self.info(note);
+                        self.command_reply(note);
                     }
                     Err(error) => self.error(error),
                 };
             }
             "openai" => {
                 self.picker.logout_ask = None;
-                return self.info("Use /logout openai --chatgpt to sign out of ChatGPT. Use /logout openai --api-key to remove the saved API key.".into());
+                return self
+                    .command_reply("Use /logout openai --chatgpt to sign out of ChatGPT. Use /logout openai --api-key to remove the saved API key.".into());
             }
             _ => {}
         }
         let Some(provider) = harness::sign_in::Provider::typed(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
-            return self.info("Use /logout openai to choose which credential to remove.".into());
+            return self.command_reply("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the
         // first
         if self.picker.logging_out {
             self.picker.logout_ask = None;
-            return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.command()));
+            return self.command_reply(format!("{}: the sign-out is under way; /stop @all ends it.", provider.command()));
         }
         // A tokenless sign-in that ended can still be signed out explicitly.
         match provider.can_sign_out() {
             Ok(true) => {}
             Ok(false) => {
                 self.picker.logout_ask = None;
-                return self.info(format!("{}: not signed in.", provider.command()));
+                return self.command_reply(format!("{}: not signed in.", provider.command()));
             }
             Err(e) => {
                 self.picker.logout_ask = None;
@@ -837,7 +838,7 @@ impl App {
                 1 => said.push_str(" 1 of them works now: its turn stops."),
                 w => said.push_str(&format!(" {w} of them work now: their turns stop.")),
             }
-            return self.info(format!("{said} Type /logout {rest} again in {} s to confirm.", LOGOUT_ASK.as_secs()));
+            return self.command_reply(format!("{said} Type /logout {rest} again in {} s to confirm.", LOGOUT_ASK.as_secs()));
         }
         self.picker.logout_ask = None;
         let Some(tx) = self.tx.clone() else { return };
@@ -859,7 +860,7 @@ impl App {
     pub(super) fn signed_out_ended(&mut self, provider: harness::sign_in::Provider, got: Result<String, String>) {
         self.picker.logging_out = false;
         match got {
-            Ok(said) => self.info(format!("{}: {said}", provider.command())),
+            Ok(said) => self.command_reply(format!("{}: {said}", provider.command())),
             Err(e) => self.error(format!("/logout {}: {e}", provider.command())),
         }
         self.sign_state();

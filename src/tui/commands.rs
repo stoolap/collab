@@ -65,8 +65,8 @@ impl App {
                 self.logout_stop.store(true, Ordering::Relaxed);
                 self.quit = true;
             }
-            "/login" if rest == "antigravity" => self.info(setup::antigravity_login_help()),
-            "/login" if rest == "claude" => self.info("Claude Code: run `claude` in a terminal and sign in there.".into()),
+            "/login" if rest == "antigravity" => self.command_reply(setup::antigravity_login_help()),
+            "/login" if rest == "claude" => self.command_reply("Claude Code: run `claude` in a terminal and sign in there.".into()),
             "/login" if rest == "others" => match crate::platform::paths::collab_home() {
                 Ok(home) => {
                     self.cancel_model_choice(None);
@@ -76,7 +76,7 @@ impl App {
             },
             "/login" => match harness::sign_in::Provider::typed(rest) {
                 Some(provider) => self.open_sign_in(provider),
-                None => self.info("Sign-in help: /login antigravity, /login claude, /login openai, or /login others.".into()),
+                None => self.command_reply("Sign-in help: /login antigravity, /login claude, /login openai, or /login others.".into()),
             },
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
@@ -96,7 +96,7 @@ impl App {
                 let member = |n: &str| n == "all" || self.agents.iter().any(|a| !a.removed && a.name == n);
                 let named: Option<Vec<String>> = rest.split_whitespace().map(|w| w.strip_prefix('@').filter(|n| member(n)).map(str::to_owned)).collect();
                 let Some(named) = named else {
-                    return self.info("/clear: the stream, the board and every member; /clear @name or @all: members only".into());
+                    return self.command_reply("/clear: the stream, the board and every member; /clear @name or @all: members only".into());
                 };
                 // no new conversation remembers a task the old one held; one
                 // in review is finished work and stays
@@ -153,7 +153,7 @@ impl App {
             "$" if !rest.is_empty() => self.shell(rest),
             // both screens list them in a panel
             "/help" => self.panel = Some((Panel::Keys, 0)),
-            "/recap" => self.recap(),
+            "/recap" => self.recap(true),
             "/copy" => {
                 self.copy_pick.clear();
                 self.panel = Some((Panel::Copy, 0));
@@ -165,12 +165,12 @@ impl App {
                         if let Some(w) = who
                             && agents::find(&self.agents, w).is_none()
                         {
-                            return self.info(format!("@{w} is not a member"));
+                            return self.command_reply(format!("@{w} is not a member"));
                         }
                         (Some((at, who)), title)
                     }
                     Ok(None) => (None, rest),
-                    Err(e) => return self.info(e),
+                    Err(e) => return self.command_reply(e),
                 };
                 if let Err(e) = self.hub.add_task_due(title, &human, None, &[], i64::MAX, due, None, &mut String::new()) {
                     self.error(format!("database error: {e}"));
@@ -188,11 +188,11 @@ impl App {
                 let mut it = rest.splitn(3, ' ');
                 let (Some(Ok(id)), Some(choice), Some(why)) = (it.next().map(str::parse::<i64>), it.next(), it.next().map(str::trim).filter(|w| !w.is_empty()))
                 else {
-                    return self.info("/vote 3 option why: the why too, as members give".into());
+                    return self.command_reply("/vote 3 option why: the why too, as members give".into());
                 };
                 let mut out = String::new();
                 match self.hub.vote(id, &human, choice, why, &mut out) {
-                    Ok(_) => self.info(out),
+                    Ok(_) => self.command_reply(out),
                     Err(e) => self.error(format!("database error: {e}")),
                 }
             }
@@ -200,7 +200,7 @@ impl App {
                 let mut words = rest.split_whitespace();
                 match (words.next().and_then(|n| n.trim_start_matches('#').parse::<i64>().ok()).filter(|&n| n > 0), words.next(), words.next()) {
                     (Some(task), action @ (None | Some("revoke")), None) => self.change_plan_delegation(task, action.is_some()),
-                    _ => self.info("Use /plan-delegate N to delegate plan approval. Use /plan-delegate N revoke to take it back.".into()),
+                    _ => self.command_reply("Use /plan-delegate N to delegate plan approval. Use /plan-delegate N revoke to take it back.".into()),
                 }
             }
             "/review" => {
@@ -208,10 +208,10 @@ impl App {
             }
             "/keep" => {
                 let Ok(id) = rest.trim().trim_start_matches('#').parse::<i64>() else {
-                    return self.info("/keep 12: the message's number".into());
+                    return self.command_reply("/keep 12: the message's number".into());
                 };
                 let said = match self.hub.write(|s| s.toggle_kept(id)) {
-                    Ok(None) => return self.info(format!("no message #{id}")),
+                    Ok(None) => return self.command_reply(format!("no message #{id}")),
                     Ok(Some(true)) => format!("@{human} keeps #{id} as a standing decision: every member's brief carries it from its next start"),
                     Ok(Some(false)) => format!("@{human} no longer keeps #{id} as a standing decision"),
                     Err(e) => return self.error(format!("database error: {e}")),
@@ -241,7 +241,7 @@ impl App {
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
                 if named.is_empty() {
-                    return self.info("/stop @name or /stop @all".into());
+                    return self.command_reply("/stop @name or /stop @all".into());
                 }
                 self.stop_named(&named);
             }
@@ -249,7 +249,7 @@ impl App {
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
                 if named.is_empty() {
-                    return self.info("/compact @name or /compact @all".into());
+                    return self.command_reply("/compact @name or /compact @all".into());
                 }
                 for i in 0..self.agents.len() {
                     if named.iter().any(|n| n == "all" || *n == self.agents[i].name)
@@ -276,14 +276,14 @@ impl App {
                     return self.pick_context(&name, true);
                 }
                 let Some(i) = named.first().and_then(|n| self.agents.iter().position(|a| !a.removed && a.name == *n)) else {
-                    return self.info("/context @name: what fills that member's context".into());
+                    return self.command_reply("/context @name: what fills that member's context".into());
                 };
                 let name = self.agents[i].name.clone();
                 match self.agents[i].status {
-                    Status::NotStarted | Status::Exited => self.info(format!("@{name} is not running: it has no context")),
+                    Status::NotStarted | Status::Exited => self.command_reply(format!("@{name} is not running: it has no context")),
                     // not a failure to reach it: Codex says no categories, only a size
                     _ if !self.agents[i].harness.features().context => {
-                        self.info(format!("@{name}'s program does not say what fills its context, only how much: see its facts"))
+                        self.command_reply(format!("@{name}'s program does not say what fills its context, only how much: see its facts"))
                     }
                     _ => {
                         if let Err(e) = self.agents[i].ask_context() {
@@ -293,7 +293,7 @@ impl App {
                 }
             }
             // a path (tern's pasted screenshot) is a message, not a command
-            _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
+            _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.command_reply(format!("unknown command {cmd}; /help lists them")),
             _ => {
                 let urgent = text.strip_prefix('!');
                 let body = urgent.unwrap_or(text);
@@ -374,14 +374,16 @@ impl App {
 
     pub(super) fn change_plan_delegation(&mut self, task: i64, revoke: bool) {
         if !revoke && self.alone() {
-            return self.info(ONE_MEMBER.into());
+            return self.command_reply(ONE_MEMBER.into());
         }
         match self.hub.change_plan_delegation(task, revoke) {
             // the board does not change: the Tasks sheet reads the roots again
             Ok(true) => self.delegated.borrow_mut().0.clear(),
-            Ok(false) if revoke => self.info(format!("Task {task} has no delegation to revoke.")),
-            Ok(false) if self.hub.read(|s| s.plan_delegation(task)).unwrap_or(false) => self.info(format!("Task {task} already has delegated plan approval.")),
-            Ok(false) => self.info(format!("Task {task} is not an active root task.")),
+            Ok(false) if revoke => self.command_reply(format!("Task {task} has no delegation to revoke.")),
+            Ok(false) if self.hub.read(|s| s.plan_delegation(task)).unwrap_or(false) => {
+                self.command_reply(format!("Task {task} already has delegated plan approval."))
+            }
+            Ok(false) => self.command_reply(format!("Task {task} is not an active root task.")),
             Err(e) => self.error(format!("Could not change plan approval for task {task}: {e}")),
         }
     }
@@ -439,9 +441,9 @@ impl App {
             return;
         }
         match agents::find(&self.agents, name) {
-            Some(i) if !self.agents[i].removed => return self.info(format!("@{name} is already a member")),
+            Some(i) if !self.agents[i].removed => return self.command_reply(format!("@{name} is already a member")),
             // its session goes on: /model switches what it runs on
-            Some(_) if model.is_some() => return self.info(format!("/spawn {name} brings it back on its own model; /model @{name} then switches it")),
+            Some(_) if model.is_some() => return self.command_reply(format!("/spawn {name} brings it back on its own model; /model @{name} then switches it")),
             Some(i) => {
                 self.agents[i].removed = false;
                 self.agents[i].status = Status::NotStarted;
@@ -461,7 +463,7 @@ impl App {
             }
         }
         self.sync_roster();
-        self.info(format!("@{name} is a member; it starts on its first message"));
+        self.command_reply(format!("@{name} is a member; it starts on its first message"));
         self.warn_api_window(model);
     }
 
@@ -474,30 +476,30 @@ impl App {
         let question = question.trim();
         let usage = "/btw @name QUESTION: ask a member aside; a fork of its conversation answers, without tools";
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(usage.into());
+            return self.command_reply(usage.into());
         };
         if question.is_empty() {
             let a = &mut self.agents[i];
             if a.side.is_empty() {
-                return self.info(usage.into());
+                return self.command_reply(usage.into());
             }
             a.side.clear();
             let name = a.name.clone();
-            return self.info(format!("@{name}'s side questions are forgotten: the next /btw starts afresh"));
+            return self.command_reply(format!("@{name}'s side questions are forgotten: the next /btw starts afresh"));
         }
         // a side question is a request too: none past the plan's usage limit
         if self.agents[i].limited {
             let name = self.agents[i].name.clone();
-            return self.info(format!("@{name} waits for Retry after the ChatGPT plan's usage limit: no side question goes until then"));
+            return self.command_reply(format!("@{name} waits for Retry after the ChatGPT plan's usage limit: no side question goes until then"));
         }
         let side = match self.agents[i].side_question(&self.paths, &self.opts, question) {
             Ok(Some(run)) => run,
-            Ok(None) => return self.info(format!("@{name} has no conversation yet to ask aside")),
+            Ok(None) => return self.command_reply(format!("@{name} has no conversation yet to ask aside")),
             Err(e) => return self.error(format!("could not ask @{name} aside: {e}")),
         };
         let Some(tx) = self.tx.clone() else { return };
         let name = self.agents[i].name.clone();
-        self.info(format!("asking @{name} aside: {question}"));
+        self.command_reply(format!("asking @{name} aside: {question}"));
         let question = question.to_owned();
         let hub = self.hub.clone();
         // the close waits for it: its process ends with collab
@@ -583,13 +585,13 @@ impl App {
         }
         self.entry(name, i, Kind::Text, format!("**btw** {text}"), String::new());
         let cost = cost.map(|usd| format!("${usd:.2}, ")).unwrap_or_default();
-        self.info(format!("@{name}'s side answer: {cost}{}k tokens read from its cache; not in its conversation", cached / 1000));
+        self.command_reply(format!("@{name}'s side answer: {cost}{}k tokens read from its cache; not in its conversation", cached / 1000));
     }
 
     pub(super) fn remove(&mut self, rest: &str) {
         let name = rest.trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/kill @name: @{name} is not a member"));
+            return self.command_reply(format!("/kill @name: @{name} is not a member"));
         };
         self.hub.stop_question_calls(std::slice::from_ref(&self.agents[i].name));
         self.cancel_model_choice(Some(i));
@@ -612,7 +614,7 @@ impl App {
         {
             self.filter = Filter::All;
         }
-        self.info(format!("@{name} stopped and left the group; its worktree stays; /spawn {name} brings it back"));
+        self.command_reply(format!("@{name} stopped and left the group; its worktree stays; /spawn {name} brings it back"));
     }
 
     /// Takes back the person's post `id` that waits in members' queues:
@@ -709,11 +711,11 @@ impl App {
     pub(super) fn restart(&mut self) {
         self.sign_in = None;
         if self.building {
-            return self.info("/restart: the build is running; the restart follows it".into());
+            return self.command_reply("/restart: the build is running; the restart follows it".into());
         }
         // the person's own /restart does not wait for a member's
         self.asked = None;
-        if !self.build() {
+        if !self.build(true) {
             self.restart = true;
             self.quit = true;
         }
@@ -726,7 +728,7 @@ impl App {
             return;
         }
         self.asked = Some(who.to_owned());
-        if !self.build() {
+        if !self.build(false) {
             self.waiting = true;
             self.hub.set_restarting(true);
         }
@@ -801,18 +803,18 @@ impl App {
             self.hub.resume_idle_tasks();
         }
         match (on, self.paused) {
-            (true, true) => self.info("/pause: already paused; /resume sends the members what waits".into()),
-            (false, false) => self.info("/resume: not paused".into()),
+            (true, true) => self.command_reply("/pause: already paused; /resume sends the members what waits".into()),
+            (false, false) => self.command_reply("/resume: not paused".into()),
             (true, false) => {
                 self.paused = true;
                 self.hub.set_paused(true);
-                self.info("paused: members end the turns under way; nothing new goes to them until /resume".into());
+                self.command_reply("paused: members end the turns under way; nothing new goes to them until /resume".into());
             }
             (false, true) => {
                 self.paused = false;
                 self.hub.set_paused(false);
                 let n = self.held.len();
-                self.info(format!("resumed: {n} held message(s) go to the members"));
+                self.command_reply(format!("resumed: {n} held message(s) go to the members"));
                 // a waiting restart keeps them for after it
                 if !self.waiting {
                     self.deliver_held();
@@ -823,12 +825,17 @@ impl App {
 
     /// Starts building collab when it is this project's own build: Ev::Built
     /// reports the end. Returns false when there is nothing to build.
-    fn build(&mut self) -> bool {
+    fn build(&mut self, requested: bool) -> bool {
         let Some(tx) = self.tx.clone().filter(|_| own_build(&self.paths.root).is_some()) else {
             return false;
         };
         self.building = true;
-        self.info("/restart: building (cargo build --release); collab restarts when it is done".into());
+        let text = "/restart: building (cargo build --release); collab restarts when it is done".into();
+        if requested {
+            self.command_reply(text)
+        } else {
+            self.info(text)
+        }
         let root = self.paths.root.clone();
         let spawned = thread::Builder::new().name("build".into()).spawn(move || {
             let out = std::process::Command::new("cargo").args(["build", "--release"]).current_dir(&root).output();
@@ -855,7 +862,7 @@ impl App {
         }
         if name.is_empty() {
             let session = self.opts.name.as_ref().map_or_else(|| "No session name set.".to_owned(), |n| format!("Session name: {n}"));
-            self.info(format!("{session}\n/rename <title> sets the session name. /rename - clears it.\n/rename @ann bea renames member @ann to @bea between turns. Its conversation, tasks, branch and worktree go with it."));
+            self.command_reply(format!("{session}\n/rename <title> sets the session name. /rename - clears it.\n/rename @ann bea renames member @ann to @bea between turns. Its conversation, tasks, branch and worktree go with it."));
             return;
         }
         // the person's name taken away: the members name the session by
@@ -864,7 +871,7 @@ impl App {
             let _ = std::fs::remove_file(self.paths.data.join(NAME_FILE));
             self.opts.name = None;
             self.checked = None;
-            self.info("This session has no name of yours now: the members name it by their work, else it is collab.".into());
+            self.command_reply("This session has no name of yours now: the members name it by their work, else it is collab.".into());
             return;
         }
         if let Err(e) = std::fs::write(self.paths.data.join(NAME_FILE), name) {
@@ -874,7 +881,7 @@ impl App {
         set_title(name);
         name.clone_into(&mut self.surface.title);
         self.opts.name = Some(name.to_owned());
-        self.info(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));
+        self.command_reply(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));
     }
 
     /// /export: every message, or task N's thread (the notices about it and
@@ -886,10 +893,10 @@ impl App {
             n => match n.parse::<i64>() {
                 Ok(id) => match self.hub.write(|s| s.task(id)) {
                     Ok(Some((_, _, title, _))) => Some((id, title)),
-                    Ok(None) => return self.info(format!("there is no task {id}")),
+                    Ok(None) => return self.command_reply(format!("there is no task {id}")),
                     Err(e) => return self.error(format!("database error: {e}")),
                 },
-                Err(_) => return self.info("/export 12: task 12's thread; /export alone: every message".into()),
+                Err(_) => return self.command_reply("/export 12: task 12's thread; /export alone: every message".into()),
             },
         };
         let mut all = Vec::new();
@@ -906,7 +913,7 @@ impl App {
         let dir = self.paths.data.join("exports");
         let path = dir.join(name);
         match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, md)) {
-            Ok(()) => self.info(format!("wrote {n} message{} to {}", if n == 1 { "" } else { "s" }, path.display())),
+            Ok(()) => self.command_reply(format!("wrote {n} message{} to {}", if n == 1 { "" } else { "s" }, path.display())),
             Err(e) => self.error(format!("could not write {}: {e}", path.display())),
         }
     }
@@ -914,10 +921,10 @@ impl App {
     pub(super) fn assign(&mut self, rest: &str) {
         let mut parts = rest.split_whitespace();
         let (Some(id), Some(who)) = (parts.next().and_then(|s| s.parse::<i64>().ok()), parts.next().and_then(|s| s.strip_prefix('@'))) else {
-            return self.info("/assign <task id> @name".into());
+            return self.command_reply("/assign <task id> @name".into());
         };
         let Some(a) = agents::find(&self.agents, who) else {
-            return self.info(format!("@{who} is not a member"));
+            return self.command_reply(format!("@{who} is not a member"));
         };
         // in a turn: that turn stays with the task it had
         let busy = matches!(self.agents[a].status, Status::Working | Status::Asking).then_some("assign.busy");
@@ -933,9 +940,9 @@ impl App {
                 }
                 let _ = self.hub.post_about(&human, "assign", &format!("@{who} task {id} is yours: {title}"), &about);
             }
-            Ok(Some(Refusal::NoSuchTask)) => self.info(format!("there is no task {id}")),
+            Ok(Some(Refusal::NoSuchTask)) => self.command_reply(format!("there is no task {id}")),
             Ok(Some(Refusal::Held { status, owner, .. })) => {
-                self.info(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default()))
+                self.command_reply(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default()))
             }
             Err(e) => self.error(format!("database error: {e}")),
         }
@@ -950,15 +957,15 @@ impl App {
         } else {
             // None of these is added anyway: two others at least
             let parts: Vec<&str> = rest.split('|').map(str::trim).filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case(crate::runtime::hub::NONE)).collect();
-            let [question, options @ ..] = parts.as_slice() else { return self.info("/poll question | option | option".into()) };
+            let [question, options @ ..] = parts.as_slice() else { return self.command_reply("/poll question | option | option".into()) };
             if options.len() < 2 {
-                return self.info("/poll question | option | option: two options at least".into());
+                return self.command_reply("/poll question | option | option: two options at least".into());
             }
             // the person sees everything, so is never behind
             self.hub.open_poll(&human, question, options, i64::MAX, &mut out).map(|_| out.clear())
         };
         match done {
-            Ok(()) if !out.is_empty() => self.info(out),
+            Ok(()) if !out.is_empty() => self.command_reply(out),
             Ok(()) => {}
             Err(e) => self.error(format!("database error: {e}")),
         }
@@ -970,20 +977,21 @@ impl App {
     /// `server::merge` takes it.
     pub(super) fn merge(&mut self, rest: &str, notice: Option<&str>) {
         let Some(who) = rest.strip_prefix('@').filter(|w| !w.is_empty() && !w.contains(' ')) else {
-            return self.info("/merge @name".into());
+            return self.command_reply("/merge @name".into());
         };
         match &self.merges {
             Some(merges) => merges.queue(who, notice),
             None => {
                 let merged = server::merge(&self.hub, &self.paths, who, notice);
-                self.merged(who, merged);
+                self.merged(who, merged, notice.is_none());
             }
         }
     }
 
     /// A merge ended: what only the screen knows follows, the group's cost
     /// and a big context compacted.
-    pub(super) fn merged(&mut self, who: &str, merged: server::Merged) {
+    pub(super) fn merged(&mut self, who: &str, merged: server::Merged, requested: bool) {
+        let reply = if requested { App::command_reply } else { App::info };
         match merged {
             server::Merged::Done { task, left, on_main } => {
                 if on_main && let Some(link) = &mut self.commands.web {
@@ -995,7 +1003,7 @@ impl App {
                     let _ = self.hub.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None);
                 }
                 if left {
-                    self.info(format!("collab/{who} has commits after the one marked ready; they were not merged"));
+                    reply(self, format!("collab/{who} has commits after the one marked ready; they were not merged"));
                 }
                 // its work is in: a big context is compacted, so each later
                 // call reads less
@@ -1007,7 +1015,7 @@ impl App {
                 }
             }
             server::Merged::Not(why) if why.is_empty() => {}
-            server::Merged::Not(why) => self.info(why),
+            server::Merged::Not(why) => reply(self, why),
             server::Merged::Failed(why) => self.error(why),
         }
     }

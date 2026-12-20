@@ -346,7 +346,6 @@ impl App {
                 .prop("title", title)
                 .gap(ui::Gap::Sm)
                 .prop("align", "start")
-                .prop("chatPart", "notice")
                 .child(ui::icon(icon).key("icon"))
         };
         match e.kind {
@@ -387,7 +386,7 @@ impl App {
             }
             Kind::Text if e.fold && !pacing => {
                 if super::super::md::inline_fits(&e.text, super::super::CLOSING_NOTE_WIDTH) {
-                    recap_row("Closing note", "note").child(ui::md(format!("@{} · {}", e.who, e.text)).key("t")).into()
+                    recap_row("Closing note", "note").prop("chatPart", "notice").child(ui::md(format!("@{} · {}", e.who, e.text)).key("t")).into()
                 } else {
                     // the member and the time in the card's head, as the
                     // short note's line names them: no message head over it
@@ -641,9 +640,11 @@ impl App {
                 ui::col().key(e.serial).child(receipt).into()
             }
             // omp's idle recap row: its history icon and the recap, dim and italic
-            Kind::Info if e.topic == "recap" => recap_row("Recap while you were away", "history")
-                .child(ui::text(ui::span(e.text.clone()).style(ui::Token::Dim).style(ui::Token::Em)).key("text").prop("wrap", "word"))
-                .into(),
+            Kind::Info if matches!(e.topic.as_str(), "recap" | "command-recap") => {
+                let row = recap_row("Recap while you were away", "history")
+                    .child(ui::text(ui::span(e.text.clone()).style(ui::Token::Dim).style(ui::Token::Em)).key("text").prop("wrap", "word"));
+                if e.topic == "command-recap" { ui::col().key(e.serial).child(row.key("recap")).into() } else { row.prop("chatPart", "notice").into() }
+            }
             // collab's own release, as omp's notice of its own: an icon, the
             // head in bold, then the rest; a new release's notes under it
             Kind::Info if e.topic == "update" || e.topic == "news" => {
@@ -772,7 +773,10 @@ impl App {
             },
             // the color is the span's: tern draws no text's tone in the stream;
             // collab's word dim as its quiet notices, its errors red
-            Kind::Info => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice").into(),
+            Kind::Info => {
+                let text = ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial);
+                if e.topic == "command-reply" { text.into() } else { text.prop("chatPart", "notice").into() }
+            }
             Kind::Error => ui::text(ui::span(e.text.clone()).style(ui::Token::Error)).key(e.serial).into(),
         }
     }

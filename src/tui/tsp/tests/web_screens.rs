@@ -12,6 +12,8 @@ use web_day::{HELLO, record_day};
 mod addressed;
 #[path = "web_screens/approval.rs"]
 mod approval;
+#[path = "web_screens/command_replies.rs"]
+mod command_replies;
 #[path = "web_screens/filter.rs"]
 mod filter;
 #[path = "web_screens/member_sheet.rs"]

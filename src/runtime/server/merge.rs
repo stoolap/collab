@@ -233,7 +233,7 @@ pub enum MergeNews {
     /// Member `who`'s merge has run for `SLOW`: said once.
     Slow(String),
     /// Member `who`'s merge ended, with what came of it.
-    Ended { who: String, merged: Merged },
+    Ended { who: String, merged: Merged, requested: bool },
 }
 
 struct Job {
@@ -286,7 +286,7 @@ impl Merges {
                     let stopped = move || h.is_stopping() || q.0.lock().unwrap_or_else(PoisonError::into_inner).era != era;
                     super::builds::after_merge(hub.clone(), &paths.data, &job.who, stopped);
                 }
-                news(MergeNews::Ended { who: job.who, merged });
+                news(MergeNews::Ended { who: job.who, merged, requested: job.notice.is_none() });
             }
         })?;
         Ok(Merges { queue })
