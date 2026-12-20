@@ -37,6 +37,43 @@ fn task_wait_cleanup_and_task_state_commit_together() {
 use super::*;
 
 #[test]
+fn web_tape_reads_the_whole_day_and_only_new_notices_after_its_cursor() {
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let s = Session::new(db.clone()).unwrap();
+    let day = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let old = day - chrono::TimeDelta::hours(1);
+    db.execute("BEGIN", ()).unwrap();
+    for task in 1..=340_i64 {
+        s.add_task(task, "sample", "ann", (task == 340).then_some(1), None).unwrap();
+        db.execute(
+            "INSERT INTO messages (id, author, kind, body, at, actor, task) VALUES ($1, 'collab', 'claim', '', $2, 'ann', $1)",
+            (task, Value::Timestamp(if task == 1 { old } else { day })),
+        )
+        .unwrap();
+    }
+    for id in 341..=2000_i64 {
+        db.execute(
+            "INSERT INTO messages (id, author, kind, body, at, actor, task, step) VALUES ($1, 'collab', 'check', '', $2, 'ann', $3, 'check.pass')",
+            (id, Value::Timestamp(day), (id % 340) + 1),
+        )
+        .unwrap();
+    }
+    db.execute("COMMIT", ()).unwrap();
+
+    let mut history = Vec::new();
+    s.tape_notices(day, None, 1999, |notice| history.push(notice)).unwrap();
+    assert_eq!(history.len(), 1999);
+    assert_eq!(history.iter().filter(|row| row.kind == "claim").count(), 340);
+    assert_eq!((history[0].task, history[0].at, history[0].has_parts), (1, old.timestamp_millis(), true));
+    assert_eq!(history[339].parent, Some(1));
+    history.clear();
+    s.tape_notices(day, Some(1999), 2000, |notice| history.push(notice)).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].task, (2000 % 340) + 1);
+}
+
+#[test]
 fn task_rename_rolls_back_when_the_notice_id_is_taken() {
     let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();

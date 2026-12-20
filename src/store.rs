@@ -58,7 +58,7 @@ pub use report::{ReportBatch, ReportTask};
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
 pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, TaskWait, WAIT_RELEASE, WaitTarget};
-pub(crate) use tasks::{PlanState, PlanStep};
+pub(crate) use tasks::{PlanState, PlanStep, TapeNotice};
 pub use tasks::{TaskState, task_states};
 
 const BOARD: &str = "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \

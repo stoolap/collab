@@ -122,6 +122,26 @@ const TASK_NOTICES: &str = "SELECT m.task, m.step, m.sha, \
     WHERE m.id BETWEEN $1 AND $2 AND m.author = 'collab' AND \
     m.step IN ('merge.ok', 'review.back', 'check.back', 'review.approve', 'done.alone', 'check.alone', 'drop.drop') ORDER BY m.id DESC";
 
+pub(crate) struct TapeNotice {
+    pub task: i64,
+    pub at: i64,
+    pub kind: String,
+    pub step: String,
+    pub body: String,
+    pub actor: String,
+    pub title: String,
+    pub parent: Option<i64>,
+    pub has_parts: bool,
+    pub no_commit: bool,
+}
+
+const TAPE_NOTICES: &str = "SELECT m.task, m.at, m.kind, m.step, \
+    CASE WHEN m.step = 'review.back' OR (m.kind = 'claim' AND m.actor IS NULL) THEN m.body END, m.actor, t.title, t.parent, \
+    EXISTS (SELECT 1 FROM tasks part WHERE part.parent = t.id), t.no_commit \
+    FROM messages m JOIN tasks t ON t.id = m.task WHERE m.author = 'collab' AND \
+    (m.kind IN ('claim', 'done', 'check', 'review', 'merge', 'drop') OR \
+    (m.kind = 'task' AND (m.step IS NULL OR m.step = 'task.rename')))";
+
 fn append_criterion(list: &mut String, line: &str) {
     if !list.lines().any(|l| l == line) {
         if !list.is_empty() {
@@ -372,6 +392,46 @@ impl Session {
         while rows.advance() {
             let r = rows.current_row();
             each(TaskNotice { task: int(r, 0), step: text(r, 1), sha: text(r, 2), body: text(r, 3), title: text(r, 4), owner: text(r, 5) });
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// On opening a day, include earlier stages for tasks that moved in the day or are still held.
+    /// Later reads use the last message ID rather than rebuilding the day.
+    pub(crate) fn tape_notices(&self, start: chrono::DateTime<chrono::Utc>, after: Option<i64>, through: i64, mut each: impl FnMut(TapeNotice)) -> Result<()> {
+        let mut rows = if let Some(id) = after {
+            self.db.query(&format!("{TAPE_NOTICES} AND m.id > $1 AND m.id <= $2 ORDER BY m.id"), (id, through))?
+        } else {
+            self.db.query(
+                &format!(
+                    "{TAPE_NOTICES} AND m.id <= $2 AND t.id IN (\
+                     SELECT task FROM messages WHERE at >= $1 AND author = 'collab' AND task IS NOT NULL \
+                     UNION SELECT id FROM tasks WHERE status IN ('claimed', 'review') \
+                     UNION SELECT a.task FROM messages a JOIN tasks approved ON approved.id = a.task \
+                     WHERE a.at < $1 AND a.step IN ('review.approve', 'done.alone', 'check.alone') \
+                     AND approved.status = 'done' AND approved.no_commit IS NOT TRUE \
+                     AND a.id > COALESCE((SELECT MAX(merged.id) FROM messages merged \
+                     WHERE merged.at < $1 AND merged.step = 'merge.ok' AND merged.actor = approved.owner), 0)) ORDER BY m.id"
+                ),
+                (Value::Timestamp(start), through),
+            )?
+        };
+        while rows.advance() {
+            let r = rows.current_row();
+            let Some(at) = r.get(1).and_then(Value::as_timestamp) else { continue };
+            let flag = |column| r.get(column).and_then(Value::as_boolean).unwrap_or(false);
+            each(TapeNotice {
+                task: int(r, 0),
+                at: at.timestamp_millis(),
+                kind: text(r, 2).to_owned(),
+                step: text(r, 3).to_owned(),
+                body: text(r, 4).to_owned(),
+                actor: text(r, 5).to_owned(),
+                title: text(r, 6).to_owned(),
+                parent: r.get(7).and_then(Value::as_int64),
+                has_parts: flag(8),
+                no_commit: flag(9),
+            });
         }
         rows.error().map_or(Ok(()), Err)
     }

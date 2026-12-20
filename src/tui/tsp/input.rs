@@ -547,7 +547,22 @@ impl App {
                     focus_editor = true;
                 }
             }
-            Msg::Tape(on) => self.tape = on,
+            Msg::Tape(on) => {
+                if on && !self.tape && self.surface.browser {
+                    self.surface.web_tape.clear_range();
+                }
+                self.tape = on;
+            }
+            Msg::TapeMidnight(at) => {
+                if self.tape && self.surface.browser {
+                    self.surface.web_tape.set_midnight(at);
+                }
+            }
+            Msg::TapeStory(id) => {
+                if self.tape && self.surface.browser {
+                    self.surface.web_tape.select(id);
+                }
+            }
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
             Msg::BackgroundOpen(open) => self.set_background_open(open),
             Msg::BackgroundPeek(name) => self.surface.background.peek = Some(name).filter(|n| !n.is_empty()),

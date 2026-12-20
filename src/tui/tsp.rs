@@ -58,6 +58,7 @@ mod text;
 mod transcript;
 mod view;
 mod web_screen;
+mod web_tape;
 use cards::*;
 pub(super) use cards::{buttons_row, choice_card, choice_footer};
 pub use web_screen::WebScreenInbox;
@@ -96,6 +97,7 @@ pub(super) struct State {
     pub(super) task_wait_reply: Option<i64>,
     /// The Tape's task lanes and next message ID when they were read.
     flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
+    web_tape: web_tape::History,
 }
 
 /// Capabilities and the view last shown on one screen.
@@ -408,6 +410,8 @@ pub(super) enum Msg {
     CancelQueued(i64),
     /// The tray's Tape button (true) or the Tape's Esc (false).
     Tape(bool),
+    TapeMidnight(i64),
+    TapeStory(i64),
     /// A click on a tray card: its closer look in the tray; empty closes it.
     Peek(String),
     BackgroundOpen(bool),
