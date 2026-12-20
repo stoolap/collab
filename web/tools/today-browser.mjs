@@ -160,9 +160,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
     await railWidth(rail, 232);
     await page.mouse.move(380, 12);
     await checkRailBrand(rail, "paper-kite");
-    assert.deepEqual(await rail.locator(".cb-rail-doors > .cb-rail-item, .cb-rail-bottom > .cb-rail-item").evaluateAll(items =>
-      items.map(item => item.querySelector(".cb-rail-label").textContent)),
-    ["paper-kite", "Messages", "Tasks", "Members", "Branches", "Work Tape", "Usage", "Help"], "work doors come before Usage and Help");
+    await checkRailOrder(rail, "paper-kite");
     await sameDoorInk(rail, "in the open light rail");
     await capture(page, shots, "paper-kite-rail-expanded");
     const expandedDoor = await checkRailEdge(rail, 0);
@@ -262,6 +260,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
   });
   if (!withRail) return;
 
+  await checkFirstRail(base, browser, corpus, shots);
   await checkRailTasks(base, browser, corpus, recording);
   await checkRailLogo(base, browser, recording, shots);
   const older = (await readFile(join(corpus, "paper-kite-rail-unnamed.tsp"), "utf8")).replace(/,"ver":"[^"]+"/, "");
@@ -433,6 +432,80 @@ async function checkRailEdge(rail, inset) {
     }
     return { x: icon.x, y: icon.y };
   }, inset);
+}
+
+async function checkFirstRail(base, browser, corpus, shots) {
+  const firstFrame = bytes => JSON.parse(bytes.toString().split("\x1b_tsp;f;")[1].split("\x1b\\")[0]);
+  const recording = await readFile(join(corpus, "paper-kite-rail-first.tsp"));
+  const { sf, s } = firstFrame(recording);
+  const doors = [
+    ["unread", "inbox", "Nothing for you yet"], ["tasks", "board", "no open tasks"],
+    ["crew", "members", "No members yet"], ["head", "branch-screen", "No branch history yet"],
+    ["tape", "tape", "Nothing ran yet"], ["spend", "spend", "0 active days · longest streak 0 days"], ["keys", "keys", "Help"],
+  ];
+  const panels = new Map();
+  for (const [key, layer] of doors) {
+    const bytes = await readFile(join(corpus, `paper-kite-rail-first-${key}.tsp`));
+    const panel = firstFrame(bytes).ops.find(op => op[0] === "add" && op[1] === "layer")?.[4].c.find(node => node.id === `layer.${layer}`);
+    assert.ok(panel, `The first-screen recording has ${layer}`);
+    panels.set(key, panel);
+  }
+  for (const scheme of ["light", "dark"]) {
+    const page = await browser.newPage({ viewport: desktop, colorScheme: scheme, reducedMotion: "reduce" });
+    await page.context().grantPermissions(["notifications"], { origin: base });
+    let seq = s, panel;
+    const actions = [];
+    try {
+      await withScene(browser, base, recording, async (page, reader) => {
+        await reader.locator('[data-id="main.welcome"]').waitFor();
+        const rail = reader.locator(".cb-rail");
+        await railWidth(rail, 48);
+        await checkRailOrder(rail, "collab");
+        assert.equal(await rail.locator(".cb-rail-count").count(), 0);
+        assert.equal(await segment(rail, "head").locator(".cb-rail-value").count(), 0);
+        assert.equal(await segment(rail, "head").getAttribute("aria-label"), "Branches");
+        await capture(page, shots, `paper-kite-rail-first-closed-${scheme}`);
+        await rail.getByRole("button", { name: "Expand toolbar" }).click();
+        await railWidth(rail, 232);
+        await page.mouse.move(380, 12);
+        await capture(page, shots, `paper-kite-rail-first-expanded-${scheme}`);
+
+        const folder = rail.getByRole("button", { name: "Project files: collab" });
+        await folder.click();
+        const files = reader.getByRole("complementary", { name: "Project files" });
+        await fullyShown(files.getByText("README.md"), "Project files opens on the first screen");
+        await folder.click();
+        await files.waitFor({ state: "hidden" });
+        const notices = rail.getByRole("switch", { name: "System notifications" });
+        assert.equal(await notices.getAttribute("aria-checked"), "false");
+        await notices.click();
+        await notices.and(page.locator('[aria-checked="true"]')).waitFor();
+        assert.deepEqual(actions, [], "Project files and Notifications do not send a program action");
+
+        for (const [key, layer, marker] of doors) {
+          await segment(rail, key).click();
+          const sheet = reader.locator(`[data-id="layer.${layer}"]`);
+          await fullyShown(sheet.getByText(marker, { exact: true }).first(), `${key} opens on the first screen`);
+          if (key === "unread") await capture(page, shots, `paper-kite-rail-first-inbox-${scheme}`);
+          await sheet.getByRole("button", { name: /^Close(?: \(Esc\))?$/ }).click();
+          await sheet.waitFor({ state: "hidden" });
+        }
+        assert.deepEqual(actions, doors.map(([key]) => key));
+      }, scheme, 1, { appPage: page, onAction(action, socket) {
+        const key = action.id.split(".").at(-1);
+        const next = action.act === "click" && action.id === `dock.line.bar.extras.${key}` ? panels.get(key) : undefined;
+        const ops = panel ? [["del", panel.id]] : [];
+        if (next) {
+          actions.push(key);
+          ops.push(["add", next.id, "layer", null, next]);
+        }
+        panel = next;
+        if (ops.length) socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf, s: ++seq, ops })}\x1b\\`));
+      } });
+    } finally {
+      await page.close();
+    }
+  }
 }
 
 async function checkRailTasks(base, browser, corpus, recording) {
@@ -1820,6 +1893,11 @@ async function railAt(reader, part) {
 async function sameDoorInk(rail, where) {
   const ink = key => segment(rail, key).evaluate(el => [el, el.querySelector(".ico"), el.querySelector(".cb-rail-label")].map(part => getComputedStyle(part).color));
   assert.deepEqual(await ink("spend"), await ink("folder"), `Usage must draw in the ink of Project files ${where}`);
+}
+
+async function checkRailOrder(rail, project) {
+  assert.deepEqual(await rail.locator(":is(.cb-rail-doors, .cb-rail-bottom) > .cb-rail-item > .cb-rail-label").allTextContents(),
+    [project, "Messages", "Tasks", "Members", "Branches", "Work Tape", "Usage", "Notifications", "Help"]);
 }
 
 async function checkRailBrand(rail, project) {

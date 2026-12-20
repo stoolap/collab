@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 mod poll;
 mod queued;
+mod rail;
 mod usage;
 
 const WAIT: Duration = Duration::from_secs(3);
@@ -174,6 +175,7 @@ fn hash_picker_web_fixture() {
 fn paper_kite_live_scene() {
     use super::super::Panel;
 
+    rail::check_first_screen();
     for (name, stress, panel, root) in [
         ("paper-kite-live", false, None, "/projects/paper-kite"),
         ("paper-kite-rail-stress", true, None, "/projects/paper-kite"),

@@ -801,6 +801,15 @@ fn sdk_web_screen_corpus() {
     let closing = app.close_log_view(None, "Closing Collab…", &progress, Some(1), false, &size);
     save("closing", record_view(&temp.path().join("closing"), SurfaceOptions::screen(), closing), "collab.close.pending");
 
+    let mut empty = App::offline(&[]);
+    empty.surface.browser = true;
+    empty.panel = Some((Panel::Members, 0));
+    save(
+        "empty-members",
+        record_view(&temp.path().join("empty-members"), SurfaceOptions::inline(), empty.view_for_web(None, Instant::now(), &[])),
+        "No members yet",
+    );
+
     use crate::tui::AgentEvent;
     let mut app = App::offline(&["cedar", "finch"]);
     save("welcome", record(&temp.path().join("welcome"), &mut app), "collab.tip");

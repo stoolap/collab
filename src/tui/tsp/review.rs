@@ -973,7 +973,8 @@ impl App {
             actions.push(PickerAction { id: "merge".into(), label: Some(format!("Merge @{name}")), primary: Some(true), ..Default::default() });
         }
         let (name, state) = head.split_once(" · ").unwrap_or((head, ""));
-        let state = if self.branch_reading() { "Reading changes…" } else { state };
+        let reading = self.branch_reading();
+        let state = if reading { "Reading changes…" } else { state };
         let rows = items.len();
         let count = format!("{rows} {}", if rows == 1 { "row" } else { "rows" });
         let meta = if state.is_empty() { count } else { format!("{state} · {count}") };
@@ -1003,20 +1004,32 @@ impl App {
         } else {
             (ui::SplitDir::Row, [ui::Extent::Ch(42.0), ui::Extent::Ch(60.0)])
         };
-        let detail = ui::scroll().key(self.branch_scroll_key()).grow(1.0).child(self.branch_preview());
-        let split =
-            ui::split().key("branch-split").dir(dir).sizes(vec![0.4, 0.6]).min(ui::PaneMin::Each(min.map(Some).to_vec())).grow(1.0).child(picker).child(detail);
+        let web = self.surface.browser;
+        let body: Node<Msg> = if web && rows == 0 {
+            ui::empty(if reading { "Reading changes…" } else { "No branch history yet" }).key("none").into()
+        } else {
+            let detail = ui::scroll().key(self.branch_scroll_key()).grow(1.0).child(self.branch_preview());
+            ui::split()
+                .key("branch-split")
+                .dir(dir)
+                .sizes(vec![0.4, 0.6])
+                .min(ui::PaneMin::Each(min.map(Some).to_vec()))
+                .grow(1.0)
+                .child(picker)
+                .child(detail)
+                .into()
+        };
         ui::overlay()
             .key("branch-screen")
             .role(screen_role!(self.surface.browser, "app.screen"))
             .size(ui::OverlaySize::Full)
             .modal(true)
-            .head(name.to_owned())
+            .head(if web && name.is_empty() { "Branches".to_owned() } else { name.to_owned() })
             .icon("git-branch")
             .meta(meta)
             .prop("actions", serde_json::json!({"outside": "close"}))
             .on_action("close", Msg::ClosePanel)
-            .child(split)
+            .child(body)
             .end(close_x(true))
             .into()
     }

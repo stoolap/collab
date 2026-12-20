@@ -802,7 +802,11 @@ impl App {
             .on_action_with("scope", |a| Msg::Crew(a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
             .on_action("close", Msg::ClosePanel);
         let Some((i, a, _)) = picked else {
-            return picker.empty("no members").into();
+            return if self.surface.browser {
+                picker.preview(ui::PickerPreview::None).empty("No members yet").into()
+            } else {
+                picker.empty("no members").into()
+            };
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");

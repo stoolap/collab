@@ -747,7 +747,8 @@ impl App {
                     })
                     .collect();
                 let body: Node<Msg> = if mine.is_empty() {
-                    ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into()
+                    let empty = ui::empty("Nothing for you yet").key("none").prop("icon", "inbox");
+                    if web { empty.into() } else { empty.text("Posts that mention you show here.").into() }
                 } else {
                     ui::list().key("posts").selected(picked).children(mine).into()
                 };
@@ -1246,7 +1247,7 @@ impl App {
             }
             facts.push(seg.into());
         }
-        if !fresh && (restart.is_none() || self.surface.browser) {
+        if web || (!fresh && (restart.is_none() || self.surface.browser)) {
             // the keys and commands, a click away, so none has to be known first
             facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "help").on_click(Msg::Keys).into());
         }
@@ -1386,11 +1387,11 @@ impl App {
         let n = self.inbox_unread_count() + self.unseen_failures().count();
         let inbox = if n == 0 { ui::seg("messages") } else { ui::seg(ui::span(format!("messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning) }
             .prop("icon", "inbox");
-        // on the welcome there is nothing in it, and the keys are in its tip's /help
-        if !self.first_screen() || n > 0 {
+        // Leave space in Tern's welcome bar. The Web rail keeps its doors in place.
+        if folder.is_some() || n > 0 || !self.first_screen() {
             place = place.child(inbox.key("unread").prop("title", "My Messages  Ctrl+P").on_click(Msg::Inbox));
         }
-        if !self.head.is_empty() {
+        if folder.is_some() || !self.head.is_empty() {
             place = place.child(
                 ui::seg(self.head.clone())
                     .key("head")
@@ -1460,14 +1461,18 @@ impl App {
         }
         // Keep the Members action when a narrow bar drops its default-priority segments.
         let members = self.agents.iter().filter(|a| !a.removed).count();
-        if members > 0 {
+        if folder.is_some() || members > 0 {
             place = place.child(
-                ui::seg(if members == 1 { "1 member".to_owned() } else { format!("{members} members") })
-                    .key("crew")
-                    .prop("icon", "users")
-                    .prop("priority", 1)
-                    .prop("title", "Each member's model and effort  Ctrl+O")
-                    .on_click(Msg::Members),
+                ui::seg(match members {
+                    0 => "Members".to_owned(),
+                    1 => "1 member".to_owned(),
+                    _ => format!("{members} members"),
+                })
+                .key("crew")
+                .prop("icon", "users")
+                .prop("priority", 1)
+                .prop("title", "Each member's model and effort  Ctrl+O")
+                .on_click(Msg::Members),
             );
         }
         place = place.child(ui::seg("usage").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
