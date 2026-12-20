@@ -52,6 +52,8 @@
 /* --cb-reader-column is the composer's column; a side panel sits beside the conversation only where it fits whole (view.tsx fitReaderPanels). */
 .cb-reader {
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  /* The host sets the reader's size. Keep layout inside its existing paint boundary. */
+  contain: size layout paint;
   --cb-reader-start: calc(var(--cb-rail-width, 0px) + var(--cb-reader-left, 0px));
   font: var(--theme-ui-size) / var(--theme-ui-line) var(--cb-sans); letter-spacing: var(--theme-tracking);
   font-variant-numeric: var(--theme-numbers); --cb-reader-column: 720px;
@@ -71,8 +73,11 @@
 :where(.cb-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.cb-surface button) { font-weight: var(--theme-medium); }
 .cb-reader > :is(.cb-main-area, .cb-dock) { grid-area: 1 / 1; margin-left: var(--cb-reader-start); margin-right: var(--cb-reader-right, 0px); }
+.cb-reader > .cb-main-area { display: block; }
 /* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
 .cb-reader .cb-main-viewport {
+  /* A block with a definite height can be a relayout root; a flex item cannot here. */
+  block-size: 100%; contain: size layout;
   scroll-padding-block-end: var(--cb-dock-height); scrollbar-gutter: stable both-edges;
 }
 .cb-reader .cb-main-floats { inset-block-end: var(--cb-dock-height); }
@@ -88,6 +93,7 @@
 }
 @media (forced-colors: active) {
   .cb-reader .cb-main-viewport { margin-block-end: var(--cb-dock-height); scroll-padding-block-end: 0; }
+  .cb-reader .cb-main-viewport { block-size: calc(100% - var(--cb-dock-height, 0px)); }
   .cb-reader .cb-main-content { padding-block-end: 0; }
   .cb-reader .cb-main-viewport > .cb-main-fade { display: none !important; }
 }
