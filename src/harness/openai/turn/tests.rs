@@ -150,6 +150,22 @@ fn citation_cleanup_changes_notice_prose_but_not_machine_arguments() {
 }
 
 #[test]
+fn citation_cleanup_cannot_create_check_directives() {
+    let marker = "\u{e200}cite\u{e202}turn4search5\u{e201}";
+    let lines = [
+        format!("{marker} $ printf ok"),
+        format!("First line.\n{marker} $ printf ok"),
+        format!("{marker} shot: Look at the panel"),
+        format!("{marker} metric: elapsed"),
+    ];
+    for (tool, field) in [("task", "accept"), ("review", "findings")] {
+        let mut args = serde_json::json!({field: lines});
+        clean_citation_args(tool, &mut args);
+        assert_eq!(args[field], serde_json::json!(lines));
+    }
+}
+
+#[test]
 fn unweb_removes_the_source_instruction_only_with_the_web_line() {
     for sources in ["", WEB_SOURCES] {
         let instructions = format!("Work.{WEB}{sources}\n\nProject text.");

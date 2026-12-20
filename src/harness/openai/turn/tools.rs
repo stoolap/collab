@@ -109,22 +109,28 @@ pub(super) fn clean_citation_args(tool: &str, args: &mut Value) {
         "review" => ("note", &["findings", "nits", "checked"]),
         _ => return,
     };
-    fn clean(value: &mut Value) {
+    fn directive(text: &str) -> bool {
+        text.lines().any(|line| {
+            let line = line.trim_start();
+            line.starts_with('$') || line.starts_with("shot:") || line.starts_with("metric:")
+        })
+    }
+    fn clean(value: &mut Value, protect_directives: bool) {
         if let Value::String(text) = value
+            && (!protect_directives || !directive(text))
             && let Cow::Owned(plain) = crate::text::citations::strip(text)
+            && (!protect_directives || !directive(&plain))
         {
             *text = plain;
         }
     }
     if let Some(value) = args.get_mut(field) {
-        clean(value);
+        clean(value, false);
     }
     for field in lists {
         if let Some(Value::Array(lines)) = args.get_mut(field) {
             for line in lines {
-                if !line.as_str().is_some_and(|text| text.lines().any(|line| line.trim_start().starts_with('$'))) {
-                    clean(line);
-                }
+                clean(line, true);
             }
         }
     }
