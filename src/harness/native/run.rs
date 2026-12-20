@@ -291,10 +291,22 @@ impl Runner<'_> {
     /// `permit` and `calls`, an image read, any other tool collab's. With
     /// the image's data URL, which only the request carries.
     pub fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<String>) {
-        let args: Value = match serde_json::from_str(if p.args.is_empty() { "{}" } else { &p.args }) {
+        self.run_with_args(p, mode, emit, |_, _| {})
+    }
+
+    /// Prepare parsed arguments for display and execution, not replay.
+    pub fn run_with_args(
+        &mut self,
+        p: &Pending,
+        mode: &str,
+        emit: &mut dyn FnMut(AgentEvent),
+        prepare: impl FnOnce(&str, &mut Value),
+    ) -> (Output, Option<String>) {
+        let mut args: Value = match serde_json::from_str(if p.args.is_empty() { "{}" } else { &p.args }) {
             Ok(v) => v,
             Err(e) => return (error(format!("{} refused: the arguments are not JSON: {e}", p.name)), None),
         };
+        prepare(&p.name, &mut args);
         // an MCP call is pinned before its line: the line names the
         // server and the tool as the card does
         let pinned = p.name.starts_with(OPENAI).then(|| self.pin(p, &args));

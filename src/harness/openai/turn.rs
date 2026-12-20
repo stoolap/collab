@@ -55,8 +55,8 @@ use images::ImageRetry;
 pub(super) use images::RejectedImages;
 use request::{ApiRetry, keep_on, send_on};
 pub use request::{Tried, keep};
-pub(super) use tools::{WEB, WEB_AT, has_web, mcp_refused};
-use tools::{attachment_hint, web_call};
+pub(super) use tools::{WEB, WEB_AT, WEB_SOURCES, has_web, mcp_refused};
+use tools::{attachment_hint, clean_citation_args, web_call};
 pub use tools::{mcp_spec, mcp_specs, specs, web_offer};
 
 /// Estimate cache warmth for dispatch, not a guarantee of a cache hit.
@@ -430,7 +430,7 @@ impl Member<'_> {
             live: self.live,
             jobs: self.live.jobs.get().filter(|_| crate::harness::native::run::offers_jobs(specs.get())),
         };
-        runner.run(p, mode, emit)
+        runner.run_with_args(p, mode, emit, clean_citation_args)
     }
 
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and

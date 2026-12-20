@@ -1273,7 +1273,7 @@ fn the_instructions_hold_the_project_s_agents_md() {
     // stays in the prompt cache
     let (dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let home = tempfile::tempdir().unwrap();
-    let now = || instructions_at("ann", "", dir.path(), root.path(), false, Some(home.path()));
+    let now = || instructions_at("ann", "", dir.path(), root.path(), false, true, Some(home.path()));
     assert!(!now().contains("AGENTS.md"));
     std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
     let said = now();
@@ -1281,9 +1281,10 @@ fn the_instructions_hold_the_project_s_agents_md() {
     assert_eq!(said, now());
     // the web line only with the web search, at BASE's end
     assert!(!said.contains("web_search"));
-    let web = instructions_at("ann", "", dir.path(), root.path(), true, Some(home.path()));
-    assert_eq!(web.replacen(WEB, "", 1), said);
-    assert!(web.starts_with(&format!("{BASE}{WEB}\n\n")));
+    assert!(!said.contains(WEB_SOURCES));
+    let web = instructions_at("ann", "", dir.path(), root.path(), true, true, Some(home.path()));
+    assert_eq!(web.replacen(&format!("{WEB}{WEB_SOURCES}"), "", 1), said);
+    assert!(web.starts_with(&format!("{BASE}{WEB}{WEB_SOURCES}\n\n")));
     // the user's skills come after it
     let at = home.path().join(".claude/skills/pin");
     std::fs::create_dir_all(&at).unwrap();
@@ -1315,6 +1316,20 @@ fn the_instructions_hold_the_project_s_agents_md() {
     }
     // none of either: all is the system prompt's; no kept tools, the old list
     assert_eq!(prompt_tokens(BASE, None), [est(BASE.len(), false), 0, 0, est(tools(false, false).get().len(), true)]);
+}
+
+#[test]
+fn a_kept_web_prompt_does_not_gain_the_source_instruction() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    store::init_schema(&db).unwrap();
+    let store = Session::new(db).unwrap();
+    let old = instruction_base(true, false);
+    let specs = tools(true, true);
+    store.prompt_set("old", &old, Some(specs.get())).unwrap();
+    let (kept, _, _) = prompt(&store, "old", &[], || panic!("do not build a new prompt")).unwrap();
+    assert_eq!(kept, old);
+    let (fresh, _, _) = prompt(&store, "new", &[], || (instruction_base(true, true).into_owned(), specs)).unwrap();
+    assert_eq!(fresh.strip_suffix(WEB_SOURCES), Some(old.as_ref()));
 }
 
 #[test]

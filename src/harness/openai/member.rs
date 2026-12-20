@@ -31,7 +31,7 @@ use serde_json::value::RawValue;
 
 use super::auth::{self, Failure, Login};
 use super::rollout;
-use super::turn::{Answered, Live, Member, Settings, WEB, item};
+use super::turn::{Answered, Live, Member, Settings, WEB, WEB_SOURCES, item};
 use crate::harness::native;
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
@@ -384,7 +384,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let skills = super::skills::discover(user.as_deref(), l.dir, &l.paths.root);
     let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
         let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
-        let instructions = prompt::instructions_with_skills(&instruction_base(web), l.name, l.place, l.dir, &l.paths.root, skills.prompt());
+        let instructions = prompt::instructions_with_skills(&instruction_base(web, true), l.name, l.place, l.dir, &l.paths.root, skills.prompt());
         (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some()))
     })?;
     let (cmds, rx) = mpsc::channel();
@@ -481,19 +481,19 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
 /// place in the group, its worktree `dir`'s AGENTS.md (else `root`'s) and
 /// the skills of the user (their home, read here) and of the project; how to
 /// use the web if it has the web search.
-fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool) -> String {
+fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool, sources: bool) -> String {
     let home = crate::platform::paths::user_home();
-    instructions_at(name, place, dir, root, web, home.as_deref())
+    instructions_at(name, place, dir, root, web, sources, home.as_deref())
 }
 
 /// [`instructions`], with the user's skills under `home`: native's, with
 /// the web's line after BASE when it has the web search.
-fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, home: Option<&Path>) -> String {
-    prompt::instructions_at(&instruction_base(web), name, place, dir, root, home)
+fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, sources: bool, home: Option<&Path>) -> String {
+    prompt::instructions_at(&instruction_base(web, sources), name, place, dir, root, home)
 }
 
-fn instruction_base(web: bool) -> Cow<'static, str> {
-    if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) }
+fn instruction_base(web: bool, sources: bool) -> Cow<'static, str> {
+    if web { Cow::Owned(format!("{BASE}{WEB}{}", if sources { WEB_SOURCES } else { "" })) } else { Cow::Borrowed(BASE) }
 }
 
 /// The tokens a session's kept prompt takes, estimated from its size: its
@@ -584,7 +584,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     // its prefix; nothing is kept here
     let (instructions, tools) = match store.prompt_of(side.session).map_err(io::Error::other)? {
         Some((kept, tools)) => (kept, kept_tools(tools)),
-        None => (instructions(l.name, l.place, l.dir, &l.paths.root, false), tools(true, false)),
+        None => (instructions(l.name, l.place, l.dir, &l.paths.root, false, false), tools(true, false)),
     };
     let effort = l.effort.or_else(|| (login.route() == auth::Route::Api).then(|| super::models::api_model(&model).1).flatten());
     let (session, effort, name) = (side.session.to_owned(), effort.map(str::to_owned), l.name.to_owned());
@@ -946,6 +946,7 @@ fn turn(
     if own.mcp_due && text.is_some() && items.is_empty() && !offer_mcp(own, items, stop, emit) {
         return false;
     }
+    let sources = own.instructions.strip_prefix(BASE).and_then(|rest| rest.strip_prefix(WEB)).is_some_and(|rest| rest.starts_with(WEB_SOURCES));
     let mut m = Member {
         url: &own.url,
         login: &mut own.login,
@@ -958,7 +959,7 @@ fn turn(
         tools: &mut own.collab,
         instructions: &mut own.instructions,
         specs: &mut own.specs,
-        fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web), tools_with(true, web, mcp, own.questions)),
+        fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web, sources), tools_with(true, web, mcp, own.questions)),
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
         rejected_images: &mut own.rejected_images,

@@ -364,7 +364,10 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert_eq!(names, ["host", "content-type", "content-length", "connection", "authorization", "user-agent", "session-id", "thread-id"], "{head}");
 
     // a collab tool: the post is in the group once
-    fake.then(Reply::Sse(call("p1", "post", serde_json::json!({"kind": "finding", "body": "from the fake"}))));
+    let body = "from \u{e200}cite\u{e202}turn4search5\u{e202}turn4view6\u{e201} the fake";
+    let args = serde_json::json!({"kind": "finding", "body": body});
+    let post_request = fake.requests();
+    fake.then(Reply::Sse(call("p1", "post", args.clone())));
     fake.then(Reply::Sse(answer("posted")));
     let (text, failed) = tell(&mut a, "Post a finding.", &paths, &opts, &tx, &rx);
     assert!(failed.is_none(), "post: {text:?} {failed:?}");
@@ -372,6 +375,11 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     hub.read(|s| s.recent(50, &mut recent)).unwrap();
     let posts = recent.iter().filter(|m| m.author == "alice" && m.body == "from the fake").count();
     assert_eq!(posts, 1, "{:?}", recent.iter().map(|m| (&m.author, &m.body)).collect::<Vec<_>>());
+    let post_items: Vec<_> = input(&fake.body(post_request + 1)).into_iter().filter(|i| i.contains(r#""call_id":"p1""#)).collect();
+    assert_eq!(post_items.len(), 2);
+    let sent: Value = serde_json::from_str(&post_items[0]).unwrap();
+    assert_eq!(sent["arguments"], args.to_string());
+    assert!(post_items[1].contains("function_call_output"));
 
     // a name not in the list, and wait, are refused and run nothing
     for (id, name) in [("w1", "wait"), ("u1", "nope")] {
@@ -439,6 +447,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let resumed = fake.body(n);
     let (old, new) = (input(&before), input(&resumed));
     assert!(new.len() > old.len() && new[..old.len()] == old[..], "the resumed request does not start as the last one:\n{old:?}\n{new:?}");
+    assert_eq!(new.iter().filter(|i| i.contains(r#""call_id":"p1""#)).collect::<Vec<_>>(), post_items.iter().collect::<Vec<_>>());
     for field in ["tools", "prompt_cache_key"] {
         assert_eq!(fields(&before)[field].get(), fields(&resumed)[field].get(), "{field} changed over the restart");
     }

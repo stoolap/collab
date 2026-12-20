@@ -124,6 +124,41 @@ fn attachment_hint_leaves_prose_quotes_and_partial_markers_alone() {
     assert_eq!(attachment_hint(&format!("{untouched}{attachments}"), &specs), format!("{untouched}{expected}"));
 }
 
+#[test]
+fn citation_cleanup_changes_notice_prose_but_not_machine_arguments() {
+    let marker = "\u{e200}cite\u{e202}turn4search5\u{e201}";
+    let prose = format!("See this. {marker} Next.");
+    let command = format!("$ rg '{marker}'");
+    let mut args = serde_json::json!({"title": prose, "accept": [&prose, &command], "parent": 12});
+    clean_citation_args("task", &mut args);
+    assert_eq!(args, serde_json::json!({"title":"See this. Next.", "accept":["See this. Next.", &command], "parent":12}));
+    let mut args = serde_json::json!({"note": prose, "shot": format!("image{marker}.png"), "id": 12});
+    clean_citation_args("done", &mut args);
+    assert_eq!(args, serde_json::json!({"note":"See this. Next.", "shot":format!("image{marker}.png"), "id":12}));
+    let mut args = serde_json::json!({"note": prose, "checked": [&prose], "findings": [&command], "nits": [&prose]});
+    clean_citation_args("review", &mut args);
+    assert_eq!(args, serde_json::json!({"note":"See this. Next.", "checked":["See this. Next."], "findings":[&command], "nits":["See this. Next."]}));
+    let mut args = serde_json::from_str(r#"{"body":"See this. \ue200cite\ue202turn4search5\ue201 Next."}"#).unwrap();
+    clean_citation_args("post", &mut args);
+    assert_eq!(args, serde_json::json!({"body":"See this. Next."}));
+    for tool in ["shell", "apply_patch", "query", "mcp__test__post"] {
+        let raw = serde_json::json!({"body": prose, "command": command, "patch": prose, "sql": prose});
+        let mut args = raw.clone();
+        clean_citation_args(tool, &mut args);
+        assert_eq!(args, raw);
+    }
+}
+
+#[test]
+fn unweb_removes_the_source_instruction_only_with_the_web_line() {
+    for sources in ["", WEB_SOURCES] {
+        let instructions = format!("Work.{WEB}{sources}\n\nProject text.");
+        let (instructions, tools) = super::tools::unweb(&instructions, &specs(&[], true, true));
+        assert_eq!(instructions, "Work.\n\nProject text.");
+        assert_eq!(tools.get(), specs(&[], true, false).get());
+    }
+}
+
 /// collab's tools: each call is named in it, and answered `{name} ran`.
 struct NoTools(Vec<String>);
 impl Tools for NoTools {
