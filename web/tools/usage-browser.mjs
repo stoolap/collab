@@ -385,6 +385,19 @@ export async function verifyMemberDay(base, browser, corpus, shots) {
       const card = reader.getByRole("group", { name: "@cedar details" });
       await capsule.waitFor();
       assert.deepEqual(await capsule.boundingBox(), before, "the star does not move or resize the member capsule");
+      const star = capsule.locator(".cb-member-star .ico");
+      assert.ok(await star.evaluate(el => getComputedStyle(el).fill === getComputedStyle(el).color), "the small star has a solid fill");
+      for (const state of ["resting", "yellow", "red"]) {
+        await capsule.evaluate((el, state) => {
+          el.toggleAttribute("data-waiting", state === "yellow");
+          el.setAttribute("data-status", state === "red" ? "failed" : "idle");
+        }, state);
+        const bounds = await capsule.boundingBox();
+        assert.deepEqual(bounds, before);
+        await page.screenshot({ path: join(shots, `usage-member-star-${scheme}-${state}.png`),
+          clip: { x: bounds.x - 4, y: bounds.y - 4, width: bounds.width + 8, height: bounds.height + 8 } });
+      }
+      await capsule.evaluate(el => { el.setAttribute("data-status", "idle"); });
       await capsule.click();
       await card.getByText("3 of 3 merges passed their first review today.").waitFor();
       assert.equal(await reader.locator(".cb-member-star").count(), 1);

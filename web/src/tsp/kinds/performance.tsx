@@ -128,7 +128,7 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
       {(state === "stopped" || state === "error") && <button type="button" {...button(request)}>Retry</button>}
     </div> : <>
       <Stats items={[
-        ["Merged tasks", count(team.merged), perDay === undefined ? undefined : `${Math.round(perDay)} a day`],
+        ["Merged tasks", count(team.merged), perDay === undefined ? undefined : `${perDay.toLocaleString(undefined, { maximumFractionDigits: perDay < 0.1 ? 2 : 1 })} a day`],
         ["First pass", percent(ratio(team.firstPass, team.merged)), "Approved at first review"],
         ["Claim → merge", duration(team.medianMs), "Median"],
         ["Tokens / task", tokens(team.tokensPerTask), team.cachedShare == null ? undefined : `${percent(team.cachedShare)} cached`],

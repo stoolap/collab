@@ -121,7 +121,7 @@
 .cb-member-avatar { position: relative; flex: none; }
 .cb-member-avatar > .cb-avatar { --av: var(--theme-space-16); --av-grid-size: var(--theme-space-10); }
 .cb-member-star { position: absolute; display: grid; inset: calc(-1 * var(--theme-space-4)) auto auto calc(-1 * var(--theme-space-5)); pointer-events: none; }
-.cb-member-star .ico { inline-size: var(--theme-space-10); block-size: var(--theme-space-10); }
+.cb-member-star .ico { inline-size: var(--theme-space-10); block-size: var(--theme-space-10); fill: currentColor; }
 .cb-member-star, .cb-member-award strong { color: var(--theme-warning); }
 .cb-member-award strong { display: flex; align-items: center; gap: var(--theme-space-4); }
 .cb-member-award { display: grid; justify-items: start; gap: var(--theme-space-4); }

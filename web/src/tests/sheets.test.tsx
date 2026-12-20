@@ -264,6 +264,11 @@ test("Performance requests only the selected period and keeps one member detail 
   draw(7, [add(id, "layer", "overlay", { ...usage, initialTab: "Performance" }, [{ id: data, k: "col" }])]);
   expect(tab("Performance").getAttribute("aria-selected")).toBe("true");
   expect(request()).toMatchObject({ act: "usage-performance", value: { period: 7 } });
+  const reopened = request().value as Record<string, unknown>;
+  draw(8, [["set", data, { performance: { ...reopened, state: "ready", team: { merged: 3 } } }]]);
+  expect(card().textContent).toContain("0.4 a day");
+  draw(9, [["set", data, { performance: { ...reopened, state: "ready", team: { merged: 0 } } }]]);
+  expect(card().textContent).toContain("0 a day");
   view.done();
 });
 
