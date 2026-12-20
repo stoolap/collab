@@ -14,7 +14,7 @@ fn looking_up_a_command_does_not_run_it() {
         let agy = serde_json::json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"run_command", "args":{"CommandLine":command}}});
         (
             hook(data, Some("alice"), &claude.to_string()).is_none(),
-            decide(data, "alice", &cwd, "default", "shell", &input),
+            decide(data, ("alice", "openai"), &cwd, "default", "shell", &input),
             crate::harness::antigravity::hook(data, "alice", &cwd, &data.join("probe"), "fixture", &agy.to_string()),
         )
     };
@@ -446,6 +446,42 @@ fn a_command_that_only_reads_is_told_from_one_that_writes() {
 }
 
 #[test]
+fn each_provider_keeps_one_refusal_a_call_and_none_for_an_allowed_one() {
+    use crate::harness::native::permit::decide;
+    use refusals::tests::kept;
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join(FILE), "Bash | npm publish | not from here\n").unwrap();
+    let run = |command: &str| {
+        let input = serde_json::json!({"command":command});
+        let claude = serde_json::json!({"hook_event_name":"PreToolUse", "tool_name":"Bash", "tool_input":input, "cwd":cwd});
+        let agy = serde_json::json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"run_command", "args":{"CommandLine":command}}});
+        hook(data, Some("alice"), &claude.to_string());
+        decide(data, ("alice", "openai"), &cwd, "auto", "shell", &input);
+        crate::harness::antigravity::hook(data, "alice", &cwd, &data.join("probe"), "fixture", &agy.to_string());
+    };
+    run("git status");
+    assert!(kept(data).is_empty());
+    let credential = format!("cat {}/key", data.join("env").display());
+    for (command, rule) in [("npm publish", GROUP_RULE), ("TOKEN=hunter2 sed -i s/a/b/ f", "in-place"), (&credential, "credential")] {
+        let _ = std::fs::remove_dir_all(data.join(refusals::DIR));
+        run(command);
+        let rows = kept(data);
+        let mut providers: Vec<_> = rows.iter().map(|r| r.provider.as_str()).collect();
+        providers.sort();
+        assert_eq!(providers, ["antigravity", "claude", "openai"], "{command}: {rows:?}");
+        for r in &rows {
+            assert_eq!((r.member.as_str(), r.rule.as_str()), ("alice", rule), "{command}: {r:?}");
+            assert!(r.sample.as_deref().is_none_or(|s| !s.contains("hunter2")), "{r:?}");
+            assert_eq!(r.sample.is_none(), rule == "credential", "{r:?}");
+        }
+    }
+}
+
+#[test]
 fn patch_targets_follow_edit_rules_across_shell_and_direct_calls() {
     let data = tempfile::tempdir().unwrap();
     let cwd = data.path().join("worktrees/alice");
@@ -658,7 +694,7 @@ fn nested_shells_pass_finite_stdin_to_the_command_that_receives_it() {
         let claude = json!({"cwd":cwd, "tool_name":"Bash", "tool_input":input});
         let agy = json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"run_command", "args":{"CommandLine":command}}});
         assert!(hook(data, Some("alice"), &claude.to_string()).is_none(), "{command}");
-        assert_eq!(decide(data, "alice", &cwd, "auto", "shell", &input), Decision::Allow, "{command}");
+        assert_eq!(decide(data, ("alice", "openai"), &cwd, "auto", "shell", &input), Decision::Allow, "{command}");
         assert_eq!(crate::harness::antigravity::hook(data, "alice", &cwd, &data.join("probe"), "fixture", &agy.to_string())["decision"], "allow", "{command}");
     }
     for command in [
@@ -678,11 +714,11 @@ fn nested_shells_pass_finite_stdin_to_the_command_that_receives_it() {
         "sh -c 'node'; cat <<JS\n1\nJS\n",
         "sh -c 'echo \"<<\"; node'",
     ] {
-        let result = decide(data, "alice", &cwd, "auto", "shell", &json!({"command":command}));
+        let result = decide(data, ("alice", "openai"), &cwd, "auto", "shell", &json!({"command":command}));
         assert!(matches!(result, Decision::Deny(why) if why.contains("open to type into")), "{command}");
     }
     let edit = json!({"command":"sh -c 'sed -i s/a/b/ x; node' <<JS\n1\nJS\n"});
-    assert!(matches!(decide(data, "alice", &cwd, "auto", "shell", &edit), Decision::Deny(why) if why.contains("not sed in place")));
+    assert!(matches!(decide(data, ("alice", "openai"), &cwd, "auto", "shell", &edit), Decision::Deny(why) if why.contains("not sed in place")));
 }
 
 #[test]
@@ -691,7 +727,7 @@ fn openai_allows_node_test_runs_without_a_script_operand() {
 
     let data = tempfile::tempdir().unwrap();
     let cwd = data.path().join("worktrees/alice");
-    let shell = |mode, command| decide(data.path(), "alice", &cwd, mode, "shell", &json!({"command": command}));
+    let shell = |mode, command| decide(data.path(), ("alice", "openai"), &cwd, mode, "shell", &json!({"command": command}));
     for command in [
         "node --test",
         "node --test && git diff --check",

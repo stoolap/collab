@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 mod loop_guard;
 mod paths;
+pub mod refusals;
 mod shell;
 
 use loop_guard::looped;
@@ -1940,11 +1941,21 @@ pub(crate) const RULE_ASK: &str = "collab asks the person: ";
 /// person's is asked of the person in a main turn out of plan mode, and
 /// refused as before in a subagent or in plan mode.
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
+    // each refusal of a member's call is kept (`refusals`)
+    let keep = |tool: &str, input: &serde_json::Value, rule: &str, reason: &str| {
+        if let Some(name) = name {
+            refusals::record(data, name, "claude", tool, input, rule, reason);
+        }
+    };
+    let unread_event = |why: &str| {
+        keep("", &serde_json::Value::Null, "unread", UNREAD);
+        Some(unread(why))
+    };
     let e: serde_json::Value = match serde_json::from_str(event) {
         Ok(e) => e,
-        Err(why) => return Some(unread(&format!("the event is not JSON: {why}"))),
+        Err(why) => return unread_event(&format!("the event is not JSON: {why}")),
     };
-    let Some(tool) = e["tool_name"].as_str() else { return Some(unread("the event has no tool_name")) };
+    let Some(tool) = e["tool_name"].as_str() else { return unread_event("the event has no tool_name") };
     if name.is_some() && tool == "AskUserQuestion" {
         return Some(decided("deny", crate::runtime::mcp::ASK_FALLBACK));
     }
@@ -1956,12 +1967,20 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         (_, true) => main_turn_refusal(&e, MCP_REFUSALS),
         _ => None,
     };
-    let refused = refused.map(|m| Verdict::Deny(m.to_owned()));
+    let refused = refused.map(|m| Verdict::Deny(m.to_owned(), "turn"));
     let main_turn = e["permission_mode"] != "plan" && e["agent_id"].is_null() && e["agent_type"].is_null();
     let mode = e["permission_mode"].as_str().unwrap_or_default();
-    let (decision, reason) = match refused.or_else(|| verdict(data, name, tool, &e["tool_input"], cwd, false, false)) {
+    let input = &e["tool_input"];
+    let (decision, reason) = match refused.or_else(|| verdict(data, name, tool, input, cwd, false, false)) {
         Some(Verdict::Ask(why)) if main_turn => ("ask", format!("{RULE_ASK}collab's rule: {why}")),
-        Some(Verdict::Deny(message) | Verdict::Ask(message)) => ("deny", format!("collab's rule: {message}")),
+        Some(Verdict::Deny(message, rule)) => {
+            keep(tool, input, rule, &message);
+            ("deny", format!("collab's rule: {message}"))
+        }
+        Some(Verdict::Ask(message)) => {
+            keep(tool, input, "person-file", &message);
+            ("deny", format!("collab's rule: {message}"))
+        }
         None if moving => ("ask", format!("{MOVE_ASK}{mode}")),
         None if forwarded => ("ask", format!("{MCP_ASK}{mode}")),
         None => return None,
@@ -2018,16 +2037,29 @@ fn decided(decision: &str, reason: &str) -> String {
 /// terminal; `ps`: its shell is PowerShell. An OpenAI member asks this
 /// itself, before its call runs.
 pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<String> {
+    denied(data, name, original_tool, input, cwd, codex, ps).map(|(message, _)| message)
+}
+
+/// `refusal` with the refusing rule's id (`refusals`).
+pub fn denied(
+    data: &Path,
+    name: Option<&str>,
+    original_tool: &str,
+    input: &serde_json::Value,
+    cwd: &Path,
+    codex: bool,
+    ps: bool,
+) -> Option<(String, &'static str)> {
     match verdict(data, name, original_tool, input, cwd, codex, ps)? {
-        Verdict::Deny(message) => Some(message),
+        Verdict::Deny(message, rule) => Some((message, rule)),
         Verdict::Ask(_) => None,
     }
 }
 
-/// What collab's rules say of a call: refused, or asked of the person
-/// with the rule's refusal (`asked`).
+/// What collab's rules say of a call: refused, with the rule's id
+/// (`refusals`), or asked of the person with the rule's refusal (`asked`).
 pub(crate) enum Verdict {
-    Deny(String),
+    Deny(String, &'static str),
     Ask(String),
 }
 
@@ -2068,7 +2100,7 @@ pub(crate) fn verdict_at(
     {
         // a word that is no string: collab cannot say what runs
         let Some(args) = array.iter().map(|v| v.as_str()).collect::<Option<Vec<_>>>() else {
-            return Some(Verdict::Deny(UNREAD.into()));
+            return Some(Verdict::Deny(UNREAD.into(), "unread"));
         };
         let program_at = command_at(&args);
         let tail = args.get(program_at..).unwrap_or_default();
@@ -2108,34 +2140,43 @@ pub(crate) fn verdict_at(
     // a Claude Code member's edit of a file of the person's is asked
     // (`asked`), not refused here; a Codex member's patch cannot reach it
     let asks = (!codex).then(|| asked(data, name, cwd, tool, input)).flatten();
+    // each check's refusal with its rule id (`refusals::family`)
+    let by = |step: &'static str| move |m: String| (refusals::family(step, &m), m);
     let message = asks
         .is_none()
-        .then(|| closed(data, name, cwd, tool, input))
+        .then(|| closed(data, name, cwd, tool, input).map(by("protected-edit")))
         .flatten()
         .or_else(|| match (tool, input["command"].as_str()) {
-            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, crate::platform::paths::account_home().as_deref(), c),
+            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => {
+                redirected(data, name, cwd, crate::platform::paths::account_home().as_deref(), c).map(by("shell-write"))
+            }
             _ => None,
         })
-        .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))
+        .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0).map(by("in-place")))
         // codex's events carry a turn_id; Claude Code's Bash types into nothing
-        .or_else(|| waits(input["command"].as_str().filter(|_| tool == "Bash" && codex)?, false))
-        .or_else(|| looped(data, name?, original_tool, tool_input))
+        .or_else(|| Some(("waits", waits(input["command"].as_str().filter(|_| tool == "Bash" && codex)?, false)?)))
+        .or_else(|| Some(("looped", looped(data, name?, original_tool, tool_input)?)))
         .or_else(|| {
             // no file is no rule; a file collab cannot read hides rules, so the call is refused
             let rules = match read(data) {
                 Ok(rules) => rules,
                 Err(why) => {
                     crate::log!("collab rules: {} cannot be read: {why}", data.join(FILE).display());
-                    return Some(unread_rules(data));
+                    return Some(("unread", unread_rules(data)));
                 }
             };
             let edit_rule = |path: &str| {
                 let target = serde_json::json!({"file_path":path});
                 let resolved = serde_json::json!({"file_path":resolve(cwd,path)});
-                ["Edit", "Write"].into_iter().find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
+                ["Edit", "Write"]
+                    .into_iter()
+                    .find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
+                    .map(|m| (GROUP_RULE, m))
             };
             let check_patch = |patch: &str| {
-                closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch})).or_else(|| patched(patch).into_iter().find_map(edit_rule))
+                closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch}))
+                    .map(by("protected-edit"))
+                    .or_else(|| patched(patch).into_iter().find_map(edit_rule))
             };
             if matches!(tool, "move_lines" | "mcp__collab__move_lines")
                 && let Some(reason) = ["source", "target"].into_iter().filter_map(|key| input[key].as_str()).find_map(edit_rule)
@@ -2159,20 +2200,26 @@ pub(crate) fn verdict_at(
                     return refusal;
                 }
             }
-            ruled(&rules, tool, written, input)
+            ruled(&rules, tool, written, input).map(|m| (GROUP_RULE, m))
         });
-    let Some(message) = message else { return asks.map(Verdict::Ask) };
+    let Some((rule, message)) = message else { return asks.map(Verdict::Ask) };
     // each harness is named only its own edit tool: codex's events carry a
     // turn_id, Claude Code's none; the group's own rules
     // name Edit or Write alone
-    Some(Verdict::Deny(match codex {
-        true => message
-            .replace(ASK_HINT, "")
-            .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
-            .replace("your Edit or Write tool", "your apply_patch tool"),
-        false => message.replace(" (apply_patch on Codex)", ""),
-    }))
+    Some(Verdict::Deny(
+        match codex {
+            true => message
+                .replace(ASK_HINT, "")
+                .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
+                .replace("your Edit or Write tool", "your apply_patch tool"),
+            false => message.replace(" (apply_patch on Codex)", ""),
+        },
+        rule,
+    ))
 }
+
+/// The rule id of a refusal by a line of the group's rules file.
+const GROUP_RULE: &str = "group-rule";
 
 #[cfg(test)]
 mod tests;

@@ -92,8 +92,10 @@ pub(crate) const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,
 // Keep each older list until those conversations are cleared. The suffix of
 // the set a conversation began with is stored in collab's prompt attestation,
 // not sent to the model; its server flag picks the same list. Oldest first:
-// `ask` added the ask tool, `ask asks` the asks table in query's description.
-const TOOL_SETS: [(&str, &str); 2] = [("\ncollab tool set: ask", "--ask"), ("\ncollab tool set: ask asks", "--asks")];
+// `ask` added the ask tool, `ask asks` the asks table in query's description,
+// `ask asks refusals` the refusals table there.
+const TOOL_SETS: [(&str, &str); 3] =
+    [("\ncollab tool set: ask", "--ask"), ("\ncollab tool set: ask asks", "--asks"), ("\ncollab tool set: ask asks refusals", "--refusals")];
 
 /// The tool set `l`'s conversation began with: none before the ask tool,
 /// else its suffix and server flag; a new conversation takes the newest.
@@ -1702,10 +1704,10 @@ mod tests {
             serde_json::from_str::<Value>(arg.to_str().unwrap()).unwrap()["mcpServers"]["collab"]["args"].clone()
         };
         let (fresh, prompt, _) = member(&l).unwrap();
-        assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--asks"]);
+        assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--refusals"]);
         assert!(contains(&fresh, "--disallowedTools") && contains(&fresh, "AskUserQuestion") && contains(&fresh, "plan"));
         assert!(!fresh.get_args().any(|a| a.to_string_lossy().contains("collab tool set")));
-        assert!(prompt.ends_with(TOOL_SETS[1].0));
+        assert!(prompt.ends_with(TOOL_SETS[2].0));
         l.session = Some("old");
         l.mode = "auto";
         let (old, _, _) = member(&l).unwrap();
@@ -1724,26 +1726,28 @@ mod tests {
         std::fs::write(kept, &prompt).unwrap();
         l.session = Some("new");
         let (resumed, same, _) = member(&l).unwrap();
-        assert_eq!(mcp_args(&resumed)[4], "--asks");
-        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--asks"]);
+        assert_eq!(mcp_args(&resumed)[4], "--refusals");
+        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--refusals"]);
         assert!(contains(&resumed, "--resume") && contains(&resumed, "new") && contains(&resumed, "--disallowedTools"));
         assert_eq!(same, prompt);
         crate::runtime::agents::rename_tree(&paths, "alice", "newname").unwrap();
         l.name = "newname";
-        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--asks");
+        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--refusals");
         crate::runtime::agents::finish_tree(&paths, "newname", "alice").unwrap();
         l.name = "alice";
-        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--asks");
+        assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--refusals");
 
-        // a conversation that began with the ask tool but before the asks
-        // table keeps its list and its kept prompt, byte for byte
-        let before = prompt.replace(TOOL_SETS[1].0, TOOL_SETS[0].0);
-        std::fs::write(crate::runtime::agents::prompt_file(&paths, "alice"), &before).unwrap();
-        let (older, same, _) = member(&l).unwrap();
-        assert_eq!(mcp_args(&older)[4], "--ask");
-        assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--ask"]);
-        assert!(contains(&older, "--disallowedTools"));
-        assert_eq!(same, before);
+        // a conversation that began before the asks table, or before the
+        // refusals table, keeps its list and its kept prompt, byte for byte
+        for (set, flag) in [(TOOL_SETS[0].0, "--ask"), (TOOL_SETS[1].0, "--asks")] {
+            let before = prompt.replace(TOOL_SETS[2].0, set);
+            std::fs::write(crate::runtime::agents::prompt_file(&paths, "alice"), &before).unwrap();
+            let (older, same, _) = member(&l).unwrap();
+            assert_eq!(mcp_args(&older)[4], flag);
+            assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", flag]);
+            assert!(contains(&older, "--disallowedTools"));
+            assert_eq!(same, before);
+        }
     }
 
     /// The keys of a tree's sources, one hex string each.

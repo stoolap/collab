@@ -55,13 +55,18 @@ fn native_question_mcp_returns_before_the_user_and_recovers_across_restart() {
         let reply = read(&mut recv);
         assert_eq!(reply["result"]["content"][0]["text"], format!("Question #{} is still open. End your turn. Its answer wakes you.", post.id));
     }
-    // a new Claude conversation's list: the ask tool and the asks table
-    let (mut send, mut recv) = connect("carol", "managed asks");
-    writeln!(send, "{}", json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"})).unwrap();
-    let list = read(&mut recv)["result"]["tools"].clone();
-    assert_eq!(list, serde_json::from_str::<Value>(&mcp::tools(true, false, true, true, true)).unwrap()["tools"]);
-    assert!(list.as_array().unwrap().iter().any(|t| t["name"] == "query" && t["description"].as_str().unwrap().contains("; asks (id")));
-    drop((send, recv));
+    // a Claude conversation from before the refusals table, and a new one:
+    // the ask tool, the asks table, and the refusals table only in the new
+    for (name, mode, query) in [("carol", "managed asks", mcp::Query::Asks), ("dave", "managed refusals", mcp::Query::Refusals)] {
+        let (mut send, mut recv) = connect(name, mode);
+        writeln!(send, "{}", json!({"jsonrpc":"2.0", "id":1, "method":"tools/list"})).unwrap();
+        let list = read(&mut recv)["result"]["tools"].clone();
+        assert_eq!(list, serde_json::from_str::<Value>(&mcp::tools(true, false, true, true, query)).unwrap()["tools"]);
+        let described = |table| list.as_array().unwrap().iter().any(|t| t["name"] == "query" && t["description"].as_str().unwrap().contains(table));
+        assert!(described("; asks (id"));
+        assert_eq!(described("; refusals (id"), query == mcp::Query::Refusals, "{mode}");
+        drop((send, recv));
+    }
     let (mut send, mut recv) = connect("stop", "acp");
     hub.read(|_| {
         // The ping marks that the server took the call while blocked on
@@ -1328,6 +1333,23 @@ fn a_local_member_joins_calls_tools_and_leaves_with_its_read_kept() {
     assert!(hub.online_slot("ann").is_none());
     let (_, kept) = Session::new(Database::open(&paths.dsn).unwrap()).unwrap().join("ann").unwrap();
     assert_eq!(kept, seen, "its read position is kept when it leaves");
+}
+
+/// A refusal a hook kept on disk is in the refusals table at the next query.
+#[test]
+fn a_query_reads_the_refusals_kept_since_the_last() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    crate::rules::refusals::record(&paths.data, "bob", "claude", "Bash", &serde_json::json!({"command": "sed -i s/a/b/ f"}), "in-place", "no");
+    let sql = RawValue::from_string(r#"{"sql":"SELECT member, provider, rule, sample FROM refusals"}"#.into()).unwrap();
+    let (text, err) = ann.call("query", Some(&sql), "c1", &AtomicBool::new(false));
+    assert!(!err, "{text}");
+    assert_eq!(text, "member | provider | rule | sample\nbob | claude | in-place | sed -i s/a/b/ f");
 }
 
 /// What a wake read before its program wrote it is not the connection's

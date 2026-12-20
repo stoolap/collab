@@ -167,6 +167,8 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     let db = open(paths)?;
     store::openai_migration::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
+    // the refusals kept while collab was down
+    session.take_refusals(&paths.data);
     // the OpenAI members' commands collab died under, before any resumes
     if let Err(e) = crate::harness::native::group::sweep(&session) {
         crate::log!("collab: OpenAI members' commands left from before: {e}");
@@ -344,9 +346,9 @@ struct Conn {
     /// This conversation can open a question. Existing Claude sessions keep
     /// the tool list they were started with.
     questions: bool,
-    /// query's description names the asks table; one that began before
-    /// it keeps its old description.
-    asks: bool,
+    /// The tables query's description names: a conversation keeps the
+    /// description it began with.
+    query: mcp::Query,
     /// The person's MCP server settings, whose tools a Claude Code
     /// member's conversation is offered (`forward`).
     mcp: Option<PathBuf>,
@@ -417,13 +419,17 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     // "NAME", "NAME managed" (collab runs the member's process), "NAME acp"
     // (one it runs over ACP) or "NAME btw" (a side question's fork of it)
     let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((n, m @ ("managed" | "managed ask" | "managed asks" | "acp" | "btw" | "btw ask" | "btw asks"))) => (n, m),
+        Some((n, m @ ("managed" | "managed ask" | "managed asks" | "managed refusals" | "acp" | "btw" | "btw ask" | "btw asks" | "btw refusals"))) => (n, m),
         _ => (hello.trim_end(), ""),
     };
     let acp = mode == "acp";
     let managed = mode.starts_with("managed") || acp;
-    let asks = mode.ends_with(" asks") || acp;
-    let questions = mode.ends_with(" ask") || asks;
+    let query = match mode {
+        _ if acp || mode.ends_with(" refusals") => mcp::Query::Refusals,
+        _ if mode.ends_with(" asks") => mcp::Query::Asks,
+        _ => mcp::Query::BeforeAsks,
+    };
+    let questions = mode.ends_with(" ask") || query != mcp::Query::BeforeAsks;
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
@@ -435,7 +441,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let session = Session::new(db).map_err(other)?;
     if mode.starts_with("btw") {
         drop(joining);
-        return serve_btw(&hub, &session, name, (questions, asks), reader, stream);
+        return serve_btw(&hub, &session, name, (questions, query), reader, stream);
     }
     let (_, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {
@@ -452,7 +458,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         codex: false,
         acp,
         questions,
-        asks,
+        query,
         mcp: hub.mcp().map(Path::to_owned),
         slot,
         writer: Some(Mutex::new(stream)),
@@ -552,7 +558,7 @@ impl Local {
             codex: true,
             acp: false,
             questions: true,
-            asks: true,
+            query: mcp::Query::Refusals,
             mcp: None,
             slot,
             writer: None,
@@ -695,7 +701,14 @@ fn standing(session: &Session, out: &mut String, room: usize) {
 /// fork joins nothing: no slot, no join or leave, so the member's tasks,
 /// reviews and read position stay; a tool call is refused, the fork runs
 /// none.
-fn serve_btw(hub: &Hub, session: &Session, name: &str, (questions, asks): (bool, bool), mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
+fn serve_btw(
+    hub: &Hub,
+    session: &Session,
+    name: &str,
+    (questions, query): (bool, mcp::Query),
+    mut reader: BufReader<Stream>,
+    mut stream: Stream,
+) -> io::Result<()> {
     let mut line = Vec::new();
     let mut b = Bufs::new();
     loop {
@@ -721,7 +734,7 @@ fn serve_btw(hub: &Hub, session: &Session, name: &str, (questions, asks): (bool,
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
             "tools/list" => {
                 let Some(_work) = hub.admit() else { return Ok(()) };
-                let list = mcp::tools(true, false, true, questions, asks);
+                let list = mcp::tools(true, false, true, questions, query);
                 let list = mcp::append_tools(list, super::forward::kept_specs(session, name));
                 mcp::result(&mut b.out, msg.id, &list);
             }

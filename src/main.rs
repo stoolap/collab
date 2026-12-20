@@ -922,6 +922,8 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         [m, flag, rest @ ..] if flag == "--ask" && m == "--btw" => (Some("btw ask"), rest),
         [m, flag, rest @ ..] if flag == "--asks" && m == "--managed" => (Some("managed asks"), rest),
         [m, flag, rest @ ..] if flag == "--asks" && m == "--btw" => (Some("btw asks"), rest),
+        [m, flag, rest @ ..] if flag == "--refusals" && m == "--managed" => (Some("managed refusals"), rest),
+        [m, flag, rest @ ..] if flag == "--refusals" && m == "--btw" => (Some("btw refusals"), rest),
         [m, rest @ ..] if matches!(m.as_str(), "--managed" | "--acp" | "--btw") => (Some(&m[2..]), rest),
         _ => (None, rest),
     };

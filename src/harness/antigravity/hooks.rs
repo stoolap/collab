@@ -291,14 +291,17 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value, fixed_pla
     let rule = rules::verdict_at(data, Some(member), &tool, input, at, false, false);
     // Search used its native name before it joined the common WebSearch rule.
     // Keep explicit rules under that name when the common rule does not deny.
-    let rule = if matches!(policy, Policy::Search) && !matches!(rule, Some(Verdict::Deny(_))) {
+    let rule = if matches!(policy, Policy::Search) && !matches!(rule, Some(Verdict::Deny(..))) {
         rules::verdict_at(data, Some(member), name, args, at, false, false).or(rule)
     } else {
         rule
     };
     if let Some(rule) = rule {
         return Ok(match rule {
-            Verdict::Deny(why) => Decision::Deny(why),
+            Verdict::Deny(why, id) => {
+                rules::refusals::record(data, member, "antigravity", &tool, input, id, &why);
+                Decision::Deny(why)
+            }
             Verdict::Ask(why) => Decision::Ask(why),
         });
     }
@@ -335,7 +338,10 @@ pub(super) fn permission(data: &Path, member: &str, cwd: &Path, edits: bool, fix
         Decision::Deny(_) => Permission::Deny,
         Decision::Ask(why) => Permission::AskRule(why),
         Decision::Unknown { name, args } => match rules::verdict(data, Some(member), name, args, cwd, false, false) {
-            Some(Verdict::Deny(_)) => Permission::Deny,
+            Some(Verdict::Deny(why, id)) => {
+                rules::refusals::record(data, member, "antigravity", name, args, id, &why);
+                Permission::Deny
+            }
             Some(Verdict::Ask(why)) => Permission::AskRule(why),
             None => Permission::Ask,
         },

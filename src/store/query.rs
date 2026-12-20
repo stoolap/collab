@@ -4,7 +4,7 @@ use stoolap::parser::ast::{Expression as E, FunctionCall, GroupByModifier, Selec
 use stoolap::parser::{Statement, parse_sql};
 
 const TABLES: &[&str] =
-    &["messages", "tasks", "polls", "metrics", "turns", "openai_requests", "openai_spend_summary", "openai_session_summary", "renames", "asks"];
+    &["messages", "tasks", "polls", "metrics", "turns", "openai_requests", "openai_spend_summary", "openai_session_summary", "renames", "asks", "refusals"];
 
 type Checked = Result<(), String>;
 

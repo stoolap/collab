@@ -101,6 +101,12 @@ pub(super) const SCHEMA: &[&str] = &[
     // index: only an insert and an update by id write it
     "CREATE TABLE IF NOT EXISTS asks (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP DEFAULT NOW(), member TEXT NOT NULL, tool TEXT NOT NULL, \
      input TEXT NOT NULL, source TEXT NOT NULL, reason TEXT NOT NULL, outcome TEXT, answered_at TIMESTAMP)",
+    // each refusal of collab's rules (rules::refusals): the member, its
+    // provider, the tool, the rule's id, its reason and a masked sample of
+    // the call (NULL for a credential); `file` is the file it came from,
+    // so a file moved twice is one row
+    "CREATE TABLE IF NOT EXISTS refusals (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP NOT NULL, member TEXT NOT NULL, provider TEXT NOT NULL, \
+     tool TEXT NOT NULL, rule TEXT NOT NULL, reason TEXT NOT NULL, sample TEXT, file TEXT NOT NULL UNIQUE)",
 ];
 
 /// Creates the tables and indexes if they are missing.

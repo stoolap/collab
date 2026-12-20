@@ -33,7 +33,8 @@ pub enum Decision {
 /// with `{"command", "workdir"?}`, `apply_patch` with `{"patch"}`, or
 /// `move_lines` with `{"source", "target", ...}`, in `cwd`; `data` holds
 /// the group's rules.
-/// - a rule refuses it: Deny, with the rule's reason;
+/// - a rule refuses it: Deny, with the rule's reason, kept as `provider`'s
+///   refusal (`rules::refusals`);
 /// - plan (`plan`): a command that only reads runs, anything else is Deny;
 /// - ask (`default`): a command that only reads runs, anything else Asks;
 ///   `acceptEdits` runs a patch and Asks for any other command;
@@ -47,16 +48,17 @@ pub enum Decision {
 ///
 /// An MCP tool (`mcp__<server>__<tool>`) is Deny in plan and Asks in
 /// every other mode.
-pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
+pub fn decide(data: &Path, (name, provider): (&str, &str), cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
     let refused = match tool {
-        "shell" => crate::rules::refusal(data, Some(name), "Bash", input, cwd, true, false),
-        "apply_patch" => crate::rules::refusal(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
-        "move_lines" => crate::rules::refusal(data, Some(name), tool, input, cwd, true, false),
-        "view_image" => crate::rules::refusal(data, Some(name), "Read", &json!({"file_path": input["path"]}), cwd, true, false),
-        tool if tool.starts_with("mcp__") => crate::rules::refusal(data, Some(name), tool, input, cwd, true, false),
+        "shell" => crate::rules::denied(data, Some(name), "Bash", input, cwd, true, false),
+        "apply_patch" => crate::rules::denied(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
+        "move_lines" => crate::rules::denied(data, Some(name), tool, input, cwd, true, false),
+        "view_image" => crate::rules::denied(data, Some(name), "Read", &json!({"file_path": input["path"]}), cwd, true, false),
+        tool if tool.starts_with("mcp__") => crate::rules::denied(data, Some(name), tool, input, cwd, true, false),
         _ => return Decision::Deny(format!("no tool {tool}")),
     };
-    if let Some(why) = refused {
+    if let Some((why, rule)) = refused {
+        crate::rules::refusals::record(data, name, provider, tool, input, rule, &why);
         return Decision::Deny(format!("collab's rule: {why}"));
     }
     // its effect is outside the worktree, and no mode approves it ahead
@@ -98,11 +100,28 @@ pub(in crate::harness) const MCP_PLAN_REFUSAL: &str = "you are planning: an MCP 
 mod tests {
     use super::*;
 
+    const ANN: (&str, &str) = ("ann", "openai");
+
+    #[test]
+    fn a_rule_s_refusal_is_kept_once_and_an_allowed_call_keeps_none() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let kept = || crate::rules::refusals::tests::kept(data.path());
+        assert_eq!(decide(data.path(), ANN, &cwd, "auto", "shell", &json!({"command": "cargo build"})), Decision::Allow);
+        assert!(matches!(decide(data.path(), ANN, &cwd, "plan", "shell", &json!({"command": "touch x"})), Decision::Deny(_)));
+        assert!(kept().is_empty(), "a mode's refusal is no rule's");
+        let command = "GITHUB_TOKEN=ghp_abcdefghijklmnop0123456789 sed -i s/a/b/ f";
+        assert!(matches!(decide(data.path(), ANN, &cwd, "auto", "shell", &json!({"command": command})), Decision::Deny(_)));
+        let [r] = &kept()[..] else { panic!("{:?}", kept()) };
+        assert_eq!((&*r.member, &*r.provider, &*r.tool, &*r.rule), ("ann", "openai", "shell", "in-place"));
+        assert!(!r.sample.as_deref().unwrap().contains("ghp_abc") && r.sample.as_deref().unwrap().contains("sed -i"));
+    }
+
     #[test]
     fn plan_refusal_names_the_non_reading_command_in_a_chain() {
         let data = tempfile::tempdir().unwrap();
         let cwd = data.path().join("worktrees/ann");
-        let shell = |command| decide(data.path(), "ann", &cwd, "plan", "shell", &json!({"command": command}));
+        let shell = |command| decide(data.path(), ANN, &cwd, "plan", "shell", &json!({"command": command}));
         for (command, want) in [
             ("git status --short && node -v", "this `node` command is not a read"),
             ("node --version; git status --short", "this `node` command is not a read"),
@@ -120,7 +139,7 @@ mod tests {
     fn plan_refuses_cargo_builds_without_adding_default_prompts() {
         let data = tempfile::tempdir().unwrap();
         let cwd = data.path().join("worktrees/ann");
-        let shell = |mode, command| decide(data.path(), "ann", &cwd, mode, "shell", &json!({"command": command}));
+        let shell = |mode, command| decide(data.path(), ANN, &cwd, mode, "shell", &json!({"command": command}));
         for command in ["cargo build", "cargo check", "cargo test", "cargo clippy", "cargo run", "cargo bench", "cargo nextest run", "cargo nextest list"] {
             assert!(matches!(shell("plan", command), Decision::Deny(why) if why.contains("target/") && why.contains("after the plan is approved")));
             assert_eq!(shell("default", command), Decision::Allow);
@@ -156,7 +175,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         std::fs::write(data.path().join(crate::rules::FILE), "Bash | npm publish | not from here\n").unwrap();
         let cwd = data.path().join("worktrees/ann");
-        let d = |mode, input: &Value| decide(data.path(), "ann", &cwd, mode, "shell", input);
+        let d = |mode, input: &Value| decide(data.path(), ANN, &cwd, mode, "shell", input);
         for mode in ["plan", "default", "acceptEdits", "auto"] {
             for command in ["ls", "cargo nextest run", "touch a", "npm publish", "gh run watch 1", "rm -rf /tmp/x"] {
                 let background = json!({"command": command, "run_in_background": true, "timeout_ms": 7_200_000});
@@ -174,7 +193,7 @@ mod tests {
         let cwd = data.path().join("worktrees/ann");
         let patch = json!({"patch": "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch\n"});
         let moved = json!({"source": "a.txt", "target": "b.txt"});
-        let d = |mode, tool, input| decide(data.path(), "ann", &cwd, mode, tool, input);
+        let d = |mode, tool, input| decide(data.path(), ANN, &cwd, mode, tool, input);
         for mode in ["plan", "default", "acceptEdits", "auto"] {
             assert_eq!(d(mode, "apply_patch", &patch), d(mode, "move_lines", &moved));
         }
@@ -189,7 +208,7 @@ mod tests {
         let data = tempfile::tempdir().unwrap();
         std::fs::write(data.path().join(crate::rules::FILE), "Bash | npm publish | not from here\n").unwrap();
         let cwd = data.path().join("worktrees/ann");
-        let d = |mode, tool, input| decide(data.path(), "ann", &cwd, mode, tool, &input);
+        let d = |mode, tool, input| decide(data.path(), ANN, &cwd, mode, tool, &input);
         let sh = |c: &str| json!({"command": c});
         let patch = json!({"patch": "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch\n"});
 
@@ -224,7 +243,7 @@ mod tests {
     fn only_auto_and_bypass_run_unasked_and_an_unknown_mode_asks() {
         let data = tempfile::tempdir().unwrap();
         let cwd = data.path().join("worktrees/ann");
-        let d = |mode: &str, tool: &str, input: Value| decide(data.path(), "ann", &cwd, mode, tool, &input);
+        let d = |mode: &str, tool: &str, input: Value| decide(data.path(), ANN, &cwd, mode, tool, &input);
         let touch = json!({"command": "touch x"});
         let patch = json!({"patch": "*** Begin Patch\n*** Add File: a.txt\n+a\n*** End Patch\n"});
         let image = json!({"path": "/home/u/.cache/tern/attachments/a/s.png"});

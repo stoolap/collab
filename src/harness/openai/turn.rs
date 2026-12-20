@@ -432,6 +432,7 @@ impl Member<'_> {
         let spec_of = |name: &str| mcp_specs(specs).into_iter().find(|t| t["name"] == name);
         let mut runner = Runner {
             name: self.name,
+            provider: "openai",
             session: &self.session,
             dir: self.dir,
             data: self.data,

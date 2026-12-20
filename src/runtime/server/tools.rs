@@ -69,7 +69,7 @@ impl Conn {
             "initialize" => initialize(&self.session, &self.name, self.managed, id, msg.params, b),
             "ping" => mcp::result(&mut b.out, id, "{}"),
             "tools/list" => {
-                let mut list = mcp::tools(self.managed, self.codex || self.acp, self.managed && !self.acp, self.questions, self.asks);
+                let mut list = mcp::tools(self.managed, self.codex || self.acp, self.managed && !self.acp, self.questions, self.query);
                 // A managed provider gets the personal MCP tools kept for this conversation.
                 if self.managed && !self.codex {
                     use crate::runtime::forward;
@@ -683,6 +683,8 @@ impl Conn {
             }
             "query" => {
                 let a: QueryArgs = args(call.arguments).map_err(bad)?;
+                // the refusals kept since the last query
+                self.session.take_refusals(&self.data);
                 match self.session.query(&a.sql, READ_BYTES, &mut b.text) {
                     Ok(()) => Ok(Some(true)),
                     Err(e) => {

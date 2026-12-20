@@ -191,6 +191,9 @@ pub struct Pending {
 /// calls, and how /stop and the person's answers reach it.
 pub struct Runner<'a> {
     pub name: &'a str,
+    /// Its provider, as a turn names it (`Kind::provider`): its refusals
+    /// are kept under it.
+    pub provider: &'static str,
     /// Its session: the calls' key.
     pub session: &'a str,
     pub dir: &'a Path,
@@ -331,9 +334,10 @@ impl Runner<'_> {
                         // the group's Read rules, by the path given and by
                         // its real path, as Read refuses it
                         let rule = |path: &Value| {
-                            crate::rules::refusal(self.data, Some(self.name), "Read", &serde_json::json!({ "file_path": path }), self.dir, true, false)
+                            crate::rules::denied(self.data, Some(self.name), "Read", &serde_json::json!({ "file_path": path }), self.dir, true, false)
                         };
-                        if let Some(why) = rule(&args["path"]).or_else(|| rule(&serde_json::json!(at))) {
+                        if let Some((why, id)) = rule(&args["path"]).or_else(|| rule(&serde_json::json!(at))) {
+                            crate::rules::refusals::record(self.data, self.name, self.provider, "view_image", &args, id, &why);
                             return Err(format!("collab's rule: {why}"));
                         }
                         if inside {
@@ -342,7 +346,7 @@ impl Runner<'_> {
                         // one outside, as a person's attachment: as the mode
                         // says, the card showing its real path
                         let real = serde_json::json!({ "path": at });
-                        match permit::decide(self.data, self.name, self.dir, mode, "view_image", &real) {
+                        match permit::decide(self.data, (self.name, self.provider), self.dir, mode, "view_image", &real) {
                             Decision::Allow => Ok(()),
                             Decision::Deny(why) => Err(why),
                             Decision::Ask => self.ask(p, &real, emit).map_or(Ok(()), Err),
@@ -415,7 +419,7 @@ impl Runner<'_> {
                 }
                 error(format!("{} refused: {why}", p.name))
             };
-            match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
+            match permit::decide(self.data, (self.name, self.provider), self.dir, mode, &p.name, args) {
                 Decision::Allow => {}
                 Decision::Deny(why) => return refuse(why, emit),
                 Decision::Ask => {
@@ -427,7 +431,7 @@ impl Runner<'_> {
             }
         }
         if p.name == "move_lines" {
-            match permit::decide(self.data, self.name, self.dir, &self.live.mode(mode), &p.name, args) {
+            match permit::decide(self.data, (self.name, self.provider), self.dir, &self.live.mode(mode), &p.name, args) {
                 Decision::Deny(why) => return error(format!("move_lines refused: {why}")),
                 Decision::Ask if !approved => return error("Move Lines requires approval. Call it again.".into()),
                 _ => {}
@@ -465,7 +469,7 @@ impl Runner<'_> {
     fn mcp(&mut self, p: &Pending, args: &Value, mode: &str, pinned: Result<Pinned, String>, emit: &mut dyn FnMut(AgentEvent)) -> Output {
         let refused = |why: &str| error(format!("{} refused: {why}", p.name));
         let Some(dir) = self.mcp else { return refused("this member has no MCP server settings.") };
-        if let Decision::Deny(why) = permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
+        if let Decision::Deny(why) = permit::decide(self.data, (self.name, self.provider), self.dir, mode, &p.name, args) {
             return refused(&why);
         }
         let pinned = match pinned {

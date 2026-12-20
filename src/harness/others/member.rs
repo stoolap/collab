@@ -775,6 +775,7 @@ impl Turn<'_> {
         let own = &mut *self.own;
         let mut runner = Runner {
             name: &own.name,
+            provider: "others",
             session: &own.session,
             dir: &own.dir,
             data: &own.data,
