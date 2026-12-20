@@ -37,7 +37,14 @@
 .cb-task-tape-member button, .cb-task-tape-story button { padding: var(--theme-space-3) var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small); background: transparent; }
 .cb-task-tape-member button:hover, .cb-task-tape-story button:hover { background: var(--theme-hover-fill); }
 .cb-task-tape-door, .cb-task-tape-story button { text-decoration: underline; white-space: nowrap; }
-.cb-task-tape-grid, .cb-task-tape-list { flex: 1; min-height: 0; overflow: auto; }
+.cb-task-tape-idle {
+  display: flex; align-items: center; justify-content: space-between; min-height: 28px; padding-inline: var(--theme-space-6);
+  border: 0; border-radius: var(--theme-radius-small); background: var(--theme-hover-fill);
+}
+.cb-task-tape .cb-task-tape-idle { color: var(--theme-muted); }
+.cb-task-tape-idle .ico { width: 14px; height: 14px; }
+.cb-task-tape-grid, .cb-task-tape-narrow { flex: 1; min-height: 0; overflow: auto; }
+.cb-task-tape-narrow > .cb-task-tape-roster { max-height: none; overflow: visible; }
 .cb-task-tape-grid { touch-action: pan-y; }
 .cb-task-tape-lane, .cb-task-tape-axis { display: grid; grid-template-columns: var(--tape-gutter) minmax(0, 1fr); border-bottom: 1px solid var(--tape-line); }
 .cb-task-tape-axis { position: sticky; top: 0; z-index: 3; background: var(--theme-floating); }

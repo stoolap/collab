@@ -64,7 +64,14 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
     const tape = "layer.tape.t", history = `${tape}.history`, members = `${tape}.members`;
     const roster = {
       cedar: { task: 19, last: "Needs your permission", since: now - 6 * min, decision: ["Allow", "permission:32"] },
-      finch: { task: 20, last: "Checks the report", since: now - 11 * min }, pebble: { idle: true, last: "Reviewed the proof", since: now - 22 * min },
+      finch: { task: 20, last: "Checks the report", since: now - 11 * min },
+      maple: { last: "Reads the layout", since: now - 8 * min },
+      moss: { last: "Measures the scroll area", since: now - 14 * min },
+      reed: { last: "Checks the list", since: now - 19 * min },
+      willow: { last: "Captures the dark scene", since: now - 30 * min },
+      ash: { idle: true, last: "Posted a message", since: now - 36 * min },
+      pebble: { idle: true, last: "Reviewed the proof", since: now - 22 * min },
+      pine: { idle: true, last: "Finished a turn", since: now - 47 * min },
     };
     const task = (id, owner, from, to, rest = {}) => ({ id: `${history}.${id}`, k: "col", p: {
       detail: { task: id, owner, title: `Keep the saved report columns in their original order`, from: now + from * min, to: to === undefined ? undefined : now + to * min, ...rest },
@@ -86,6 +93,11 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
       await send("Emulation.setDeviceMetricsOverride", { width, height: 730, deviceScaleFactor: 1, mobile: false });
       await evaluate(`drawKind([...${scene}, ${JSON.stringify(frame)}], ${dark}, 0, { height: 730 })`);
     };
+    const update = (s, ...ops) => evaluate(`(async () => {
+      window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops } })});
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()`);
+    const count = () => evaluate(`${root}.querySelector('.cb-task-tape-count').textContent`);
     await evaluate(`window.savedTapeClock = Date.now; Date.now = () => ${now}`);
     try {
       for (const dark of [false, true]) {
@@ -104,6 +116,12 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
         assert.notEqual(blocks[0].fill, "rgba(0, 0, 0, 0)", "completed blocks have a visible fill");
         assert.notEqual(blocks[0].fill, blocks[2].fill, "an open block uses its own state color");
         assert.equal(await evaluate("window.kindEvents.filter(e => e.act === 'range').length"), 1);
+        assert.equal(await count(), "9 members · 4 tasks");
+        await clickKind('.cb-task-tape-ranges button:nth-child(3)');
+        assert.equal(await count(), "9 members · 5 tasks");
+        await clickKind('.cb-task-tape-ranges button:first-child');
+        assert.equal(await count(), "9 members · 4 tasks");
+        await clickKind('.cb-task-tape-ranges button:nth-child(2)');
         if (shots) await capture(`task-tape-4h-1440-${dark ? "dark" : "light"}`);
         const hover = await evaluate(`centerOf('[data-task="18"]')`);
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: hover.x, y: hover.y });
@@ -118,21 +136,70 @@ export async function verifyNarrowTape({ evaluate, send, shots, capture }, { cli
         await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
         assert.deepEqual(await evaluate("window.kindEvents.filter(e => e.act === 'story').map(e => e.value)"), [17, 0]);
         assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-story')`), false);
+        const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: start.x + 280, y: start.y });
+        await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+        assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-nowline')`), false, "drag pans away from Now");
+        await evaluate(`(async () => {
+          ${root}.querySelector('.cb-task-tape-grid').dispatchEvent(new WheelEvent('wheel', { deltaX: -10000 }));
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        })()`);
+        assert.equal(await count(), "9 members · 0 tasks");
+        assert.equal(await evaluate("window.kindEvents.filter(e => e.act === 'range').length"), 1, "pan stays in the browser");
+        if (shots) await capture(`task-tape-empty-1440-${dark ? "dark" : "light"}`);
+
+        await draw(390, dark);
+        assert.deepEqual(await evaluate(`(() => {
+          const tape = ${root}.querySelector('.cb-task-tape');
+          return { fits: tape.scrollWidth === tape.clientWidth, ids: [...tape.querySelectorAll('[data-task]')].map(el => el.dataset.task), axis: !!tape.querySelector('.cb-task-tape-axis') };
+        })()`), { fits: true, ids: ["19", "18", "17", "20"], axis: false });
+        const rows = () => evaluate(`[...${root}.querySelectorAll('.cb-task-tape-member-open b')].map(row => row.textContent)`);
+        const active = ["cedar", "finch", "maple", "moss", "reed", "willow"];
+        assert.deepEqual(await rows(), active);
+        const extra = Array.from({ length: 15 }, (_, i) => task(30 + i, "willow", -90 - 4 * i, -87 - 4 * i));
+        await update(3, ...extra.map(node => ["add", node.id, history, null, node]));
+        const fold = ".cb-task-tape-idle", phase = dark ? "dark" : "light";
+        const foldText = () => evaluate(`${root}.querySelector('${fold}')?.textContent.trim() ?? null`);
+        const expanded = () => evaluate(`${root}.querySelector('${fold}').getAttribute('aria-expanded')`);
+        assert.equal(await foldText(), "3 idle");
+        assert.equal(await expanded(), "false");
+        assert.deepEqual(await evaluate(`(() => {
+          const scroller = ${root}.querySelector('.cb-task-tape-narrow');
+          const now = scroller.querySelector('.cb-task-tape-roster');
+          const list = scroller.querySelector('.cb-task-tape-list');
+          const lastRow = now.querySelector('.cb-task-tape-member:last-of-type');
+          const bottom = el => el.getBoundingClientRect().bottom;
+          const top = el => el.getBoundingClientRect().top;
+          const onlyOne = getComputedStyle(scroller).overflowY === 'auto' && getComputedStyle(now).overflowY === 'visible' && getComputedStyle(list).overflowY === 'visible';
+          const ordered = now.nextElementSibling === list && list.querySelector('h2').textContent === 'Tasks · newest first';
+          const allActiveFit = bottom(lastRow) <= bottom(now) && bottom(now) <= bottom(scroller);
+          scroller.scrollTop = scroller.scrollHeight;
+          const reachesEnd = top(now) < top(scroller) && bottom(list.lastElementChild) <= bottom(scroller) + 1;
+          scroller.scrollTop = 0;
+          return { onlyOne, ordered, allActiveFit, reachesEnd };
+        })()`), { onlyOne: true, ordered: true, allActiveFit: true, reachesEnd: true });
+        if (shots) await capture(`task-tape-list-390-folded-${phase}`);
+        const sent = () => evaluate("window.kindEvents.filter(e => e.ev === 'action').length");
+        const before = await sent();
+        await evaluate(`${root}.querySelector('${fold}').focus()`);
+        await harness("key", "Enter");
+        assert.equal(await expanded(), "true");
+        assert.deepEqual(await rows(), [...active, "ash", "pebble", "pine"]);
+        assert.equal(await sent(), before, "idle fold asks for no frame");
+        if (shots) await capture(`task-tape-list-390-open-${phase}`);
+        await clickKind(fold);
+        assert.equal(await expanded(), "false");
+        const next = { ...roster, pebble: { last: "Reads the report" }, pine: { idle: true, decision: ["Answer", "reply:17:10"] } };
+        await update(4, ["set", members, { detail: next }]);
+        assert.deepEqual(await rows(), ["cedar", "pine", ...active.slice(1), "pebble"]);
+        assert.equal(await foldText(), "1 idle");
+        await update(5, ["set", members, { detail: { ...next, ash: { last: "Checks the total" } } }]);
+        assert.equal(await foldText(), null);
+        assert.equal(await rows().then(names => names.length), 9);
       }
-      const start = await evaluate("centerOf('.cb-task-tape-axis > div:last-child')");
-      await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", buttons: 1, clickCount: 1, ...start });
-      await send("Input.dispatchMouseEvent", { type: "mouseMoved", button: "left", buttons: 1, x: start.x + 280, y: start.y });
-      await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, x: start.x + 280, y: start.y });
-      await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
-      assert.equal(await evaluate(`!!${root}.querySelector('.cb-task-tape-nowline')`), false, "drag pans away from Now");
-      assert.equal(await evaluate("window.kindEvents.filter(e => e.act === 'range').length"), 1, "pan stays in the browser");
-      await draw(390, false);
-      assert.deepEqual(await evaluate(`(() => {
-        const tape = ${root}.querySelector('.cb-task-tape');
-        return { fits: tape.scrollWidth === tape.clientWidth, ids: [...tape.querySelectorAll('[data-task]')].map(el => el.dataset.task), axis: !!tape.querySelector('.cb-task-tape-axis') };
-      })()`), { fits: true, ids: ["19", "18", "17", "20"], axis: false });
-      if (shots) await capture("task-tape-list-390-light");
-      console.log("Chromium: task Tape uses three overlap rows, hides a short number, shows its hover, and fits the 390 px list");
+      console.log("Chromium: Work Tape keeps the roster count across ranges; the 390 px view scrolls Now and tasks together and folds idle members locally");
     } finally {
       await evaluate("Date.now = window.savedTapeClock; delete window.savedTapeClock");
     }

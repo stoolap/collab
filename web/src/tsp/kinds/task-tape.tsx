@@ -74,9 +74,13 @@ function model(node: Node, nodes: readonly Node[]) {
   const nowRows = members?.props.detail;
   const roster = (members?.children ?? []).flatMap(id => {
     const name = text(lookup.get(id)?.props.seed);
-    const detail = name && object(nowRows) ? nowRows[name] : undefined;
-    return name ? [{ id, name, detail: object(detail) ? detail : undefined }] : [];
+    const row = name && object(nowRows) ? nowRows[name] : undefined;
+    const detail = object(row) ? row : undefined;
+    const [decision, door] = Array.isArray(detail?.decision) ? detail.decision.map(text) : [];
+    return name ? [{ id, name, detail, decision, door, idle: !door && detail?.idle === true }] : [];
   });
+  const activeRows = roster.filter(row => row.detail && !row.idle).sort((a, b) => Number(!!b.door) - Number(!!a.door));
+  const idleRows = roster.filter(row => row.idle);
   const avatars = new Map(roster.map(({ name, id }) => [name, id]));
   const waiting = new Set(roster.flatMap(({ detail }) => typeof detail?.waitingTask === "number" ? [detail.waitingTask] : []));
   const tasks = history?.children.flatMap(id => {
@@ -84,18 +88,19 @@ function model(node: Node, nodes: readonly Node[]) {
     return task ? [task] : [];
   }).sort((a, b) => a.from - b.from || a.id - b.id) ?? [];
   const detail = history?.props.detail;
-  return { day: number(history?.props.start), avatars, roster, waiting, tasks, detail: object(detail) ? detail : undefined };
+  return { day: number(history?.props.start), avatars, roster, activeRows, idleRows, waiting, tasks, detail: object(detail) ? detail : undefined };
 }
 
 export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly Node[] }) {
   const { node, attrs, child, emit } = source;
   const store = useStore();
-  const { day: receivedDay, avatars, roster, waiting, tasks, detail } = useMemo(() => model(node, nodes), [node, nodes]);
+  const { day: receivedDay, avatars, roster, activeRows, idleRows, waiting, tasks, detail } = useMemo(() => model(node, nodes), [node, nodes]);
   const [now, setNow] = useState(Date.now);
   const [range, setRange] = useState<Range>("4 h");
   const [right, setRight] = useState<number>();
   const [selected, setSelected] = useState<number>();
   const [hint, setHint] = useState<number>();
+  const [showIdle, setShowIdle] = useState(false);
   const [narrow, setNarrow] = useState(() => !!window.matchMedia?.("(max-width: 600px)").matches);
   const frame = useRef<HTMLDivElement>(null);
   const chosen = useRef<number | undefined>(undefined);
@@ -221,37 +226,44 @@ export function TaskTape({ source, nodes }: { source: NodeView; nodes: readonly 
     const id = avatars.get(name);
     return id ? child(id) : <span className="cb-task-tape-initial">{name[0]?.toUpperCase()}</span>;
   };
+  const nowRow = ({ name, detail, decision, door, idle }: typeof roster[number]) => {
+    if (!detail) return null;
+    const task = number(detail.task);
+    const since = number(detail.since);
+    return <div key={name} className="cb-task-tape-member" data-idle={idle || undefined}
+      data-decision={door ? decision === "Answer" || decision === "Vote" ? "ask" : "approve" : undefined}>
+      <button type="button" className="cb-task-tape-member-open" aria-label={`Open @${name}`} onClick={() => action("member", name)}>
+        {avatar(name)} <b>{name}</b>{task !== undefined && <small>#{task}</small>}
+        <span title={text(detail.last)}>{text(detail.last)}</span><time>{since === undefined ? "—" : span(Math.max(0, now - since))}</time>
+      </button>
+      {decision && door && <button type="button" className="cb-task-tape-door" onClick={() => action("decision", door)}>{decision}</button>}
+    </div>;
+  };
+  const nowPanel = (activeRows.length > 0 || idleRows.length > 0) && <section className="cb-task-tape-roster" aria-label="Now">
+    <h2>Now</h2>
+    <div>{(narrow ? activeRows : roster).map(nowRow)}
+      {narrow && idleRows.length > 0 && <button type="button" className="cb-task-tape-idle" aria-expanded={showIdle}
+        onClick={() => setShowIdle(!showIdle)}>{idleRows.length} idle <Icon name={showIdle ? "chevron-up" : "chevron-down"} /></button>}
+      {narrow && showIdle && idleRows.map(nowRow)}
+    </div>
+  </section>;
   return <div {...attrs} ref={frame} className={classes(attrs.className, "cb-task-tape")}>
     <header className="cb-task-tape-head">
       <h1><Icon name={railPanelIcon("layer.tape")} />Work Tape</h1>
-      <span className="cb-task-tape-count">{lanes.length} members · {visible.length} tasks</span>
+      <span className="cb-task-tape-count">{roster.length} members · {visible.length} tasks</span>
       <div className="cb-task-tape-ranges" aria-label="Time range">
         {ranges.map(option => <button key={option} type="button" aria-pressed={range === option} onClick={() => { setRange(option); setRight(undefined); }}>{option}</button>)}
       </div>
       <button type="button" className="cb-task-tape-close" onClick={closeTape} aria-label="Close" title="Close"><Icon name="x" /></button>
     </header>
-    {roster.some(({ detail }) => detail) && <section className="cb-task-tape-roster" aria-label="Now">
-      <h2>Now</h2>
-      <div>{roster.map(({ name, detail }) => {
-        if (!detail) return null;
-        const [decision, door] = Array.isArray(detail.decision) ? detail.decision.map(text) : [];
-        const task = number(detail.task);
-        const since = number(detail.since);
-        return <div key={name} className="cb-task-tape-member" data-idle={!door && detail.idle === true || undefined}
-          data-decision={door ? decision === "Answer" || decision === "Vote" ? "ask" : "approve" : undefined}>
-          <button type="button" className="cb-task-tape-member-open" aria-label={`Open @${name}`} onClick={() => action("member", name)}>
-            {avatar(name)} <b>{name}</b>{task !== undefined && <small>#{task}</small>}
-            <span title={text(detail.last)}>{text(detail.last)}</span><time>{since === undefined ? "—" : span(Math.max(0, now - since))}</time>
-          </button>
-          {decision && door && <button type="button" className="cb-task-tape-door" onClick={() => action("decision", door)}>{decision}</button>}
-        </div>;
-      })}</div>
-    </section>}
-    {narrow ? (recent.length === 0 ? <p className="cb-task-tape-empty">No task moved in this range</p>
+    {!narrow && nowPanel}
+    {narrow ? <div className="cb-task-tape-narrow">{nowPanel}
+      {recent.length === 0 ? <p className="cb-task-tape-empty">No task moved in this range</p>
       : <div className="cb-task-tape-list"><h2>Tasks · newest first</h2>{recent.map(task =>
         <button key={task.id} type="button" data-task={task.id} onFocus={() => focusTask(task.id)} onClick={() => open(task.id)} aria-pressed={task.id === selected}>
           {avatar(task.owner)}<span><span><b>#{task.id}</b> {task.title}</span><small>{task.owner} · {label(task)}</small></span><time>{duration(task)}</time>
-        </button>)}</div>)
+        </button>)}</div>}
+    </div>
       : <div className="cb-task-tape-grid" onPointerDown={pan} onPointerMove={shift} onPointerUp={() => { drag.current = undefined; }} onPointerCancel={() => { drag.current = undefined; }}>
         <div className="cb-task-tape-axis"><div /> <div>
           {times.map(at => <span key={at} style={{ left: `${where(at)}%` }}>{stamp(at)}</span>)}
