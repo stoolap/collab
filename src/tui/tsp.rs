@@ -116,6 +116,7 @@ pub(super) struct ScreenState {
     pub(super) logo: Option<String>,
     spin: Option<String>,
     cols: u32,
+    web_cell_width: Option<f64>,
     no_tray: bool,
     /// The Web member whose details this screen requested, and whether the receipt opened them.
     member_bar_peek: Option<(String, bool)>,

@@ -51,6 +51,8 @@ fn paper_kite_usage_tabs_scene() {
     let now = Instant::now();
     let root = tempfile::tempdir().unwrap();
     let (mut browser, tab, events) = paper_kite_tab(&mut app, root.path());
+    tab.event(json!({"ev":"resize", "cols":184, "cell":{"w":7.8,"h":18}}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.cols == 184 && b.state.web_cell_width == Some(7.8));
     let initial = paper_kite_frame(&mut browser, &tab, &mut app, now, "usageLayout");
     let ack = |browser: &mut Browser, app: &mut App, stream: &[u8]| {
         let wire = String::from_utf8_lossy(stream);
@@ -65,6 +67,13 @@ fn paper_kite_usage_tabs_scene() {
     wake_loop(&mut browser, &mut app, &events, |_, app| app.spend_detail == Some(1));
     let detail = paper_kite_frame(&mut browser, &tab, &mut app, now, "layer.spend.members.counts");
     ack(&mut browser, &mut app, &detail);
+    for (width, cols) in [(768, 92), (390, 50)] {
+        tab.event(json!({"ev":"resize", "cols":cols, "cell":{"w":7.8,"h":18}}));
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.state.cols == cols);
+        let resized = paper_kite_frame(&mut browser, &tab, &mut app, now, "activity-calendar.calendar");
+        ack(&mut browser, &mut app, &resized);
+        save_paper_kite(&format!("paper-kite-usage-tabs-{width}"), &resized);
+    }
     tab.event(json!({"ev":"action", "sf":"s1", "id":"layer.spend", "act":"close"}));
     wake_loop(&mut browser, &mut app, &events, |_, app| app.panel.is_none());
     let close = paper_kite_frame(&mut browser, &tab, &mut app, now, r#"["del","layer.spend"]"#);

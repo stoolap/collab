@@ -50,7 +50,7 @@ function Heatmap({ p }: { p: Record<string, unknown> }) {
     return v === undefined ? "n" : v <= 0 ? "0" : v <= 0.25 ? "1" : v <= 0.5 ? "2" : v <= 0.75 ? "3" : "4";
   };
   const cols = records(p.cols).filter(col => Number.isInteger(col.at) && (col.at as number) >= 0 && text(col.label) !== undefined);
-  return <div className="hm">
+  return <div className="hm" style={vars({ "--weeks": Math.max(1, width) })}>
     {cols.length > 0 && <div className="mls">{cols.map((col, i) => <span key={i} className="ml" style={vars({ "--at": col.at as number })}>{text(col.label)}</span>)}</div>}
     <div className="grid">
       {rows.length > 0 && <div className="rls">{Array.from({ length: height }, (_, r) => <span key={r} className="rl">{rows[r] ?? ""}</span>)}</div>}

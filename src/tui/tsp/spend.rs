@@ -153,7 +153,7 @@ impl App {
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
         self.context_chart(&mut rows);
-        rows.extend(self.spend.activity.tern(self.surface.cols, self.surface.browser));
+        rows.extend(self.spend.activity.tern(self.surface.cols, self.surface.browser, self.surface.web_cell_width));
         let listed = self.spend_members();
         let targets: Vec<_> = listed.iter().map(|&(i, a)| (i, a.name.clone())).collect();
         let mut list = ui::list().key("members").on_select(move |id| {

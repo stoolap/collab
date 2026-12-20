@@ -1924,7 +1924,7 @@ fn browser_key_notice_cost() {
     let drive = Drive { inbox, generation, control: Arc::default(), notify, send, receive };
     let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
     let key = tern_sdk::keys::Key { name: "a".into(), text: Some("a".into()), ..Default::default() };
-    let mut keys: Vec<_> = (0..count).map(|_| Notice::Input(Box::new(Input::Key(key.clone())), 0)).collect();
+    let mut keys: Vec<_> = (0..count).map(|_| Notice::Input(Box::new(Input::Key(key.clone())), 0, None)).collect();
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
     let start = Instant::now();
     for notice in keys.drain(..) {

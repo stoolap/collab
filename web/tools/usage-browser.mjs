@@ -200,10 +200,12 @@ async function verifyCostPlots(base, browser, initial, shots, scheme, barsOnly) 
 }
 
 export async function verifyUsageTabs(base, browser, corpus, shots) {
-  const [initial, detail, close] = await Promise.all(["open", "detail", "close"].map(scene => readFile(join(corpus, `paper-kite-usage-tabs-${scene}.tsp`))));
+  const [initial, detail, medium, phone, close] = await Promise.all(
+    ["open", "detail", "768", "390", "close"].map(scene => readFile(join(corpus, `paper-kite-usage-tabs-${scene}.tsp`))));
   for (const scheme of ["light", "dark"]) {
     const appPage = await browser.newPage({ viewport: { width: 1440, height: 960 }, colorScheme: scheme, reducedMotion: "no-preference" });
     const events = [];
+    let connection;
     try {
       await withScene(browser, base, initial, async (page, reader) => {
         const dialog = reader.getByRole("dialog", { name: "Usage" });
@@ -247,9 +249,28 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
         assert.match(await visible("Activity").innerText(), /active days · longest streak/);
         assert.equal(await dialog.locator('.cb-usage-cost, [data-id$=".contexts"]').count(), 0);
         assert.equal(await limits.getByRole("meter").count(), 2);
+        const calendar = visible("Activity").locator('[data-id$=".activity-calendar"]');
+        const chart = calendar.locator('[data-id$=".calendar"]');
+        const checkGrid = async weeks => {
+          const last = chart.locator(`.wk:nth-last-child(1):nth-child(${weeks + 1}) .c`).first();
+          const { x, width, height } = await last.boundingBox();
+          const date = await calendar.locator('[data-role="collab.view.usage.section.meta"]').boundingBox();
+          assert.ok(width >= 11 && width <= 16 && width === height, `${weeks} weeks: ${width}×${height} px`);
+          assert.ok(Math.abs(x + width - (date.x + date.width)) <= 2, "last week lines up with the dates");
+          assert.equal(await calendar.locator('[data-id$=".scale"] .c').first().evaluate(el => el.getBoundingClientRect().width), 11);
+          assert.ok(await calendar.evaluate(el => el.scrollWidth <= el.clientWidth), "calendar has no horizontal scroll");
+          assert.equal(await chart.locator(".grid").evaluate(el => getComputedStyle(el).columnGap), "3px");
+          return last.getAttribute("title");
+        };
+        const newest = await checkGrid(53);
         await shot("activity");
 
-        await page.setViewportSize({ width: 390, height: 844 });
+        for (const [width, weeks, frame] of [[768, 43, medium], [390, 20, phone]]) {
+          await page.setViewportSize({ width, height: 844 });
+          connection.send(frame);
+          assert.equal(await checkGrid(weeks), newest);
+          await shot("activity", width);
+        }
         for (const name of ["Overview", "Members", "Activity"]) {
           await tab(name).click();
           assert.ok(await dialog.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth));
@@ -260,7 +281,7 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached" });
         assert.deepEqual(events, ["member", "close"]);
-      }, scheme, 1, { appPage, onSelect(event, socket) {
+      }, scheme, 1, { appPage, onConnect(socket) { connection = socket; }, onSelect(event, socket) {
         assert.deepEqual([event.id, event.item], ["layer.spend.members", "layer.spend.members.1"]);
         events.push("member");
         socket.send(detail);

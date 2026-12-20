@@ -53,7 +53,7 @@ enum History {
     Unavailable(&'static str),
     Ready {
         counts: Counts,
-        cache: Option<Box<Calendar>>,
+        cache: [Option<Box<Calendar>>; 2],
     },
 }
 
@@ -64,7 +64,7 @@ struct Calendar {
     cells: [[Option<u8>; WEEKS]; 7],
     active: usize,
     longest: usize,
-    tern: [Option<Node<Msg>>; 2],
+    node: Option<Node<Msg>>,
 }
 
 fn first_day(today: NaiveDate, weeks: usize) -> NaiveDate {
@@ -84,7 +84,7 @@ impl Activity {
         }
         let today = Local::now().date_naive();
         *self.0.get_mut() = match store.activity_days(first_day(today, WEEKS), today, &Local) {
-            Ok(counts) => History::Ready { counts, cache: None },
+            Ok(counts) => History::Ready { counts, cache: [None, None] },
             Err(e) => {
                 crate::log!("Could not read Usage activity: {e}");
                 History::Unavailable(UNAVAILABLE)
@@ -99,16 +99,24 @@ impl Activity {
             while counts.first_key_value().is_some_and(|(&date, _)| date < first) {
                 counts.pop_first();
             }
-            *cache = None;
+            *cache = [None, None];
         }
     }
 
-    fn render<T>(&self, today: NaiveDate, weeks: usize, draw: impl FnOnce(&mut Calendar, &Counts) -> T, unavailable: impl FnOnce(&str) -> T) -> Option<T> {
+    fn render<T>(
+        &self,
+        today: NaiveDate,
+        weeks: usize,
+        browser: bool,
+        draw: impl FnOnce(&mut Calendar, &Counts) -> T,
+        unavailable: impl FnOnce(&str) -> T,
+    ) -> Option<T> {
         match &mut *self.0.borrow_mut() {
             History::Pending => None,
             History::Loading => Some(unavailable(LOADING)),
             History::Unavailable(reason) => Some(unavailable(reason)),
             History::Ready { counts, cache } => {
+                let cache = &mut cache[usize::from(browser)];
                 if cache.as_ref().is_none_or(|c| c.today != today || c.weeks != weeks) {
                     let first = first_day(today, WEEKS);
                     counts.retain(|&day, _| day >= first);
@@ -119,17 +127,17 @@ impl Activity {
         }
     }
 
-    pub(super) fn tern(&self, cols: u32, browser: bool) -> Option<Node<Msg>> {
+    pub(super) fn tern(&self, cols: u32, browser: bool, cell_width: Option<f64>) -> Option<Node<Msg>> {
         self.render(
             Local::now().date_naive(),
-            tern_weeks(cols),
+            if browser { web_weeks(cols, cell_width) } else { tern_weeks(cols) },
+            browser,
             |calendar, counts| {
-                let index = usize::from(browser);
-                if let Some(node) = &calendar.tern[index] {
+                if let Some(node) = &calendar.node {
                     return node.clone();
                 }
                 let node = calendar.tern_node(counts, browser);
-                calendar.tern[index] = Some(node.clone());
+                calendar.node = Some(node.clone());
                 node
             },
             |reason| ui::text(reason.to_owned()).key("activity-calendar").into(),
@@ -140,6 +148,7 @@ impl Activity {
         let rows = self.render(
             Local::now().date_naive(),
             terminal_weeks(width),
+            false,
             |calendar, _| calendar.terminal_rows(width),
             |reason| super::wrap(reason, width.max(1)).into_iter().map(Line::raw).collect(),
         );
@@ -150,7 +159,7 @@ impl Activity {
     }
 
     pub(super) fn from_counts(counts: Counts) -> Self {
-        Self(RefCell::new(History::Ready { counts, cache: None }))
+        Self(RefCell::new(History::Ready { counts, cache: [None, None] }))
     }
 }
 
@@ -159,6 +168,17 @@ impl Activity {
 fn tern_weeks(cols: u32) -> usize {
     let grid = if cols == 0 { FULL_GRID } else { cols.saturating_mul(8).saturating_sub(GRID_INSET).min(FULL_GRID) };
     ((grid + 3) / MD_STEP).clamp(1, WEEKS as u32) as usize
+}
+
+fn web_weeks(cols: u32, cell_width: Option<f64>) -> usize {
+    if cols == 0 {
+        return WEEKS;
+    }
+    let cell_width = cell_width.filter(|w| w.is_finite() && *w > 0.0).unwrap_or(8.0);
+    // Allow room for the overlay margins, body and card insets, and weekday labels.
+    // CSS uses the actual card width to size the cells.
+    let window = (f64::from(cols) * cell_width).min(1000.0) as u32;
+    (window.saturating_sub(104) / MD_STEP).clamp(1, WEEKS as u32) as usize
 }
 
 /// The weeks that fit a terminal panel `width` columns wide, two columns a
@@ -187,7 +207,7 @@ impl Calendar {
                 ((count as f64 / max as f64).sqrt() * 4.0).ceil() as u8
             });
         }
-        Self { first, today, weeks, cells, active, longest, tern: [None, None] }
+        Self { first, today, weeks, cells, active, longest, node: None }
     }
 
     fn dates(&self) -> String {
@@ -324,7 +344,7 @@ mod tests {
     fn activity_cache_keeps_the_role_vocabulary_of_each_screen() {
         let activity = Activity::from_counts(Counts::new());
         for browser in [true, false, true, false] {
-            let node = activity.tern(0, browser).unwrap();
+            let node = activity.tern(0, browser, None).unwrap();
             assert_eq!(node.child_nodes()[0].props()["role"], screen_role!(browser, "usage.section"));
         }
     }
@@ -420,17 +440,39 @@ mod tests {
     }
 
     #[test]
+    fn web_activity_uses_its_visible_range_and_keeps_the_tern_cache() {
+        let today = date(16);
+        let old = first_day(today, WEEKS);
+        let activity = Activity::from_counts(Counts::from([(old, 10_000), (old.succ_opt().unwrap(), 1), (today, 1)]));
+        assert_eq!(web_weeks(180, Some(7.8)), 53);
+        assert_eq!(web_weeks(98, Some(7.8)), 47);
+        assert_eq!(web_weeks(50, Some(7.8)), 20);
+        assert_eq!(web_weeks(48, None), 20);
+        let draw = |weeks, browser| activity.render(today, weeks, browser, |c, _| (c.dates(), c.summary(), c.cells[2][weeks - 1]), |_| unreachable!()).unwrap();
+        let wide = draw(web_weeks(180, Some(7.8)), true);
+        assert_eq!(wide, ("15 Dec 2025 – 16 Dec 2026".into(), "3 active days · longest streak 2 days".into(), Some(1)));
+        let _ = draw(tern_weeks(93), false);
+        let narrow = draw(web_weeks(50, Some(7.8)), true);
+        assert_eq!(narrow, ("3 Aug 2026 – 16 Dec 2026".into(), "1 active day · longest streak 1 day".into(), Some(4)));
+        let history = activity.0.borrow();
+        let History::Ready { cache, .. } = &*history else { unreachable!() };
+        assert_eq!(cache[0].as_ref().unwrap().weeks, 47);
+        assert_eq!(cache[1].as_ref().unwrap().weeks, 20);
+    }
+
+    #[test]
     fn activity_calendar_rolls_at_midnight_without_a_turn() {
         let sunday = date(20);
         let oldest = first_day(sunday, WEEKS);
         let activity = Activity::from_counts(Counts::from([(oldest, 10_000), (sunday, 1)]));
-        let before = activity.render(sunday, WEEKS, |c, _| (c.cells[6][52], c.active), |_| unreachable!());
+        let before = activity.render(sunday, WEEKS, false, |c, _| (c.cells[6][52], c.active), |_| unreachable!());
         assert_eq!(before, Some((Some(1), 2)));
-        let narrow = activity.render(sunday, 1, |c, _| (c.cells[6][0], c.active), |_| unreachable!());
+        let narrow = activity.render(sunday, 1, false, |c, _| (c.cells[6][0], c.active), |_| unreachable!());
         assert_eq!(narrow, Some((Some(4), 1)));
-        let wide = activity.render(sunday, WEEKS, |c, _| (c.cells[6][52], c.active), |_| unreachable!());
+        let wide = activity.render(sunday, WEEKS, false, |c, _| (c.cells[6][52], c.active), |_| unreachable!());
         assert_eq!(wide, before);
-        let after = activity.render(date(21), WEEKS, |c, counts| (c.cells[6][51], c.cells[0][52], c.active, counts.contains_key(&oldest)), |_| unreachable!());
+        let after =
+            activity.render(date(21), WEEKS, false, |c, counts| (c.cells[6][51], c.cells[0][52], c.active, counts.contains_key(&oldest)), |_| unreachable!());
         assert_eq!(after, Some((Some(4), Some(0), 1, false)));
     }
 
@@ -441,7 +483,7 @@ mod tests {
         // This turn precedes the first Spend opening; the initial query finds it.
         app.keep_turn(0, None, 0.0);
         app.open_spend();
-        let recorded = |app: &super::super::App| app.spend.activity.render(today, WEEKS, |_, counts| counts.get(&today).copied(), |_| None).flatten();
+        let recorded = |app: &super::super::App| app.spend.activity.render(today, WEEKS, false, |_, counts| counts.get(&today).copied(), |_| None).flatten();
         assert_eq!(recorded(&app), Some(1));
         app.keep_turn(0, None, 0.0);
         assert_eq!(recorded(&app), Some(2));
@@ -471,7 +513,7 @@ mod tests {
             assert!(!app.tick_spend_history());
             release.send(()).expect("Spend must open before the store lock is released");
         });
-        let draw = |app: &super::super::App| app.spend.activity.tern(0, false).unwrap();
+        let draw = |app: &super::super::App| app.spend.activity.tern(0, false, None).unwrap();
         assert!(draw(&app).to_json().to_string().contains(LOADING));
         let mut lines = Vec::new();
         app.spend.activity.terminal(80, &mut lines);
@@ -493,12 +535,12 @@ mod tests {
         let mut activity = Activity::default();
         activity.request_history();
         activity.load(&store);
-        assert!(activity.tern(0, false).unwrap().to_json().to_string().contains(UNAVAILABLE));
+        assert!(activity.tern(0, false, None).unwrap().to_json().to_string().contains(UNAVAILABLE));
         crate::store::init_schema(&db).unwrap();
         activity.load(&store);
-        assert!(activity.tern(0, false).unwrap().to_json().to_string().contains(UNAVAILABLE));
+        assert!(activity.tern(0, false, None).unwrap().to_json().to_string().contains(UNAVAILABLE));
         activity.request_history();
         activity.load(&store);
-        assert_eq!(activity.tern(0, false).unwrap().child_nodes()[1].kind(), "chart");
+        assert_eq!(activity.tern(0, false, None).unwrap().child_nodes()[1].kind(), "chart");
     }
 }

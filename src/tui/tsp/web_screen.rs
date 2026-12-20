@@ -147,12 +147,13 @@ pub(super) struct Opened {
     pub(super) hour12: bool,
     pub(super) pace: bool,
     pub(super) cols: u32,
+    pub(super) cell_width: Option<f64>,
     pub(super) logo: Option<String>,
 }
 
 pub(super) enum Notice {
     Opened(Opened),
-    Input(Box<Input<Msg>>, u32),
+    Input(Box<Input<Msg>>, u32, Option<f64>),
 }
 
 pub(super) struct Scene {
@@ -323,6 +324,7 @@ impl Drive {
             hour12: caps.hour12,
             pace: caps.has_feature("pace"),
             cols: caps.cols,
+            cell_width: caps.cell.as_ref().map(|cell| cell.w),
             logo,
         })) {
             return Ok(());
@@ -391,7 +393,8 @@ impl Drive {
                     Input::Event(super::Event::Resize(event)) => visible = event.visible.unwrap_or(visible),
                     _ => {}
                 }
-                if !self.notice(Notice::Input(Box::new(input), session.caps().cols)) {
+                let caps = session.caps();
+                if !self.notice(Notice::Input(Box::new(input), caps.cols, caps.cell.as_ref().map(|cell| cell.w))) {
                     break;
                 }
             }
@@ -557,11 +560,12 @@ impl Browser {
                     app.surface.hour12 = self.tern_hour12.unwrap_or(open.hour12);
                     app.surface.pace = open.pace;
                     app.surface.cols = open.cols;
+                    app.surface.web_cell_width = open.cell_width;
                     app.surface.logo = open.logo;
                     self.visible = true;
                     self.dirty = true;
                 }
-                Ok(Notice::Input(input, cols)) => {
+                Ok(Notice::Input(input, cols, cell_width)) => {
                     if !worker.current(&self.inbox) {
                         break;
                     }
@@ -580,6 +584,7 @@ impl Browser {
                         app.used(&name);
                     }
                     app.surface.cols = cols;
+                    app.surface.web_cell_width = cell_width;
                     let previous = app.window_field();
                     let usage_open = matches!(app.panel, Some((super::Panel::Spend, _)));
                     let fx = app.tsp_input(*input, &self.surface, &mut self.visible);

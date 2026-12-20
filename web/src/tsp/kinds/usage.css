@@ -58,6 +58,12 @@
 .cb-usage-card, .cb-usage-cost > .cb-chart, .cb-usage-body > [data-id$=".activity-calendar"] {
   min-width: 0; padding: var(--theme-space-12); border: var(--theme-panel-divider); border-radius: var(--theme-radius-card);
 }
+.cb-usage-body > [data-id$=".activity-calendar"] { container-type: inline-size; }
+.cb-usage-body > [data-id$=".activity-calendar"] > [data-id$=".calendar"] .hm {
+  /* Each week has a gap before it, including the first week after the labels. */
+  --cell: clamp(0px, calc((100cqi - var(--rls)) / var(--weeks) - var(--gap)), 16px);
+  overflow: visible;
+}
 .cb-usage-cost .sum { order: -1; font-weight: var(--theme-semibold); }
 .cb-usage-cost .cb-chart .bars { height: var(--ph); }
 .cb-usage-cost .cb-chart :is(.bars, .ln) { margin-block-start: auto; }
