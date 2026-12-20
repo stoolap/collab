@@ -26,21 +26,26 @@ fn reference(s: &str) -> bool {
         && tail.strip_prefix("search").or_else(|| tail.strip_prefix("view")).is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn marker_tail(s: &str) -> Option<&str> {
+    let body = s.strip_prefix(PREFIX)?;
+    let end = body.find([START, END])?;
+    (body[end..].starts_with(END) && body[..end].split(SEP).all(reference)).then(|| &body[end + END.len_utf8()..])
+}
+
 /// Strip unresolved source markers without changing unrelated private-use text.
 pub(crate) fn strip(s: &str) -> Cow<'_, str> {
+    strip_part(s, false)
+}
+
+fn strip_part(s: &str, continued: bool) -> Cow<'_, str> {
     let mut out = None;
     let mut kept = 0;
     for (at, _) in s.match_indices(START) {
-        let Some(body) = s[at + START.len_utf8()..].strip_prefix(PREFIX) else { continue };
-        let Some(end) = body.find([START, END]) else { continue };
-        if !body[end..].starts_with(END) || !body[..end].split(SEP).all(reference) {
-            continue;
-        }
-        let after = &body[end + END.len_utf8()..];
+        let Some(after) = marker_tail(&s[at + START.len_utf8()..]) else { continue };
         let text = out.get_or_insert_with(|| String::with_capacity(s.len() - (s[at..].len() - after.len())));
         text.push_str(&s[kept..at]);
         let mut after = after;
-        if text.is_empty() || text.ends_with([' ', '\n']) {
+        if (text.is_empty() && !continued) || text.ends_with([' ', '\n']) {
             after = after.trim_start_matches(' ');
         }
         if after.is_empty() || after.starts_with(['\n', '\r', '.', ',', ';', ':', '!', '?', ')', ']']) {
@@ -63,14 +68,25 @@ pub(crate) fn strip_owned(s: String) -> String {
     }
 }
 
-/// A delta can end inside a marker. Hold just that suffix until it is whole.
-pub(crate) fn visible_prefix(s: &str) -> usize {
-    s.rfind(START)
-        .filter(|&at| {
-            let rest = &s[at + START.len_utf8()..];
-            PREFIX.starts_with(rest) || rest.strip_prefix(PREFIX).is_some_and(|refs| !refs.contains([END, '\r', '\n']))
-        })
-        .unwrap_or(s.len())
+/// Read appended text without emitting a split marker or spaces that could
+/// belong to one. The whole item disambiguates an unfinished private-use suffix.
+pub(crate) fn delta<'a>(s: &'a str, from: &mut usize, complete: bool) -> Cow<'a, str> {
+    let (before, rest) = s.split_at(*from);
+    let mut visible = if complete { rest } else { rest.trim_end_matches(' ') };
+    let mut has_marker = complete;
+    if !complete {
+        while let Some(at) = visible.rfind(START) {
+            let tail = &visible[at + START.len_utf8()..];
+            let partial = PREFIX.starts_with(tail) || tail.strip_prefix(PREFIX).is_some_and(|refs| !refs.contains([END, '\r', '\n']));
+            if !partial && marker_tail(tail) != Some("") {
+                has_marker = true;
+                break;
+            }
+            visible = visible[..at].trim_end_matches(' ');
+        }
+    }
+    *from += visible.len();
+    if has_marker { strip_part(visible, !before.is_empty() && !before.ends_with('\n')) } else { Cow::Borrowed(visible) }
 }
 
 #[cfg(test)]
@@ -91,12 +107,23 @@ mod tests {
     }
 
     #[test]
-    fn a_partial_citation_is_held_only_until_it_is_complete() {
-        let text = format!("Answer. {MANY} More.");
-        for (at, _) in text.char_indices().filter(|&(at, _)| at > 8 && at < 8 + MANY.len()) {
-            assert_eq!(visible_prefix(&text[..at]), 8);
+    fn citation_deltas_match_the_complete_input_at_every_split() {
+        for text in [
+            format!("A{ONE} B {MANY} end"),
+            format!("A {ONE} {MANY}, B {ONE}"),
+            format!("{ONE} A\n{MANY} B"),
+            format!("A {ONE} {MANY} \nB  "),
+            "Unrelated \u{e200}".into(),
+            "Unrelated \u{e200}ci".into(),
+            "Unrelated \u{e200}anchor\u{e201}".into(),
+        ] {
+            for (at, _) in text.char_indices() {
+                let mut from = 0;
+                let mut shown = delta(&text[..at], &mut from, false).into_owned();
+                shown.push_str(&delta(&text, &mut from, false));
+                shown.push_str(&delta(&text, &mut from, true));
+                assert_eq!(shown, strip(&text), "{text:?}, split at {at}");
+            }
         }
-        assert_eq!(visible_prefix(&text), text.len());
-        assert_eq!(visible_prefix("Example \u{e200}xyz"), "Example \u{e200}xyz".len());
     }
 }

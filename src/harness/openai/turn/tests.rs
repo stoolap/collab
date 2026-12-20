@@ -1666,6 +1666,8 @@ fn split_citation_markers_do_not_show_or_change_replayed_items() {
         assert_eq!(end(&events).0, cut);
         assert!(events.iter().all(|e| !matches!(e, AgentEvent::Delta(t) if t.contains(['\u{e200}', '\u{e201}', '\u{e202}']) || t.contains("turn250998"))));
         if !cut {
+            let stream: String = events.iter().filter_map(|e| if let AgentEvent::Delta(t) = e { Some(t.as_str()) } else { None }).collect();
+            assert_eq!(stream, "Sources. Next.");
             assert!(events.iter().any(|e| matches!(e, AgentEvent::Text(t) if t == "Sources. Next.")));
             assert!(kept(&store).contains(&message.to_string()), "the stored item retains the raw marker");
         }

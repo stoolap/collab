@@ -642,9 +642,7 @@ impl Member<'_> {
                 }
                 Event::Text(d) => {
                     said.push_str(d);
-                    let from = streamed;
-                    streamed += crate::text::citations::visible_prefix(&said[from..]);
-                    let shown = crate::text::citations::strip(&said[from..streamed]);
+                    let shown = crate::text::citations::delta(&said, &mut streamed, false);
                     if !shown.is_empty() {
                         emit(AgentEvent::Delta(shown.into_owned()));
                     } else {
@@ -668,7 +666,6 @@ impl Member<'_> {
                     match &*it.kind {
                         "message" if !said.is_empty() && planning => {
                             // the plan goes on its card; the rest shows
-                            said.truncate(crate::text::citations::visible_prefix(&said));
                             last = crate::text::citations::strip_owned(std::mem::take(&mut said));
                             (scanned, open) = (0, false);
                             let shown = unplanned(&last);
@@ -677,7 +674,10 @@ impl Member<'_> {
                             }
                         }
                         "message" if !said.is_empty() => {
-                            said.truncate(crate::text::citations::visible_prefix(&said));
+                            let tail = crate::text::citations::delta(&said, &mut streamed, true);
+                            if !tail.is_empty() {
+                                emit(AgentEvent::Delta(tail.into_owned()));
+                            }
                             emit(AgentEvent::Text(crate::text::citations::strip_owned(std::mem::take(&mut said))));
                             streamed = 0;
                         }
