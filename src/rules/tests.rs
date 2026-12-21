@@ -1282,6 +1282,10 @@ fn a_substitution_s_command_is_judged_in_double_quotes_and_backticks() {
         assert!(hooked(c).is_some_and(|o| o.contains("nested too deep")), "hook {c}");
         assert!(native(c).is_some_and(|m| m.contains("nested too deep")), "native {c}");
     }
+    // a text-only input nested 50 000 deep is scanned without recursion and refused
+    let deep = format!("echo {}x{}", "\"$(echo ".repeat(50_000), ")\"".repeat(50_000));
+    assert!(hooked(&deep).is_some_and(|o| o.contains("nested too deep")));
+    assert!(native(&deep).is_some_and(|m| m.contains("nested too deep")));
 }
 
 #[test]

@@ -72,8 +72,8 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: 
                     }
                     // a $(…) or `…` in double quotes is part of the word, its own quotes too
                     let inner = match q {
-                        '$' if c == '"' && chars.peek().is_some_and(|(_, n)| *n == '(') => Some(paren_end(command.as_bytes(), qi + 2)),
-                        '`' if c == '"' => Some(tick_end(command.as_bytes(), qi + 1)),
+                        '$' if c == '"' && chars.peek().is_some_and(|(_, n)| *n == '(') => Some(closing(command.as_bytes(), qi + 2, b')')),
+                        '`' if c == '"' => Some(closing(command.as_bytes(), qi + 1, b'`')),
                         _ => None,
                     };
                     if let Some(end) = inner {
@@ -234,12 +234,12 @@ pub(super) fn substitutions(command: &str) -> Vec<&str> {
             b'\'' if !double => i = past(b, i + 1, b'\''),
             b'"' => double = !double,
             b'`' => {
-                let end = tick_end(b, i + 1);
+                let end = closing(b, i + 1, b'`');
                 out.push(&command[i + 1..end]);
                 i = end;
             }
             b'$' if b.get(i + 1) == Some(&b'(') => {
-                let end = paren_end(b, i + 2);
+                let end = closing(b, i + 2, b')');
                 out.push(&command[i + 2..end]);
                 i = end;
             }
@@ -255,45 +255,30 @@ fn past(b: &[u8], i: usize, close: u8) -> usize {
     b[i.min(b.len())..].iter().position(|&c| c == close).map_or(b.len(), |p| i + p)
 }
 
-/// Where the backtick that closes a `` `…` `` from `i` is.
-fn tick_end(b: &[u8], mut i: usize) -> usize {
-    while i < b.len() && b[i] != b'`' {
-        i += if b[i] == b'\\' { 2 } else { 1 };
-    }
-    i.min(b.len())
-}
-
-/// Where the double quote that closes a `"…"` from `i` is; a `$(…)` or
-/// `` `…` `` in it is passed over whole.
-fn quote_end(b: &[u8], mut i: usize) -> usize {
-    while i < b.len() && b[i] != b'"' {
-        i = match b[i] {
-            b'\\' => i + 2,
-            b'`' => tick_end(b, i + 1) + 1,
-            b'$' if b.get(i + 1) == Some(&b'(') => paren_end(b, i + 2) + 1,
-            _ => i + 1,
-        };
-    }
-    i.min(b.len())
-}
-
-/// Where the `)` that closes a `$(…)` from `i` is; quotes and nested
-/// substitutions in it are passed over whole.
-fn paren_end(b: &[u8], mut i: usize) -> usize {
-    let mut depth = 1;
-    while i < b.len() {
-        match b[i] {
-            b'\\' => i += 1,
-            b'\'' => i = past(b, i + 1, b'\''),
-            b'"' => i = quote_end(b, i + 1),
-            b'`' => i = tick_end(b, i + 1),
-            b'(' => depth += 1,
-            b')' => {
-                depth -= 1;
-                if depth == 0 {
+/// Where the byte that closes what opened before `i` is: `` ` `` for a
+/// backtick, `)` for a `$(`. A `"…"`, `$(…)`, `(…)` or `` `…` `` inside
+/// is passed over whole, with a stack and no recursion, however deep.
+/// The end when nothing closes it.
+fn closing(b: &[u8], mut i: usize, close: u8) -> usize {
+    let mut open = vec![close];
+    while let (Some(&c), Some(&top)) = (b.get(i), open.last()) {
+        match (top, c) {
+            (_, b'\\') => i += 1,
+            (b'`', b'`') | (b'"', b'"') | (b')', b')') => {
+                open.pop();
+                if open.is_empty() {
                     return i;
                 }
             }
+            (b'`', _) => {}
+            (b'"', b'$') if b.get(i + 1) == Some(&b'(') => {
+                open.push(b')');
+                i += 1;
+            }
+            (b')', b'\'') => i = past(b, i + 1, b'\''),
+            (b')', b'"') => open.push(b'"'),
+            (b')', b'(') => open.push(b')'),
+            (_, b'`') => open.push(b'`'),
             _ => {}
         }
         i += 1;
