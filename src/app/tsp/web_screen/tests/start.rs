@@ -130,6 +130,7 @@ fn one_page_answers_each_step_and_goes_on_to_the_group() {
     let trust = page.frame_with(TRUST);
     assert_eq!(trust["sf"], "start.trust");
     assert!(has_commit(&paths));
+    assert!(trust["ops"].to_string().contains(&json!(paths.root).to_string()), "the page names the project");
     page.ack(&trust);
     page.click(&trust, TRUST);
     page.frame_with("dock.line");

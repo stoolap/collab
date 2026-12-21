@@ -29,7 +29,7 @@ use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::trust::StopCommand;
-use super::tsp::{Msg, StartInput, StartScreen};
+use super::tsp::{Head, Msg, StartInput, StartScreen};
 use crate::platform::paths::Paths;
 use crate::platform::proc;
 
@@ -125,17 +125,16 @@ fn needed_with(paths: &Paths, mut run: impl FnMut(&mut Command) -> io::Result<Ex
 }
 
 /// Whether the root has files the first commit leaves out.
-fn untracked(root: &Path, missing: Missing) -> bool {
-    match missing {
-        Missing::Repository => std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_some()),
-        Missing::Commit => Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["status", "--porcelain", "--untracked-files=normal"])
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .is_ok_and(|o| !o.stdout.is_empty()),
+fn untracked(root: &Path, missing: Missing, stop: &AtomicBool) -> io::Result<bool> {
+    if missing == Missing::Repository {
+        return Ok(std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_some()));
+    }
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(root).args(["status", "--porcelain", "--untracked-files=normal"]);
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    match run_git(&mut cmd, stop) {
+        Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(e),
+        result => Ok(result.is_ok_and(|(_, out, _)| !out.is_empty())),
     }
 }
 
@@ -164,9 +163,10 @@ fn run_git(cmd: &mut Command, stop: &AtomicBool) -> io::Result<(ExitStatus, Stri
     // read while git runs: a full pipe would stop it before it ends
     let drain = |mut pipe: Box<dyn io::Read + Send>| {
         thread::spawn(move || {
-            let mut said = String::new();
-            let _ = pipe.read_to_string(&mut said);
-            said
+            let mut said = Vec::new();
+            let _ = pipe.read_to_end(&mut said);
+            // a file name may not be UTF-8
+            String::from_utf8_lossy(&said).into_owned()
         })
     };
     let out = child.stdout.take().map(|p| drain(Box::new(p)));
@@ -278,16 +278,18 @@ impl Shown<'_> {
     }
 }
 
-/// The front ends share the choice: true to go on, false to exit.
+/// The front ends share the choice: true to go on, false to exit. `stop`
+/// ends a git that runs between frames with an `Interrupted` error.
 pub(crate) fn choose(
     paths: &Paths,
     mut missing: Missing,
+    stop: &AtomicBool,
     mut show: impl FnMut(&Shown) -> io::Result<()>,
     mut input: impl FnMut() -> io::Result<Option<Action>>,
 ) -> io::Result<bool> {
     let mut making: Option<Making> = None;
     let mut error: Option<String> = None;
-    let mut has_files = untracked(&paths.root, missing);
+    let mut has_files = untracked(&paths.root, missing, stop)?;
     let mut dirty = true;
     loop {
         if let Some(m) = &making {
@@ -302,8 +304,8 @@ pub(crate) fn choose(
                     making = None;
                     error = Some(e.to_string());
                     // a repository git init made stays: the commit is what is missing
-                    missing = needed(paths).unwrap_or(missing);
-                    has_files = untracked(&paths.root, missing);
+                    missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
+                    has_files = untracked(&paths.root, missing, stop)?;
                     dirty = true;
                 }
                 None => {}
@@ -321,7 +323,7 @@ pub(crate) fn choose(
             Action::Cancel if making.is_some() => {
                 making = None;
                 error = Some(CANCELLED.into());
-                missing = needed(paths).unwrap_or(missing);
+                missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
             }
             Action::Cancel => return apply(paths, missing, Decision::Exit, &AtomicBool::new(false)),
             Action::Create if making.is_none() => {
@@ -359,15 +361,18 @@ pub(crate) fn key_action(command: &mut StopCommand, key: KeyEvent) -> Option<Act
 
 pub(super) fn show(paths: &Paths, missing: Missing, screen: StartScreen<'_>) -> io::Result<bool> {
     use super::tsp::{brand, buttons_row, keyed};
+    let never = AtomicBool::new(false);
+    let stop = screen.stop().unwrap_or(&never);
     let screen = std::cell::RefCell::new(screen);
     let mut command = StopCommand::default();
     let result = choose(
         paths,
         missing,
+        stop,
         |shown| {
-            let view = |logo: Option<&String>| {
+            let view = |head: &Head| {
                 // as the setup screen: the brand above the middle, the body below it
-                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo);
+                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
                 let mut body = ui::col()
                     .key("body")
                     .role("collab.brand.body")

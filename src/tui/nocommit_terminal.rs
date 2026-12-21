@@ -5,6 +5,8 @@ use crate::platform::paths::Paths;
 use crossterm::event::{self, Event};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
+use std::sync::atomic::AtomicBool;
+
 pub(crate) fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
     let bold = Style::default().add_modifier(Modifier::BOLD);
     let mut lines = vec![Line::styled(shown.missing.said(shown.root), bold).centered(), Line::default()];
@@ -35,6 +37,7 @@ pub(in crate::tui) fn ask(paths: &Paths, missing: Missing) -> io::Result<bool> {
         choose(
             paths,
             missing,
+            &AtomicBool::new(false),
             |shown| {
                 term.draw(|f| {
                     f.render_widget(setup_terminal::branded(terminal_lines(shown)), f.area());

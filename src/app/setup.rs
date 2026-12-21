@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::tsp::{Msg, StartInput, StartScreen};
+use super::tsp::{Head, Msg, StartInput, StartScreen};
 use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
@@ -619,15 +619,16 @@ fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording
                 Step::Endpoints(window) => window.focus(),
                 _ => None,
             };
-            let view = |logo: Option<&String>| {
-                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo);
+            let view = |head: &Head| {
+                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
                 let body = 'step: {
                     let mut body = ui::col()
                         .key("step")
                         .role("collab.brand.body")
                         .gap(ui::Gap::Sm)
                         .prop("align", "center")
-                        .child(ui::text(TITLE).key("title").role("collab.setup.title"));
+                        .child(ui::text(TITLE).key("title").role("collab.setup.title"))
+                        .children(head.project());
                     let mut buttons = buttons_row("actions").role("collab.setup.actions");
                     match step {
                         Step::SignIn(window) => {

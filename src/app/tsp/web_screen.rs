@@ -30,7 +30,7 @@ use tern_sdk::wire::ScrollBy;
 use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
 
 mod start;
-pub(in crate::app) use start::{StartInput, StartScreen};
+pub(in crate::app) use start::{Head, StartInput, StartScreen};
 
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 

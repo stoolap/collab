@@ -24,8 +24,8 @@ pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: b
         open,
         ..Review::default()
     };
-    let paths = Paths::new(PathBuf::from("/work/repo"), PathBuf::from("/work/sock"));
-    assert!(!show(&paths, review, StartScreen::tern(session, "collab")).unwrap());
+    let paths = Paths::new(PathBuf::from("/work/customers/northwind/warehouse-inventory-service"), PathBuf::from("/work/sock"));
+    assert!(!show(&paths, review, StartScreen::tern(session, "collab").with_project(&paths.root)).unwrap());
 }
 
 fn paths() -> (tempfile::TempDir, Paths) {

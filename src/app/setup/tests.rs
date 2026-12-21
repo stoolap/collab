@@ -61,8 +61,10 @@ pub(in crate::app) fn show_offline(screen: StartScreen<'_>) -> io::Result<Start>
     show(screen, |_| none_ready(), true)
 }
 
+/// As a page shows it, with the project's path.
 pub(in crate::app) fn record_setup(session: &mut tern_sdk::Session<Msg>) {
-    assert!(matches!(show_offline(StartScreen::tern(session, TITLE)).unwrap(), Start::Exit));
+    let root = std::path::Path::new("/work/customers/northwind/warehouse-inventory-service");
+    assert!(matches!(show_offline(StartScreen::tern(session, TITLE).with_project(root)).unwrap(), Start::Exit));
 }
 
 /// The routes no provider is ready on, one is, two are.

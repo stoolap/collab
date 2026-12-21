@@ -23,6 +23,7 @@
 .cb-host [data-role="collab.setup"] { font-family: var(--theme-sans); }
 .cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] { width: min(26rem, calc(100% - 24px)); }
 .cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] > .cb-text { max-width: none; text-align: center; }
+.cb-host [data-role="collab.setup.project"] { color: var(--theme-muted); font-family: var(--theme-mono); overflow-wrap: anywhere; }
 .cb-host [data-role="collab.setup.rows"] { align-self: stretch; }
 .cb-host [data-role="collab.setup.rows"] > .cb-button {
   align-self: stretch; justify-content: space-between; height: auto; min-height: var(--theme-button-height); text-align: start; white-space: normal;
@@ -30,7 +31,7 @@
 /* The full trust list reads from the left. Its answers stay in view while it scrolls. */
 .cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"]:has(> [data-role="collab.trust.place"]) {
   width: min(38rem, calc(100% - 24px));
-  > .cb-text:not([data-role="collab.setup.title"]) { text-align: start; }
+  > .cb-text:not([data-role="collab.setup.title"], [data-role="collab.setup.project"]) { text-align: start; }
   > [data-role="collab.setup.actions"] { position: sticky; inset-block-end: 0; align-self: stretch; padding-block: var(--theme-space-8); background: var(--page); }
 }
 

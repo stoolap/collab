@@ -83,7 +83,7 @@ impl Input<'_> {
                 None => (terminal.setup)(),
             },
             Self::Values { decisions, .. } => decisions.setup.take().ok_or_else(|| NeedsDecision::Setup.error()),
-            Self::Page { inbox, stop } => setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup")),
+            Self::Page { inbox, stop } => setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup").with_project(&paths.root)),
         }
     }
 
@@ -121,7 +121,7 @@ impl Input<'_> {
                 Some(choice) => trust::apply(paths, choice),
                 None => Err(NeedsDecision::Trust(Box::new(review)).error()),
             },
-            Self::Page { inbox, stop } => trust::show(paths, review, StartScreen::page(inbox, stop, "collab", "start.trust")),
+            Self::Page { inbox, stop } => trust::show(paths, review, StartScreen::page(inbox, stop, "collab", "start.trust").with_project(&paths.root)),
         }
     }
 

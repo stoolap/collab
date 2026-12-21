@@ -10,8 +10,24 @@ pub(in crate::app) struct StartScreen<'a> {
     host: Host<'a>,
     title: &'static str,
     surface: Option<Surface>,
-    logo: Option<String>,
+    head: Head,
     focused: Option<&'static str>,
+}
+
+/// What a step's view shows beside the step.
+#[derive(Default)]
+pub(in crate::app) struct Head {
+    /// The logo's blob.
+    pub(in crate::app) logo: Option<String>,
+    project: Option<String>,
+}
+
+impl Head {
+    /// The project's path, on a page: in a terminal or Tern the person
+    /// starts collab from that folder.
+    pub(in crate::app) fn project(&self) -> Option<Node<Msg>> {
+        self.project.as_ref().map(|path| ui::text(path.as_str()).key("project").role("collab.setup.project").into())
+    }
 }
 
 enum Host<'a> {
@@ -58,7 +74,12 @@ impl<'a> StartScreen<'a> {
     }
 
     fn new(host: Host<'a>, title: &'static str) -> Self {
-        Self { host, title, surface: None, logo: None, focused: None }
+        Self { host, title, surface: None, head: Head::default(), focused: None }
+    }
+
+    pub(in crate::app) fn with_project(mut self, root: &Path) -> Self {
+        self.head.project = Some(root.display().to_string());
+        self
     }
 
     /// Tern may run on another machine; a page opens links on this one.
@@ -66,10 +87,18 @@ impl<'a> StartScreen<'a> {
         matches!(self.host, Host::Tern(_))
     }
 
-    /// Draw the step whole. `view` gets the logo's blob; `field` gets the
-    /// keys when another field had them before. With no page attached it
-    /// draws nothing: `next` asks again when one comes.
-    pub(in crate::app) fn render(&mut self, view: impl FnOnce(Option<&String>) -> View<Msg>, field: Option<&'static str>) -> io::Result<()> {
+    /// Ends the step from outside, for work that runs between two inputs.
+    pub(in crate::app) fn stop(&self) -> Option<&'a AtomicBool> {
+        match &self.host {
+            Host::Tern(_) => None,
+            Host::Page(page) => Some(page.stop),
+        }
+    }
+
+    /// Draw the step whole. `field` gets the keys when another field had
+    /// them before. With no page attached it draws nothing: `next` asks
+    /// again when one comes.
+    pub(in crate::app) fn render(&mut self, view: impl FnOnce(&Head) -> View<Msg>, field: Option<&'static str>) -> io::Result<()> {
         let drawn = self.draw(view, field);
         match &mut self.host {
             Host::Tern(_) => drawn.map_err(io::Error::other),
@@ -83,7 +112,7 @@ impl<'a> StartScreen<'a> {
         }
     }
 
-    fn draw(&mut self, view: impl FnOnce(Option<&String>) -> View<Msg>, field: Option<&'static str>) -> Result<(), tern_sdk::Error> {
+    fn draw(&mut self, view: impl FnOnce(&Head) -> View<Msg>, field: Option<&'static str>) -> Result<(), tern_sdk::Error> {
         let (session, options) = match &mut self.host {
             Host::Tern(session) => (&mut **session, SurfaceOptions::screen().role(screen_role!(false, "session"))),
             Host::Page(page) => match &mut page.live {
@@ -94,14 +123,14 @@ impl<'a> StartScreen<'a> {
         let sf = match self.surface {
             Some(sf) => sf,
             None => {
-                self.logo = super::super::logo_blob(session);
+                self.head.logo = super::super::logo_blob(session);
                 let sf = session.open(options.title(self.title))?;
                 session.stylesheet(sf, "collab", Some(super::super::SHEET))?;
                 self.surface = Some(sf);
                 sf
             }
         };
-        session.render(sf, view(self.logo.as_ref()))?;
+        session.render(sf, view(&self.head))?;
         if std::mem::replace(&mut self.focused, field) != field && field.is_some() {
             session.focus(sf, field)?;
         }
@@ -134,7 +163,7 @@ impl<'a> StartScreen<'a> {
                 return Ok(StartInput::Idle);
             };
             page.live = Live::connect(peer);
-            (self.surface, self.logo, self.focused) = (None, None, None);
+            (self.surface, self.head.logo, self.focused) = (None, None, None);
             return Ok(if page.live.is_some() { StartInput::Redraw } else { StartInput::Idle });
         }
         let Some(live) = &mut page.live else { return Ok(StartInput::Idle) };

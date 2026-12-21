@@ -23,7 +23,7 @@ use serde_json::Value;
 use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::tsp::{self, Msg, StartInput, StartScreen};
+use super::tsp::{self, Head, Msg, StartInput, StartScreen};
 use crate::harness::{antigravity, claude};
 use crate::platform::paths::Paths;
 use crate::trust::{File, Key, Records, Snapshot, worktrees};
@@ -425,14 +425,15 @@ pub(crate) fn title(review: &Review) -> &'static str {
     if review.can_trust() { TITLE } else { "Repository trust unavailable" }
 }
 
-fn view(review: &Review, logo: Option<&String>) -> ui::View<Msg> {
-    let brand = tsp::brand(ui::col().key("brand").role("collab.setup.brand"), logo);
+fn view(review: &Review, head: &Head) -> ui::View<Msg> {
+    let brand = tsp::brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
     let mut body = ui::col()
         .key("body")
         .role("collab.brand.body")
         .gap(ui::Gap::Sm)
         .prop("align", "center")
         .child(ui::text(title(review)).key("title").role("collab.setup.title"))
+        .children(head.project())
         .child(if review.open { ui::text(LIMIT).key("limit") } else { ui::text(WHY).key("why") });
     if let Some(issue) = &review.issue {
         body = body.child(ui::text(plain(issue, 250)).key("error"));
@@ -474,7 +475,7 @@ pub(super) fn show(paths: &Paths, mut review: Review, mut screen: StartScreen<'_
     let result = (|| {
         let mut keys = Keys::default();
         loop {
-            screen.render(|logo| view(&review, logo), None)?;
+            screen.render(|head| view(&review, head), None)?;
             loop {
                 let action = match screen.next()? {
                     StartInput::Input(input) => match *input {

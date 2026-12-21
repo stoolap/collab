@@ -102,10 +102,11 @@ fn the_first_commit_is_empty_and_main_waits_for_the_review() {
     std::fs::write(paths.root.join("notes.txt"), "mine").unwrap();
     std::fs::write(paths.root.join("staged.txt"), "mine").unwrap();
     // a directory with no git: the repository too, its files left out
-    assert!(untracked(&paths.root, Missing::Repository));
+    let never = AtomicBool::new(false);
+    assert!(untracked(&paths.root, Missing::Repository, &never).unwrap());
     git_out(&paths.root, &["init", "-q"]);
     git_out(&paths.root, &["add", "staged.txt"]);
-    assert!(untracked(&paths.root, Missing::Commit));
+    assert!(untracked(&paths.root, Missing::Commit, &never).unwrap());
     make(&paths, Missing::Commit).unwrap();
     assert_eq!(git_out(&paths.root, &["ls-tree", "HEAD"]), "");
     assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Initial commit");
@@ -156,6 +157,7 @@ fn slash_stop_stops_a_commit_that_waits_on_its_signature() {
     let go = choose(
         &paths,
         Missing::Commit,
+        &AtomicBool::new(false),
         |_| Ok(()),
         || {
             assert!(started.elapsed() < Duration::from_secs(10), "git did not sign");
@@ -191,7 +193,7 @@ fn an_already_stopped_first_commit_does_not_start_git() {
 
 #[cfg(unix)]
 #[test]
-fn plain_first_commit_check_stops_either_git_probe_and_accepts_missing_git() {
+fn a_stop_ends_each_git_probe_and_missing_git_is_accepted() {
     use std::os::unix::fs::PermissionsExt;
 
     let (_env, tmp, paths) = root(NAMED);
@@ -202,12 +204,17 @@ fn plain_first_commit_check_stops_either_git_probe_and_accepts_missing_git() {
     unsafe { std::env::set_var("PATH", tmp.path()) };
     let missing = needed_stoppable(&paths, &AtomicBool::new(false));
     assert!(matches!(missing, Ok(None)));
-    for wait_for in ["--verify", "--git-dir"] {
+    // the screen's own probe, before its first frame
+    let ask = |stop: &AtomicBool| choose(&paths, Missing::Commit, stop, |_| panic!("drawn"), || panic!("asked")).map(|_| None);
+    for wait_for in ["--verify", "--git-dir", "--porcelain"] {
+        let probe = |stop: &AtomicBool| if wait_for == "--porcelain" { ask(stop) } else { needed_stoppable(&paths, stop) };
         std::fs::write(&program, format!("#!/bin/sh\n[ \"$4\" = {wait_for} ] || exit 1\necho $$ > '{}'\nexec /bin/sleep 30\n", pid.display())).unwrap();
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(probe(&AtomicBool::new(true)).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(!pid.exists(), "a stopped step starts no git");
         let stop = AtomicBool::new(false);
         let (pid, result) = thread::scope(|scope| {
-            let work = scope.spawn(|| needed_stoppable(&paths, &stop));
+            let work = scope.spawn(|| probe(&stop));
             let started = std::time::Instant::now();
             let probe_pid = loop {
                 if let Ok(pid) = std::fs::read_to_string(&pid).unwrap_or_default().trim().parse::<i32>() {
@@ -247,6 +254,7 @@ fn slash_input_cannot_choose_work_in_the_shared_directory_or_create_a_commit() {
         let go = choose(
             &paths,
             Missing::Commit,
+            &AtomicBool::new(false),
             |_| Ok(()),
             || {
                 let code = keys.next().expect("the screen must exit by /stop or Esc");
@@ -333,7 +341,8 @@ fn the_notice_wraps_its_explanation_at_the_brand_limit() {
 fn the_shared_choice_is_kept_and_not_asked_again() {
     let (env, _tmp, paths) = root(NAMED);
     let mut keys = vec![Action::Shared].into_iter();
-    assert!(choose(&paths, Missing::Repository, |_| Ok(()), || Ok(keys.next())).unwrap());
+    let never = AtomicBool::new(false);
+    assert!(choose(&paths, Missing::Repository, &never, |_| Ok(()), || Ok(keys.next())).unwrap());
     assert_eq!(needed(&paths), None);
     // the root stays as it was, and the members share it
     assert!(!paths.root.join(".git").exists());
@@ -342,6 +351,6 @@ fn the_shared_choice_is_kept_and_not_asked_again() {
     drop(env);
     let (_env, _tmp, paths) = root(NAMED);
     let mut keys = vec![Action::Cancel].into_iter();
-    assert!(!choose(&paths, Missing::Repository, |_| Ok(()), || Ok(keys.next())).unwrap());
+    assert!(!choose(&paths, Missing::Repository, &never, |_| Ok(()), || Ok(keys.next())).unwrap());
     assert_eq!(needed(&paths), Some(Missing::Repository));
 }

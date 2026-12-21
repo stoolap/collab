@@ -58,7 +58,7 @@
       "collab.help.key", "collab.help.layout", "collab.help.row", "collab.help.section", "collab.help.summary", "collab.help.title", "collab.help.words",
       "collab.logo", "collab.member-bar", "collab.members", "collab.news", "collab.notify",
       "collab.plans", "collab.project-folder", "collab.question.heading", "collab.reviews", "collab.rewind", "collab.setup",
-      "collab.setup.actions", "collab.setup.brand", "collab.setup.note", "collab.setup.rows", "collab.setup.title", "collab.shot",
+      "collab.setup.actions", "collab.setup.brand", "collab.setup.note", "collab.setup.project", "collab.setup.rows", "collab.setup.title", "collab.shot",
       "collab.signin.field", "collab.spin", "collab.stale", "collab.step.ok", "collab.step.waits", "collab.tip", "collab.trust.place", "collab.version",
       "collab.warning", "collab.welcome", "collab.word", "collab.view.app.screen", "collab.view.ask", "collab.view.autocomplete", "collab.view.background.more", "collab.view.background.row", "collab.view.closing-note", "collab.view.composer.agent",
       "collab.view.composer.bar", "collab.view.composer.exit", "collab.view.composer.extras", "collab.view.composer.filters", "collab.view.composer.focus", "collab.view.composer.send",
