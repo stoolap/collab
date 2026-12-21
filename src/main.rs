@@ -525,9 +525,9 @@ fn exit(result: std::io::Result<()>) -> ExitCode {
 
 /// `collab update`: the newest release installed, or this one said to be it.
 fn update() -> std::io::Result<()> {
-    let (a, b, c) = collab::cli::update::current();
+    let (a, b, c) = collab::update::current();
     let interrupt = collab::mcp::stdio::Interrupt::catch();
-    match collab::cli::update::once(&|| interrupt.flag().load(std::sync::atomic::Ordering::Relaxed)).map_err(bad)? {
+    match collab::update::once(&|| interrupt.flag().load(std::sync::atomic::Ordering::Relaxed)).map_err(bad)? {
         Some((x, y, z)) => println!("collab {x}.{y}.{z} is installed; a running collab offers its restart"),
         None => println!("collab {a}.{b}.{c} is the newest release"),
     }

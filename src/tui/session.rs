@@ -63,7 +63,7 @@ struct Started {
     wire: Option<tsp::Frames>,
     web: Option<WebScreenInbox>,
     starting: Starting,
-    update: Option<crate::cli::update::Background>,
+    update: Option<crate::update::Background>,
     headless: bool,
 }
 
@@ -175,10 +175,10 @@ fn begin(
     event_workers.watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
-    let update = crate::cli::update::automatic()
+    let update = crate::update::automatic()
         .then(|| {
             let hub = Arc::downgrade(&hub);
-            crate::cli::update::Background::start(move || hub.upgrade().is_none_or(|hub| hub.is_stopping()))
+            crate::update::Background::start(move || hub.upgrade().is_none_or(|hub| hub.is_stopping()))
         })
         .transpose()?;
 
@@ -353,7 +353,7 @@ fn begin(
     }
     // the first start on a newer release: its notes, once
     let version = app.paths.data.join(VERSION_FILE);
-    if let Some((head, notes)) = std::fs::read_to_string(&version).ok().and_then(|last| crate::cli::update::news(&last, crate::cli::update::notes)) {
+    if let Some((head, notes)) = std::fs::read_to_string(&version).ok().and_then(|last| crate::update::news(&last, crate::update::notes)) {
         app.update_notice("news", head, notes);
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));

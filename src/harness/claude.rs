@@ -79,6 +79,47 @@ pub(crate) fn auth_status(mut cmd: Command, deadline: Instant, stop: &AtomicBool
     Ok(Some(text))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaudeStatus {
+    Ready,
+    Missing,
+    SignInRequired,
+    Unknown,
+}
+
+/// Local Claude Code status. Run on a worker, not the UI thread. Set `stop`
+/// and join the worker when leaving setup so no child is left behind.
+pub fn probe_claude(stop: &AtomicBool) -> ClaudeStatus {
+    let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
+    probe(&crate::platform::paths::claude(), key, Duration::from_secs(2), stop)
+}
+
+pub(crate) fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeStatus {
+    if stop.load(Ordering::Relaxed) {
+        return ClaudeStatus::Unknown;
+    }
+    match auth_status(Command::new(exe), Instant::now() + timeout, stop) {
+        Ok(Some(status)) => signed(Some(&status), key),
+        Ok(None) => ClaudeStatus::Missing,
+        Err(_) => ClaudeStatus::Unknown,
+    }
+}
+
+/// An installed Claude Code's status by `claude auth status`'s output;
+/// `key`: ANTHROPIC_API_KEY is set, which it runs on signed out.
+pub(crate) fn signed(auth: Option<&str>, key: bool) -> ClaudeStatus {
+    match (claude_auth(auth), key) {
+        (Some((true, _)), _) | (_, true) => ClaudeStatus::Ready,
+        (Some((false, _)), false) => ClaudeStatus::SignInRequired,
+        (None, false) => ClaudeStatus::Unknown,
+    }
+}
+
+pub(crate) fn claude_auth(auth: Option<&str>) -> Option<(bool, Option<String>)> {
+    let json: serde_json::Value = serde_json::from_str(auth?).ok()?;
+    Some((json["loggedIn"].as_bool()?, json["authMethod"].as_str().map(str::to_owned)))
+}
+
 /// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
 /// off in a member unless the person set it: the MCP servers of the project
 /// and the user's own config still load.

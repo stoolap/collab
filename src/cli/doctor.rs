@@ -19,13 +19,20 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
+#[cfg(all(test, unix))]
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+#[cfg(all(test, unix))]
+use std::time::Instant;
 
-use super::{mcp_server, update};
+use super::mcp_server;
+#[cfg(all(test, unix))]
+use crate::harness::claude::probe;
+use crate::harness::claude::{ClaudeStatus, claude_auth, signed};
 use crate::harness::{antigravity, claude, others, provider};
 use crate::platform::paths::Paths;
-use crate::{mcp, mcp_config, mcp_tools, trust};
+use crate::{mcp, mcp_config, mcp_tools, trust, update};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
@@ -390,47 +397,6 @@ fn output(cmd: impl AsRef<std::ffi::OsStr>, args: &[&str], dir: Option<&Path>) -
 
 fn first(text: &str) -> &str {
     text.lines().next().unwrap_or_default().trim()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClaudeStatus {
-    Ready,
-    Missing,
-    SignInRequired,
-    Unknown,
-}
-
-/// Local Claude Code status. Run on a worker, not the UI thread. Set `stop`
-/// and join the worker when leaving setup so no child is left behind.
-pub fn probe_claude(stop: &AtomicBool) -> ClaudeStatus {
-    let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
-    probe(&crate::platform::paths::claude(), key, Duration::from_secs(2), stop)
-}
-
-fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeStatus {
-    if stop.load(Ordering::Relaxed) {
-        return ClaudeStatus::Unknown;
-    }
-    match claude::auth_status(Command::new(exe), Instant::now() + timeout, stop) {
-        Ok(Some(status)) => signed(Some(&status), key),
-        Ok(None) => ClaudeStatus::Missing,
-        Err(_) => ClaudeStatus::Unknown,
-    }
-}
-
-/// An installed Claude Code's status by `claude auth status`'s output;
-/// `key`: ANTHROPIC_API_KEY is set, which it runs on signed out.
-fn signed(auth: Option<&str>, key: bool) -> ClaudeStatus {
-    match (claude_auth(auth), key) {
-        (Some((true, _)), _) | (_, true) => ClaudeStatus::Ready,
-        (Some((false, _)), false) => ClaudeStatus::SignInRequired,
-        (None, false) => ClaudeStatus::Unknown,
-    }
-}
-
-fn claude_auth(auth: Option<&str>) -> Option<(bool, Option<String>)> {
-    let json: serde_json::Value = serde_json::from_str(auth?).ok()?;
-    Some((json["loggedIn"].as_bool()?, json["authMethod"].as_str().map(str::to_owned)))
 }
 
 /// Whether Claude Code is installed and signed in. With `ANTHROPIC_API_KEY`

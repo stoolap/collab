@@ -1,6 +1,6 @@
 # app: one CLI or desktop application owner, not a project
-app src/cli/update.rs:INSTALLED
-app src/cli/update.rs:SAID
+app src/update.rs:INSTALLED
+app src/update.rs:SAID
 app src/main.rs:GLOBAL
 app src/mcp/stdio.rs:INTERRUPTED
 app src/platform/proc.rs:EXITING

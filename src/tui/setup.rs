@@ -32,7 +32,7 @@ use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
 use super::tsp::Msg;
 use super::{mouse, other_endpoints, signin};
-use crate::cli::doctor::{ClaudeStatus, probe_claude};
+use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
 use crate::harness::{
     Kind,

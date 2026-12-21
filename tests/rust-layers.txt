@@ -1,5 +1,5 @@
 # Lowest to highest. Imports may point down, not up.
-order names model_names openai_accounting text platform http mcp_config nextest store trust rules mcp mcp_tools harness runtime web tui cli
+order names model_names openai_accounting text platform http mcp_config nextest store trust rules mcp mcp_tools harness runtime web update tui cli
 
 # Existing upward imports. Remove their entries when the imports go away.
 import src/harness.rs runtime # Member events and hub types define the provider contract.
@@ -28,17 +28,12 @@ import src/rules.rs runtime # Approval fallback and forwarded tool detection.
 import src/rules/paths.rs harness # Paths for provider credentials and endpoints.
 import src/store/mcp_offers.rs mcp_tools # Tool change payload and notice kind.
 import src/store/refusals.rs rules # Refusal record type and location.
-import src/tui/history.rs cli # Update installation notice.
-import src/tui/render.rs cli # Installed version display.
-import src/tui/session.rs cli # Background updater and release notes.
-import src/tui/setup.rs cli # Claude installation check.
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
 cfg src/cli/doctor.rs 4 # Installation and shell checks.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 3 # Socket activation and process start.
-cfg src/cli/update.rs 7 # Release target, archive and extraction commands.
 cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable permissions.
 cfg src/harness/claude/session_env.rs 5 # Session file sizing and replacement.
 cfg src/harness/native/group.rs 11 # Process age, group membership and shutdown.
@@ -65,6 +60,7 @@ cfg src/tui/browser_link.rs 9 # Browser helper startup and process cleanup.
 cfg src/tui/job_output.rs 3 # Job log file identity and open flags.
 cfg src/tui/render.rs 3 # Platform-specific terminal display.
 cfg src/tui/web_package.rs 1 # Use shared memory for temporary Web packages.
+cfg src/update.rs 7 # Release target, archive and extraction commands.
 cfg src/web.rs 2 # Unix private file and directory access.
 cfg src/web/assets.rs 1 # Local asset build on supported hosts.
 cfg src/web/attachment.rs 3 # Attachment file opening and path checks.

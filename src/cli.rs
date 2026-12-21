@@ -20,4 +20,3 @@ pub mod locks;
 pub mod mcp_server;
 pub mod scratch;
 pub mod shim;
-pub mod update;

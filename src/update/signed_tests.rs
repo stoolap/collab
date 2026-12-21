@@ -183,7 +183,7 @@ exit 1
     let stderr = dir.path().join("stderr");
     let mut child = UpdateChild(
         Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "cli::update::signed_tests::interrupted_signed_update_child", "--nocapture"])
+            .args(["--exact", "update::signed_tests::interrupted_signed_update_child", "--nocapture"])
             .env("PATH", dir.path())
             .env("UPDATE_FIXTURE_DIR", dir.path())
             .env("UPDATE_FIXTURE_OWNER", std::process::id().to_string())

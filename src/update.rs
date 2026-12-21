@@ -25,8 +25,8 @@ pub const REPO: &str = "https://github.com/stoolap/collab";
 const LOOKUP: Duration = Duration::from_secs(15);
 const DOWNLOAD: Duration = Duration::from_secs(120);
 const METADATA_LIMIT: usize = 4096;
-const UPDATE_KEYS: &str = include_str!("../../release/update-keys");
-const TEST_KEY: &str = include_str!("../../tests/fixtures/update-test.pub");
+const UPDATE_KEYS: &str = include_str!("../release/update-keys");
+const TEST_KEY: &str = include_str!("../tests/fixtures/update-test.pub");
 
 /// A version as its numbers, to compare.
 pub type Version = (u64, u64, u64);
@@ -397,7 +397,6 @@ fn short(notes: &str) -> String {
 }
 
 #[cfg(test)]
-#[path = "update_signed_tests.rs"]
 mod signed_tests;
 
 #[cfg(test)]
@@ -502,7 +501,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let ready = dir.path().join("ready");
             let mut cmd = Command::new("/bin/sh");
-            cmd.args(["-c", "\"$1\" --exact cli::update::tests::a_detached_update_helper_keeps_stdout_open --nocapture & exec /bin/sleep 10", "sh"])
+            cmd.args(["-c", "\"$1\" --exact update::tests::a_detached_update_helper_keeps_stdout_open --nocapture & exec /bin/sleep 10", "sh"])
                 .arg(std::env::current_exe().unwrap())
                 .env("COLLAB_TEST_UPDATE_PIPE", &ready);
             let start = Instant::now();
@@ -584,7 +583,7 @@ mod tests {
             format!("- **Spend**: click a name to show its lines.\n- **Shutdown**: shorter lines.\n- 3\n- 4\n- 5\n\n… 1 more\n\n{link}")
         );
         // 0.4.6's notes, as release.yml writes them: each item one short line
-        let notes = format!("## Highlights\n\n{}\n## All changes\n\n{list}", include_str!("../../.github/highlights/v0.4.6.md"));
+        let notes = format!("## Highlights\n\n{}\n## All changes\n\n{list}", include_str!("../.github/highlights/v0.4.6.md"));
         let shown = news("0.0.1", |_| Some(notes)).unwrap().1;
         assert!(shown.starts_with("- **Antigravity on Windows**: set up and start Antigravity members on Windows.\n- **Spend**: "), "{shown}");
         assert!(shown.lines().count() == 7 && shown.lines().all(|l| l.len() <= 140) && !shown.contains("change 1"), "{shown}");
