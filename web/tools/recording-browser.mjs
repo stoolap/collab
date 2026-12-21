@@ -663,11 +663,13 @@ export async function installRecordingPage(evaluate) {
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
           && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
         if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label);
-        const { avatar, end, foot, head, headStart } = node.props;
-        // These slots place named children outside the normal body order. A card draws its head and end in its head row.
-        const start = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [headStart && id + '.' + headStart, end]
+        const { avatar, end, foot, head, headStart, role } = node.props;
+        // A review card draws the title, note and shot first, with the actions at the foot of its detail box.
+        const review = node.kind === 'card' && ['collab.view.review.handover', 'collab.view.review.sent-back'].includes(role);
+        const start = review ? ['title', 'note', 'shot'].map(key => id + '.' + key)
+          : node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [headStart && id + '.' + headStart, end]
           : node.kind === 'card' ? [head, end] : [];
-        const last = node.kind === 'overlay' ? [foot] : node.kind === 'status' ? node.children.filter(child => {
+        const last = review ? [end] : node.kind === 'overlay' ? [foot] : node.kind === 'status' ? node.children.filter(child => {
           const part = surface.node(child);
           return part?.kind === 'seg' && part.props.side === 'right';
         }) : [];

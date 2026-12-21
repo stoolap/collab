@@ -172,7 +172,7 @@ impl App {
                     Some("review.approve") => (Some("approved"), "success"),
                     Some("merge.ok") => (Some("merged"), "success"),
                     Some("review.back" | "check.back") => (Some("sent back"), "error"),
-                    _ => match loud(e) {
+                    _ => match web_notice_tone(e) {
                         Some(ui::Token::Success) => (None, "success"),
                         Some(ui::Token::Warning) => (None, "error"),
                         _ => return None,

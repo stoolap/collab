@@ -170,7 +170,11 @@ impl App {
     /// review sent back, a merge refused), a done waiting for the person's
     /// review or with a png. The rest are lines on a rail.
     pub(in crate::tui) fn boxed(&self, e: &super::super::Entry) -> bool {
-        e.topic == crate::mcp_tools::CHANGE_NOTICE || loud(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
+        e.topic == crate::mcp_tools::CHANGE_NOTICE || self.notice_tone(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
+    }
+
+    fn notice_tone(&self, e: &super::super::Entry) -> Option<ui::Token> {
+        if self.surface.browser { web_notice_tone(e) } else { loud(e) }
     }
 
     /// A loud notice's step title, its head and the task's title, and the
@@ -256,7 +260,7 @@ impl App {
                 steps.push(presence_step(crowd_at, &crowd));
                 crowd.clear();
             }
-            let Some(tone) = loud(e) else {
+            let Some(tone) = self.notice_tone(e) else {
                 // the whole text always, as a thought's: only Tern knows
                 // where its proportional line cuts
                 steps.push(named_step(i, e.text.lines().next().unwrap_or_default(), &e.text, e.about.actor.as_deref()));
@@ -683,7 +687,7 @@ impl App {
                 }
                 card
             }
-            Kind::Notice => match loud(e) {
+            Kind::Notice => match self.notice_tone(e) {
                 Some(tone) => self.notice_card(e, tone),
                 None => {
                     let note = ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice");

@@ -170,6 +170,34 @@ pub(in crate::tui) fn loud(e: &Entry) -> Option<ui::Token> {
     }
 }
 
+pub(super) fn web_notice_tone(e: &Entry) -> Option<ui::Token> {
+    let step = e.about.step.as_deref();
+    match e.topic.as_str() {
+        "review" => Some(match step {
+            Some("review.approve") => ui::Token::Success,
+            Some("review.back") => ui::Token::Warning,
+            None => {
+                let head = e.text.lines().next().unwrap_or_default();
+                let verb = head.strip_prefix('@').and_then(|head| head.split_once(' ')).map_or(head, |(_, verb)| verb);
+                if verb.starts_with("approved task ") {
+                    ui::Token::Success
+                } else if verb.starts_with("sent back task ") {
+                    ui::Token::Warning
+                } else {
+                    ui::Token::Info
+                }
+            }
+            _ => ui::Token::Info,
+        }),
+        "merge" => Some(match step {
+            Some("merge.ok") => ui::Token::Success,
+            None if e.text.starts_with("merged ") => ui::Token::Success,
+            _ => ui::Token::Warning,
+        }),
+        _ => loud(e),
+    }
+}
+
 /// What collab tells the members in a notice, which the person needs not
 /// read: the head says it.
 const FOR_MEMBERS: [&str; 3] = [

@@ -214,6 +214,17 @@ fn restored_review_verdicts(dir: &Path) -> App {
         .hub
         .post_about(SYSTEM, "merge", "merged collab/cedar into main (ab12cd3..bc13de4): 3 files changed", &About::of("cedar", Some(33), Some("merge.ok")))
         .unwrap();
+    for (id, step) in [(34, Some("review.back")), (35, None)] {
+        before
+            .hub
+            .post_about(
+                SYSTEM,
+                "review",
+                &format!("@finch sent back task {id} by @cedar (Fallback): This contradicts approved task 33."),
+                &About::of("finch", Some(id), step),
+            )
+            .unwrap();
+    }
     let mut app = App::offline(&["cedar", "finch"]);
     app.paths.data = dir.into();
     app.hub = before.hub.clone();
@@ -233,6 +244,9 @@ fn restored_review_verdicts_keep_web_capsules_out_of_tern() {
     for state in ["approved", "merged"] {
         assert!(web.contains(&format!("\"reviewState\":\"{state}\"")), "Missing {state}");
     }
+    assert_eq!(web.matches("\"reviewState\":\"approved\"").count(), 1, "Only the actual approval gets a capsule");
+    assert_eq!(web.matches("\"role\":\"collab.view.review.sent-back\"").count(), 2);
+    assert!(web.contains("This contradicts approved task 33."));
     assert!(web.contains("collab.step.ok"));
 }
 
