@@ -1,25 +1,113 @@
 #[cfg(target_os = "macos")]
 mod caption;
 mod files;
+mod launch;
 mod lifecycle;
+mod projects;
 mod startup;
 mod terminal;
 mod transport;
 
+use std::io;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
+
 fn main() -> tauri::Result<()> {
     let project = lifecycle::project_argument();
-    let lifecycle = lifecycle::Lifecycle::default();
+    let path = match &project {
+        Ok(path) => path.as_deref(),
+        Err(error) => return show_launch_error(error),
+    };
+    let owner = match collab::platform::ipc::desktop::endpoint().and_then(|endpoint| launch::start(&endpoint, path)) {
+        Ok(launch::Launch::Owner(owner)) => owner,
+        Ok(launch::Launch::Forwarded) => return Ok(()),
+        Err(error) => return show_launch_error(&error),
+    };
+    if let Err(error) = lifecycle::prepare_runtime() {
+        return show_launch_error(&error);
+    }
+    let mut initial = Some(project);
+    let server = Arc::new(Mutex::new(None));
+    let setup_server = server.clone();
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
-    transport::builder(builder)
+    let app = transport::builder(builder)
+        .manage(projects::Projects::default())
         .setup(move |app| {
-            let attach = lifecycle.clone();
-            let window = transport::project_window(app, "main", lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
-            lifecycle.open(&window, project);
+            let handle = app.handle().clone();
+            let listener = launch::Server::start(owner, move |project| {
+                let app = handle.clone();
+                handle.run_on_main_thread(move || show_project(&app, Ok(project))).is_ok()
+            })?;
+            *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())
         })
-        .run(tauri::tauri_build_context!())
+        .build(tauri::tauri_build_context!())?;
+    let code = app.run_return(move |app, event| match event {
+        RunEvent::Ready => {
+            if let Some(project) = initial.take()
+                && (!matches!(project, Ok(None)) || app.webview_windows().is_empty())
+            {
+                show_project(app, project);
+            }
+        }
+        RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<projects::Projects>().destroyed(&label),
+        #[cfg(target_os = "macos")]
+        RunEvent::Opened { urls } => {
+            for path in urls.into_iter().filter_map(|url| url.to_file_path().ok()) {
+                if matches!(initial, Some(Ok(None))) {
+                    initial = None;
+                }
+                show_project(app, Ok(Some(path)));
+            }
+        }
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { has_visible_windows: false, .. } => show_project(app, Ok(None)),
+        _ => {}
+    });
+    let listener = server.lock().unwrap_or_else(PoisonError::into_inner).take();
+    drop(listener);
+    if code != 0 {
+        std::process::exit(code);
+    }
+    Ok(())
+}
+
+fn show_project(app: &AppHandle, project: io::Result<Option<PathBuf>>) {
+    if let Err(error) = app.state::<projects::Projects>().open(app, project) {
+        eprintln!("Could not open a Collab window: {error}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn show_launch_error(error: &io::Error) -> tauri::Result<()> {
+    use gtk::prelude::*;
+    if gtk::init().is_ok() {
+        let dialog =
+            gtk::MessageDialog::new(None::<&gtk::Window>, gtk::DialogFlags::MODAL, gtk::MessageType::Error, gtk::ButtonsType::Close, &error.to_string());
+        dialog.set_title("Could not open Collab");
+        dialog.run();
+        dialog.close();
+    }
+    Err(io::Error::new(error.kind(), error.to_string()).into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn show_launch_error(error: &io::Error) -> tauri::Result<()> {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+    let message = error.to_string();
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            app.dialog().message(message).title("Could not open Collab").kind(MessageDialogKind::Error).show(move |_| handle.exit(1));
+            Ok(())
+        })
+        .run(tauri::tauri_build_context!())?;
+    Err(io::Error::new(error.kind(), error.to_string()).into())
 }
 
 #[cfg(test)]
@@ -43,7 +131,7 @@ mod tests {
                 for command in ["plugin:window|start_dragging", "plugin:window|internal_toggle_maximize"] {
                     let [scope] = &resolved.allowed_commands[command][..] else { panic!("Expected just one scope for {command}") };
                     assert!(matches!(scope.context, ExecutionContext::Local));
-                    assert_eq!(scope.windows.iter().map(|label| label.as_str()).collect::<Vec<_>>(), ["main"]);
+                    assert_eq!(scope.windows.iter().map(|label| label.as_str()).collect::<Vec<_>>(), ["main", "project-*"]);
                     assert!(scope.webviews.is_empty());
                 }
             } else {

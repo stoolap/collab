@@ -6,6 +6,8 @@
 use std::io;
 use std::path::Path;
 
+pub mod desktop;
+
 #[cfg(windows)]
 use interprocess::local_socket::prelude::*;
 #[cfg(windows)]
@@ -134,6 +136,11 @@ pub(crate) fn stale_socket(path: &Path) -> bool {
 
 #[cfg(unix)]
 fn probe_unix(path: &Path) -> io::Result<()> {
+    try_connect_unix(path).map(drop)
+}
+
+#[cfg(unix)]
+fn try_connect_unix(path: &Path) -> io::Result<Stream> {
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
     let path = path.as_os_str().as_encoded_bytes();
@@ -167,7 +174,7 @@ fn probe_unix(path: &Path) -> io::Result<()> {
             return if error.raw_os_error() == Some(libc::EINPROGRESS) { Err(io::ErrorKind::WouldBlock.into()) } else { Err(error) };
         }
     }
-    Ok(())
+    Ok(Stream::from(fd))
 }
 
 /// Wait for a new connection or the owning server's private wake socket.

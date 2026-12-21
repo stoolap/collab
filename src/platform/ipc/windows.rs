@@ -6,7 +6,8 @@ use std::ptr::null_mut;
 use interprocess::ConnectWaitMode;
 use interprocess::local_socket::{ConnectOptions, GenericNamespaced, ListenerOptions, ToNsName};
 use interprocess::os::windows::local_socket::ListenerOptionsExt;
-use interprocess::os::windows::security_descriptor::{AsSecurityDescriptorExt, BorrowedSecurityDescriptor};
+use interprocess::os::windows::named_pipe::{DuplexPipeStream, pipe_mode::Bytes};
+use interprocess::os::windows::security_descriptor::{AsSecurityDescriptorExt, BorrowedSecurityDescriptor, SecurityDescriptor};
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{GetSecurityInfo, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
@@ -17,13 +18,13 @@ use super::{Listener, Stream};
 use crate::platform::files::{with_user, with_user_acl};
 
 /// A pipe name holds no path separators or drive colon.
-fn pipe(path: &Path) -> String {
+pub(super) fn pipe(path: &Path) -> String {
     format!("collab-{}", path.to_string_lossy().replace(['\\', '/', ':'], "-"))
 }
 
-pub(super) fn bind(path: &Path) -> io::Result<Listener> {
+pub(super) fn private_descriptor() -> io::Result<SecurityDescriptor> {
     const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
-    let descriptor = with_user_acl(0, |sid, acl| {
+    with_user_acl(0, |sid, acl| {
         let mut descriptor = SECURITY_DESCRIPTOR::default();
         let pointer = (&raw mut descriptor).cast();
         // SAFETY: The descriptor is writable. The SID and ACL live until this callback returns.
@@ -36,13 +37,23 @@ pub(super) fn bind(path: &Path) -> io::Result<Listener> {
             }
             BorrowedSecurityDescriptor::from_ref(&descriptor).to_owned_sd()
         }
-    })?;
+    })
+}
+
+pub(super) fn bind(path: &Path) -> io::Result<Listener> {
     // interprocess sets PIPE_REJECT_REMOTE_CLIENTS for local-socket listeners.
-    ListenerOptions::new().name(pipe(path).to_ns_name::<GenericNamespaced>()?).security_descriptor(descriptor).create_sync()
+    ListenerOptions::new().name(pipe(path).to_ns_name::<GenericNamespaced>()?).security_descriptor(private_descriptor()?).create_sync()
 }
 
 pub(super) fn connect(path: &Path, wait: ConnectWaitMode) -> io::Result<Stream> {
-    let stream = ConnectOptions::new().name(pipe(path).to_ns_name::<GenericNamespaced>()?).wait_mode(wait).connect_sync()?;
+    let stream = if matches!(wait, ConnectWaitMode::Unbounded) {
+        ConnectOptions::new().name(pipe(path).to_ns_name::<GenericNamespaced>()?).connect_sync()?
+    } else {
+        // The local-socket adapter ignores wait_mode on Windows.
+        let path = format!(r"\\.\pipe\{}", pipe(path));
+        let stream = DuplexPipeStream::<Bytes>::connect_by_path_with_wait_mode(path.as_str(), wait)?;
+        Stream::NamedPipe(stream.into())
+    };
     let Stream::NamedPipe(pipe) = &stream;
     with_user(|sid| {
         let (mut owner, mut descriptor) = (null_mut(), null_mut());

@@ -7,11 +7,11 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
+use collab::agents::Options;
 use collab::platform::{
     paths::{Paths, person},
     run::Run,
 };
-use collab::agents::Options;
 use collab::runtime::hub::valid_name;
 use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
 #[cfg(target_os = "linux")]
@@ -19,6 +19,7 @@ use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
 
+use crate::projects::{Projects, resolve};
 use crate::startup::{Answers, Question, View};
 use crate::terminal::Wake;
 use crate::transport;
@@ -100,7 +101,12 @@ impl Lifecycle {
         }
     }
 
+    #[cfg(test)]
     pub fn open(&self, window: &WebviewWindow, project: io::Result<Option<PathBuf>>) {
+        self.open_paths(window, project.and_then(|project| project.as_deref().map(resolve).transpose()));
+    }
+
+    pub fn open_paths(&self, window: &WebviewWindow, project: io::Result<Option<Paths>>) {
         let lifecycle = self.clone();
         let closing_window = window.clone();
         window.on_window_event(move |event| {
@@ -126,15 +132,25 @@ impl Lifecycle {
 
         match project {
             Ok(None) => self.choose_folder(window),
-            result => self.open_choice(window, result),
+            result => self.open_project(window, result),
         }
     }
 
     fn open_choice(&self, window: &WebviewWindow, choice: io::Result<Option<PathBuf>>) {
+        self.open_project(window, choice.and_then(|project| project.as_deref().map(resolve).transpose()));
+    }
+
+    fn open_project(&self, window: &WebviewWindow, choice: io::Result<Option<Paths>>) {
         match choice {
-            Ok(Some(path)) => self.start(window, path),
-            Ok(None) => window.app_handle().exit(0),
-            Err(error) => self.finish(window, Err(error)),
+            Ok(Some(paths)) => {
+                if window.try_state::<Projects>().is_none_or(|projects| projects.claim(window, &paths)) {
+                    self.start(window, paths);
+                } else {
+                    close_window(window);
+                }
+            }
+            Ok(None) => close_window(window),
+            Err(error) => self.start_failed(window, error),
         }
     }
 
@@ -167,24 +183,31 @@ impl Lifecycle {
         });
     }
 
-    fn start(&self, window: &WebviewWindow, path: PathBuf) {
+    fn start(&self, window: &WebviewWindow, paths: Paths) {
         self.lock().phase = Phase::Starting;
         let window = window.clone();
         let lifecycle = self.clone();
         let spawn = thread::Builder::new().name("collab-runtime".into()).stack_size(STACK).spawn({
             let window = window.clone();
             move || {
-                let result = guarded(|| lifecycle.run(&window, path.as_path()));
+                let result = guarded(|| lifecycle.run(&window, paths));
                 lifecycle.finish(&window, result);
             }
         });
         if let Err(error) = spawn {
-            self.finish(&window, Err(error));
+            self.start_failed(&window, error);
         }
     }
 
-    fn run(&self, window: &WebviewWindow, path: &Path) -> io::Result<End> {
-        let paths = Paths::near(&collab::platform::run::absolute(path)?)?;
+    fn start_failed(&self, window: &WebviewWindow, error: io::Error) {
+        // The shell is already the initial page. Do not query the webview during setup.
+        release_project(window);
+        let mut state = self.lock();
+        state.phase = Phase::Stopped;
+        state.stopped = Some(View::stopped(error.to_string()));
+    }
+
+    fn run(&self, window: &WebviewWindow, paths: Paths) -> io::Result<End> {
         let names = paths.members();
         if let Some(name) = names.iter().find(|name| !valid_name(name)) {
             return Err(io::Error::other(format!("Invalid member name: {name}")));
@@ -270,6 +293,7 @@ impl Lifecycle {
 
     fn finish(&self, window: &WebviewWindow, result: io::Result<End>) {
         transport::file_event(window, FileEvent::Close);
+        release_project(window);
         let close = {
             let mut state = self.lock();
             state.control = None;
@@ -285,13 +309,25 @@ impl Lifecycle {
             close
         };
         if close {
-            transport::retire(window);
-            window.app_handle().exit(0);
+            close_window(window);
         } else if window.url().is_ok_and(|url| url.path() != "/shell.html")
             && let Err(error) = navigate(window, "shell.html")
         {
             eprintln!("Could not show the stopped Collab window: {error}");
         }
+    }
+}
+
+fn release_project(window: &WebviewWindow) {
+    if let Some(projects) = window.try_state::<Projects>() {
+        projects.release(window.label());
+    }
+}
+
+fn close_window(window: &WebviewWindow) {
+    transport::retire(window);
+    if let Err(error) = window.destroy() {
+        eprintln!("Could not close the Collab project window: {error}");
     }
 }
 
@@ -319,10 +355,14 @@ fn packaged_cli(bin: &Path, windows: bool) -> Option<PathBuf> {
 
 pub fn project_argument() -> io::Result<Option<PathBuf>> {
     let mut args = std::env::args_os().skip(1);
-    let project = args.next().map(PathBuf::from);
+    let project = args.next();
     if args.next().is_some() {
         return Err(io::Error::other("Usage: collab-desktop [PROJECT]"));
     }
+    project.map(std::path::absolute).transpose()
+}
+
+pub fn prepare_runtime() -> io::Result<()> {
     let exe = collab::platform::paths::exe()?;
     let bin = exe.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?;
     let cli = packaged_cli(bin, cfg!(windows));
@@ -332,7 +372,7 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
     }
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
-    Ok(project)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -217,7 +217,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         ])
 }
 
-pub fn project_window(app: &tauri::App<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Result<WebviewWindow> {
+pub fn project_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
     #[cfg(target_os = "macos")]

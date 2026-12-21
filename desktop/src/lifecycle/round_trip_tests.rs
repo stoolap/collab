@@ -96,15 +96,15 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
     paths.make_data().unwrap();
     paths.keep_members(&["alice".into()]).unwrap();
 
-    let window = |stage| {
-        Process(test_command(stage).spawn().unwrap()).success(stage, Duration::from_secs(30));
+    let check_web_processes = |stage| {
         for pid in fs::read_to_string(dir.join(stage)).unwrap().lines() {
             let pid = pid.parse().unwrap();
             until(|| !process_is_alive(pid));
         }
     };
     if stage == "desktop-first" {
-        window("window-first");
+        Process(test_command("window-first").spawn().unwrap()).success("window-first", Duration::from_secs(30));
+        check_web_processes("window-first");
         check_saved(dir, &paths, &[DESKTOP_POST]);
         let mut terminal = terminal(dir);
         ready(dir, &paths);
@@ -121,12 +121,15 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
         let before = history(cli);
         let launch = starts(dir);
         rejected(&paths);
-        window("window-denied");
+        let desktop = Process(test_command("window-retry").spawn().unwrap());
+        until(|| dir.join("desktop-denied").is_file());
         assert_eq!(history(cli), before, "the rejected desktop changed the running group's messages");
         assert_eq!(starts(dir), launch, "the rejected desktop started a member");
         quit(&mut terminal, dir);
         check_saved(dir, &paths, &[CLI_POST]);
-        window("window-resume");
+        fs::write(dir.join("retry-desktop"), []).unwrap();
+        desktop.success("window-retry", Duration::from_secs(30));
+        check_web_processes("window-retry");
     }
     check_saved(dir, &paths, &[DESKTOP_POST, CLI_POST]);
     assert_eq!(starts(dir).lines().collect::<Vec<_>>(), ["fresh", SESSION]);
@@ -140,6 +143,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     let lifecycle = Lifecycle::default();
     let view = lifecycle.clone();
     let app = crate::transport::builder(tauri::Builder::default().any_thread())
+        .manage(Projects::default())
         .setup(move |app| {
             let attach = view.clone();
             let window = crate::transport::project_window(app, "main", view.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
@@ -153,6 +157,9 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     let cli = cli.to_owned();
     let stage = stage.to_owned();
     app.run_return(move |app, event| {
+        if let tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } = &event {
+            app.state::<Projects>().destroyed(label);
+        }
         if !matches!(event, tauri::RunEvent::Ready) {
             return;
         }
@@ -162,20 +169,39 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
         thread::spawn(move || {
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let paths = Paths::near(&dir.join("project")).unwrap();
-                if stage == "window-denied" {
+                if stage == "window-retry" {
                     until(|| lifecycle.lock().phase == Phase::Stopped);
                     let text = serde_json::to_string(&conflict_message(&paths)).unwrap();
                     page_shows(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent === {text}"));
                     screenshot(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent === {text}"));
+                    fs::write(dir.join("desktop-denied"), []).unwrap();
+                    until(|| dir.join("retry-desktop").is_file());
+                    let ui = app.clone();
+                    let project = paths.root.clone();
+                    app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(Some(project))).unwrap()).unwrap();
+                    until(|| app.get_webview_window("project-1").is_some());
+                    let resumed = app.get_webview_window("project-1").unwrap();
+                    let post = serde_json::to_string(CLI_POST).unwrap();
+                    page_shows(&resumed, "previous-cli-message", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
+                    window.close().unwrap();
+                    until(|| app.get_webview_window("main").is_none());
+                    let ui = app.clone();
+                    let project = paths.root.clone();
+                    let (opened, routed) = channel();
+                    app.run_on_main_thread(move || {
+                        ui.state::<Projects>().open(&ui, Ok(Some(project))).unwrap();
+                        opened.send(ui.get_webview_window("project-2").is_none()).unwrap();
+                    })
+                    .unwrap();
+                    assert!(routed.recv_timeout(Duration::from_secs(5)).unwrap(), "closing the error window released the running project's claim");
+                    submit(&resumed, DESKTOP_POST);
+                    until(|| starts(&dir).lines().count() == 2);
+                    assert!(history(&cli).contains(DESKTOP_POST));
                     return;
                 }
                 until(|| lifecycle.lock().phase == Phase::Running);
-                if stage == "window-resume" {
-                    let post = serde_json::to_string(CLI_POST).unwrap();
-                    page_shows(&window, "previous-cli-message", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
-                }
                 submit(&window, DESKTOP_POST);
-                until(|| starts(&dir).lines().count() == if stage == "window-first" { 1 } else { 2 });
+                until(|| starts(&dir).lines().count() == 1);
                 assert!(history(&cli).contains(DESKTOP_POST));
                 if stage == "window-first" {
                     let before = history(&cli);
@@ -196,7 +222,11 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             fs::write(dir.join(&stage), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
             send.send(checked).unwrap();
             if ok {
-                window.close().unwrap();
+                if stage == "window-retry" {
+                    app.get_webview_window("project-1").unwrap().close().unwrap();
+                } else {
+                    window.close().unwrap();
+                }
             } else {
                 app.exit(1);
             }
