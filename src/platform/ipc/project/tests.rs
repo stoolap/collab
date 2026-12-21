@@ -40,7 +40,7 @@ fn file(request: u64, body: Vec<u8>) -> Message {
 fn every_kind_and_body_comes_back_and_each_cut_is_an_error() {
     let queue = Queue::default();
     let sent: Vec<_> = (0..=255).filter_map(Kind::read).filter(|kind| !matches!(kind, Kind::Request | Kind::Reply)).collect();
-    assert_eq!(sent.len(), 15);
+    assert_eq!(sent.len(), 13);
     for &kind in &sent {
         if matches!(kind, Kind::Frame | Kind::Input) {
             queue.send_screen(kind, 7, vec![0, 255, 10], Duration::ZERO).unwrap();

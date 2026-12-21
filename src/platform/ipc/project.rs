@@ -29,9 +29,7 @@ pub const SLOTS: usize = 4;
 #[repr(u8)]
 pub enum Kind {
     // To the project.
-    /// The answer to a `Decision`.
-    Choose = 1,
-    Attach,
+    Attach = 1,
     Detach,
     Input,
     /// The count of frames the page showed. Only the last one matters.
@@ -41,8 +39,7 @@ pub enum Kind {
     Stop,
     ForceStop,
     // To the desktop.
-    Decision = 32,
-    Running,
+    Running = 32,
     Frame,
     Reply,
     /// The page's file requests end: the project canceled or closed them.
@@ -56,27 +53,9 @@ pub enum Kind {
 impl Kind {
     fn read(byte: u8) -> Option<Self> {
         use Kind::*;
-        [
-            Choose,
-            Attach,
-            Detach,
-            Input,
-            Credit,
-            Request,
-            CancelRequest,
-            Stop,
-            ForceStop,
-            Decision,
-            Running,
-            Frame,
-            Reply,
-            FilesEnded,
-            Status,
-            TaskFinished,
-            Outcome,
-        ]
-        .into_iter()
-        .find(|kind| *kind as u8 == byte)
+        [Attach, Detach, Input, Credit, Request, CancelRequest, Stop, ForceStop, Running, Frame, Reply, FilesEnded, Status, TaskFinished, Outcome]
+            .into_iter()
+            .find(|kind| *kind as u8 == byte)
     }
 
     fn limit(self) -> usize {
