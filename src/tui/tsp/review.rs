@@ -855,19 +855,24 @@ impl App {
         if let Some(tx) = self.tx.clone().filter(|_| !urls.is_empty()) {
             self.review.pr_reading.extend(urls.iter().cloned());
             let root = self.paths.root.clone();
-            let _ = std::thread::Builder::new().name("prs".into()).spawn(move || {
+            let _ = self.event_workers.spawn("prs", move |stop| {
                 for url in urls {
-                    let read = std::process::Command::new("gh")
-                        .args(["pr", "view", &url, "--json", "title,state", "--jq", r#".state + "\t" + .title"#])
-                        .current_dir(&root)
-                        .output()
-                        .ok()
-                        .filter(|o| o.status.success())
-                        .and_then(|o| {
-                            let out = String::from_utf8(o.stdout).ok()?;
-                            let (state, title) = out.trim_end().split_once('\t')?;
-                            Some((title.to_owned(), state.to_owned()))
-                        });
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let read = crate::harness::provider::external_output(
+                        std::process::Command::new("gh")
+                            .args(["pr", "view", &url, "--json", "title,state", "--jq", r#".state + "\t" + .title"#])
+                            .current_dir(&root),
+                        &stop,
+                        crate::tui::refs::READ_LIMIT,
+                    )
+                    .ok()
+                    .and_then(|bytes| {
+                        let out = String::from_utf8(bytes).ok()?;
+                        let (state, title) = out.trim_end().split_once('\t')?;
+                        Some((title.to_owned(), state.to_owned()))
+                    });
                     let _ = tx.send(Ev::Pr(url, read));
                 }
             });

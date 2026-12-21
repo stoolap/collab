@@ -77,6 +77,7 @@ struct Row {
 struct Job {
     stop: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<Vec<Saved>, String>>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Job {
@@ -92,12 +93,16 @@ impl Job {
 impl Drop for Job {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
 pub(super) struct ToolCheck {
     stop: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<bool, String>>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl ToolCheck {
@@ -107,15 +112,13 @@ impl ToolCheck {
         let (tx, result) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let check = stop.clone();
-        thread::Builder::new()
-            .name("endpoint-tool-check".into())
-            .spawn(move || {
-                if !check.load(Ordering::Acquire) {
-                    let _ = tx.send(endpoint::probe(&home, &name, &id, &check));
-                }
-            })
-            .map_err(|e| format!("Cannot start the tool check: {e}"))?;
-        Ok(Self { stop, result })
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("endpoint-tool-check".into()), move || {
+            if !check.load(Ordering::Acquire) {
+                let _ = tx.send(endpoint::probe(&home, &name, &id, &check));
+            }
+        })
+        .map_err(|e| format!("Cannot start the tool check: {e}"))?;
+        Ok(Self { stop, result, worker: Some(worker) })
     }
 
     pub(super) fn poll(&self) -> Option<Result<bool, String>> {
@@ -130,6 +133,9 @@ impl ToolCheck {
 impl Drop for ToolCheck {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -245,12 +251,12 @@ impl Window {
         let home = self.home.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let check = stop.clone();
-        match thread::Builder::new().name("endpoint-check".into()).spawn(move || {
+        match crate::platform::log::spawn(thread::Builder::new().name("endpoint-check".into()), move || {
             if let Some(got) = Job::execute(&home, &check, operation) {
                 let _ = tx.send(got);
             }
         }) {
-            Ok(_) => self.job = Some(Job { stop, result }),
+            Ok(worker) => self.job = Some(Job { stop, result, worker: Some(worker) }),
             Err(error) => self.note = Some(format!("Cannot start the endpoint check: {error}")),
         }
     }

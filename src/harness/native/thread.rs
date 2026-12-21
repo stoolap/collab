@@ -228,7 +228,8 @@ impl Harness for Handle {
     }
 
     fn wait(&mut self) -> bool {
-        self.thread.take().is_none_or(|thread| thread.join().is_ok())
+        let member = self.thread.take().is_none_or(|thread| thread.join().is_ok());
+        self.live.jobs.get().is_none_or(|jobs| jobs.join()) && member
     }
 }
 

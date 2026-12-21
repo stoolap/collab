@@ -64,11 +64,15 @@ struct Worker {
     paste: mpsc::Sender<String>,
     events: mpsc::Receiver<Event>,
     stop: Arc<AtomicBool>,
+    threads: Vec<thread::JoinHandle<()>>,
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        for worker in self.threads.drain(..) {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -316,8 +320,11 @@ impl Window {
                 self.revision += 1;
             }
             Action::Open => {
-                if let (Some((url, _)), Some(worker)) = (&self.address, &self.worker) {
-                    self.opening = Some(open(self.provider, url.clone(), Arc::clone(&worker.stop)));
+                if let (Some((url, _)), Some(worker)) = (&self.address, &mut self.worker) {
+                    let (opened, thread) = open(self.provider, url.clone(), Arc::clone(&worker.stop));
+                    self.opening = Some(opened);
+                    worker.threads.retain(|thread| !thread.is_finished());
+                    worker.threads.extend(thread);
                 }
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
@@ -345,24 +352,26 @@ impl Window {
         let provider = self.provider;
         let fetch_models = !self.first_member;
         let opens_here = self.opens_here;
-        thread::Builder::new()
-            .name("sign-in".into())
-            .spawn(move || {
-                let result = provider.sign_in(&input, &stopped, fetch_models, |event| match event {
-                    SignInEvent::Address { url, port } => {
-                        let _ = output.send(Event::Address(url.to_owned(), port));
-                        if opens_here {
-                            open(provider, url.to_owned(), Arc::clone(&stopped));
-                        }
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("sign-in".into()), move || {
+            let mut opener = None;
+            let result = provider.sign_in(&input, &stopped, fetch_models, |event| match event {
+                SignInEvent::Address { url, port } => {
+                    let _ = output.send(Event::Address(url.to_owned(), port));
+                    if opens_here && opener.is_none() {
+                        opener = open(provider, url.to_owned(), Arc::clone(&stopped)).1;
                     }
-                    SignInEvent::InvalidAddress(why) => {
-                        let _ = output.send(Event::Invalid(why));
-                    }
-                });
-                let _ = output.send(Event::End(result));
-            })
-            .map_err(|e| format!("Could not start sign-in: {e}"))?;
-        self.worker = Some(Worker { paste, events, stop });
+                }
+                SignInEvent::InvalidAddress(why) => {
+                    let _ = output.send(Event::Invalid(why));
+                }
+            });
+            if let Some(worker) = opener {
+                let _ = worker.join();
+            }
+            let _ = output.send(Event::End(result));
+        })
+        .map_err(|e| format!("Could not start sign-in: {e}"))?;
+        self.worker = Some(Worker { paste, events, stop, threads: vec![worker] });
         Ok(())
     }
 
@@ -372,13 +381,11 @@ impl Window {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let provider = self.provider;
-        thread::Builder::new()
-            .name("openai-key-check".into())
-            .spawn(move || {
-                let _ = output.send(Event::End(provider.save_key(input, &stopped)));
-            })
-            .map_err(|_| "Collab could not start the API key check.")?;
-        self.worker = Some(Worker { paste: mpsc::channel().0, events, stop });
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("openai-key-check".into()), move || {
+            let _ = output.send(Event::End(provider.save_key(input, &stopped)));
+        })
+        .map_err(|_| "Collab could not start the API key check.")?;
+        self.worker = Some(Worker { paste: mpsc::channel().0, events, stop, threads: vec![worker] });
         self.submitted = true;
         Ok(())
     }
@@ -714,10 +721,12 @@ fn field_of<M>(label: &str, input: tern_sdk::ui::Input<M>) -> tern_sdk::ui::Fiel
 
 /// Opens `url` in a browser on collab's machine, off the UI thread; whether
 /// it opened comes on the receiver.
-fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> mpsc::Receiver<bool> {
+fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> (mpsc::Receiver<bool>, Option<thread::JoinHandle<()>>) {
     let (done, opened) = mpsc::channel();
-    let _ = thread::Builder::new().name("browser".into()).spawn(move || done.send(provider.open(&url, &stop)));
-    opened
+    let worker = crate::platform::log::spawn(thread::Builder::new().name("browser".into()), move || {
+        let _ = done.send(provider.open(&url, &stop));
+    });
+    (opened, worker.ok())
 }
 
 #[cfg(test)]

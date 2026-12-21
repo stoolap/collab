@@ -387,11 +387,14 @@ impl Connections {
 /// A connection to the host, looked up and made on a thread of its own:
 /// neither reads /stop, so the wait for them does.
 fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
-    let owner = match crate::platform::run::get().mode {
+    connect_on(host, port, clock, &CONNECTING, connect_owner(), open)
+}
+
+fn connect_owner() -> ConnectOwner {
+    match crate::platform::run::get().mode {
         crate::platform::run::Mode::Cli => ConnectOwner::Cli,
         _ => crate::platform::log::scope_id().map_or(ConnectOwner::App, ConnectOwner::Project),
-    };
-    connect_on(host, port, clock, &CONNECTING, owner, open)
+    }
 }
 
 /// One connection worker's place, given back after its system call ends.
@@ -1127,32 +1130,44 @@ mod tests {
     #[test]
     fn a_project_with_two_connections_waiting_does_not_hold_up_its_neighbor() {
         static POOL: Connections = Connections::new(CONNECTING_MAX);
+        fn clock(stop: &AtomicBool) -> Clock<'_> {
+            Clock { stop, idle: Duration::from_secs(5), heard: Instant::now(), until: None }
+        }
         let dir = tempfile::tempdir().unwrap();
-        let project = |name| {
-            let log = crate::platform::log::Target::open(&dir.path().join(name)).unwrap();
-            let _scope = log.enter();
-            ConnectOwner::Project(crate::platform::log::scope_id().unwrap())
-        };
+        let project = |name| crate::platform::log::Target::open(&dir.path().join(name)).unwrap();
         let (a, b) = (project("a"), project("b"));
-        let stop = AtomicBool::new(false);
-        let clock = Clock { stop: &stop, idle: Duration::from_secs(5), heard: Instant::now(), until: None };
-        let a1 = POOL.take(a.clone(), &clock).unwrap();
-        let a2 = POOL.take(a.clone(), &clock).unwrap();
-        std::thread::scope(|scope| {
-            let waiting = scope.spawn(|| POOL.take(a, &clock));
-            while POOL.state.lock().unwrap().waiting.is_empty() {
-                clock.check().unwrap();
-                std::thread::yield_now();
-            }
-            let b1 = POOL.take(b.clone(), &clock).unwrap();
-            let b2 = POOL.take(b, &clock).unwrap();
-            assert_eq!(POOL.state.lock().unwrap().running.len(), 4);
-            stop.store(true, Ordering::Release);
-            assert!(matches!(waiting.join().unwrap(), Err(Error::Stopped)));
-            assert!(POOL.state.lock().unwrap().waiting.is_empty());
-            drop((a1, a2, b1, b2));
-            assert!(POOL.state.lock().unwrap().running.is_empty());
-        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (a1, a2, waiting) = {
+            let _scope = a.enter();
+            let stopping = stop.clone();
+            let a1 = POOL.take(connect_owner(), &clock(&stop)).unwrap();
+            let worker = crate::platform::log::spawn(std::thread::Builder::new().name("inherited-endpoint".into()), move || {
+                POOL.take(connect_owner(), &clock(&stopping))
+            })
+            .unwrap();
+            let a2 = worker.join().unwrap().unwrap();
+            let stopping = stop.clone();
+            let waiting = crate::platform::log::spawn(std::thread::Builder::new().name("inherited-endpoint".into()), move || {
+                POOL.take(connect_owner(), &clock(&stopping))
+            })
+            .unwrap();
+            (a1, a2, waiting)
+        };
+        let clock = clock(&stop);
+        while POOL.state.lock().unwrap().waiting.is_empty() {
+            assert!(!waiting.is_finished(), "an inherited worker bypassed its project's limit");
+            clock.check().unwrap();
+            std::thread::yield_now();
+        }
+        let _scope = b.enter();
+        let b1 = POOL.take(connect_owner(), &clock).unwrap();
+        let b2 = POOL.take(connect_owner(), &clock).unwrap();
+        assert_eq!(POOL.state.lock().unwrap().running.len(), 4);
+        stop.store(true, Ordering::Release);
+        assert!(matches!(waiting.join().unwrap(), Err(Error::Stopped)));
+        assert!(POOL.state.lock().unwrap().waiting.is_empty());
+        drop((a1, a2, b1, b2));
+        assert!(POOL.state.lock().unwrap().running.is_empty());
     }
 
     /// A 3xx is the answer: its `Location` is not followed, nor kept

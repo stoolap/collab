@@ -25,7 +25,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -123,6 +123,7 @@ struct Inner {
     dir: Option<PathBuf>,
     store: Mutex<Kept>,
     running: Mutex<Vec<Running>>,
+    workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// The member is ending (`stop_all`): no job starts. Set and read
     /// under `running`'s lock.
     closed: AtomicBool,
@@ -150,6 +151,7 @@ impl Jobs {
             dir,
             store: Mutex::new(Kept { db: store, session: session.to_owned() }),
             running: Mutex::default(),
+            workers: Mutex::default(),
             closed: AtomicBool::new(false),
             inbox: Mutex::default(),
             read: Mutex::default(),
@@ -330,7 +332,7 @@ impl Jobs {
         id: &str,
         command: &str,
         path: &Path,
-        child: Child,
+        mut child: Child,
         capture: Capture,
         since: Instant,
         limit: Duration,
@@ -338,21 +340,30 @@ impl Jobs {
         let pid = child.id();
         let job = Running { id: id.to_owned(), command: command.to_owned(), path: path.to_owned(), since, pid, stop: Arc::default(), sink: capture.sink() };
         let stop = job.stop.clone();
-        running.push(job);
-        let _ = self.0.tx.send((self.0.ix, AgentEvent::NativeJobs(listed(&running))));
-        drop(running);
         let inner = self.0.clone();
         let watched = id.to_owned();
-        let spawned = std::thread::Builder::new().name(format!("job-{id}")).spawn(move || watch(&inner, &watched, child, since, limit, &stop, capture));
-        if let Err(e) = spawned {
-            // the thread holds the child: none, the group is ended here
-            let _ = proc::kill_groups(&[pid], false);
-            proc::ended(pid);
-            let mut running = lock(&self.0.running);
-            running.retain(|r| r.id != id);
-            let _ = self.0.tx.send((self.0.ix, AgentEvent::NativeJobs(listed(&running))));
-            return Err(format!("collab cannot watch it: {e}"));
+        let (send, start) = mpsc::channel();
+        let worker = match crate::platform::log::spawn(std::thread::Builder::new().name(format!("job-{id}")), move || {
+            if let Ok((child, capture)) = start.recv() {
+                watch(&inner, &watched, child, since, limit, &stop, capture);
+            }
+        }) {
+            Ok(worker) => worker,
+            Err(e) => {
+                finish_child(&mut child, capture);
+                return Err(format!("collab cannot watch it: {e}"));
+            }
+        };
+        if let Err(mpsc::SendError((mut child, capture))) = send.send((child, capture)) {
+            finish_child(&mut child, capture);
+            let _ = worker.join();
+            return Err("collab's job watcher ended before taking the child".into());
         }
+        running.push(job);
+        let _ = self.0.tx.send((self.0.ix, AgentEvent::NativeJobs(listed(&running))));
+        let mut workers = lock(&self.0.workers);
+        workers.retain(|worker| !worker.is_finished());
+        workers.push(worker);
         Ok(())
     }
 
@@ -390,6 +401,16 @@ impl Jobs {
         drop(kept);
         let pids: Vec<u32> = running.iter().map(|r| r.pid).collect();
         let _ = proc::kill_groups(&pids, false);
+    }
+
+    /// The member has stopped admitting jobs. Wait for their child and pipe cleanup.
+    pub(super) fn join(&self) -> bool {
+        let workers = std::mem::take(&mut *lock(&self.0.workers));
+        let mut joined = true;
+        for worker in workers {
+            joined &= worker.join().is_ok();
+        }
+        joined
     }
 
     /// The ends no turn has read, taken: the turn keeps them told.
@@ -512,6 +533,20 @@ pub fn moved(id: &str, path: &Path) -> String {
     format!("{}. collab moved this command to the background because the person sent you a message.", running(id, path))
 }
 
+fn finish_child(child: &mut Child, capture: Capture) {
+    let pid = child.id();
+    let _ = proc::kill_group(pid);
+    let _ = child.wait();
+    proc::ended(pid);
+    // Give the pipe time to drain. On Unix a detached process may keep it
+    // open, so finish cuts the read. On Windows the job owns the pipe writers.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !capture.is_finished() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = capture.finish();
+}
+
 /// Waits for job `id`'s end, its time from `start` or a stop; ends its
 /// group, and keeps and tells its end.
 fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: Duration, stop: &Mutex<Option<Why>>, capture: Capture) {
@@ -535,20 +570,7 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
         (End::Exited(None), Some(why)) => End::Stopped(why),
         (end, _) => end,
     };
-    let pid = child.id();
-    let _ = proc::kill_groups(&[pid], false);
-    let _ = child.wait();
-    proc::ended(pid);
-    // the pipe closes with the group; a process that left the group may
-    // hold it: then the output so far. On Unix the reader stops at once
-    // when told; on Windows one still held is left to end alone.
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while !capture.is_finished() && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    if cfg!(unix) || capture.is_finished() {
-        let _ = capture.finish();
-    }
+    finish_child(&mut child, capture);
     let mut running = lock(&inner.running);
     let Some(at) = running.iter().position(|r| r.id == id) else { return };
     let job = running.remove(at);

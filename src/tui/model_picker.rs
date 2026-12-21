@@ -861,7 +861,7 @@ impl App {
         // each sign-out its own stop: /stop @all and /quit end this one
         self.logout_stop = Arc::new(AtomicBool::new(false));
         let stop = self.logout_stop.clone();
-        let spawned = thread::Builder::new().name("logout".into()).spawn(move || {
+        let spawned = self.event_workers.spawn("logout", move |_| {
             let _ = tx.send(Ev::SignedOut(provider, provider.sign_out(&stop)));
         });
         if let Err(e) = spawned {

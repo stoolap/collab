@@ -39,7 +39,7 @@ fn attach(app: &mut App) -> (Arc<AtomicBool>, mpsc::Sender<Event>, mpsc::Receive
     let stop = Arc::new(AtomicBool::new(false));
     let (paste, returned) = mpsc::channel();
     let (send, events) = mpsc::channel();
-    app.sign_in.as_mut().unwrap().window.worker = Some(Worker { stop: Arc::clone(&stop), paste, events });
+    app.sign_in.as_mut().unwrap().window.worker = Some(Worker { stop: Arc::clone(&stop), paste, events, threads: Vec::new() });
     (stop, send, returned)
 }
 
@@ -375,7 +375,7 @@ fn frame_changes_on_worker_progress_input_and_timer() {
     let mut window = Window::first_member(Provider::Codex, false);
     let (send, events) = mpsc::channel();
     let (paste, _receive) = mpsc::channel();
-    window.worker = Some(Worker { paste, events, stop: Arc::new(AtomicBool::new(false)) });
+    window.worker = Some(Worker { paste, events, stop: Arc::new(AtomicBool::new(false)), threads: Vec::new() });
     let before = window.frame_key();
     send.send(Event::Address("http://127.0.0.1:1/authorize".into(), 1455)).unwrap();
     assert!(window.poll().is_none());

@@ -16,7 +16,7 @@
 //! credential and API key, its usage, limits and prices, and its members'
 //! windows. The screen names no provider's module.
 
-use std::io::{self, Read};
+use std::io;
 use std::process::{Command, Stdio};
 use std::sync::{
     Arc,
@@ -87,26 +87,17 @@ fn antigravity_models(bytes: &[u8], prefix: &str) -> io::Result<Vec<String>> {
 /// Read bounded stdout without waiting on the pipe on the calling thread.
 /// Stop also ends the process group when a descendant holds stdout open.
 pub fn external_output(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Result<Vec<u8>> {
-    const MAX: u64 = 256 * 1024;
+    use crate::platform::{capture::Capture, proc};
+    const MAX: usize = 256 * 1024;
     let cancelled = || stop.load(Ordering::Acquire);
     if cancelled() {
         return Err(io::Error::from(io::ErrorKind::Interrupted));
     }
-    let mut child = crate::platform::proc::spawn_tied(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
+    let mut child = proc::spawn_tied(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
     let pid = child.id();
-    let (send, recv) = std::sync::mpsc::channel();
-    let pipe = child.stdout.take();
-    let reader = std::thread::Builder::new().spawn(move || {
-        let mut bytes = Vec::new();
-        let got = pipe
-            .ok_or_else(|| io::Error::other("missing provider stdout"))
-            .and_then(|pipe| pipe.take(MAX + 1).read_to_end(&mut bytes))
-            .and_then(|n| if n as u64 <= MAX { Ok(bytes) } else { Err(io::Error::other("provider output is too large")) });
-        let _ = send.send(got);
-    });
+    let capture = child.stdout.take().ok_or_else(|| io::Error::other("missing command stdout")).and_then(|pipe| Capture::start(pipe, MAX));
     let started = Instant::now();
-    let result = reader.and_then(|_| {
-        let mut output = None;
+    let result = capture.as_ref().map_err(|e| io::Error::other(e.to_string())).and_then(|capture| {
         loop {
             if cancelled() {
                 break Err(io::Error::from(io::ErrorKind::Interrupted));
@@ -114,31 +105,26 @@ pub fn external_output(cmd: &mut Command, stop: &AtomicBool, limit: Duration) ->
             if started.elapsed() >= limit {
                 break Err(io::Error::new(io::ErrorKind::TimedOut, "provider query did not finish"));
             }
-            if output.is_none() {
-                match recv.try_recv() {
-                    Ok(bytes) => output = Some(bytes?),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break Err(io::Error::other("provider output reader stopped")),
-                }
-            }
-            if let Some(status) = child.try_wait()? {
-                if !status.success() {
-                    break Err(io::Error::other("provider query failed"));
-                }
-                if let Some(bytes) = output.take() {
-                    break Ok(bytes);
-                }
+            if let Some(status) = child.try_wait()?
+                && (!status.success() || capture.is_finished())
+            {
+                break if status.success() { Ok(()) } else { Err(io::Error::other("provider query failed")) };
             }
             std::thread::sleep(Duration::from_millis(10));
         }
     });
     if result.is_err() {
-        let _ = crate::platform::proc::kill_group(pid);
+        let _ = proc::kill_group(pid);
         let _ = child.kill();
         let _ = child.wait();
     }
-    crate::platform::proc::ended(pid);
-    result
+    proc::ended(pid);
+    let captured = capture.and_then(Capture::finish);
+    let output = result.and(captured)?;
+    if output.more != 0 {
+        return Err(io::Error::other("provider output is too large"));
+    }
+    Ok(output.kept)
 }
 
 fn login_status(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Result<bool> {

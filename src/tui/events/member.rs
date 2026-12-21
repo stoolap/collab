@@ -571,11 +571,7 @@ impl App {
             && self.agents[i].context >= IDLE_COMPACT_AT
             && above_floor(self.agents[i].context, self.agents[i].floor)
         {
-            let who = name.clone();
-            let _ = thread::Builder::new().name("idle".into()).spawn(move || {
-                thread::sleep(ttl - IDLE_MARGIN);
-                let _ = tx.send(Ev::Idle(who, at));
-            });
+            let _ = self.event_workers.after_event("idle", ttl - IDLE_MARGIN, tx, Ev::Idle(name.clone(), at));
         }
         // tern: a member's /context table once, after its first
         // turn, so the Context picker has it at once from then on
@@ -635,11 +631,7 @@ impl App {
                 self.events.retries.insert(name.clone(), tries + 1);
                 let at = chrono::Local::now() + chrono::TimeDelta::from_std(after).unwrap_or_default();
                 text = format!("{text}; collab retries at {}", at.format("%H:%M"));
-                let who = name.clone();
-                let _ = thread::Builder::new().name("retry".into()).spawn(move || {
-                    thread::sleep(after);
-                    let _ = tx.send(Ev::Retry(who, tries + 1));
-                });
+                let _ = self.event_workers.after_event("retry", after, tx, Ev::Retry(name.clone(), tries + 1));
             } else if matches!(retry, agents::TurnRetry::Never | agents::TurnRetry::Refused(_)) {
                 self.events.retries.remove(&name);
             }

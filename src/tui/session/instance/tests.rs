@@ -112,6 +112,9 @@ fn normal_and_forced_close_leave_the_other_projects_shell_running() {
 #[cfg(target_os = "linux")]
 #[test]
 fn one_hundred_plain_starts_and_stops_return_project_resources() {
+    use crate::harness::native::{jobs::Jobs, run::Live, shell, thread::Handle};
+    use std::sync::atomic::AtomicU64;
+
     const PROBE: &str = "COLLAB_TEST_PROJECT_RESOURCE_ROUNDS";
     const TEST: &str = "tui::session::instance::tests::one_hundred_plain_starts_and_stops_return_project_resources";
     if std::env::var_os(PROBE).is_none() {
@@ -153,18 +156,62 @@ fn one_hundred_plain_starts_and_stops_return_project_resources() {
     };
     start(&paths).0.stop().unwrap(); // Create the group and take its setup decisions.
     check_resources(0);
+    let job_dir = paths.data.join("native-jobs");
+    fs::create_dir(&job_dir).unwrap();
     for turn in 0..100 {
         let mut instance = prepare(&paths).start(InstanceScreen::Plain(Decisions::default())).unwrap();
         let app = &mut instance.started.as_mut().unwrap().app;
+        let tx = app.tx.clone().unwrap();
+        let now = Instant::now();
+        let long = Duration::from_secs(3600);
+        app.event_workers.after_event("idle", long, tx.clone(), Ev::Idle("ann".into(), now)).unwrap();
+        app.event_workers.after_event("retry", long, tx.clone(), Ev::Retry("ann".into(), 1)).unwrap();
+        app.wait_for_member_join(0, now, app.hub.clone(), "ann".into(), tx);
+
+        let gh = |name: &str, delay| {
+            app.read_run_with(name.into(), vec!["-c".into(), format!("echo $$ > {name}; exec sleep 60")], delay, "/bin/sh".into());
+        };
+        gh("gh-delayed", long);
+        let active_gh = (turn == 0).then(|| {
+            gh("gh-active", Duration::ZERO);
+            let pid = paths.root.join("gh-active");
+            let until = Instant::now() + WAIT;
+            loop {
+                if let Ok(pid) = fs::read_to_string(&pid)
+                    && let Ok(pid) = pid.trim().parse::<u32>()
+                {
+                    break pid;
+                }
+                assert!(Instant::now() < until, "the fake gh did not start");
+                thread::sleep(Duration::from_millis(5));
+            }
+        });
+
         app.shell("exec sleep 60");
         assert_eq!(app.shells.len(), 1);
         let pid = app.shells[0];
+        let session = crate::store::Session::new(app.hub.read(crate::store::Session::database)).unwrap();
+        let (job_events, job_results) = mpsc::channel();
+        let jobs = Jobs::new(0, job_events, session, "shutdown-test", Some(job_dir.clone()));
+        jobs.start("exec sleep 60", &paths.root, shell::Env::default(), Duration::from_secs(60), &AtomicBool::new(false)).unwrap();
+        let live = Arc::new(Live::default());
+        assert!(live.jobs.set(jobs).is_ok());
+        let (cmds, commands) = mpsc::channel();
+        let (answers, _) = mpsc::channel();
+        let member = thread::spawn(move || while commands.recv().is_ok() {});
+        app.agents[0].run_on(Box::new(Handle::new(cmds, answers, Arc::default(), Arc::default(), Arc::new(AtomicU64::new(0)), live, member)));
+
         if turn % 2 != 0 {
             instance.control().force_stop();
         }
         instance.stop().unwrap();
         assert!(!paths.sock.exists());
         assert!(!crate::platform::proc::group_left(pid), "shell {pid} survived round {turn}");
+        assert!(job_results.try_iter().any(|(_, event)| matches!(event, AgentEvent::JobFinished { .. })), "native job was not joined");
+        assert!(!paths.root.join("gh-delayed").exists());
+        if let Some(pid) = active_gh {
+            assert!(!crate::platform::proc::group_left(pid), "fake gh was not joined");
+        }
         check_resources(turn + 1);
     }
 }

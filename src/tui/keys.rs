@@ -743,13 +743,15 @@ impl App {
     /// Has gh read the CI run `args` name after `after`, for the background
     /// shell `r` that waits on it.
     pub(super) fn read_run(&self, r: String, args: Vec<String>, after: Duration) {
+        self.read_run_with(r, args, after, "gh".into());
+    }
+
+    pub(super) fn read_run_with(&self, r: String, args: Vec<String>, after: Duration, gh: std::ffi::OsString) {
         let Some(tx) = self.tx.clone() else { return };
         let root = self.paths.root.clone();
-        let _ = thread::Builder::new().name("run".into()).spawn(move || {
-            thread::sleep(after);
-            let out =
-                std::process::Command::new("gh").args(&args).current_dir(&root).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
-            let jobs = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|o| ci::read(&o));
+        let _ = self.event_workers.after("run", after, move |stop| {
+            let out = crate::harness::provider::external_output(std::process::Command::new(gh).args(&args).current_dir(root), &stop, refs::READ_LIMIT);
+            let jobs = out.ok().and_then(|o| String::from_utf8(o).ok()).and_then(|o| ci::read(&o));
             let _ = tx.send(Ev::Run(r, args, jobs));
         });
     }
@@ -782,9 +784,15 @@ impl App {
         {
             self.gh_refs.borrow_mut().reading = true;
             let (tx, root) = (tx.clone(), self.paths.root.clone());
-            let _ = thread::Builder::new().name("refs".into()).spawn(move || {
-                let _ = tx.send(Ev::Refs(refs::read(&root)));
-            });
+            if self
+                .event_workers
+                .spawn("refs", move |stop| {
+                    let _ = tx.send(Ev::Refs(refs::read(&root, &stop)));
+                })
+                .is_err()
+            {
+                self.gh_refs.borrow_mut().reading = false;
+            }
         }
     }
 

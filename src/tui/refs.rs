@@ -18,6 +18,7 @@
 //! "issue #7", "#2841" (a message: `#N` alone is one in the group).
 
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 /// A pull request or an issue, as gh lists it.
@@ -39,6 +40,7 @@ const LISTED: &str = "50";
 
 /// How long a read list serves before `#` reads it again.
 pub(super) const FRESH: Duration = Duration::from_secs(60);
+pub(super) const READ_LIMIT: Duration = Duration::from_secs(30);
 
 /// The list as read, and whether a read is under way.
 #[derive(Default)]
@@ -58,19 +60,18 @@ impl Cache {
 
 /// The repository's pull requests and issues, newest change first; none
 /// without gh, or off GitHub.
-pub(super) fn read(root: &Path) -> Vec<GhRef> {
+pub(super) fn read(root: &Path, stop: &AtomicBool) -> Vec<GhRef> {
     let mut out = Vec::new();
     for (kind, what) in [("PR", "pr"), ("issue", "issue")] {
-        let listed = std::process::Command::new("gh")
-            .args([what, "list", "--state", "all", "--limit", LISTED, "--json", "number,title,state,author,updatedAt"])
-            .current_dir(root)
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output();
-        if let Ok(o) = listed
-            && o.status.success()
-        {
-            out.extend(parse(kind, &o.stdout));
+        let listed = crate::harness::provider::external_output(
+            std::process::Command::new("gh")
+                .args([what, "list", "--state", "all", "--limit", LISTED, "--json", "number,title,state,author,updatedAt"])
+                .current_dir(root),
+            stop,
+            READ_LIMIT,
+        );
+        if let Ok(bytes) = listed {
+            out.extend(parse(kind, &bytes));
         }
     }
     out.sort_by_key(|r| std::cmp::Reverse(r.updated));

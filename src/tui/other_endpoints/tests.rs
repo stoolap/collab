@@ -264,7 +264,7 @@ fn a_late_or_unfit_edit_from_tern_is_dropped() {
     w.field_event(page, 0, edit(&"x".repeat(MAX_FIELD)));
     assert_eq!(texts(&w)[0], "http://localhost:1/v1");
     let (_send, result) = mpsc::channel();
-    w.job = Some(Job { stop: Arc::new(AtomicBool::new(false)), result });
+    w.job = Some(Job { stop: Arc::new(AtomicBool::new(false)), result, worker: None });
     w.field_event(page, 0, edit("busy"));
     w.job = None;
     assert_eq!(texts(&w)[0], "http://localhost:1/v1");
@@ -359,7 +359,7 @@ fn blocks_recorded_keys_and_cancels_an_open_window_on_stop() {
     assert!(matches!(w.page, Page::List));
     let (send, result) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    w.job = Some(Job { stop: stop.clone(), result });
+    w.job = Some(Job { stop: stop.clone(), result, worker: None });
     let mut app = App::offline(&["alice"]);
     app.other_endpoints = Some(w);
     app.stop_named(&["all".into()]);
@@ -379,7 +379,7 @@ fn a_cancel_before_the_worker_starts_does_not_remove_a_saved_file() {
     let (release, start) = mpsc::channel();
     let (_send, result) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    w.job = Some(Job { stop: stop.clone(), result });
+    w.job = Some(Job { stop: stop.clone(), result, worker: None });
     app.other_endpoints = Some(w);
     let path = home.path().to_owned();
     let thread = thread::spawn(move || {

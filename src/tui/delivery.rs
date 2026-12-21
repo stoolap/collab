@@ -1527,17 +1527,25 @@ impl App {
             let (hub, name) = (self.hub.clone(), self.agents[i].name.clone());
             match self.tx.clone() {
                 Some(tx) => {
-                    let _ = thread::Builder::new().name("join".into()).spawn(move || {
-                        let start = Instant::now();
-                        while hub.online_slot(&name).is_none() && start.elapsed() < JOIN_WAIT {
-                            thread::sleep(Duration::from_millis(100));
-                        }
-                        let _ = tx.send(Ev::Joined(i, started));
-                    });
+                    self.wait_for_member_join(i, started, hub, name, tx);
                 }
                 None => self.joined(i, started),
             }
         }
+    }
+
+    pub(super) fn wait_for_member_join(&self, i: usize, started: Instant, hub: Arc<Hub>, name: String, tx: Sender<Ev>) {
+        let _ = self.event_workers.spawn("join", move |stop| {
+            let start = Instant::now();
+            while hub.online_slot(&name).is_none() && start.elapsed() < JOIN_WAIT {
+                if !event_delay(&stop, Duration::from_millis(100)) {
+                    return;
+                }
+            }
+            if !stop.load(Ordering::Acquire) {
+                let _ = tx.send(Ev::Joined(i, started));
+            }
+        });
     }
 
     pub(super) fn project_settings(&mut self, i: usize, blocked: Option<crate::trust::Blocked>) {
@@ -1577,7 +1585,7 @@ impl App {
                 let tx = tx.clone();
                 let root = self.paths.root.clone();
                 let hub = self.hub.clone();
-                if let Err(e) = std::thread::Builder::new().name("report".into()).spawn(move || {
+                if let Err(e) = self.event_workers.spawn("report", move |_| {
                     let running = match render::stale_with(&root, |args| job.git(&hub, &root, args)) {
                         Some(Some(stale)) => stale,
                         Some(None) => "no newer code detected",

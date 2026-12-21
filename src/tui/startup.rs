@@ -215,11 +215,12 @@ impl App {
 
     pub(super) fn begin_close_with(&mut self, mut server: server::Server, at_database: impl FnOnce() + Send + 'static) -> io::Result<Closing> {
         // what members hold stays theirs, to go on with when collab starts again
-        self.sign_in = None;
-        self.other_endpoints = None;
+        let sign_in = self.sign_in.take();
+        let endpoints = self.other_endpoints.take();
         self.stop_branch_preview(false);
         self.stop_branch_read();
         self.hub.stop();
+        self.event_workers.cancel();
         self.logout_stop.store(true, Ordering::Relaxed);
         self.picker.stop_external_models();
         let quota = self.end_antigravity_quota();
@@ -290,6 +291,8 @@ impl App {
                 process.kill();
             }
             let shell_signals = shells.into_iter().filter(|&pid| crate::platform::proc::signal_group(pid).unwrap_or(false)).count();
+            drop(sign_in);
+            drop(endpoints);
             let mut all_waited = true;
             for (step, kind) in member_steps {
                 let (mut stopped, mut all_stopped) = (0, true);
@@ -461,19 +464,35 @@ pub(super) const SIGN_EVERY: Duration = Duration::from_secs(1);
 #[derive(Default)]
 pub(super) struct EventWorkers {
     stop: Arc<AtomicBool>,
-    threads: Vec<thread::JoinHandle<()>>,
+    threads: std::cell::RefCell<Vec<thread::JoinHandle<()>>>,
 }
 
 impl EventWorkers {
-    fn spawn(&mut self, name: &str, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> io::Result<()> {
+    pub(super) fn spawn(&self, name: &str, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> io::Result<()> {
+        let mut threads = self.threads.borrow_mut();
+        threads.retain(|worker| !worker.is_finished());
         let stop = self.stop.clone();
         let worker = crate::platform::log::spawn(thread::Builder::new().name(name.into()), move || {
             if !stop.load(Ordering::Acquire) {
                 work(stop);
             }
         })?;
-        self.threads.push(worker);
+        threads.push(worker);
         Ok(())
+    }
+
+    pub(super) fn after(&self, name: &str, delay: Duration, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> io::Result<()> {
+        self.spawn(name, move |stop| {
+            if event_delay(&stop, delay) {
+                work(stop);
+            }
+        })
+    }
+
+    pub(super) fn after_event(&self, name: &str, delay: Duration, tx: Sender<Ev>, ev: Ev) -> io::Result<()> {
+        self.after(name, delay, move |_| {
+            let _ = tx.send(ev);
+        })
     }
 
     /// A sign-in elsewhere moves the members without a message. Take the
@@ -506,6 +525,16 @@ impl EventWorkers {
     }
 
     pub(super) fn forward<T: Send + 'static>(&mut self, rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> Ev + Send + 'static) -> io::Result<()> {
+        self.forward_and_wake(rx, tx, f, || ())
+    }
+
+    pub(super) fn forward_and_wake<T: Send + 'static>(
+        &self,
+        rx: Receiver<T>,
+        tx: Sender<Ev>,
+        f: impl Fn(T) -> Ev + Send + 'static,
+        wake: impl Fn() + Send + 'static,
+    ) -> io::Result<()> {
         self.spawn("screen-forward", move |stop| {
             while !stop.load(Ordering::Acquire) {
                 // A producer may still hold its sender when the screen closes.
@@ -514,6 +543,7 @@ impl EventWorkers {
                         if tx.send(f(v)).is_err() {
                             break;
                         }
+                        wake();
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     _ => break,
@@ -522,17 +552,34 @@ impl EventWorkers {
         })
     }
 
-    fn stop(&mut self) {
+    fn cancel(&self) {
         self.stop.store(true, Ordering::Release);
-        for worker in &self.threads {
+        for worker in self.threads.borrow().iter() {
             worker.thread().unpark();
         }
-        for worker in self.threads.drain(..) {
+    }
+
+    fn stop(&mut self) {
+        self.cancel();
+        for worker in self.threads.get_mut().drain(..) {
             if worker.join().is_err() {
                 crate::log!("collab: a screen event worker panicked");
             }
         }
     }
+}
+
+/// Wait for a project worker's timer, or for its owner to cancel and unpark it.
+pub(super) fn event_delay(stop: &AtomicBool, delay: Duration) -> bool {
+    let start = Instant::now();
+    while !stop.load(Ordering::Acquire) {
+        let remaining = delay.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return true;
+        }
+        thread::park_timeout(remaining);
+    }
+    false
 }
 
 impl Drop for EventWorkers {
