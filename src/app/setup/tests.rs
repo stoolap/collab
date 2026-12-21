@@ -77,15 +77,38 @@ pub(in crate::app) fn record_setup(session: &mut tern_sdk::Session<Msg>) {
 #[cfg(unix)]
 pub(in crate::app) fn record_external(session: &mut tern_sdk::Session<Msg>, waiting: bool) -> String {
     let state = if waiting {
-        let mut cmd = std::process::Command::new("sleep");
-        cmd.arg("30");
-        let mut login = Login::start(cmd, &LoginAccess { allowed: true, stop: None, command: None }).unwrap();
+        let mut login = wait_for_screenshot();
         login.link = Some(format!("https://claude.ai/oauth/authorize?state={}&redirect_uri=http%3A%2F%2F127.0.0.1%3A45678%2Fcallback", "fixture".repeat(18)));
         External::Waiting(login)
     } else {
-        External::Failed
+        External::Failed(String::new())
     };
-    let step = Step::External(Tool::Claude, state);
+    let terminal = external_scene(session, Operation::SignIn(Tool::Claude), state);
+    assert!(terminal.contains(if waiting { "Esc  Cancel" } else { "R  Check again" }));
+    terminal
+}
+
+#[cfg(unix)]
+pub(in crate::app) fn record_install(session: &mut tern_sdk::Session<Msg>, scene: &str) -> String {
+    let state = match scene {
+        "offer" => External::Offer,
+        "waiting" => External::Waiting(wait_for_screenshot()),
+        "failure" => External::Failed("The installer could not write to your home folder. Permission denied.".into()),
+        _ => panic!("unknown installer screen: {scene}"),
+    };
+    external_scene(session, Operation::Install, state)
+}
+
+#[cfg(unix)]
+fn wait_for_screenshot() -> SetupProcess {
+    let mut cmd = std::process::Command::new("sleep");
+    cmd.arg("30");
+    SetupProcess::start(cmd, &LoginAccess { allowed: true, stop: None, command: None }).unwrap()
+}
+
+#[cfg(unix)]
+fn external_scene(session: &mut tern_sdk::Session<Msg>, operation: Operation, state: External) -> String {
+    let step = Step::External(operation, state);
     let mut screen = StartScreen::tern(session, TITLE);
     let now = Instant::now();
     let list = List::new(now);
@@ -93,9 +116,130 @@ pub(in crate::app) fn record_external(session: &mut tern_sdk::Session<Msg>, wait
     let area = Rect::new(0, 0, 80, 24);
     let mut buf = Buffer::empty(area);
     terminal_body(&[], &list, false, &step, area).render(area, &mut buf);
-    let terminal: String = (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned() + "\n").collect();
-    assert!(terminal.contains(if waiting { "Esc  Cancel" } else { "R  Check again" }));
-    terminal
+    (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned() + "\n").collect()
+}
+
+#[test]
+fn installer_requires_local_access_and_its_own_action() {
+    assert!(matches!(Route::Claude(ClaudeStatus::Missing).open(false, false), Continue(Step::Next(_))));
+    let Continue(mut step @ Step::External(Operation::Install, External::Offer)) = Route::Claude(ClaudeStatus::Missing).open(false, true) else {
+        panic!("no installer offer");
+    };
+    assert_eq!(key_action(&mut step, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), |_| {}), None);
+    let mut stop = crate::app::trust::StopCommand::default();
+    for (c, modifiers) in [('i', KeyModifiers::NONE), ('I', KeyModifiers::NONE), ('I', KeyModifiers::SHIFT)] {
+        assert_eq!(setup_key(&mut step, &mut stop, KeyEvent::new(KeyCode::Char(c), modifiers), |_| {}), Some(Action::Install));
+    }
+    for modifiers in [KeyModifiers::CONTROL, KeyModifiers::ALT, KeyModifiers::SUPER, KeyModifiers::SUPER | KeyModifiers::SHIFT] {
+        for c in ['i', 'I'] {
+            assert_eq!(setup_key(&mut step, &mut stop, KeyEvent::new(KeyCode::Char(c), modifiers), |_| {}), None);
+        }
+    }
+    let Step::External(operation, state) = step else { unreachable!() };
+    assert_eq!(state.detail(operation), Some(INSTALL_COMMAND));
+    assert!(matches!(after_external(Operation::Install, &none_ready()), Step::External(Operation::Install, External::Failed(_))));
+}
+
+#[cfg(unix)]
+#[test]
+fn installer_starts_only_on_request_and_checks_status_after_exit() {
+    use std::cell::Cell;
+    use std::process::Command;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static INSTALL_CHECKS: AtomicUsize = AtomicUsize::new(0);
+    fn check(_: &AtomicBool) -> Vec<Route> {
+        let first = INSTALL_CHECKS.fetch_add(1, Ordering::Relaxed) == 0;
+        routes(AgyStatus::Missing, if first { ClaudeStatus::Missing } else { ClaudeStatus::SignInRequired }, Access::Missing)
+    }
+
+    for (script, interrupt) in [
+        ("exit 0", None),
+        ("printf '\\033Permission denied\\n' >&2; exit 9", None),
+        ("exec sleep 30", Some("cancel")),
+        ("exec sleep 30", Some("stop")),
+        ("exec sleep 30", Some("prestop")),
+    ] {
+        INSTALL_CHECKS.store(0, Ordering::Relaxed);
+        let stop = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        let pid = dir.path().join("pid");
+        let command = |operation| {
+            assert!(matches!(operation, Operation::Install));
+            let mut cmd = Command::new("sh");
+            let body = format!("if read -r x; then exit 6; fi; echo \"$$\" > \"$1\"; {script}");
+            cmd.args(["-c", &body, "fake-installer"]).arg(&pid);
+            cmd
+        };
+        let action = Cell::new(None);
+        let opened = Cell::new(false);
+        let done = Cell::new(false);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let result = choose(
+            false,
+            false,
+            LoginAccess { allowed: true, stop: Some(&stop), command: Some(&command) },
+            check,
+            Duration::ZERO,
+            |_, _, _, step| {
+                action.set(match step {
+                    Step::Routes if !opened.replace(true) => Some(Action::Open(Row::Claude)),
+                    Step::Routes => {
+                        assert_eq!(interrupt, Some("cancel"));
+                        done.set(true);
+                        Some(Action::Exit)
+                    }
+                    Step::External(Operation::Install, External::Offer) => {
+                        assert!(!pid.exists());
+                        if interrupt == Some("prestop") {
+                            stop.store(true, Ordering::Release);
+                        }
+                        Some(Action::Install)
+                    }
+                    Step::External(Operation::Install, External::Failed(error)) => {
+                        assert_eq!(error, "Permission denied");
+                        assert_eq!(INSTALL_CHECKS.load(Ordering::Relaxed), 2);
+                        done.set(true);
+                        Some(Action::Exit)
+                    }
+                    Step::External(Operation::SignIn(Tool::Claude), External::Offer) => {
+                        assert_eq!(script, "exit 0");
+                        assert_eq!(INSTALL_CHECKS.load(Ordering::Relaxed), 2);
+                        done.set(true);
+                        Some(Action::Exit)
+                    }
+                    _ => None,
+                });
+                Ok(())
+            },
+            |step| {
+                assert!(Instant::now() < deadline, "{script} {interrupt:?}");
+                if matches!(step, Step::External(Operation::Install, External::Waiting(_))) && std::fs::metadata(&pid).is_ok_and(|m| m.len() > 0) {
+                    if interrupt == Some("cancel") {
+                        return Ok(Some(Action::Back));
+                    }
+                    if interrupt == Some("stop") {
+                        let mut typed = crate::app::trust::StopCommand::default();
+                        for c in "/stop".chars() {
+                            assert_eq!(setup_key(step, &mut typed, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), |_| {}), None);
+                        }
+                        done.set(true);
+                        return Ok(setup_key(step, &mut typed, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), |_| {}));
+                    }
+                }
+                thread::sleep(Duration::from_millis(2));
+                Ok(action.take())
+            },
+        );
+        if interrupt == Some("prestop") {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+            assert!(!pid.exists());
+        } else {
+            assert!(matches!(result.unwrap(), Start::Exit));
+            assert!(done.get());
+            assert!(!crate::platform::proc::group_left(std::fs::read_to_string(pid).unwrap().trim().parse().unwrap()));
+        }
+    }
 }
 
 /// The routes no provider is ready on, one is, two are.
@@ -475,7 +619,8 @@ fn external_sign_in_checks_status_and_stops_without_leaving_a_command() {
         let stop = AtomicBool::new(false);
         let temp = tempfile::tempdir().unwrap();
         let marker = temp.path().join("pid");
-        let command = |tool: Tool| {
+        let command = |operation: Operation| {
+            let Operation::SignIn(tool) = operation else { panic!("unexpected installer") };
             let url = match tool {
                 Tool::Agy => "https://accounts.google.com/o/oauth2/auth?state=fake",
                 Tool::Claude => "https://claude.ai/oauth/authorize?state=fake",
@@ -514,7 +659,7 @@ fn external_sign_in_checks_status_and_stops_without_leaving_a_command() {
                         }
                         _ => None,
                     },
-                    Step::Routes | Step::External(_, External::Failed) => {
+                    Step::Routes | Step::External(_, External::Failed(_)) => {
                         if interrupt.is_none() {
                             assert_eq!(matches!(step, Step::Routes), ready && script == "exit 0");
                             assert_eq!(CHECKS.load(Ordering::Relaxed), 2);

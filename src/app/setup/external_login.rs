@@ -1,10 +1,10 @@
-//! Browser sign-in owned by an external provider. Never keep or show raw output.
+//! Run a provider's sign-in or installer in a cancellable process group.
 
 use std::io;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::platform::{capture, proc, run};
+use crate::platform::{capture, command_shell, proc, run};
 
 #[derive(Clone, Copy)]
 pub(crate) enum LoginSite {
@@ -24,7 +24,7 @@ pub(crate) struct LoginAccess<'a> {
     pub(super) allowed: bool,
     pub(super) stop: Option<&'a AtomicBool>,
     #[cfg(test)]
-    pub(super) command: Option<&'a dyn Fn(Tool) -> Command>,
+    pub(super) command: Option<&'a dyn Fn(Operation) -> Command>,
 }
 
 impl<'a> LoginAccess<'a> {
@@ -45,12 +45,18 @@ impl<'a> LoginAccess<'a> {
         Ok(())
     }
 
-    pub(super) fn start(&self, tool: Tool) -> io::Result<Login> {
+    pub(super) fn start(&self, operation: Operation) -> io::Result<SetupProcess> {
         #[cfg(test)]
         if let Some(command) = self.command {
-            return Login::start(command(tool), self);
+            return SetupProcess::start(command(operation), self);
         }
-        Login::start(tool.command()?, self)
+        let mut cmd = operation.command();
+        // Setup precedes repository trust. Run outside the project.
+        let home = crate::platform::paths::user_home()
+            .filter(|home| home.is_absolute())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No absolute home directory"))?;
+        cmd.current_dir(home);
+        SetupProcess::start(cmd, self)
     }
 }
 
@@ -58,6 +64,21 @@ impl<'a> LoginAccess<'a> {
 pub(crate) enum Tool {
     Claude,
     Agy,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Operation {
+    SignIn(Tool),
+    Install,
+}
+
+impl Operation {
+    fn command(self) -> Command {
+        match self {
+            Self::SignIn(tool) => tool.command(),
+            Self::Install => command_shell::claude_installer(),
+        }
+    }
 }
 
 impl Tool {
@@ -75,7 +96,7 @@ impl Tool {
         }
     }
 
-    fn command(self) -> io::Result<Command> {
+    fn command(self) -> Command {
         let mut cmd = match self {
             Self::Claude => {
                 let mut cmd = Command::new(crate::platform::paths::claude());
@@ -89,10 +110,7 @@ impl Tool {
             }
         };
         run::inherit(&mut cmd);
-        // Setup precedes repository trust. Sign in outside the project.
-        let home = crate::platform::paths::user_home().ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "No home directory"))?;
-        cmd.current_dir(home);
-        Ok(cmd)
+        cmd
     }
 
     fn link(self, bytes: &[u8]) -> Option<&str> {
@@ -111,26 +129,27 @@ impl Tool {
 
 pub(crate) const FALLBACK: &str = "If the browser did not open, open this link in a browser on this computer:";
 
-pub(crate) struct Login {
-    child: Child,
+pub(crate) struct SetupProcess {
+    child: Option<Child>,
     stdout: Option<capture::Capture>,
     pub(crate) link: Option<String>,
 }
 
-impl Login {
+impl SetupProcess {
     pub(super) fn start(mut cmd: Command, access: &LoginAccess<'_>) -> io::Result<Self> {
         access.check_stop()?;
         let (read, write) = io::pipe()?;
         let child = proc::spawn_hidden(cmd.stdin(Stdio::null()).stdout(write.try_clone()?).stderr(write))?;
         drop(cmd);
-        let mut login = Self { child, stdout: None, link: None };
-        login.stdout = Some(capture::Capture::start(read, 32 * 1024)?);
-        Ok(login)
+        let mut process = Self { child: Some(child), stdout: None, link: None };
+        process.stdout = Some(capture::Capture::start(read, 32 * 1024)?);
+        Ok(process)
     }
 
-    pub(super) fn poll(&mut self, tool: Tool) -> io::Result<(bool, Option<bool>)> {
+    pub(super) fn poll(&mut self, operation: Operation) -> io::Result<(bool, Option<bool>)> {
         let mut changed = false;
-        if self.link.is_none()
+        if let Operation::SignIn(tool) = operation
+            && self.link.is_none()
             && let Some(capture) = &self.stdout
             && let capture::Sink::Memory { kept, .. } = &*capture::lock(&capture.sink())
             && let Some(link) = tool.link(kept)
@@ -138,25 +157,53 @@ impl Login {
             self.link = Some(link.to_owned());
             changed = true;
         }
-        Ok((changed, self.child.try_wait()?.map(|status| status.success())))
+        Ok((changed, self.child.as_mut().map(Child::try_wait).transpose()?.flatten().map(|status| status.success())))
+    }
+
+    fn end(&mut self) -> io::Result<capture::Output> {
+        if let Some(mut child) = self.child.take() {
+            let pid = child.id();
+            let _ = proc::kill_group(pid);
+            let _ = child.wait();
+            proc::ended(pid);
+        }
+        self.stdout.take().map_or_else(|| Ok(capture::Output::default()), capture::Capture::finish)
+    }
+
+    pub(super) fn install_error(&mut self) -> String {
+        let Ok(out) = self.end() else { return String::new() };
+        // Never forward terminal control characters. Keep the error short enough
+        // for the setup screen to still show its controls.
+        let text = String::from_utf8_lossy(&out.kept);
+        let mut lines: Vec<_> = text.lines().rev().filter(|line| !line.trim().is_empty()).take(3).collect();
+        lines.reverse();
+        lines.join(" ").chars().filter(|c| !c.is_control()).take(180).collect()
     }
 }
 
-impl Drop for Login {
+impl Drop for SetupProcess {
     fn drop(&mut self) {
-        let pid = self.child.id();
-        let _ = proc::kill_group(pid);
-        let _ = self.child.wait();
-        proc::ended(pid);
-        if let Some(capture) = self.stdout.take() {
-            let _ = capture.finish();
-        }
+        let _ = self.end();
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn installer_passes_the_displayed_command_to_its_shell() {
+        let command = Operation::Install.command();
+        let displayed = command_shell::CLAUDE_INSTALL_COMMAND;
+        assert_eq!(command.get_args().last(), Some(std::ffi::OsStr::new(displayed)));
+        assert_eq!(displayed.matches("https://claude.ai/install.").count(), 1);
+        let mut curl_args = displayed.split_whitespace().skip_while(|word| !matches!(*word, "curl" | "curl.exe")).skip(1);
+        assert_eq!(curl_args.next(), Some("-q"));
+        let words: Vec<_> = curl_args.collect();
+        for option in ["--proto", "--proto-redir"] {
+            assert!(words.windows(2).any(|args| args[0] == option && args[1].trim_matches('\'') == "=https"));
+        }
+    }
 
     #[test]
     fn only_a_local_desktop_or_terminal_offers_to_start_the_browser() {

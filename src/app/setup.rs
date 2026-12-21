@@ -33,8 +33,9 @@ use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider
 use crate::runtime::member::sign_in::Provider;
 
 mod external_login;
-pub(crate) use external_login::{FALLBACK as EXTERNAL_FALLBACK, LoginAccess, LoginSite};
-use external_login::{Login, Tool};
+pub(crate) use crate::platform::command_shell::CLAUDE_INSTALL_COMMAND as INSTALL_COMMAND;
+pub(crate) use external_login::{FALLBACK as EXTERNAL_FALLBACK, LoginAccess, LoginSite, Operation};
+use external_login::{SetupProcess, Tool};
 
 pub(crate) const TICK: Duration = Duration::from_millis(50);
 pub(crate) const TITLE: &str = "Set up collab";
@@ -75,6 +76,7 @@ pub(crate) enum Action {
     Retry,
     Back,
     BeginExternal,
+    Install,
     SignIn(signin::Action),
     Endpoint(other_endpoints::Action),
     Exit,
@@ -194,13 +196,16 @@ impl Route {
     /// step to make it ready.
     fn open(&self, in_tern: bool, local_login: bool) -> ControlFlow<Start, Step> {
         let next = |text: String| Continue(Step::Next(text));
-        let sign_in = |tool: Tool| if local_login { Continue(Step::External(tool, External::Offer)) } else { next(tool.help().into()) };
+        let sign_in = |tool: Tool| {
+            if local_login { Continue(Step::External(Operation::SignIn(tool), External::Offer)) } else { next(tool.help().into()) }
+        };
         match self {
             Self::Antigravity(AgyStatus::Ready) => Continue(load(Catalog::Antigravity)),
             Self::Antigravity(AgyStatus::Missing) => next(format!("Install Antigravity: {AGY_INSTALL_URL}")),
             Self::Antigravity(AgyStatus::SignInRequired) => sign_in(Tool::Agy),
             Self::Antigravity(AgyStatus::Unknown) => next("Run agy login --status in another terminal.".into()),
             Self::Claude(ClaudeStatus::Ready) => Break(Start::Claude),
+            Self::Claude(ClaudeStatus::Missing) if local_login => Continue(Step::External(Operation::Install, External::Offer)),
             Self::Claude(ClaudeStatus::Missing) => next("Install Claude Code: https://code.claude.com/docs/en/setup".into()),
             Self::Claude(ClaudeStatus::SignInRequired) => sign_in(Tool::Claude),
             Self::Claude(ClaudeStatus::Unknown) => next("Run claude auth status in another terminal.".into()),
@@ -353,7 +358,7 @@ pub(crate) enum Step {
     Routes,
     /// What makes a route ready, done outside collab.
     Next(String),
-    External(Tool, External),
+    External(Operation, External),
     SignIn(signin::Window),
     Endpoints(other_endpoints::Window),
     Loading(Catalog, Fetch),
@@ -362,18 +367,31 @@ pub(crate) enum Step {
 
 pub(crate) enum External {
     Offer,
-    Waiting(Login),
-    Checking(bool),
-    Failed,
+    Waiting(SetupProcess),
+    Checking(Result<(), String>),
+    Failed(String),
 }
 
 impl External {
-    pub(crate) fn line(&self, tool: Tool) -> String {
-        match self {
-            Self::Offer => format!("Sign in to {} in your browser.", tool.name()),
-            Self::Waiting(_) => format!("Waiting for {} sign-in…", tool.name()),
-            Self::Checking(_) => "Checking sign-in…".into(),
-            Self::Failed => format!("{} sign-in did not finish. {}", tool.name(), tool.help()),
+    pub(crate) fn line(&self, operation: Operation) -> String {
+        match (operation, self) {
+            (Operation::SignIn(tool), Self::Offer) => format!("Sign in to {} in your browser.", tool.name()),
+            (Operation::SignIn(tool), Self::Waiting(_)) => format!("Waiting for {} sign-in…", tool.name()),
+            (Operation::SignIn(_), Self::Checking(_)) => "Checking sign-in…".into(),
+            (Operation::SignIn(tool), Self::Failed(_)) => format!("{} sign-in did not finish. {}", tool.name(), tool.help()),
+            (Operation::Install, Self::Offer) => "Install Claude Code with Anthropic’s installer:".into(),
+            (Operation::Install, Self::Waiting(_)) => "Installing Claude Code…".into(),
+            (Operation::Install, Self::Checking(_)) => "Checking Claude Code…".into(),
+            (Operation::Install, Self::Failed(_)) => "Claude Code installation did not finish.".into(),
+        }
+    }
+
+    pub(crate) fn detail(&self, operation: Operation) -> Option<&str> {
+        match (operation, self) {
+            (Operation::Install, Self::Offer) => Some(INSTALL_COMMAND),
+            (Operation::Install, Self::Failed(error)) => Some(error),
+            (_, Self::Waiting(process)) => process.link.as_deref(),
+            _ => None,
         }
     }
 }
@@ -463,20 +481,21 @@ pub(crate) fn choose(
         if let Some(result) = probe.as_mut().map(Probe::take).transpose()?.flatten() {
             probe = None;
             list.checked(&result, report.is_some(), Instant::now());
-            if let Step::External(tool, External::Checking(success)) = step {
-                let ready = result.iter().any(|route| {
-                    matches!((tool, route), (Tool::Claude, Route::Claude(ClaudeStatus::Ready)) | (Tool::Agy, Route::Antigravity(AgyStatus::Ready)))
-                });
-                step = if success && ready { Step::Routes } else { Step::External(tool, External::Failed) };
+            if let Step::External(operation, External::Checking(outcome)) = &mut step {
+                step = match (*operation, outcome) {
+                    (operation, Err(error)) => Step::External(operation, External::Failed(std::mem::take(error))),
+                    (operation, Ok(())) => after_external(operation, &result),
+                };
             }
             report = Some(result);
             dirty = true;
         }
-        if let Step::External(tool, External::Waiting(login)) = &mut step {
-            let (changed, finished) = login.poll(*tool).unwrap_or((false, Some(false)));
+        if let Step::External(operation, External::Waiting(process)) = &mut step {
+            let (changed, finished) = process.poll(*operation).unwrap_or((false, Some(false)));
             dirty |= changed;
             if let Some(success) = finished {
-                step = Step::External(*tool, External::Checking(success));
+                let outcome = if success { Ok(()) } else { Err(if matches!(operation, Operation::Install) { process.install_error() } else { String::new() }) };
+                step = Step::External(*operation, External::Checking(outcome));
                 probe = Some(Probe::start(check)?);
                 dirty = true;
             }
@@ -531,16 +550,22 @@ pub(crate) fn choose(
                     Continue(next) => step = next,
                 }
             }
-            (Action::BeginExternal, Step::External(tool, state @ External::Offer)) => {
+            (Action::BeginExternal, Step::External(operation @ Operation::SignIn(_), state @ External::Offer))
+            | (Action::Install, Step::External(operation @ Operation::Install, state @ External::Offer))
+                if external.allowed =>
+            {
                 external.check_stop()?;
-                *state = external.start(*tool).map_or(External::Failed, External::Waiting);
+                *state = match external.start(*operation) {
+                    Ok(process) => External::Waiting(process),
+                    Err(error) => External::Failed(error.to_string()),
+                };
             }
             (Action::Endpoint(action), Step::Endpoints(window)) => {
                 if window.act(action) {
                     step = Step::Routes;
                 }
             }
-            (Action::Recheck, Step::Routes | Step::Next(_) | Step::External(_, External::Failed)) if probe.is_none() => {
+            (Action::Recheck, Step::Routes | Step::Next(_) | Step::External(_, External::Failed(_))) if probe.is_none() => {
                 probe = Some(Probe::start(check)?);
                 step = Step::Routes;
                 list.note = None;
@@ -552,6 +577,26 @@ pub(crate) fn choose(
             }
             (Action::Retry, Step::Error(retry, _)) => step = retry.start(in_tern),
             _ => {}
+        }
+    }
+}
+
+fn after_external(operation: Operation, routes: &[Route]) -> Step {
+    match operation {
+        Operation::Install => {
+            if routes.iter().any(|route| matches!(route, Route::Claude(ClaudeStatus::SignInRequired))) {
+                Step::External(Operation::SignIn(Tool::Claude), External::Offer)
+            } else if routes.iter().any(|route| matches!(route, Route::Claude(ClaudeStatus::Ready))) {
+                Step::Routes
+            } else {
+                Step::External(operation, External::Failed("Could not find a working Claude Code installation. Check again after fixing it.".into()))
+            }
+        }
+        Operation::SignIn(tool) => {
+            let ready = routes
+                .iter()
+                .any(|route| matches!((tool, route), (Tool::Claude, Route::Claude(ClaudeStatus::Ready)) | (Tool::Agy, Route::Antigravity(AgyStatus::Ready))));
+            if ready { Step::Routes } else { Step::External(operation, External::Failed(String::new())) }
         }
     }
 }
@@ -623,7 +668,13 @@ pub(crate) fn key_action(step: &mut Step, key: KeyEvent, copy: impl FnOnce(&str)
         KeyCode::Up if routes => Some(Action::Move(false)),
         KeyCode::Down if routes => Some(Action::Move(true)),
         KeyCode::Enter if routes => Some(Action::Enter),
-        KeyCode::Enter if matches!(step, Step::External(_, External::Offer)) => Some(Action::BeginExternal),
+        KeyCode::Enter if matches!(step, Step::External(Operation::SignIn(_), External::Offer)) => Some(Action::BeginExternal),
+        KeyCode::Char('i' | 'I')
+            if matches!(step, Step::External(Operation::Install, External::Offer))
+                && (key.modifiers.is_empty() || (key.modifiers == KeyModifiers::SHIFT && key.code == KeyCode::Char('I'))) =>
+        {
+            Some(Action::Install)
+        }
         _ => None,
     }
 }
@@ -748,21 +799,26 @@ fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: b
                     body = body.child(ui::text(text.as_str()).key("next"));
                     buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
                 }
-                Step::External(tool, state) => {
-                    body = body.child(ui::text(state.line(*tool)).key("external"));
+                Step::External(operation, state) => {
+                    body = body.child(ui::text(state.line(*operation)).key("external"));
+                    if let Some(detail) = state.detail(*operation).filter(|text| !text.is_empty()) {
+                        if matches!(state, External::Waiting(_)) {
+                            body = body.child(ui::text(EXTERNAL_FALLBACK).key("fallback"));
+                        }
+                        body = body.child(ui::text(detail).key("detail"));
+                    }
                     match state {
                         External::Offer => {
-                            buttons = buttons.child(ui::button("Sign in").key("sign-in").on_click(Msg::Setup(Action::BeginExternal)));
+                            let (button, action) = match operation {
+                                Operation::SignIn(_) => (ui::button("Sign in").key("sign-in"), Action::BeginExternal),
+                                Operation::Install => (keyed("Install", letter('I')).key("install"), Action::Install),
+                            };
+                            buttons = buttons.child(button.on_click(Msg::Setup(action)));
                         }
-                        External::Waiting(login) => {
-                            if let Some(link) = &login.link {
-                                body = body.child(ui::text(EXTERNAL_FALLBACK).key("fallback")).child(ui::text(link.as_str()).key("link"));
-                            }
-                        }
-                        External::Failed => {
+                        External::Failed(_) => {
                             buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
                         }
-                        External::Checking(_) => {}
+                        External::Waiting(_) | External::Checking(_) => {}
                     }
                 }
                 Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
@@ -803,6 +859,6 @@ pub(crate) fn setup_paste(step: &mut Step, stop: &mut super::trust::StopCommand,
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, unix))]
-pub(super) use tests::record_external;
+pub(super) use tests::{record_external, record_install};
 #[cfg(test)]
 pub(super) use tests::{record_setup, show_offline};

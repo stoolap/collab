@@ -4,6 +4,26 @@
 
 use std::process::Command;
 
+#[cfg(unix)]
+pub(crate) const CLAUDE_INSTALL_COMMAND: &str = "curl -q -fsSL --proto =https --proto-redir =https https://claude.ai/install.sh | bash";
+#[cfg(windows)]
+pub(crate) const CLAUDE_INSTALL_COMMAND: &str = "$src = curl.exe -q -fsSL --proto '=https' --proto-redir '=https' https://claude.ai/install.ps1; \
+    if (!$?) { exit 1 }; iex ($src -join [Environment]::NewLine)";
+
+/// Run the command shown in setup without starting an interactive shell.
+pub(crate) fn claude_installer() -> Command {
+    #[cfg(unix)]
+    let (shell, flags) = ("/bin/bash", ["-o", "pipefail", "-c"]);
+    #[cfg(windows)]
+    let (shell, flags) = ("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command"]);
+    let mut cmd = Command::new(shell);
+    super::run::inherit(&mut cmd);
+    #[cfg(unix)]
+    cmd.env_remove("BASH_ENV");
+    cmd.args(flags).arg(CLAUDE_INSTALL_COMMAND);
+    cmd
+}
+
 /// `cmd` in the shell, its errors written with its output, in order.
 pub fn merged(cmd: &str) -> Command {
     let mut c = Command::new(bash());

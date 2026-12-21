@@ -41,14 +41,15 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
             return Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: Some(ROWS_WIDTH) };
         }
         Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
-        Step::External(tool, state) => {
-            lines.push(Line::from(state.line(*tool)));
-            if let External::Waiting(login) = state
-                && let Some(link) = &login.link
-            {
-                lines.extend([Line::from(EXTERNAL_FALLBACK), Line::from(link.clone())]);
+        Step::External(operation, state) => {
+            lines.push(Line::from(state.line(*operation)));
+            if let Some(detail) = state.detail(*operation).filter(|text| !text.is_empty()) {
+                if matches!(state, External::Waiting(_)) {
+                    lines.push(Line::from(EXTERNAL_FALLBACK));
+                }
+                lines.push(Line::from(detail.to_owned()));
             }
-            lines.extend(external_controls(state).iter().map(|(text, _)| Line::from(*text).centered()));
+            lines.extend(external_controls(*operation, state).iter().map(|(text, _)| Line::from(*text).centered()));
         }
         Step::SignIn(_) | Step::Endpoints(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
@@ -57,20 +58,21 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
     Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: None }
 }
 
-fn external_controls(step: &External) -> &'static [(&'static str, Action)] {
+fn external_controls(operation: Operation, step: &External) -> &'static [(&'static str, Action)] {
     match step {
+        External::Offer if matches!(operation, Operation::Install) => &[("I  Install", Action::Install), ("Esc  Back", Action::Back)],
         External::Offer => &[("Enter  Sign in", Action::BeginExternal), ("Esc  Back", Action::Back)],
         External::Waiting(_) | External::Checking(_) => &[("Esc  Cancel", Action::Back)],
-        External::Failed => &[("R  Check again", Action::Recheck), ("Esc  Back", Action::Back)],
+        External::Failed(_) => &[("R  Check again", Action::Recheck), ("Esc  Back", Action::Back)],
     }
 }
 
-fn external_hits(buf: &Buffer, step: &External) -> Vec<(Rect, Action)> {
+fn external_hits(buf: &Buffer, operation: Operation, step: &External) -> Vec<(Rect, Action)> {
     let area = buf.area;
     (area.top()..area.bottom())
         .filter_map(|y| {
             let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
-            let (label, action) = external_controls(step).iter().find(|(label, _)| *label == text.trim())?;
+            let (label, action) = external_controls(operation, step).iter().find(|(label, _)| *label == text.trim())?;
             Some((Rect::new(area.x + text.find(label)? as u16, y, label.len() as u16, 1), *action))
         })
         .collect()
@@ -205,7 +207,7 @@ pub(in crate::tui) fn run() -> io::Result<Start> {
                         terminal_body(routes, list, checking, step, area).render_into(area, f.buffer_mut(), Some(&mut displayed));
                         match step {
                             Step::Routes => *hits.borrow_mut() = row_hits(f.buffer_mut(), routes),
-                            Step::External(_, state) => *hits.borrow_mut() = external_hits(f.buffer_mut(), state),
+                            Step::External(operation, state) => *hits.borrow_mut() = external_hits(f.buffer_mut(), *operation, state),
                             _ => {}
                         }
                         selection.borrow_mut().record(f, area, displayed);
@@ -297,9 +299,9 @@ pub(crate) fn terminal_action(
             pointer.clear();
             setup_paste(step, stop, text)
         }
-        Event::Mouse(m) => match pointer
-            .update(m, hits.iter(), |a| !matches!(a, Action::Open(_) | Action::BeginExternal | Action::Endpoint(other_endpoints::Action::Pick(_))))?
-        {
+        Event::Mouse(m) => match pointer.update(m, hits.iter(), |a| {
+            !matches!(a, Action::Open(_) | Action::BeginExternal | Action::Install | Action::Endpoint(other_endpoints::Action::Pick(_)))
+        })? {
             Action::SignIn(a) => sign_in_action(step, a, copy),
             action => Some(action),
         },
