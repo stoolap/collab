@@ -46,6 +46,7 @@ struct Slot {
 pub(crate) struct State {
     pub(crate) service: Option<Arc<ProjectFiles>>,
     slots: [Slot; 4],
+    pub(crate) canceled: Canceled,
 }
 
 impl State {
@@ -62,26 +63,41 @@ impl State {
 
     pub(crate) fn cancel_all(&mut self) {
         for slot in &mut self.slots {
-            slot.cancel();
+            slot.cancel(&mut self.canceled);
         }
     }
 }
 
 impl Slot {
-    fn cancel(&mut self) {
+    fn cancel(&mut self, canceled: &mut Canceled) {
         self.current = None;
-        if let Some(job) = self.next.take() {
-            fail(job.responder, 409, "canceled");
+        canceled.0.extend(self.next.take().map(|job| job.responder));
+    }
+}
+
+/// Canceled requests, at most one per slot. The transport lock answers them when it ends.
+#[derive(Default)]
+pub(crate) struct Canceled(Vec<Responder>);
+
+impl Drop for Canceled {
+    fn drop(&mut self) {
+        for responder in self.0.drain(..) {
+            fail(responder, 409, "canceled");
         }
     }
 }
+
+/// Answers one request. On macOS, WebKit makes a call from another thread wait for
+/// the main thread, and the main thread takes the transport lock for each page
+/// message. Thus no other thread may answer while it holds that lock.
+type Responder = Box<dyn FnOnce(Response<Vec<u8>>) + Send>;
 
 struct Job {
     stamp: Stamp,
     service: Arc<ProjectFiles>,
     operation: FileOperation,
     body: Vec<u8>,
-    responder: UriSchemeResponder,
+    responder: Responder,
 }
 
 fn route(path: &str, project_image: bool) -> Option<(usize, FileOperation)> {
@@ -101,6 +117,7 @@ fn id(headers: &HeaderMap, name: &str) -> Option<u64> {
 }
 
 pub(crate) fn receive(context: UriSchemeContext<'_, Wry>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
+    let responder: Responder = Box::new(move |response| responder.respond(response));
     let Some(window) = context.app_handle().get_webview_window(context.webview_label()) else { return fail(responder, 403, "forbidden") };
     if request.headers().get("origin").is_none_or(|origin| origin != APP_ORIGIN) {
         return fail(responder, 403, "forbidden");
@@ -126,14 +143,15 @@ pub(crate) fn receive(context: UriSchemeContext<'_, Wry>, request: Request<Vec<u
     if request.body().is_empty() || request.body().len() > op.request_limit() {
         return fail(responder, 413, if op == FileOperation::Upload { "size" } else { "request" });
     }
-    let slot = &mut current.files.slots[index];
+    let files = &mut current.files;
+    let slot = &mut files.slots[index];
     if sequence <= slot.last {
         return fail(responder, 409, "canceled");
     }
     if op == FileOperation::Upload && slot.current.is_some() {
         return fail(responder, 409, "busy");
     }
-    slot.cancel();
+    slot.cancel(&mut files.canceled);
     let stamp = Stamp { page, request: sequence };
     slot.last = sequence;
     slot.current = Some(stamp);
@@ -188,30 +206,38 @@ fn work(transport: &Transport, index: usize) {
         #[cfg(all(test, target_os = "linux"))]
         fixture::pause(operation, true);
         let result = service.request(operation, body, active, commit, finish_upload);
-        let mut current = transport.lock();
-        let active = live(&current);
-        let slot = &mut current.files.slots[index];
-        if slot.current == Some(stamp) {
-            slot.current = None;
-        }
-        match result {
-            Ok(Some(reply)) if active || (operation == FileOperation::Upload && reply.status == "201 Created") => complete(responder, reply),
-            _ if !active => fail(responder, 409, "canceled"),
-            _ => fail(responder, 500, "unavailable"),
-        }
+        finish(transport, index, stamp, operation, result, responder);
     }
 }
 
-fn complete(responder: UriSchemeResponder, reply: FileReply) {
+fn finish(transport: &Transport, index: usize, stamp: Stamp, operation: FileOperation, result: io::Result<Option<FileReply>>, responder: Responder) {
+    let active = {
+        let mut current = transport.lock();
+        let live = current.live(stamp.page);
+        let slot = &mut current.files.slots[index];
+        let owned = slot.current == Some(stamp);
+        if owned {
+            slot.current = None;
+        }
+        live && owned
+    };
+    match result {
+        Ok(Some(reply)) if active || (operation == FileOperation::Upload && reply.status == "201 Created") => complete(responder, reply),
+        _ if !active => fail(responder, 409, "canceled"),
+        _ => fail(responder, 500, "unavailable"),
+    }
+}
+
+fn complete(responder: Responder, reply: FileReply) {
     let status = reply.status.get(..3).and_then(|code| code.parse().ok()).unwrap_or(500);
     respond(responder, status, reply.mime, reply.version, reply.body);
 }
 
-fn fail(responder: UriSchemeResponder, status: u16, reason: &'static str) {
+fn fail(responder: Responder, status: u16, reason: &'static str) {
     respond(responder, status, "application/json", None, format!(r#"{{"error":"{reason}"}}"#).into_bytes());
 }
 
-fn respond(responder: UriSchemeResponder, status: u16, mime: &'static str, version: Option<String>, body: Vec<u8>) {
+fn respond(responder: Responder, status: u16, mime: &'static str, version: Option<String>, body: Vec<u8>) {
     let mut response = Response::builder()
         .status(status)
         .header("Access-Control-Allow-Origin", APP_ORIGIN)
@@ -226,7 +252,7 @@ fn respond(responder: UriSchemeResponder, status: u16, mime: &'static str, versi
         response = response.header(VERSION, version);
     }
     if let Ok(response) = response.body(body) {
-        responder.respond(response);
+        responder(response);
     }
 }
 
@@ -236,10 +262,11 @@ pub(crate) fn file_cancel(window: WebviewWindow, id: u64, sequence: u64, path: &
     let (index, _) = route(path, false).ok_or("Unknown file operation")?;
     let mut current = workspace.transport.lock();
     if current.live(id) {
-        let slot = &mut current.files.slots[index];
+        let files = &mut current.files;
+        let slot = &mut files.slots[index];
         if sequence >= slot.last {
             slot.last = sequence;
-            slot.cancel();
+            slot.cancel(&mut files.canceled);
         }
     }
     Ok(())
@@ -260,6 +287,52 @@ pub(crate) fn open_external(window: WebviewWindow, id: u64, url: &str) -> Result
     #[cfg(not(target_os = "linux"))]
     let result = open::that_detached(url.as_str()).map_err(|error| error.to_string());
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    use super::*;
+
+    const STAMP: Stamp = Stamp { page: 1, request: 1 };
+
+    /// Run `answer` with responders that need the transport lock, as the main thread does on macOS.
+    fn answered<const N: usize>(answer: impl FnOnce(&Transport, [Responder; N]) + Send + 'static) -> [u16; N] {
+        let transport = Arc::new(Transport::default());
+        let (send, status) = channel();
+        thread::spawn(move || {
+            let responders = std::array::from_fn(|_| {
+                let (main, send) = (transport.clone(), send.clone());
+                Box::new(move |response: Response<Vec<u8>>| {
+                    drop(main.lock());
+                    send.send(response.status().as_u16()).unwrap();
+                }) as Responder
+            });
+            answer(&transport, responders);
+        });
+        std::array::from_fn(|_| status.recv_timeout(Duration::from_secs(5)).expect("the answer waits for the transport lock"))
+    }
+
+    #[test]
+    fn a_finished_request_is_answered_without_the_transport_lock() {
+        assert_eq!(answered(|transport, [responder]| finish(transport, 0, STAMP, FileOperation::Read, Ok(None), responder)), [409]);
+    }
+
+    #[test]
+    fn each_canceled_request_is_answered_without_the_transport_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Arc::new(ProjectFiles::prepare(dir.path(), dir.path()).unwrap());
+        let statuses = answered(move |transport, responders: [Responder; 4]| {
+            let mut current = transport.lock();
+            for (slot, responder) in current.files.slots.iter_mut().zip(responders) {
+                slot.next = Some(Job { stamp: STAMP, service: service.clone(), operation: FileOperation::Read, body: Vec::new(), responder });
+            }
+            current.files.cancel_all();
+        });
+        assert_eq!(statuses, [409; 4]);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

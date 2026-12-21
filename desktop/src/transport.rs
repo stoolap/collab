@@ -1,6 +1,7 @@
 //! Commands for the packaged live page. The shell has no terminal to attach.
 
 use std::collections::{HashMap, hash_map::Entry};
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -43,6 +44,7 @@ pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
     window.state::<Windows>().0.read().unwrap_or_else(PoisonError::into_inner).get(window.label()).cloned()
 }
 
+#[derive(Default)]
 pub(crate) struct Transport {
     attach: Option<Attach>,
     current: Mutex<Current>,
@@ -76,9 +78,36 @@ struct Connection {
     attachment_stopped: Channel<()>,
 }
 
+/// The transport lock. The fields drop in this order: the lock ends before the
+/// requests that its holder canceled get their answers.
+pub(crate) struct Held<'a> {
+    current: MutexGuard<'a, Current>,
+    canceled: files::Canceled,
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        self.canceled = std::mem::take(&mut self.current.files.canceled);
+    }
+}
+
+impl Deref for Held<'_> {
+    type Target = Current;
+
+    fn deref(&self) -> &Current {
+        &self.current
+    }
+}
+
+impl DerefMut for Held<'_> {
+    fn deref_mut(&mut self) -> &mut Current {
+        &mut self.current
+    }
+}
+
 impl Transport {
-    pub(crate) fn lock(&self) -> MutexGuard<'_, Current> {
-        self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    pub(crate) fn lock(&self) -> Held<'_> {
+        Held { current: self.current.lock().unwrap_or_else(PoisonError::into_inner), canceled: files::Canceled::default() }
     }
 }
 

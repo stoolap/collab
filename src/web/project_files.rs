@@ -44,7 +44,8 @@ pub struct ProjectFiles {
 }
 
 impl ProjectFiles {
-    pub(crate) fn prepare(root: &Path, data: &Path) -> io::Result<Self> {
+    /// Open the project at `root`. Attachments go to a private directory in `data`.
+    pub fn prepare(root: &Path, data: &Path) -> io::Result<Self> {
         Ok(Self { root: root.canonicalize()?, attachments: attachment::prepare(data)?, closed: AtomicBool::new(false), write: Mutex::new(()) })
     }
 
