@@ -11,3 +11,13 @@
 .cb-dsep, .cb-diff-empty { padding: var(--theme-space-2) var(--theme-space-8); }
 .cb-dsep .fn { margin-inline-start: var(--theme-diff-path-gap); }
 .cb-dgrp { content-visibility: auto; contain-intrinsic-height: auto calc(64 * var(--cb-lh)); }
+
+.cb-main .cb-step-tool .cb-tool-body .cb-diff {
+  border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small); overflow: hidden;
+}
+.cb-main .cb-step-tool .cb-tool-body .cb-dl:is(.add, .del) { box-shadow: inset var(--theme-space-2) 0 var(--change); }
+@media (width <= 540px) {
+  .cb-main .cb-step-tool .cb-tool-body .cb-diff.nowrap .cb-diff-lines { width: auto; }
+  .cb-main .cb-step-tool .cb-tool-body .cb-diff.nowrap .cb-dt { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .cb-main .cb-step-tool .cb-tool-body .cb-diff.nowrap .cb-dr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -13,6 +13,16 @@ export const toolCopyRecords = [
   }]] } },
 ];
 
+const longCommand = `cargo nextest run ${Array.from({ length: 12 }, (_, i) => `--package example-${i}`).join(" ")}`;
+function trailCopyRecords() {
+  const records = structuredClone(toolCopyRecords);
+  const main = records[1].body.ops[0][4];
+  const [call] = main.c[0].c;
+  Object.assign(call.p, { target: longCommand, actor: { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 } });
+  main.c = [call, { id: "reply", k: "text", p: { text: "The check finished." } }];
+  return records;
+}
+
 export async function verifyToolCopy({ evaluate, send, capture, shots }, { harness }) {
   const dimensions = (width, touch = false) => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 2, mobile: touch });
   const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -21,7 +31,7 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
   };
-  const draw = dark => evaluate(`drawKind(${JSON.stringify(toolCopyRecords)}, ${dark}, 300, { reader: true })`);
+  const draw = (dark, records = toolCopyRecords) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 300, { reader: true })`);
   await evaluate(`window.toolHead = id => document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="' + id + '"] .cb-tool-head');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => {
       if (window.refuseToolCopy) throw new Error('Refused'); window.copiedTool = text;
@@ -36,7 +46,8 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
       offset: [(glyph.left + glyph.right - rect.left - rect.right) / 2, (glyph.top + glyph.bottom - rect.top - rect.bottom) / 2],
       border: style.borderTopWidth, fill: style.backgroundColor, opacity: style.opacity, pointer: style.pointerEvents,
       icon: button.querySelector('svg')?.innerHTML, title: button.title, name: button.getAttribute('aria-label'),
-      focus: button.matches(':focus-visible') && style.outlineStyle !== 'none', expanded: head.getAttribute('aria-expanded') };
+      focus: button.matches(':focus-visible') && style.outlineStyle !== 'none', commandTip: target.title,
+      truncated: target.scrollWidth > target.clientWidth, expanded: (head.querySelector('.cb-work-line') ?? head).getAttribute('aria-expanded') };
   })()`);
   const centered = ({ offset }) => assert.ok(offset.every(delta => Math.abs(delta) <= 0.5), `command Copy icon offset: ${offset}`);
   const result = label => evaluate(`(async () => {
@@ -95,17 +106,39 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
     assert.equal(await result("Copy failed"), "Copy failed");
     assert.equal((await inspect("done")).expanded, rest.expanded);
 
-    await dimensions(360, true);
+    const trail = trailCopyRecords();
+    await dimensions(390);
+    await evaluate(`window.refuseToolCopy = false;`);
+    await draw(true, trail);
+    const clipped = await inspect("done");
+    assert.equal(clipped.truncated, true);
+    assert.equal(clipped.commandTip, longCommand);
+    assert.deepEqual([clipped.row.rect.width, clipped.row.rect.height], [24, 24]);
+    await click(clipped.point);
+    assert.equal(await result("Copied"), "Copied");
+    assert.equal(await evaluate(`copiedTool`), longCommand);
+    assert.deepEqual((await inspect("done")).row, clipped.row);
+    if (shots) await capture("a2-command-copy-390-dark");
+    await evaluate(`window.refuseToolCopy = true; toolHead('done').querySelector('.cb-work-line').focus()`);
+    await harness("key", "Tab");
+    assert.ok((await inspect("done")).focus);
+    await harness("key", "Enter");
+    assert.equal(await result("Copy failed"), "Copy failed");
+    assert.deepEqual((await inspect("done")).row, clipped.row);
+    assert.equal((await inspect("done")).expanded, "false");
+
+    await dimensions(390, true);
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
     await evaluate(`window.refuseToolCopy = false; window.copiedTool = null;`);
-    await draw(false);
+    await draw(false, trail);
     const touch = await inspect("done");
+    assert.equal(touch.truncated, true);
     assert.equal(touch.opacity, "1");
     assert.equal(touch.row.rect.width, 24);
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch.point] });
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     assert.equal(await result("Copied"), "Copied");
-    assert.equal(await evaluate(`copiedTool`), "cargo check");
+    assert.equal(await evaluate(`copiedTool`), longCommand);
     assert.equal((await inspect("done")).expanded, touch.expanded);
   } finally {
     await evaluate(`delete navigator.clipboard`);

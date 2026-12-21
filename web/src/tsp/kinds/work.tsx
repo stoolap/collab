@@ -161,11 +161,12 @@ const Target = memo(function Target({ kind, value }: { kind: string; value: unkn
 
 const approvalLabel: Readonly<Record<string, string>> = { once: "Allowed once", session: "Allowed this session", always: "Always allowed", denied: "Denied" };
 
-function CopyCommand({ command, canAct }: { command: string; canAct: NodeView["canAct"] }) {
+function CopyToolText({ value, canAct, output = false }: { value: string; canAct: NodeView["canAct"]; output?: boolean }) {
   const { copy, label, write } = useClipboard();
+  const action = output ? "Copy output" : "Copy command";
   return <>
-    <button type="button" className="cb-tool-copy cb-icon-action" aria-label="Copy command" title="Copy command" data-result={copy}
-      {...ownClick({ onClick: () => { if (canAct()) write(command); } })}>
+    <button type="button" className={classes(output ? "cb-tool-output-copy" : "cb-tool-copy", "cb-icon-action")} aria-label={action} title={action} data-result={copy}
+      {...ownClick({ onClick: () => { if (canAct()) write(value); } })}>
       <Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"} />
     </button>
     <span className="cb-tool-copy-result" role="status">{label}</span>
@@ -193,13 +194,17 @@ function Tool(view: NodeView) {
   const showAction = (button: Record<string, unknown>) => typeof button.id === "string" && (!work || button.id !== "toggle");
   const hasActions = actions.some(showAction);
   const approved = pick(p.approved, Object.keys(approvalLabel));
+  const deniedOutput = view.useNodeValue(step && status === "error" && approved === "denied" ? `${node.id}.out` : "", item => {
+    const value = item?.kind === "ansi" ? text(item.props.text) : undefined;
+    return value?.trim() === "Denied" ? value : undefined;
+  });
   const inline = p.frame === "inline";
   const preview = object(p.preview) ? p.preview : {};
   const preparing = preparingWrite(node);
-  const tail = number(preview.tail);
-  const limit = tail ?? number(preview.lines) ?? 0;
+  const tail = deniedOutput === undefined ? number(preview.tail) : undefined;
+  const limit = deniedOutput === undefined ? tail ?? number(preview.lines) ?? 0 : 0;
   // Opening a folded work row also opens its body, unless it has a line preview.
-  const showOutput = !limit && (p.preview !== "children" && attrs.className?.includes(" cb-work-open") ||
+  const showOutput = deniedOutput === undefined && !limit && (p.preview !== "children" && attrs.className?.includes(" cb-work-open") ||
     target === "command" && attrs.className?.includes(" cb-work-now") && (live || status === "error"));
   const fold = useFold(view, showOutput);
   const body = useRef<HTMLDivElement>(null);
@@ -287,7 +292,7 @@ function Tool(view: NodeView) {
         {status === "cancelled" && <span className="cb-tool-st" aria-label="Cancelled">⊘</span>}
       </>}
       {fold.enabled && !work && <span className="cb-chev" aria-hidden="true" />}
-      {command && !hasActions && <CopyCommand command={command} canAct={canAct} />}
+      {command && !hasActions && <CopyToolText value={command} canAct={canAct} />}
       {hasActions && <span className="cb-tool-acts">{actions.map(button => {
         const id = showAction(button) ? text(button.id) : undefined;
         if (id === undefined) return null;
@@ -304,7 +309,9 @@ function Tool(view: NodeView) {
       })}</span>}
     </div>
     {status === "ask" && !waiting && <ToolApproval view={view} look={confirm} />}
-    {tail !== undefined && more}<div className="cb-tool-body" ref={body} hidden={hidden}><HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
+    {tail !== undefined && more}<div className="cb-tool-body" ref={body} hidden={hidden}>
+      {deniedOutput !== undefined && !fold.closed && <CopyToolText value={deniedOutput} canAct={canAct} output />}
+      <HiddenDiff.Provider value={hideDiff}>{children}</HiddenDiff.Provider></div>{tail === undefined && more}
   </div>;
 }
 

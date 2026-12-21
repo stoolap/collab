@@ -99,10 +99,15 @@
 .cb-tool-acts { display: flex; gap: var(--theme-space-4); }
 .cb-tool-head:not(:hover, :focus-within) > .cb-tool-acts,
 .cb-tool-head:not(:hover, :focus-within, :has(> .cb-tool-copy)) > .cb-tool-time.fast { display: none; }
-.cb-tool-copy[data-result="failed"] { color: var(--work-bad); }
+.cb-step-tool .cb-tool-copy, .cb-tool-output-copy {
+  inline-size: var(--theme-icon-action-touch-size); block-size: var(--theme-icon-action-touch-size);
+}
+.cb-tool-body:has(> .cb-tool-output-copy) { position: relative; }
+.cb-tool-output-copy { position: absolute; inset-block-start: var(--theme-space-3); inset-inline-end: var(--theme-space-10); z-index: 1; }
+:is(.cb-tool-copy, .cb-tool-output-copy)[data-result="failed"] { color: var(--work-bad); }
 .cb-tool-copy-result { position: absolute; clip-path: inset(50%); pointer-events: none; }
 .cb-tool.collapsed > .cb-tool-head:has(> .cb-tool-copy) > .cb-tool-target { flex: 1 1 0; }
-.cb-tool.collapsed > .cb-tool-head:has(> .cb-tool-copy) > .cb-tool-sp { flex: none; margin-inline-start: auto; }
+.cb-tool:is(.collapsed, .cb-step-tool) > .cb-tool-head:has(> .cb-tool-copy) > .cb-tool-sp { flex: none; margin-inline-start: auto; }
 @media (hover: hover) and (not (any-pointer: coarse)) {
   .cb-tool-head:not(:hover, :focus-within) > .cb-tool-copy:not([data-result]),
   .cb-tool:not(.cb-work-now) > .cb-tool-head:has(> .cb-tool-copy):not(:hover, :focus-within) > .cb-tool-time.fast { opacity: 0; pointer-events: none; }
@@ -119,6 +124,9 @@
 .cb-tool-body:not([hidden], :empty) { padding-block-end: var(--theme-space-6); }
 .cb-tool-body[hidden], .cb-agent-kids[hidden] { display: none; }
 .cb-tool-body > :is(.cb-tool, .cb-card, .cb-code, .cb-diff) { border: 0; background: none; }
+.cb-main .cb-step-tool:not(.collapsed) > .cb-tool-body > .cb-ansi {
+  border-radius: var(--theme-radius-small); background: var(--theme-inset-fill); padding: var(--theme-space-4) var(--theme-space-8);
+}
 .cb-tool-body > :is(.cb-card, .cb-code) :is(.cb-card-head .cb-chip, .cb-code-head) { display: none; }
 .cb-tool.inline > .cb-tool-body { border-inline-start: 1px solid var(--theme-line); margin-inline-start: var(--theme-space-6); }
 .cb-tool.clamped > .cb-tool-body { max-height: var(--cb-clamp); overflow: hidden; }

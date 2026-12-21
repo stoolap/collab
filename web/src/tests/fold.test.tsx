@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "@testing-library/react";
+import { act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
 import recording from "../../fixtures/kinds/work-fold.jsonl?raw";
@@ -27,6 +27,29 @@ test("a work run times the answer, adds the lines and leaves its opening thought
   expect(node("edit")).toBe(edit);
   expect(edit.querySelector(".cb-tool-body")?.hasAttribute("hidden")).toBe(true);
   expect(sent).toHaveLength(sentBefore);
+});
+
+test("Native, Raw and output Copy keep their tool open", async () => {
+  const { frame, node, sent } = fixture(recording);
+  frame(2, [["add", "output", "test", null, { id: "output", k: "block", c: [
+    { id: "native", k: "text", p: { text: "Test summary" } },
+    { id: "output.raw", k: "ansi", p: { text: "\u001b[32m25 passed\u001b[0m" } },
+  ] }]]);
+  const user = userEvent.setup();
+  const tool = node("test");
+  const line = tool.querySelector(".cb-work-line")!;
+  const count = sent.length;
+  await user.click(line);
+  const button = (name: string) => within(node("output")).getByRole("button", { name });
+  expect(node("output").dataset.view).toBe("native");
+  await user.click(button("Raw"));
+  expect(node("output").dataset.view).toBe("raw");
+  await user.click(button("Copy output"));
+  expect(await navigator.clipboard.readText()).toBe("25 passed");
+  await user.click(button("Native"));
+  expect(node("output").dataset.view).toBe("native");
+  expect(line.getAttribute("aria-expanded")).toBe("true");
+  expect(sent).toHaveLength(count);
 });
 
 test("the Command use card stays visible after a collapsed tool step", () => {

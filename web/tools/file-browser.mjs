@@ -24,7 +24,8 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     text: `Read \`${rootPath}/build.rs:612:4\`, docs/README.md and [this file](build.rs:12). Not \`/outside/build.rs\` or \`../build.rs\`.
 
 Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.`,
-  } }] }, { id: "file-tool", k: "tool", p: { name: "read", target: "build.rs:7-20,88-", targetKind: "path", status: "done" } });
+  } }] }, { id: "file-tool", k: "tool", p: { name: "read", target: "build.rs:7-20,88-", targetKind: "path", status: "done", collapsible: true, collapsed: true },
+    c: [{ id: "file-tool-output", k: "ansi", p: { text: "Build file contents" } }] });
   const plainNames = ["önce/sonra", "and/or", "light/dark", "açık/koyu", "Web/Tern", "istek/girdi", "origin/main", "collab/fable",
     "v.s", "e.g", "i.e", "vb.dir", "Node.js", "chat.css"];
   scene[1].body.ops[0][4].c.push({ id: "slash-note", k: "message", p: { author: "Member" }, c: [{ id: "slash-prose", k: "md", p: {
@@ -147,7 +148,16 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       [`${rootPath}/build.rs:612:4`, "docs/README.md", "build.rs:12", "missing.txt", "build.rs:7-20,88-", ...knownFiles]);
     await openLink(`${rootPath}/build.rs:612:4`, 612);
     await openLink("build.rs:12", 12);
+    const toolLine = node('[data-id="file-tool"] .cb-work-line');
+    const toolExpanded = () => evaluate(`${toolLine}.getAttribute('aria-expanded')`);
+    assert.equal(await toolExpanded(), "false");
     await openLink("build.rs:7-20,88-", 7);
+    assert.equal(await toolExpanded(), "false", "opening the path and returning to it does not open the tool");
+    await evaluate(`${toolLine}.focus()`);
+    await harness("key", "Enter");
+    assert.equal(await toolExpanded(), "true");
+    await openLink("build.rs:7-20,88-", 7);
+    assert.equal(await toolExpanded(), "true", "opening the path does not close the tool");
     await clickKind('.cb-file-link[title="docs/README.md"]');
     await wait(`${node(".cb-file-viewer h1")}?.textContent === 'Paper Kite'`);
     await harness("key", "Escape");

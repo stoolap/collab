@@ -273,6 +273,49 @@ export async function verifyWorkThoughts({ evaluate, send, corpus, shots, captur
   console.log("Chromium: thoughts fold in place, notices keep their own node, and the report, steps sheet and read-only checklist stay separate");
 }
 
+export async function verifyDeniedOutput({ evaluate, send, corpus, shots, capture }, { clickKind, harness }) {
+  const records = readJsonl(join(corpus, "browser-work-actors.jsonl")).filter(record => record.dir === "out" && record.verb !== "x");
+  const frame = records.find(record => record.verb === "f");
+  const main = frame.body.ops.find(op => op[0] === "add" && op[1] === "main")[4];
+  const denied = main.c.find(node => node.p?.approved === "denied");
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const selector = `[data-id=${JSON.stringify(denied.id)}]`;
+  const find = child => `${root}.querySelector(${JSON.stringify(`${selector} ${child}`)})`;
+  const line = find(".cb-work-line");
+  const body = find(".cb-tool-body");
+  const raw = find(".cb-ansi");
+  const expanded = () => evaluate(`${line}.getAttribute('aria-expanded')`);
+  const draw = dark => evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true, height: 760, liveMemberBar: true })`);
+  const key = async name => { await harness("key", name); await evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`); };
+  await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.copiedOutput = text; } } });`);
+  try {
+    for (const [width, dark] of [[1440, false], [1440, true], [390, true]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
+      await draw(dark);
+      assert.equal(await evaluate(`${find(".cb-step-state")}.textContent`), "Denied");
+      assert.equal(await evaluate(`${body}.checkVisibility()`), false, "a closed denied call does not repeat its state");
+      assert.equal(await expanded(), "false");
+      await evaluate(`${line}.focus()`);
+      await key("Enter");
+      assert.equal(await evaluate(`${raw}.innerText`), "Denied");
+      assert.equal(await evaluate(`${root}.activeElement === ${line}`), true);
+      await clickKind(`${selector} button[aria-label="Copy output"]`);
+      assert.equal(await evaluate("window.copiedOutput"), "Denied");
+      assert.equal(await expanded(), "true");
+      if (shots) await capture(`a2-denied-output-${width}-${dark ? "dark" : "light"}`);
+    }
+    denied.c.find(node => node.k === "ansi").p.text = "Denied\nThe checkout did not change.";
+    await draw(true);
+    assert.equal(await expanded(), "false");
+    assert.equal(await evaluate(`${raw}.checkVisibility()`), true, "a longer refusal still has its ordinary output preview");
+    assert.match(await evaluate(`${raw}.innerText`), /The checkout did not change/);
+  } finally {
+    await evaluate(`delete navigator.clipboard`);
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  }
+  console.log("Chromium: a Denied echo has no closed preview; the separate detail still opens and copies");
+}
+
 export async function verifyWorkPermission({ evaluate, send, corpus, shots, capture }, { clickKind }) {
   const records = readJsonl(join(corpus, "browser-work-permission.jsonl"));
   const open = records.find(record => record.dir === "out" && record.verb === "o");

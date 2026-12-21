@@ -192,6 +192,32 @@ export async function verifyRecordedChanges({ evaluate, send, capture, shots }, 
   })()`);
   assert.deepEqual(narrow, { stacked: true, fits: true }, "360 px: the files sit over the diff and only the diff scrolls sideways");
   await key("Escape");
+
+  await viewport(390);
+  const wrapped = longRecording(2);
+  const inlineEdit = wrapped.at(-1).body.ops[0][4].c[1];
+  const [inlineDiff] = inlineEdit.c;
+  Object.assign(inlineEdit.p, { title: "Edit", actor: { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 } });
+  const changed = ["  const old = " + "previous".repeat(9) + ";", "  const next = " + "updated".repeat(10) + ";"];
+  Object.assign(inlineDiff.p, { wrap: false, hunks: [{ oldStart: 12, newStart: 31, lines: ["-" + changed[0], "+" + changed[1]] }] });
+  await draw(wrapped, true);
+  await mouse('[data-id="edit"] .cb-work-line');
+  await settle();
+  const inline = await evaluate(`(() => {
+    const body = ${root}.querySelector('[data-id="edit"] .cb-diff-body');
+    const lines = [...body.querySelectorAll('.cb-dl')];
+    return { rows: lines.map(row => [row.querySelector('.cb-dg').textContent, row.querySelector('.cb-dt').textContent,
+      row.clientHeight > parseFloat(getComputedStyle(row).lineHeight)]), fits: body.scrollWidth <= body.clientWidth };
+  })()`);
+  assert.deepEqual(inline, { rows: [["12", changed[0], true], ["31", changed[1], true]], fits: true },
+    "390 px: inline changes wrap completely and keep their two source line numbers");
+  if (shots) await capture("a2-inline-diff-390-dark");
+  await mouse(".cb-changes-stat");
+  await settle();
+  assert.ok(await evaluate(`${root}.querySelector('dialog.cb-changes').open`));
+  assert.equal(await evaluate(`${root}.querySelector('[data-id="edit"] .cb-work-line').getAttribute('aria-expanded')`), "true");
+  await key("Escape");
+
   await viewport(1100);
   for (const dark of [false, true]) {
     await draw(moveRecording(), dark);
