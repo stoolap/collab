@@ -1033,6 +1033,30 @@ fn browser_closing_notes(cols: u32) -> App {
     app
 }
 
+/// The stream's end as #39854 showed it: a member's turn ended and three of
+/// its background jobs still run. With `working`, another member works.
+fn browser_activity_end(working: bool) -> App {
+    use super::super::super::Kind;
+    use crate::tui::AgentEvent;
+    let mut app = App::offline(&["carbon", "luna"]);
+    app.surface.browser = true;
+    app.surface.cols = 180;
+    // Enough rows to fill the page, so the activity row follows the last one.
+    for n in 0..12 {
+        let i = app.entry("carbon", Some(0), Kind::Text, format!("Report check {n} runs in the background."), String::new());
+        app.entries[i].at = "14:17".into();
+    }
+    let i = app.entry("carbon", Some(0), Kind::Info, "turn ended".into(), "1 tool call".into());
+    app.entries[i].topic = "receipt".into();
+    app.entries[i].at = "14:17".into();
+    app.agent_event(0, AgentEvent::Jobs((0..3).map(|i| (i.to_string(), format!("Check report {i}"))).collect()));
+    if working {
+        app.agents[1].status = Status::Working;
+        app.agents[1].since = Some(Instant::now());
+    }
+    app
+}
+
 /// Review cards as #39620 showed them: a finished task with a shot, a
 /// long one-paragraph note and its accept lines, a sent-back task with two
 /// findings and two checked lines, and a sent-back task with one line.
@@ -1409,6 +1433,11 @@ fn sdk_web_screen_corpus() {
         let app = browser_closing_notes(cols);
         let log = record_view(&temp.path().join(name), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
         save(name, log, "https://example.invalid/detail");
+    }
+    for (name, working) in [("browser-activity-end", false), ("browser-activity-end-working", true)] {
+        let app = browser_activity_end(working);
+        let log = record_view(&temp.path().join(name), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+        save(name, log, "background-jobs");
     }
     for (name, cols) in [("browser-review-cards", 180), ("browser-review-cards-phone", 48)] {
         save(name, record_review_cards(&temp.path().join(name), true, cols), "collab.view.review.sent-back");

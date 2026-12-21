@@ -362,6 +362,11 @@
       padding-inline: var(--theme-space-12);
       margin-inline-start: calc(var(--theme-space-8) - var(--theme-space-6));
     }
+    /* With no working mark before it, its icon starts under the turn's end mark and its capsule at the column's edge. */
+    > .cb-background-jobs:first-child .cb-background-mark {
+      padding-inline-start: var(--theme-space-6);
+      margin-inline-start: calc(-1 * var(--theme-space-4));
+    }
     :is([data-role="collab.view.working.label"], [data-role="collab.view.working.sep"], [data-role="collab.view.hud.progress"] > .cb-text, .cb-background-mark) {
       font-size: var(--theme-stream-activity-size); line-height: var(--theme-stream-activity-line);
     }
@@ -380,6 +385,7 @@
     [data-role="collab.view.working.sep"] { display: none; }
     /* The bars and the count name the jobs; the list icon gives its room to the working count. */
     .cb-background-mark { gap: var(--theme-space-4); padding-inline: var(--theme-space-4); > svg { display: none; } }
+    > .cb-background-jobs:first-child .cb-background-mark { margin-inline-start: calc(var(--theme-space-6) - 2 * var(--theme-space-4)); }
     .cb-background-failure-label { display: block; text-align: end; }
     > :has(> [data-role="collab.view.hud.progress"]) {
       /* Reserve the detail-font timer, the bar and the gaps, not the long label. */

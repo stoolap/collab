@@ -7,6 +7,51 @@ import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
+export async function verifyActivityEnd({ evaluate, send, corpus, shots, capture }) {
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  // #39854: with no working mark, the jobs mark starts where the turn's end mark above starts.
+  const rows = {};
+  for (const width of [1440, 390]) for (const working of [false, true]) for (const dark of width === 1440 ? [false, true] : [true]) {
+    const name = `activity-end-${width}-${working ? "working" : "idle"}-${dark ? "dark" : "light"}`;
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, working ? "browser-activity-end-working" : "browser-activity-end"))}, null, ${dark}, true, { liveMemberBar: true })`);
+    await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+    const row = await evaluate(`(() => {
+      const main = ${root}.querySelector('.cb-main'), activity = main.querySelector(':scope > [data-role="collab.view.stream.activity"]');
+      const box = el => el.getBoundingClientRect(), last = [...main.children].filter(el => el !== activity && box(el).height > 0).at(-1);
+      const shown = el => el && el.checkVisibility() && box(el).width > 0;
+      const mark = activity.querySelector('.cb-background-mark'), first = [...mark.children].find(shown);
+      const end = [...last.querySelectorAll('svg, img')].find(shown);
+      const area = box(mark), column = box(main);
+      return { gap: Math.round(box(activity).top - box(last).bottom), endLeft: Math.round(box(end).left), markLeft: Math.round(box(first).left),
+        lead: activity.firstElementChild === mark.closest('.cb-background-jobs'), area: [Math.round(area.width), Math.round(area.height)],
+        inColumn: area.left >= column.left - 0.5, working: activity.querySelector('[data-role="collab.view.working"]') ? Math.round(area.left - box(activity.querySelector('[data-role="collab.view.working"]')).right) : null };
+    })()`);
+    console.log(`Chromium: ${name}`, JSON.stringify(row));
+    if (shots) await capture(name);
+    rows[name] = row;
+    if (!working) {
+      assert.ok(row.lead && Math.abs(row.markLeft - row.endLeft) <= 1, `${name}: the jobs mark starts under the turn's end mark: ${JSON.stringify(row)}`);
+      assert.ok(row.inColumn, `${name}: the jobs mark's capsule stays inside the stream column`);
+      if (width === 1440 && dark) {
+        // A click opens the jobs list over the mark, and the open capsule stays in the column.
+        await evaluate(`${root}.querySelector('.cb-background-mark').click()`);
+        await evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+        const open = await evaluate(`(() => { const mark = ${root}.querySelector('.cb-background-mark'), pop = ${root}.querySelector('.cb-background-pop');
+          return { expanded: mark.getAttribute('aria-expanded'), above: !!pop && pop.getBoundingClientRect().bottom <= mark.getBoundingClientRect().top + 0.5,
+            fill: getComputedStyle(mark).backgroundColor }; })()`);
+        assert.ok(open.expanded === "true" && open.above && open.fill !== "rgba(0, 0, 0, 0)", `${name}: the jobs list opens above the mark: ${JSON.stringify(open)}`);
+        if (shots) await capture(`${name}-open`);
+      }
+    }
+  }
+  for (const width of [1440, 390]) {
+    const idle = rows[`activity-end-${width}-idle-dark`], busy = rows[`activity-end-${width}-working-dark`];
+    assert.equal(idle.gap, busy.gap, `${width}: the activity row keeps its gap with and without the working mark`);
+    assert.ok(idle.area[1] === busy.area[1] && busy.area[0] - idle.area[0] <= 6, `${width}: the jobs mark keeps its click area: ${idle.area} and ${busy.area}`);
+  }
+}
+
 export async function verifyReviewCards({ evaluate, send, corpus, shots, capture }) {
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 1400, deviceScaleFactor: 1, mobile: false });

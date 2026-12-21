@@ -19,7 +19,7 @@ import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { verifyInboxSearch, verifyInboxSearchKeys, verifyWebKitInboxGeometry } from "./inbox-search-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
-import { verifyClosingNotes, verifyReviewCards, verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
+import { verifyActivityEnd, verifyClosingNotes, verifyReviewCards, verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
 import { verifySignalCards } from "./notice-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
@@ -272,6 +272,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
   else {
     if (run("styles")) await verifyContent(evaluate);
     if (run("layout")) {
+      await verifyActivityEnd(ctx);
       await verifyReviewCards(ctx);
       await verifyClosingNotes(ctx);
       await verifyWelcomeNotice(ctx);
