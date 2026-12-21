@@ -4,7 +4,7 @@
   "app": {
     "windows": [{ "label": "main", "title": "Collab", "url": "shell.html", "width": 1000, "height": 700, "create": false }],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc:",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' ipc: collab-files://localhost; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
       "capabilities": []
     }
   }

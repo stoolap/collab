@@ -37,12 +37,17 @@ pub(super) struct State {
     pub(super) waited: Option<Instant>,
     pub(super) skill_menu: std::cell::RefCell<super::skill_commands::Menu>,
     pub(super) web: Option<browser_link::Link>,
+    pub(super) local_files: Option<Control>,
     review_draft: Option<review::Selection>,
 }
 
 impl State {
-    pub(super) fn with_web(web: Option<browser_link::Link>) -> Self {
-        Self { web, ..Self::default() }
+    pub(super) fn with_web(web: Option<browser_link::Link>, local_files: Option<Control>) -> Self {
+        Self { web, local_files, ..Self::default() }
+    }
+
+    pub(super) fn is_attachment(&self, path: &Path) -> bool {
+        self.web.as_ref().is_some_and(|web| web.is_attachment(path)) || self.local_files.as_ref().is_some_and(|local| local.is_attachment(path))
     }
 }
 
@@ -678,6 +683,9 @@ impl App {
     pub(super) fn stop_named(&mut self, named: &[String]) {
         if let Some(web) = &self.commands.web {
             web.stop_attachment();
+        }
+        if let Some(local) = &self.commands.local_files {
+            local.file_event(FileEvent::Cancel);
         }
         self.hub.stop_question_calls(named);
         if named.iter().any(|n| n == "all") {

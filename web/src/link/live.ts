@@ -1,6 +1,6 @@
 import { answerProof, nonce, proofHex, protocol } from "./proof";
 
-export type AttachmentAccess = { token: string; max_bytes: number };
+export type AttachmentAccess = { token: string; max_bytes: number; post?: (path: string, options: RequestInit) => Promise<Response> };
 export type LiveStatus = "connecting" | "retrying" | "code" | "wrong" | "expired" | "ended" | "other-tab";
 
 export type LiveEvents = {

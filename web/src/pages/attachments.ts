@@ -1,5 +1,5 @@
 import type { AttachmentAccess } from "../link/live";
-import { localPost } from "../link/local-post";
+import { filePost } from "../link/local-post";
 import AttachmentWorker from "./attachment-worker?worker";
 
 export class Attachments {
@@ -43,8 +43,8 @@ export class Attachments {
         try {
           const image = await prepare(file, grant.max_bytes, signal);
           if (!valid()) break;
-          const reply = await fetch("/attachment", {
-            ...localPost, credentials: "omit", signal, body: image,
+          const reply = await filePost(grant, "/attachment", {
+            credentials: "omit", signal, body: image,
             headers: { "X-Collab-Attachment": grant.token },
           });
           if (!reply.ok) {

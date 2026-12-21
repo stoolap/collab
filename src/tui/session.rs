@@ -3,7 +3,7 @@ use super::*;
 mod decisions;
 mod instance;
 pub use decisions::{Decisions, FirstCommitDecision, FirstCommitMissing, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
-pub use instance::{Control, Instance, Outcome, Prepared, Screen as InstanceScreen};
+pub use instance::{Control, FileEvent, Instance, Outcome, Prepared, Screen as InstanceScreen};
 
 pub struct BrowserOptions {
     pub headless: bool,
@@ -117,8 +117,11 @@ fn begin(
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
     control.listen(tx.clone());
-    let (link, web) = match screen {
-        Screen::Plain(web) => (None, Some(web)),
+    let (link, web, local_files) = match screen {
+        Screen::Plain(web) => {
+            control.prepare_files(&paths)?;
+            (None, Some(web), control.project_files().map(|_| control.clone()))
+        }
         Screen::Browser { restart, allowed, port, .. } if headless || tsp.is_some() => {
             let start = headless || restart.is_some();
             let mut link = browser_link::Link::new(headless, restart);
@@ -128,9 +131,9 @@ fn begin(
                 link.request(&paths.data, Some(tx.clone()))?;
             }
             let web = link.inbox.clone();
-            (Some(link), Some(web))
+            (Some(link), Some(web), None)
         }
-        _ => (None, None),
+        _ => (None, None, None),
     };
 
     let (post_tx, post_rx) = mpsc::channel::<Posted>();
@@ -216,7 +219,7 @@ fn begin(
         ask_calls: HashMap::new(),
         denied: HashSet::new(),
         shells: Vec::new(),
-        commands: commands::State::with_web(link),
+        commands: commands::State::with_web(link, local_files),
         asks: VecDeque::new(),
         ask_log: Default::default(),
         sign_in: None,

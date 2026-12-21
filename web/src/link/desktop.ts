@@ -1,5 +1,5 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
-import type { LiveEvents } from "./live";
+import type { AttachmentAccess, LiveEvents } from "./live";
 
 const frames = 64, bytes = 8 << 20;
 
@@ -14,7 +14,10 @@ type Session = {
   ackFrame?: number;
   acking: boolean;
   probe?: ReturnType<typeof setInterval>;
+  links: AbortController;
 };
+
+type Connected = { id: number; files?: { text: number; image: number } };
 
 /** The desktop WebView has an app-local transport, not a browser pairing key. */
 export class DesktopLink {
@@ -28,6 +31,7 @@ export class DesktopLink {
     clearTimeout(this.#retry);
     const session: Session = {
       channel: new Channel(), input: [], inputBytes: 0, sending: false, received: 0, confirmed: 0, acking: false,
+      links: new AbortController(),
     };
     this.#session = session;
     session.channel.onmessage = message => {
@@ -37,12 +41,42 @@ export class DesktopLink {
       ++session.received;
       this.#scheduleAck(session);
     };
-    void invoke<number>("terminal_connect", { channel: session.channel }).then(id => {
+    const attachmentStopped = new Channel<null>();
+    attachmentStopped.onmessage = () => { if (this.#session === session) this.events.attachmentStopped?.(); };
+    void invoke<Connected>("terminal_connect", { channel: session.channel, attachmentStopped }).then(({ id, files }) => {
       if (this.#session !== session) return invoke("terminal_disconnect", { id }).catch(() => {});
       session.id = id;
       // Check an idle link too: an interrupted WebView callback can leave a gap in channel delivery.
       session.probe = setInterval(() => { if (!document.hidden) this.#scheduleAck(session, true); }, 1000);
-      this.events.open();
+      const links = (event: MouseEvent) => {
+        if (event.defaultPrevented || (event.type === "auxclick" && event.button !== 1)) return;
+        const anchor = event.composedPath().find(node => node instanceof HTMLAnchorElement);
+        if (!(anchor instanceof HTMLAnchorElement) || !["http:", "https:"].includes(anchor.protocol)) return;
+        event.preventDefault();
+        void invoke("open_external", { id, url: anchor.href }).catch(() => {});
+      };
+      document.addEventListener("click", links, { capture: true, signal: session.links.signal });
+      document.addEventListener("auxclick", links, { capture: true, signal: session.links.signal });
+      if (files) {
+        let sequence = 0;
+        const post = async (path: string, options: RequestInit) => {
+          options.signal?.throwIfAborted();
+          const request = ++sequence;
+          const headers = new Headers(options.headers);
+          headers.set("collab-terminal", String(id));
+          headers.set("collab-request", String(request));
+          const cancel = () => { void invoke("file_cancel", { id, path, sequence: request }).catch(() => {}); };
+          options.signal?.addEventListener("abort", cancel, { once: true });
+          try {
+            return await fetch(`collab-files://localhost${path}`, { ...options, headers, mode: "cors", credentials: "omit" });
+          } finally {
+            options.signal?.removeEventListener("abort", cancel);
+          }
+        };
+        const grant = (max_bytes: number): AttachmentAccess => ({ token: "", max_bytes, post });
+        const images = grant(files.image);
+        this.events.open(images, images, grant(files.text));
+      } else this.events.open();
     }).catch(() => this.#lost(session));
   }
 
@@ -95,6 +129,7 @@ export class DesktopLink {
     const session = this.#session;
     this.#session = undefined;
     if (!session) return;
+    session.links.abort();
     clearInterval(session.probe);
     if (session.ackFrame !== undefined) cancelAnimationFrame(session.ackFrame);
     if (session.id !== undefined) void invoke("terminal_disconnect", { id: session.id }).catch(() => {});

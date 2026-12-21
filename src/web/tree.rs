@@ -11,6 +11,7 @@ use serde::Serialize;
 
 use super::attachment::{Slot, Tab, reject};
 use super::preview::{ReadError, claim, read_file};
+use super::project_files::Reply;
 use super::{Shared, save, wire};
 
 /// The largest text file the viewer gets.
@@ -57,42 +58,41 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
     let Some((reading, path)) = claim(input, shared, id, request, length, slot, Tab::permits_files)? else {
         return Ok(());
     };
-    let path = match locate(root, &path) {
+    let result = view(root, &path, list, || reading.active())?;
+    if reading.active() { result.send(input, request) } else { Ok(()) }
+}
+
+pub(super) fn view(root: &Path, path: &str, list: bool, active: impl Fn() -> bool) -> io::Result<Reply> {
+    let path = match locate(root, path) {
         Ok(path) => path,
-        Err(refusal) => return refuse(input, request, refusal),
+        Err(refusal) => return refusal.reply(),
     };
     if list {
-        let result = list_dir(&path, || reading.active());
-        if !reading.active() {
-            return Ok(());
-        }
-        match result {
-            Ok(listing) => wire::response(input.get_mut(), "200 OK", "application/json", request.site(), &serde_json::to_vec(&listing)?),
-            Err(_) => refuse(input, request, Refusal::Unavailable),
+        match list_dir(&path, &active) {
+            Ok(listing) => Reply::json("200 OK", &listing),
+            Err(_) => Refusal::Unavailable.reply(),
         }
     } else {
-        let result = read_file(&path, FILE_MAX, || reading.active());
-        if !reading.active() {
-            return Ok(());
-        }
-        match result {
+        match read_file(&path, FILE_MAX, &active) {
             Ok(bytes) if text(&bytes) => {
                 // A save names the version it edits, so it cannot overwrite a newer one (save.rs).
                 let version = save::version(&bytes);
-                wire::response_with(input.get_mut(), "200 OK", "text/plain; charset=utf-8", request.site(), &[(save::VERSION_HEADER, &version)], &bytes)
+                Ok(Reply { version: Some(version), ..Reply::bytes("text/plain; charset=utf-8", bytes) })
             }
-            Ok(_) => reject(input, request, "415 Unsupported Media Type", "binary"),
-            Err(ReadError::Size) => reject(input, request, "413 Content Too Large", "size"),
-            Err(ReadError::Unavailable) => refuse(input, request, Refusal::Unavailable),
+            Ok(_) => Reply::error("415 Unsupported Media Type", "binary"),
+            Err(ReadError::Size) => Reply::error("413 Content Too Large", "size"),
+            Err(ReadError::Unavailable) => Refusal::Unavailable.reply(),
         }
     }
 }
 
-pub(super) fn refuse(input: &mut BufReader<TcpStream>, request: &wire::Request, refusal: Refusal) -> io::Result<()> {
-    match refusal {
-        Refusal::Path => reject(input, request, "400 Bad Request", "path"),
-        Refusal::Outside => reject(input, request, "403 Forbidden", "outside"),
-        Refusal::Unavailable => reject(input, request, "404 Not Found", "unavailable"),
+impl Refusal {
+    pub(super) fn reply(self) -> io::Result<Reply> {
+        match self {
+            Self::Path => Reply::error("400 Bad Request", "path"),
+            Self::Outside => Reply::error("403 Forbidden", "outside"),
+            Self::Unavailable => Reply::error("404 Not Found", "unavailable"),
+        }
     }
 }
 

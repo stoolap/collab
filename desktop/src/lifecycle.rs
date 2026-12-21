@@ -12,13 +12,14 @@ use collab::platform::{
     run::Run,
 };
 use collab::runtime::{agents::Options, hub::valid_name};
-use collab::tui::{Control, Instance, InstanceScreen, NeedsDecision};
+use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
 
 use crate::startup::{Answers, Question, View};
 use crate::terminal::Wake;
+use crate::transport;
 
 const STACK: usize = 8 << 20;
 const RESTART: &str = "Reopen Collab to restart this project.";
@@ -100,12 +101,14 @@ impl Lifecycle {
     pub fn open(&self, window: &WebviewWindow, project: io::Result<Option<PathBuf>>) {
         let lifecycle = self.clone();
         let app = window.app_handle().clone();
+        let closing_window = window.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 match lifecycle.close() {
                     Close::Allow => {}
                     Close::Wait(control) => {
                         api.prevent_close();
+                        transport::file_event(&closing_window, FileEvent::Close);
                         if let Some(control) = control {
                             control.stop();
                         }
@@ -161,7 +164,8 @@ impl Lifecycle {
         let mut answers = Answers::default();
         loop {
             let opts = Options { model: None, permission_mode: None, human: human.clone(), resume: Vec::new(), name: None, hub: None };
-            let prepared = Instance::prepare(paths.clone(), names.clone(), opts, setup);
+            let notice = window.clone();
+            let prepared = Instance::prepare(paths.clone(), names.clone(), opts, setup).with_local_files(move |event| transport::file_event(&notice, event));
             {
                 let mut state = self.lock();
                 if state.phase == Phase::Stopping {
@@ -171,11 +175,18 @@ impl Lifecycle {
             }
             match prepared.start(InstanceScreen::Plain(answers.decisions())) {
                 Ok(instance) => {
-                    {
+                    transport::install_files(window, instance.control().project_files());
+                    let running = {
                         let mut state = self.lock();
-                        if state.phase != Phase::Stopping {
+                        let running = state.phase != Phase::Stopping;
+                        if running {
                             state.phase = Phase::Running;
                         }
+                        running
+                    };
+                    if !running {
+                        transport::file_event(window, FileEvent::Close);
+                        return instance.stop().map(|_| End::Exit);
                     }
                     if let Err(error) = navigate(window, "live.html") {
                         let _ = instance.stop();
@@ -212,6 +223,7 @@ impl Lifecycle {
     }
 
     fn finish(&self, window: &WebviewWindow, result: io::Result<End>) {
+        transport::file_event(window, FileEvent::Close);
         let close = {
             let mut state = self.lock();
             state.control = None;

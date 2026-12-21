@@ -1,19 +1,20 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { liveLink } from "../link/live";
+import { projectFiles } from "../link/files";
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, invoke: ipc.invoke }));
 
-const fixture = () => {
+const fixture = (files?: { text: number; image: number }) => {
   vi.useFakeTimers();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
-  vi.stubGlobal("document", { hidden: false });
+  vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn() });
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 16));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
   const channels: { onmessage(bytes: ArrayBuffer): void }[] = [];
-  ipc.invoke.mockImplementation(async (name: string, args) => name === "terminal_connect" ? channels.push(args.channel) : undefined);
-  const events = { status: vi.fn(), open: vi.fn(), bytes: vi.fn(), closed: vi.fn(), key: vi.fn(), reload: vi.fn() };
+  ipc.invoke.mockImplementation(async (name: string, args) => name === "terminal_connect" ? { id: channels.push(args.channel), files } : undefined);
+  const events = { status: vi.fn(), open: vi.fn(), bytes: vi.fn(), closed: vi.fn(), key: vi.fn(), reload: vi.fn(), attachmentStopped: vi.fn() };
   const link = liveLink(new URL("ws://localhost/live"), null, events);
   link.connect();
   return { link, channels, events };
@@ -67,5 +68,29 @@ test("input stays raw and ordered; an expired channel reconnects without reloadi
   channels[0].onmessage(two.buffer);
   channels[1].onmessage(two.buffer);
   expect(events.bytes.mock.calls).toEqual([[one], [two]]);
+  link.dispose();
+});
+
+test("desktop file grants use the current generation and cancel the specific request", async () => {
+  const { link, events } = fixture({ text: 1024, image: 2048 });
+  const fetch = vi.fn(async (_: string, options: RequestInit) => new Promise<Response>((_, reject) => {
+    options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+  }));
+  vi.stubGlobal("fetch", fetch);
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(0);
+  const [attachment, image, files] = events.open.mock.calls[0];
+  expect([attachment.max_bytes, image.max_bytes, files.max_bytes]).toEqual([2048, 2048, 1024]);
+  const controller = new AbortController();
+  const read = projectFiles(files).read("README", controller.signal);
+  const [url, options] = fetch.mock.calls[0];
+  expect(url).toBe("collab-files://localhost/file");
+  expect(options.mode).toBe("cors");
+  expect([...new Headers(options.headers)]).toContainEqual(["collab-terminal", "1"]);
+  controller.abort();
+  await expect(read).rejects.toMatchObject({ name: "AbortError" });
+  expect(ipc.invoke).toHaveBeenCalledWith("file_cancel", { id: 1, path: "/file", sequence: 1 });
+  ipc.invoke.mock.calls.find(([name]) => name === "terminal_connect")?.[1].attachmentStopped.onmessage(null);
+  expect(events.attachmentStopped).toHaveBeenCalledOnce();
   link.dispose();
 });

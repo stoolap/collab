@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+mod file_cases;
+
 #[test]
 fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_question() {
     let lifecycle = Lifecycle::default();
@@ -37,6 +39,7 @@ fn runtime_worker_errors_and_panics_keep_their_text() {
     assert_eq!(panic.to_string(), "Collab runtime panicked: runtime panic");
 }
 
+#[track_caller]
 fn until(mut ready: impl FnMut() -> bool) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !ready() {
@@ -87,6 +90,9 @@ exec sleep 60
     )
     .unwrap();
     fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    if case == "normal" {
+        file_cases::fake_browser(&tools, &home);
+    }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
     let cli = target.join("debug/collab").canonicalize().expect("build the CLI with cargo build --bin collab");
@@ -99,6 +105,7 @@ exec sleep 60
         .env("COLLAB_HOME", &home)
         .env("HOME", &home)
         .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("USER", "robin")
@@ -225,6 +232,9 @@ fn project_process(project: PathBuf) {
                 let settings: serde_json::Value = serde_json::from_str(argument("--settings")).unwrap();
                 assert_eq!(mcp["mcpServers"]["collab"]["command"], cli.to_str().unwrap());
                 assert!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().starts_with(&format!("'{}' hook ", cli.display())));
+                if case == "normal" {
+                    file_cases::exercise(&window, &paths, &case_dir);
+                }
                 if case == "force" {
                     window.eval("for (;;) {};").unwrap();
                     window.close().unwrap();
@@ -248,6 +258,7 @@ fn project_process(project: PathBuf) {
     fs::write(PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("returned"), b"").unwrap();
 }
 
+#[track_caller]
 fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
     let script = format!("if ({condition}) location.hash = '{marker}';");
     until(|| {
@@ -276,7 +287,10 @@ fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
 }
 
 fn submit(window: &WebviewWindow, text: &str) {
-    let body = serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text});
+    send_editor(window, serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text}));
+}
+
+fn send_editor(window: &WebviewWindow, body: serde_json::Value) {
     let packet = serde_json::to_string(&format!("\x1b_tsp;e;{body}\x1b\\")).unwrap();
     window
         .eval(format!(

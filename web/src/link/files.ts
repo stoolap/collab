@@ -1,5 +1,5 @@
 import type { AttachmentAccess } from "./live";
-import { localPost } from "./local-post";
+import { filePost } from "./local-post";
 
 export const projectFolderRole = "collab.project-folder";
 export const projectFolderNode = "dock.line.bar.extras.folder";
@@ -33,7 +33,7 @@ const versionPattern = /^[0-9a-f]{64}$/;
 
 export function projectFiles(access: AttachmentAccess) {
   async function post(endpoint: string, body: unknown, signal?: AbortSignal) {
-    return fetch(endpoint, { ...localPost, cache: "no-store", signal,
+    return filePost(access, endpoint, { cache: "no-store", signal,
       headers: { "Content-Type": "application/json", "X-Collab-Files": access.token }, body: JSON.stringify(body) });
   }
   // A body cut off by the connection throws (a TypeError); only a body that is not JSON reads as no detail.

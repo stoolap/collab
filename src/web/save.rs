@@ -12,7 +12,8 @@ use sha2::{Digest, Sha256};
 
 use super::attachment::{Slot, Tab, reject};
 use super::preview::{ReadError, claim_body, read_file};
-use super::tree::{FILE_MAX, locate, refuse};
+use super::project_files::Reply;
+use super::tree::{FILE_MAX, locate};
 use super::{Shared, auth, wire};
 
 /// The response header of `/file` that names the version of the text it sends.
@@ -63,35 +64,40 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
     let Some((saving, body)) = claim_body(input, shared, id, request, length, Slot::Save, Tab::permits_files)? else {
         return Ok(());
     };
+    let result = edit(root, body, || saving.active(), |from, to| saving.commit(from, to))?;
+    match result.filter(|_| saving.active()) {
+        Some(reply) => reply.send(input, request),
+        None => Ok(()),
+    }
+}
+
+pub(super) fn edit(root: &Path, body: Vec<u8>, active: impl Fn() -> bool, commit: impl FnOnce(&Path, &Path) -> io::Result<()>) -> io::Result<Option<Reply>> {
     let Ok(save) = serde_json::from_slice::<Save>(&body) else {
-        return reject(input, request, "400 Bad Request", "request");
+        return Reply::error("400 Bad Request", "request").map(Some);
     };
     drop(body);
     if save.text.len() as u64 > FILE_MAX {
-        return reject(input, request, "413 Content Too Large", "size");
+        return Reply::error("413 Content Too Large", "size").map(Some);
     }
     // The text is UTF-8 (a JSON string); a NUL anywhere in it makes it binary, not only in a read's probe.
     if save.text.contains('\0') {
-        return reject(input, request, "415 Unsupported Media Type", "binary");
+        return Reply::error("415 Unsupported Media Type", "binary").map(Some);
     }
     let path = match locate(root, &save.path) {
         Ok(path) => path,
-        Err(refusal) => return refuse(input, request, refusal),
+        Err(refusal) => return refusal.reply().map(Some),
     };
-    let result = write(&path, &save.base, save.text.as_bytes(), || saving.active());
-    if !saving.active() {
-        return Ok(());
-    }
+    let result = write(&path, &save.base, save.text.as_bytes(), active, commit);
     let (status, body) = match result {
         Ok(version) => ("200 OK", json!({ "version": version })),
         Err(Failure::Changed(version)) => ("409 Conflict", json!({ "error": "changed", "version": version })),
         Err(Failure::ReadOnly) => ("403 Forbidden", json!({ "error": "readonly" })),
         Err(Failure::Size) => ("413 Content Too Large", json!({ "error": "size" })),
         Err(Failure::Unavailable) => ("404 Not Found", json!({ "error": "unavailable" })),
-        Err(Failure::Stopped) => return Ok(()),
+        Err(Failure::Stopped) => return Ok(None),
         Err(Failure::Write) => ("500 Internal Server Error", json!({ "error": "write" })),
     };
-    wire::response(input.get_mut(), status, "application/json", request.site(), &serde_json::to_vec(&body)?)
+    Reply::json(status, &body).map(Some)
 }
 
 /// The temporary file, removed unless it was renamed over the target.
@@ -108,7 +114,7 @@ impl Drop for Temporary {
 /// Writes `bytes` over the file at the canonical `path` when its text is still the version `base`.
 /// The comparison runs after the temporary file is written, just before the rename, so the window in
 /// which another writer can come between is as short as it can be.
-fn write(path: &Path, base: &str, bytes: &[u8], active: impl Fn() -> bool) -> Result<String, Failure> {
+fn write(path: &Path, base: &str, bytes: &[u8], active: impl Fn() -> bool, commit: impl FnOnce(&Path, &Path) -> io::Result<()>) -> Result<String, Failure> {
     let meta = fs::metadata(path).map_err(|_| Failure::Unavailable)?;
     if !meta.is_file() {
         return Err(Failure::Unavailable);
@@ -131,15 +137,12 @@ fn write(path: &Path, base: &str, bytes: &[u8], active: impl Fn() -> bool) -> Re
     if now != base {
         return Err(Failure::Changed(now));
     }
-    if !active() {
-        return Err(Failure::Stopped);
-    }
     let mut temporary = temporary;
-    let from = temporary.0.take().ok_or(Failure::Write)?;
-    if fs::rename(&from, path).is_err() {
-        temporary.0 = Some(from);
-        return Err(Failure::Write);
+    let from = temporary.0.as_deref().ok_or(Failure::Write)?;
+    if let Err(error) = commit(from, path) {
+        return Err(if error.kind() == io::ErrorKind::ConnectionAborted { Failure::Stopped } else { Failure::Write });
     }
+    temporary.0.take();
     // The rename is on disk once its folder is.
     #[cfg(unix)]
     let _ = File::open(folder).and_then(|folder| folder.sync_all());
@@ -183,9 +186,19 @@ fn writable(path: &Path, meta: &fs::Metadata) -> bool {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::fs;
+    use std::path::Path;
+    use std::{fs, io};
 
-    use super::{Failure, temporary, version, write};
+    use super::{Failure, temporary, version};
+
+    fn write(path: &Path, base: &str, bytes: &[u8], active: impl Fn() -> bool) -> Result<String, Failure> {
+        super::write(path, base, bytes, &active, |from, to| {
+            if !active() {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
+            fs::rename(from, to)
+        })
+    }
 
     fn leftovers(dir: &std::path::Path) -> Vec<String> {
         fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).filter(|name| temporary(name)).collect()

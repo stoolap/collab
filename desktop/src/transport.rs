@@ -7,40 +7,47 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, Wry};
 use tern_sdk::term::Terminal;
 
-use crate::lifecycle::Lifecycle;
 use crate::startup::View;
 use crate::terminal::{ChannelTerminal, Peer, Wake};
+use crate::{files, lifecycle::Lifecycle};
 
 const CLOSED: &str = "Desktop terminal is closed";
 pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sync>;
 
-struct Transport {
+pub(crate) struct Transport {
     attach: Option<Attach>,
     current: Mutex<Current>,
 }
 
 #[derive(Default)]
-struct Current {
-    id: u64,
+pub(crate) struct Current {
+    pub(crate) id: u64,
     connection: Option<Connection>,
     abandoned_bytes: usize,
+    pub(crate) files: files::State,
 }
 
 impl Current {
     fn retire(&mut self) {
+        self.files.retire();
         if let Some(connection) = self.connection.take() {
             self.abandoned_bytes = self.abandoned_bytes.saturating_add(connection.peer.close());
         }
+    }
+
+    pub(crate) fn live(&self, id: u64) -> bool {
+        self.id == id && self.connection.as_ref().is_some_and(|connection| connection.pending.is_none() && connection.peer.is_open())
     }
 }
 
 struct Connection {
     peer: Arc<Peer>,
     pending: Option<(ChannelTerminal, Wake)>,
+    attachment_stopped: Channel<()>,
 }
 
 impl Transport {
-    fn lock(&self) -> MutexGuard<'_, Current> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Current> {
         self.current.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -49,7 +56,7 @@ fn is_app(url: &Url) -> bool {
     url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none() && url.username().is_empty() && url.password().is_none()
 }
 
-fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
+pub(crate) fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
     page(window, "/live.html")
 }
 
@@ -62,7 +69,12 @@ fn page(window: &WebviewWindow, path: &str) -> Result<(), &'static str> {
 }
 
 #[tauri::command]
-fn terminal_connect(window: WebviewWindow, transport: tauri::State<'_, Transport>, channel: Channel) -> Result<u64, String> {
+fn terminal_connect(
+    window: WebviewWindow,
+    transport: tauri::State<'_, Arc<Transport>>,
+    channel: Channel,
+    attachment_stopped: Channel<()>,
+) -> Result<files::Connected, String> {
     authorize(&window)?;
     if transport.attach.is_none() {
         return Err(CLOSED.into());
@@ -70,13 +82,13 @@ fn terminal_connect(window: WebviewWindow, transport: tauri::State<'_, Transport
     let mut state = transport.lock();
     let (peer, terminal, wake) = Peer::new(channel).map_err(|err| err.to_string())?;
     state.retire();
-    state.connection = Some(Connection { peer, pending: Some((terminal, wake)) });
+    state.connection = Some(Connection { peer, pending: Some((terminal, wake)), attachment_stopped });
     state.id += 1;
-    Ok(state.id)
+    Ok(state.files.connected(state.id))
 }
 
 #[tauri::command]
-fn terminal_input(window: WebviewWindow, transport: tauri::State<'_, Transport>, request: Request<'_>) -> Result<(), &'static str> {
+fn terminal_input(window: WebviewWindow, transport: tauri::State<'_, Arc<Transport>>, request: Request<'_>) -> Result<(), &'static str> {
     authorize(&window)?;
     let id = request.headers().get("collab-terminal").and_then(|value| value.to_str().ok()).and_then(|id| id.parse::<u64>().ok());
     let InvokeBody::Raw(bytes) = request.body() else { return Err("Desktop terminal input must be binary") };
@@ -101,20 +113,39 @@ fn terminal_input(window: WebviewWindow, transport: tauri::State<'_, Transport>,
 }
 
 #[tauri::command]
-fn terminal_ack(window: WebviewWindow, transport: tauri::State<'_, Transport>, id: u64, count: u64) -> Result<(), &'static str> {
+fn terminal_ack(window: WebviewWindow, transport: tauri::State<'_, Arc<Transport>>, id: u64, count: u64) -> Result<(), &'static str> {
     authorize(&window)?;
     let state = transport.lock();
     if id == state.id && state.connection.as_ref().is_some_and(|connection| connection.peer.acknowledge(count)) { Ok(()) } else { Err(CLOSED) }
 }
 
 #[tauri::command]
-fn terminal_disconnect(window: WebviewWindow, transport: tauri::State<'_, Transport>, id: u64) -> Result<(), &'static str> {
+fn terminal_disconnect(window: WebviewWindow, transport: tauri::State<'_, Arc<Transport>>, id: u64) -> Result<(), &'static str> {
     authorize(&window)?;
     let mut state = transport.lock();
     if id == state.id {
         state.retire();
     }
     Ok(())
+}
+
+pub(crate) fn file_event(window: &WebviewWindow, event: collab::tui::FileEvent) {
+    let transport = window.state::<Arc<Transport>>();
+    let channel = {
+        let mut current = transport.lock();
+        current.files.cancel_all();
+        if matches!(event, collab::tui::FileEvent::Close) {
+            current.files.service = None;
+        }
+        current.connection.as_ref().map(|connection| connection.attachment_stopped.clone())
+    };
+    if let Some(channel) = channel {
+        let _ = channel.send(());
+    }
+}
+
+pub(crate) fn install_files(window: &WebviewWindow, files: Option<Arc<collab::web::ProjectFiles>>) {
+    window.state::<Arc<Transport>>().lock().files.service = files;
 }
 
 #[tauri::command]
@@ -130,14 +161,20 @@ fn startup_answer(window: WebviewWindow, lifecycle: tauri::State<'_, Lifecycle>,
 }
 
 pub fn builder(builder: tauri::Builder<Wry>, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Builder<Wry> {
-    builder.manage(lifecycle).manage(Transport { attach, current: Mutex::default() }).invoke_handler(tauri::generate_handler![
-        terminal_connect,
-        terminal_input,
-        terminal_ack,
-        terminal_disconnect,
-        startup_view,
-        startup_answer
-    ])
+    builder
+        .manage(lifecycle)
+        .manage(Arc::new(Transport { attach, current: Mutex::default() }))
+        .register_asynchronous_uri_scheme_protocol("collab-files", files::receive)
+        .invoke_handler(tauri::generate_handler![
+            terminal_connect,
+            terminal_input,
+            terminal_ack,
+            terminal_disconnect,
+            files::file_cancel,
+            files::open_external,
+            startup_view,
+            startup_answer
+        ])
 }
 
 pub fn main_window(app: &tauri::App<Wry>) -> tauri::Result<WebviewWindow> {
@@ -146,7 +183,7 @@ pub fn main_window(app: &tauri::App<Wry>) -> tauri::Result<WebviewWindow> {
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
-                window.state::<Transport>().lock().retire();
+                window.state::<Arc<Transport>>().lock().retire();
             }
         })
         .build()
@@ -217,14 +254,14 @@ mod tests {
                             terminal.write(&frame).unwrap();
                         }
                         assert!(until(&mut *terminal, "\"ev\":\"ack\"").contains("\"sf\":\"s1\""));
-                        assert_eq!(window.state::<Transport>().lock().id, id);
+                        assert_eq!(window.state::<Arc<Transport>>().lock().id, id);
                         if id == 1 {
                             leave_pending_channel_payload(&window, &mut *terminal, id);
                             window.reload().unwrap();
                             // `on_page_load` closes the old input even when pagehide does not arrive.
                             until_closed(&mut *terminal, Duration::from_secs(3));
                         } else if id == 2 {
-                            assert!(window.state::<Transport>().lock().abandoned_bytes >= 8000);
+                            assert!(window.state::<Arc<Transport>>().lock().abandoned_bytes >= 8000);
                             assert!(matches!(input(&window, "tauri://localhost/live.html", 1), InvokeResponse::Err(_)));
                             assert!(matches!(input(&window, "https://outside.invalid/", 2), InvokeResponse::Err(_)));
                             assert!(matches!(input(&window, "tauri://localhost/live.html", 2), InvokeResponse::Ok(_)));
@@ -237,7 +274,7 @@ mod tests {
                         } else {
                             // The same probes keep an idle connection open past the delivery deadline.
                             thread::sleep(Duration::from_secs(6));
-                            assert_eq!(window.state::<Transport>().lock().id, id);
+                            assert_eq!(window.state::<Arc<Transport>>().lock().id, id);
                             assert!(matches!(input(&window, "tauri://localhost/live.html", id), InvokeResponse::Ok(_)));
                             assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
                         }

@@ -1,3 +1,4 @@
+mod files;
 mod lifecycle;
 mod startup;
 mod terminal;

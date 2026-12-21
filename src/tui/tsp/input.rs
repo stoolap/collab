@@ -497,8 +497,7 @@ impl App {
                     return fx;
                 }
                 if len == self.input.text().encode_utf16().count() {
-                    if self.surface.browser && text.len() >= 33 && self.commands.web.as_ref().is_some_and(|web| web.is_attachment(std::path::Path::new(&text)))
-                    {
+                    if self.surface.browser && text.len() >= 33 && self.commands.is_attachment(std::path::Path::new(&text)) {
                         // A space after each mark keeps the next image apart from it.
                         let mark = self.mark_image(&text) + " ";
                         self.input.edit(from, to, &mark, from + mark.encode_utf16().count());
@@ -1361,6 +1360,9 @@ impl App {
         }
         if let Some(link) = &self.commands.web {
             link.group_closing(self.restart);
+        }
+        if let Some(local) = &self.commands.local_files {
+            local.file_event(crate::tui::FileEvent::Close);
         }
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
         if let Some(web) = &mut web {

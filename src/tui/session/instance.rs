@@ -1,11 +1,22 @@
 //! One group per process, started by the CLI or by an embedding app:
 //! prepare, start, attach, wait and stop.
 
-use std::sync::{Arc, Mutex, PoisonError, mpsc::Sender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc::Sender};
 
 use tern_sdk::term::Terminal;
 
 use super::*;
+use crate::web::ProjectFiles;
+
+pub enum FileEvent {
+    Cancel,
+    Close,
+}
+
+struct LocalFiles {
+    emit: Box<dyn Fn(FileEvent) + Send + Sync>,
+    service: OnceLock<Arc<ProjectFiles>>,
+}
 
 /// Stops the instance or attaches a screen to it, from any thread.
 #[derive(Clone, Default)]
@@ -16,6 +27,7 @@ struct Shared {
     stop: AtomicBool,
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
+    local_files: OnceLock<LocalFiles>,
 }
 
 impl Control {
@@ -40,6 +52,27 @@ impl Control {
     /// End this single-project process without waiting for a stalled close.
     pub fn force_stop(&self) -> ! {
         crate::platform::proc::exit_without_waiting()
+    }
+
+    pub fn project_files(&self) -> Option<Arc<ProjectFiles>> {
+        self.0.local_files.get()?.service.get().cloned()
+    }
+
+    pub(in crate::tui) fn is_attachment(&self, path: &Path) -> bool {
+        self.0.local_files.get().and_then(|local| local.service.get()).is_some_and(|files| files.is_attachment(path))
+    }
+
+    pub(in crate::tui) fn file_event(&self, event: FileEvent) {
+        if let Some(local) = self.0.local_files.get() {
+            (local.emit)(event);
+        }
+    }
+
+    pub(super) fn prepare_files(&self, paths: &Paths) -> io::Result<()> {
+        if let Some(local) = self.0.local_files.get() {
+            let _ = local.service.set(Arc::new(ProjectFiles::prepare(&paths.root, &paths.data)?));
+        }
+        Ok(())
     }
 
     /// The screen loop's events: a stop before this call still reaches it.
@@ -119,6 +152,12 @@ impl Prepared {
     /// Stops the start too.
     pub fn control(&self) -> Control {
         self.control.clone()
+    }
+
+    /// Enable the app-local file service for a plain screen. No HTTP listener is started.
+    pub fn with_local_files(self, emit: impl Fn(FileEvent) + Send + Sync + 'static) -> Self {
+        self.control.0.local_files.get_or_init(|| LocalFiles { emit: Box::new(emit), service: OnceLock::new() });
+        self
     }
 
     /// Take the start decisions and start the runtime on this thread. A

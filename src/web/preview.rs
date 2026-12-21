@@ -8,15 +8,20 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use super::attachment::{Slot, Tab, reject};
-use super::{Shared, save, tree, wire};
+use super::project_files::Reply;
+use super::{Shared, State, save, tree, wire};
 use crate::harness::native::image::{IMAGE_MAX, kind};
 
-const REQUEST_MAX: usize = 16 << 10;
+pub(super) const REQUEST_MAX: usize = 16 << 10;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Location {
     path: String,
+}
+
+pub(super) fn path(body: &[u8]) -> Option<String> {
+    serde_json::from_slice::<Location>(body).ok().map(|location| location.path)
 }
 
 /// A request's hold on one of the tab's read slots. Only the current holder
@@ -32,8 +37,20 @@ impl Reading<'_> {
         tab.holder(self.slot) == Some(self.id)
     }
 
+    fn authorized(&self, state: &State) -> bool {
+        state.active.as_ref().is_some_and(|active| !active.peer.is_closed() && active.attachment.as_ref().is_some_and(|tab| self.current(tab)))
+    }
+
     pub(super) fn active(&self) -> bool {
-        self.shared.lock().active.as_ref().is_some_and(|active| !active.peer.is_closed() && active.attachment.as_ref().is_some_and(|tab| self.current(tab)))
+        self.authorized(&self.shared.lock())
+    }
+
+    pub(super) fn commit(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let state = self.shared.lock();
+        if !self.authorized(&state) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        fs::rename(from, to)
     }
 }
 
@@ -58,9 +75,9 @@ pub(super) fn claim<'a>(
     let Some((reading, body)) = claim_body(input, shared, id, request, length, slot, permits)? else {
         return Ok(None);
     };
-    match serde_json::from_slice::<Location>(&body) {
-        Ok(location) => Ok(Some((reading, location.path))),
-        Err(_) => reject(input, request, "400 Bad Request", "path").map(|()| None),
+    match path(&body) {
+        Some(path) => Ok(Some((reading, path))),
+        None => reject(input, request, "400 Bad Request", "path").map(|()| None),
     }
 }
 
@@ -109,28 +126,29 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
     let Some((preview, path)) = claim(input, shared, id, request, length, Slot::Read, permits)? else {
         return Ok(());
     };
+    let result = image(shared.root.as_deref(), &path, project, || preview.active())?;
+    if preview.active() { result.send(input, request) } else { Ok(()) }
+}
+
+pub(super) fn image(root: Option<&Path>, path: &str, project: bool, active: impl Fn() -> bool) -> io::Result<Reply> {
     let path = if project {
-        match shared.root.as_deref().ok_or(tree::Refusal::Unavailable).and_then(|root| tree::locate(root, &path)) {
+        match root.ok_or(tree::Refusal::Unavailable).and_then(|root| tree::locate(root, path)) {
             Ok(path) => path,
-            Err(refusal) => return tree::refuse(input, request, refusal),
+            Err(refusal) => return refusal.reply(),
         }
     } else {
-        let Some(path) = resolve(&path) else {
-            return reject(input, request, "400 Bad Request", "path");
+        let Some(path) = resolve(path) else {
+            return Reply::error("400 Bad Request", "path");
         };
         path
     };
-    let result = read_file(&path, IMAGE_MAX, || preview.active());
-    if !preview.active() {
-        return Ok(());
-    }
-    match result {
+    match read_file(&path, IMAGE_MAX, active) {
         Ok(bytes) => match mime(&bytes) {
-            Some(mime) => wire::response(input.get_mut(), "200 OK", mime, request.site(), &bytes),
-            None => reject(input, request, "415 Unsupported Media Type", "type"),
+            Some(mime) => Ok(Reply::bytes(mime, bytes)),
+            None => Reply::error("415 Unsupported Media Type", "type"),
         },
-        Err(ReadError::Size) => reject(input, request, "413 Content Too Large", "size"),
-        Err(ReadError::Unavailable) => reject(input, request, "404 Not Found", "unavailable"),
+        Err(ReadError::Size) => Reply::error("413 Content Too Large", "size"),
+        Err(ReadError::Unavailable) => tree::Refusal::Unavailable.reply(),
     }
 }
 

@@ -56,6 +56,10 @@ impl Peer {
         self.close_locked(&mut self.lock())
     }
 
+    pub fn is_open(&self) -> bool {
+        !self.lock().closed
+    }
+
     fn close_locked(&self, state: &mut State) -> usize {
         if state.closed {
             return state.abandoned_bytes;

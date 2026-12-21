@@ -19,6 +19,7 @@ mod auth;
 #[cfg(unix)]
 mod files;
 mod preview;
+mod project_files;
 mod restart;
 mod save;
 mod terminal;
@@ -30,6 +31,7 @@ mod wire;
 pub use assets::Assets;
 pub(crate) use assets::project_name;
 use auth::{Auth, Credential, Pair, hex, unhex};
+pub use project_files::{FileOperation, ProjectFiles, Reply as FileReply};
 pub use restart::{RestartGuard, RestartState, take_restart};
 use terminal::{Peer, Wake};
 pub use wire::AllowedOrigin;
@@ -247,21 +249,7 @@ impl Server {
     }
 
     pub(crate) fn is_attachment(&self, path: &Path) -> bool {
-        let Some(dir) = self.shared.attachments.as_deref() else { return false };
-        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
-        // An upload is `<random hex>/image.<kind>`; older ones lie flat as `image-<random hex>.<kind>`.
-        // Neither the image nor its folder may be a symbolic link.
-        let real = |path: &Path, dir: bool| fs::symlink_metadata(path).is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() });
-        let current = matches!(name, "image.png" | "image.jpeg")
-            && path.parent().is_some_and(|folder| {
-                folder.parent() == Some(dir) && folder.file_name().and_then(|f| f.to_str()).is_some_and(attachment::upload_folder) && real(folder, true)
-            });
-        let flat = path.parent() == Some(dir)
-            && name
-                .strip_prefix("image-")
-                .and_then(|rest| rest.strip_suffix(".png").or_else(|| rest.strip_suffix(".jpeg")))
-                .is_some_and(attachment::upload_folder);
-        (current || flat) && real(path, false)
+        self.shared.attachments.as_deref().is_some_and(|dir| attachment::recognized(dir, path))
     }
 
     /// A new package keeps the port and credential. A validated reconnect sees

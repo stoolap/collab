@@ -818,6 +818,16 @@ fn only_the_paired_tab_saves_a_project_file_over_the_version_it_read() {
     assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"mine");
     let names = uploaded(ask_files(port, "/files", &token, ""), "200")["entries"].as_array().unwrap().len();
     assert_eq!(names, if cfg!(unix) { 3 } else { 2 }, "no temporary file is left or listed");
+
+    let mut replacement = Client::connect(port);
+    let (current, _) = files_access(&mut replacement, &server);
+    replacement.send(BINARY, FIRST);
+    let _replacement = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let base = save::version(b"mine");
+    assert_eq!(uploaded(save(&token, "notes.md", &base, "old tab"), "403")["error"], "forbidden");
+    assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"mine");
+    uploaded(save(&current, "notes.md", &base, "new tab"), "200");
+    assert_eq!(fs::read(root.join("notes.md")).unwrap(), b"new tab");
 }
 
 #[test]

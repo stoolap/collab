@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use ring::hmac;
 use serde_json::json;
 
+use super::project_files::Reply;
 use super::{Shared, auth, wire};
 use crate::harness::native::image::{IMAGE_MAX, kind};
 
@@ -152,6 +153,20 @@ pub(super) fn upload_folder(name: &str) -> bool {
     name.len() == 24 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+pub(super) fn recognized(dir: &Path, path: &Path) -> bool {
+    let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+    // An upload is `<random hex>/image.<kind>`; older ones lie flat as `image-<random hex>.<kind>`.
+    // Neither the image nor its folder may be a symbolic link.
+    let real = |path: &Path, dir: bool| fs::symlink_metadata(path).is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() });
+    let current = matches!(name, "image.png" | "image.jpeg")
+        && path
+            .parent()
+            .is_some_and(|folder| folder.parent() == Some(dir) && folder.file_name().and_then(|f| f.to_str()).is_some_and(upload_folder) && real(folder, true));
+    let flat = path.parent() == Some(dir)
+        && name.strip_prefix("image-").and_then(|rest| rest.strip_suffix(".png").or_else(|| rest.strip_suffix(".jpeg"))).is_some_and(upload_folder);
+    (current || flat) && real(path, false)
+}
+
 pub(super) fn reject(input: &mut BufReader<TcpStream>, request: &wire::Request, status: &str, reason: &str) -> io::Result<()> {
     let body = serde_json::to_vec(&json!({ "error": reason }))?;
     wire::response(input.get_mut(), status, "application/json", request.site(), &body)
@@ -196,36 +211,6 @@ impl Upload<'_> {
         Ok(bytes)
     }
 
-    fn store(&self, dir: &Path, bytes: &[u8], kind: &str) -> io::Result<PathBuf> {
-        #[cfg(unix)]
-        super::check_private_dir(dir)?;
-        let mut pending = tempfile::Builder::new().prefix(PREFIX).suffix(SUFFIX).tempfile_in(dir)?;
-        #[cfg(windows)]
-        crate::mcp_config::protect(pending.path())?;
-        pending.write_all(bytes)?;
-        pending.as_file().sync_all()?;
-        if !self.active() {
-            return Err(io::ErrorKind::ConnectionAborted.into());
-        }
-        // Each image has its own folder, so its name stays short in the composer's mark.
-        let folder = dir.join(auth::hex(&auth::random::<12>()?));
-        let path = folder.join(format!("image.{kind}"));
-        if path.to_str().is_none() {
-            return Err(io::ErrorKind::InvalidData.into());
-        }
-        crate::mcp_config::private_dir(&folder)?;
-        if let Err(e) = pending.persist_noclobber(&path) {
-            let _ = fs::remove_dir(&folder);
-            return Err(e.error);
-        }
-        if !self.release() {
-            fs::remove_file(&path)?;
-            fs::remove_dir(&folder)?;
-            return Err(io::ErrorKind::ConnectionAborted.into());
-        }
-        Ok(path)
-    }
-
     fn release(&self) -> bool {
         if let Some(active) = &mut self.shared.lock().active
             && let Some(tab) = &mut active.attachment
@@ -243,6 +228,51 @@ impl Drop for Upload<'_> {
     fn drop(&mut self) {
         self.release();
     }
+}
+
+fn store(dir: &Path, bytes: &[u8], kind: &str, active: impl Fn() -> bool, finish: impl FnOnce() -> bool) -> io::Result<PathBuf> {
+    #[cfg(unix)]
+    super::check_private_dir(dir)?;
+    let mut pending = tempfile::Builder::new().prefix(PREFIX).suffix(SUFFIX).tempfile_in(dir)?;
+    #[cfg(windows)]
+    crate::mcp_config::protect(pending.path())?;
+    for chunk in bytes.chunks(64 << 10) {
+        if !active() {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        pending.write_all(chunk)?;
+    }
+    pending.as_file().sync_all()?;
+    if !active() {
+        return Err(io::ErrorKind::ConnectionAborted.into());
+    }
+    // Each image has its own folder, so its name stays short in the composer's mark.
+    let folder = dir.join(auth::hex(&auth::random::<12>()?));
+    let path = folder.join(format!("image.{kind}"));
+    if path.to_str().is_none() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    crate::mcp_config::private_dir(&folder)?;
+    if let Err(e) = pending.persist_noclobber(&path) {
+        let _ = fs::remove_dir(&folder);
+        return Err(e.error);
+    }
+    if !finish() {
+        fs::remove_file(&path)?;
+        fs::remove_dir(&folder)?;
+        return Err(io::ErrorKind::ConnectionAborted.into());
+    }
+    Ok(path)
+}
+
+pub(super) fn image(dir: &Path, bytes: &[u8], active: impl Fn() -> bool, finish: impl FnOnce() -> bool) -> io::Result<Option<Reply>> {
+    let Some(kind) = kind(bytes) else { return Reply::error("415 Unsupported Media Type", "type").map(Some) };
+    let path = match store(dir, bytes, kind, &active, finish) {
+        Ok(path) => path,
+        Err(_) if !active() => return Ok(None),
+        Err(_) => return Reply::error("500 Internal Server Error", "save").map(Some),
+    };
+    Reply::json("201 Created", &json!({ "path": path })).map(Some)
 }
 
 pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
@@ -275,12 +305,8 @@ pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64
         Err(e) if e.kind() == io::ErrorKind::TimedOut => return reject(input, request, "408 Request Timeout", "timeout"),
         Err(_) => return reject(input, request, "400 Bad Request", "incomplete"),
     };
-    let Some(kind) = kind(&bytes) else { return reject(input, request, "415 Unsupported Media Type", "type") };
-    let path = match upload.store(dir, &bytes, kind) {
-        Ok(path) => path,
-        Err(_) if !upload.active() => return Ok(()),
-        Err(_) => return reject(input, request, "500 Internal Server Error", "save"),
-    };
-    let body = serde_json::to_vec(&json!({ "path": path }))?;
-    wire::response(input.get_mut(), "201 Created", "application/json", request.site(), &body)
+    match image(dir, &bytes, || upload.active(), || upload.release())? {
+        Some(reply) => reply.send(input, request),
+        None => Ok(()),
+    }
 }
