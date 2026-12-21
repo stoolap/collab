@@ -230,8 +230,9 @@ impl Conn {
         let check = |path: &Path| {
             let input = serde_json::json!({"file_path": path});
             match crate::rules::verdict(&self.data, Some(&self.name), "Read", &input, dir, self.codex, false) {
-                Some(crate::rules::Verdict::Deny(why, rule)) => {
-                    crate::rules::refusals::record(&self.data, &self.name, provider, "compare_shots", &input, rule, &why);
+                Some(crate::rules::Verdict::Deny(denial)) => {
+                    denial.keep(&self.data, &self.name, provider, "compare_shots", &input);
+                    let why = denial.reason;
                     Err(format!("collab's rule: {why}"))
                 }
                 Some(crate::rules::Verdict::Ask(why)) => Err(why),

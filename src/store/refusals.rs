@@ -90,13 +90,19 @@ mod tests {
         // a copy of a file moved before collab could delete it, a half-written one
         let first = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
         let copy = std::fs::read(&first).unwrap();
+        let mut earlier: Refusal = serde_json::from_slice(&copy).unwrap();
+        earlier.sample = Some("the old prefix…".into());
+        s.refusal_add(&earlier, "old-format.json").unwrap();
         std::fs::write(dir.join("broken.json"), "{\"at\":").unwrap();
         s.take_refusals(data.path());
-        assert_eq!(rows(&s), "member | provider | tool | rule | sample\nbob | claude | Bash | in-place | sed -i x f");
+        assert_eq!(
+            rows(&s),
+            "member | provider | tool | rule | sample\nbob | claude | Bash | in-place | the old prefix…\nbob | claude | Bash | in-place | sed -i x f"
+        );
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
         std::fs::write(&first, copy).unwrap();
         s.take_refusals(data.path());
-        assert_eq!(rows(&s).lines().count(), 2, "{}", rows(&s));
+        assert_eq!(rows(&s).lines().count(), 3, "{}", rows(&s));
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 

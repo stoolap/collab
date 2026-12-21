@@ -298,9 +298,9 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value, fixed_pla
     };
     if let Some(rule) = rule {
         return Ok(match rule {
-            Verdict::Deny(why, id) => {
-                rules::refusals::record(data, member, "antigravity", &tool, input, id, &why);
-                Decision::Deny(why)
+            Verdict::Deny(denial) => {
+                denial.keep(data, member, "antigravity", &tool, input);
+                Decision::Deny(denial.reason)
             }
             Verdict::Ask(why) => Decision::Ask(why),
         });
@@ -338,8 +338,8 @@ pub(super) fn permission(data: &Path, member: &str, cwd: &Path, edits: bool, fix
         Decision::Deny(_) => Permission::Deny,
         Decision::Ask(why) => Permission::AskRule(why),
         Decision::Unknown { name, args } => match rules::verdict(data, Some(member), name, args, cwd, false, false) {
-            Some(Verdict::Deny(why, id)) => {
-                rules::refusals::record(data, member, "antigravity", name, args, id, &why);
+            Some(Verdict::Deny(denial)) => {
+                denial.keep(data, member, "antigravity", name, args);
                 Permission::Deny
             }
             Some(Verdict::Ask(why)) => Permission::AskRule(why),

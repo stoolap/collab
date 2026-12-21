@@ -601,6 +601,18 @@ fn each_provider_keeps_one_refusal_a_call_and_none_for_an_allowed_one() {
             assert_eq!(r.sample.is_none(), rule == "credential", "{r:?}");
         }
     }
+    let _ = std::fs::remove_dir_all(data.join(refusals::DIR));
+    let parts = "git status --short; ".repeat(20);
+    // A here-doc body and a quoted semicolon are not command boundaries.
+    run(&format!("{parts}cat <<'END'\n; TOKEN=fakebodyvalue\nEND\nPASSWORD='fake; tailvalue' git branch -f main HEAD"));
+    let rows = kept(data);
+    assert_eq!(rows.len(), 3);
+    for row in rows {
+        assert_eq!(row.rule, "git-branch");
+        let sample = row.sample.unwrap();
+        assert!(sample.starts_with("PASSWORD='…[secret]' git branch -f main HEAD … git status"), "{sample}");
+        assert!(!sample.contains("tailvalue") && !sample.contains("fakebodyvalue") && sample.chars().count() <= 301, "{sample}");
+    }
 }
 
 #[test]

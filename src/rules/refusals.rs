@@ -28,7 +28,7 @@ use super::paths::{CREDENTIALS, HOLDS_CREDENTIALS};
 pub const DIR: &str = "refusals";
 
 /// The most characters of a call a refusal keeps.
-const SAMPLE: usize = 300;
+pub(super) const SAMPLE: usize = 300;
 
 /// The rule id of a refusal about a credential or private settings: it
 /// keeps no sample.
@@ -79,6 +79,17 @@ pub struct Refusal {
 /// provider's, `provider`), refused by `rule` with `reason`. The sample is
 /// masked before it reaches the disk; a credential refusal keeps none.
 pub fn record(data: &Path, member: &str, provider: &str, tool: &str, input: &serde_json::Value, rule: &str, reason: &str) {
+    record_with_focus(data, member, provider, tool, input, (rule, reason, None));
+}
+
+pub(super) fn record_with_focus(
+    data: &Path,
+    member: &str,
+    provider: &str,
+    tool: &str,
+    input: &serde_json::Value,
+    (rule, reason, focus): (&str, &str, Option<&str>),
+) {
     let refusal = Refusal {
         at: chrono::Utc::now().timestamp_millis(),
         member: member.into(),
@@ -86,7 +97,7 @@ pub fn record(data: &Path, member: &str, provider: &str, tool: &str, input: &ser
         tool: tool.into(),
         rule: rule.into(),
         reason: mask(reason),
-        sample: (rule != CREDENTIAL).then(|| sample(input)),
+        sample: (rule != CREDENTIAL).then(|| sample_with_focus(input, focus)),
     };
     if let Err(e) = write(&data.join(DIR), &refusal) {
         crate::log!("collab rules: a refusal of {member}'s {tool} call was not kept: {e}");
@@ -107,7 +118,7 @@ fn write(dir: &Path, refusal: &Refusal) -> std::io::Result<()> {
 /// What a refusal keeps of a call: its command, path or arguments, masked
 /// and cut to `SAMPLE` characters. A patch keeps only the files it names:
 /// its body is source, whose secrets no mask finds.
-pub fn sample(input: &serde_json::Value) -> String {
+fn sample_with_focus(input: &serde_json::Value, focus: Option<&str>) -> String {
     let files = |patch: &str| {
         let heads = ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
         let names: Vec<&str> = patch.lines().filter_map(|l| heads.iter().find_map(|h| l.strip_prefix(h))).map(str::trim).collect();
@@ -119,10 +130,25 @@ pub fn sample(input: &serde_json::Value) -> String {
         .or_else(|| input["patch"].as_str().map(files))
         .unwrap_or_else(|| input.to_string());
     let masked = mask(&text);
-    match masked.char_indices().nth(SAMPLE) {
-        Some((at, _)) => format!("{}…", &masked[..at]),
-        None => masked,
+    let Some((cut, _)) = masked.char_indices().nth(SAMPLE) else { return masked };
+    // Trust a separately masked slice only if it also appears in the masked whole call.
+    // For example, a header value can extend past a shell separator.
+    if let Some(focus) = focus.map(mask).filter(|s| !s.is_empty())
+        && let Some(at) = masked.find(&focus)
+        && at != 0
+        && at + focus.len() > cut
+    {
+        if let Some((cut, _)) = focus.char_indices().nth(SAMPLE) {
+            return format!("{}…", &focus[..cut]);
+        }
+        let room = SAMPLE.saturating_sub(focus.chars().count() + 3);
+        if room == 0 {
+            return format!("{focus}…");
+        }
+        let head = masked[..at].char_indices().nth(room).map_or(at, |(cut, _)| cut);
+        return format!("{focus} … {}…", &masked[..head]);
     }
+    format!("{}…", &masked[..cut])
 }
 
 /// The names of values that are credentials whatever they look like.
@@ -225,6 +251,10 @@ pub fn mask(text: &str) -> String {
 pub(crate) mod tests {
     use super::*;
 
+    fn sample(input: &serde_json::Value) -> String {
+        sample_with_focus(input, None)
+    }
+
     /// The refusals kept in `data` and not yet moved, oldest first.
     pub(crate) fn kept(data: &Path) -> Vec<Refusal> {
         let Ok(dir) = std::fs::read_dir(data.join(DIR)) else { return Vec::new() };
@@ -290,6 +320,27 @@ pub(crate) mod tests {
         let long = sample(&serde_json::json!({"command": "é".repeat(400)}));
         assert_eq!(long.chars().count(), SAMPLE + 1);
         assert_eq!(sample(&serde_json::json!({"file_path": "/x/check"})), "/x/check");
+    }
+
+    #[test]
+    fn a_focus_does_not_restore_text_hidden_in_the_whole_call() {
+        let focus = "git branch -f main HEAD";
+        let input = serde_json::json!({"command": format!("{}Authorization: fake && {focus}", "git status; ".repeat(30))});
+        let kept = sample_with_focus(&input, Some(focus));
+        assert_eq!(kept, sample(&input));
+        assert!(!kept.contains(focus));
+    }
+
+    #[test]
+    fn a_visible_focus_keeps_the_old_sample_and_a_long_focus_is_bounded() {
+        let focus = "git branch -f main HEAD";
+        let input = serde_json::json!({"command": format!("git status; {focus}; printf '%s' {}", "é".repeat(330))});
+        assert_eq!(sample_with_focus(&input, Some(focus)), sample(&input));
+        let focus = format!("git -C '{}' branch -f main HEAD", "é".repeat(320));
+        let input = serde_json::json!({"command": format!("git status; {focus}")});
+        let kept = sample_with_focus(&input, Some(&focus));
+        assert!(kept.starts_with("git -C 'é"));
+        assert_eq!(kept.chars().count(), SAMPLE + 1);
     }
 
     #[test]

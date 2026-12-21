@@ -345,9 +345,9 @@ impl Runner<'_> {
                         let rule = |path: &Value| {
                             crate::rules::denied(self.data, Some(self.name), "Read", &serde_json::json!({ "file_path": path }), self.dir, true, false)
                         };
-                        if let Some((why, id)) = rule(&args["path"]).or_else(|| rule(&serde_json::json!(at))) {
-                            crate::rules::refusals::record(self.data, self.name, self.provider, "view_image", &args, id, &why);
-                            return Err(format!("collab's rule: {why}"));
+                        if let Some(denial) = rule(&args["path"]).or_else(|| rule(&serde_json::json!(at))) {
+                            denial.keep(self.data, self.name, self.provider, "view_image", &args);
+                            return Err(format!("collab's rule: {}", denial.reason));
                         }
                         if inside {
                             return Ok(());

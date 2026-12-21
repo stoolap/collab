@@ -15,45 +15,64 @@ pub(crate) fn shell_words(command: &str) -> Vec<Word> {
 }
 
 pub(super) fn shell_words_with_patches(command: &str, patch: impl FnMut(&str)) -> Vec<Word> {
-    scan(command, patch, false)
+    scan(command, patch, false, |_, _, _| {})
 }
 
 /// Keep heredoc redirects and distinguish stdin from redirects on other fds.
 /// Leave heredoc bodies out, as in the other scans.
 pub(super) fn shell_words_with_stdin(command: &str) -> Vec<Word> {
-    scan(command, |_| {}, true)
+    scan(command, |_| {}, true, |_, _, _| {})
 }
 
-fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
+/// The source of the command that ends at token `end_word` (or at EOF).
+/// Rescan only for the audit of a refusal. Skip any heredoc body between commands.
+pub(super) fn command_slice(command: &str, end_word: usize) -> &str {
+    let (mut start, mut end) = (0, command.len());
+    scan(
+        command,
+        |_| {},
+        false,
+        |word, from, to| {
+            if word < end_word {
+                start = to;
+            } else if word == end_word {
+                end = from;
+            }
+        },
+    );
+    command[start..end].trim()
+}
+
+fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: impl FnMut(usize, usize, usize)) -> Vec<Word> {
     let mut out = Vec::new();
     let mut word = String::new();
     let (mut in_word, mut quoted) = (false, false);
     // heredoc delimiters whose bodies start at the next line end
     let mut heredocs = Vec::new();
-    let mut chars = command.chars().peekable();
+    let mut chars = command.char_indices().peekable();
     let end = |out: &mut Vec<Word>, word: &mut String, in_word: &mut bool, quoted: &mut bool| {
         if *in_word {
             out.push(Word::Text(std::mem::take(word), *quoted));
             (*in_word, *quoted) = (false, false);
         }
     };
-    while let Some(c) = chars.next() {
+    while let Some((at, c)) = chars.next() {
         match c {
             // a comment, to the line's end
             '#' if !in_word => {
-                while chars.peek().is_some_and(|n| *n != '\n') {
+                while chars.peek().is_some_and(|(_, n)| *n != '\n') {
                     chars.next();
                 }
             }
             '\'' | '"' => {
                 (in_word, quoted) = (true, true);
-                while let Some(q) = chars.next() {
+                while let Some((_, q)) = chars.next() {
                     if q == c {
                         break;
                     }
                     // in double quotes a backslash keeps " \ $ ` as they are
-                    if c == '"' && q == '\\' && chars.peek().is_some_and(|n| matches!(n, '"' | '\\' | '$' | '`')) {
-                        word.extend(chars.next());
+                    if c == '"' && q == '\\' && chars.peek().is_some_and(|(_, n)| matches!(n, '"' | '\\' | '$' | '`')) {
+                        word.extend(chars.next().map(|(_, n)| n));
                         continue;
                     }
                     word.push(q);
@@ -61,7 +80,7 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
             }
             '\\' => {
                 in_word = true;
-                if let Some(n) = chars.next() {
+                if let Some((_, n)) = chars.next() {
                     word.push(n);
                 }
             }
@@ -73,7 +92,7 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                 for (d, is_patch) in std::mem::take(&mut heredocs) {
                     let mut line = String::new();
                     let mut body = String::new();
-                    for l in chars.by_ref() {
+                    for (_, l) in chars.by_ref() {
                         if l != '\n' {
                             line.push(l);
                         } else if line.trim() == d {
@@ -90,6 +109,7 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                         patch(&body);
                     }
                 }
+                separator(out.len() - 1, at, chars.peek().map_or(command.len(), |&(i, _)| i));
             }
             '>' | '<' | '|' | '&' | ';' | '(' | ')' => {
                 // 2> and 1>>: the fd is the operator's
@@ -101,7 +121,7 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                 }
                 end(&mut out, &mut word, &mut in_word, &mut quoted);
                 let mut op = c.to_string();
-                while let Some(&n) = chars.peek() {
+                while let Some(&(_, n)) = chars.peek() {
                     let two = matches!((op.as_str(), n), (">", '>' | '|' | '&') | ("&", '>' | '&') | ("&>", '>') | ("<", '<') | ("<<", '<' | '-') | ("|", '|'));
                     if !two && !(stdin && op == "<" && matches!(n, '&' | '>')) {
                         break;
@@ -113,7 +133,7 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                     // >&2, >&-: an fd, no file; >& file is &>'s
                     ">&" => {
                         let mut fd = false;
-                        while chars.next_if(|n| n.is_ascii_digit() || *n == '-').is_some() {
+                        while chars.next_if(|(_, n)| n.is_ascii_digit() || *n == '-').is_some() {
                             fd = true;
                         }
                         if !fd {
@@ -121,11 +141,11 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                         }
                     }
                     "<<" | "<<-" => {
-                        while chars.peek() == Some(&' ') {
+                        while chars.peek().is_some_and(|(_, n)| *n == ' ') {
                             chars.next();
                         }
                         let mut d = String::new();
-                        while let Some(&n) = chars.peek() {
+                        while let Some(&(_, n)) = chars.peek() {
                             if n.is_whitespace() || matches!(n, ';' | '|' | '&' | '<' | '>' | ')') {
                                 break;
                             }
@@ -143,7 +163,12 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool) -> Vec<Word> {
                         }
                         heredocs.push((d, is_patch));
                     }
-                    _ => out.push(Word::Op(if other_fd { format!("fd{op}") } else { op })),
+                    _ => {
+                        if starts(&op) {
+                            separator(out.len(), at, at + op.len());
+                        }
+                        out.push(Word::Op(if other_fd { format!("fd{op}") } else { op }));
+                    }
                 }
             }
             c => {

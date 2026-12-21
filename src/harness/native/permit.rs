@@ -57,9 +57,9 @@ pub fn decide(data: &Path, (name, provider): (&str, &str), cwd: &Path, mode: &st
         tool if tool.starts_with("mcp__") => crate::rules::denied(data, Some(name), tool, input, cwd, true, false),
         _ => return Decision::Deny(format!("no tool {tool}")),
     };
-    if let Some((why, rule)) = refused {
-        crate::rules::refusals::record(data, name, provider, tool, input, rule, &why);
-        return Decision::Deny(format!("collab's rule: {why}"));
+    if let Some(denial) = refused {
+        denial.keep(data, name, provider, tool, input);
+        return Decision::Deny(format!("collab's rule: {}", denial.reason));
     }
     // its effect is outside the worktree, and no mode approves it ahead
     if tool.starts_with("mcp__") {

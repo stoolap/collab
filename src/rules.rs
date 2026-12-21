@@ -50,7 +50,7 @@ use paths::{
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
 pub(crate) use shell::{Word, shell_words};
-use shell::{read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
+use shell::{command_slice, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
 
 pub const FILE: &str = "rules";
 
@@ -780,9 +780,14 @@ fn stash_popped(args: &[&str]) -> bool {
 /// What `bash -c` or `eval` runs is read too, and a `cp` or `mv` into
 /// collab's data, past the member's own tree, is refused as an Edit there
 /// is (`closed`).
-fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str) -> Option<String> {
+fn shell_write(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str) -> Option<(String, Option<String>)> {
     let own = own_tree(data, name, cwd);
     writes(data, own.as_deref(), cwd, home, Some(cwd.to_path_buf()), command, 0)
+}
+
+#[cfg(test)]
+fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str) -> Option<String> {
+    shell_write(data, name, cwd, home, command).map(|(reason, _)| reason)
 }
 
 /// Word `t` with a leading `~`, `$HOME`, `${HOME}` or `$NAME` put in, as
@@ -826,10 +831,18 @@ fn drive(t: String) -> String {
     }
 }
 
-/// `redirected` for `command` run from `here`: none after a cd to where
+/// `shell_write` for `command` run from `here`: none after a cd to where
 /// this cannot tell ($dir, ~, -).
 #[allow(clippy::too_many_arguments)]
-fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut here: Option<PathBuf>, command: &str, depth: u32) -> Option<String> {
+fn writes(
+    data: &Path,
+    own: Option<&Path>,
+    cwd: &Path,
+    home: Option<&Path>,
+    mut here: Option<PathBuf>,
+    command: &str,
+    depth: u32,
+) -> Option<(String, Option<String>)> {
     // the variables the command set so far (A=../../rules; rm $A), and
     // where its cd took $PWD and $OLDPWD; before one, $PWD is `here`
     let mut vars: Vec<(String, Option<String>)> = Vec::new();
@@ -938,8 +951,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 };
                 compound_read(args, var, safe_path)
             });
-            if denied.is_some() {
-                return denied;
+            if let Some(why) = denied {
+                return Some((why, None));
             }
             if group.is_some() {
                 break;
@@ -953,31 +966,35 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         };
         let after = &remaining[n..];
         remaining = &remaining[(n + 1).min(remaining.len())..];
+        let source = || {
+            (cmd.len() != words.len() && (command.len() > refusals::SAMPLE || depth > 0)).then(|| command_slice(command, words.len() - after.len()).to_owned())
+        };
+        let deny = |reason| Some((reason, source()));
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
                 && matches!(op.as_str(), "<" | ">" | ">>" | ">|" | "&>" | "&>>" | ">&")
             {
                 if op != "<" && blind(&here, t, &vars) {
                     let args = texts(cmd);
-                    return Some(unplaced(step + 1, args.get(command_at(&args)).map_or("redirect", |p| program(p)), t));
+                    return deny(unplaced(step + 1, args.get(command_at(&args)).map_or("redirect", |p| program(p)), t));
                 }
                 let Some(a) = at(&here, t, &vars) else { continue };
                 if let Some(settings) = private_settings(data, &a) {
-                    return Some(settings.message(false));
+                    return Some((settings.message(false), None));
                 }
                 if named(inside, t) && reaches(&here, t, &vars, false) {
-                    return Some(CREDENTIALS.into());
+                    return Some((CREDENTIALS.into(), None));
                 }
                 if op != "<" && ours(&a) {
-                    return Some(refused(t, &a));
+                    return deny(refused(t, &a));
                 }
             }
         }
         let args = texts(cmd);
         // what env -S runs is held as a shell's -c is
         if let Some(inner) = split_env(&args).filter(|_| depth < 3) {
-            if let Some(why) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1) {
-                return Some(why);
+            if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1) {
+                return Some((reason, focus.or_else(source)));
             }
             continue;
         }
@@ -1020,7 +1037,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             _ => Vec::new(),
         };
         if let Some(t) = written.into_iter().find(|t| blind(&here, t, &vars)) {
-            return Some(unplaced(step, name, t));
+            return deny(unplaced(step, name, t));
         }
         if (matches!(name, "cd" | "cp" | "dd" | "tar" | "zip") || (read_only && (patch || !matches!(name, "cargo" | "git" | "echo" | "printf"))))
             && let Some(settings) = rest.iter().copied().flat_map(paths).filter(|t| !t.starts_with('-')).find_map(|t| {
@@ -1028,7 +1045,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 settings(&here).or_else(|| if patch { settings(&patch_here) } else { None })
             })
         {
-            return Some(settings.message(false));
+            return Some((settings.message(false), None));
         }
         // a credential read, or a directory that holds one read whole; a
         // name printed or listed reads none
@@ -1047,9 +1064,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         {
             // a search over a directory that holds one wants a smaller directory
             if deep && !reaches(&here, t, &vars, false) {
-                return Some(format!("Command {step} ({name}) reads {HOLDS_CREDENTIALS}"));
+                return Some((format!("Command {step} ({name}) reads {HOLDS_CREDENTIALS}"), None));
             }
-            return Some(format!("Command {step} ({name}): {CREDENTIALS}"));
+            return Some((format!("Command {step} ({name}): {CREDENTIALS}"), None));
         }
         let effect = read_option(name, prefix, rest)
             .or_else(|| vars.iter().find(|(key, _)| read_override(name, key)).map(|(key, _)| (key.as_str(), "can change how the program runs")));
@@ -1068,7 +1085,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 let flag = option_value(rest, "--target-dir");
                 let set = flag.or_else(|| prefix.iter().rev().filter_map(|a| a.split_once('=')).find(|(key, _)| *key == "CARGO_TARGET_DIR").map(|(_, t)| t));
                 if set.and_then(|t| at(&here, t, &vars)).map(|p| lexical(&p)) != Some(want.clone()) {
-                    return Some(format!("Command {step} (cargo) builds collab's main copy. {}", main_build_text(&want)));
+                    return deny(format!("Command {step} (cargo) builds collab's main copy. {}", main_build_text(&want)));
                 }
                 None
             }
@@ -1086,10 +1103,10 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 for t in rest.iter().filter(|t| !t.starts_with('-')) {
                     if let Some(a) = at(&here, t, &vars) {
                         if let Some(settings) = private_settings(data, &a) {
-                            return Some(settings.message(true));
+                            return Some((settings.message(true), None));
                         }
                         if ours(&a) {
-                            return Some(refused(t, &a));
+                            return deny(refused(t, &a));
                         }
                     }
                 }
@@ -1100,10 +1117,10 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     && let Some(a) = at(&here, t, &vars)
                 {
                     if let Some(settings) = private_settings(data, &a) {
-                        return Some(settings.message(true));
+                        return Some((settings.message(true), None));
                     }
                     if ours(&a) {
-                        return Some(refused(t, &a));
+                        return deny(refused(t, &a));
                     }
                 }
             }
@@ -1113,7 +1130,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     && let Some(a) = at(&here, t, &vars)
                     && shut(&a)
                 {
-                    return Some(format!(
+                    return deny(format!(
                         "this cp writes {}, which is collab's, not yours to change: post what should change in it, or ask the person{}",
                         lexical(&a).display(),
                         hint(&a)
@@ -1124,7 +1141,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 if let Some(files) = sed_scratch(rest)
                     && files.iter().filter_map(|file| at(&here, file, &vars)).any(|path| ours(&path) || shut(&path))
                 {
-                    return Some(in_place_refusal(name));
+                    return deny(in_place_refusal(name));
                 }
                 // `runs` refuses in-place edits unless all files are scratch files.
             }
@@ -1150,8 +1167,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     })
                 }) => {}
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
-                if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1)) {
-                    return Some(why);
+                if let Some((reason, focus)) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1)) {
+                    return Some((reason, focus.or_else(source)));
                 }
             }
             // another member's branch made, moved or deleted from here; a
@@ -1165,7 +1182,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         && !vars.iter().any(|(key, _)| key.starts_with("GIT_"))
                         && git_one_dir(rest).is_some_and(|d| standalone_repo(d) && !ours(Path::new(d)) && !shut(Path::new(d)))) =>
             {
-                return Some(format!(
+                return deny(format!(
                     "this git changes {}, main or another member's branch: not yours to change. Post what should change in it, or ask the \
                      person",
                     others_branch(own, rest).unwrap_or_default()
@@ -1190,17 +1207,17 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 });
                 if let Some(a) = hit {
                     if let Some((option, reason)) = effect {
-                        return Some(format!("Command {step} ({name}): {option} {reason}. Only reads can reach {}", lexical(&a).display()));
+                        return deny(format!("Command {step} ({name}): {option} {reason}. Only reads can reach {}", lexical(&a).display()));
                     }
                     let path = lexical(&a);
                     if !known_write(name, rest) {
-                        return Some(format!(
+                        return deny(format!(
                             "Collab cannot check command {step} ({name}) as a read. {} is collab's. Run plain reads in separate calls without substitutions or variable paths{}",
                             path.display(),
                             hint(&a)
                         ));
                     }
-                    return Some(format!(
+                    return deny(format!(
                         "Command {step} ({name}) may write to {}. That path is collab's. Ask the person to make changes{}",
                         path.display(),
                         hint(&a)
@@ -2039,15 +2056,17 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         (_, true) => main_turn_refusal(&e, MCP_REFUSALS),
         _ => None,
     };
-    let refused = refused.map(|m| Verdict::Deny(m.to_owned(), "turn"));
+    let refused = refused.map(|m| Verdict::Deny(Denial { reason: m.to_owned(), rule: "turn", focus: None }));
     let main_turn = e["permission_mode"] != "plan" && e["agent_id"].is_null() && e["agent_type"].is_null();
     let mode = e["permission_mode"].as_str().unwrap_or_default();
     let input = &e["tool_input"];
     let (decision, reason) = match refused.or_else(|| verdict(data, name, tool, input, cwd, false, false)) {
         Some(Verdict::Ask(why)) if main_turn => ("ask", format!("{RULE_ASK}collab's rule: {why}")),
-        Some(Verdict::Deny(message, rule)) => {
-            keep(tool, input, rule, &message);
-            ("deny", format!("collab's rule: {message}"))
+        Some(Verdict::Deny(denial)) => {
+            if let Some(name) = name {
+                denial.keep(data, name, "claude", tool, input);
+            }
+            ("deny", format!("collab's rule: {}", denial.reason))
         }
         Some(Verdict::Ask(message)) => {
             keep(tool, input, "person-file", &message);
@@ -2109,29 +2128,33 @@ fn decided(decision: &str, reason: &str) -> String {
 /// terminal; `ps`: its shell is PowerShell. An OpenAI member asks this
 /// itself, before its call runs.
 pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<String> {
-    denied(data, name, original_tool, input, cwd, codex, ps).map(|(message, _)| message)
+    denied(data, name, original_tool, input, cwd, codex, ps).map(|denial| denial.reason)
 }
 
 /// `refusal` with the refusing rule's id (`refusals`).
-pub fn denied(
-    data: &Path,
-    name: Option<&str>,
-    original_tool: &str,
-    input: &serde_json::Value,
-    cwd: &Path,
-    codex: bool,
-    ps: bool,
-) -> Option<(String, &'static str)> {
+pub(crate) fn denied(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<Denial> {
     match verdict(data, name, original_tool, input, cwd, codex, ps)? {
-        Verdict::Deny(message, rule) => Some((message, rule)),
+        Verdict::Deny(denial) => Some(denial),
         Verdict::Ask(_) => None,
+    }
+}
+
+pub(crate) struct Denial {
+    pub reason: String,
+    rule: &'static str,
+    focus: Option<String>,
+}
+
+impl Denial {
+    pub(crate) fn keep(&self, data: &Path, name: &str, provider: &str, tool: &str, input: &serde_json::Value) {
+        refusals::record_with_focus(data, name, provider, tool, input, (self.rule, &self.reason, self.focus.as_deref()));
     }
 }
 
 /// What collab's rules say of a call: refused, with the rule's id
 /// (`refusals`), or asked of the person with the rule's refusal (`asked`).
 pub(crate) enum Verdict {
-    Deny(String, &'static str),
+    Deny(Denial),
     Ask(String),
 }
 
@@ -2172,7 +2195,7 @@ pub(crate) fn verdict_at(
     {
         // a word that is no string: collab cannot say what runs
         let Some(args) = array.iter().map(|v| v.as_str()).collect::<Option<Vec<_>>>() else {
-            return Some(Verdict::Deny(UNREAD.into(), "unread"));
+            return Some(Verdict::Deny(Denial { reason: UNREAD.into(), rule: "unread", focus: None }));
         };
         let program_at = command_at(&args);
         let tail = args.get(program_at..).unwrap_or_default();
@@ -2216,81 +2239,81 @@ pub(crate) fn verdict_at(
     // (`asked`), not refused here; a Codex member's patch cannot reach it
     let asks = (!codex).then(|| asked(data, name, cwd, tool, input)).flatten();
     // each check's refusal with its rule id (`refusals::family`)
-    let by = |step: &'static str| move |m: String| (refusals::family(step, &m), m);
-    let message = asks
-        .is_none()
-        .then(|| closed(data, name, cwd, tool, input).map(by("protected-edit")))
-        .flatten()
-        .or_else(|| {
-            let c = command.filter(|_| !cwd.as_os_str().is_empty())?;
-            redirected(data, name, cwd, crate::platform::paths::account_home().as_deref(), c).map(by("shell-write"))
-        })
-        .or_else(|| runs(command?, 0).map(by("in-place")))
-        // codex's events carry a turn_id; Claude Code's Bash types into nothing
-        .or_else(|| Some(("waits", waits(command.filter(|_| codex)?, false)?)))
-        .or_else(|| Some(("looped", looped(data, name?, original_tool, tool_input)?)))
-        .or_else(|| {
-            // no file is no rule; a file collab cannot read hides rules, so the call is refused
-            let rules = match read(data) {
-                Ok(rules) => rules,
-                Err(why) => {
-                    crate::log!("collab rules: {} cannot be read: {why}", data.join(FILE).display());
-                    return Some(("unread", unread_rules(data)));
-                }
-            };
-            let edit_rule = |path: &str| {
-                let target = serde_json::json!({"file_path":path});
-                let resolved = serde_json::json!({"file_path":resolve(cwd,path)});
-                ["Edit", "Write"]
-                    .into_iter()
-                    .find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
-                    .map(|m| (GROUP_RULE, m))
-            };
-            let check_patch = |patch: &str| {
-                closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch}))
-                    .map(by("protected-edit"))
-                    .or_else(|| patched(patch).into_iter().find_map(edit_rule))
-            };
-            if matches!(tool, "move_lines" | "mcp__collab__move_lines")
-                && let Some(reason) = ["source", "target"].into_iter().filter_map(|key| input[key].as_str()).find_map(edit_rule)
-            {
-                return Some(reason);
-            }
-            if tool == "apply_patch" {
-                if let Some(reason) = input["command"].as_str().and_then(check_patch) {
+    let by = |step: &'static str| move |reason: String| Denial { rule: refusals::family(step, &reason), reason, focus: None };
+    let message =
+        asks.is_none()
+            .then(|| closed(data, name, cwd, tool, input).map(by("protected-edit")))
+            .flatten()
+            .or_else(|| {
+                let c = command.filter(|_| !cwd.as_os_str().is_empty())?;
+                let (reason, focus) = shell_write(data, name, cwd, crate::platform::paths::account_home().as_deref(), c)?;
+                Some(Denial { focus, ..by("shell-write")(reason) })
+            })
+            .or_else(|| runs(command?, 0).map(by("in-place")))
+            // codex's events carry a turn_id; Claude Code's Bash types into nothing
+            .or_else(|| Some(Denial { rule: "waits", reason: waits(command.filter(|_| codex)?, false)?, focus: None }))
+            .or_else(|| Some(Denial { rule: "looped", reason: looped(data, name?, original_tool, tool_input)?, focus: None }))
+            .or_else(|| {
+                // no file is no rule; a file collab cannot read hides rules, so the call is refused
+                let rules = match read(data) {
+                    Ok(rules) => rules,
+                    Err(why) => {
+                        crate::log!("collab rules: {} cannot be read: {why}", data.join(FILE).display());
+                        return Some(Denial { rule: "unread", reason: unread_rules(data), focus: None });
+                    }
+                };
+                let edit_rule = |path: &str| {
+                    let target = serde_json::json!({"file_path":path});
+                    let resolved = serde_json::json!({"file_path":resolve(cwd,path)});
+                    ["Edit", "Write"]
+                        .into_iter()
+                        .find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
+                        .map(|reason| Denial { rule: GROUP_RULE, reason, focus: None })
+                };
+                let check_patch = |patch: &str| {
+                    closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch}))
+                        .map(by("protected-edit"))
+                        .or_else(|| patched(patch).into_iter().find_map(edit_rule))
+                };
+                if matches!(tool, "move_lines" | "mcp__collab__move_lines")
+                    && let Some(reason) = ["source", "target"].into_iter().filter_map(|key| input[key].as_str()).find_map(edit_rule)
+                {
                     return Some(reason);
                 }
-            } else if tool == "Bash"
-                && let Some(command) = input["command"].as_str().filter(|c| c.contains("apply_patch") && c.contains("<<"))
-            {
-                let mut refusal = None;
-                shell_words_with_patches(command, |patch| {
-                    if refusal.is_none() {
-                        refusal = check_patch(patch);
+                if tool == "apply_patch" {
+                    if let Some(reason) = input["command"].as_str().and_then(check_patch) {
+                        return Some(reason);
                     }
-                });
-                if refusal.is_some() {
-                    return refusal;
+                } else if tool == "Bash"
+                    && let Some(command) = input["command"].as_str().filter(|c| c.contains("apply_patch") && c.contains("<<"))
+                {
+                    let mut refusal = None;
+                    shell_words_with_patches(command, |patch| {
+                        if refusal.is_none() {
+                            refusal = check_patch(patch);
+                        }
+                    });
+                    if refusal.is_some() {
+                        return refusal;
+                    }
                 }
-            }
-            ruled(&rules, tool, written, input)
-                .or_else(|| broken(&rules, tool, &serde_json::json!({"command":comparison.as_deref()?})))
-                .map(|m| (GROUP_RULE, m))
-        });
-    let Some((rule, message)) = message else { return asks.map(Verdict::Ask) };
+                ruled(&rules, tool, written, input)
+                    .or_else(|| broken(&rules, tool, &serde_json::json!({"command":comparison.as_deref()?})))
+                    .map(|reason| Denial { rule: GROUP_RULE, reason, focus: None })
+            });
+    let Some(mut denial) = message else { return asks.map(Verdict::Ask) };
     // each harness is named only its own edit tool: codex's events carry a
     // turn_id, Claude Code's none; the group's own rules
     // name Edit or Write alone
-    Some(Verdict::Deny(
-        match codex {
-            true => message
-                .replace(ASK_HINT, "")
-                .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
-                .replace("your Edit or Write tool", "your apply_patch tool"),
-            false => message.replace(" (apply_patch on Codex)", ""),
-        },
-        rule,
-    ))
+    denial.reason = match codex {
+        true => denial
+            .reason
+            .replace(ASK_HINT, "")
+            .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
+            .replace("your Edit or Write tool", "your apply_patch tool"),
+        false => denial.reason.replace(" (apply_patch on Codex)", ""),
+    };
+    Some(Verdict::Deny(denial))
 }
 
 /// The rule id of a refusal by a line of the group's rules file.
