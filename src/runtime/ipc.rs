@@ -25,6 +25,62 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
     return Stream::connect(pipe(path).to_ns_name::<GenericNamespaced>()?);
 }
 
+/// Detect a listener from an older Collab without waiting for a busy socket.
+pub(crate) fn has_listener(path: &Path) -> io::Result<bool> {
+    #[cfg(unix)]
+    let result = probe_unix(path);
+    #[cfg(windows)]
+    let result = interprocess::local_socket::ConnectOptions::new()
+        .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
+        .wait_mode(interprocess::ConnectWaitMode::Timeout(std::time::Duration::ZERO))
+        .connect_sync()
+        .map(drop);
+    match result {
+        Ok(()) => Ok(true),
+        Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(true),
+        Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(unix)]
+fn probe_unix(path: &Path) -> io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+    let path = path.as_os_str().as_encoded_bytes();
+    // SAFETY: zero is a valid initial value for every sockaddr_un field.
+    let mut addr: libc::sockaddr_un = unsafe { std::mem::zeroed() };
+    if path.len() >= addr.sun_path.len() || path.contains(&0) {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid Collab socket path"));
+    }
+    addr.sun_family = libc::AF_UNIX as _;
+    for (slot, &byte) in addr.sun_path.iter_mut().zip(path) {
+        *slot = byte as _;
+    }
+    let len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + path.len() + 1) as libc::socklen_t;
+    #[cfg(target_os = "macos")]
+    {
+        addr.sun_len = len as _;
+    }
+    // SAFETY: socket returns a new descriptor; OwnedFd closes it on every exit.
+    let fd = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+    // SAFETY: these calls use the owned descriptor and the initialized address.
+    unsafe {
+        if libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) < 0 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if libc::connect(fd.as_raw_fd(), (&raw const addr).cast(), len) < 0 {
+            let error = io::Error::last_os_error();
+            return if error.raw_os_error() == Some(libc::EINPROGRESS) { Err(io::ErrorKind::WouldBlock.into()) } else { Err(error) };
+        }
+    }
+    Ok(())
+}
+
 /// Interrupts a blocking accept. Do not wait indefinitely for a pipe instance.
 pub(crate) fn wake_accept(path: &Path) -> io::Result<AcceptWake> {
     #[cfg(unix)]

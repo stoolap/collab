@@ -90,7 +90,7 @@ impl Input<'_> {
         }
     }
 
-    fn check_stop(&self) -> io::Result<()> {
+    pub(super) fn check_stop(&self) -> io::Result<()> {
         if matches!(self, Self::Values { stop, .. } if stop.load(Ordering::Relaxed)) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
         }

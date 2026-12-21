@@ -2,6 +2,33 @@ use super::*;
 use crate::runtime::hub::Pays;
 
 #[test]
+fn a_database_lock_retry_stops_and_retention_keeps_its_diagnostic() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    // The engine can reuse a database opened in this process. A separate
+    // file handle models the OS lock that a legacy process still holds.
+    let db = paths.data.join("db");
+    std::fs::create_dir_all(&db).unwrap();
+    let legacy = OpenOptions::new().write(true).create_new(true).open(db.join("db.lock")).unwrap();
+    legacy.try_lock().unwrap();
+    let polls = std::cell::Cell::new(0);
+    let Err(error) = open_stoppable(&paths, || {
+        polls.set(polls.get() + 1);
+        polls.get() == 2
+    }) else {
+        panic!("opened a locked database")
+    };
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    let retention = OpenOptions::new().write(true).create_new(true).open(paths.data.join(RETENTION_LOCK)).unwrap();
+    retention.try_lock().unwrap();
+    let Err(error) = start(&paths) else { panic!("started during retention") };
+    assert_eq!(error.to_string(), retention_in_progress(&paths).to_string());
+    assert!(!paths.data.join("root").exists());
+    drop((legacy, retention));
+    start(&paths).unwrap().1.close().unwrap();
+}
+
+#[test]
 fn compare_shots_keeps_permissions_and_returns_images_or_paths() {
     use serde_json::{Value, json};
     fn png(path: &Path, sample: u8) {

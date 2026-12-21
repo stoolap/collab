@@ -3239,6 +3239,8 @@ fn shell_commands_find_the_group_that_owns_a_managed_worktree() {
     }
     let out = cli(&nested, &["status"], false);
     assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("Inner board"), "{out:?}");
+    let out = cli(&nested, &["web", "serve"], false);
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(&format!("already running for {}", inner.root.display())), "{out:?}");
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         // This CLI is a child of the process that serves the group.

@@ -17,7 +17,7 @@ enum Screen {
     Plain(WebScreenInbox),
     Browser {
         headless: bool,
-        restart: Option<crate::web::RestartState>,
+        expected_restart: bool,
         allowed: Option<crate::web::AllowedOrigin>,
         port: Option<u16>,
     },
@@ -42,7 +42,7 @@ fn tern_only(screen: &Screen, serves: bool) -> io::Result<()> {
 fn the_terminal_screen_refuses_web_page_options() {
     let browser = |allowed: Option<&str>, port| Screen::Browser {
         headless: false,
-        restart: None,
+        expected_restart: false,
         allowed: allowed.map(|origin| crate::web::AllowedOrigin::parse(origin).unwrap()),
         port,
     };
@@ -96,17 +96,27 @@ fn begin(
     if matches!(start, SetupDecision::Exit) {
         return exit(tsp);
     }
+    let stop = control.start_stop();
+    input.check_stop()?;
+    let owner = server::ProjectOwner::acquire(&paths)?;
+    input.check_stop()?;
+    let restart = match &screen {
+        Screen::Browser { expected_restart, .. } => crate::web::take_restart(&paths.data, *expected_restart)?,
+        Screen::Plain(_) => None,
+    };
+    let use_setup = setup::needed(&paths, setup);
     #[cfg(windows)]
     crate::platform::proc::own_ui_children().map_err(|e| io::Error::other(format!("could not set up Collab's child process cleanup: {e}")))?;
-    paths.make_data()?;
     // before workdir places the first member
     if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
         return exit(tsp);
     }
-    setup::apply(&paths, &names, start)?;
+    if use_setup {
+        setup::apply(&paths, &names, start)?;
+    }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::platform::log::to_file(&paths.data.join("collab.log"))?;
-    let (hub, server) = crate::runtime::server::start(&paths)?;
+    let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
     // a start that fails from here closes the database too
     let starting = Starting(Some(server));
     // the kept credential's route, so a restored card has its model's
@@ -122,7 +132,7 @@ fn begin(
             control.prepare_files(&paths)?;
             (None, Some(web), control.project_files().map(|_| control.clone()))
         }
-        Screen::Browser { restart, allowed, port, .. } if headless || tsp.is_some() => {
+        Screen::Browser { allowed, port, .. } if headless || tsp.is_some() => {
             let start = headless || restart.is_some();
             let mut link = browser_link::Link::new(headless, restart);
             link.allowed = allowed;

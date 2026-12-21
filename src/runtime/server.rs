@@ -105,6 +105,7 @@ pub struct Server {
     due: thread::JoinHandle<()>,
     pr_poll: Option<thread::JoinHandle<()>>,
     accept_wake: Option<ipc::AcceptWake>,
+    _owner: Arc<ProjectOwner>,
 }
 
 impl Server {
@@ -163,18 +164,68 @@ impl Server {
         after_db(started.elapsed(), closed.is_ok());
         closed?;
         accept?;
+        #[cfg(unix)]
+        if let Err(e) = std::fs::remove_file(&self.socket)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(e);
+        }
         due.map_err(|_| other("scheduler panicked during shutdown"))
+    }
+}
+
+/// The empty file stays in place. Its open handle, not its existence, owns
+/// the project. The OS resolves aliases to the same data directory.
+pub(crate) struct ProjectOwner {
+    file: File,
+}
+
+impl ProjectOwner {
+    pub(crate) fn acquire(paths: &Paths) -> io::Result<Self> {
+        paths.create_data()?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        let file = options.open(paths.data.join("project.lock"))?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "Collab's project lock is not a regular file"));
+        }
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Err(running(paths)),
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+        let owner = Self { file };
+        if ipc::has_listener(&paths.sock)? {
+            return Err(running(paths));
+        }
+        paths.make_data()?;
+        Ok(owner)
+    }
+}
+
+impl Drop for ProjectOwner {
+    fn drop(&mut self) {
+        // A forked child can still have the descriptor until it execs.
+        let _ = self.file.unlock();
     }
 }
 
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
+    start_owned(paths, ProjectOwner::acquire(paths)?, None)
+}
+
+pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&AtomicBool>) -> io::Result<(Arc<Hub>, Server)> {
     crate::platform::proc::raise_file_limit();
-    paths.make_data()?;
+    let db = open_stoppable(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
-    let db = open(paths)?;
     store::openai_migration::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
     // the refusals kept while collab was down
@@ -218,7 +269,12 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     };
     let served = hub.clone();
     let served_db = db.clone();
+    let owner = Arc::new(owner);
+    let listener_owner = owner.clone();
     let accept = match thread::Builder::new().name("accept".into()).spawn(move || {
+        // Some callers keep only the hub; the live listener still owns the project.
+        let _owner = listener_owner;
+        let listener = listener;
         let hub = served;
         for stream in listener.incoming() {
             if hub.is_stopping() {
@@ -244,7 +300,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake: None }))
+    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake: None, _owner: owner }))
 }
 
 /// The longest `open` waits for a lock no running collab holds.
@@ -314,8 +370,15 @@ pub fn open_for_retention(paths: &Paths) -> io::Result<(Database, File)> {
 /// tried again for at most `LOCK_WAIT`; one still held after it says
 /// collab runs.
 pub fn open(paths: &Paths) -> io::Result<Database> {
+    open_stoppable(paths, || false)
+}
+
+fn open_stoppable(paths: &Paths, stopped: impl Fn() -> bool) -> io::Result<Database> {
     let deadline = std::time::Instant::now() + LOCK_WAIT;
     loop {
+        if stopped() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
+        }
         match Database::open(&paths.dsn) {
             Err(stoolap::Error::DatabaseLocked) if retention_holds_lock(paths) => return Err(retention_in_progress(paths)),
             Err(stoolap::Error::DatabaseLocked) if std::time::Instant::now() < deadline => {
@@ -330,7 +393,7 @@ pub fn open(paths: &Paths) -> io::Result<Database> {
 /// Why a second collab for the same project does not start, and what to do,
 /// read after "collab: ": it cannot join the first.
 fn running(paths: &Paths) -> io::Error {
-    other(format!("already running for {}: use that one, or leave it (/quit) and start again", paths.root.display()))
+    io::Error::new(io::ErrorKind::AlreadyExists, format!("already running for {}: use that one, or leave it (/quit) and start again", paths.root.display()))
 }
 
 /// Binds the socket. A socket file nobody answers on is left from a crash

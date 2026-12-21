@@ -214,3 +214,78 @@ fn a_stop_before_the_wait_closes_the_group_at_once() {
     assert!(!outcome.restart);
     assert!(at.elapsed() < WAIT);
 }
+
+#[test]
+fn a_second_instance_cannot_write_and_a_clean_stop_releases_ownership() {
+    let (_tmp, paths) = paths();
+    let (instance, _) = start(&paths);
+    let marker = paths.data.join("root");
+    fs::write(&marker, "unchanged").unwrap();
+    let alias = Paths { data: paths.data.join("../data"), ..paths.clone() };
+    let Err(error) = prepare(&alias).start(InstanceScreen::Plain(Decisions::default())) else { panic!("a second instance started") };
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    let Err(error) = server::start(&paths) else { panic!("a second server started") };
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_to_string(marker).unwrap(), "unchanged");
+    instance.stop().unwrap();
+    #[cfg(unix)]
+    assert!(!paths.sock.exists());
+    prepare(&paths).start(InstanceScreen::Plain(Decisions::default())).unwrap().stop().unwrap();
+}
+
+#[test]
+fn a_legacy_listener_prevents_an_instance_from_making_the_first_commit() {
+    let (_tmp, paths) = paths();
+    let listener = crate::runtime::ipc::bind(&paths.sock).unwrap();
+    let decisions = Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust: None };
+    let Err(error) = prepare(&paths).start(InstanceScreen::Plain(decisions)) else { panic!("started beside a legacy listener") };
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_dir(&paths.data).unwrap().map(|entry| entry.unwrap().file_name()).collect::<Vec<_>>(), ["project.lock"]);
+    assert_eq!(nocommit::needed(&paths), Some(FirstCommitMissing::Commit));
+    drop(listener);
+    start(&paths).0.stop().unwrap();
+}
+
+#[test]
+fn a_failure_after_opening_the_database_releases_project_ownership() {
+    let (_tmp, paths) = paths();
+    paths.make_data().unwrap();
+    let config = paths.data.join(crate::platform::paths::MAIN_FLOW_FILE);
+    fs::write(&config, "invalid\n").unwrap();
+    let Err(error) = server::start(&paths) else { panic!("started with an invalid main flow") };
+    assert!(error.to_string().contains("Invalid main-flow setting"));
+    fs::remove_file(config).unwrap();
+    server::start(&paths).unwrap().1.close().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_a_waiting_first_commit_releases_project_ownership() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, paths) = paths();
+    let signer = tmp.path().join("signer");
+    let marker = tmp.path().join("signing");
+    fs::write(&signer, format!("#!/bin/sh\ntouch '{}'\nexec sleep 30\n", marker.display())).unwrap();
+    fs::set_permissions(&signer, fs::Permissions::from_mode(0o700)).unwrap();
+    for args in [&["commit.gpgsign", "true"][..], &["gpg.program", signer.to_str().unwrap()]] {
+        assert!(Command::new("git").current_dir(&paths.root).arg("config").args(args).status().unwrap().success());
+    }
+    let prepared = prepare(&paths);
+    let control = prepared.control();
+    let pending = thread::spawn(move || {
+        let decisions = Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust: None };
+        let Err(error) = prepared.start(InstanceScreen::Plain(decisions)) else { panic!("the stalled start succeeded") };
+        error
+    });
+    let deadline = Instant::now() + WAIT;
+    while !marker.exists() && !pending.is_finished() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let busy = marker.exists().then(|| server::ProjectOwner::acquire(&paths).err().map(|error| error.kind()));
+    control.stop();
+    assert_eq!(pending.join().unwrap().kind(), io::ErrorKind::Interrupted);
+    assert_eq!(busy, Some(Some(io::ErrorKind::AlreadyExists)), "the lock must cover the first commit");
+    assert_eq!(nocommit::needed(&paths), Some(FirstCommitMissing::Commit));
+    assert!(server::ProjectOwner::acquire(&paths).is_ok());
+}

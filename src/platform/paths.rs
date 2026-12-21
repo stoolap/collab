@@ -109,14 +109,25 @@ impl Paths {
     /// data directory an older collab made open to others is closed too.
     #[cfg(unix)]
     pub fn make_data(&self) -> io::Result<()> {
-        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
-        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.data)?;
+        use std::os::unix::fs::PermissionsExt;
+        self.create_data()?;
         std::fs::set_permissions(&self.data, std::fs::Permissions::from_mode(0o700))
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn create_data(&self) -> io::Result<()> {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.data)
     }
 
     /// On Windows a directory under the user's profile is the user's alone.
     #[cfg(windows)]
     pub fn make_data(&self) -> io::Result<()> {
+        self.create_data()
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn create_data(&self) -> io::Result<()> {
         std::fs::create_dir_all(&self.data)
     }
 

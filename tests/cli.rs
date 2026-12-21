@@ -647,22 +647,34 @@ fn a_second_collab_for_a_project_says_one_already_runs() {
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
     let root = collab::platform::paths::canonical(repo.path()).unwrap();
-    let run = || {
+    let child = root.join("child");
+    std::fs::create_dir(&child).unwrap();
+    let run = |args: &[&str], cwd: &std::path::Path| {
         let mut c = Command::new(env!("CARGO_BIN_EXE_collab"));
-        c.env("COLLAB_HOME", home.path()).arg("serve").arg(&root);
+        c.env("COLLAB_HOME", home.path()).current_dir(cwd).args(args);
         c
     };
-    let mut first = run().stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut first = run(&["serve"], &root).stderr(std::process::Stdio::piped()).spawn().unwrap();
     let mut said = String::new();
     std::io::BufReader::new(first.stderr.take().unwrap()).read_line(&mut said).unwrap();
     assert!(said.starts_with("collab: serving"), "{said}");
     // the database the first holds: not stoolap's "locked by another process"
-    let out = run().output().unwrap();
+    let direct = run(&["serve"], &child).output().unwrap();
+    let instance = run(&["web", "serve"], &child).output().unwrap();
+    // An explicit directory still selects a separate project.
+    let mut nested = run(&["serve", child.to_str().unwrap()], &root).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut nested_said = String::new();
+    std::io::BufReader::new(nested.stderr.take().unwrap()).read_line(&mut nested_said).unwrap();
+    assert!(nested_said.starts_with(&format!("collab: serving {} on ", child.display())), "{nested_said}");
+    nested.kill().unwrap();
+    nested.wait().unwrap();
     first.kill().unwrap();
     first.wait().unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        String::from_utf8(out.stderr).unwrap(),
-        format!("collab: already running for {}: use that one, or leave it (/quit) and start again\n", root.display())
-    );
+    for out in [direct, instance] {
+        assert_eq!(out.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(out.stderr).unwrap(),
+            format!("collab: already running for {}: use that one, or leave it (/quit) and start again\n", root.display())
+        );
+    }
 }

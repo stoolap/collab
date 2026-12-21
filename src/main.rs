@@ -465,7 +465,7 @@ fn main() -> ExitCode {
             Ok(())
         }
         Some(a) if a.starts_with("--") => up(&args, resume.as_ref(), false),
-        Some("serve") if args.len() <= 2 => serve(args.get(1).map_or(".", String::as_str)),
+        Some("serve") if args.len() <= 2 => serve(args.get(1).map(String::as_str)),
         Some("web") if args.get(1).is_some_and(|arg| arg == "serve") => {
             up(&args[2..], None, true)
         }
@@ -722,7 +722,10 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
             _ => return Err(usage()),
         }
     }
-    let paths = Paths::for_dir(Path::new(dir.unwrap_or(".")))?;
+    let paths = match dir {
+        Some(dir) => Paths::for_dir(Path::new(dir))?,
+        None => Paths::near(Path::new("."))?,
+    };
     let setup = !browser_only && members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
     // without --members, the group goes on with the members it last ran with here
     let mut names = match members {
@@ -953,9 +956,12 @@ fn status(args: &[String]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn serve(dir: &str) -> std::io::Result<()> {
+fn serve(dir: Option<&str>) -> std::io::Result<()> {
     warn_renamed_openai_env();
-    let paths = Paths::for_dir(Path::new(dir))?;
+    let paths = match dir {
+        Some(dir) => Paths::for_dir(Path::new(dir))?,
+        None => Paths::near(Path::new("."))?,
+    };
     let (hub, accept) = server::start(&paths)?;
     // no screen to ask on: tui::nocommit asks where there is one. One line:
     // a reader of the first line may close the pipe after it.

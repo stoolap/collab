@@ -1,4 +1,4 @@
-//! One group per process, started by the CLI or by an embedding app:
+//! A project runtime, started by the CLI or by an embedding app:
 //! prepare, start, attach, wait and stop.
 
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc::Sender};
@@ -73,6 +73,10 @@ impl Control {
             let _ = local.service.set(Arc::new(ProjectFiles::prepare(&paths.root, &paths.data)?));
         }
         Ok(())
+    }
+
+    pub(super) fn start_stop(&self) -> &AtomicBool {
+        &self.0.stop
     }
 
     /// The screen loop's events: a stop before this call still reaches it.
@@ -167,8 +171,7 @@ impl Prepared {
         let Self { paths, names, opts, setup, control } = self;
         let (started, resume) = match screen {
             Screen::Terminal { resume, browser: BrowserOptions { headless, expected_restart, allowed, port } } => {
-                let restart = crate::web::take_restart(&paths.data, expected_restart)?;
-                let screen = super::Screen::Browser { headless, restart, allowed, port };
+                let screen = super::Screen::Browser { headless, expected_restart, allowed, port };
                 (begin(paths, names, opts, setup, screen, decisions::Input::Screen, &control)?, resume)
             }
             Screen::Plain(decisions) => {
