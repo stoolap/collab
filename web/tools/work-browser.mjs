@@ -86,6 +86,52 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   const query = (selector, property) => evaluate(`${root}.querySelector(${JSON.stringify(selector)})?.${property}`);
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
   const boundary = text("boundary", "The report is ready for review.");
+  const reply = { id: "pitch-reply", k: "message", p: { author: "@cedar", side: "start", chatPart: "reply" }, c: [text("pitch-text", "The report is ready for review.")] };
+  const pitchTools = Array.from({ length: 18 }, (_, i) => tool(`pitch-${i}`, { target: "report.ts" }));
+  const pitchFailures = [];
+  for (const [width, height, dark] of [[1440, 900, false], [1440, 900, true], [390, 844, false]]) {
+    await dimensions(width, height);
+    const active = { ...pitchTools.at(-1), p: { ...pitchTools.at(-1).p, status: "running" } };
+    await draw([...pitchTools.slice(0, -1), active], dark, height);
+    const geometry = () => evaluate(`(() => {
+      const root = ${root}, run = root.querySelector('.cb-work-run');
+      const visible = selector => [...run.querySelectorAll(selector)].filter(el => el.checkVisibility());
+      const box = el => el.getBoundingClientRect(), y = el => box(el).y + box(el).height / 2;
+      const label = run.querySelector('.cb-work-head-line strong');
+      const steps = visible('.cb-step-head[data-trail] .cb-tool-title');
+      const rows = [label, ...visible('.cb-work-toggle > .cb-fold-older'), ...steps];
+      const next = root.querySelector('[data-id="pitch-text"]');
+      return { title: label.textContent, steps: steps.length, pitch: rows.slice(1).map((row, i) => y(row) - y(rows[i])),
+        next: next ? y(next) - y(rows.at(-1)) : null, x: [box(label).x, box(steps[0]).x],
+        clip: { x: Math.floor(box(run).x), y: Math.floor(box(run).y) - 6,
+          width: Math.min(430, Math.floor(box(run).width)), height: Math.ceil((next ? box(next).bottom : box(run).bottom) - box(run).y) + 14, scale: 1 } };
+    })()`);
+    const click = () => evaluate(`(async () => {
+      ${root}.querySelector('.cb-work-toggle').click();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    })()`);
+    const take = async scene => {
+      const info = await geometry();
+      const name = `work-pitch-${width}-${dark ? "dark" : "light"}-${scene}`;
+      if (shots) await capture(name, info.clip);
+      const { clip: _, ...measurements } = info;
+      console.log(`Chromium: ${name} ${JSON.stringify(measurements)}`);
+      if (!info.pitch.every(px => Math.abs(px - 28) <= 0.5) || (info.next !== null && info.next < 27.5)) pitchFailures.push(name);
+      return info;
+    };
+    const working = await take("working");
+    assert.equal(working.steps, 5);
+    await apply(frame(2, [["set", active.id, { status: "done" }], ["add", reply.id, "main", null, reply]]));
+    const closed = await take("worked-folded-and-reply");
+    assert.equal(closed.title, "Worked");
+    if (working.pitch.some((px, i) => Math.abs(px - closed.pitch[i]) > 0.5)) pitchFailures.push(`finish changes pitch at ${width}`);
+    await click();
+    assert.equal((await take("worked-unfolded")).steps, 18);
+    await draw([pitchTools[0]], dark, height);
+    assert.equal((await take("one-step")).steps, 1);
+  }
+  assert.deepEqual(pitchFailures, [], "run rows have equal 28 px pitch and leave at least that pitch before the next text");
+
   const timedCommand = tool("timed-command", { ...command.p, status: "done", took: 3600, actor: cedar,
     target: `cargo nextest run --workspace --exclude ${"preview-and-export-checks ".repeat(6)}` }, command.c);
   const timedRead = tool("timed-read", { ...read.p, took: 6500 });
@@ -305,8 +351,8 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
             older.getBoundingClientRect().left + parseFloat(hollow.left) + parseFloat(hollow.width) / 2 - runX,
             parseFloat(hollow.top) + parseFloat(hollow.height) / 2] };
       })()`);
-      const rows = ["idle", "idle", "idle", "idle", "error", "live"].map(state => [state, "8px", "8px", 13, 13, true]);
-      assert.deepEqual(nodes, { rows, face: [16, 13], hollow: ["10px", "border-box", "1px", true, 13, 10] },
+      const rows = ["idle", "idle", "idle", "idle", "error", "live"].map(state => [state, "8px", "8px", 14, 13, true]);
+      assert.deepEqual(nodes, { rows, face: [16, 13], hollow: ["10px", "border-box", "1px", true, 13, 14] },
         "the four neutral, failed, running and hollow nodes share the trail and face axis");
       const clip = await evaluate(`(() => {
         const root = ${root}, run = root.querySelector('.cb-work-run').getBoundingClientRect();
