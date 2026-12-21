@@ -30,7 +30,7 @@ fn collect(root: &Path, dir: &Path, found: &mut Vec<String>, files: &mut BTreeMa
             collect(root, &path, found, files);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
             let (relative, file) = collect_file(root, &path, found);
-            if relative.starts_with("src") {
+            if relative.starts_with("src") || relative.starts_with("desktop/src") {
                 files.insert(relative, file);
             }
         }

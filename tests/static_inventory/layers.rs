@@ -5,10 +5,14 @@ use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Item, Meta, Token, UseTree};
 
+#[path = "terminal.rs"]
+mod terminal;
+
 #[derive(Default)]
 struct Inventory {
     upward: BTreeSet<(String, String)>,
     platform: BTreeMap<String, usize>,
+    terminal: BTreeSet<(String, &'static str)>,
 }
 
 impl Inventory {
@@ -19,6 +23,9 @@ impl Inventory {
         }
         for (file, module) in expected.upward.difference(&self.upward) {
             errors.push(format!("{file}: no upward import of {module}. Remove its exception from rust-layers.txt."));
+        }
+        for (file, dependency) in &self.terminal {
+            errors.push(format!("{file}: terminal dependency {dependency}. Use the application interface instead."));
         }
         for file in self.platform.keys().chain(expected.platform.keys().filter(|file| !self.platform.contains_key(*file))) {
             let count = self.platform.get(file).copied().unwrap_or_default();
@@ -73,7 +80,9 @@ pub(super) fn check(files: &BTreeMap<PathBuf, syn::File>) {
         })
         .collect();
     assert_eq!(modules, order.keys().cloned().collect(), "List each production module of src/lib.rs once in rust-layers.txt.");
-    let found = scan(files, &order, &[lib, main]);
+    let mut found = scan(files, &order, &[lib, main]);
+    // The desktop has no crate-layer order or platform exception list.
+    found.terminal.extend(scan(files, &BTreeMap::new(), &[Path::new("desktop/src/main.rs")]).terminal);
     let errors = found.differences(&expected);
     assert!(errors.is_empty(), "Rust layer inventory:\n{}", errors.join("\n"));
 }
@@ -116,23 +125,34 @@ impl Scan<'_> {
         }
     }
 
+    fn terminal(&mut self, root: &syn::Ident, next: Option<&syn::Ident>) {
+        if let Some(dependency) = terminal::forbidden(self.file, root, next) {
+            self.found.terminal.insert((self.label(), dependency));
+        }
+    }
+
     // Some macro bodies contain Rust but do not parse as Rust items or expressions.
     // Read explicit crate paths and cfg! calls from their token trees, not strings.
     fn macro_tokens(&mut self, mut cursor: Cursor<'_>) {
         while !cursor.eof() {
             if let Some((ident, rest)) = cursor.ident() {
-                if ident == "crate"
-                    && let Some((_, rest)) = rest.punct().filter(|(p, _)| p.as_char() == ':')
+                if let Some((_, rest)) = rest.punct().filter(|(p, _)| p.as_char() == ':')
                     && let Some((_, rest)) = rest.punct().filter(|(p, _)| p.as_char() == ':')
                 {
+                    self.terminal(&ident, rest.ident().as_ref().map(|(name, _)| name));
                     if let Some((name, _)) = rest.ident() {
-                        self.import(&name);
+                        if ident == "crate" {
+                            self.import(&name);
+                        }
                     } else if let Some((group, end)) = rest.token_tree()
                         && let Ok(tree) = syn::parse2::<UseTree>(group.into())
                     {
-                        self.use_tree(&tree, 0, false);
-                        cursor = end;
-                        continue;
+                        if ident == "crate" {
+                            self.use_tree(&tree, 0, false);
+                            cursor = end;
+                            continue;
+                        }
+                        terminal::imports(&tree, Some(&ident), &mut |root, next| self.terminal(root, next));
                     }
                 } else if ident == "cfg"
                     && let Some((_, rest)) = rest.punct().filter(|(p, _)| p.as_char() == '!')
@@ -204,6 +224,12 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
     }
 
+    fn visit_local(&mut self, local: &'ast syn::Local) {
+        if !test_only(&local.attrs) {
+            visit::visit_local(self, local);
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         for attr in &item.attrs {
             self.visit_attribute(attr);
@@ -244,14 +270,25 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        terminal::imports(&item.tree, None, &mut |root, next| self.terminal(root, next));
         if item.leading_colon.is_none() {
             self.use_tree(&item.tree, self.depth, true);
         }
         visit::visit_item_use(self, item);
     }
 
+    fn visit_item_extern_crate(&mut self, item: &'ast syn::ItemExternCrate) {
+        self.terminal(&item.ident, None);
+        visit::visit_item_extern_crate(self, item);
+    }
+
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let mut parts = path.segments.iter().map(|segment| &segment.ident).peekable();
+        if let Some(first) = parts.peek().copied()
+            && let Some(second) = parts.clone().nth(1)
+        {
+            self.terminal(first, Some(second));
+        }
         match parts.next() {
             Some(first) if first == "crate" || first == "self" && self.depth == 0 => {
                 if let Some(name) = parts.next() {
@@ -402,9 +439,16 @@ fn scans_rust_paths_and_platform_conditions_in_production_modules() {
 
 #[test]
 fn rejects_added_and_stale_exceptions() {
-    let found = Inventory { upward: [("src/low.rs".into(), "high".into())].into(), platform: [("src/low.rs".into(), 2), ("src/count.rs".into(), 1)].into() };
-    let expected =
-        Inventory { upward: [("src/old.rs".into(), "high".into())].into(), platform: [("src/count.rs".into(), 2), ("src/removed.rs".into(), 1)].into() };
+    let found = Inventory {
+        upward: [("src/low.rs".into(), "high".into())].into(),
+        platform: [("src/low.rs".into(), 2), ("src/count.rs".into(), 1)].into(),
+        ..Inventory::default()
+    };
+    let expected = Inventory {
+        upward: [("src/old.rs".into(), "high".into())].into(),
+        platform: [("src/count.rs".into(), 2), ("src/removed.rs".into(), 1)].into(),
+        ..Inventory::default()
+    };
     let errors = found.differences(&expected);
     for fragment in [
         "src/low.rs: new upward import of high",
