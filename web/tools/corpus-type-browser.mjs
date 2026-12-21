@@ -93,21 +93,30 @@ function typeErrors(root) {
     if (within('.cb-task-crumb > button, .cb-task-head-actions button')) return ui;
     if (within('.cb-tasks h3')) return [12, 20, 600];
     if (within('.cb-task-chip')) return [13, 20, 600];
-    // A2 review capsule: the state and the line target of a review window or a trail verdict.
-    if (within('.cb-review-state, .cb-review-target')) return [12, 18, 600];
-    // A2 review windows: the head, the Plan lines and the Diff rows and notes.
+    // A2 review windows read the theme's text roles, so the check follows a theme change.
+    const theme = name => getComputedStyle(el).getPropertyValue(`--theme-${name}`).trim();
+    const px = name => parseFloat(theme(name));
+    const activity = [px('stream-activity-size'), px('stream-activity-line')];
+    // The capsule: the state and the line target of a review window or a trail verdict.
+    if (within('.cb-review-state, .cb-review-target')) return [px('badge-size'), px('detail-line'), 600];
+    // The head, the Plan lines and the Diff rows and notes.
     if (within('.cb-review-title')) return weight(ui, 500);
     if (within('.cb-review-subject')) return weight(ui, 600);
     if (within('.cb-review-counts, .cb-review-file-head :is(.cb-count-add, .cb-count-del)')) return detail;
-    if (within('.cb-review-gutter')) return [12, 22, bold(el) || within('[data-plan-row="line"]:has(+ [data-plan-row="note"])') ? 600 : 400];
-    if (within('.cb-review-heading')) return [19, 22, 600];
-    if (within('.cb-review-code')) return [14, 21, 400];
-    if (within('.cb-review-line code')) return [13.5, 22, 400];
+    if (within('.cb-review-gutter')) {
+      return [px('badge-size'), activity[1], bold(el) || within('[data-plan-row="line"]:has(+ [data-plan-row="note"])') ? 600 : 400];
+    }
+    if (within('.cb-review-heading')) return [px('subtitle-size'), activity[1], 600];
+    if (within('.cb-review-code')) return [px('code-size'), px('code-line'), 400];
+    // Inline code is sized in em of its Plan line.
+    if (within('.cb-review-line code')) return [activity[0] * parseFloat(theme('inline-code-size')), activity[1], 400];
     const tableHead = '[data-plan-row="line"]:has(+ [data-plan-row="line"] .cb-review-table-divider) .cb-review-table';
-    if (within('.cb-review-line')) return [15, 22, bold(el) || within(tableHead) ? 600 : 400];
-    if (within('.cb-dl, .cb-dsep')) return [14, 21, within('.cb-dg') && within('[data-diff-row="line"]:has(+ [data-diff-row="note"])') ? 600 : 400];
-    if (within(':is([data-plan-row="note"], [data-diff-row="note"]) .cb-item-label')) return [15, 22, 400];
-    if (within('[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"]')) return [13, 20, 400];
+    if (within('.cb-review-line')) return weight(activity, bold(el) || within(tableHead) ? 600 : 400);
+    if (within('.cb-dl, .cb-dsep')) {
+      return [px('code-size'), px('code-line'), within('.cb-dg') && within('[data-diff-row="line"]:has(+ [data-diff-row="note"])') ? 600 : 400];
+    }
+    if (within(':is([data-plan-row="note"], [data-diff-row="note"]) .cb-item-label')) return weight(activity, 400);
+    if (within('[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"]')) return [px('detail-size'), ui[1], 400];
     // The approval band marks the step the reviewer takes next.
     const band = '[data-role="collab.view.review.plan"][data-review-state="yours"]:not(:has(.cb-review-target[data-target="Whole plan"])) [data-id^="layer.plan.body.acts.ok"], '
       + '[data-role="collab.view.review.plan"][data-review-state="yours"]:has(.cb-review-target[data-target="Whole plan"]) [data-id^="layer.plan.body.acts.back"], '
