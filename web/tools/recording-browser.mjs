@@ -497,6 +497,37 @@ export async function verifyContent(evaluate) {
     { id: "line", kind: "text", hidden: true, label: "Ctrl+C  Exit without waiting" },
   ]);
   console.log("Chromium: hidden closing measurements do not hide ordinary text or buttons from the content check");
+
+  const usageProbe = async ({ line = "5-hour limit · 80% · resets at 05:05", reset = "resets at 05:05", swapNotes = false } = {}) => {
+    const limits = { id: "usage.limits-Claude", k: "col", c: [
+      { id: "usage.limits-Claude.heading", k: "text", p: { text: "Claude", role: "collab.view.usage.stat.label" } },
+      { id: "usage.limits-Claude.plan", k: "text", p: { text: "Claude plan · subscription" } },
+      { id: "usage.limits-Claude.five_hour", k: "col", p: { usageLimit: { provider: "Claude", window: "5-hour", reset } }, c: [
+        { id: "usage.limits-Claude.five_hour.0", k: "text", p: { text: line } },
+        { id: "usage.limits-Claude.five_hour.1", k: "meter", p: { value: 0.8, style: "bar" } },
+      ] },
+    ] };
+    const records = [
+      { dir: "out", verb: "o", body: { id: "usage-probe" } },
+      { dir: "out", verb: "f", body: { sf: "usage-probe", s: 1, ops: [["add", "layer", "usage-probe", null, { id: "layer", k: "col", c: [
+        { id: "usage", k: "overlay", p: { head: "Usage", modal: true, usageLayout: true, end: "usage.end" }, c: [
+          { id: "usage.usage-scope", k: "text", p: { text: "USD covers reporting members only" } },
+          limits,
+          { id: "usage.end", k: "button", p: { text: "esc", aria: "Close", actions: { click: "click" } } },
+        ] },
+      ] }]] } },
+    ];
+    // Move the first note line behind the second: only the Overview tab draws the notes.
+    const prepare = swapNotes ? "root => { const notes = root.querySelector('.cb-usage-notes > div'); notes.append(notes.firstElementChild); }" : "undefined";
+    return evaluate(`(async () => (await window.drawRecording(${JSON.stringify(records)}, "", false, false, { prepare: ${prepare} })).content)()`);
+  };
+  assert.deepEqual(await usageProbe(), []);
+  const wrong = await usageProbe({ line: "5-hour limit · 1% · resets at 05:05" });
+  assert.deepEqual(wrong.map(({ id, label }) => [id, label]), [["usage.limits-Claude.five_hour.0", "5-hour limit · 1% · resets at 05:05"]]);
+  const noReset = await usageProbe({ reset: "" });
+  assert.deepEqual(noReset.map(({ id, label }) => [id, label]), [["usage.limits-Claude.five_hour.0", "5-hour limit · 80% · resets at 05:05"]]);
+  assert.deepEqual(await usageProbe({ swapNotes: true }), [{ id: "usage.limits-Claude", outOfOrder: "usage.limits-Claude.plan" }]);
+  console.log("Chromium: the Usage content check catches a wrong limit caption and a note out of order in one tab");
 }
 
 export async function installRecordingPage(evaluate) {
@@ -590,9 +621,15 @@ export async function installRecordingPage(evaluate) {
         if (element?.matches('[data-role="collab.view.fleet.receipt.verb"]')) label = label.replace(/^· /, '');
         // A search row draws the name and the kind as separate spans, without Tern's separator.
         if (element?.querySelector('.cb-inbox-item-author .cb-inbox-item-kind')) label = label.replace(' · ', '');
-        // Usage design B draws a limit row's text as its own caption (provider, window, percent, reset).
-        const limitRow = surface.node(node.parent ?? '')?.props.usageLimit;
-        if (limitRow && !element && dom.get(node.parent)?.element.querySelector('.cb-usage-limit-caption')?.checkVisibility(visibility)) return;
+        // Usage design B draws a limit row's text as its own caption. Check each part: provider, window, percent and reset.
+        const limit = surface.node(node.parent ?? '')?.props.usageLimit;
+        const caption = limit && !element && node.kind === 'text' ? dom.get(node.parent)?.element.querySelector('.cb-usage-limit-caption') : null;
+        if (caption?.checkVisibility(visibility)) {
+          const rendered = drawnText(caption);
+          const parts = [limit.provider, ...label.split(' · ').map((part, i) => i ? part : part.replace(/ limit$/, ''))];
+          if (parts.some(part => !rendered.includes(tidy(String(part))))) errors.push({ id, kind: node.kind, label, rendered });
+          return;
+        }
         // The closing log uses this hidden text to size its column. Keep checking its child order.
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
           && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
@@ -605,31 +642,45 @@ export async function installRecordingPage(evaluate) {
           const part = surface.node(child);
           return part?.kind === 'seg' && part.props.side === 'right';
         }) : [];
-        const order = [...start.filter(child => node.children.includes(child)),
-          ...node.children.filter(child => !start.includes(child) && !last.includes(child)), ...last.filter(child => node.children.includes(child))];
+        const order = usageOrder(id, [...start.filter(child => node.children.includes(child)),
+          ...node.children.filter(child => !start.includes(child) && !last.includes(child)), ...last.filter(child => node.children.includes(child))]);
         let previous = -1;
         for (const child of order) {
           // A compact tray replaces its full cards with status dots.
           if (element?.matches('.cb-tray.tier-dots') && surface.node(child)?.props.role === 'collab.view.tray.card') continue;
           const current = visit(child);
           if (current === undefined) continue;
-          if (current < previous && !usageLaidOut(id)) errors.push({ id, outOfOrder: child });
+          if (current < previous) errors.push({ id, outOfOrder: child });
           previous = current;
         }
         return index;
       }
-      // Usage design B places its sections in a head, a limit strip and tabs, not in tree order.
+      // Usage design B draws its head, then the limit strip, then the open tab's sections in this order.
       const usageId = root.querySelector('.cb-usage')?.closest('[data-id]')?.dataset.id;
-      function usageLaidOut(id) {
-        return usageId !== undefined && (id === usageId || surface.node(id)?.parent === usageId);
+      const usageSections = ['manage-usage', 'end', 'stats', 'usage-scope', 'days', 'merges', 'members',
+        'context-legend', 'contexts', 'performance', 'activity-calendar'];
+      function usageOrder(id, order) {
+        if (usageId === undefined) return order;
+        if (id === usageId) {
+          const rank = child => {
+            const at = usageSections.indexOf(child.slice(usageId.length + 1));
+            return at < 0 ? usageSections.length : at;
+          };
+          return order.toSorted((a, b) => rank(a) - rank(b));
+        }
+        // A provider's limit rows go to the strip above its notes.
+        if (surface.node(id)?.parent !== usageId) return order;
+        const limit = child => !!surface.node(child)?.props.usageLimit;
+        return [...order.filter(limit), ...order.filter(child => !limit(child))];
       }
       for (const id of surface.roots) visit(id);
-      // Usage mounts only the selected tab. Content passes when some tab shows it.
+      // Usage mounts only the selected tab. An element passes when some tab draws it.
+      // Keep every other error from every tab.
       const tabs = Array.from(root.querySelectorAll('.cb-usage [data-usage-tab]'));
       const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
       if (tabs.length > 1 && selected) {
-        const key = error => [error.id, error.kind ?? '', error.outOfOrder ?? ''].join('|');
-        let failing = errors;
+        let missing = errors.filter(error => error.missing);
+        const kept = new Map(errors.filter(error => !error.missing).map(error => [JSON.stringify(error), error]));
         for (const tab of tabs) {
           if (tab === selected) continue;
           tab.click();
@@ -637,16 +688,18 @@ export async function installRecordingPage(evaluate) {
           dom = indexDom();
           errors = [];
           for (const id of surface.roots) visit(id);
-          const still = new Set(errors.map(key));
-          failing = failing.filter(error => still.has(key(error)));
+          for (const error of errors) if (!error.missing) kept.set(JSON.stringify(error), error);
+          const still = new Set(errors.filter(error => error.missing).map(error => error.id));
+          missing = missing.filter(error => still.has(error.id));
         }
         selected.click();
         await tick();
-        errors = failing;
+        errors = [...missing, ...kept.values()];
       }
       return errors;
     }
-    window.drawRecording = async (records, sheetText, dark = false, reader = false, { liveMemberBar = false, panelWidthKey } = {}) => {
+    // A probe's prepare(root) can break the drawn page before the content check.
+    window.drawRecording = async (records, sheetText, dark = false, reader = false, { liveMemberBar = false, panelWidthKey, prepare } = {}) => {
       window.recording?.dispose();
       let kinds;
       window.recordingSent = [];
@@ -674,6 +727,7 @@ export async function installRecordingPage(evaluate) {
       const copy = document.createDocumentFragment();
       for (const child of root.children) copy.append(child.cloneNode(true));
       for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('cb-' + node.dataset.kind);
+      prepare?.(root);
       return { unsupported, content: await inspectContent(records, root),
         selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
     };
