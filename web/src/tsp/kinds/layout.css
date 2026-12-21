@@ -220,6 +220,7 @@
   align-items: center;
   column-gap: var(--theme-space-6);
   row-gap: var(--theme-space-4);
+  max-inline-size: calc(var(--review-inset) + var(--theme-message-bubble-width));
   border: 0;
   border-radius: 0;
   background: none;
@@ -244,7 +245,13 @@
 .cb-review-card > .cb-step-head > strong { font-weight: var(--theme-semibold); }
 .cb-review-card > .cb-step-head[role="button"] { cursor: pointer; border-radius: var(--theme-radius-small); }
 .cb-review-card > .cb-step-head[role="button"]:focus-visible { outline: 2px solid var(--cb-c-accent); }
-.cb-handover-title { grid-area: 1 / 2; color: var(--theme-muted); overflow-wrap: anywhere; }
+.cb-handover-title {
+  grid-area: 1 / 2; min-inline-size: 0; color: var(--theme-muted); overflow-wrap: anywhere;
+  font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
+}
+@media (width > 540px) {
+  .cb-review-card > .cb-handover-title, .cb-review-card > .cb-handover-title > .cb-text { overflow: hidden; white-space: pre; text-overflow: ellipsis; }
+}
 .cb-review-capsule { grid-area: 1 / 3; justify-self: end; }
 .cb-review-detail {
   grid-area: 2 / 1 / -1 / -1;
@@ -252,6 +259,11 @@
   gap: var(--theme-space-8);
   margin-inline-start: var(--review-inset);
   padding: var(--theme-space-10) var(--theme-space-12);
+}
+/* The note reads as a working row's detail text, not the stream's message text. */
+.cb-review-note {
+  --cb-prose-size: var(--theme-detail-size); --cb-prose-line: var(--theme-detail-line);
+  font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .cb-review-note[data-folded] { max-block-size: var(--cb-clamp); overflow: hidden; }
 .cb-review-detail > .cb-more { margin: 0; }

@@ -12,7 +12,6 @@
   "editor.decor": "The corpus draft holds no picked task://, pr:// or re:// reference.",
   "editor.ghost":"Command-history completion is distinct from the recorded member suggestions.",
   "icon.tone": "The grouped reads in the corpus succeed; the icon uses the default tone.",
-  "image.path": "The corpus sends a blob logo, not a screenshot loaded from a local path.",
   "md.stream": "The corpus replays document text appends; it does not start the live reply pacer.",
   "meter.max": "The recorded context and spend meters use the default maximum.",
   "section.took": "The SDK corpus has no timed thought section. The web work-fold fixture covers this field.",

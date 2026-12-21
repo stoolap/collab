@@ -24,14 +24,14 @@ function typeErrors(root) {
     if (within('[data-role="collab.view.plan.approval"] > .cb-text')) return weight(detail, 600);
     if (within('.cb-decision-status, [data-role="collab.view.composer.watch"] > .cb-text')) return [13, 20, 600];
     if (within('.cb-decision-head small, .cb-inbox-item-kind, .cb-inbox-item-time')) return [12, 20, 400];
-    if (within('.cb-decision-literal, .cb-inbox-item-preview')) return detail;
+    if (within('.cb-decision-literal, .cb-inbox-item-preview, .cb-handover-title, .cb-img-card')) return detail;
     if (within('.cb-decision-card .q-detail, [data-composer-part="bar"] [data-composer-part="suggestions"] .cb-sug-text')) return [13, 20, 500];
     if (within('.cb-inbox-item-name')) return within('.cb-inbox-item-new') ? weight(ui, 600) : ui;
     if (within('.cb-inbox-item-tag')) return [11, 16, 600];
     if (within('.cb-inbox-item-count, .cb-member-sheet [data-role="collab.view.tray.role"]')) return [11, 16, 400];
     if (within('.cb-member-detail-heading')) return weight(badge, 600);
     if (within('.cb-member-sheet .cb-member-detail-foot')) return weight(badge, 400);
-    if (within('.cb-step-name, .cb-work-head-line > strong')) return weight(ui, 600);
+    if (within('.cb-step-name, .cb-work-head-line > strong, .cb-review-card > .cb-step-head > strong')) return weight(ui, 600);
     // A folded thought shows a quiet label. Opening it restores the heading weight.
     if (within('.cb-thought-label, .cb-thought-label + .cb-head, .cb-thinking-head')) return ui;
     if (within('[data-chat-part="thought"] .cb-section-head .cb-head')) return weight(ui, 600);
@@ -42,7 +42,7 @@ function typeErrors(root) {
       const pane = within('.cb-overlay.at-side');
       const thought = within('[data-chat-part="thought"]');
       const note = within('.cb-msg-body > .cb-card.collapsible');
-      const base = within('.cb-decision-detail') ? detail : thought ? ui : pane || note ? [14, 22, 400] : [16, 26, 400];
+      const base = within('.cb-decision-detail, .cb-review-note') ? detail : thought ? ui : pane || note ? [14, 22, 400] : [16, 26, 400];
       const heading = within('h1, h2, h3, h4');
       if (heading?.matches('h1')) return pane ? [19.25, 22 * 30 / 26, 600] : [22, 30, 600];
       if (heading?.matches('h2')) return pane ? [16.625, 22 * 27 / 26, 600] : [19, 27, 600];

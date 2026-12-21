@@ -118,6 +118,8 @@
   /* Extra space above a heading that is not the first block, in text lines. */
   --theme-markdown-heading-lines: .85;
   --theme-message-bubble-padding: var(--theme-space-10) var(--theme-space-16);
+  /* The widest a member's bubble, a plan approval or a review card's box draws. */
+  --theme-message-bubble-width: 560px;
   --theme-decision-button-height: 30px;
   --theme-decision-button-radius: 8px;
   --theme-decision-card-radius: 14px;

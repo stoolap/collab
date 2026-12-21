@@ -7,6 +7,91 @@ import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
+export async function verifyReviewCards({ evaluate, send, corpus, shots, capture }) {
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 1400, deviceScaleFactor: 1, mobile: false });
+  const settle = () => evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  const card = (role, i = 0) => `${root}.querySelectorAll('[data-role="collab.view.review.${role}"]')[${i}]`;
+  const measure = (role, i = 0) => evaluate(`(() => {
+    const card = ${card(role, i)}, box = el => el.getBoundingClientRect();
+    const lines = el => {
+      if (!el) return 0;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      return new Set([...range.getClientRects()].filter(r => r.height > 0 && r.bottom <= box(el).bottom + 0.5).map(r => Math.round(r.top))).size;
+    };
+    const note = card.querySelector('.cb-review-note'), title = card.querySelector('.cb-handover-title');
+    const head = card.querySelector('.cb-step-head'), detail = card.querySelector('.cb-review-detail');
+    const capsule = card.querySelector('.cb-review-capsule'), more = card.querySelector('.cb-review-detail > .cb-more');
+    const prose = note.querySelector('p, li') ?? note, style = getComputedStyle(prose);
+    const shot = card.querySelector('img'), buttons = [...card.querySelectorAll('.cb-review-detail button:not(.cb-more)')];
+    const visible = el => el.checkVisibility() && box(el).bottom <= box(detail).bottom + 0.5;
+    return { width: Math.round(box(detail).width), bubble: parseFloat(getComputedStyle(card).getPropertyValue('--theme-message-bubble-width')), right: Math.round(box(detail).right), stream: Math.round(box(card).right),
+      size: style.fontSize, line: style.lineHeight,
+      detail: ['--theme-detail-size', '--theme-detail-line'].map(name => getComputedStyle(card).getPropertyValue(name).trim()), titleSize: title && getComputedStyle(title).fontSize,
+      titleLines: title ? Math.round(box(title).height / parseFloat(getComputedStyle(title).lineHeight)) : 0,
+      titleClipped: [title, title?.firstElementChild].some(el => el && el.scrollWidth > el.clientWidth), tooltip: title?.title ?? '',
+      head: Math.round(Math.max(box(head).bottom, title ? box(title).bottom : 0, capsule ? box(capsule).bottom : 0) - box(head).top),
+      capsuleRight: capsule ? Math.round(box(capsule).right) : null,
+      noteLines: lines(note), more: more?.textContent ?? '', control: head.getAttribute('role'),
+      shot: shot ? visible(shot) : null, buttons: buttons.filter(visible).map(b => b.textContent.trim()) };
+  })()`);
+  const draw = async (width, dark) => {
+    await resize(width);
+    await evaluate(`window.drawRecording(${JSON.stringify(corpusScene(corpus, width === 390 ? "browser-review-cards-phone" : "browser-review-cards"))}, null, ${dark}, true, { liveMemberBar: true })`);
+    await evaluate(`(async () => { for (const img of ${root}.querySelectorAll('img')) await img.decode().catch(() => {}); })()`);
+    await settle();
+  };
+  for (const width of [1440, 390]) for (const dark of width === 1440 ? [false, true] : [true]) {
+    const name = `review-cards-${width}-${dark ? "dark" : "light"}`;
+    await draw(width, dark);
+    const [done, back, short] = await Promise.all([measure("handover"), measure("sent-back"), measure("sent-back", 1)]);
+    console.log(`Chromium: ${name}`, JSON.stringify({ done, back, short }));
+    if (shots) await capture(name);
+    for (const row of [done, back]) {
+      assert.deepEqual([row.size, row.line], row.detail, `${name}: the note uses the detail text`);
+      assert.equal(row.noteLines, 4, name);
+      assert.match(row.more, /^\d+ more lines?$/, name);
+      assert.equal(row.control, "button", name);
+      if (width === 1440) {
+        assert.ok(row.width <= 560 && row.width === row.bubble, `${name}: box ${row.width} px, bubble ${row.bubble} px`);
+        assert.equal(row.capsuleRight, row.right, `${name}: the capsule ends at the box's right edge`);
+        assert.equal(row.titleLines, 1, name);
+        assert.ok(row.head <= 30, `${name}: head row ${row.head} px`);
+      }
+    }
+    assert.ok(short.more === "" && short.control === null && short.noteLines <= 4, `${name}: a short note has no fold control`);
+    for (const row of [done, back, short]) assert.equal(row.titleSize, row.detail[0], `${name}: the title uses the detail text`);
+    assert.equal(done.shot, true, `${name}: the shot shows under the folded note`);
+    assert.deepEqual(done.buttons.filter(Boolean), ["Diff", "Send back", "Approve"], name);
+    if (width === 1440) {
+      assert.ok(done.titleClipped, `${name}: the long title ends in an ellipsis`);
+      assert.equal(done.tooltip, "Keep the saved report's date, label and preview heading when an older export has no date field");
+    }
+  }
+  // Enter on "N more lines" opens the note; a tap on the head folds it again.
+  await draw(1440, true);
+  const more = `${card("handover")}.querySelector('.cb-review-detail > .cb-more')`;
+  await evaluate(`${more}.focus()`);
+  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
+    ...(type === "keyDown" && { text: "\r" }) });
+  await settle();
+  const open = await measure("handover");
+  assert.ok(open.noteLines > 4 && open.more === "" && open.shot, `Enter opens the note: ${JSON.stringify(open)}`);
+  if (shots) await capture("review-cards-1440-dark-open");
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    const point = await evaluate(`(() => { const box = ${card("handover")}.querySelector('.cb-step-head').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await settle();
+    assert.equal((await measure("handover")).noteLines, 4, "a tap on the head folds the note");
+  } finally {
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  await resize(1000);
+}
+
 export async function verifyClosingNotes({ evaluate, send, corpus, shots, capture }) {
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const note = prefix => `[...${root}.querySelectorAll('.cb-message')].find(row => row.querySelector('.cb-msg-body p')?.textContent.startsWith(${JSON.stringify(prefix)}))`;

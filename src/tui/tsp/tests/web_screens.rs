@@ -1033,6 +1033,123 @@ fn browser_closing_notes(cols: u32) -> App {
     app
 }
 
+/// Review cards as #39620 showed them: a finished task with a shot, a
+/// long one-paragraph note and its accept lines, a sent-back task with two
+/// findings and two checked lines, and a sent-back task with one line.
+fn review_cards() -> App {
+    use crate::runtime::hub::{About, SYSTEM};
+
+    let mut app = App::offline(&["cedar", "finch"]);
+    let human = app.opts.human.clone();
+    let post = |app: &mut App, task, kind: &str, actor, step, body: String, whom: &str| {
+        let about = About { whom: Some(whom.into()), ..About::of(actor, Some(task), Some(step)) };
+        let id = app.hub.post_about(SYSTEM, kind, &body, &about).unwrap();
+        app.posted(crate::tui::Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: vec![human.clone()], about });
+    };
+    let note = [
+        "The export now keeps the saved report's date when an older file has no date field, and the preview heading reads the same label as the saved file.",
+        "A clean release build of the export tool took 4m 38s before the change and 4m 41s after it, measured three times on the same machine with the same cache.",
+        "The preview no longer reads the whole report to find its heading: it stops at the first heading line, so a 40 MB report opens in 0.21 s instead of 1.9 s.",
+        "Old reports without a date show Unknown in the heading and keep their file name; reports with a date show it in the reader's own time zone.",
+        "The saved file is not written again when only the preview changes, so its checksum and its modification time stay the same after a preview.",
+        "Both the light and the dark preview were checked at 1440 and 390 pixels, and the heading stays on one line in each of them.",
+        "The fixture folder holds the three reports used for the measurements, and the scratch folder holds the logs of every run.",
+        "No other part of the export changed: the command line, the file format and the stored settings are the same as on main.",
+    ]
+    .join(" ");
+    app.reviews.push(TaskReview {
+        id: 41,
+        title: "Keep the saved report's date, label and preview heading when an older export has no date field".into(),
+        commit: "cd34ef5".into(),
+        summary: "4 files +86 −12".into(),
+        reviewer: Some("finch".into()),
+        ..TaskReview::default()
+    });
+    post(
+        &mut app,
+        41,
+        "done",
+        "cedar",
+        "done.check",
+        format!(
+            "@cedar finished task 41 at cd34ef5 ({note}); @finch reviews it once its check passes\n- accept: An older report without a date keeps its label and shows Unknown in the preview heading.\n- accept: The saved file is not written again when only the preview changes.\nshot: fixture-shot.png\n· 12m 10s · $1.84"
+        ),
+        "finch",
+    );
+    post(
+        &mut app,
+        42,
+        "review",
+        "finch",
+        "review.back",
+        "@finch sent back task 42 by @cedar (Keep the fallback label when the report has no date): The fallback label is lost in two places.\n- report.rs:118 the label is read before the date check, so an empty date still clears it.\n- preview.rs:42 the heading uses the file name, not the saved label.\n- checked: ran the saved fixture again: the label is empty.\n- checked: opened the preview at 390 px: the heading shows the file name.".into(),
+        "cedar",
+    );
+    post(&mut app, 43, "review", "finch", "review.back", "@finch sent back task 43 by @cedar (Short label): The label is empty.".into(), "cedar");
+    for entry in &mut app.entries {
+        entry.at = "14:17".into();
+    }
+    app
+}
+
+/// Records the review cards for the browser or for Tern, with the shot's png sent as a blob.
+fn record_review_cards(path: &Path, browser: bool, cols: u32) -> String {
+    let shot = include_bytes!("../../../../assets/screens/terminal-dark.png");
+    let (w, h) = png_size(shot).unwrap();
+    let (w, h) = shot_preview_size(w, h);
+    let mut app = review_cards();
+    app.surface.browser = browser;
+    app.surface.cols = cols;
+    let mut session = session(path, peer());
+    let surface = session.open(if browser { SurfaceOptions::inline() } else { SurfaceOptions::screen() }).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    let id = session.blob(shot.to_vec(), Some("image/png")).unwrap();
+    app.surface.shots.insert("fixture-shot.png".into(), Some((id, w, h)));
+    let view = if browser { app.view_for_web(None, Instant::now(), &[]) } else { app.view_at(Instant::now()) };
+    session.render(surface, view).unwrap();
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+    normalized(path)
+}
+
+#[test]
+fn review_cards_fold_four_lines_only_in_the_browser() {
+    let dir = tempfile::tempdir().unwrap();
+    let cards = |log: &str| -> Vec<Value> {
+        let mut cards = Vec::new();
+        let mut stack: Vec<Value> = log
+            .lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok()?["body"]["ops"].as_array().cloned())
+            .flatten()
+            .map(|op| op[4].clone())
+            .collect();
+        while let Some(node) = stack.pop() {
+            if node["k"] == "card"
+                && (node["p"]["head"].as_str().is_some_and(|head| head.contains("task 4"))
+                    || node["p"]["role"].as_str().is_some_and(|r| r.starts_with("collab.view.review.")))
+            {
+                cards.push(node["p"].clone());
+            }
+            stack.extend(node["c"].as_array().into_iter().flatten().cloned());
+        }
+        cards
+    };
+    let web = cards(&record_review_cards(&dir.path().join("web"), true, 180));
+    assert_eq!(web.len(), 3);
+    for card in &web {
+        assert_eq!((&card["collapsible"], &card["collapsed"], &card["preview"]), (&json!(true), &json!(true), &json!({ "lines": 4 })), "{card}");
+    }
+    // Tern draws the same notices as before: the card with a shot stays open, a sent-back note folds past three lines.
+    let tern = cards(&record_review_cards(&dir.path().join("tern"), false, 180));
+    let fold = |head: &str| {
+        let card = tern.iter().find(|card| card["head"].as_str().is_some_and(|h| h.contains(head))).unwrap_or_else(|| panic!("{head}: {tern:?}"));
+        (card["collapsible"].clone(), card["preview"].clone())
+    };
+    assert_eq!(fold("task 41"), (Value::Null, Value::Null));
+    assert_eq!(fold("task 42"), (json!(true), json!({ "lines": 3 })));
+    assert_eq!(fold("task 43"), (Value::Null, Value::Null));
+}
+
 #[test]
 #[ignore = "compare a mixed set of tool rows with tests/bench-compare.sh"]
 fn tool_row_cost() {
@@ -1292,6 +1409,9 @@ fn sdk_web_screen_corpus() {
         let app = browser_closing_notes(cols);
         let log = record_view(&temp.path().join(name), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
         save(name, log, "https://example.invalid/detail");
+    }
+    for (name, cols) in [("browser-review-cards", 180), ("browser-review-cards-phone", 48)] {
+        save(name, record_review_cards(&temp.path().join(name), true, cols), "collab.view.review.sent-back");
     }
     let mut browser = staged("group").unwrap();
     browser.surface.browser = true;

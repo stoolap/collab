@@ -4,7 +4,7 @@ import { attrsFor, classes, extent, number, pick, text, token, type NodeView, ty
 import type { ThoughtBlock, ThoughtSplit } from "../content/markdown-tokens";
 import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { markdownBlocks, MarkdownTitle } from "./markdown";
-import { spans } from "./text";
+import { spans, visibleText } from "./text";
 import { Icon } from "./symbols";
 import { WorkActor, workActor } from "./work-meta";
 import { ReviewCapsule } from "./review";
@@ -140,10 +140,13 @@ function ThoughtSection(view: NodeView) {
   </div></div>;
 }
 
-function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyThought = false }: NodeView & { legacyThought?: boolean }) {
+function Disclosure({ node, attrs, child, canAct, emit, press, thought, useNodeValue, legacyThought = false }: NodeView & { legacyThought?: boolean }) {
   const { kind, props: p } = node;
   const card = kind === "card";
   const review = p.role === "collab.view.review.handover" || p.role === "collab.view.review.sent-back";
+  // A review card's title stays on one line; its tooltip has the whole text.
+  const title = review ? node.children.find(id => id.endsWith(".title")) : undefined;
+  const tip = useNodeValue(title ?? "", item => item ? visibleText(item.props.spans ?? item.props.text) : "");
   const initial = !legacyThought && p.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
@@ -180,19 +183,20 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
   const clamp = lines && (!clip || clip.height) ? { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--cb-lh))` } : {};
   if (review) {
     const actor = workActor(p.actor);
-    const title = node.children.find(id => id.endsWith(".title"));
     const note = node.children.find(id => id.endsWith(".note"));
     const shot = node.children.find(id => id.endsWith(".shot"));
     const ordered = node.children.filter(id => id !== headId && id !== endId && id !== title && id !== note && id !== shot);
+    // A note that fits in its preview has nothing to fold: the head is no control then.
+    const folds = collapsible && !!note && (!closed || !clip || clip.hidden > 0);
     return <div {...attrs} style={{ ...attrs.style, ...clamp } as CSSProperties} className={classes(attrs.className, "cb-review-card")} data-review-state={text(p.reviewState)}>
       <div className="cb-step-head" data-solo="" data-lead={actor ? "" : undefined}
-        role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
-        aria-expanded={collapsible ? !closed : undefined} aria-label={collapsible && actor ? `${text(actor.text)} · ${text(p.head)}` : undefined}
-        {...(collapsible ? handlers : {})}>
+        role={folds ? "button" : undefined} tabIndex={folds ? 0 : undefined}
+        aria-expanded={folds ? !closed : undefined} aria-label={folds && actor ? `${text(actor.text)} · ${text(p.head)}` : undefined}
+        {...(folds ? handlers : {})}>
         <WorkActor actor={actor} lead />
         <strong>{spans(p.head)}</strong>
       </div>
-      {title && <div className="cb-handover-title">{child(title)}</div>}
+      {title && <div className="cb-handover-title" title={tip || undefined}>{child(title)}</div>}
       {p.reviewState !== undefined && <div className="cb-review-capsule"><ReviewCapsule state={text(p.reviewState)} reviewer={text(p.reviewer)} /></div>}
       <div className="cb-review-detail cb-stack">
         {note && <div className="cb-review-note" data-folded={closed ? "" : undefined} ref={body}>{child(note)}</div>}

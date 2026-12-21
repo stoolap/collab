@@ -61,6 +61,13 @@ pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
 /// A pane of fewer than 56 columns (448 px at Tern's default 8 px cell) is a
 /// phone's. Columns do not scale with pixel density, unlike the cell width
 /// in Tern's capabilities.
+/// A review card in the browser shows four lines of its note, with or
+/// without a shot: the shot and the actions stay under the folded note.
+/// The page shows no control when the note fits. Tern keeps its own fold.
+fn web_review_fold(card: ui::Card<Msg>) -> ui::Card<Msg> {
+    card.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "lines": 4 }))
+}
+
 pub(super) fn phone(cols: u32) -> bool {
     cols < 56
 }
@@ -369,8 +376,8 @@ impl App {
                     .map_or("", |s| s.get(..s.len().min(7)).unwrap_or(s));
                 let summary = review.map_or("", |review| review.summary.as_str());
                 let label = verb.split_once(" as PR ").map_or_else(|| format!("finished task {id}"), |(_, pr)| format!("finished task {id} as PR {pr}"));
-                let mut card =
-                    notice_card(&label, title, &handover_note(&e.text, e.about.whom.as_deref()), tone, shot, summary, sha).role("collab.view.review.handover");
+                let mut card = web_review_fold(notice_card(&label, title, &handover_note(&e.text, e.about.whom.as_deref()), tone, shot, summary, sha))
+                    .role("collab.view.review.handover");
                 if let Some(actor) = e.about.actor.as_deref().or(named) {
                     card = card.prop("actor", self.member_mark_fields(actor));
                 }
@@ -395,11 +402,9 @@ impl App {
                     let title = if title.is_empty() { format!("by {owner}") } else { format!("by {owner} · {title}") };
                     (verb, title.into())
                 });
-                let mut card = notice_card(verb, &title, &notice_note(&e.text), tone, shot, "", "")
+                let mut card = web_review_fold(notice_card(verb, &title, &notice_note(&e.text), tone, shot, "", ""))
                     .role("collab.view.review.sent-back")
-                    .prop("reviewState", "back")
-                    .prop("collapsible", false)
-                    .prop("collapsed", false);
+                    .prop("reviewState", "back");
                 if let Some(actor) = e.about.actor.as_deref().or(named) {
                     card = card.prop("actor", self.member_mark_fields(actor));
                 }

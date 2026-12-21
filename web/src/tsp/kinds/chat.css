@@ -49,7 +49,7 @@
 [data-role="collab.view.closing-note"] > .cb-msg-body > .cb-note-clip { overflow: clip; }
 [data-role="collab.view.closing-note"] > .cb-msg-body > .cb-more:focus-visible { outline-offset: -2px; }
 .cb-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .cb-msg-body {
-  max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
+  max-width: min(78%, var(--theme-message-bubble-width)); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
   position: relative; border-radius: var(--theme-radius-card);
 }
 .cb-message.for-me:not(.approval-pending)[data-side="start"] > .cb-msg-body {
@@ -58,7 +58,7 @@
 }
 .cb-message.approval-pending[data-side="start"] > .cb-msg-body:has(> [data-role="collab.view.plan.approval"]) {
   --approval-gutter: var(--theme-space-16);
-  container-type: inline-size; width: 100%; max-width: 560px;
+  container-type: inline-size; width: 100%; max-width: var(--theme-message-bubble-width);
   box-sizing: border-box; padding: var(--theme-space-10) var(--approval-gutter) 0;
 }
 .cb-msg-body > .cb-row[data-role="collab.view.plan.approval"] {
