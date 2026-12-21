@@ -69,7 +69,7 @@ export async function verifyApprovalLooks({ evaluate, send }) {
 }
 
 export async function verifyWorkRows({ evaluate, send, shots, capture }) {
-  const dimensions = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  const dimensions = (width, height = 700) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   const member = (text, palette) => ({ text, seed: text, variant: "pixel", palette });
   const cedar = member("cedar", 4), pebble = member("pebble", 3), long = member("member-with-a-32-character-name!", 2);
   const tool = (id, p = {}, c = []) => ({ id, k: "tool", p: { name: "read", title: "Read", status: "done", actor: cedar, ...p }, c });
@@ -81,11 +81,65 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   const out = (verb, body) => ({ dir: "out", verb, body });
   const frame = (s, ops) => out("f", { sf: "work", s, ops });
   const root = "document.querySelector('.tsp-surface').shadowRoot";
-  const draw = (c, dark = false) => evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "work", mode: "inline" }),
-    frame(1, [["add", "main", "work", null, { id: "main", k: "col", c }]])])}, ${dark}, 0, { reader: true, height: 700 })`);
+  const draw = (c, dark = false, height = 700) => evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "work", mode: "inline" }),
+    frame(1, [["add", "main", "work", null, { id: "main", k: "col", c }]])])}, ${dark}, 0, { reader: true, height: ${height} })`);
   const query = (selector, property) => evaluate(`${root}.querySelector(${JSON.stringify(selector)})?.${property}`);
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
   const boundary = text("boundary", "The report is ready for review.");
+  const timedCommand = tool("timed-command", { ...command.p, status: "done", took: 3600, actor: cedar,
+    target: `cargo nextest run --workspace --exclude ${"preview-and-export-checks ".repeat(6)}` }, command.c);
+  const timedRead = tool("timed-read", { ...read.p, took: 6500 });
+  const timedEdit = tool("timed-edit", { ...edit.p, took: 9800 });
+  const timedError = tool("timed-error", { ...command.p, actor: cedar, status: "error", exit: 2, took: 1200 });
+  const nested = tool("timed-nested", { ...read.p, took: 2200 });
+  const timedSteps = [timedRead, timedCommand, { ...timedEdit, c: [nested] }, timedError, boundary];
+  const failures = [];
+  const expect = (pass, note) => { if (!pass) failures.push(note); };
+  const point = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  const head = id => `[data-id="${id}"] > .cb-tool-head`;
+  const copy = `${head(timedCommand.id)} > .cb-tool-copy`;
+  const clock = `${head(timedCommand.id)} > .cb-tool-time`;
+  for (const [width, height, dark] of [[1440, 900, true], [1440, 900, false], [390, 844, true]]) {
+    await dimensions(width, height);
+    await point(1, 1);
+    await draw(timedSteps, dark, height);
+    await evaluate(`${root}.querySelector('[data-id="timed-edit"] .cb-work-line').click()`);
+    const name = `a2-work-time-${width}-${dark ? "dark" : "light"}`;
+    let baseline;
+    for (const hover of [false, true]) {
+      if (hover) {
+        const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(head(timedCommand.id))})`);
+        await point(x, y);
+      }
+      const info = await evaluate(`(() => {
+        const root = ${root}, box = el => el.getBoundingClientRect();
+        const button = root.querySelector(${JSON.stringify(copy)}), row = button.parentElement;
+        const target = row.querySelector('.cb-tool-target');
+        const clocks = ${JSON.stringify([timedRead, timedCommand, timedEdit, timedError, nested].map(item => head(item.id)))}.map(selector => {
+          const head = root.querySelector(selector), time = head.querySelector('.cb-tool-time');
+          return [box(time).right, box(head).right - parseFloat(getComputedStyle(head).paddingRight), box(time).width];
+        });
+        return { clocks, copyRight: box(button).right, visible: getComputedStyle(button).opacity === '1',
+          hovered: row.matches(':hover'), clipped: target.scrollWidth > target.clientWidth && getComputedStyle(target).textOverflow === 'ellipsis' };
+      })()`);
+      const where = `${name} ${hover ? "hover" : "away"}`;
+      const right = info.clocks[0][0];
+      expect(info.clocks.every(([x, edge, w]) => w > 0 && Math.abs(x - edge) <= 0.5 && Math.abs(x - right) <= 0.5), `${where}: ${JSON.stringify(info.clocks)}`);
+      expect(info.copyRight <= info.clocks[1][0] - info.clocks[1][2], `${where}: copy is not before the time`);
+      expect(info.hovered === hover && info.visible === hover && info.clipped, `${where}: ${JSON.stringify(info)}`);
+      baseline ??= info.clocks[1][0];
+      expect(Math.abs(baseline - info.clocks[1][0]) <= 0.5, `${where}: hovering moved the time`);
+      if (shots) await capture(where.replace(" ", "-"));
+    }
+    await point(1, 1);
+    await apply(frame(2, [["set", timedCommand.id, { took: 250 }]]));
+    const opacity = selector => evaluate(`getComputedStyle(${root}.querySelector(${JSON.stringify(selector)})).opacity`);
+    expect(await opacity(clock) === "0", `${name}: a fast time shows with the pointer away`);
+    await evaluate(`${root}.querySelector(${JSON.stringify(copy)}).focus()`);
+    expect(await opacity(clock) === "1" && await opacity(copy) === "1", `${name}: focus must show copy and the fast time`);
+    expect(Math.abs(await query(clock, "getBoundingClientRect().right") - baseline) <= 0.5, `${name}: the fast time moved off the edge`);
+  }
+  assert.deepEqual(failures, [], "work step times share the right edge");
   const trailTail = async id => {
     assert.equal(await query(`[data-id="${id}"].cb-work-tail`, "dataset.id"), id);
     assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-work-run')).backgroundSize`), "2px 16px, 2px 7px");
