@@ -3,6 +3,7 @@ mod caption;
 mod files;
 mod launch;
 mod lifecycle;
+mod notices;
 mod projects;
 mod recent;
 mod startup;
@@ -47,8 +48,11 @@ fn main() -> tauri::Result<()> {
     });
     let app = transport::builder(builder)
         .manage(projects::Projects::default())
+        .manage(notices::Notifications::default())
         .setup(move |app| {
             let handle = app.handle().clone();
+            #[cfg(target_os = "windows")]
+            notices::Notifications::setup(&handle);
             let listener = launch::Server::start(owner, move |project| queue_project(&handle, project))?;
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())
@@ -62,8 +66,17 @@ fn main() -> tauri::Result<()> {
                 show_project(app, project);
             }
         }
-        RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<projects::Projects>().destroyed(&label),
-        RunEvent::ExitRequested { code, api, .. } => app.state::<projects::Projects>().exit_requested(app, code, &api),
+        RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
+            notices::Notifications::retire(app, &label);
+            app.state::<projects::Projects>().destroyed(&label);
+        }
+        RunEvent::ExitRequested { code, api, .. } => {
+            if code.is_some() {
+                notices::Notifications::clear(app);
+            }
+            app.state::<projects::Projects>().exit_requested(app, code, &api);
+        }
+        RunEvent::Exit => notices::Notifications::stop(app),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for path in urls.into_iter().filter_map(|url| url.to_file_path().ok()) {

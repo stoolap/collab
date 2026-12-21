@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use collab::agents::Options;
-use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
+use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision, StatusEvent};
 use collab::platform::{
     paths::{Paths, person},
     run::Run,
@@ -19,6 +19,7 @@ use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
 
+use crate::notices::Notifications;
 #[cfg(all(test, target_os = "linux"))]
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
@@ -106,6 +107,11 @@ impl Lifecycle {
 
     pub fn is_running(&self) -> bool {
         self.lock().phase == Phase::Running
+    }
+
+    pub fn accepts_notice(&self, generation: u64) -> bool {
+        let state = self.lock();
+        state.generation == generation && matches!(state.phase, Phase::Starting | Phase::Running)
     }
 
     /// Request a normal stop. A repeated request does not force the project to stop.
@@ -248,12 +254,13 @@ impl Lifecycle {
     }
 
     fn run(&self, window: &WebviewWindow, paths: Paths) -> io::Result<()> {
+        let mut generation = 0;
         let mut page = "live.html".to_owned();
         loop {
-            if matches!(self.run_once(window, &paths, &page)?, End::Close) {
+            if matches!(self.run_once(window, &paths, &page, generation)?, End::Close) {
                 return Ok(());
             }
-            let generation = {
+            generation = {
                 let mut state = self.lock();
                 if state.phase == Phase::Stopping || window.try_state::<Projects>().is_some_and(|projects| projects.quitting()) {
                     return Ok(());
@@ -263,6 +270,7 @@ impl Lifecycle {
                 state.generation = state.generation.checked_add(1).ok_or_else(|| io::Error::other("No Collab page generations remain"))?;
                 state.generation
             };
+            retire_notices(window);
             transport::restart_page(window, generation)?;
             navigate(window, "shell.html")?;
             #[cfg(test)]
@@ -276,7 +284,7 @@ impl Lifecycle {
         }
     }
 
-    fn run_once(&self, window: &WebviewWindow, paths: &Paths, page: &str) -> io::Result<End> {
+    fn run_once(&self, window: &WebviewWindow, paths: &Paths, page: &str, generation: u64) -> io::Result<End> {
         let names = paths.members();
         if let Some(name) = names.iter().find(|name| !valid_name(name)) {
             return Err(io::Error::other(format!("Invalid member name: {name}")));
@@ -291,8 +299,30 @@ impl Lifecycle {
             let opts = Options { model: None, permission_mode: None, human: human.clone(), resume: Vec::new(), name: None, hub: None };
             let notice = window.clone();
             let prepared = Instance::prepare(paths.clone(), names.clone(), opts, setup).with_local_files(move |event| transport::file_event(&notice, event));
-            #[cfg(test)]
-            let prepared = prepared.with_status(|_| {});
+            let prepared = if window.try_state::<Notifications>().is_some() {
+                let runtime = Arc::downgrade(&self.0);
+                let window = window.clone();
+                let name = paths.root.file_name().map_or_else(|| "Project".into(), |name| name.to_string_lossy().into_owned());
+                prepared.with_status(move |event| {
+                    let Some(runtime) = runtime.upgrade().map(Lifecycle) else { return };
+                    let status = if event == StatusEvent::Changed {
+                        runtime.lock().control.clone().map(|control| control.status()).unwrap_or_default()
+                    } else {
+                        Default::default()
+                    };
+                    let target = window.clone();
+                    let name = name.clone();
+                    let _ = window.run_on_main_thread(move || {
+                        if runtime.accepts_notice(generation) {
+                            Notifications::change(&target, generation, &name, event, &status.waiting);
+                        }
+                    });
+                })
+            } else if cfg!(test) {
+                prepared.with_status(|_| {})
+            } else {
+                prepared
+            };
             {
                 let mut state = self.lock();
                 if state.phase == Phase::Stopping {
@@ -426,15 +456,24 @@ impl Lifecycle {
 }
 
 fn release_project(window: &WebviewWindow) {
+    retire_notices(window);
     if let Some(projects) = window.try_state::<Projects>() {
         projects.release(window);
     }
 }
 
 fn signal_stop(window: &WebviewWindow, control: Option<Control>) {
+    retire_notices(window);
     transport::file_event(window, FileEvent::Close);
     if let Some(control) = control {
         control.stop();
+    }
+}
+
+fn retire_notices(window: &WebviewWindow) {
+    if window.try_state::<Notifications>().is_some() {
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || Notifications::retire(target.app_handle(), target.label()));
     }
 }
 
