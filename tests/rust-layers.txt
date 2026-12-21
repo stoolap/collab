@@ -1,5 +1,5 @@
 # Lowest to highest. Imports may point down, not up.
-order names model_names openai_accounting text platform mcp_config nextest store trust rules mcp mcp_tools harness runtime web tui cli
+order names model_names openai_accounting text platform http mcp_config nextest store trust rules mcp mcp_tools harness runtime web tui cli
 
 # Existing upward imports. Remove their entries when the imports go away.
 import src/harness.rs runtime # Member events and hub types define the provider contract.
@@ -23,16 +23,11 @@ import src/harness/openai/turn/request.rs runtime # Provider rate limit type.
 import src/harness/others/chat.rs runtime # Partial tool call type.
 import src/harness/others/member.rs runtime # Member events, hub wake types and local session access.
 import src/harness/provider.rs runtime # Provider rate limits and hub access in the provider contract.
-import src/mcp.rs harness # HTTP client for remote MCP servers.
-import src/mcp_config.rs harness # HTTP address parsing for MCP configuration.
 import src/mcp_config.rs mcp # Tool type and transport for configuration checks.
-import src/mcp_tools.rs harness # HTTP address parsing for MCP tool access.
-import src/platform/scratch.rs harness # Bounded file read for the scratch report.
 import src/rules.rs runtime # Approval fallback and forwarded tool detection.
 import src/rules/paths.rs harness # Paths for provider credentials and endpoints.
 import src/store/mcp_offers.rs mcp_tools # Tool change payload and notice kind.
 import src/store/refusals.rs rules # Refusal record type and location.
-import src/trust.rs harness # Bounded Git command for trust checks.
 import src/tui/history.rs cli # Update installation notice.
 import src/tui/render.rs cli # Installed version display.
 import src/tui/session.rs cli # Background updater and release notes.
@@ -44,7 +39,6 @@ cfg src/cli/doctor.rs 4 # Installation and shell checks.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 3 # Socket activation and process start.
 cfg src/cli/update.rs 7 # Release target, archive and extraction commands.
-cfg src/harness.rs 1 # Nonblocking file open for capped reads.
 cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable permissions.
 cfg src/harness/claude/session_env.rs 5 # Session file sizing and replacement.
 cfg src/harness/native/group.rs 11 # Process age, group membership and shutdown.

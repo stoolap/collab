@@ -817,7 +817,7 @@ mod tests {
     fn loopback_tls() -> (Arc<rustls::ClientConfig>, Arc<rustls::ServerConfig>) {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         // A self-signed localhost certificate and its test-only key.
-        let pem = include_bytes!("../../tests/fixtures/loopback-test-tls.pem");
+        let pem = include_bytes!("../tests/fixtures/loopback-test-tls.pem");
         let cert = CertificateDer::from_pem_slice(pem).unwrap();
         let key = PrivateKeyDer::from_pem_slice(pem).unwrap();
         let mut roots = rustls::RootCertStore::empty();

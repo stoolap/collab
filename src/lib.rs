@@ -14,6 +14,7 @@
 
 pub mod cli;
 pub mod harness;
+pub mod http;
 pub mod mcp;
 pub mod mcp_config;
 pub mod mcp_tools;

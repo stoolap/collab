@@ -128,7 +128,7 @@ impl Catalog {
 /// description.
 fn read(file: &Path, dir_name: &str) -> Option<(String, Option<String>)> {
     // a FIFO with no writer would block the open
-    let handle = crate::harness::open_file(file).ok()?;
+    let handle = crate::platform::files::open_file(file).ok()?;
     let mut bytes = Vec::new();
     handle.take(HEAD_MAX).read_to_end(&mut bytes).ok()?;
     let valid = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);

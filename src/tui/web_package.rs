@@ -214,7 +214,7 @@ fn run_limited(command: &mut Command, cancelled: &dyn Fn() -> bool, limit: usize
     const ERROR_LIMIT: usize = 4096;
     let mut errors = tempfile::tempfile()?;
     let name = command.get_program().to_string_lossy().into_owned();
-    let result = crate::harness::run_command_capped(command.stderr(errors.try_clone()?), cancelled, Duration::from_millis(20), limit)?;
+    let result = crate::platform::proc::run_command_capped(command.stderr(errors.try_clone()?), cancelled, Duration::from_millis(20), limit)?;
     let Some((out, status)) = result else {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "Web page build stopped or timed out."));
     };

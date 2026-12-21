@@ -19,7 +19,7 @@
 use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 
-use crate::harness::http;
+use crate::http;
 pub use crate::openai_accounting::Route;
 
 /// The service an OpenAI member's requests go to.

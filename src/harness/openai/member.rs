@@ -637,7 +637,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             // an empty one too: its plan's usage is told; the tui says
             // there was no answer
             Ok((text, usage, limits)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached, limits }),
-            Err(crate::harness::http::Error::PlanRefused { limited: true, message }) => Ok(SideAnswer::PlanLimit(message)),
+            Err(crate::http::Error::PlanRefused { limited: true, message }) => Ok(SideAnswer::PlanLimit(message)),
             Err(e) => Err(io::Error::other(e.to_string())),
         }
     })))
@@ -706,8 +706,8 @@ fn recap(l: &Launch, records: &str, _api: Option<bool>) -> io::Result<SideRun> {
     })))
 }
 
-fn recap_error(error: crate::harness::http::Error) -> io::Error {
-    use crate::harness::http::Error;
+fn recap_error(error: crate::http::Error) -> io::Error {
+    use crate::http::Error;
     let refused = matches!(error, Error::Status(401 | 403, _) | Error::PlanRefused { .. });
     io::Error::new(if refused { io::ErrorKind::PermissionDenied } else { io::ErrorKind::Other }, error.to_string())
 }

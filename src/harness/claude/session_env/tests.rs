@@ -263,7 +263,7 @@ fn no_fifo_socket_or_folder_blocks_a_read() {
     let (tx, rx) = std::sync::mpsc::channel();
     let (p, s) = (Paths::new(home.path().to_owned(), home.path().join("group.sock")), session.clone());
     std::thread::spawn(move || {
-        let read = ["ann", "bob", "cid"].map(|n| crate::harness::file_text(&p.data.join("env").join(n)).is_some());
+        let read = ["ann", "bob", "cid"].map(|n| crate::platform::files::file_text(&p.data.join("env").join(n)).is_some());
         let vars = ["ann", "bob", "cid"].map(|n| crate::harness::own_vars(&p, n).len());
         let _ = configs(&p);
         tx.send((read, vars, tidy(&s), after(&s), size(&s))).unwrap();

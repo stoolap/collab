@@ -11,8 +11,8 @@ app src/platform/run.rs:RUN
 app src/web/restart.rs:ARMED_HERE
 
 # resource: shared by connection budget, account, or settings directory
-resource src/harness/http.rs:CONFIG
-resource src/harness/http.rs:CONNECTING
+resource src/http.rs:CONFIG
+resource src/http.rs:CONNECTING
 resource src/harness/openai.rs:QUOTAS
 resource src/harness/openai/failures.rs:LOCK
 resource src/harness/openai/models.rs:KEPT
@@ -38,8 +38,8 @@ shared src/tui/tsp/cards.rs:START
 # test: allocator instrumentation, fixtures, and fault injection
 test desktop/src/files.rs:BARRIER
 test src/harness/claude.rs:FAIL_IO_SPAWN
-test src/harness/http.rs:LIVE
-test src/harness/http.rs:POOL
+test src/http.rs:LIVE
+test src/http.rs:POOL
 test src/harness/openai/api_key.rs:TEST_ENV
 test src/harness/openai/models.rs:HOME
 test src/harness/openai/turn/request.rs:IDLE_FOR

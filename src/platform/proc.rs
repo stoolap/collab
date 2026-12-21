@@ -6,6 +6,7 @@
 //! Bash's `sleep 30 &` has none left, as the forks between have ended. A
 //! member's tree is ended with `taskkill /T`.
 
+use std::io;
 use std::process::{Child, Command, Stdio};
 #[cfg(unix)]
 use std::sync::Mutex;
@@ -429,6 +430,72 @@ fn taskkill(pids: &[u32]) -> std::io::Result<()> {
         cmd.arg("/PID").arg(p.to_string());
     }
     cmd.stdout(Stdio::null()).stderr(Stdio::null()).status().map(drop)
+}
+
+/// Runs `cmd` in its own process group, its stdout read whole: its output
+/// and how it ended; None once `cancelled`, the group killed. The caller
+/// decides where stderr goes.
+pub(crate) fn run_command(cmd: &mut Command, cancelled: &dyn Fn() -> bool) -> io::Result<Option<(Vec<u8>, std::process::ExitStatus)>> {
+    run_command_polling(cmd, cancelled, std::time::Duration::from_millis(50))
+}
+
+/// A caller that runs many short commands can check for exit sooner.
+pub(crate) fn run_command_polling(
+    cmd: &mut Command,
+    cancelled: &dyn Fn() -> bool,
+    interval: std::time::Duration,
+) -> io::Result<Option<(Vec<u8>, std::process::ExitStatus)>> {
+    Ok(run_command_capped(cmd, cancelled, interval, usize::MAX)?.map(|(out, status)| (out.kept, status)))
+}
+
+/// The same, keeping at most `limit` bytes of stdout: `more` counts the
+/// rest.
+pub(crate) fn run_command_capped(
+    cmd: &mut Command,
+    cancelled: &dyn Fn() -> bool,
+    interval: std::time::Duration,
+    limit: usize,
+) -> io::Result<Option<(crate::platform::capture::Output, std::process::ExitStatus)>> {
+    use super::capture::Capture;
+
+    if cancelled() {
+        return Ok(None);
+    }
+    let mut child = spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()))?;
+    let pid = child.id();
+    let capture = child.stdout.take().ok_or_else(|| io::Error::other("no stdout")).and_then(|stdout| Capture::start(stdout, limit));
+    // The command and its stdout both end, or the stop comes: a
+    // process it left behind can hold the pipe after it exits.
+    let status = if let Ok(capture) = &capture {
+        let mut status = None;
+        loop {
+            if cancelled() {
+                break Ok(None);
+            }
+            if status.is_none() {
+                match child.try_wait() {
+                    Ok(next) => status = next,
+                    Err(e) => break Err(e),
+                }
+            }
+            if status.is_some() && capture.is_finished() {
+                break Ok(status);
+            }
+            std::thread::sleep(interval);
+        }
+    } else {
+        Ok(None)
+    };
+    // What it left behind ends with it, before its job is closed.
+    if !matches!(status, Ok(Some(_))) || group_left(pid) {
+        let _ = kill_group(pid);
+    }
+    let _ = child.wait();
+    ended(pid);
+    let out = capture?.finish();
+    let Some(status) = status? else { return Ok(None) };
+    // Success requires is_finished above, before finish can cut capture short.
+    Ok(Some((out?, status)))
 }
 
 #[cfg(all(test, unix))]

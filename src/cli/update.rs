@@ -99,7 +99,8 @@ fn output(cmd: &mut Command, timeout: Duration, stopped: &dyn Fn() -> bool) -> R
 fn output_capped(cmd: &mut Command, timeout: Duration, stopped: &dyn Fn() -> bool, limit: usize) -> Result<Vec<u8>, String> {
     check_active(stopped)?;
     let start = Instant::now();
-    let ran = crate::harness::run_command_capped(cmd.stderr(Stdio::null()), &|| stopped() || start.elapsed() >= timeout, Duration::from_millis(50), limit);
+    let ran =
+        crate::platform::proc::run_command_capped(cmd.stderr(Stdio::null()), &|| stopped() || start.elapsed() >= timeout, Duration::from_millis(50), limit);
     check_active(stopped)?;
     let name = cmd.get_program().to_string_lossy();
     let (bytes, status) = ran.map_err(|e| format!("running {name}: {e}"))?.ok_or_else(|| format!("{name} did not finish within {}s", timeout.as_secs()))?;

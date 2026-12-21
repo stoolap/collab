@@ -641,7 +641,7 @@ pub fn fingerprint(tool: &Tool) -> String {
 /// Check an endpoint before discovery or use. Never include it in an error.
 pub fn endpoint(address: &str) -> Result<&str, &'static str> {
     mcp::check_address(address)?;
-    crate::harness::http::split(address).map(|(_, _, host, _, _)| host).map_err(|_| "Invalid MCP address.")
+    crate::http::split(address).map(|(_, _, host, _, _)| host).map_err(|_| "Invalid MCP address.")
 }
 
 #[cfg(test)]

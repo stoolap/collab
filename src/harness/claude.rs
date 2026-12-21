@@ -641,7 +641,7 @@ fn recap(l: &Launch, records: &str, api: Option<bool>) -> io::Result<super::Side
 /// an empty answer's too.
 fn recap_run(mut cmd: Command, dsn: String, api: Option<bool>) -> super::SideRun {
     super::SideRun::Exchange(Box::new(move |cancelled| {
-        let (out, _) = super::run_command(cmd.stderr(std::process::Stdio::null()), cancelled)?
+        let (out, _) = crate::platform::proc::run_command(cmd.stderr(std::process::Stdio::null()), cancelled)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::Interrupted, "the recap was stopped"))?;
         let (answer, spent) = recap_answer(&out);
         if let Some((cost, used)) = spent {

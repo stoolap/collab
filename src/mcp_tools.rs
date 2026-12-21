@@ -276,7 +276,7 @@ pub fn sent_by(name: &str, command: &str, tool: &str) -> String {
 /// The card's line of a call of `tool` of server `name` at `address`:
 /// the endpoint with its scheme, host and port all written out.
 pub fn sent_at(name: &str, address: &str, tool: &str) -> String {
-    let at = match crate::harness::http::split(address) {
+    let at = match crate::http::split(address) {
         Ok((tls, authority, host, port, path)) => {
             let scheme = if tls { "https" } else { "http" };
             let host = if authority.starts_with('[') { format!("[{host}]") } else { host.to_owned() };

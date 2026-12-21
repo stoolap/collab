@@ -130,7 +130,7 @@ pub const BUILD_FILE: &str = "build-dir";
 pub fn build_root(data: &Path) -> Option<Result<PathBuf, String>> {
     let path = data.join(BUILD_FILE);
     // a FIFO with no writer would block the read, and /stop with it
-    let text = match crate::harness::read_file(&path) {
+    let text = match super::files::read_file(&path) {
         Ok((_, bytes)) => String::from_utf8(bytes).map_err(|_| format!("cannot read {BUILD_FILE}: it is no UTF-8 file")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) if e.kind() == io::ErrorKind::InvalidInput => Err(format!("{BUILD_FILE} is not a file")),

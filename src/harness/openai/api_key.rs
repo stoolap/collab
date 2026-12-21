@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 
 use super::auth::{Failure, Login, SERVICE};
 use super::oauth;
-use crate::harness::http;
+use crate::http;
 
 pub(crate) const FILE: &str = "openai-api-key.json";
 const MAX_MODELS: usize = 8 << 20;

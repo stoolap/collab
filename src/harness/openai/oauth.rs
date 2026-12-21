@@ -35,7 +35,7 @@ use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, Si
 use crate::platform::browser::opener;
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
-use crate::harness::http;
+use crate::http;
 use crate::platform::paths::make_dir;
 pub(super) use crate::platform::paths::write_secret;
 

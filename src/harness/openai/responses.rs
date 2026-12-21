@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use crate::harness::http::{self, Error};
+use crate::http::{self, Error};
 use crate::openai_accounting::Route;
 pub use crate::openai_accounting::{ApiLimit, ApiLimits, Usage};
 use crate::runtime::agents::{Limit, RequestState};

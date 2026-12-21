@@ -38,7 +38,7 @@ fn users() -> Option<String> {
 fn user_doc(home: &Path) -> Option<String> {
     use std::io::Read;
     let mut text = String::new();
-    crate::harness::open_file(&home.join(".claude/CLAUDE.md")).ok()?.read_to_string(&mut text).ok()?;
+    crate::platform::files::open_file(&home.join(".claude/CLAUDE.md")).ok()?.read_to_string(&mut text).ok()?;
     Some(text)
 }
 
@@ -127,7 +127,7 @@ fn doc_start(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
     // a FIFO with no writer would block the open
-    crate::harness::open_file(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
+    crate::platform::files::open_file(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
     let valid = match std::str::from_utf8(&bytes) {
         Ok(_) => bytes.len(),
         Err(e) => e.valid_up_to(),
@@ -314,13 +314,13 @@ mod tests {
         std::os::unix::fs::symlink(&fifo, dir.path().join("link")).unwrap();
         let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("socket")).unwrap();
         for p in [dir.path().to_owned(), dir.path().join("socket"), Path::new("/dev/null").to_owned(), dir.path().join("link"), fifo] {
-            let e = crate::harness::open_file(&p).unwrap_err();
+            let e = crate::platform::files::open_file(&p).unwrap_err();
             assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{p:?}");
         }
         let bytes = "\u{feff}rules\r\n\0é".as_bytes();
         std::fs::write(dir.path().join("AGENTS.md"), bytes).unwrap();
         let mut read = Vec::new();
-        crate::harness::open_file(&dir.path().join("AGENTS.md")).unwrap().read_to_end(&mut read).unwrap();
+        crate::platform::files::open_file(&dir.path().join("AGENTS.md")).unwrap().read_to_end(&mut read).unwrap();
         assert_eq!(read, bytes);
     }
 }

@@ -20,7 +20,6 @@
 pub mod acp;
 pub mod antigravity;
 pub mod claude;
-pub mod http;
 pub mod native;
 pub mod openai;
 pub mod others;
@@ -39,7 +38,7 @@ use serde_json::Value;
 
 pub use crate::model_names::{of_old_picks, openai_of};
 
-use crate::platform::paths::Paths;
+use crate::platform::{files::file_text, paths::Paths, proc::run_command};
 use crate::runtime::agents::AgentEvent;
 use crate::runtime::hub::Hub;
 
@@ -425,72 +424,6 @@ impl SideRun {
     }
 }
 
-/// Runs `cmd` in its own process group, its stdout read whole: its output
-/// and how it ended; None once `cancelled`, the group killed. The caller
-/// decides where stderr goes.
-pub(crate) fn run_command(cmd: &mut Command, cancelled: &dyn Fn() -> bool) -> io::Result<Option<(Vec<u8>, std::process::ExitStatus)>> {
-    run_command_polling(cmd, cancelled, std::time::Duration::from_millis(50))
-}
-
-/// A caller that runs many short commands can check for exit sooner.
-pub(crate) fn run_command_polling(
-    cmd: &mut Command,
-    cancelled: &dyn Fn() -> bool,
-    interval: std::time::Duration,
-) -> io::Result<Option<(Vec<u8>, std::process::ExitStatus)>> {
-    Ok(run_command_capped(cmd, cancelled, interval, usize::MAX)?.map(|(out, status)| (out.kept, status)))
-}
-
-/// The same, keeping at most `limit` bytes of stdout: `more` counts the
-/// rest.
-pub(crate) fn run_command_capped(
-    cmd: &mut Command,
-    cancelled: &dyn Fn() -> bool,
-    interval: std::time::Duration,
-    limit: usize,
-) -> io::Result<Option<(crate::platform::capture::Output, std::process::ExitStatus)>> {
-    use crate::platform::{capture::Capture, proc};
-
-    if cancelled() {
-        return Ok(None);
-    }
-    let mut child = proc::spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()))?;
-    let pid = child.id();
-    let capture = child.stdout.take().ok_or_else(|| io::Error::other("no stdout")).and_then(|stdout| Capture::start(stdout, limit));
-    // The command and its stdout both end, or the stop comes: a
-    // process it left behind can hold the pipe after it exits.
-    let status = if let Ok(capture) = &capture {
-        let mut status = None;
-        loop {
-            if cancelled() {
-                break Ok(None);
-            }
-            if status.is_none() {
-                match child.try_wait() {
-                    Ok(next) => status = next,
-                    Err(e) => break Err(e),
-                }
-            }
-            if status.is_some() && capture.is_finished() {
-                break Ok(status);
-            }
-            std::thread::sleep(interval);
-        }
-    } else {
-        Ok(None)
-    };
-    // What it left behind ends with it, before its job is closed.
-    if !matches!(status, Ok(Some(_))) || proc::group_left(pid) {
-        let _ = proc::kill_group(pid);
-    }
-    let _ = child.wait();
-    proc::ended(pid);
-    let out = capture?.finish();
-    let Some(status) = status? else { return Ok(None) };
-    // Success requires is_finished above, before finish can cut capture short.
-    Ok(Some((out?, status)))
-}
-
 pub struct SideQuestion<'a> {
     pub session: &'a str,
     pub active: bool,
@@ -642,44 +575,6 @@ fn vars_in(data: &Path, name: &str) -> Vec<(String, String)> {
         })
         .map(|(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
-}
-
-/// The file at `path`, open, and all its bytes; None when it is no file.
-/// Another kind (a FIFO, a socket, a folder) is not opened. One that
-/// takes a file's place after that check opens without a wait: a FIFO
-/// with no writer would block the open, and its handle shows it is no
-/// file.
-pub(crate) fn file_text(path: &Path) -> Option<(std::fs::File, Vec<u8>)> {
-    read_file(path).ok()
-}
-
-/// `file_text`, with why it could not be read: no file is InvalidInput.
-pub(crate) fn read_file(path: &Path) -> std::io::Result<(std::fs::File, Vec<u8>)> {
-    use std::io::Read as _;
-    let mut file = open_file(path)?;
-    let mut text = Vec::new();
-    file.read_to_end(&mut text)?;
-    Ok((file, text))
-}
-
-/// The file at `path`, open to read, as `file_text` opens it: another
-/// kind (a FIFO, a socket, a folder) is not opened, and one that takes a
-/// file's place after that check opens without a wait. No file is
-/// InvalidInput.
-pub(crate) fn open_file(path: &Path) -> std::io::Result<std::fs::File> {
-    let no_file = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file");
-    if !std::fs::metadata(path)?.is_file() {
-        return Err(no_file());
-    }
-    let mut open = std::fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
-    let file = open.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(no_file());
-    }
-    Ok(file)
 }
 
 /// What a turn runs with, for a program that takes it with each turn.

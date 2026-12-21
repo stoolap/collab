@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::harness::http;
+use crate::http;
 
 /// The protocol version this client speaks.
 pub const PROTOCOL: &str = "2025-11-25";

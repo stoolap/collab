@@ -161,8 +161,9 @@ mod live {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
+    use collab::harness::Kind;
     use collab::harness::openai::auth;
-    use collab::harness::{Kind, http};
+    use collab::http;
     use collab::platform::paths::Paths;
     use collab::runtime::agents::{Agent, AgentEvent, Options};
     use collab::runtime::server;

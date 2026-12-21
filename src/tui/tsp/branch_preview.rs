@@ -171,7 +171,7 @@ pub(super) fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> b
     let mut stderr = tempfile::tempfile()?;
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
-    let (out, status) = crate::harness::run_command_polling(&mut cmd, stopped, Duration::from_millis(2))?.ok_or_else(interrupted)?;
+    let (out, status) = crate::platform::proc::run_command_polling(&mut cmd, stopped, Duration::from_millis(2))?.ok_or_else(interrupted)?;
     if status.success() || (diff && status.code() == Some(1)) {
         return Ok(String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()));
     }

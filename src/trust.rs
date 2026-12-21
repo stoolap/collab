@@ -296,7 +296,7 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration) -> io::Resu
     cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]);
     cmd.arg(format!(":(glob)**/{tree}/**")).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
     let end = Instant::now() + wait;
-    let ran = crate::harness::run_command_capped(&mut cmd, &|| Instant::now() >= end, Duration::from_millis(2), GIT_OUTPUT)?;
+    let ran = crate::platform::proc::run_command_capped(&mut cmd, &|| Instant::now() >= end, Duration::from_millis(2), GIT_OUTPUT)?;
     let Some((out, status)) = ran else { return Err(failed_as(io::ErrorKind::TimedOut, format!("no answer in {wait:?}"))) };
     if !status.success() {
         stderr.seek(SeekFrom::Start(0))?;

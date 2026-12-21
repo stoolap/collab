@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::harness::http;
+use crate::http;
 use crate::platform::paths;
 
 /// The model prefix of a member on an endpoint: `others/<name>/<model>`.

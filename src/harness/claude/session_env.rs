@@ -127,7 +127,7 @@ pub(crate) fn tidy(dir: &Path) -> Option<u64> {
 /// The size of `dir`'s files together once `tidy` shortens them, with
 /// none changed. On Windows, their size.
 pub(crate) fn after(dir: &Path) -> Option<u64> {
-    let short = |p: &Path| if cfg!(windows) { None } else { crate::harness::file_text(p).and_then(|(_, t)| shorten(&t)) };
+    let short = |p: &Path| if cfg!(windows) { None } else { crate::platform::files::file_text(p).and_then(|(_, t)| shorten(&t)) };
     Some(files(dir)?.map(|(p, m)| short(&p).map_or(m.len(), |s| s.len() as u64)).sum())
 }
 
@@ -142,7 +142,7 @@ pub(crate) fn after(dir: &Path) -> Option<u64> {
 fn replace(path: &Path, mut at: impl FnMut(At)) -> Option<u64> {
     use std::io::{Read as _, Write as _};
     use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
-    let (mut old, text) = crate::harness::file_text(path)?;
+    let (mut old, text) = crate::platform::files::file_text(path)?;
     let short = shorten(&text)?;
     let before = old.metadata().ok()?;
     // a name of this process's own; a file there already is not collab's

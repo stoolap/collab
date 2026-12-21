@@ -32,7 +32,7 @@ use serde_json::value::RawValue;
 use super::auth::{Login, Route};
 use super::responses::{self, Event};
 use super::{Output, Tools};
-use crate::harness::http::{self, Error};
+use crate::http::{self, Error};
 use crate::runtime::agents::{AgentEvent, ApiAttempt, PartialCall, Preview, TurnRetry};
 use crate::store::{self, Session};
 
