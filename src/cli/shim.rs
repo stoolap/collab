@@ -20,8 +20,8 @@
 use std::io::{self, Write};
 use std::thread;
 
+use crate::platform::ipc::{self, Stream};
 use crate::platform::paths::Paths;
-use crate::runtime::ipc::{self, Stream};
 #[cfg(windows)]
 use interprocess::TryClone;
 

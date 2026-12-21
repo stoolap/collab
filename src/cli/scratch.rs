@@ -103,7 +103,7 @@ fn states(paths: &Paths, ids: &[i64]) -> Result<HashMap<i64, TaskState>, String>
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    let list = if crate::runtime::ipc::connect(&paths.sock).is_ok() {
+    let list = if crate::platform::ipc::connect(&paths.sock).is_ok() {
         let arg = ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
         let out = super::shim::ask(paths, "scratch", "scratch", &arg, "").map_err(|e| format!("cannot ask the running collab: {e}"))?;
         out.lines()

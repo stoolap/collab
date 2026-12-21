@@ -19,9 +19,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use collab::cli::shim;
+use collab::platform::ipc::{self, Stream};
 use collab::platform::paths::Paths;
 use collab::runtime::hub::Hub;
-use collab::runtime::ipc::{self, Stream};
 use collab::runtime::server;
 use serde_json::{Value, json};
 

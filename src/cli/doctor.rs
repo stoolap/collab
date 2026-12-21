@@ -189,7 +189,7 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
         });
         lines.extend(builds(setting, room.unwrap_or_default(), &paths.data, old.collect()));
     }
-    let runs = crate::runtime::ipc::connect(&paths.sock).is_ok();
+    let runs = crate::platform::ipc::connect(&paths.sock).is_ok();
     if paths.data.join("db").exists() {
         lines.push(size(&paths.data));
         lines.push(rows(table_rows(&paths, runs)));

@@ -30,13 +30,11 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use stoolap::Database;
 
+use crate::platform::ipc::{self, Listener, Stream};
 use crate::platform::paths::Paths;
 use crate::runtime::hub::{self, About, Hub, Role, Woke};
-use crate::runtime::ipc::{self, Listener, Stream};
 use crate::runtime::mcp;
 use crate::store::{self, Msg, Refusal, SYSTEM, Session};
-#[cfg(windows)]
-use interprocess::{TryClone, local_socket::prelude::*};
 
 mod builds;
 mod checks;
@@ -104,10 +102,7 @@ pub struct Server {
     accept: thread::JoinHandle<io::Result<()>>,
     due: thread::JoinHandle<()>,
     pr_poll: Option<thread::JoinHandle<()>>,
-    #[cfg(unix)]
-    accept_wake: Option<Stream>,
-    #[cfg(windows)]
-    accept_wake: Option<ipc::AcceptWake>,
+    accept_wake: ipc::AcceptWake,
     _owner: Arc<ProjectOwner>,
 }
 
@@ -121,17 +116,7 @@ impl Server {
     pub fn stop(&mut self) -> io::Result<()> {
         self.hub.stop_work();
         // The private endpoint works even if the public socket was removed.
-        #[cfg(unix)]
-        drop(self.accept_wake.take());
-        #[cfg(windows)]
-        if self.accept_wake.is_none() && !self.accept.is_finished() {
-            match ipc::wake_accept(&self.socket) {
-                Ok(wake) => self.accept_wake = Some(wake),
-                Err(e) if !self.accept.is_finished() => return Err(other(format!("wake listener at {}: {e}", self.socket.display()))),
-                Err(_) => {}
-            }
-        }
-        Ok(())
+        self.accept_wake.stop(&self.socket, || self.accept.is_finished()).map_err(|e| other(format!("wake listener at {}: {e}", self.socket.display())))
     }
 
     pub fn close(self) -> io::Result<()> {
@@ -144,7 +129,7 @@ impl Server {
         let _scope = self.log.enter();
         let wake = self.stop();
         let accept = wake.and_then(|()| self.accept.join().map_err(|_| other("listener panicked during shutdown"))?);
-        self.accept_wake = None;
+        self.accept_wake.clear();
         let due = self.due.join();
         if let Some(poll) = self.pr_poll.take() {
             let _ = poll.join();
@@ -157,12 +142,7 @@ impl Server {
         let closed = self.db.close().map_err(other);
         after_db(started.elapsed(), closed.is_ok());
         closed?;
-        #[cfg(unix)]
-        if let Err(e) = std::fs::remove_file(&self.socket)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            return Err(e);
-        }
+        ipc::remove_group_socket(&self.socket)?;
         accept?;
         due.map_err(|_| other("scheduler panicked during shutdown"))
     }
@@ -237,11 +217,8 @@ pub(crate) fn start_owned(
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
-    #[cfg(unix)]
-    let (wake, accept_wake) = Stream::pair()?;
+    let (wait, accept_wake) = ipc::accept_pair()?;
     let listener = bind(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
-    #[cfg(unix)]
-    listener.set_nonblocking(true)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     // a branch's move to its rebase, cut by a stop, ends before any
@@ -284,10 +261,7 @@ pub(crate) fn start_owned(
         let hub = served;
         let mut active: Vec<(Weak<ipc::ConnectionWake>, thread::JoinHandle<()>)> = Vec::new();
         let result = loop {
-            #[cfg(unix)]
-            let next = ipc::accept(&listener, &wake);
-            #[cfg(windows)]
-            let next = listener.accept().map(Some);
+            let next = wait.next(&listener);
             let stream = match next {
                 _ if hub.is_stopping() => break Ok(()),
                 Ok(Some(stream)) => stream,
@@ -331,10 +305,6 @@ pub(crate) fn start_owned(
             return Err(e);
         }
     };
-    #[cfg(unix)]
-    let accept_wake = Some(accept_wake);
-    #[cfg(windows)]
-    let accept_wake = None;
     Ok((hub.clone(), Server { hub, db, log, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake, _owner: owner }))
 }
 
@@ -431,55 +401,9 @@ fn running(paths: &Paths) -> io::Error {
     io::Error::new(io::ErrorKind::AlreadyExists, format!("already running for {}: use that one, or leave it (/quit) and start again", paths.root.display()))
 }
 
-/// Binds the socket. A socket file nobody answers on is left from a crash
-/// and replaced; one that answers means collab already runs here. A named
-/// pipe goes with its process, so on Windows one that is there answers.
 fn bind(paths: &Paths, stopped: impl Fn() -> bool) -> io::Result<Listener> {
     let check = || if stopped() { Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped")) } else { Ok(()) };
-    check()?;
-    // Sweep first so cancellation cannot leave our new socket behind.
-    #[cfg(unix)]
-    if let Some(dir) = paths.sock.parent()
-        && dir != paths.data
-    {
-        sweep(dir, &paths.sock, check)?;
-    }
-    check()?;
-    let listener = match ipc::bind(&paths.sock) {
-        Err(_) if ipc::has_listener(&paths.sock)? => return Err(running(paths)),
-        #[cfg(unix)]
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse && ipc::stale_socket(&paths.sock) => {
-            check()?;
-            std::fs::remove_file(&paths.sock)?;
-            ipc::bind(&paths.sock)?
-        }
-        r => r?,
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&paths.sock, std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(listener)
-}
-
-/// Removes the collab sockets in `dir` nobody answers on, but `own`.
-#[cfg(unix)]
-fn sweep(dir: &Path, own: &Path, check: impl Fn() -> io::Result<()>) -> io::Result<()> {
-    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
-    for e in entries.flatten() {
-        check()?;
-        let path = e.path();
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if path == own || !name.starts_with("collab-") || !name.ends_with(".sock") {
-            continue;
-        }
-        if ipc::stale_socket(&path) {
-            let _ = std::fs::remove_file(&path);
-        }
-    }
-    Ok(())
+    ipc::bind_group(&paths.sock, &paths.data, check, || running(paths))
 }
 
 struct Conn {
@@ -561,7 +485,7 @@ fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize
 }
 
 fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: Stream) -> io::Result<()> {
-    let mut reader = BufReader::with_capacity(64 << 10, stream.try_clone()?);
+    let mut reader = BufReader::with_capacity(64 << 10, ipc::clone(&stream)?);
     let mut line = Vec::with_capacity(64 << 10);
     read_frame(&mut reader, &mut line)?;
     if let Some(cmd) = line.strip_prefix(CLI) {

@@ -13,8 +13,55 @@ pub use interprocess::local_socket::{Listener, Stream};
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 
-#[cfg(windows)]
-pub(crate) type AcceptWake = Stream;
+pub(crate) struct AcceptWake(Option<Stream>);
+
+pub(crate) struct AcceptWait {
+    #[cfg(unix)]
+    stream: Stream,
+}
+
+/// Allocate the private wake endpoints before binding the public socket.
+pub(crate) fn accept_pair() -> io::Result<(AcceptWait, AcceptWake)> {
+    #[cfg(unix)]
+    {
+        let (stream, wake) = Stream::pair()?;
+        Ok((AcceptWait { stream }, AcceptWake(Some(wake))))
+    }
+    #[cfg(windows)]
+    Ok((AcceptWait {}, AcceptWake(None)))
+}
+
+impl AcceptWake {
+    pub(crate) fn stop(&mut self, path: &Path, finished: impl Fn() -> bool) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            let _ = (path, finished);
+            self.clear();
+        }
+        #[cfg(windows)]
+        if self.0.is_none() && !finished() {
+            match wake_accept(path) {
+                Ok(wake) => self.0 = Some(wake),
+                Err(e) if !finished() => return Err(e),
+                Err(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl AcceptWait {
+    pub(crate) fn next(&self, listener: &Listener) -> io::Result<Option<Stream>> {
+        #[cfg(unix)]
+        return accept(listener, &self.stream);
+        #[cfg(windows)]
+        listener.accept().map(Some)
+    }
+}
 
 #[cfg(unix)]
 pub(crate) type ConnectionWake = Stream;
@@ -158,7 +205,7 @@ pub(crate) fn accept(listener: &Listener, wake: &Stream) -> io::Result<Option<St
 
 /// Interrupts a blocking accept. Do not wait indefinitely for a pipe instance.
 #[cfg(windows)]
-pub(crate) fn wake_accept(path: &Path) -> io::Result<AcceptWake> {
+fn wake_accept(path: &Path) -> io::Result<Stream> {
     // Keep the client open until accept returns. If it closes first,
     // interprocess discards the dead connection and waits again.
     use std::time::{Duration, Instant};
@@ -182,6 +229,50 @@ pub fn bind(path: &Path) -> io::Result<Listener> {
     return Listener::bind(path);
     #[cfg(windows)]
     return ListenerOptions::new().name(pipe(path).to_ns_name::<GenericNamespaced>()?).create_sync();
+}
+
+/// Bind the group listener and replace a refused Unix socket left by a crash.
+pub(crate) fn bind_group(path: &Path, data: &Path, check: impl Fn() -> io::Result<()>, running: impl FnOnce() -> io::Error) -> io::Result<Listener> {
+    check()?;
+    // Sweep first so cancellation cannot leave our new socket behind.
+    #[cfg(unix)]
+    if let Some(dir) = path.parent()
+        && dir != data
+    {
+        sweep(dir, path, &check)?;
+    }
+    #[cfg(windows)]
+    let _ = data;
+    check()?;
+    let listener = match bind(path) {
+        Err(_) if has_listener(path)? => return Err(running()),
+        #[cfg(unix)]
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse && stale_socket(path) => {
+            check()?;
+            std::fs::remove_file(path)?;
+            bind(path)?
+        }
+        r => r?,
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        listener.set_nonblocking(true)?;
+    }
+    Ok(listener)
+}
+
+pub(crate) fn remove_group_socket(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(e);
+    }
+    #[cfg(windows)]
+    let _ = path;
+    Ok(())
 }
 
 /// Says the writing is over, so the other end reads to its end. A named
@@ -254,14 +345,32 @@ fn a_wake_before_named_pipe_accept_stays_connected() {
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("socket");
+    let (wait, mut wake) = accept_pair().unwrap();
     let listener = bind(&path).unwrap();
 
     // Start accept only after the wake returns. The old wake dropped its
     // client by then, so the blocking accept waited for another connection.
-    let _wake = wake_accept(&path).unwrap();
+    wake.stop(&path, || false).unwrap();
     let (tx, rx) = mpsc::channel();
-    let accept = thread::spawn(move || tx.send(listener.accept().map(drop)).unwrap());
+    let accept = thread::spawn(move || tx.send(wait.next(&listener).map(drop)).unwrap());
     rx.recv_timeout(Duration::from_secs(5)).expect("an early wake must still be there when accept starts").unwrap();
+    accept.join().unwrap();
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn a_wake_before_unix_accept_needs_no_public_socket_file() {
+    use std::{sync::mpsc, thread, time::Duration};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("socket");
+    let (wait, mut wake) = accept_pair().unwrap();
+    let listener = bind_group(&path, dir.path(), || Ok(()), || unreachable!()).unwrap();
+    remove_group_socket(&path).unwrap();
+    wake.stop(&path, || false).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let accept = thread::spawn(move || tx.send(wait.next(&listener)).unwrap());
+    assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap().is_none());
     accept.join().unwrap();
 }
 
@@ -298,4 +407,51 @@ fn disconnect_ends_a_named_pipe_read_before_or_during_the_wait() {
         assert!(result.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
         worker.join().unwrap();
     }
+}
+
+/// Removes the collab sockets in `dir` nobody answers on, but `own`.
+#[cfg(unix)]
+fn sweep(dir: &Path, own: &Path, check: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
+    for e in entries.flatten() {
+        check()?;
+        let path = e.path();
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if path == own || !name.starts_with("collab-") || !name.ends_with(".sock") {
+            continue;
+        }
+        if stale_socket(&path) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    Ok(())
+}
+
+// A socket's file: a named pipe leaves none behind.
+#[cfg(all(test, unix))]
+#[test]
+fn a_dead_collab_socket_is_swept_a_live_one_and_the_rest_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let dead = dir.join("collab-1.sock");
+    drop(Listener::bind(&dead).unwrap()); // its file stays, nobody answers
+    let live = dir.join("collab-2.sock");
+    let _keep = Listener::bind(&live).unwrap();
+    let own = dir.join("collab-3.sock");
+    drop(Listener::bind(&own).unwrap());
+    let other = dir.join("other.sock");
+    drop(Listener::bind(&other).unwrap());
+    let regular = dir.join("collab-regular.sock");
+    std::fs::write(&regular, "not a socket").unwrap();
+    // another test's child, spawned before it execs, may hold the dead
+    // one's listener a moment: it answers till then, as a live one does
+    for _ in 0..100 {
+        sweep(dir, &own, || Ok(())).unwrap();
+        if !dead.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(!dead.exists() && live.exists() && own.exists() && other.exists() && regular.exists());
 }

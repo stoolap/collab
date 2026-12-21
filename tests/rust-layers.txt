@@ -51,9 +51,8 @@ cfg src/mcp/stdio.rs 22 # Child stdin, shell, exit and cancellation.
 cfg src/mcp_config.rs 13 # Configuration files, path search and launch commands.
 cfg src/rules.rs 4 # Shell comparison and path normalization.
 cfg src/rules/paths.rs 3 # Windows path case and containment.
-cfg src/runtime/ipc.rs 31 # Unix sockets and Windows named pipes.
 cfg src/runtime/move_lines.rs 11 # File permissions for tool-side changes.
-cfg src/runtime/server.rs 17 # IPC server lifetime and socket ownership.
+cfg src/runtime/server.rs 1 # Private project lock file mode and open flags.
 cfg src/runtime/server/builds.rs 2 # Reclaim idle benchmark builds under disk pressure.
 cfg src/runtime/server/checks.rs 2 # Build cancellation and status.
 cfg src/runtime/server/project_check.rs 1 # Project check file creation mode.

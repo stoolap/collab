@@ -53,7 +53,7 @@ fn compare_shots_keeps_permissions_and_returns_images_or_paths() {
     for (name, mode, images) in [("ann", "managed compare-shots", true), ("bob", "acp compare-shots", false), ("old", "managed task-edits", false)] {
         let socket = ipc::connect(&paths.sock).unwrap();
         ipc::read_timeout(&socket, Some(Duration::from_secs(5))).unwrap();
-        let mut tx = socket.try_clone().unwrap();
+        let mut tx = ipc::clone(&socket).unwrap();
         writeln!(tx, "collab-hello {name} {mode}").unwrap();
         let mut rx = BufReader::new(socket);
         let mut call = |id: u32, method: &str, params| {
@@ -123,7 +123,7 @@ fn native_question_mcp_returns_before_the_user_and_recovers_across_restart() {
     let connect = |name, mode| {
         let sock = ipc::connect(&paths.sock).unwrap();
         ipc::read_timeout(&sock, Some(Duration::from_secs(5))).unwrap();
-        let mut sender = sock.try_clone().unwrap();
+        let mut sender = ipc::clone(&sock).unwrap();
         writeln!(sender, "collab-hello {name} {mode}").unwrap();
         writeln!(sender, "{}", json!({"jsonrpc":"2.0", "id":0, "method":"ping"})).unwrap();
         let mut receiver = BufReader::new(sock);
@@ -1611,7 +1611,7 @@ fn an_own_read_whose_reply_is_not_written_stays_unread() {
         }
         let sock = ipc::connect(&paths.sock).unwrap();
         ipc::read_timeout(&sock, Some(Duration::from_secs(5))).unwrap();
-        let mut send = sock.try_clone().unwrap();
+        let mut send = ipc::clone(&sock).unwrap();
         writeln!(send, "collab-hello ann managed").unwrap();
         writeln!(send, "{}", json!({"jsonrpc":"2.0", "id":0, "method":"ping"})).unwrap();
         let mut recv = BufReader::new(sock);
@@ -1704,34 +1704,6 @@ fn a_read_leaves_out_what_its_reader_did_and_a_review_s_title() {
     assert!(t(SYSTEM, "check", "✗ task 5's check failed: a test").is_some());
     // @claudette is not @claude
     assert!(!mentions("@claudette reviews it", "claude") && mentions("by @claude: ok", "claude"));
-}
-
-// a socket's file: a named pipe leaves none behind
-#[cfg(unix)]
-#[test]
-fn a_dead_collab_socket_is_swept_a_live_one_and_the_rest_kept() {
-    let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path();
-    let dead = dir.join("collab-1.sock");
-    drop(Listener::bind(&dead).unwrap()); // its file stays, nobody answers
-    let live = dir.join("collab-2.sock");
-    let _keep = Listener::bind(&live).unwrap();
-    let own = dir.join("collab-3.sock");
-    drop(Listener::bind(&own).unwrap());
-    let other = dir.join("other.sock");
-    drop(Listener::bind(&other).unwrap());
-    let regular = dir.join("collab-regular.sock");
-    std::fs::write(&regular, "not a socket").unwrap();
-    // another test's child, spawned before it execs, may hold the dead
-    // one's listener a moment: it answers till then, as a live one does
-    for _ in 0..100 {
-        sweep(dir, &own, || Ok(())).unwrap();
-        if !dead.exists() {
-            break;
-        }
-        thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(!dead.exists() && live.exists() && own.exists() && other.exists() && regular.exists());
 }
 
 #[cfg(target_os = "linux")]

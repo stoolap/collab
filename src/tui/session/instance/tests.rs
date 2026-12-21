@@ -599,7 +599,7 @@ fn two_plain_projects_keep_separate_logs_and_restore_the_caller() {
     crate::log!("between start and wait");
 
     for (paths, name) in [(&a, "bad/first"), (&b, "bad/second")] {
-        let mut conn = crate::runtime::ipc::connect(&paths.sock).unwrap();
+        let mut conn = crate::platform::ipc::connect(&paths.sock).unwrap();
         writeln!(conn, "collab-hello {name}").unwrap();
     }
     let log = |data: &Path| fs::read_to_string(data.join("collab.log")).unwrap();
@@ -717,7 +717,7 @@ fn a_second_instance_cannot_write_and_a_clean_stop_releases_ownership() {
 #[test]
 fn a_legacy_listener_prevents_an_instance_from_making_the_first_commit() {
     let (_tmp, paths) = paths();
-    let listener = crate::runtime::ipc::bind(&paths.sock).unwrap();
+    let listener = crate::platform::ipc::bind(&paths.sock).unwrap();
     let decisions = Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust: None };
     let Err(error) = prepare(&paths).start(InstanceScreen::Plain(decisions)) else { panic!("started beside a legacy listener") };
     assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
