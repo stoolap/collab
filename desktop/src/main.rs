@@ -8,6 +8,8 @@ mod projects;
 mod recent;
 mod startup;
 mod terminal;
+#[cfg(target_os = "macos")]
+mod terminate;
 mod transport;
 
 use std::io;
@@ -40,12 +42,6 @@ fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
-    #[cfg(target_os = "macos")]
-    let builder = builder.menu(projects::mac_menu).on_menu_event(|app, event| {
-        if event.id() == projects::QUIT_MENU {
-            app.exit(0);
-        }
-    });
     let app = transport::builder(builder)
         .manage(projects::Projects::default())
         .manage(notices::Notifications::default())
@@ -53,6 +49,8 @@ fn main() -> tauri::Result<()> {
             let handle = app.handle().clone();
             #[cfg(target_os = "windows")]
             notices::Notifications::setup(&handle);
+            #[cfg(target_os = "macos")]
+            terminate::install(&handle)?;
             let listener = launch::Server::start(owner, move |project| queue_project(&handle, project))?;
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())

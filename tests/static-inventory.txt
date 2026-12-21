@@ -1,4 +1,5 @@
 # app: one CLI or desktop application owner, not a project
+app desktop/src/terminate.rs:APP
 app src/update.rs:INSTALLED
 app src/update.rs:SAID
 app src/main.rs:GLOBAL

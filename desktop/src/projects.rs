@@ -241,25 +241,6 @@ pub fn resolve(path: &Path) -> io::Result<Paths> {
     Paths::near(&path)
 }
 
-#[cfg(target_os = "macos")]
-pub const QUIT_MENU: &str = "quit-collab";
-
-#[cfg(target_os = "macos")]
-pub fn mac_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
-    use tauri::menu::{Menu, MenuItem, MenuItemKind};
-
-    let menu = Menu::default(app)?;
-    // Native terminate: bypasses Tauri's ExitRequested event. Keep the other default items.
-    let items = menu.items()?;
-    let Some(MenuItemKind::Submenu(app_menu)) = items.first() else {
-        return Err(io::Error::other("Collab application menu is missing").into());
-    };
-    let position = app_menu.items()?.len().checked_sub(1).ok_or_else(|| io::Error::other("Collab application menu is empty"))?;
-    app_menu.remove_at(position)?;
-    app_menu.append(&MenuItem::with_id(app, QUIT_MENU, "Quit Collab", true, Some("Cmd+Q"))?)?;
-    Ok(menu)
-}
-
 #[cfg(test)]
 #[test]
 fn a_pending_project_claims_its_children_except_an_existing_nested_group() {
