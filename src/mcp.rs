@@ -38,6 +38,28 @@ pub const PROTOCOL: &str = "2025-11-25";
 /// The longest name a model's function may have: `mcp__<server>__<tool>`.
 pub const NAME_MAX: usize = 64;
 
+/// How a Claude Code member's model names a tool that collab's own
+/// server lists: `mcp__collab__<server>__<tool>`.
+pub const COLLAB: &str = "mcp__collab__";
+
+/// Whether `tool`, as the member's program names it, is a person's MCP
+/// tool that collab's server lists: `mcp__collab__<server>__<tool>`.
+/// None of collab's own tool names has `__` (a test checks it).
+pub(crate) fn is_forwarded(tool: &str) -> bool {
+    tool.strip_prefix(COLLAB).is_some_and(|rest| rest.contains("__"))
+}
+
+pub(crate) const ASK_FALLBACK: &str = "Use post to ask the user.";
+pub(crate) const CHANGE_NOTICE: &str = "mcp-tools-changed";
+
+/// A remote server's unapproved definitions, independent of the member.
+#[derive(Debug)]
+pub(crate) struct ToolChange {
+    pub(crate) registration: String,
+    pub(crate) digest: String,
+    pub(crate) body: String,
+}
+
 /// Whether `tool` of `server`, named `{ns}{server}__{tool}` on a
 /// platform, fits in `NAME_MAX`.
 pub fn fits(ns: &str, server: &str, tool: &str) -> bool {

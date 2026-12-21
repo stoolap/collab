@@ -47,7 +47,7 @@ mod plan_delegation;
 mod project_check;
 mod query;
 pub(crate) mod questions;
-mod refusals;
+pub(crate) mod refusals;
 mod report;
 mod schema;
 mod task_panel;

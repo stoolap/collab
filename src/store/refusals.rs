@@ -19,7 +19,21 @@
 use std::path::Path;
 
 use super::*;
-use crate::rules::refusals::{DIR, Refusal};
+
+/// The directory in collab's data that holds the refusals not yet moved.
+pub(crate) const DIR: &str = "refusals";
+
+/// One refusal, as its file holds it: `at` in Unix milliseconds.
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+pub(crate) struct Refusal {
+    pub at: i64,
+    pub member: String,
+    pub provider: String,
+    pub tool: String,
+    pub rule: String,
+    pub reason: String,
+    pub sample: Option<String>,
+}
 
 /// How long a refusal is kept.
 const KEEP_DAYS: i64 = 90;

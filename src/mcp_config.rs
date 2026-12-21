@@ -31,14 +31,6 @@ const FORMAT: u32 = 1;
 /// A local server's record: an older collab refuses it as unsupported.
 const STDIO_FORMAT: u32 = 2;
 
-/// The global directory is never looked up relative to a repository.
-pub fn directory() -> io::Result<PathBuf> {
-    let home = crate::platform::paths::collab_home()?;
-    if !home.is_absolute() {
-        return Err(io::Error::other("Use an absolute COLLAB_HOME for MCP server settings."));
-    }
-    Ok(home.join("mcp"))
-}
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() < mcp::NAME_MAX - "mcp____".len()

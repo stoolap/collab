@@ -1095,10 +1095,10 @@ impl Hub {
         Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
     }
 
-    pub(crate) fn mcp_change(&self, change: crate::mcp_tools::ToolChange) {
+    pub(crate) fn mcp_change(&self, change: crate::mcp::ToolChange) {
         let st = self.lock();
         match st.session.post_mcp_change(st.next_msg, &change) {
-            Ok(true) => self.publish_locked(st, SYSTEM, crate::mcp_tools::CHANGE_NOTICE, &change.body, None, None, &About::default(), false),
+            Ok(true) => self.publish_locked(st, SYSTEM, crate::mcp::CHANGE_NOTICE, &change.body, None, None, &About::default(), false),
             Ok(false) => {}
             Err(e) => crate::log!("collab: could not keep an MCP change notice: {e}"),
         }

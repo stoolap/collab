@@ -1,5 +1,5 @@
 # Lowest to highest. Imports may point down, not up.
-order names model_names openai_accounting text platform http mcp_config nextest store trust rules mcp mcp_tools harness runtime web update tui cli
+order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools harness runtime web update tui cli
 
 # Existing upward imports. Remove their entries when the imports go away.
 import src/harness.rs runtime # Member events and hub types define the provider contract.
@@ -23,11 +23,6 @@ import src/harness/openai/turn/request.rs runtime # Provider rate limit type.
 import src/harness/others/chat.rs runtime # Partial tool call type.
 import src/harness/others/member.rs runtime # Member events, hub wake types and local session access.
 import src/harness/provider.rs runtime # Provider rate limits and hub access in the provider contract.
-import src/mcp_config.rs mcp # Tool type and transport for configuration checks.
-import src/rules.rs runtime # Approval fallback and forwarded tool detection.
-import src/rules/paths.rs harness # Paths for provider credentials and endpoints.
-import src/store/mcp_offers.rs mcp_tools # Tool change payload and notice kind.
-import src/store/refusals.rs rules # Refusal record type and location.
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.

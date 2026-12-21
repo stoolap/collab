@@ -149,7 +149,7 @@ fn begin(
     hub.set_listener(post_tx);
     // a unit test never reads the person's own MCP settings
     if !cfg!(test)
-        && let Ok(dir) = crate::mcp_config::directory()
+        && let Ok(dir) = crate::settings_paths::mcp_directory()
     {
         hub.set_mcp(dir);
     }

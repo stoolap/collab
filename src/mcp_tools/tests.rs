@@ -14,6 +14,7 @@
 
 use super::*;
 use crate::mcp::fake::{Log, echo, recorded, serve};
+use crate::mcp::{CHANGE_NOTICE, COLLAB};
 use serde_json::json;
 
 fn no_stop() -> AtomicBool {

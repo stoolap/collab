@@ -177,7 +177,7 @@ impl App {
     /// review sent back, a merge refused), a done waiting for the person's
     /// review or with a png. The rest are lines on a rail.
     pub(in crate::tui) fn boxed(&self, e: &super::super::Entry) -> bool {
-        e.topic == crate::mcp_tools::CHANGE_NOTICE || self.notice_tone(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
+        e.topic == crate::mcp::CHANGE_NOTICE || self.notice_tone(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
     }
 
     fn notice_tone(&self, e: &super::super::Entry) -> Option<ui::Token> {
@@ -701,7 +701,7 @@ impl App {
                 Some(tone) => self.notice_card(e, tone),
                 None => {
                     let note = ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice");
-                    if e.topic == crate::mcp_tools::CHANGE_NOTICE { note.prop("wrap", "word").into() } else { note.into() }
+                    if e.topic == crate::mcp::CHANGE_NOTICE { note.prop("wrap", "word").into() } else { note.into() }
                 }
             },
             // a member's context compacted, or collab started again after the

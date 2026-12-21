@@ -210,7 +210,7 @@ pub struct Runner<'a> {
     pub tools: &'a mut dyn Tools,
     /// Why view_image refuses in this session, if it does.
     pub no_images: Option<&'a str>,
-    /// The person's MCP server settings (mcp_config::directory): none,
+    /// The person's MCP server settings (settings_paths::mcp_directory): none,
     /// no MCP tool is called.
     pub mcp: Option<&'a Path>,
     /// The spec of the MCP tool by this name that the session offers, with

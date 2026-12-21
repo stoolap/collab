@@ -23,9 +23,7 @@ use std::io::Write;
 use std::path::Path;
 
 use super::paths::{CREDENTIALS, HOLDS_CREDENTIALS};
-
-/// The directory in collab's data that holds the refusals not yet moved.
-pub const DIR: &str = "refusals";
+use crate::store::refusals::{DIR, Refusal};
 
 /// The most characters of a call a refusal keeps.
 pub(super) const SAMPLE: usize = 300;
@@ -61,18 +59,6 @@ const FAMILIES: &[(&str, &str)] = &[
 /// else `step`, the check that gave it.
 pub(super) fn family(step: &'static str, reason: &str) -> &'static str {
     FAMILIES.iter().find(|(part, _)| reason.contains(part)).map_or(step, |(_, rule)| rule)
-}
-
-/// One refusal, as its file holds it: `at` in Unix milliseconds.
-#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
-pub struct Refusal {
-    pub at: i64,
-    pub member: String,
-    pub provider: String,
-    pub tool: String,
-    pub rule: String,
-    pub reason: String,
-    pub sample: Option<String>,
 }
 
 /// Keep member `member`'s refused call of `tool` with `input` (a

@@ -38,6 +38,7 @@ use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use crate::http;
 use crate::platform::paths::make_dir;
 pub(super) use crate::platform::paths::write_secret;
+use crate::settings_paths::OPENAI_LOGIN as FILE;
 
 /// OpenAI's authorization server.
 const ISSUER: &str = "https://auth.openai.com";
@@ -63,8 +64,6 @@ const IDLE: Duration = Duration::from_secs(20);
 const TICK: Duration = Duration::from_millis(100);
 /// The most of an answer read.
 const BODY_MAX: usize = 64 << 10;
-/// The sign-in, in collab's home.
-pub(crate) const FILE: &str = "codex-login.json";
 /// The lock its refreshes take, one at a time across processes.
 const LOCK: &str = "codex-login.lock";
 

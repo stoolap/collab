@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use super::auth::{Failure, Login, SERVICE};
 use super::oauth;
 use crate::http;
+use crate::settings_paths::OPENAI_API_KEY as FILE;
 
-pub(crate) const FILE: &str = "openai-api-key.json";
 const MAX_MODELS: usize = 8 << 20;
 const IDLE: Duration = Duration::from_secs(30);
 pub const ENV: &str = "OPENAI_API_KEY";

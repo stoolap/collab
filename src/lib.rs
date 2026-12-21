@@ -25,6 +25,7 @@ mod openai_accounting;
 pub mod platform;
 pub mod rules;
 pub mod runtime;
+mod settings_paths;
 pub mod store;
 pub mod text;
 pub mod trust;

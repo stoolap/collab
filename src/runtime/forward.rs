@@ -27,19 +27,12 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::mcp::{self, Tool};
-use crate::mcp_tools::{self, Approval, COLLAB, Pinned};
+use crate::mcp::{self, COLLAB, Tool};
+use crate::mcp_tools::{self, Approval, Pinned};
 use crate::runtime::agents::AgentEvent;
 use crate::runtime::grant::Grants;
 use crate::runtime::hub::Hub;
 use crate::store::{ACP_CALL, Call, Offered, Session, acp_scope, mcp_calls};
-
-/// Whether `tool`, as the member's program names it, is a person's MCP
-/// tool that collab's server lists: `mcp__collab__<server>__<tool>`.
-/// None of collab's own tool names has `__` (a test checks it).
-pub(crate) fn is_forwarded(tool: &str) -> bool {
-    tool.strip_prefix(COLLAB).is_some_and(|rest| rest.contains("__"))
-}
 
 /// A call as its card showed it: its full name, its arguments, and where
 /// it goes.
@@ -95,7 +88,7 @@ impl State {
 
 pub(crate) enum DiscoveryNotice {
     Withdrawal(String),
-    Change(mcp_tools::ToolChange),
+    Change(mcp::ToolChange),
 }
 
 /// The tools member `name`'s server lists, each as `tools/list` gives

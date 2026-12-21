@@ -98,7 +98,6 @@ pub const SERVER_INFO: &str = concat!(r#"{"name":"collab","version":""#, env!("C
 /// What Claude Code keeps of a server's instructions, in chars: past it the
 /// rest is cut to "… [truncated]" (measured on this brief).
 pub const INSTRUCTIONS_MAX: usize = 4096;
-pub(crate) const ASK_FALLBACK: &str = "Use post to ask the user.";
 
 /// The parts of the brief that depend on the member's tools.
 pub(crate) struct Brief<'a> {

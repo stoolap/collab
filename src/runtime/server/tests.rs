@@ -149,7 +149,7 @@ fn native_question_mcp_returns_before_the_user_and_recovers_across_restart() {
         let reply = read(&mut recv);
         let result = &reply["result"];
         if !visible {
-            assert_eq!(result["content"][0]["text"], mcp::ASK_FALLBACK);
+            assert_eq!(result["content"][0]["text"], crate::mcp::ASK_FALLBACK);
             assert_eq!(result["isError"], true);
             continue;
         }

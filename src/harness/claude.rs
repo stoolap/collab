@@ -1248,10 +1248,10 @@ pub(crate) fn member_events(moves: &move_lines::State, forward: &forward::State,
         return events(m);
     };
     if tool == "AskUserQuestion" {
-        return vec![AgentEvent::Refused { request_id, why: crate::runtime::mcp::ASK_FALLBACK.into() }];
+        return vec![AgentEvent::Refused { request_id, why: crate::mcp::ASK_FALLBACK.into() }];
     }
     let Some(call) = r["tool_use_id"].as_str() else {
-        if crate::runtime::forward::is_forwarded(tool) {
+        if crate::mcp::is_forwarded(tool) {
             return vec![AgentEvent::Refused { request_id, why: format!("{tool} refused: collab could not pin this call.") }];
         }
         return events(m);
@@ -1264,14 +1264,10 @@ pub(crate) fn member_events(moves: &move_lines::State, forward: &forward::State,
     }
     // Claude Code 2.1.346's plan mode asks of collab's own tools, its
     // --allowedTools aside: the screen may answer it with no card
-    if r["decision_reason_type"] == "mode"
-        && tool.starts_with("mcp__collab__")
-        && tool != "mcp__collab__move_lines"
-        && !crate::runtime::forward::is_forwarded(tool)
-    {
+    if r["decision_reason_type"] == "mode" && tool.starts_with("mcp__collab__") && tool != "mcp__collab__move_lines" && !crate::mcp::is_forwarded(tool) {
         return events(m).into_iter().map(|e| if matches!(e, AgentEvent::Ask { .. }) { AgentEvent::ModeAsk(Box::new(e)) } else { e }).collect();
     }
-    if !crate::runtime::forward::is_forwarded(tool) {
+    if !crate::mcp::is_forwarded(tool) {
         return events(m);
     }
     let (tool, input) = (tool.to_owned(), r["input"].clone());

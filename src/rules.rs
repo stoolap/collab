@@ -2144,11 +2144,11 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     };
     let Some(tool) = e["tool_name"].as_str() else { return unread_event("the event has no tool_name") };
     if name.is_some() && tool == "AskUserQuestion" {
-        return Some(decided("deny", crate::runtime::mcp::ASK_FALLBACK));
+        return Some(decided("deny", crate::mcp::ASK_FALLBACK));
     }
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
     let moving = tool == "mcp__collab__move_lines";
-    let forwarded = crate::runtime::forward::is_forwarded(tool);
+    let forwarded = crate::mcp::is_forwarded(tool);
     let refused = match (moving, forwarded) {
         (true, _) => main_turn_refusal(&e, MOVE_REFUSALS),
         (_, true) => main_turn_refusal(&e, MCP_REFUSALS),

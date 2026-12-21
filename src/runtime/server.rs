@@ -705,7 +705,7 @@ impl Local {
         self.conn.task_edits = task_edits;
     }
 
-    pub(crate) fn mcp_change(&self, change: crate::mcp_tools::ToolChange) {
+    pub(crate) fn mcp_change(&self, change: crate::mcp::ToolChange) {
         self.conn.hub.mcp_change(change);
     }
 

@@ -14,6 +14,7 @@
 
 use super::*;
 use crate::mcp::fake::{Log, echo, recorded, serve};
+use crate::mcp::is_forwarded;
 use crate::mcp_config;
 use serde_json::json;
 

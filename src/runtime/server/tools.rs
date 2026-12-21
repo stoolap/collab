@@ -289,7 +289,7 @@ impl Conn {
 
     fn ask(&self, raw: Option<&RawValue>, stop: Option<&AtomicBool>) -> Result<(String, bool), String> {
         if !self.questions {
-            return Err(mcp::ASK_FALLBACK.into());
+            return Err(crate::mcp::ASK_FALLBACK.into());
         }
         #[derive(Deserialize)]
         struct AskArgs {
@@ -323,7 +323,7 @@ impl Conn {
                 return mcp::tool_text(&mut b.out, id, &b.text, true);
             }
         };
-        let full = format!("{}{}", crate::mcp_tools::COLLAB, call.name);
+        let full = format!("{}{}", crate::mcp::COLLAB, call.name);
         let stop = Arc::new(AtomicBool::new(false));
         let (tool_use, caller) = (call.meta.as_ref().and_then(|m| m.tool_use_id), call.meta.as_ref().map(CallMeta::caller));
         let route = match Route::begin(&self.hub.personal_mcp, &self.session, &self.name, self.acp, tool_use, caller.as_ref(), &full, &input, stop.clone(), now)

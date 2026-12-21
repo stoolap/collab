@@ -20,7 +20,7 @@ use super::*;
 impl Session {
     /// Keep the notice and its deduplication key in the same commit. The
     /// hub lock serializes this with other writes to the group stream.
-    pub(crate) fn post_mcp_change(&self, id: i64, change: &crate::mcp_tools::ToolChange) -> Result<bool> {
+    pub(crate) fn post_mcp_change(&self, id: i64, change: &crate::mcp::ToolChange) -> Result<bool> {
         const KEEP: usize = 8;
         let mut tx = self.db.begin()?;
         let recent = {
@@ -41,7 +41,7 @@ impl Session {
             "INSERT INTO mcp_changes (registration, digests) VALUES ($1, $2) ON CONFLICT (registration) DO UPDATE SET digests = $2",
             (&change.registration, digests),
         )?;
-        tx.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, $2, $3, $4)", (id, SYSTEM, crate::mcp_tools::CHANGE_NOTICE, &change.body))?;
+        tx.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, $2, $3, $4)", (id, SYSTEM, crate::mcp::CHANGE_NOTICE, &change.body))?;
         tx.commit()?;
         Ok(true)
     }
@@ -52,11 +52,8 @@ fn mcp_change_history_is_bounded_and_rolls_back_with_its_notice() {
     let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();
     let session = Session::new(db).unwrap();
-    let change = |registration: &str, i: i64| crate::mcp_tools::ToolChange {
-        registration: registration.into(),
-        digest: format!("{i:064x}"),
-        body: format!("definition {i}"),
-    };
+    let change =
+        |registration: &str, i: i64| crate::mcp::ToolChange { registration: registration.into(), digest: format!("{i:064x}"), body: format!("definition {i}") };
     session.post(1, SYSTEM, "existing", "already posted", &About::default()).unwrap();
     assert!(session.post_mcp_change(1, &change("old", 0)).is_err());
     assert!(session.post_mcp_change(2, &change("old", 0)).unwrap());

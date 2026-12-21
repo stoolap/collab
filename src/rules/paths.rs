@@ -151,8 +151,8 @@ fn mcp_private_message() -> String {
 
 fn mcp_settings_path(at: &Path) -> bool {
     // Ordinary tool paths never need to look up the person's settings directory.
-    at.components().any(|part| part.as_os_str().eq_ignore_ascii_case("mcp"))
-        && crate::mcp_config::directory().is_ok_and(|dir| protected_under(at, &dir) || real(&dir, 0).is_some_and(|dir| protected_under(at, &dir)))
+    at.components().any(|part| part.as_os_str().eq_ignore_ascii_case(crate::settings_paths::MCP))
+        && crate::settings_paths::mcp_directory().is_ok_and(|dir| protected_under(at, &dir) || real(&dir, 0).is_some_and(|dir| protected_under(at, &dir)))
 }
 
 #[derive(Clone, Copy)]
@@ -194,7 +194,7 @@ pub(super) const HOLDS_CREDENTIALS: &str = "a directory that holds collab's cred
 /// data, then the OpenAI key, the sign-in and the MCP servers' settings
 /// and tokens, and the Others endpoints in collab's home.
 pub(super) const CREDENTIAL_NAMES: [&str; 5] =
-    ["env", crate::harness::openai::api_key::FILE, crate::harness::openai::oauth::FILE, "mcp", crate::harness::others::endpoint::DIR];
+    ["env", crate::settings_paths::OPENAI_API_KEY, crate::settings_paths::OPENAI_LOGIN, crate::settings_paths::MCP, crate::settings_paths::OTHER_ENDPOINTS];
 
 /// Where collab keeps credentials, for the data `data`.
 pub(super) fn credentials(data: &Path) -> Vec<PathBuf> {

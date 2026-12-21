@@ -29,6 +29,7 @@ use serde_json::Value;
 
 use crate::http;
 use crate::platform::paths;
+use crate::settings_paths::OTHER_ENDPOINTS as DIR;
 
 /// The model prefix of a member on an endpoint: `others/<name>/<model>`.
 pub const PREFIX: &str = "others/";
@@ -37,8 +38,6 @@ pub const MASK: &str = "••••";
 /// The window of a model whose endpoint reports none and the user set none.
 pub const ASSUMED_WINDOW: u64 = 32_768;
 
-/// The directory of the endpoint files in collab's home.
-pub(crate) const DIR: &str = "others";
 /// The file format this reads and writes.
 const VERSION: u64 = 1;
 const NAME_MAX: usize = 32;

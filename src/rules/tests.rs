@@ -477,7 +477,7 @@ fn a_patch_check_reads_no_credentials_nor_trust_records() {
     assert!(reason("git -C ../.. apply --check trust".into()).is_some());
     assert!(reason("cd /tmp && git -C ../.. --no-pager -C main apply --check ../trust".into()).is_none());
     assert!(reason(format!("git -C '{}' apply --check ../trust", data.join("main").display())).is_some());
-    let mcp = crate::mcp_config::directory().unwrap();
+    let mcp = crate::settings_paths::mcp_directory().unwrap();
     assert!(reason(format!("git -C '{}' apply --check mcp/test-patch-rules.json", mcp.parent().unwrap().display())).is_some());
     // from a -C this cannot follow, the check is no read: refused in main
     assert!(reason("cd ../../main && git -C \"$X\" apply --check fix.patch".into()).is_some());
@@ -606,7 +606,7 @@ fn each_provider_keeps_one_refusal_a_call_and_none_for_an_allowed_one() {
     assert!(kept(data).is_empty());
     let credential = format!("cat {}/key", data.join("env").display());
     for (command, rule) in [("npm publish", GROUP_RULE), ("TOKEN=hunter2 sed -i s/a/b/ f", "in-place"), (&credential, "credential")] {
-        let _ = std::fs::remove_dir_all(data.join(refusals::DIR));
+        let _ = std::fs::remove_dir_all(data.join(crate::store::refusals::DIR));
         run(command);
         let rows = kept(data);
         let mut providers: Vec<_> = rows.iter().map(|r| r.provider.as_str()).collect();
@@ -618,7 +618,7 @@ fn each_provider_keeps_one_refusal_a_call_and_none_for_an_allowed_one() {
             assert_eq!(r.sample.is_none(), rule == "credential", "{r:?}");
         }
     }
-    let _ = std::fs::remove_dir_all(data.join(refusals::DIR));
+    let _ = std::fs::remove_dir_all(data.join(crate::store::refusals::DIR));
     let parts = "git status --short; ".repeat(20);
     // A here-doc body and a quoted semicolon are not command boundaries.
     run(&format!("{parts}cat <<'END'\n; TOKEN=fakebodyvalue\nEND\nPASSWORD='fake; tailvalue' git branch -f main HEAD"));
@@ -1947,7 +1947,7 @@ fn mcp_settings_are_not_writable_from_a_member() {
     let data = temp.path();
     let cwd = data.join("worktrees/bob");
     std::fs::create_dir_all(&cwd).unwrap();
-    let file = crate::mcp_config::directory().unwrap().join("test-mcp-rules.json");
+    let file = crate::settings_paths::mcp_directory().unwrap().join("test-mcp-rules.json");
     let reason = |tool, input| refusal(data, Some("bob"), tool, &input, &cwd, false, false);
     assert!(reason("Edit", json!({"file_path": file})).is_some());
     assert!(reason("apply_patch", json!({"command": format!("*** Add File: {}\n+fixture", file.display())})).is_some());

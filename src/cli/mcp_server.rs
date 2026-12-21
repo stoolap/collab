@@ -51,7 +51,7 @@ and asks before it starts it, with no shell, to list its tools. Enter each
 --env variable's value at a hidden prompt.";
 
 pub fn configure(args: &[String], usage: impl FnOnce() -> io::Error, hidden_input: impl Fn(&str, &str) -> io::Result<Option<String>>) -> io::Result<()> {
-    let dir = mcp_config::directory()?;
+    let dir = crate::settings_paths::mcp_directory()?;
     let person = || require_person(io::stdin().is_terminal() && io::stderr().is_terminal(), std::env::var_os("COLLAB_MEMBER").is_some());
     let [subcommand, args @ ..] = args else { return Err(usage()) };
     match (subcommand.as_str(), args) {

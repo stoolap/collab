@@ -32,7 +32,7 @@ use crate::harness::claude::probe;
 use crate::harness::claude::{ClaudeStatus, claude_auth, signed};
 use crate::harness::{antigravity, claude, others, provider};
 use crate::platform::paths::Paths;
-use crate::{mcp, mcp_config, mcp_tools, trust, update};
+use crate::{mcp, mcp_config, settings_paths, trust, update};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
@@ -180,7 +180,7 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     lines.push(session_env(&claude::session_env::configs(&paths)));
     lines.push(repository_trust(&paths));
     lines.extend(submodule_skills(root));
-    lines.extend(mcp_checks(mcp_config::directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
+    lines.extend(mcp_checks(settings_paths::mcp_directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
@@ -319,7 +319,7 @@ fn mcp_checks(dir: Result<&Path, &io::Error>, stop: &AtomicBool, limit: Duration
 /// the `collab` server does not offer to Claude Code and Antigravity
 /// members: its full name there is longer than `mcp::NAME_MAX`.
 fn checked(name: &str, status: &str, tools: &[mcp::Tool]) -> Vec<Line> {
-    let long = tools.iter().filter(|t| !mcp::fits(mcp_tools::COLLAB, name, &t.name));
+    let long = tools.iter().filter(|t| !mcp::fits(mcp::COLLAB, name, &t.name));
     std::iter::once(line(Mark::Ok, format!("MCP {name}: {status}"), ""))
         .chain(long.map(|t| {
             line(
@@ -801,8 +801,9 @@ mod tests {
     /// keeps its approval.
     #[test]
     fn doctor_removes_the_always_allow_approval_of_a_changed_tool() {
+        use crate::mcp::COLLAB;
         use crate::mcp::fake::{echo, recorded, serve};
-        use crate::mcp_tools::{COLLAB, full_name, pin};
+        use crate::mcp_tools::{full_name, pin};
 
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("mcp");
