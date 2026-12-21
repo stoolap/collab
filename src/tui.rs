@@ -54,6 +54,7 @@ mod ci;
 mod close_screen;
 mod commands;
 mod context;
+mod decision;
 mod delivery;
 mod diags;
 mod events;

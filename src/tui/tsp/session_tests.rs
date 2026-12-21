@@ -522,7 +522,7 @@ fn hidden_permission() -> Ev {
 
 #[test]
 fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
-    use crate::tui::layout::Decision;
+    use crate::tui::decision::Decision;
     use serde_json::json;
     let mut app = working();
     let output = run_reads(

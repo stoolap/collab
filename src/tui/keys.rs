@@ -14,7 +14,7 @@
 
 //! Keys, clicks and the wheel, the shortcuts, and the composer's completion.
 
-use super::layout::Decision;
+use super::decision::Decision;
 use super::*;
 
 mod panels;

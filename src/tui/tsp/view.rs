@@ -16,7 +16,7 @@
 //! and the composer.
 
 use super::*;
-use crate::tui::layout::{Decision, DecisionFrame};
+use crate::tui::decision::{Decision, DecisionFrame};
 use crate::tui::{AGY_COMMAND_WARNING, Entry, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 pub(super) const INVITE_SHEET: &str = "[data-role='collab.web.code'] { font-size: 28px; font-variant-numeric: tabular-nums; }";

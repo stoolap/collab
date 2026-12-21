@@ -15,7 +15,7 @@
 //! The terminal's panels: the ballot and the ask, Diff, Plan and Branch,
 //! the members, the pickers, Copy and the context.
 
-use super::layout::Decision;
+use super::decision::Decision;
 use super::*;
 
 impl App {

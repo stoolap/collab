@@ -139,7 +139,7 @@ pub(super) struct ScreenState {
     notice: Option<ScreenNotice>,
     /// First live entry for this Web connection. Older entries stay in My messages.
     pub(super) web_notices_from: std::cell::Cell<u64>,
-    pub(super) shown_decisions: super::layout::ShownDecisions,
+    pub(super) shown_decisions: super::decision::ShownDecisions,
     /// While Tern hides the pane, the serial the next entry gets: a
     /// message from then on opens when Tern shows the pane again. None
     /// once the person's own input showed it.

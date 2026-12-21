@@ -12330,7 +12330,7 @@ fn choosing_deny_on_a_new_terminal_card_is_not_lost_before_enter() {
 fn tern_shortcut_waits_for_the_cards_own_frame_ack() {
     use crate::mcp_tools::Approval;
     use crate::runtime::forward::Card;
-    use crate::tui::layout::DecisionFrame;
+    use crate::tui::decision::DecisionFrame;
 
     let mut app = app();
     app.tern = true;
@@ -12357,7 +12357,7 @@ fn tern_shortcut_waits_for_the_cards_own_frame_ack() {
 
 #[test]
 fn tern_without_frame_tracking_uses_the_draw_time() {
-    use crate::tui::layout::DecisionFrame;
+    use crate::tui::decision::DecisionFrame;
 
     let mut app = app();
     app.tern = true;

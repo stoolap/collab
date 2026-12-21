@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::tui::VISIBLE_SUGGESTIONS;
-use crate::tui::layout::Decision;
+use crate::tui::decision::Decision;
 
 const STOP_RETURN_GRACE: Duration = Duration::from_millis(400);
 
