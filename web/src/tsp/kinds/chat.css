@@ -46,6 +46,8 @@
   --cb-prose-size: var(--theme-note-size); --cb-prose-line: var(--theme-note-line); font-size: var(--theme-note-size); line-height: var(--theme-note-head-line);
 }
 .cb-reader .cb-msg-body > .cb-card.collapsible > .cb-card-head > .cb-chev { color: var(--theme-muted); }
+[data-role="collab.view.closing-note"] > .cb-msg-body > .cb-note-clip { overflow: clip; }
+[data-role="collab.view.closing-note"] > .cb-msg-body > .cb-more:focus-visible { outline-offset: -2px; }
 .cb-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .cb-msg-body {
   max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
   position: relative; border-radius: var(--theme-radius-card);

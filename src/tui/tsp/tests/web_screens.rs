@@ -1010,6 +1010,29 @@ fn closing_note_shot_fixture() {
     }
 }
 
+fn browser_closing_notes(cols: u32) -> App {
+    use super::super::super::Kind;
+    let mut app = App::offline(&["luna"]);
+    app.surface.browser = true;
+    app.surface.cols = cols;
+    for (text, fold) in [
+        ("I am checking the report.", false),
+        ("Four lines.\n\nThe checks pass.\n\nThe report is saved.\n\nReady for review.", true),
+        ("I will send the report in the morning.", false),
+        ("One quiet line.", true),
+        ("A note that wraps.\n\nThe check passed.\n\nThe report is ready.\n\nThe full report and test results are in the review folder.", true),
+        (
+            "[Five lines.](https://example.invalid/start)\n\nThe tests pass.\n\nThe report is saved.\n\nThe team has the link.\n\nThe [final detail](https://example.invalid/detail) stays available.",
+            true,
+        ),
+    ] {
+        let i = app.entry("luna", Some(0), Kind::Text, text.into(), String::new());
+        app.entries[i].fold = fold;
+        app.entries[i].at = "14:17".into();
+    }
+    app
+}
+
 #[test]
 #[ignore = "compare a mixed set of tool rows with tests/bench-compare.sh"]
 fn tool_row_cost() {
@@ -1264,6 +1287,11 @@ fn sdk_web_screen_corpus() {
         }
         let log = record_view(&temp.path().join(name), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
         save(name, log, "\"ref\":\"reply:");
+    }
+    for (name, cols) in [("browser-closing-notes", 180), ("browser-closing-notes-phone", 48)] {
+        let app = browser_closing_notes(cols);
+        let log = record_view(&temp.path().join(name), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+        save(name, log, "https://example.invalid/detail");
     }
     let mut browser = staged("group").unwrap();
     browser.surface.browser = true;

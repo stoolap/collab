@@ -7,6 +7,89 @@ import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { corpusScene } from "./recording-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
+export async function verifyClosingNotes({ evaluate, send, corpus, shots, capture }) {
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const note = prefix => `[...${root}.querySelectorAll('.cb-message')].find(row => row.querySelector('.cb-msg-body p')?.textContent.startsWith(${JSON.stringify(prefix)}))`;
+  const five = note("Five lines.");
+  const wrap = note("A note that wraps.");
+  const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 1180, deviceScaleFactor: 1, mobile: false });
+  const settle = () => evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))");
+  const measure = row => evaluate(`(() => {
+    const row = ${row}, body = row.querySelector('.cb-msg-body');
+    const clip = body.querySelector('.cb-note-clip, .cb-card-body') ?? body;
+    const bottom = clip.getBoundingClientRect().bottom;
+    const more = body.querySelector('.cb-more');
+    return { author: row.querySelector('.cb-msg-author')?.textContent ?? '', time: row.querySelector('.cb-msg-time')?.textContent ?? '',
+      avatar: !!row.querySelector('.cb-msg-pic'), variant: row.dataset.variant, card: !!body.querySelector('.cb-card-head'),
+      copy: row.querySelector('[data-act="copy"]')?.checkVisibility({ opacityProperty: true }),
+      height: body.getBoundingClientRect().height, clipHeight: clip.getBoundingClientRect().height,
+      lines: [...clip.querySelectorAll('p')].filter(p => p.getBoundingClientRect().bottom <= bottom + 0.5).length,
+      more: more?.textContent ?? '', open: more?.getAttribute('aria-expanded') };
+  })()`);
+  const scenes = [];
+  for (const width of [1440, 390]) for (const dark of [false, true]) {
+    const name = `closing-notes-${width}-${dark ? "dark" : "light"}`;
+    const records = corpusScene(corpus, width === 390 ? "browser-closing-notes-phone" : "browser-closing-notes");
+    await resize(width);
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true, { liveMemberBar: true })`);
+    await settle();
+    const [four, fiveLines, wrapped, reply] = await Promise.all([
+      measure(note("Four lines.")), measure(five), measure(wrap), measure(note("I will send")),
+    ]);
+    console.log(`Chromium: ${name}`, JSON.stringify({ four, five: fiveLines, wrap: wrapped }));
+    if (shots) await capture(name);
+    assert.ok(await evaluate(`${root}.querySelector('[data-role="collab.view.recap"]').textContent.includes('One quiet line.')`));
+    scenes.push({ name, width, four, fiveLines, wrapped, reply });
+  }
+  for (const { name, width, four, fiveLines, wrapped, reply } of scenes) {
+    for (const row of [four, fiveLines, wrapped]) {
+      assert.deepEqual([row.author, row.time, row.avatar, row.variant, row.card],
+        ["@luna", "14:17 · closing note", true, width === 390 ? "auto" : "bubble", false], name);
+    }
+    assert.deepEqual([four.lines, four.more, fiveLines.lines, fiveLines.more, fiveLines.copy, reply.author, reply.avatar],
+      [4, "", 4, "1 more line", true, "@luna", true], name);
+    assert.equal(wrapped.more, width === 390 ? "1 more line" : "", name);
+  }
+  await resize(1440);
+  await settle();
+  assert.equal((await measure(wrap)).more, "", "a wider note no longer needs a control");
+  await resize(390);
+  await settle();
+  assert.equal((await measure(wrap)).more, "1 more line", "narrowing the same note measures it again");
+
+  const toggle = `(${five}).querySelector('.cb-more')`;
+  await evaluate(`${toggle}.focus()`);
+  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
+    ...(type === "keyDown" && { text: "\r" }) });
+  await settle();
+  assert.deepEqual(await measure(five).then(row => [row.lines, row.more, row.open]), [5, "Show less", "true"], "Enter shows the full note");
+  if (shots) await capture("closing-notes-390-dark-open");
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    const point = await evaluate(`(() => { const box = ${toggle}.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await settle();
+    assert.equal((await measure(five)).open, "false", "touch folds the note");
+  } finally {
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  await send("Browser.grantPermissions", { origin: await evaluate("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await evaluate(`(${five}).querySelector('[data-act="copy"]').click()`);
+  await settle();
+  assert.equal(await evaluate("navigator.clipboard.readText()"),
+    "[Five lines.](https://example.invalid/start)\n\nThe tests pass.\n\nThe report is saved.\n\nThe team has the link.\n\nThe [final detail](https://example.invalid/detail) stays available.");
+  await evaluate(`(${five}).querySelector('.cb-msg-body a').focus()`);
+  assert.equal((await measure(five)).open, "false", "focus on a visible link does not open the note");
+  for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await settle();
+  assert.ok(await evaluate(`(() => {
+    const row = ${five}, link = row.querySelector('.cb-msg-body a:last-of-type[href$="/detail"]');
+    return ${root}.activeElement === link && link.getBoundingClientRect().bottom <= row.querySelector('.cb-note-clip').getBoundingClientRect().bottom;
+  })()`), "Tab reveals the clipped link before it can be activated");
+  assert.equal((await measure(five)).open, "true");
+}
+
 export async function verifyReviewHeader({ evaluate, send, shots, capture }, { clickKind }) {
   const title = "@web2 finished task 2286; @astra reviews it once its check passes";
   const summary = "web.rs +28 −16 · attachment.rs +40 −10 · preview.rs +218 −0 · tests.rs +155 −1 · wire.rs +11 −7";

@@ -6267,6 +6267,33 @@ fn a_closing_note_after_its_members_message_still_names_them_in_its_card() {
 }
 
 #[test]
+fn browser_closing_notes_head_their_own_messages() {
+    let mut app = App::offline(&["ann"]);
+    app.entry("ann", Some(0), Kind::Text, "Working on it.".into(), String::new());
+    let i = app.entry("ann", Some(0), Kind::Text, "Done.\nThe check passes.\nNothing else.".into(), String::new());
+    app.entries[i].fold = true;
+    app.entries[i].at = "14:17".into();
+    app.surface.browser = true;
+    for (cols, variant) in [(180, "bubble"), (48, "auto")] {
+        app.surface.cols = cols;
+        let view = app.view();
+        let note = view.regions()[0]
+            .unwrap()
+            .child_nodes()
+            .iter()
+            .find(|node| node.props().get("role").and_then(serde_json::Value::as_str) == Some("collab.view.closing-note"))
+            .unwrap();
+        assert_eq!(note.kind(), "message");
+        assert_eq!(note.props()["author"], "@ann");
+        assert_eq!(note.props()["time"], "14:17 · closing note");
+        assert_eq!(note.props()["variant"], variant);
+        assert_eq!(note.props()["reveal"], "always");
+        assert_eq!(note.props()["continued"], false);
+        assert!(note.child_nodes().iter().any(|child| child.kind() == "avatar"));
+    }
+}
+
+#[test]
 fn closing_note_task_reference_is_not_a_markdown_heading() {
     let mut app = App::offline(&["ann"]);
     let text = "#1497 tamamlandı.";

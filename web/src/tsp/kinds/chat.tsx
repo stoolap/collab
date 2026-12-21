@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { object, type Node } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
+import { classes, localButton, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
 import { composerPart } from "../parts";
 import { useClipboard } from "./clipboard";
+import { clipLines, sameClip, type Clip } from "./layout";
 import { Icon, Keys } from "./symbols";
 import { visibleText } from "./text";
 
@@ -35,6 +36,46 @@ function MessageCopy({ id, label, icon, press, lookup }: {
   </>;
 }
 
+function ClosingNote({ children }: { children: ReactNode }) {
+  const id = useId();
+  const body = useRef<HTMLDivElement>(null);
+  const reveal = useRef<Element | null>(null);
+  const [clip, setClip] = useState<Clip>();
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    // Measure the full body, not the clip. Opening the note does not change what is measured.
+    const observer = new ResizeObserver(() => {
+      const next = clipLines(el, 4);
+      setClip(prior => sameClip(prior, next));
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useLayoutEffect(() => {
+    if (!open) return;
+    reveal.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal.current = null;
+  }, [open]);
+  const hidden = clip?.hidden ?? 0;
+  return <>
+    <div className="cb-note-clip" id={id} style={{ maxHeight: open ? undefined : clip?.height }} onFocus={event => {
+      if (open || clip?.height === undefined) return;
+      // A clipped link or button is still in the tab order. Reveal it without moving focus.
+      if (event.target.getBoundingClientRect().bottom > event.currentTarget.getBoundingClientRect().bottom) {
+        reveal.current = event.target;
+        setOpen(true);
+      }
+    }}>
+      <div ref={body}>{children}</div>
+    </div>
+    {hidden > 0 && <button type="button" className="cb-more" aria-expanded={open} aria-controls={id} {...localButton(() => setOpen(!open))}>
+      {open ? "Show less" : `${hidden} more ${hidden === 1 ? "line" : "lines"}`}<Icon name={open ? "chevron-up" : "chevron-down"} />
+    </button>}
+  </>;
+}
+
 export function Message(view: NodeView) {
   const { node, attrs, useNodeValue, child, emit, press } = view;
   const p = node.props;
@@ -48,6 +89,7 @@ export function Message(view: NodeView) {
   const authors = !continued && !bubbleEnd;
   const time = text(p.time);
   const quote = p.forMe === true ? text(p.replyQuote) : undefined;
+  const body = node.children.filter(id => id !== avatar);
   const lookup = useNodeValue(node.id, (_, read) => read);
   const [local, setLocal] = useState(() => ({ source: p.reactions, flips: new Map<string, boolean>() }));
   let flips = local.flips;
@@ -68,11 +110,11 @@ export function Message(view: NodeView) {
       {variant === "flat" && continued && time && <span className="cb-msg-stamp" aria-hidden="true">{time}</span>}
     </div>}
     {authors && <div className="cb-msg-head"><span className="cb-msg-author">{text(p.author)}</span><span className="cb-msg-time">{time}</span></div>}
-    {node.children.some(id => id !== avatar) && <div className="cb-msg-body">
+    {body.length > 0 && <div className="cb-msg-body">
       {quote && <div className="cb-msg-quote" role="group" aria-label="Answered message" title={quote}>
         <Icon name="reply" /><span>{quote}</span>
       </div>}
-      {node.children.filter(id => id !== avatar).map(child)}
+      {p.role === "collab.view.closing-note" ? <ClosingNote>{body.map(child)}</ClosingNote> : body.map(child)}
     </div>}
     {reactions.length > 0 && <div className="cb-msg-reacts" role="group" aria-label="Reactions">{reactions.map((reaction, i) => {
       const emoji = text(reaction.text);

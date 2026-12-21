@@ -420,8 +420,7 @@ impl App {
         e.kind == Kind::Text && self.surface.pace && (self.live.contains(&Some(i)) || self.surface.replies.contains(e.serial))
     }
 
-    /// Entry `i` is drawn as a closing note: a line or a card that names
-    /// its member itself, with no message head over it.
+    /// A closing note names its member without continuing another message.
     pub(super) fn closing_note(&self, i: usize) -> bool {
         let e = &self.entries[i];
         e.kind == Kind::Text && e.fold && !self.pacing(i)
@@ -502,6 +501,12 @@ impl App {
             Kind::Text if e.fold && !pacing => {
                 if super::super::md::inline_fits(&e.text, super::super::CLOSING_NOTE_WIDTH) {
                     recap_row("Closing note", "note").prop("chatPart", "notice").child(ui::md(format!("@{} · {}", e.who, e.text)).key("t")).into()
+                } else if self.surface.browser {
+                    reply(member_variant(e, narrow, || &e.text))
+                        .role("collab.view.closing-note")
+                        .prop("time", format!("{} · closing note", self.surface.clock(&e.at)))
+                        .child(ui::md(e.text.clone()).key("t"))
+                        .into()
                 } else {
                     // the member and the time in the card's head, as the
                     // short note's line names them: no message head over it
