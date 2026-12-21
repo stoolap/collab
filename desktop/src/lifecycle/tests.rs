@@ -62,7 +62,7 @@ fn opens_the_three_choices_and_starts_one_local_group() {
 fn run_case(case: &str) {
     let dir = tempfile::tempdir().unwrap();
     let case_dir = dir.path();
-    let project = case_dir.join(if case == "normal" { "project" } else { "project <not-html>" });
+    let project = case_dir.join("project <not-html>");
     fs::create_dir_all(project.join(".claude")).unwrap();
     fs::write(
         project.join(".claude/settings.json"),
