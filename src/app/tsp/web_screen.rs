@@ -29,6 +29,9 @@ use tern_sdk::wire::ScrollBy;
 
 use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
 
+mod start;
+pub(in crate::app) use start::{StartInput, StartScreen};
+
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 
 /// The newest authenticated browser transport, waiting for the screen loop.
@@ -88,6 +91,15 @@ impl WebScreenInbox {
             notify();
         }
         true
+    }
+
+    /// Leave a used transport for the next screen, unless a newer connection
+    /// took its place.
+    fn give_back(&self, peer: Peer) {
+        let mut slot = self.slot();
+        if self.current(peer.generation) {
+            slot.peer = Some(peer);
+        }
     }
 
     fn current(&self, generation: u64) -> bool {

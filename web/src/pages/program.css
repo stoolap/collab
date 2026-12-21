@@ -19,6 +19,21 @@
 /* A notice's preferred width must not move the welcome past the conversation column. */
 .cb-host [data-role="collab.welcome"] { max-inline-size: 100%; }
 
+/* The start screens (setup, first commit, trust) as one centred column. Tern keeps collab.css's layout. */
+.cb-host [data-role="collab.setup"] { font-family: var(--theme-sans); }
+.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] { width: min(26rem, calc(100% - 24px)); }
+.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] > .cb-text { max-width: none; text-align: center; }
+.cb-host [data-role="collab.setup.rows"] { align-self: stretch; }
+.cb-host [data-role="collab.setup.rows"] > .cb-button {
+  align-self: stretch; justify-content: space-between; height: auto; min-height: var(--theme-button-height); text-align: start; white-space: normal;
+}
+/* The full trust list reads from the left. Its answers stay in view while it scrolls. */
+.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"]:has(> [data-role="collab.trust.place"]) {
+  width: min(38rem, calc(100% - 24px));
+  > .cb-text:not([data-role="collab.setup.title"]) { text-align: start; }
+  > [data-role="collab.setup.actions"] { position: sticky; inset-block-end: 0; align-self: stretch; padding-block: var(--theme-space-8); background: var(--page); }
+}
+
 .cb-picker[data-role="collab.branch"] .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
 .cb-overlay[data-id="layer.branch-screen"] button[data-id$=".commit.meta.sha"] { font-family: var(--theme-mono); }
 @media (max-width: 480px) {

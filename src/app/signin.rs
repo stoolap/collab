@@ -301,6 +301,11 @@ impl Window {
         }
     }
 
+    /// The person typed `/stop` where the address or key goes.
+    pub(super) fn says_stop(&self) -> bool {
+        self.input.trim() == "/stop"
+    }
+
     /// Cancel is owned by the caller: drop the window to stop the worker.
     /// Copy returns only the authorization link, never the return address.
     pub(super) fn act(&mut self, action: Action) -> Option<&str> {

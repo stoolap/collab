@@ -22,10 +22,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use tern_sdk::{Input, Session, SurfaceOptions, ui};
+use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::tsp::Msg;
+use super::tsp::{Msg, StartInput, StartScreen};
 use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
@@ -547,7 +547,7 @@ pub(crate) fn brand_block_width(text: usize, controls: usize) -> u16 {
 
 pub(crate) fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl FnOnce(&str)) -> Option<Action> {
     let Step::SignIn(window) = step else { return None };
-    if matches!(action, signin::Action::Cancel) {
+    if matches!(action, signin::Action::Cancel) || matches!(action, signin::Action::Submit) && window.says_stop() {
         return Some(Action::Back);
     }
     if let Some(url) = window.act(action) {
@@ -600,148 +600,116 @@ fn letter(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::NONE)
 }
 
-/// Draws `view`, then gives the keys to `field` when another field had
-/// them before.
-fn render(
-    session: &mut Session<Msg>,
-    sf: tern_sdk::Surface,
-    view: ui::View<Msg>,
-    field: Option<&'static str>,
-    focused: &std::cell::Cell<Option<&'static str>>,
-) -> io::Result<()> {
-    session.render(sf, view).map_err(io::Error::other)?;
-    if focused.replace(field) != field
-        && let Some(id) = field
-    {
-        session.focus(sf, Some(id)).map_err(io::Error::other)?;
-    }
-    Ok(())
+pub(super) fn run(screen: StartScreen<'_>) -> io::Result<Start> {
+    show(screen, check_routes, crate::platform::run::get().recording)
 }
 
-pub(super) fn run_tern(session: &mut Session<Msg>) -> io::Result<Start> {
-    tern(session, check_routes, crate::platform::run::get().recording)
-}
-
-fn tern(session: &mut Session<Msg>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool) -> io::Result<Start> {
-    use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
-    let logo = logo_blob(session);
-    let session = std::cell::RefCell::new(session);
-    let surface = std::cell::Cell::new(None);
-    let focused = std::cell::Cell::new(None);
+fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool) -> io::Result<Start> {
+    use super::tsp::{brand, buttons_row, keyed};
+    let in_tern = screen.in_tern();
+    let screen = std::cell::RefCell::new(screen);
     let result = choose(
-        true,
-        recording,
+        in_tern,
+        in_tern && recording,
         check,
         GUARD,
         |routes, list, checking, step| {
-            let mut session = session.borrow_mut();
-            let sf = match surface.get() {
-                Some(sf) => sf,
-                None => {
-                    // A screen fills the pane; an inline surface only grows to its content.
-                    let sf = session.open(SurfaceOptions::screen().title(TITLE).role("omp.session")).map_err(io::Error::other)?;
-                    surface.set(Some(sf));
-                    session.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
-                    sf
-                }
-            };
             let field = match step {
                 Step::SignIn(window) => window.shows_field().then_some(signin::SETUP_FIELD_ID),
                 Step::Endpoints(window) => window.focus(),
                 _ => None,
             };
-            let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
-            let body = 'step: {
-                let mut body = ui::col()
-                    .key("step")
-                    .role("collab.brand.body")
-                    .gap(ui::Gap::Sm)
-                    .prop("align", "center")
-                    .child(ui::text(TITLE).key("title").role("collab.setup.title"));
-                let mut buttons = buttons_row("actions").role("collab.setup.actions");
-                match step {
-                    Step::SignIn(window) => {
-                        break 'step window
-                            .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
-                            .role("collab.brand.body")
-                            .prop("align", "center")
-                            .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
-                    }
-                    Step::Endpoints(window) => {
-                        let view = ui::View::new().layer(ui::col().child(window.tern()));
-                        return render(&mut session, sf, view, field, &focused);
-                    }
-                    Step::Routes => {
-                        let mut rows = ui::col().key("rows").role("collab.setup.rows").gap(ui::Gap::Xs).child(ui::text(QUESTION).key("question"));
-                        for (i, route) in routes.iter().enumerate() {
-                            let row = route.row();
-                            // a button draws no column: a colon parts the title and state
-                            let text = format!("{}: {}", route.title(), route.status());
-                            let mut button = keyed(text, letter(row.letter())).key(format!("row-{i}")).on_click(Msg::Setup(Action::Open(row)));
-                            if list.chosen == Some(i) {
-                                button = button.variant(ui::ButtonVariant::Primary);
+            let view = |logo: Option<&String>| {
+                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo);
+                let body = 'step: {
+                    let mut body = ui::col()
+                        .key("step")
+                        .role("collab.brand.body")
+                        .gap(ui::Gap::Sm)
+                        .prop("align", "center")
+                        .child(ui::text(TITLE).key("title").role("collab.setup.title"));
+                    let mut buttons = buttons_row("actions").role("collab.setup.actions");
+                    match step {
+                        Step::SignIn(window) => {
+                            break 'step window
+                                .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
+                                .role("collab.brand.body")
+                                .prop("align", "center")
+                                .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
+                        }
+                        Step::Endpoints(window) => {
+                            return ui::View::new().layer(ui::col().child(window.tern()));
+                        }
+                        Step::Routes => {
+                            let mut rows = ui::col().key("rows").role("collab.setup.rows").gap(ui::Gap::Xs).child(ui::text(QUESTION).key("question"));
+                            for (i, route) in routes.iter().enumerate() {
+                                let row = route.row();
+                                // a button draws no column: a colon parts the title and state
+                                let text = format!("{}: {}", route.title(), route.status());
+                                let mut button = keyed(text, letter(row.letter())).key(format!("row-{i}")).on_click(Msg::Setup(Action::Open(row)));
+                                if list.chosen == Some(i) {
+                                    button = button.variant(ui::ButtonVariant::Primary);
+                                }
+                                rows = rows.child(button);
                             }
-                            rows = rows.child(button);
+                            if let Some(note) = &list.note {
+                                rows = rows.child(ui::text(note.to_string()).key("note"));
+                            }
+                            body = body.child(rows).child(ui::text(if checking { "Checking…" } else { list.keys(routes) }).key("keys"));
+                            if !checking {
+                                buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                            }
                         }
-                        if let Some(note) = &list.note {
-                            rows = rows.child(ui::text(note.to_string()).key("note"));
-                        }
-                        body = body.child(rows).child(ui::text(if checking { "Checking…" } else { list.keys(routes) }).key("keys"));
-                        if !checking {
+                        Step::Next(text) => {
+                            body = body.child(ui::text(text.as_str()).key("next"));
                             buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
                         }
+                        Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
+                        Step::Error(_, error) => {
+                            body = body.child(ui::text(error.as_str()).key("error"));
+                            buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
+                        }
                     }
-                    Step::Next(text) => {
-                        body = body.child(ui::text(text.as_str()).key("next"));
-                        buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
-                    }
-                    Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
-                    Step::Error(_, error) => {
-                        body = body.child(ui::text(error.as_str()).key("error"));
-                        buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
-                    }
-                }
-                let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
-                let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
-                if matches!(step, Step::Routes) { body.child(ui::text(START_NOTE).key("model-note").role("collab.setup.note")) } else { body }
+                    let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
+                    let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
+                    if matches!(step, Step::Routes) { body.child(ui::text(START_NOTE).key("model-note").role("collab.setup.note")) } else { body }
+                };
+                // Tern flattens the main column. Keep the styled setup block inside it.
+                ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)))
             };
-            // Tern flattens the main column. Keep the styled setup block inside it.
-            let view = ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)));
-            render(&mut session, sf, view, field, &focused)
+            screen.borrow_mut().render(view, field)
         },
         |step| {
-            let mut session = session.borrow_mut();
-            let input = session.next(Some(TICK));
-            let copy = |osc: &str| {
-                let _ = session.write_raw(osc.as_bytes());
+            let mut screen = screen.borrow_mut();
+            let input = match screen.next()? {
+                StartInput::Input(input) => *input,
+                StartInput::Idle => return Ok(None),
+                StartInput::Redraw => return Ok(Some(Action::Redraw)),
+                StartInput::Closed => return Ok(Some(Action::Exit)),
             };
-            match input {
-                Ok(Some(Input::Msg(Msg::Setup(Action::SignIn(action)), _))) => Ok(sign_in_action(step, action, copy)),
-                Ok(Some(Input::Msg(Msg::Setup(action), _))) => Ok(Some(action)),
-                Ok(Some(Input::Msg(Msg::EndpointAction(action), _))) => Ok(Some(Action::Endpoint(action))),
-                Ok(Some(Input::Msg(Msg::EndpointField(page, field, edit), _))) => Ok(match step {
+            let copy = |osc: &str| screen.write_raw(osc.as_bytes());
+            Ok(match input {
+                Input::Msg(Msg::Setup(Action::SignIn(action)), _) => sign_in_action(step, action, copy),
+                Input::Msg(Msg::Setup(action), _) => Some(action),
+                Input::Msg(Msg::EndpointAction(action), _) => Some(Action::Endpoint(action)),
+                Input::Msg(Msg::EndpointField(page, field, edit), _) => match step {
                     Step::Endpoints(window) => {
                         window.field_event(page, field, edit);
                         Some(Action::Redraw)
                     }
                     _ => None,
-                }),
-                Ok(Some(Input::Key(key))) if key.name == "paste" => Ok(paste(step, key.text.unwrap_or_default())),
-                Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(|key| key_action(step, key, copy))),
-                Ok(_) => Ok(None),
-                Err(tern_sdk::Error::InputClosed) => Ok(Some(Action::Exit)),
-                Err(e) => Err(io::Error::other(e)),
-            }
+                },
+                Input::Key(key) if key.name == "paste" => paste(step, key.text.unwrap_or_default()),
+                Input::Key(key) => super::tsp::key_event(&key).and_then(|key| key_action(step, key, copy)),
+                _ => None,
+            })
         },
     );
-    if let Some(sf) = surface.get() {
-        let closed = session.into_inner().close_surface(sf, false).map_err(io::Error::other);
-        return result.and_then(|start| closed.map(|()| start));
-    }
-    result
+    let closed = screen.into_inner().close();
+    result.and_then(|start| closed.map(|()| start))
 }
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::record_setup;
+pub(super) use tests::{record_setup, show_offline};

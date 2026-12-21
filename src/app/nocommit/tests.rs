@@ -1,6 +1,13 @@
 use super::*;
 use crate::tui::nocommit_terminal::terminal_lines;
 
+/// The question for a directory with no repository, for the screen corpus.
+pub(in crate::app) fn record_first_commit(session: &mut tern_sdk::Session<Msg>) {
+    let root = Path::new("/work/customers/northwind/warehouse-inventory-service").to_owned();
+    let paths = Paths::new(root, Path::new("/work/sock").to_owned());
+    assert!(!show(&paths, Missing::Repository, StartScreen::tern(session, "collab")).unwrap());
+}
+
 /// Held while a test's git reads the config it set: `cargo test` runs the
 /// tests in one process, with one environment.
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());

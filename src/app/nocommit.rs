@@ -25,11 +25,11 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use tern_sdk::{Input, Session, SurfaceOptions, ui};
+use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::trust::StopCommand;
-use super::tsp::Msg;
+use super::tsp::{Msg, StartInput, StartScreen};
 use crate::platform::paths::Paths;
 use crate::platform::proc;
 
@@ -357,75 +357,71 @@ pub(crate) fn key_action(command: &mut StopCommand, key: KeyEvent) -> Option<Act
     }
 }
 
-pub(super) fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
-    use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
-    let logo = logo_blob(session);
-    let session = std::cell::RefCell::new(session);
-    let surface = std::cell::Cell::new(None);
+pub(super) fn show(paths: &Paths, missing: Missing, screen: StartScreen<'_>) -> io::Result<bool> {
+    use super::tsp::{brand, buttons_row, keyed};
+    let screen = std::cell::RefCell::new(screen);
     let mut command = StopCommand::default();
     let result = choose(
         paths,
         missing,
         |shown| {
-            let mut session = session.borrow_mut();
-            let sf = match surface.get() {
-                Some(sf) => sf,
-                None => {
-                    let sf = session.open(SurfaceOptions::screen().title("collab").role("omp.session")).map_err(io::Error::other)?;
-                    surface.set(Some(sf));
-                    session.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
-                    sf
+            let view = |logo: Option<&String>| {
+                // as the setup screen: the brand above the middle, the body below it
+                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo);
+                let mut body = ui::col()
+                    .key("body")
+                    .role("collab.brand.body")
+                    .gap(ui::Gap::Sm)
+                    .prop("align", "center")
+                    .child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
+                for (i, line) in shown.lines().into_iter().enumerate() {
+                    body = body.child(ui::text(line).key(format!("line-{i}")));
                 }
+                if let Some(error) = shown.error {
+                    body = body.child(ui::text(error).key("error"));
+                }
+                let mut buttons = buttons_row("actions").role("collab.setup.actions");
+                if shown.making {
+                    body = body.child(ui::text("Creating the first commit…").key("making"));
+                    buttons = buttons.child(keyed("Cancel", ESC).key("cancel").on_click(Msg::NoCommit(Action::Cancel)));
+                } else {
+                    // Exit is Esc's Cancel: with no commit being made, it exits
+                    buttons = buttons
+                        .child(
+                            keyed(shown.missing.create(), CREATE_KEY).key("create").variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(Action::Create)),
+                        )
+                        .child(keyed(SHARE, SHARE_KEY).key("shared").on_click(Msg::NoCommit(Action::Shared)))
+                        .child(keyed("Exit", ESC).key("exit").on_click(Msg::NoCommit(Action::Cancel)));
+                }
+                body = body.child(buttons);
+                if !shown.making {
+                    body = body.child(ui::text(SHARED_NOTE).key("shared-note").role("collab.setup.note"));
+                }
+                ui::View::new().main(ui::col().child(ui::col().key("nocommit").role("collab.setup").child(brand).child(body)))
             };
-            // as the setup screen: the brand above the middle, the body below it
-            let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
-            let mut body = ui::col()
-                .key("body")
-                .role("collab.brand.body")
-                .gap(ui::Gap::Sm)
-                .prop("align", "center")
-                .child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
-            for (i, line) in shown.lines().into_iter().enumerate() {
-                body = body.child(ui::text(line).key(format!("line-{i}")));
-            }
-            if let Some(error) = shown.error {
-                body = body.child(ui::text(error).key("error"));
-            }
-            let mut buttons = buttons_row("actions").role("collab.setup.actions");
-            if shown.making {
-                body = body.child(ui::text("Creating the first commit…").key("making"));
-                buttons = buttons.child(keyed("Cancel", ESC).key("cancel").on_click(Msg::NoCommit(Action::Cancel)));
-            } else {
-                // Exit is Esc's Cancel: with no commit being made, it exits
-                buttons = buttons
-                    .child(keyed(shown.missing.create(), CREATE_KEY).key("create").variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(Action::Create)))
-                    .child(keyed(SHARE, SHARE_KEY).key("shared").on_click(Msg::NoCommit(Action::Shared)))
-                    .child(keyed("Exit", ESC).key("exit").on_click(Msg::NoCommit(Action::Cancel)));
-            }
-            body = body.child(buttons);
-            if !shown.making {
-                body = body.child(ui::text(SHARED_NOTE).key("shared-note").role("collab.setup.note"));
-            }
-            let view = ui::View::new().main(ui::col().child(ui::col().key("nocommit").role("collab.setup").child(brand).child(body)));
-            session.render(sf, view).map_err(io::Error::other)
+            screen.borrow_mut().render(view, None)
         },
-        || match session.borrow_mut().next(Some(TICK)) {
-            Ok(Some(Input::Msg(Msg::NoCommit(action), _))) => Ok(Some(action)),
-            Ok(Some(Input::Msg(Msg::StopAll, _))) => Ok(Some(Action::Exit)),
-            Ok(Some(Input::Msg(Msg::Send(text), _))) => Ok(command.paste(&text).then_some(Action::Exit)),
-            Ok(Some(Input::Key(key))) if key.name == "paste" => Ok(key.text.is_some_and(|text| command.paste(&text)).then_some(Action::Exit)),
-            Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(|key| key_action(&mut command, key))),
-            Ok(_) => Ok(None),
-            Err(tern_sdk::Error::InputClosed) => Ok(Some(Action::Exit)),
-            Err(e) => Err(io::Error::other(e)),
+        || {
+            Ok(match screen.borrow_mut().next()? {
+                StartInput::Input(input) => match *input {
+                    Input::Msg(Msg::NoCommit(action), _) => Some(action),
+                    Input::Msg(Msg::StopAll, _) => Some(Action::Exit),
+                    Input::Msg(Msg::Send(text), _) => command.paste(&text).then_some(Action::Exit),
+                    Input::Key(key) if key.name == "paste" => key.text.is_some_and(|text| command.paste(&text)).then_some(Action::Exit),
+                    Input::Key(key) => super::tsp::key_event(&key).and_then(|key| key_action(&mut command, key)),
+                    _ => None,
+                },
+                StartInput::Idle => None,
+                StartInput::Redraw => Some(Action::Redraw),
+                StartInput::Closed => Some(Action::Exit),
+            })
         },
     );
-    if let Some(sf) = surface.get() {
-        let closed = session.into_inner().close_surface(sf, false).map_err(io::Error::other);
-        return result.and_then(|go| closed.map(|()| go));
-    }
-    result
+    let closed = screen.into_inner().close();
+    result.and_then(|go| closed.map(|()| go))
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::record_first_commit;

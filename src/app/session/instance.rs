@@ -388,6 +388,10 @@ pub enum Screen<'a> {
     /// No terminal, Tern or HTTP server. A missing decision ends the start
     /// with a `NeedsDecision` error; `attach` supplies the screen.
     Plain(Decisions<'a>),
+    /// As `Plain`, but the attached page asks the person each missing
+    /// decision. Attach through `Prepared::control` from another thread;
+    /// `Control::stop` cancels a decision that waits.
+    Page,
 }
 
 /// The group's inputs, before its start.
@@ -485,8 +489,11 @@ impl Prepared {
     /// at once.
     pub fn start(self, screen: Screen<'_>) -> io::Result<Instance<'_>> {
         let Self { paths, names, opts, setup, control } = self;
-        let Screen::Plain(decisions) = screen;
-        let input = decisions::Input::Values { decisions, stop: &control.0.stop };
+        let stop = &control.0.stop;
+        let input = match screen {
+            Screen::Plain(decisions) => decisions::Input::Values { decisions, stop },
+            Screen::Page => decisions::Input::Page { inbox: &control.0.inbox, stop },
+        };
         let started =
             control.runtime(|| begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control)).map_err(|error| {
                 control.retire();

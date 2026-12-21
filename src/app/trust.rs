@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
-use tern_sdk::{Input, Session, SurfaceOptions, ui};
+use tern_sdk::{Input, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::tsp::{self, Msg};
+use super::tsp::{self, Msg, StartInput, StartScreen};
 use crate::harness::{antigravity, claude};
 use crate::platform::paths::Paths;
 use crate::trust::{File, Key, Records, Snapshot, worktrees};
@@ -470,25 +470,24 @@ fn view(review: &Review, logo: Option<&String>) -> ui::View<Msg> {
     ui::View::new().main(ui::col().child(ui::col().key("repository-trust").role("collab.setup").child(brand).child(body)))
 }
 
-pub(super) fn tern(paths: &Paths, mut review: Review, session: &mut Session<Msg>) -> io::Result<bool> {
-    let logo = tsp::logo_blob(session);
-    let surface = session.open(SurfaceOptions::screen().title("collab").role("omp.session")).map_err(io::Error::other)?;
+pub(super) fn show(paths: &Paths, mut review: Review, mut screen: StartScreen<'_>) -> io::Result<bool> {
     let result = (|| {
-        session.stylesheet(surface, "collab", Some(tsp::SHEET)).map_err(io::Error::other)?;
         let mut keys = Keys::default();
         loop {
-            session.render(surface, view(&review, logo.as_ref())).map_err(io::Error::other)?;
+            screen.render(|logo| view(&review, logo), None)?;
             loop {
-                let action = match session.next(Some(TICK)) {
-                    Ok(Some(Input::Msg(Msg::Trust(action), _))) => Some(action),
-                    Ok(Some(Input::Msg(Msg::StopAll, _))) => Some(Action::Exit),
-                    Ok(Some(Input::Msg(Msg::Send(text), _))) if text.trim() == "/stop" => Some(Action::Exit),
-                    Ok(Some(Input::Key(key))) if key.name == "paste" => key.text.is_some_and(|text| text.trim() == "/stop").then_some(Action::Exit),
-                    Ok(Some(Input::Key(key))) => tsp::key_event(&key).and_then(|key| keys.action(key)),
-                    Ok(Some(Input::Event(tern_sdk::wire::Event::Gone(_)))) if !session.is_open(surface) => return Ok(false),
-                    Ok(_) => None,
-                    Err(tern_sdk::Error::InputClosed) => return Ok(false),
-                    Err(e) => return Err(io::Error::other(e)),
+                let action = match screen.next()? {
+                    StartInput::Input(input) => match *input {
+                        Input::Msg(Msg::Trust(action), _) => Some(action),
+                        Input::Msg(Msg::StopAll, _) => Some(Action::Exit),
+                        Input::Msg(Msg::Send(text), _) if text.trim() == "/stop" => Some(Action::Exit),
+                        Input::Key(key) if key.name == "paste" => key.text.is_some_and(|text| text.trim() == "/stop").then_some(Action::Exit),
+                        Input::Key(key) => tsp::key_event(&key).and_then(|key| keys.action(key)),
+                        _ => None,
+                    },
+                    StartInput::Idle => None,
+                    StartInput::Redraw => break,
+                    StartInput::Closed => return Ok(false),
                 };
                 if let Some(action) = action {
                     if let Some(go) = review.choose(paths, action) {
@@ -499,9 +498,11 @@ pub(super) fn tern(paths: &Paths, mut review: Review, session: &mut Session<Msg>
             }
         }
     })();
-    let closed = if session.is_open(surface) { session.close_surface(surface, false).map_err(io::Error::other) } else { Ok(()) };
+    let closed = screen.close();
     result.and_then(|go| closed.map(|()| go))
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::record_trust;

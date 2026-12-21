@@ -1,0 +1,230 @@
+//! The surface of a start screen (setup, first commit, trust): in Tern's own
+//! session, or on an attached page that a reload may replace.
+
+use super::*;
+use tern_sdk::Surface;
+
+const TICK: Duration = Duration::from_millis(50);
+
+pub(in crate::app) struct StartScreen<'a> {
+    host: Host<'a>,
+    title: &'static str,
+    surface: Option<Surface>,
+    logo: Option<String>,
+    focused: Option<&'static str>,
+}
+
+enum Host<'a> {
+    Tern(&'a mut Session<Msg>),
+    Page(Page<'a>),
+}
+
+struct Page<'a> {
+    inbox: &'a WebScreenInbox,
+    stop: &'a AtomicBool,
+    /// The step's own surface id: an ack or a click for another step's
+    /// surface does not reach it.
+    id: &'static str,
+    live: Option<Box<Live>>,
+}
+
+/// The page that shows the step now.
+struct Live {
+    generation: u64,
+    session: Session<Msg>,
+    frames: frames::Frames,
+    terminal: Shared,
+    wake: Wake,
+}
+
+pub(in crate::app) enum StartInput {
+    Input(Box<Input<Msg>>),
+    Idle,
+    /// A new page shows nothing yet: draw the step again.
+    Redraw,
+    /// Tern's pane closed.
+    Closed,
+}
+
+impl<'a> StartScreen<'a> {
+    pub(in crate::app) fn tern(session: &'a mut Session<Msg>, title: &'static str) -> Self {
+        Self::new(Host::Tern(session), title)
+    }
+
+    /// `stop` ends the step with an `Interrupted` error, also while no page
+    /// is attached.
+    pub(in crate::app) fn page(inbox: &'a WebScreenInbox, stop: &'a AtomicBool, title: &'static str, id: &'static str) -> Self {
+        Self::new(Host::Page(Page { inbox, stop, id, live: None }), title)
+    }
+
+    fn new(host: Host<'a>, title: &'static str) -> Self {
+        Self { host, title, surface: None, logo: None, focused: None }
+    }
+
+    /// Tern may run on another machine; a page opens links on this one.
+    pub(in crate::app) fn in_tern(&self) -> bool {
+        matches!(self.host, Host::Tern(_))
+    }
+
+    /// Draw the step whole. `view` gets the logo's blob; `field` gets the
+    /// keys when another field had them before. With no page attached it
+    /// draws nothing: `next` asks again when one comes.
+    pub(in crate::app) fn render(&mut self, view: impl FnOnce(Option<&String>) -> View<Msg>, field: Option<&'static str>) -> io::Result<()> {
+        let drawn = self.draw(view, field);
+        match &mut self.host {
+            Host::Tern(_) => drawn.map_err(io::Error::other),
+            Host::Page(page) => {
+                // a page that takes no frame is gone
+                if drawn.is_err() {
+                    page.live = None;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn draw(&mut self, view: impl FnOnce(Option<&String>) -> View<Msg>, field: Option<&'static str>) -> Result<(), tern_sdk::Error> {
+        let (session, options) = match &mut self.host {
+            Host::Tern(session) => (&mut **session, SurfaceOptions::screen().role(screen_role!(false, "session"))),
+            Host::Page(page) => match &mut page.live {
+                Some(live) => (&mut live.session, SurfaceOptions::screen().id(page.id).role(screen_role!(true, "session"))),
+                None => return Ok(()),
+            },
+        };
+        let sf = match self.surface {
+            Some(sf) => sf,
+            None => {
+                self.logo = super::super::logo_blob(session);
+                let sf = session.open(options.title(self.title))?;
+                session.stylesheet(sf, "collab", Some(super::super::SHEET))?;
+                self.surface = Some(sf);
+                sf
+            }
+        };
+        session.render(sf, view(self.logo.as_ref()))?;
+        if std::mem::replace(&mut self.focused, field) != field && field.is_some() {
+            session.focus(sf, field)?;
+        }
+        Ok(())
+    }
+
+    /// The next input, after at most a tick.
+    pub(in crate::app) fn next(&mut self) -> io::Result<StartInput> {
+        let page = match &mut self.host {
+            Host::Tern(session) => {
+                return match session.next(Some(TICK)) {
+                    Ok(Some(Input::Event(super::super::Event::Gone(_)))) if self.surface.is_some_and(|sf| !session.is_open(sf)) => Ok(StartInput::Closed),
+                    Ok(Some(input)) => Ok(StartInput::Input(Box::new(input))),
+                    Ok(None) => Ok(StartInput::Idle),
+                    Err(tern_sdk::Error::InputClosed) => Ok(StartInput::Closed),
+                    Err(e) => Err(io::Error::other(e)),
+                };
+            }
+            Host::Page(page) => page,
+        };
+        if page.stop.load(Ordering::Acquire) {
+            page.live = None;
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
+        }
+        if page.live.as_ref().is_none_or(|live| !page.inbox.current(live.generation)) {
+            page.live = None;
+            let peer = page.inbox.slot().peer.take();
+            let Some(peer) = peer else {
+                thread::sleep(TICK);
+                return Ok(StartInput::Idle);
+            };
+            page.live = Live::connect(peer);
+            (self.surface, self.logo, self.focused) = (None, None, None);
+            return Ok(if page.live.is_some() { StartInput::Redraw } else { StartInput::Idle });
+        }
+        let Some(live) = &mut page.live else { return Ok(StartInput::Idle) };
+        let input = live.session.next(Some(TICK));
+        if !page.inbox.current(live.generation) {
+            return Ok(StartInput::Idle);
+        }
+        match input {
+            // a key typed before the page drew this step answers nothing
+            Ok(Some(_)) if live.frames.seen(page.id).is_none_or(|seen| seen.acked == 0) => Ok(StartInput::Idle),
+            Ok(Some(input)) => Ok(StartInput::Input(Box::new(input))),
+            Ok(None) => Ok(StartInput::Idle),
+            // the person may load the page again
+            Err(_) => {
+                page.live = None;
+                Ok(StartInput::Idle)
+            }
+        }
+    }
+
+    pub(in crate::app) fn write_raw(&mut self, bytes: &[u8]) {
+        let session = match &mut self.host {
+            Host::Tern(session) => &mut **session,
+            Host::Page(Page { live: Some(live), .. }) => &mut live.session,
+            Host::Page(_) => return,
+        };
+        let _ = session.write_raw(bytes);
+    }
+
+    /// The step ended. The connection goes on to the next screen.
+    pub(in crate::app) fn close(self) -> io::Result<()> {
+        match self.host {
+            Host::Tern(session) => match self.surface.filter(|sf| session.is_open(*sf)) {
+                Some(sf) => session.close_surface(sf, false).map_err(io::Error::other),
+                None => Ok(()),
+            },
+            Host::Page(Page { inbox, live, .. }) => {
+                if let Some(live) = live {
+                    let Live { generation, session, terminal, wake, .. } = *live;
+                    if session.close().is_ok() {
+                        inbox.give_back(Peer { generation, terminal: Box::new(terminal), wake });
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Live {
+    fn connect(peer: Peer) -> Option<Box<Self>> {
+        let Peer { generation, terminal, wake } = peer;
+        let waker = terminal.waker();
+        let terminal = Shared(Arc::new(Mutex::new(terminal)));
+        let frames = frames::Frames::default();
+        let transport = Transport(Box::new(terminal.clone()), waker);
+        let session = Session::with_terminal(frames::Counted::new(transport, frames.clone()), super::super::options().record(None)).ok()??;
+        Some(Box::new(Self { generation, session, frames, terminal, wake }))
+    }
+}
+
+/// A page's terminal that outlives the session of one step.
+#[derive(Clone)]
+struct Shared(Arc<Mutex<Box<dyn Terminal + Send>>>);
+
+impl Shared {
+    fn terminal(&self) -> MutexGuard<'_, Box<dyn Terminal + Send>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Terminal for Shared {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.terminal().write(bytes)
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        self.terminal().read(buf, timeout)
+    }
+
+    fn modes(&mut self, paste: bool, kitty: bool) {
+        self.terminal().modes(paste, kitty);
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        // the next screen uses it
+        Ok(())
+    }
+
+    fn waker(&self) -> Option<Waker> {
+        self.terminal().waker()
+    }
+}

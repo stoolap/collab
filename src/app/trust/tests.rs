@@ -4,6 +4,30 @@ use crate::tui::trust_terminal::terminal_lines;
 use ratatui::{layout::Rect, text::Line};
 use std::fs;
 
+/// A long review, for the screen corpus: both platforms, every kind, a
+/// member's worktree and an outside file. `open` shows the full list.
+pub(in crate::app) fn record_trust(session: &mut tern_sdk::Session<Msg>, open: bool) {
+    let row = |provider, what, detail: &str, place: &str| Row { provider, what, detail: detail.to_owned(), places: vec![place.to_owned()] };
+    let here = "This repository";
+    let review = Review {
+        outside: BTreeSet::from([format!("{OUTSIDE}: /work/customers/northwind/.mcp.json")]),
+        rows: vec![
+            row(CLAUDE, What::Hook, "PreToolUse hook: ./tools/hooks/check-command.sh --config tools/hooks/allowed-commands.json", here),
+            row(CLAUDE, What::Hook, "Stop hook: npm run lint -- --max-warnings 0", here),
+            row(CLAUDE, What::Mcp, "MCP inventory-db: node ./tools/mcp/inventory-server.mjs --read-only", here),
+            row(CLAUDE, What::Mcp, "MCP tickets: npx -y tickets-mcp-server", OUTSIDE),
+            row(CLAUDE, What::Setting, "Sets environment variables.", here),
+            row(CLAUDE, What::File, ".claude/skills/release/SKILL.md", "@cedar's worktree"),
+            row(ANTIGRAVITY, What::Hook, "PreInvocation hook: ./tools/hooks/check-command.sh", here),
+            row(ANTIGRAVITY, What::File, ".agents/rules.md", here),
+        ],
+        open,
+        ..Review::default()
+    };
+    let paths = Paths::new(PathBuf::from("/work/repo"), PathBuf::from("/work/sock"));
+    assert!(!show(&paths, review, StartScreen::tern(session, "collab")).unwrap());
+}
+
 fn paths() -> (tempfile::TempDir, Paths) {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("repo");

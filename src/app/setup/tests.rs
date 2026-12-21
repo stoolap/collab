@@ -56,11 +56,13 @@ fn routes(agy: AgyStatus, claude: ClaudeStatus, openai: Access) -> Vec<Route> {
     vec![Route::Antigravity(agy), Route::Claude(claude), Route::Provider(Provider::Codex, openai), Route::Others]
 }
 
-pub(in crate::app) fn record_setup(session: &mut Session<Msg>) {
-    fn offline(_: &AtomicBool) -> Vec<Route> {
-        routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Missing)
-    }
-    assert!(matches!(tern(session, offline, true).unwrap(), Start::Exit));
+/// The setup with no provider ready, whatever this machine has.
+pub(in crate::app) fn show_offline(screen: StartScreen<'_>) -> io::Result<Start> {
+    show(screen, |_| none_ready(), true)
+}
+
+pub(in crate::app) fn record_setup(session: &mut tern_sdk::Session<Msg>) {
+    assert!(matches!(show_offline(StartScreen::tern(session, TITLE)).unwrap(), Start::Exit));
 }
 
 /// The routes no provider is ready on, one is, two are.
@@ -327,6 +329,22 @@ fn timed_out_sign_in_retries_sign_in_not_models() {
     step = retry.start(false);
     assert!(matches!(step, Step::SignIn(_)));
     assert_eq!(frame.poll(&mut step), (true, None));
+}
+
+#[test]
+fn slash_stop_leaves_the_sign_in_by_key_and_by_button() {
+    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+    for by_key in [true, false] {
+        let mut window = signin::Window::first_member(Provider::Codex, false);
+        assert!(window.act(signin::Action::ApiKey).is_none());
+        let mut step = Step::SignIn(window);
+        let submit = |step: &mut Step| {
+            if by_key { key_action(step, enter, |_| {}) } else { sign_in_action(step, signin::Action::Submit, |_| {}) }
+        };
+        assert!(submit(&mut step).is_none());
+        assert!(paste(&mut step, "/stop\n".into()).is_none());
+        assert!(matches!(submit(&mut step), Some(Action::Back)));
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use super::{Paths, TerminalDriver, nocommit, setup, trust, tsp};
+use super::{Paths, TerminalDriver, WebScreenInbox, nocommit, setup, trust, tsp, tsp::StartScreen};
 use tern_sdk::Session;
 
 pub use nocommit::Decision as FirstCommitDecision;
@@ -46,14 +46,29 @@ impl std::error::Error for NeedsDecision {}
 
 pub(super) enum Input<'a> {
     Screen(&'static TerminalDriver),
-    Values { decisions: Decisions<'a>, stop: &'a AtomicBool },
+    Values {
+        decisions: Decisions<'a>,
+        stop: &'a AtomicBool,
+    },
+    /// The attached page asks the person.
+    Page {
+        inbox: &'a WebScreenInbox,
+        stop: &'a AtomicBool,
+    },
 }
 
 impl Input<'_> {
     pub(super) fn terminal(&self) -> Option<&'static TerminalDriver> {
         match self {
             Self::Screen(terminal) => Some(terminal),
-            Self::Values { .. } => None,
+            Self::Values { .. } | Self::Page { .. } => None,
+        }
+    }
+
+    fn stop(&self) -> Option<&AtomicBool> {
+        match self {
+            Self::Values { stop, .. } | Self::Page { stop, .. } => Some(stop),
+            Self::Screen(_) => None,
         }
     }
 
@@ -64,27 +79,30 @@ impl Input<'_> {
         }
         match self {
             Self::Screen(terminal) => match session {
-                Some(session) => setup::run_tern(session),
+                Some(session) => setup::run(StartScreen::tern(session, setup::TITLE)),
                 None => (terminal.setup)(),
             },
             Self::Values { decisions, .. } => decisions.setup.take().ok_or_else(|| NeedsDecision::Setup.error()),
+            Self::Page { inbox, stop } => setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup")),
         }
     }
 
     pub(super) fn first_commit(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
+        let missing = match self.stop() {
+            Some(stop) => nocommit::needed_stoppable(paths, stop)?,
+            None => nocommit::needed(paths),
+        };
+        let Some(missing) = missing else { return Ok(true) };
         match self {
-            Self::Screen(terminal) => match nocommit::needed(paths) {
-                Some(missing) => match session {
-                    Some(session) => nocommit::tern(paths, missing, session),
-                    None => (terminal.first_commit)(paths, missing),
-                },
-                None => Ok(true),
+            Self::Screen(terminal) => match session {
+                Some(session) => nocommit::show(paths, missing, StartScreen::tern(session, "collab")),
+                None => (terminal.first_commit)(paths, missing),
             },
             Self::Values { decisions, stop } => {
-                let Some(missing) = nocommit::needed_stoppable(paths, stop)? else { return Ok(true) };
                 let choice = decisions.first_commit.ok_or_else(|| NeedsDecision::FirstCommit(missing).error())?;
                 nocommit::apply(paths, missing, choice, stop)
             }
+            Self::Page { inbox, stop } => nocommit::show(paths, missing, StartScreen::page(inbox, stop, "collab", "start.first-commit")),
         }
     }
 
@@ -95,7 +113,7 @@ impl Input<'_> {
         let Some(review) = review else { return Ok(true) };
         match self {
             Self::Screen(terminal) => match session {
-                Some(session) => trust::tern(paths, review, session),
+                Some(session) => trust::show(paths, review, StartScreen::tern(session, "collab")),
                 None => (terminal.trust)(paths, review),
             },
             Self::Values { decisions, .. } => match decisions.trust {
@@ -103,11 +121,12 @@ impl Input<'_> {
                 Some(choice) => trust::apply(paths, choice),
                 None => Err(NeedsDecision::Trust(Box::new(review)).error()),
             },
+            Self::Page { inbox, stop } => trust::show(paths, review, StartScreen::page(inbox, stop, "collab", "start.trust")),
         }
     }
 
     pub(super) fn check_stop(&self) -> io::Result<()> {
-        if matches!(self, Self::Values { stop, .. } if stop.load(Ordering::Relaxed)) {
+        if self.stop().is_some_and(|stop| stop.load(Ordering::Relaxed)) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
         }
         Ok(())

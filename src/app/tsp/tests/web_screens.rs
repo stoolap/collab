@@ -38,7 +38,7 @@ fn session(path: &Path, terminal: impl Terminal + 'static) -> Session<Msg> {
     Session::with_terminal(terminal, options().version("fixture").record(Some(path.into()))).unwrap().unwrap()
 }
 
-/// The setup loop polls until its fake route check can draw, then sees EOF.
+/// A start screen polls until its first frame is drawn, then sees EOF.
 struct SetupTerminal {
     fake: Fake,
     started: Instant,
@@ -63,9 +63,9 @@ impl Terminal for SetupTerminal {
     }
 }
 
-fn setup(path: &Path) -> String {
+fn start_screen(path: &Path, run: impl FnOnce(&mut Session<Msg>)) -> String {
     let mut session = session(path, SetupTerminal { fake: peer(), started: Instant::now() });
-    crate::app::setup::record_setup(&mut session);
+    run(&mut session);
     session.close().unwrap();
     normalized(path)
 }
@@ -1357,7 +1357,10 @@ fn sdk_web_screen_corpus() {
     )));
     let view = task.view_for_web(None, Instant::now(), &[]);
     save("browser-task-edited", record_view(&temp.path().join("browser-task-edited"), SurfaceOptions::inline(), view), "changeResult");
-    save("setup", setup(&temp.path().join("setup")), "collab.setup.rows");
+    save("setup", start_screen(&temp.path().join("setup"), crate::app::setup::record_setup), "collab.setup.rows");
+    save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
+    save("trust", start_screen(&temp.path().join("trust"), |session| crate::app::trust::record_trust(session, false)), "Trust it only if");
+    save("trust-details", start_screen(&temp.path().join("trust-details"), |session| crate::app::trust::record_trust(session, true)), "collab.trust.place");
     let mut suggestions = composer_suggestions_app();
     suggestions.surface.browser = true;
     let view = suggestions.view_for_web(None, Instant::now(), &[]);

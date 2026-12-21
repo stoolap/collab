@@ -66,6 +66,7 @@ mod web_tasks;
 use cards::*;
 pub(super) use cards::{buttons_row, choice_card, choice_footer};
 pub use web_screen::WebScreenInbox;
+pub(super) use web_screen::{StartInput, StartScreen};
 // the terminal's done card says it too
 pub(crate) use review::IN_ROOT;
 pub(crate) use review::State as Review;

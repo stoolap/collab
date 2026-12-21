@@ -6,6 +6,7 @@ mod command_use;
 mod poll;
 mod queued;
 mod rail;
+mod start;
 mod usage;
 
 const WAIT: Duration = Duration::from_secs(3);
