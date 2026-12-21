@@ -1,0 +1,206 @@
+use super::*;
+use crate::tui::{FirstCommitDecision, NeedsDecision, SetupDecision, TrustDecision};
+use std::{
+    fs,
+    process::Command,
+    sync::mpsc::{self, Receiver},
+    thread,
+    time::{Duration, Instant},
+};
+use tern_sdk::term::Waker;
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn paths() -> (tempfile::TempDir, Paths) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let root = crate::platform::paths::canonical(&root).unwrap();
+    let paths = Paths { data: tmp.path().join("data"), ..Paths::new(root, tmp.path().join("sock")) };
+    for args in
+        [&["init", "-q"][..], &["config", "user.name", "Test"], &["config", "user.email", "test@example.invalid"], &["config", "commit.gpgSign", "false"]]
+    {
+        assert!(Command::new("git").current_dir(&paths.root).args(args).status().unwrap().success());
+    }
+    let launch = serde_json::json!({"mcpServers":{"fixture":{"command":"fixture"}}});
+    fs::write(paths.root.join(".mcp.json"), launch.to_string()).unwrap();
+    (tmp, paths)
+}
+
+fn prepare(paths: &Paths) -> Prepared {
+    let opts = Options { model: None, permission_mode: None, human: "person".into(), resume: Vec::new(), name: None, hub: None };
+    Instance::prepare(paths.clone(), vec!["ann".into()], opts, true)
+}
+
+/// Start with the three decisions, asking again when one changes the next.
+fn start(paths: &Paths) -> (Instance<'static>, Control) {
+    let decide = |trust| Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust };
+    let Err(error) = prepare(paths).start(InstanceScreen::Plain(decide(None))) else { panic!("the repository's launch file needs trust") };
+    let Ok(needed) = error.into_inner().unwrap().downcast::<NeedsDecision>() else { panic!("not a missing decision") };
+    let NeedsDecision::Trust(review) = *needed else { panic!("trust comes after the first commit") };
+    let review: &'static _ = Box::leak(review);
+    let instance = prepare(paths).start(InstanceScreen::Plain(decide(Some(TrustDecision::Trust(review))))).unwrap();
+    let control = instance.control();
+    (instance, control)
+}
+
+/// A browser tab's transport in memory.
+struct Memory {
+    input: Receiver<Option<Vec<u8>>>,
+    output: mpsc::Sender<Vec<u8>>,
+    waker: Waker,
+}
+
+impl Terminal for Memory {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let _ = self.output.send(bytes.to_vec());
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        // A channel cannot wait on the SDK's waker: return often.
+        let poll = Duration::from_millis(10);
+        match self.input.recv_timeout(timeout.map_or(poll, |wait| wait.min(poll))) {
+            Ok(Some(bytes)) => {
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(Some(bytes.len()))
+            }
+            Ok(None) | Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Some(0)),
+        }
+    }
+
+    fn waker(&self) -> Option<Waker> {
+        Some(self.waker.clone())
+    }
+}
+
+/// Attach a tab and return its first frame.
+fn first_frame(control: &Control) -> String {
+    let (input, rx) = mpsc::channel();
+    let (tx, output) = mpsc::channel();
+    let waker = Waker::new().unwrap();
+    let wake = {
+        let (waker, input) = (waker.clone(), input.clone());
+        Arc::new(move || {
+            waker.wake();
+            let _ = input.send(None);
+        })
+    };
+    let hello = serde_json::json!({"r":"hello","v":1,"term":"collab-web","apc":65536,"credits":8,"cols":100,"features":["send","edit"]});
+    input.send(Some(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())).unwrap();
+    assert!(control.attach(Box::new(Memory { input: rx, output: tx, waker }), wake));
+    let until = Instant::now() + WAIT;
+    loop {
+        let bytes = output.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap();
+        if bytes.starts_with(b"\x1b_tsp;f;") {
+            drop(input);
+            return String::from_utf8_lossy(&bytes).into_owned();
+        }
+    }
+}
+
+/// Run `f` with stdout and stderr on a pipe; return what was written, or
+/// None with the pipe's read end closed.
+#[cfg(unix)]
+fn with_streams<T>(closed: bool, f: impl FnOnce() -> T) -> (T, Option<Vec<u8>>) {
+    use std::io::Read;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    let mut ends = [0; 2];
+    // SAFETY: pipe fills the two descriptors, which the OwnedFds then own.
+    assert_eq!(unsafe { libc::pipe(ends.as_mut_ptr()) }, 0);
+    let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
+    // SAFETY: dup and dup2 on this process's own descriptors.
+    let saved = unsafe { [libc::dup(1), libc::dup(2)] };
+    unsafe {
+        libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&write), 1);
+        libc::dup2(std::os::fd::AsRawFd::as_raw_fd(&write), 2);
+    }
+    drop(write);
+    let read = (!closed).then_some(read);
+    let result = f();
+    // SAFETY: puts back the saved descriptors, then closes the copies.
+    unsafe {
+        libc::dup2(saved[0], 1);
+        libc::dup2(saved[1], 2);
+        libc::close(saved[0]);
+        libc::close(saved[1]);
+    }
+    let written = read.map(|read| {
+        let mut bytes = Vec::new();
+        std::fs::File::from(read).read_to_end(&mut bytes).unwrap();
+        bytes
+    });
+    (result, written)
+}
+
+#[cfg(unix)]
+fn sigint_handler() -> libc::sighandler_t {
+    // SAFETY: reads the action only; a zeroed sigaction is a valid out value.
+    unsafe {
+        let mut old: libc::sigaction = std::mem::zeroed();
+        assert_eq!(libc::sigaction(libc::SIGINT, std::ptr::null(), &mut old), 0);
+        old.sa_sigaction
+    }
+}
+
+/// The end-to-end run with no terminal and no HTTP server: the screen loop
+/// runs on this thread, a tab attaches from another, and the stop closes
+/// the group.
+#[cfg(unix)]
+fn plain_run(closed: bool) {
+    let (_tmp, paths) = paths();
+    let ((frame, handler, outcome), written) = with_streams(closed, || {
+        let (instance, control) = start(&paths);
+        let tab = thread::spawn(move || {
+            let frame = first_frame(&control);
+            let handler = sigint_handler();
+            control.stop();
+            (frame, handler)
+        });
+        let outcome = instance.wait();
+        let (frame, handler) = tab.join().unwrap();
+        (frame, handler, outcome)
+    });
+    let outcome = outcome.unwrap();
+    assert!(!outcome.restart && outcome.web.is_none());
+    assert!(frame.contains("ann"), "the first frame shows the member: {frame}");
+    assert_eq!(handler, libc::SIG_DFL, "the plain screen catches no Ctrl+C");
+    assert!(paths.data.join(crate::trust::FILE).exists());
+    if let Some(written) = written {
+        assert_eq!(String::from_utf8_lossy(&written), "", "the plain screen writes nothing to stdout or stderr");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plain_instance_starts_shows_its_first_frame_and_stops_without_a_terminal() {
+    plain_run(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plain_instance_runs_with_closed_stdout_and_stderr() {
+    plain_run(true);
+}
+
+#[test]
+fn a_stop_before_the_start_ends_it_before_any_decision() {
+    let (_tmp, paths) = paths();
+    let prepared = prepare(&paths);
+    prepared.control().stop();
+    let decisions = Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust: None };
+    let Err(error) = prepared.start(InstanceScreen::Plain(decisions)) else { panic!("a stopped start goes on") };
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!paths.data.exists());
+}
+
+#[test]
+fn a_stop_before_the_wait_closes_the_group_at_once() {
+    let (_tmp, paths) = paths();
+    let (instance, _control) = start(&paths);
+    let at = Instant::now();
+    let outcome = instance.stop().unwrap();
+    assert!(!outcome.restart);
+    assert!(at.elapsed() < WAIT);
+}

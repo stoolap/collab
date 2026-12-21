@@ -100,8 +100,8 @@ use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
 pub use session::{
-    BrowserOptions, Decisions, FirstCommitDecision, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow, run, run_browser_enabled,
-    run_with_web, run_with_web_decisions,
+    BrowserOptions, Control, Decisions, FirstCommitDecision, Instance, InstanceScreen, NeedsDecision, Outcome, Prepared, SetupDecision, TrustDecision,
+    TrustItem, TrustReview, TrustRow,
 };
 use spend::*;
 use startup::*;
@@ -221,6 +221,8 @@ enum Ev {
     Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<tsp::TaskReview>),
     /// What the merge worker tells: a merge runs long, or one ended.
     Merge(server::MergeNews),
+    /// The embedding app stopped the instance: close as /quit does.
+    Stop,
 }
 
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.

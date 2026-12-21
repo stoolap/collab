@@ -749,7 +749,8 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     #[cfg(not(windows))]
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
     let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
-    let (restart, web) = tui::run_browser_enabled(paths, names, opts, setup, resume, browser)?;
+    let screen = tui::InstanceScreen::Terminal { resume, browser };
+    let tui::Outcome { restart, web } = tui::Instance::prepare(paths, names, opts, setup).start(screen)?.wait()?;
     if restart {
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]

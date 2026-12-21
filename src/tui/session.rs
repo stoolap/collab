@@ -1,41 +1,9 @@
 use super::*;
 
 mod decisions;
+mod instance;
 pub use decisions::{Decisions, FirstCommitDecision, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
-
-pub fn run(paths: Paths, names: Vec<String>, opts: Options, setup: bool, resume: Option<&ResumeToken>) -> io::Result<bool> {
-    run_inner(paths, names, opts, setup, resume, Screen::Local, decisions::Input::Screen).map(|(restart, _)| restart)
-}
-
-/// Run the group with a browser transport. In headless mode, do not take
-/// ownership of the local tty. Return missing startup decisions to the caller.
-pub fn run_with_web(
-    paths: Paths,
-    names: Vec<String>,
-    opts: Options,
-    setup: bool,
-    resume: Option<&ResumeToken>,
-    web: WebScreenInbox,
-    headless: bool,
-) -> io::Result<bool> {
-    let stop = AtomicBool::new(false);
-    let input = if headless { decisions::Input::Values { decisions: Decisions::default(), stop: &stop } } else { decisions::Input::Screen };
-    run_inner(paths, names, opts, setup, resume, Screen::Transport(web, headless), input).map(|(restart, _)| restart)
-}
-
-/// Run with a plain transport. The stop flag cancels startup, not the screen loop.
-/// To read a missing choice, downcast the inner `io::Error` value to `NeedsDecision`.
-pub fn run_with_web_decisions(
-    paths: Paths,
-    names: Vec<String>,
-    opts: Options,
-    setup: bool,
-    web: WebScreenInbox,
-    decisions: Decisions<'_>,
-    stop: &AtomicBool,
-) -> io::Result<bool> {
-    run_inner(paths, names, opts, setup, None, Screen::Transport(web, true), decisions::Input::Values { decisions, stop }).map(|(restart, _)| restart)
-}
+pub use instance::{Control, Instance, Outcome, Prepared, Screen as InstanceScreen};
 
 pub struct BrowserOptions {
     pub headless: bool,
@@ -44,24 +12,15 @@ pub struct BrowserOptions {
     pub port: Option<u16>,
 }
 
-/// Run the ordinary screen with /web, or start the same group without a Tern or terminal view.
-pub fn run_browser_enabled(
-    paths: Paths,
-    names: Vec<String>,
-    opts: Options,
-    setup: bool,
-    resume: Option<&ResumeToken>,
-    browser: BrowserOptions,
-) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
-    let BrowserOptions { headless, expected_restart, allowed, port } = browser;
-    let restart = crate::web::take_restart(&paths.data, expected_restart)?;
-    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart, allowed, port }, decisions::Input::Screen)
-}
-
 enum Screen {
-    Local,
-    Transport(WebScreenInbox, bool),
-    Browser { headless: bool, restart: Option<crate::web::RestartState>, allowed: Option<crate::web::AllowedOrigin>, port: Option<u16> },
+    /// No terminal, Tern or HTTP server: the embedding app attaches the screen.
+    Plain(WebScreenInbox),
+    Browser {
+        headless: bool,
+        restart: Option<crate::web::RestartState>,
+        allowed: Option<crate::web::AllowedOrigin>,
+        port: Option<u16>,
+    },
 }
 
 /// The terminal screen serves no web page, so its options are refused.
@@ -93,32 +52,46 @@ fn the_terminal_screen_refuses_web_page_options() {
     assert_eq!(refused(browser(None, Some(8080)), true), None);
     assert_eq!(refused(browser(Some("https://collab.example.com"), Some(8080)), true), None);
     assert_eq!(refused(browser(None, None), false), None);
-    assert_eq!(refused(Screen::Local, false), None);
+    assert_eq!(refused(Screen::Plain(WebScreenInbox::default()), false), None);
 }
 
-fn run_inner(
+/// A started group whose screen loop has not run yet.
+struct Started {
+    app: App,
+    rx: mpsc::Receiver<Ev>,
+    tsp: Option<tern_sdk::Session<tsp::Msg>>,
+    wire: Option<tsp::Frames>,
+    web: Option<WebScreenInbox>,
+    starting: Starting,
+    update: Option<crate::cli::update::Background>,
+    headless: bool,
+}
+
+/// Run the startup decisions and start the runtime. None: a decision ended
+/// the start. `control` receives the screen loop's events.
+fn begin(
     paths: Paths,
     names: Vec<String>,
     mut opts: Options,
     setup: bool,
-    resume: Option<&ResumeToken>,
     screen: Screen,
     mut input: decisions::Input<'_>,
-) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
-    let headless = matches!(screen, Screen::Transport(_, true) | Screen::Browser { headless: true, .. });
+    control: &Control,
+) -> io::Result<Option<Started>> {
+    let headless = matches!(screen, Screen::Plain(_) | Screen::Browser { headless: true, .. });
     let (mut tsp, wire) = if headless { (None, None) } else { tsp::connect_counted().unzip() };
     tern_only(&screen, headless || tsp.is_some())?;
     if let Screen::Browser { allowed: Some(origin), .. } = &screen {
         eprintln!("HTTPS origin enabled: {}. A paired tab can read and write project files and approve tool calls.", origin.as_str());
     }
-    let headless = tsp.is_none() && (headless || matches!(screen, Screen::Transport(..)));
+    let headless = tsp.is_none() && headless;
     signin::in_tern(tsp.is_some());
     let start = input.setup(&paths, setup, tsp.as_mut())?;
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
         if let Some(session) = tsp {
             session.close().map_err(io::Error::other)?;
         }
-        Ok((false, None))
+        Ok(None)
     };
     if matches!(start, SetupDecision::Exit) {
         return exit(tsp);
@@ -135,7 +108,7 @@ fn run_inner(
     crate::platform::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, server) = crate::runtime::server::start(&paths)?;
     // a start that fails from here closes the database too
-    let mut starting = Starting(Some(server));
+    let starting = Starting(Some(server));
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn
     let account = harness::provider::Provider::group_account();
@@ -143,8 +116,9 @@ fn run_inner(
     let route = if hub.api_spend.is_api() { harness::provider::Route::Api } else { harness::provider::Route::Plan };
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
+    control.listen(tx.clone());
     let (link, web) = match screen {
-        Screen::Transport(web, _) => (None, Some(web)),
+        Screen::Plain(web) => (None, Some(web)),
         Screen::Browser { restart, allowed, port, .. } if headless || tsp.is_some() => {
             let start = headless || restart.is_some();
             let mut link = browser_link::Link::new(headless, restart);
@@ -407,78 +381,85 @@ fn run_inner(
             app.tell(i, about, msg);
         }
     }
+    Ok(Some(Started { app, rx, tsp, wire, web, starting, update, headless }))
+}
 
-    // the terminal's own title comes back on leaving, in tern too
-    if !headless {
-        let _ = io::stdout().write_all(b"\x1b[22;0t");
-    }
-    let mut server = starting.0.take();
-    let mut forced = false;
-    let result = if web.is_some() {
-        app.surface.wire = wire.unwrap_or_default();
-        app.run_tsp_screens(tsp, web, rx, &mut server, &mut forced, resume)
-    } else if let Some(session) = tsp {
-        app.surface.wire = wire.unwrap_or_default();
-        app.run_tsp(session, rx, &mut server, &mut forced, resume)
-    } else {
-        let mut term = ratatui::init();
-        // a paste arrives whole, not as keys that would send each line; a
-        // click reaches the buttons, as tern's do (Shift+drag still
-        // selects), unless COLLAB_MOUSE=0 leaves the mouse to the terminal (poll 20)
-        let mouse = mouse::capture();
-        let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
-        if mouse {
-            let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);
+impl Started {
+    /// Run the screen loop on this thread, then close the group as today.
+    fn run(self, resume: Option<&ResumeToken>) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
+        let Self { mut app, rx, tsp, wire, web, mut starting, update, headless } = self;
+        // the terminal's own title comes back on leaving, in tern too
+        if !headless {
+            let _ = io::stdout().write_all(b"\x1b[22;0t");
         }
-        let result = app.run(&mut term, &rx).and_then(|()| app.close_term(&mut term, &rx, &mut server, &mut forced));
-        if mouse {
-            let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture);
-        }
-        let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
-        ratatui::restore();
-        if app.close_screen.confirmed && !app.restart {
-            let mut out = io::stdout().lock();
-            let _ = writeln!(
-                out,
-                "{}",
-                if forced {
-                    "Collab exited without waiting."
-                } else if result.is_ok() && !app.close_screen.steps.iter().filter_map(|(_, o)| *o).any(close_screen::Outcome::failed) {
-                    "Collab closed."
-                } else {
-                    "Collab could not close cleanly."
-                }
-            );
-            for line in app.close_summary().usage {
-                let _ = writeln!(out, "  {line}");
+        let mut server = starting.0.take();
+        let mut forced = false;
+        let result = if web.is_some() {
+            app.surface.wire = wire.unwrap_or_default();
+            app.run_tsp_screens(tsp, web, rx, &mut server, &mut forced, resume)
+        } else if let Some(session) = tsp {
+            app.surface.wire = wire.unwrap_or_default();
+            app.run_tsp(session, rx, &mut server, &mut forced, resume)
+        } else {
+            let mut term = ratatui::init();
+            // a paste arrives whole, not as keys that would send each line; a
+            // click reaches the buttons, as tern's do (Shift+drag still
+            // selects), unless COLLAB_MOUSE=0 leaves the mouse to the terminal (poll 20)
+            let mouse = mouse::capture();
+            let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
+            if mouse {
+                let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);
             }
-            for &(step, outcome) in &app.close_screen.steps {
-                if let Some(outcome) = outcome {
-                    let _ = writeln!(out, "  {}", outcome.line(step));
+            let result = app.run(&mut term, &rx).and_then(|()| app.close_term(&mut term, &rx, &mut server, &mut forced));
+            if mouse {
+                let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture);
+            }
+            let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
+            ratatui::restore();
+            if app.close_screen.confirmed && !app.restart {
+                let mut out = io::stdout().lock();
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    if forced {
+                        "Collab exited without waiting."
+                    } else if result.is_ok() && !app.close_screen.steps.iter().filter_map(|(_, o)| *o).any(close_screen::Outcome::failed) {
+                        "Collab closed."
+                    } else {
+                        "Collab could not close cleanly."
+                    }
+                );
+                for line in app.close_summary().usage {
+                    let _ = writeln!(out, "  {line}");
+                }
+                for &(step, outcome) in &app.close_screen.steps {
+                    if let Some(outcome) = outcome {
+                        let _ = writeln!(out, "  {}", outcome.line(step));
+                    }
                 }
             }
+            result
+        };
+        if !headless {
+            let _ = io::stdout().write_all(b"\x1b[23;0t");
+            let _ = io::stdout().flush();
         }
-        result
-    };
-    if !headless {
-        let _ = io::stdout().write_all(b"\x1b[23;0t");
-        let _ = io::stdout().flush();
+        // An input or rendering error may leave through a different path.
+        let result = match server.take() {
+            Some(server) => result.and(app.begin_close(server)?.wait()),
+            None => result,
+        };
+        if forced {
+            // The terminal is already restored and the restart marker is not set.
+            exit_without_waiting();
+        }
+        drop(update);
+        if result.is_ok() && app.restart {
+            let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
+            crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);
+            let web = app.commands.web.take().map(|link| link.handoff(&app.paths.data)).transpose()?.flatten();
+            return Ok((true, web));
+        }
+        result.map(|()| (false, None))
     }
-    // An input or rendering error may leave through a different path.
-    let result = match server.take() {
-        Some(server) => result.and(app.begin_close(server)?.wait()),
-        None => result,
-    };
-    if forced {
-        // The terminal is already restored and the restart marker is not set.
-        exit_without_waiting();
-    }
-    drop(update);
-    if result.is_ok() && app.restart {
-        let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
-        crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);
-        let web = app.commands.web.take().map(|link| link.handoff(&app.paths.data)).transpose()?.flatten();
-        return Ok((true, web));
-    }
-    result.map(|()| (false, None))
 }

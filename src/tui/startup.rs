@@ -451,9 +451,10 @@ pub(super) fn many_messages(n: i64) -> Option<String> {
         .then(|| format!("The group has {n} messages. collab deletes none of them; `collab doctor` shows the size of the database."))
 }
 
-/// Sets the terminal's title; not from tests, which run in someone's terminal.
+/// Sets the terminal's title; not from tests, which run in someone's
+/// terminal, nor in an embedding app, which has none.
 pub(super) fn set_title(t: &str) {
-    if !cfg!(test) {
+    if !cfg!(test) && crate::platform::run::get().mode == crate::platform::run::Mode::Cli {
         let _ = crossterm::execute!(io::stdout(), crossterm::terminal::SetTitle(t));
     }
 }

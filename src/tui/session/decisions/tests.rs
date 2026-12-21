@@ -1,6 +1,6 @@
 use super::*;
 use crate::runtime::agents::Options;
-use crate::tui::{WebScreenInbox, run_with_web_decisions};
+use crate::tui::{Instance, InstanceScreen};
 use std::{fs, process::Command};
 
 fn paths() -> (tempfile::TempDir, Paths) {
@@ -14,7 +14,7 @@ fn paths() -> (tempfile::TempDir, Paths) {
 
 fn plain(paths: &Paths, decisions: Decisions<'_>) -> io::Result<bool> {
     let opts = Options { model: None, permission_mode: None, human: "person".into(), resume: Vec::new(), name: None, hub: None };
-    run_with_web_decisions(paths.clone(), vec!["ann".into()], opts, true, WebScreenInbox::default(), decisions, &AtomicBool::new(false))
+    Instance::prepare(paths.clone(), vec!["ann".into()], opts, true).start(InstanceScreen::Plain(decisions))?.stop().map(|outcome| outcome.restart)
 }
 
 fn needed(result: io::Result<bool>) -> NeedsDecision {
