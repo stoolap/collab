@@ -52,6 +52,7 @@ pub struct Answered {
 pub struct Live {
     pub planning: AtomicBool,
     pub mode: std::sync::Mutex<Option<String>>,
+    pub(crate) moves: std::sync::Arc<crate::runtime::move_lines::State>,
     /// The id of the card a call waits on now (`Runner::card`): its answer
     /// goes to the call even when the provider's id looks like a plan's
     /// (`PLAN_ASK`). One at most: only the thread that owns the answers'
@@ -650,13 +651,11 @@ impl Runner<'_> {
     fn patch(&self, args: &Value, record: &mut Option<patch::RecordedPatch>) -> Output {
         let Some(text) = args["patch"].as_str() else { return error("apply_patch refused: the call has no patch.".into()) };
         // a Move Lines call of this member cannot land in its check
-        let _held = match crate::runtime::move_lines::lock(self.stop) {
-            Ok(held) => held,
-            Err(_) => return error("apply_patch not run: the person stopped the turn.".into()),
-        };
-        match patch::apply_with_record(text, self.dir, record) {
-            Ok(said) => Output { text: said, is_error: false },
-            Err(why) => error(format!("apply_patch refused: {why}")),
+        match self.live.moves.edit(self.dir, self.stop, || patch::apply_with_record(text, self.dir, record)) {
+            Ok(Ok(said)) => Output { text: said, is_error: false },
+            Ok(Err(why)) => error(format!("apply_patch refused: {why}")),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => error("apply_patch not run: the person stopped the turn.".into()),
+            Err(e) => error(format!("apply_patch refused: {e}")),
         }
     }
 }

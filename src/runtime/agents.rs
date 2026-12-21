@@ -44,11 +44,11 @@ mod worktree;
 #[cfg(test)]
 pub(crate) use launch::STARTS;
 pub use launch::{keep_renamed, kept_renamed};
-pub(crate) use worktree::main_tree_at;
 pub use worktree::{
     BUILD_LIMIT, IDLE_BUILD, build_size, built_at, clean_builds, finish_tree, idle_for, main_tree, main_tree_git, remove_build, rename_free, rename_tree,
     workdir,
 };
+pub(crate) use worktree::{main_tree_at, workdir_for};
 
 /// Permission choices the person saved for the group, one per line.
 pub const ALLOWED: &str = "allowed";
@@ -1441,7 +1441,7 @@ impl Agent {
             .side_chat
             .ok_or_else(|| io::Error::other("this member's program does not support /btw"))?;
         let Some(session) = &self.session else { return Ok(None) };
-        let place = self.place(paths, &opts.human);
+        let place = self.place_for(paths, &opts.human, opts.hub.as_deref());
         let side = harness::SideQuestion {
             session,
             active: matches!(self.status, Status::Working | Status::Asking),
@@ -1458,7 +1458,7 @@ impl Agent {
     /// no such request.
     pub fn recap_request(&self, paths: &Paths, opts: &Options, records: &str) -> io::Result<Option<harness::SideRun>> {
         let Some(prepare) = Kind::of(self.model.as_deref().or(opts.model.as_deref())).features().recap else { return Ok(None) };
-        let place = self.place(paths, &opts.human);
+        let place = self.place_for(paths, &opts.human, opts.hub.as_deref());
         let api = match self.paid() {
             crate::store::Paid::Api => Some(true),
             crate::store::Paid::Plan => Some(false),

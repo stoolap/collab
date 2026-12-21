@@ -21,7 +21,7 @@ use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -339,38 +339,61 @@ fn marker(data: &Path, name: &str) -> PathBuf {
     data.join("moves").join(format!("{name}.json"))
 }
 
-static EDITING: Mutex<()> = Mutex::new(());
+type Allows = Grants<Option<String>, serde_json::Value>;
+type EditLocks = Vec<(PathBuf, Weak<Mutex<()>>)>;
 
-/// collab's own edits (Move Lines, a Codex member's apply_patch) take
-/// this lock, so one cannot land between another's check and its write.
-/// Claude Code's Edit and a shell do not take it: the fingerprint check
-/// just before each rename is the guard against them. The wait ends when
-/// `stop` is set.
-pub(crate) fn lock(stop: &AtomicBool) -> io::Result<MutexGuard<'static, ()>> {
-    wait(&EDITING, stop)
+/// Move Lines state of a project. Each tree has its own edit lock; two
+/// members sharing a root use the same lock.
+pub(crate) struct State {
+    calls: Mutex<Allows>,
+    closing: AtomicBool,
+    editing: Mutex<EditLocks>,
+    importing: Mutex<()>,
 }
 
-/// `lock`'s wait for `held`, which `stop` ends.
-fn wait(held: &'static Mutex<()>, stop: &AtomicBool) -> io::Result<MutexGuard<'static, ()>> {
+impl Default for State {
+    fn default() -> Self {
+        Self { calls: Mutex::new(Grants::new()), closing: AtomicBool::default(), editing: Mutex::default(), importing: Mutex::default() }
+    }
+}
+
+impl State {
+    pub(crate) fn edit_lock(&self, root: &Path) -> io::Result<Arc<Mutex<()>>> {
+        let root = crate::platform::paths::canonical(root)?;
+        let mut editing = self.editing.lock().unwrap_or_else(PoisonError::into_inner);
+        editing.retain(|(_, lock)| lock.strong_count() != 0);
+        if let Some(lock) = editing.iter().find_map(|(path, lock)| (path == &root).then(|| lock.upgrade()).flatten()) {
+            return Ok(lock);
+        }
+        let lock = Arc::new(Mutex::new(()));
+        editing.push((root, Arc::downgrade(&lock)));
+        Ok(lock)
+    }
+
+    /// Keep another Collab edit from landing between the check and write.
+    /// A shell or Claude's Edit does not take this lock.
+    pub(crate) fn edit<T>(&self, root: &Path, stop: &AtomicBool, edit: impl FnOnce() -> T) -> io::Result<T> {
+        stopped(stop)?;
+        let held = self.edit_lock(root)?;
+        let _held = wait(&held, stop)?;
+        Ok(edit())
+    }
+}
+
+/// Wait for the lock without holding its registry. Stop before or during a wait.
+fn wait<'a>(held: &'a Mutex<()>, stop: &AtomicBool) -> io::Result<MutexGuard<'a, ()>> {
     loop {
+        stopped(stop)?;
         match held.try_lock() {
             Ok(held) => return Ok(held),
             Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
-            Err(TryLockError::WouldBlock) => {
-                stopped(stop)?;
-                std::thread::sleep(Duration::from_millis(5));
-            }
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(5)),
         }
     }
 }
 
 /// A Move Lines call's reply: what moved, or why nothing did.
 type Reply = Result<String, String>;
-
-/// A Claude member's Move Lines permissions: an ask keeps the mode the
-/// hook saw (rules::hook), an allowance the input allowed. A call's start
-/// and reply are kept in the `calls` table (`recorded`).
-static CALLS: Mutex<Grants<Option<String>, serde_json::Value>> = Mutex::new(Grants::new());
 
 /// Member `name`'s Claude calls are rows of the `calls` table under this
 /// session: every call's id stays, read by its unique index.
@@ -395,160 +418,169 @@ fn old_calls_file(data: &Path, name: &str) -> PathBuf {
     data.join("moves").join(format!("{name}.calls"))
 }
 
-static IMPORTING: Mutex<()> = Mutex::new(());
-
 #[derive(Deserialize)]
 struct Ran {
     call: String,
     reply: Option<Reply>,
 }
 
-/// Puts the calls of member `name`'s old file in the table, then removes
-/// the file: once, at its first call since. A last line a crash cut is
-/// left out; a whole line that does not read, an empty one too, is an
-/// error, and the file stays. All its rows go in one transaction; run again after an
-/// interruption, it adds what is not there yet. One import at a time;
-/// `stop` ends the wait for it.
-fn import_old_calls(store: &Session, data: &Path, name: &str, stop: &AtomicBool) -> io::Result<()> {
-    let path = old_calls_file(data, name);
-    if !path.try_exists()? {
-        return Ok(());
+impl State {
+    /// Puts the calls of member `name`'s old file in the table, then removes
+    /// the file: once, at its first call since. A last line a crash cut is
+    /// left out; a whole line that does not read, an empty one too, is an
+    /// error, and the file stays. All its rows go in one transaction; run again after an
+    /// interruption, it adds what is not there yet. One import at a time;
+    /// `stop` ends the wait for it.
+    fn import_old_calls(&self, store: &Session, data: &Path, name: &str, stop: &AtomicBool) -> io::Result<()> {
+        let path = old_calls_file(data, name);
+        if !path.try_exists()? {
+            return Ok(());
+        }
+        let _one = wait(&self.importing, stop)?;
+        let bytes = match fs::read(&path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            read => read?,
+        };
+        // the whole lines only: a crash may cut the last in a character
+        let whole = &bytes[..bytes.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1)];
+        let damaged = |e: &dyn std::fmt::Display| io::Error::other(format!("{} has a damaged line: {e}", path.display()));
+        let mut calls = Vec::new();
+        for line in whole.strip_suffix(b"\n").into_iter().flat_map(|w| w.split(|&c| c == b'\n')) {
+            stopped(stop)?;
+            let r: Ran = serde_json::from_slice(line).map_err(|e| damaged(&e))?;
+            calls.push((r.call, r.reply.map(|reply| reply.map_or_else(|t| (t, true), |t| (t, false)))));
+        }
+        // a stop in it ends it with nothing kept: the file stays for the next
+        store.calls_import(&session(name), TOOL, &calls, || stop.load(Ordering::Relaxed)).map_err(|e| io::Error::other(e.to_string()))?;
+        match fs::remove_file(&path) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+        sync_parent(&path)
     }
-    let _one = wait(&IMPORTING, stop)?;
-    let bytes = match fs::read(&path) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-        read => read?,
-    };
-    // the whole lines only: a crash may cut the last in a character
-    let whole = &bytes[..bytes.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1)];
-    let damaged = |e: &dyn std::fmt::Display| io::Error::other(format!("{} has a damaged line: {e}", path.display()));
-    let mut calls = Vec::new();
-    for line in whole.strip_suffix(b"\n").into_iter().flat_map(|w| w.split(|&c| c == b'\n')) {
-        stopped(stop)?;
-        let r: Ran = serde_json::from_slice(line).map_err(|e| damaged(&e))?;
-        calls.push((r.call, r.reply.map(|reply| reply.map_or_else(|t| (t, true), |t| (t, false)))));
+
+    fn calls(&self) -> MutexGuard<'_, Allows> {
+        self.calls.lock().unwrap_or_else(PoisonError::into_inner)
     }
-    // a stop in it ends it with nothing kept: the file stays for the next
-    store.calls_import(&session(name), TOOL, &calls, || stop.load(Ordering::Relaxed)).map_err(|e| io::Error::other(e.to_string()))?;
-    match fs::remove_file(&path) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
-        _ => {}
+
+    /// Member `name`'s Claude Code asks collab about Move Lines call `call`
+    /// (its `tool_use_id`) with permission request `request_id`; `mode` is
+    /// the one its hook saw.
+    pub(crate) fn asked(&self, name: &str, request_id: &str, call: &str, mode: Option<&str>) {
+        self.calls().ask(name, request_id, call, mode.map(str::to_owned));
     }
-    sync_parent(&path)
-}
 
-fn calls() -> MutexGuard<'static, Grants<Option<String>, serde_json::Value>> {
-    CALLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Member `name`'s Claude Code asks collab about Move Lines call `call`
-/// (its `tool_use_id`) with permission request `request_id`; `mode` is
-/// the one its hook saw.
-pub(crate) fn asked(name: &str, request_id: &str, call: &str, mode: Option<&str>) {
-    calls().ask(name, request_id, call, mode.map(str::to_owned));
-}
-
-/// The mode the hook saw for member `name`'s permission request
-/// `request_id`.
-pub(crate) fn hook_mode(name: &str, request_id: &str) -> Option<String> {
-    calls().asked(name, request_id).cloned().flatten()
-}
-
-/// Member `name`'s Claude Code withdrew request `request_id`.
-pub(crate) fn unask(name: &str, request_id: &str) {
-    calls().unask(name, request_id);
-}
-
-/// Member `name`'s answer to permission request `request_id`: allowed
-/// with `input`, the call may run once with that input; the call's id
-/// when it may (`Grants::answer`).
-pub(crate) fn answered(name: &str, request_id: &str, input: Option<&serde_json::Value>) -> Option<String> {
-    calls().answer(name, request_id, |_| input.cloned())
-}
-
-/// Member `name`'s allowance for `call` ends unused: its answer did not
-/// reach Claude Code.
-pub(crate) fn withdraw(name: &str, call: &str) {
-    calls().withdraw(name, call);
-}
-
-/// Whether member `name`'s call `call` is allowed and not begun.
-#[cfg(test)]
-pub(crate) fn allowed(name: &str, call: &str) -> bool {
-    calls().is_allowed(name, call)
-}
-
-/// Member `name`'s allowed calls end (`Grants::revoke`); one running
-/// stops if it waits on the lock.
-pub(crate) fn revoke(name: &str) {
-    calls().revoke(name);
-}
-
-/// Claude member `name`'s call `call` with `input` (its `args`): run once
-/// if collab allowed it with that input. The same call again, also after
-/// a restart, gets the reply it got, or the word that its effect is not
-/// known: it was running when collab stopped.
-pub(crate) fn call_allowed(store: &Session, data: &Path, name: &str, call: &str, input: &serde_json::Value, args: &str) -> Result<String, String> {
-    // In memory only, under `calls()`: the call is running from here on, so a
-    // `revoke` sets its stop while it waits for the edit lock below.
-    let stop = Arc::default();
-    let Some(given) = calls().begin(name, call, Arc::clone(&stop)) else {
-        return Err("This call is running already. Read both files before you move again.".into());
-    };
-    let allowed = given.is_some_and(|given| given == *input);
-    let said = run_allowed(store, data, name, call, allowed, args, &stop);
-    calls().end(name, call);
-    said
-}
-
-fn run_allowed(store: &Session, data: &Path, name: &str, call: &str, allowed: bool, args: &str, stop: &AtomicBool) -> Result<String, String> {
-    let unread = |e: String| format!("collab cannot read its record of Move Lines calls: {e}. No file changed.");
-    import_old_calls(store, data, name, stop).map_err(|e| unread(e.to_string()))?;
-    match recorded(store, name, call).map_err(|e| unread(e.to_string()))? {
-        Some(Some(Ok(said))) => return Ok(format!("This call ran already: {said}")),
-        Some(Some(Err(why))) => return Err(format!("This call ran already: {why}")),
-        Some(None) => return Err("This call was running when collab stopped: its effect is not known. Read both files before you move again.".into()),
-        None => {}
+    /// The mode the hook saw for member `name`'s permission request
+    /// `request_id`.
+    pub(crate) fn hook_mode(&self, name: &str, request_id: &str) -> Option<String> {
+        self.calls().asked(name, request_id).cloned().flatten()
     }
-    if !allowed {
-        return Err("collab did not allow this call. No file changed.".into());
-    }
-    // no effect without its start kept: a stop now, or a failed write, moves nothing
-    let started = stopped(stop).map_err(|e| e.to_string()).and_then(|()| store.call_started(&session(name), call, TOOL).map_err(|e| e.to_string()));
-    started.map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
-    let said = self::call(data, name, args, stop);
-    // the start is kept: without the reply the same call again moves nothing
-    let (text, is_error) = match &said {
-        Ok(t) => (t.as_str(), false),
-        Err(t) => (t.as_str(), true),
-    };
-    let kept = store.call_done(&session(name), call, text, is_error);
-    let lost = |s: String, e: stoolap::Error| format!("{s} collab did not keep this reply: {e} The same call again does not move.");
-    match (kept, said) {
-        (Ok(_), said) => said,
-        (Err(e), Ok(s)) => Ok(lost(s, e)),
-        (Err(e), Err(s)) => Err(lost(s, e)),
-    }
-}
 
-/// Finishes or discards member `name`'s interrupted move before it runs
-/// again. A conflict keeps the record and both files: the next move
-/// reports it and changes nothing.
-pub(crate) fn recover_member(data: &Path, name: &str) -> io::Result<()> {
-    let Some(root) = tree(data, name) else { return Ok(()) };
-    let _held = lock(&AtomicBool::new(false))?;
-    recover(&root, &marker(data, name))
-}
+    /// Member `name`'s Claude Code withdrew request `request_id`.
+    pub(crate) fn unask(&self, name: &str, request_id: &str) {
+        self.calls().unask(name, request_id);
+    }
 
-/// The `move_lines` call of member `name`, whose permission is checked:
-/// its reply, or why no file changed.
-pub(crate) fn call(data: &Path, name: &str, args: &str, stop: &AtomicBool) -> Result<String, String> {
-    let m: Move = serde_json::from_str(args).map_err(|e| format!("Bad arguments for move_lines: {e}."))?;
-    let root = tree(data, name).ok_or("Move Lines works only in your own worktree.")?;
-    let marker = marker(data, name);
-    let in_data = marker.parent().map_or(Ok(()), fs::create_dir_all);
-    let held = in_data.and_then(|()| lock(stop));
-    held.and_then(|_held| run(&root, &marker, &m, stop)).map_err(|e| e.to_string())
+    /// Member `name`'s answer to permission request `request_id`: allowed
+    /// with `input`, the call may run once with that input; the call's id
+    /// when it may (`Grants::answer`).
+    pub(crate) fn answered(&self, name: &str, request_id: &str, input: Option<&serde_json::Value>) -> Option<String> {
+        self.calls().answer(name, request_id, |_| input.cloned())
+    }
+
+    /// Member `name`'s allowance for `call` ends unused: its answer did not
+    /// reach Claude Code.
+    pub(crate) fn withdraw(&self, name: &str, call: &str) {
+        self.calls().withdraw(name, call);
+    }
+
+    /// Whether member `name`'s call `call` is allowed and not begun.
+    #[cfg(test)]
+    pub(crate) fn allowed(&self, name: &str, call: &str) -> bool {
+        self.calls().is_allowed(name, call)
+    }
+
+    /// Member `name`'s allowed calls end (`Grants::revoke`); one running
+    /// stops if it waits on the lock.
+    pub(crate) fn revoke(&self, name: &str) {
+        self.calls().revoke(name);
+    }
+
+    pub(crate) fn stop_all(&self) {
+        let calls = self.calls();
+        self.closing.store(true, Ordering::Relaxed);
+        calls.stop_all();
+    }
+
+    /// Claude member `name`'s call `call` with `input` (its `args`): run once
+    /// if collab allowed it with that input. The same call again, also after
+    /// a restart, gets the reply it got, or the word that its effect is not
+    /// known: it was running when collab stopped.
+    pub(crate) fn call_allowed(&self, store: &Session, data: &Path, name: &str, call: &str, input: &serde_json::Value, args: &str) -> Result<String, String> {
+        // In memory only, under `calls()`: the call is running from here on, so a
+        // `revoke` sets its stop while it waits for the edit lock below.
+        let stop = Arc::default();
+        let mut calls = self.calls();
+        if self.closing.load(Ordering::Relaxed) {
+            return Err("Collab stopped the move.".into());
+        }
+        let Some(given) = calls.begin(name, call, Arc::clone(&stop)) else {
+            return Err("This call is running already. Read both files before you move again.".into());
+        };
+        drop(calls);
+        let allowed = given.is_some_and(|given| given == *input);
+        let said = self.run_allowed(store, data, name, (call, allowed), args, &stop);
+        self.calls().end(name, call);
+        said
+    }
+
+    fn run_allowed(&self, store: &Session, data: &Path, name: &str, (call, allowed): (&str, bool), args: &str, stop: &AtomicBool) -> Result<String, String> {
+        let unread = |e: String| format!("collab cannot read its record of Move Lines calls: {e}. No file changed.");
+        self.import_old_calls(store, data, name, stop).map_err(|e| unread(e.to_string()))?;
+        match recorded(store, name, call).map_err(|e| unread(e.to_string()))? {
+            Some(Some(Ok(said))) => return Ok(format!("This call ran already: {said}")),
+            Some(Some(Err(why))) => return Err(format!("This call ran already: {why}")),
+            Some(None) => return Err("This call was running when collab stopped: its effect is not known. Read both files before you move again.".into()),
+            None => {}
+        }
+        if !allowed {
+            return Err("collab did not allow this call. No file changed.".into());
+        }
+        // no effect without its start kept: a stop now, or a failed write, moves nothing
+        let started = stopped(stop).map_err(|e| e.to_string()).and_then(|()| store.call_started(&session(name), call, TOOL).map_err(|e| e.to_string()));
+        started.map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
+        let said = self.call(data, name, args, stop);
+        // the start is kept: without the reply the same call again moves nothing
+        let (text, is_error) = match &said {
+            Ok(t) => (t.as_str(), false),
+            Err(t) => (t.as_str(), true),
+        };
+        let kept = store.call_done(&session(name), call, text, is_error);
+        let lost = |s: String, e: stoolap::Error| format!("{s} collab did not keep this reply: {e} The same call again does not move.");
+        match (kept, said) {
+            (Ok(_), said) => said,
+            (Err(e), Ok(s)) => Ok(lost(s, e)),
+            (Err(e), Err(s)) => Err(lost(s, e)),
+        }
+    }
+
+    /// Finishes or discards member `name`'s interrupted move before it runs
+    /// again. A conflict keeps the record and both files: the next move
+    /// reports it and changes nothing.
+    pub(crate) fn recover_member(&self, data: &Path, name: &str, stop: &AtomicBool) -> io::Result<()> {
+        let Some(root) = tree(data, name) else { return Ok(()) };
+        self.edit(&root, stop, || recover(&root, &marker(data, name)))?
+    }
+
+    /// The `move_lines` call of member `name`, whose permission is checked:
+    /// its reply, or why no file changed.
+    pub(crate) fn call(&self, data: &Path, name: &str, args: &str, stop: &AtomicBool) -> Result<String, String> {
+        let m: Move = serde_json::from_str(args).map_err(|e| format!("Bad arguments for move_lines: {e}."))?;
+        let root = tree(data, name).ok_or("Move Lines works only in your own worktree.")?;
+        let marker = marker(data, name);
+        let in_data = marker.parent().map_or(Ok(()), fs::create_dir_all);
+        in_data.and_then(|()| self.edit(&root, stop, || run(&root, &marker, &m, stop))?).map_err(|e| e.to_string())
+    }
 }
 
 enum Point {

@@ -92,7 +92,7 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
     }
     // a session belongs to the directory it began in
     if a.origin.is_none() {
-        a.dir = agents::workdir(paths, n);
+        a.dir = agents::workdir_for(paths, n, Some(hub));
     }
     // its spend and contexts before a restart
     match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_cost(n, a.harness.provider())?, s.turn_api(n)?))) {

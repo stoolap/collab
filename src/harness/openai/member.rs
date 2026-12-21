@@ -432,7 +432,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         effort: l.effort.map(str::to_owned),
         mode: l.mode.to_owned(),
         // started while its plan waits: plan until collab sets a mode
-        live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), ..Live::default() }),
+        live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), moves: l.hub.map(|hub| hub.moves.clone()).unwrap_or_default(), ..Live::default() }),
         login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login, managed: Some(l.hub.cloned()) },
         store,
         context: 0,

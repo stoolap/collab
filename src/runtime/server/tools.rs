@@ -802,13 +802,12 @@ impl Conn {
                 let said = if !self.managed {
                     Err("Move Lines works only for a member collab runs, in its main turn.".to_owned())
                 } else if self.codex {
-                    let never = AtomicBool::new(false);
-                    crate::runtime::move_lines::call(&self.data, &self.name, raw, stop.unwrap_or(&never))
+                    self.hub.moves.call(&self.data, &self.name, raw, stop.unwrap_or(self.hub.stop_flag()))
                 } else if let Some(why) = crate::rules::refusal(&self.data, Some(&self.name), "mcp__collab__move_lines", &input, &tree, false, false) {
                     Err(why)
                 } else {
                     let id = call.meta.and_then(|m| m.tool_use_id).unwrap_or_default();
-                    crate::runtime::move_lines::call_allowed(&self.session, &self.data, &self.name, id, &input, raw)
+                    self.hub.moves.call_allowed(&self.session, &self.data, &self.name, id, &input, raw)
                 };
                 match said {
                     Ok(said) => b.text.push_str(&said),

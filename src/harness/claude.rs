@@ -29,8 +29,9 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, McpAsk, Started, Turn, hook_command, own_env, read};
-use crate::runtime::agents::{AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry, allowed, with_rule, workdir};
+use crate::runtime::agents::{AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry, allowed, with_rule, workdir_for};
 use crate::runtime::hub::Hub;
+use crate::runtime::move_lines;
 use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
@@ -210,7 +211,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     }
     // one that continues an outside session runs in the root, where its
     // session is; its worktree is its own to change, unasked
-    let extra = l.origin.map(|_| workdir(l.paths, l.name)).filter(|w| w != &l.paths.root);
+    let extra = l.origin.map(|_| workdir_for(l.paths, l.name, l.hub.map(Arc::as_ref))).filter(|w| w != &l.paths.root);
     if let Some(extra) = &extra {
         cmd.arg("--add-dir").arg(extra);
     }
@@ -378,7 +379,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (cmd, prompt, blocked) = member(l)?;
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
     let _ = tx.send((ix, AgentEvent::ProjectSettings(blocked)));
-    let mut proc = Claude::new(child, stdin, l.name)?;
+    let moves = l.hub.map(|hub| hub.moves.clone()).unwrap_or_default();
+    let mut proc = Claude::with_moves(child, stdin, l.name, moves.clone())?;
     let mut status = Command::new(crate::platform::paths::claude());
     if blocked.is_some() {
         // Do not report an auth source from project settings the member is
@@ -391,7 +393,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    proc.listen(stdout, ix, tx, process_events(name, mcp, env))?;
+    proc.listen(stdout, ix, tx, events_for(moves, name, mcp, env))?;
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), resuming: l.session.is_some() })
 }
@@ -422,7 +424,17 @@ fn finish_output(child: &Mutex<Child>, gone: &AtomicBool, grace: Duration) -> bo
 /// The events of member `name`'s process, its lines one by one. A Bash
 /// call whose shell did not start for its command line's size: the person
 /// hears it once a process, with `env`, its session's env files.
+#[cfg(test)]
 fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std::path::PathBuf>) -> impl FnMut(Value) -> Vec<AgentEvent> {
+    events_for(Arc::default(), name, mcp, env)
+}
+
+fn events_for(
+    moves: Arc<move_lines::State>,
+    name: String,
+    mcp: Option<std::path::PathBuf>,
+    env: Option<std::path::PathBuf>,
+) -> impl FnMut(Value) -> Vec<AgentEvent> {
     let mut told = false;
     // the Bash calls with no result yet
     let mut bash: Vec<String> = Vec::new();
@@ -461,7 +473,7 @@ fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std
                 }),
                 _ => None,
             };
-            let mut out = member_events(&name, mcp.as_deref(), m);
+            let mut out = member_events(&moves, &name, mcp.as_deref(), m);
             // a piece's one event takes one event's room
             match first {
                 Some(e) if out.is_empty() => out = vec![e],
@@ -780,6 +792,7 @@ pub struct Claude {
     stdin: Option<Arc<Writer>>,
     /// The member's name: its Move Lines answers are kept as its own.
     name: String,
+    moves: Arc<move_lines::State>,
     /// Set as the process is stopped, killed or dropped: its login check
     /// ends, and an answer of it still queued changes nothing.
     ended: Arc<AtomicBool>,
@@ -901,12 +914,17 @@ fn spawn_io(name: String, work: impl FnOnce() + Send + 'static) -> io::Result<()
 }
 
 impl Claude {
-    pub fn new(mut child: Child, stdin: ChildStdin, name: &str) -> io::Result<Claude> {
+    pub fn new(child: Child, stdin: ChildStdin, name: &str) -> io::Result<Claude> {
+        Self::with_moves(child, stdin, name, Arc::default())
+    }
+
+    pub(crate) fn with_moves(mut child: Child, stdin: ChildStdin, name: &str, moves: Arc<move_lines::State>) -> io::Result<Claude> {
         let writer = Writer::new(stdin).inspect_err(|_| crate::platform::proc::kill_tree(&mut child))?;
         Ok(Claude {
             child: Arc::new(Mutex::new(child)),
             stdin: Some(Arc::new(writer)),
             name: name.to_owned(),
+            moves,
             ended: Arc::default(),
             gone: Arc::default(),
             stop: Arc::default(),
@@ -1053,7 +1071,7 @@ impl Claude {
         }
         let cancel_queued = steer_fallback.is_none() && stop.steer.stop();
         self.ended.store(true, Ordering::Relaxed);
-        crate::runtime::grant::revoke(&self.name);
+        crate::runtime::grant::revoke(&self.moves, &self.name);
         if !stop.active || stop.waiter.is_some() {
             return Ok(false);
         }
@@ -1160,10 +1178,10 @@ fn answer(request_id: &str, answer: &Answer) -> Value {
 /// that cannot be pinned, or has no call id, is refused. A Move Lines
 /// request's answer is kept for that one call, which the server checks;
 /// a request withdrawn allows nothing.
-pub(crate) fn member_events(name: &str, mcp: Option<&std::path::Path>, m: Value) -> Vec<AgentEvent> {
+pub(crate) fn member_events(moves: &move_lines::State, name: &str, mcp: Option<&std::path::Path>, m: Value) -> Vec<AgentEvent> {
     let request_id = m["request_id"].as_str().unwrap_or_default().to_owned();
     if m["type"] == "control_cancel_request" {
-        crate::runtime::grant::unask(name, &request_id);
+        crate::runtime::grant::unask(moves, name, &request_id);
     }
     let r = &m["request"];
     let (Some("control_request"), Some("can_use_tool"), Some(tool)) = (m["type"].as_str(), r["subtype"].as_str(), r["tool_name"].as_str()) else {
@@ -1182,7 +1200,7 @@ pub(crate) fn member_events(name: &str, mcp: Option<&std::path::Path>, m: Value)
     let rule = r["decision_reason_type"] == "hook" && r["decision_reason"].as_str().is_some_and(|w| w.starts_with(crate::rules::RULE_ASK));
     if tool == "mcp__collab__move_lines" && !rule {
         let mode = r["decision_reason"].as_str().and_then(|w| w.strip_prefix(crate::rules::MOVE_ASK));
-        crate::runtime::move_lines::asked(name, &request_id, call, mode);
+        moves.asked(name, &request_id, call, mode);
     }
     // Claude Code 2.1.346's plan mode asks of collab's own tools, its
     // --allowedTools aside: the screen may answer it with no card
@@ -1466,7 +1484,7 @@ impl Harness for Claude {
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
-        crate::runtime::grant::revoke(&self.name);
+        crate::runtime::grant::revoke(&self.moves, &self.name);
         self.write(&set_mode(mode))
     }
 
@@ -1476,7 +1494,7 @@ impl Harness for Claude {
             Answer::Deny(_) => None,
         };
         // kept before the answer goes: Claude Code calls as soon as it reads it
-        let moved = crate::runtime::move_lines::answered(&self.name, request_id, input);
+        let moved = self.moves.answered(&self.name, request_id, input);
         let forwarded = crate::runtime::forward::answer_with_pin(&self.name, request_id, input);
         let always = matches!(a, Answer::Allow { always: true, .. });
         let wire = match (&forwarded, &a) {
@@ -1488,17 +1506,18 @@ impl Harness for Claude {
         let notice = note.zip(self.mcp.as_ref()).map(|(note, mcp)| (mcp.tx.clone(), mcp.ix, note));
         let (name, forwarded) = (self.name.clone(), forwarded.map(|(call, _)| call));
         // an answer that did not reach Claude Code allows nothing
-        let withdraw = move |name: &str, moved: Option<String>, forwarded: Option<String>| {
+        let withdraw = |moves: &move_lines::State, name: &str, moved: Option<String>, forwarded: Option<String>| {
             if let Some(call) = moved {
-                crate::runtime::move_lines::withdraw(name, &call);
+                moves.withdraw(name, &call);
             }
             if let Some(call) = forwarded {
                 crate::runtime::forward::withdraw(name, &call);
             }
         };
         let (kept_moved, kept_forwarded) = (moved.clone(), forwarded.clone());
+        let moves = self.moves.clone();
         let after: After = Box::new(move |wrote| match wrote {
-            false => withdraw(&name, moved, forwarded),
+            false => withdraw(&moves, &name, moved, forwarded),
             true => {
                 if let Some((tx, ix, note)) = notice {
                     let _ = tx.send((ix, AgentEvent::McpNotice(note)));
@@ -1512,7 +1531,7 @@ impl Harness for Claude {
         }
         drop(stop);
         if queued.is_err() {
-            withdraw(&self.name, kept_moved, kept_forwarded);
+            withdraw(&self.moves, &self.name, kept_moved, kept_forwarded);
         }
         queued
     }
@@ -1540,7 +1559,7 @@ impl Harness for Claude {
 
     fn kill(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
-        crate::runtime::grant::revoke(&self.name);
+        crate::runtime::grant::revoke(&self.moves, &self.name);
         self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
         self.stdin = None;
         let mut child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1557,6 +1576,10 @@ impl Harness for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn member_events(name: &str, mcp: Option<&std::path::Path>, m: Value) -> Vec<AgentEvent> {
+        super::member_events(&move_lines::State::default(), name, mcp, m)
+    }
 
     /// Claude Code's partial lines of a message with a thought and two
     /// calls (content_block_start, input_json_delta): one card per call,
@@ -2567,10 +2590,10 @@ mod tests {
         for _ in 0..3 {
             claude.write(&user(&big)).unwrap();
         }
-        crate::runtime::move_lines::asked("claude-unread", "rq_m", "toolu_m", Some("auto"));
+        claude.moves.asked("claude-unread", "rq_m", "toolu_m", Some("auto"));
         let input = json!({"source": "a.rs"});
         claude.answer("rq_m", Answer::Allow { input: &input, suggestions: &Value::Null, always: false }).unwrap();
-        assert!(crate::runtime::move_lines::allowed("claude-unread", "toolu_m"));
+        assert!(claude.moves.allowed("claude-unread", "toolu_m"));
         claude.interrupt().unwrap();
         assert!(started.elapsed() < Duration::from_secs(1), "a write waited: {:?}", started.elapsed());
         // the grace ends: killed, its queued answer fails and is withdrawn
@@ -2580,7 +2603,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         broken(&mut claude);
-        assert!(!crate::runtime::move_lines::allowed("claude-unread", "toolu_m"));
+        assert!(!claude.moves.allowed("claude-unread", "toolu_m"));
     }
 
     /// The reader ends a stop before the UI takes its result. A later

@@ -234,7 +234,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         model: l.model.map(str::to_owned),
         mode: l.mode.to_owned(),
         // started while its plan waits: plan until collab sets a mode
-        live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), ..Live::default() }),
+        live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), moves: l.hub.map(|hub| hub.moves.clone()).unwrap_or_default(), ..Live::default() }),
         store,
         unkept: false,
         // it joins the group here: one already connected is the start's error

@@ -37,7 +37,7 @@ fn record_cost() {
     let (db, store) = store(data);
     old_file(data, "kim", kept);
     let start = std::time::Instant::now();
-    import_old_calls(&store, data, "kim", &AtomicBool::new(false)).unwrap();
+    State::default().import_old_calls(&store, data, "kim", &AtomicBool::new(false)).unwrap();
     let import = start.elapsed();
     let mut plan = String::new();
     let mut rows =
@@ -416,13 +416,50 @@ fn files(tree: &Path) -> (String, String) {
 /// its refusal.
 fn allowed_run(store: &Session, data: &Path, name: &str, call: &str, args: &Value) -> Result<String, String> {
     let request = format!("rq_{name}_{call}");
-    asked(name, &request, call, Some("auto"));
-    answered(name, &request, Some(args));
-    call_allowed(store, data, name, call, args, &args.to_string())
+    let state = State::default();
+    state.asked(name, &request, call, Some("auto"));
+    state.answered(name, &request, Some(args));
+    state.call_allowed(store, data, name, call, args, &args.to_string())
 }
 
 const UNMOVED: (&str, &str) = ("one\ntwo\ntwo\n", "zero\n");
 const MOVED: (&str, &str) = ("one\ntwo\n", "zero\ntwo\n");
+
+#[test]
+fn projects_with_the_same_move_ids_do_not_share_approvals_or_edit_locks() {
+    use crate::runtime::hub::Hub;
+
+    let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (tree_a, args) = twice(a.path(), "ann");
+    let (tree_b, _) = twice(b.path(), "ann");
+    let (other_a, _) = twice(a.path(), "bob");
+    let (_, store_a) = store(a.path());
+    let (db_b, store_b) = store(b.path());
+    let a = (a, Hub::new(store_a).unwrap());
+    let b = (b, Hub::new(Session::new(db_b).unwrap()).unwrap());
+    let (left, right) = (&a.1.moves, &b.1.moves);
+
+    left.asked("ann", "rq", "same", Some("plan"));
+    right.asked("ann", "rq", "same", Some("auto"));
+    assert_eq!(left.hook_mode("ann", "rq").as_deref(), Some("plan"));
+    assert_eq!(right.hook_mode("ann", "rq").as_deref(), Some("auto"));
+    assert_eq!(left.answered("ann", "rq", Some(&args)).as_deref(), Some("same"));
+    assert_eq!(right.answered("ann", "rq", Some(&args)).as_deref(), Some("same"));
+    left.revoke("ann");
+    assert!(!left.allowed("ann", "same"));
+    assert!(right.allowed("ann", "same"));
+
+    let lock = left.edit_lock(&tree_a).unwrap();
+    let held = lock.lock().unwrap();
+    assert!(Arc::ptr_eq(&lock, &left.edit_lock(&tree_a.join("../ann")).unwrap()));
+    assert!(left.edit_lock(&other_a).unwrap().try_lock().is_ok());
+    assert!(right.edit_lock(&tree_b).unwrap().try_lock().is_ok());
+    assert!(left.edit(&tree_a, &AtomicBool::new(true), || panic!("a stopped edit ran")).is_err());
+    assert!(right.call_allowed(&store_b, b.0.path(), "ann", "same", &args, &args.to_string()).is_ok());
+    assert_eq!(files(&tree_b), (MOVED.0.into(), MOVED.1.into()));
+    assert_eq!(files(&tree_a), (UNMOVED.0.into(), UNMOVED.1.into()));
+    drop(held);
+}
 
 #[test]
 fn an_old_call_is_never_forgotten() {
@@ -472,11 +509,12 @@ fn an_old_record_file_goes_to_the_table_once() {
     // a stop ends the wait for another import and the reading of the
     // file; each keeps nothing, the file stays
     let stop = AtomicBool::new(true);
-    let other = IMPORTING.lock().unwrap();
-    let said = import_old_calls(&store, data, "kim", &stop).unwrap_err();
+    let state = State::default();
+    let other = state.importing.lock().unwrap();
+    let said = state.import_old_calls(&store, data, "kim", &stop).unwrap_err();
     assert!(said.to_string().contains("stopped"), "{said}");
     drop(other);
-    let said = import_old_calls(&store, data, "kim", &stop).unwrap_err();
+    let said = state.import_old_calls(&store, data, "kim", &stop).unwrap_err();
     assert!(said.to_string().contains("stopped"), "{said}");
     // a stop after the transaction wrote its first row rolls that row back
     let some = [("toolu_failed".to_owned(), Some(("stale guard".to_owned(), true))), ("toolu_old".to_owned(), None)];
@@ -548,20 +586,22 @@ fn a_stop_while_a_call_waits_to_edit_moves_nothing_and_is_kept() {
     let (tree, args) = twice(data, "lea");
     let (db, store) = store(data);
     let watch = Session::new(db).unwrap();
-    asked("lea", "rq_wait", "toolu_wait", Some("auto"));
-    answered("lea", "rq_wait", Some(&args));
+    let state = State::default();
+    state.asked("lea", "rq_wait", "toolu_wait", Some("auto"));
+    state.answered("lea", "rq_wait", Some(&args));
     // another edit holds the lock
-    let editing = lock(&AtomicBool::new(false)).unwrap();
+    let lock = state.edit_lock(&tree).unwrap();
+    let editing = lock.lock().unwrap();
     let said = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (store, args) = (&store, &args);
-        s.spawn(move || tx.send(call_allowed(store, data, "lea", "toolu_wait", args, &args.to_string())).unwrap());
+        let (store, args, state) = (&store, &args, &state);
+        s.spawn(move || tx.send(state.call_allowed(store, data, "lea", "toolu_wait", args, &args.to_string())).unwrap());
         let start = std::time::Instant::now();
         while recorded(&watch, "lea", "toolu_wait").unwrap() != Some(None) {
             assert!(start.elapsed() < Duration::from_secs(1), "no start kept");
             std::thread::sleep(Duration::from_millis(1));
         }
-        revoke("lea");
+        state.revoke("lea");
         rx.recv_timeout(Duration::from_secs(1)).expect("the stop did not end the wait")
     });
     drop(editing);
@@ -581,13 +621,15 @@ fn a_reply_not_kept_says_so_and_the_call_never_moves_again() {
     let (tree, args) = twice(data, "mia");
     let (db, store) = store(data);
     let watch = Session::new(db).unwrap();
-    asked("mia", "rq_reply", "toolu_reply", Some("auto"));
-    answered("mia", "rq_reply", Some(&args));
-    let editing = lock(&AtomicBool::new(false)).unwrap();
+    let state = State::default();
+    state.asked("mia", "rq_reply", "toolu_reply", Some("auto"));
+    state.answered("mia", "rq_reply", Some(&args));
+    let lock = state.edit_lock(&tree).unwrap();
+    let editing = lock.lock().unwrap();
     let said = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (store, args) = (&store, &args);
-        s.spawn(move || tx.send(call_allowed(store, data, "mia", "toolu_reply", args, &args.to_string())).unwrap());
+        let (store, args, state) = (&store, &args, &state);
+        s.spawn(move || tx.send(state.call_allowed(store, data, "mia", "toolu_reply", args, &args.to_string())).unwrap());
         let start = std::time::Instant::now();
         while recorded(&watch, "mia", "toolu_reply").unwrap() != Some(None) {
             assert!(start.elapsed() < Duration::from_secs(1), "no start kept");

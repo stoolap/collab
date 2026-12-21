@@ -720,7 +720,7 @@ impl App {
                     Some(Ok(a)) => {
                         self.agents[i].planning = true;
                         // in plan mode no move or MCP call allowed before runs
-                        crate::runtime::grant::revoke(&name);
+                        crate::runtime::grant::revoke(&self.hub.moves, &name);
                         a
                     }
                     Some(Err(e)) => {

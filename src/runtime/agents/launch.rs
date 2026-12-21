@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::Sender;
 
-use super::{Agent, AgentEvent, NEWCOMER, Options, Status, base_mode, workdir};
+use super::{Agent, AgentEvent, NEWCOMER, Options, Status, base_mode, workdir_for};
 use crate::harness::{self, Kind};
 use crate::platform::paths::Paths;
+use crate::runtime::hub::Hub;
 
 impl Agent {
     /// What its program starts with; `place` is its place's text, as
@@ -85,7 +86,7 @@ impl Agent {
         if self.renamed_from.take().is_some() {
             let _ = std::fs::remove_file(renamed_file(paths, &self.name));
         }
-        let place = self.place(paths, &opts.human);
+        let place = self.place_for(paths, &opts.human, opts.hub.as_deref());
         let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
         if self.harness.features().trust_blocks_start {
             self.project_blocked = None;
@@ -151,7 +152,12 @@ impl Agent {
     }
 
     /// Where this member works, for its system prompt.
+    #[cfg(test)]
     pub(super) fn place(&self, paths: &Paths, human: &str) -> String {
+        self.place_for(paths, human, None)
+    }
+
+    pub(super) fn place_for(&self, paths: &Paths, human: &str, hub: Option<&Hub>) -> String {
         let who = format!(
             "collab: the user is @{human} in the group; messages from collab start with [collab]. \
              The user watches your conversation and the group's messages in one stream: end a turn with \
@@ -160,7 +166,7 @@ impl Agent {
         let scratch = self.scratch_place(paths);
         // a member that continues an outside session runs where it began, the
         // root, and works in a worktree of its own like the others
-        let joined = self.origin.as_ref().map(|_| workdir(paths, &self.name)).filter(|w| *w != paths.root);
+        let joined = self.origin.as_ref().map(|_| workdir_for(paths, &self.name, hub)).filter(|w| *w != paths.root);
         if self.origin.is_some() && joined.is_none() {
             return who
                 + &format!(

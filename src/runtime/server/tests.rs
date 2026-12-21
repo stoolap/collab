@@ -517,15 +517,15 @@ fn an_acp_member_is_managed_and_is_not_offered_move_lines() {
 fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
-    let (_hub, _server) = start(&paths).unwrap();
+    let (hub, _server) = start(&paths).unwrap();
     let tree = paths.data.join("worktrees/carl");
     std::fs::create_dir_all(&tree).unwrap();
     // its guard lines are there twice: a second move would match them
     std::fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
     std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
     let allow = |request: &str, call: &str, input: &serde_json::Value| {
-        crate::runtime::move_lines::asked("carl", request, call, Some("auto"));
-        crate::runtime::move_lines::answered("carl", request, Some(input));
+        hub.moves.asked("carl", request, call, Some("auto"));
+        hub.moves.answered("carl", request, Some(input));
     };
     let connect = |hello: &str| {
         let mut w = ipc::connect(&paths.sock).unwrap();
@@ -562,11 +562,12 @@ fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     // allowed, then /stop while it waits on the lock: no file changes,
     // and an allowance revoked before its call never runs
     allow("rq_s3", "toolu_s3", &args);
-    let held = crate::runtime::move_lines::lock(&AtomicBool::new(false)).unwrap();
+    let lock = hub.moves.edit_lock(&tree).unwrap();
+    let held = lock.lock().unwrap();
     let (text, err, _) = thread::scope(|s| {
         s.spawn(|| {
             thread::sleep(Duration::from_millis(100));
-            crate::runtime::move_lines::revoke("carl");
+            hub.moves.revoke("carl");
         });
         call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s3"}))
     });
@@ -574,7 +575,7 @@ fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     assert!(err && text.contains("stopped"), "{text}");
     untouched(&tree);
     allow("rq_s4", "toolu_s4", &args);
-    crate::runtime::move_lines::revoke("carl");
+    hub.moves.revoke("carl");
     let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s4"}));
     assert!(err && text.contains("did not allow"), "{text}");
     untouched(&tree);
@@ -1461,7 +1462,7 @@ fn a_local_member_moves_lines_in_its_own_worktree_and_a_stop_ends_the_lock_wait(
     let db = Database::open(&paths.dsn).unwrap();
     store::init_schema(&db).unwrap();
     let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
-    let mut ann = Local::join(hub, &paths, "ann").unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
     let go = AtomicBool::new(false);
     let args = RawValue::from_string(r#"{"source":"a.rs","target":"b.rs","first":2,"last":2,"first_text":"two","last_text":"two","at":"end"}"#.into()).unwrap();
     let (text, err) = ann.call("move_lines", Some(&args), "c1", &go);
@@ -1470,7 +1471,8 @@ fn a_local_member_moves_lines_in_its_own_worktree_and_a_stop_ends_the_lock_wait(
     std::fs::create_dir_all(&tree).unwrap();
     std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
     std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
-    let held = crate::runtime::move_lines::lock(&go).unwrap();
+    let lock = hub.moves.edit_lock(&tree).unwrap();
+    let held = lock.lock().unwrap();
     let stop = AtomicBool::new(false);
     let (text, err) = thread::scope(|s| {
         s.spawn(|| {

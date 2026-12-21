@@ -2,14 +2,23 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::platform::paths::Paths;
+use crate::runtime::{hub::Hub, move_lines};
 
 /// Gives each member a git worktree under `worktrees` in the data, on its own
 /// branch. Outside a git repository every member works in the root.
 pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
+    workdir_for(paths, name, None)
+}
+
+pub(crate) fn workdir_for(paths: &Paths, name: &str, hub: Option<&Hub>) -> PathBuf {
     let dir = paths.data.join("worktrees").join(name);
     if dir.exists() {
         // a move the last run left half done, before the member runs
-        if let Err(e) = crate::runtime::move_lines::recover_member(&paths.data, name) {
+        let recovered = match hub {
+            Some(hub) => hub.moves.recover_member(&paths.data, name, hub.stop_flag()),
+            None => move_lines::State::default().recover_member(&paths.data, name, &std::sync::atomic::AtomicBool::default()),
+        };
+        if let Err(e) = recovered {
             crate::log!("collab: @{name}'s interrupted move_lines: {e}");
         }
         return dir;

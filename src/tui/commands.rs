@@ -471,7 +471,7 @@ impl App {
                 self.agents[i].status = Status::NotStarted;
             }
             None => {
-                let dir = agents::workdir(&self.paths, name);
+                let dir = agents::workdir_for(&self.paths, name, Some(&self.hub));
                 let mut a = Agent::new(name, dir, None, None);
                 a.model = model.map(typed);
                 a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
@@ -730,7 +730,7 @@ impl App {
                 if !all {
                     self.cancel_model_choice(Some(i));
                 }
-                crate::runtime::grant::revoke(&self.agents[i].name);
+                crate::runtime::grant::revoke(&self.hub.moves, &self.agents[i].name);
                 self.hub.held_calls.clear(&self.agents[i].name);
                 if !all && self.agents[i].harness.features().billing == harness::Billing::Quota {
                     self.stop_antigravity_quota();

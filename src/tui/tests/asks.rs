@@ -3,9 +3,8 @@ use super::*;
 #[test]
 fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     use std::process::{Command, Stdio};
-    // allowed calls are kept per member name in the process: a name of
-    // its own, so a parallel test's turn end for alice revokes none here
     let mut app = App::offline(&["mover"]);
+    let moves = app.hub.moves.clone();
     // a program that reads its stdin to the end, as Claude Code does
     let mut reader = if cfg!(windows) { Command::new("findstr") } else { Command::new("cat") };
     if cfg!(windows) {
@@ -13,7 +12,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     }
     let mut child = reader.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "mover").unwrap()));
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_moves(child, stdin, "mover", moves.clone()).unwrap()));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
     // Claude Code 2.1.340's request, as a probe got it
     // the hook's mode comes in decision_reason (rules::MOVE_ASK)
@@ -23,7 +22,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
             "display_name": "Move Lines", "input": input, "decision_reason": format!("{}{hook}", crate::rules::MOVE_ASK),
             "decision_reason_type": "hook", "decision_reason_hook_event": "PreToolUse", "tool_use_id": call}});
         let name = app.agents[0].name.clone();
-        for e in crate::harness::claude::member_events(&name, None, m) {
+        for e in crate::harness::claude::member_events(&app.hub.moves, &name, None, m) {
             app.agent_event(0, e);
         }
     };
@@ -33,7 +32,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     crate::store::init_schema(&db).unwrap();
     let store = crate::store::Session::new(db).unwrap();
     let allowed = |call: &str, input: &serde_json::Value| {
-        let said = crate::runtime::move_lines::call_allowed(&store, data.path(), "mover", call, input, &input.to_string()).unwrap_err();
+        let said = moves.call_allowed(&store, data.path(), "mover", call, input, &input.to_string()).unwrap_err();
         said.starts_with("Bad arguments for move_lines")
     };
     // auto: no card, allowed once, for that input only
@@ -103,12 +102,12 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
         Err(e) => panic!("writing to the exited process: {e}"),
     });
     assert!(closed, "the exited process's pipe still had a reader after 100 ms");
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(gone, stdin, "mover").unwrap()));
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_moves(gone, stdin, "mover", moves.clone()).unwrap()));
     ask(&mut app, "q10", "toolu_tui_10", "auto");
     // the answer goes on Claude's stdin thread: its failed write withdraws
     // the allowance there, after ask returns
     let start = std::time::Instant::now();
-    while crate::runtime::move_lines::allowed("mover", "toolu_tui_10") {
+    while moves.allowed("mover", "toolu_tui_10") {
         assert!(start.elapsed() < Duration::from_secs(5), "the failed answer kept its allowance");
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -167,7 +166,7 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
         for (k, v) in reason.as_object().unwrap() {
             m["request"][k] = v.clone();
         }
-        for e in crate::harness::claude::member_events("planner", None, m) {
+        for e in crate::harness::claude::member_events(&app.hub.moves, "planner", None, m) {
             app.agent_event(0, e);
         }
     };
@@ -233,7 +232,7 @@ fn a_claude_member_adds_no_task_before_its_plan_s_approval() {
                 "subtype": "can_use_tool", "tool_name": "mcp__collab__task", "mcp_server": {"name": "collab", "source": "dynamic"},
                 "display_name": "Task", "input": {"title": "Split the parser", "claim": true}, "tool_use_id": format!("toolu_{request}"),
                 "decision_reason_type": "mode"}});
-            for e in crate::harness::claude::member_events("planner", None, m) {
+            for e in crate::harness::claude::member_events(&app.hub.moves, "planner", None, m) {
                 app.agent_event(0, e);
             }
             assert!(app.asks.is_empty(), "{started_in_plan}: no card");
@@ -430,7 +429,7 @@ fn each_card_shown_leaves_one_asks_row_with_its_answer() {
     );
     app.answer(true, false);
     // a Move Lines call in default mode is the one that shows a card
-    crate::runtime::move_lines::asked("alice", "v1", "toolu_v1", Some("default"));
+    app.hub.moves.asked("alice", "v1", "toolu_v1", Some("default"));
     app.agent_event(0, ask("v1", "mcp__collab__move_lines", "hook: move"));
     // drawn more than once: still one row each (Tern: tsp's
     // a_tern_card_drawn_again_keeps_one_asks_row)
@@ -589,7 +588,7 @@ fn a_move_lines_call_shows_in_the_stream_with_its_paths_and_range_not_its_guards
     let call = app.entries.iter().find(|e| matches!(e.kind, Kind::Tool(_))).expect("a Move Lines call is no quiet collab call");
     assert_eq!((call.text.as_str(), call.detail.as_str()), (line, ""));
     // the hook saw default too (claude::member_events keeps it so)
-    crate::runtime::move_lines::asked(&app.agents[0].name, "m1", "toolu_card_1", Some("default"));
+    app.hub.moves.asked(&app.agents[0].name, "m1", "toolu_card_1", Some("default"));
     app.agent_event(
         0,
         AgentEvent::Ask { request_id: "m1".into(), tool: "mcp__collab__move_lines".into(), input, suggestions: Value::Null, why: String::new() },

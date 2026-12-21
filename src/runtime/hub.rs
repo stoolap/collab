@@ -95,6 +95,7 @@ pub struct Hub {
     /// never waits for `state`.
     undone: Mutex<Vec<Undone>>,
     pub(crate) held_calls: held_calls::HeldCalls,
+    pub(crate) moves: Arc<super::move_lines::State>,
 }
 
 #[derive(Default)]
@@ -494,6 +495,7 @@ impl Hub {
             open_questions_version: AtomicU64::new(1),
             undone: Mutex::new(Vec::new()),
             held_calls: held_calls::HeldCalls::default(),
+            moves: Arc::default(),
         })
     }
 
@@ -1010,6 +1012,7 @@ impl Hub {
             self.stop();
         }
         // a person's MCP call or list a member's server waits on ends
+        self.moves.stop_all();
         crate::runtime::forward::stop_all();
         crate::mcp::procs::end_all();
         self.drained.notify_all();
@@ -1387,6 +1390,7 @@ impl Hub {
         self.api_spend.rename_member(old, new);
         // its MCP servers' processes are kept by its name
         crate::mcp::procs::end_member(old);
+        self.moves.revoke(old);
         st.board_ok = false;
         let to = |n: &mut String| {
             if n == old {
