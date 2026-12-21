@@ -18,16 +18,15 @@ const coverage = (distance: number) => Math.max(0, Math.min(1, .5 + distance));
 // The Collab logo is made only of circles. Rasterize those circles at the output size.
 // Keep the maskable background opaque and the logo inside the 80% safe circle.
 // A tile smaller than the size leaves a clear margin around it, as macOS icons have.
-// The logo's view box takes `mark` of the tile's width.
-export function installIcon(svg: string, brand: string, dark: string, size: number, maskable: boolean, tile = size, mark = .69) {
+export function installIcon(svg: string, brand: string, dark: string, size: number, maskable: boolean, tile = size) {
   const box = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   const circles = [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"\s*\/>/g)];
   if (!box || !circles.length || circles.length !== (svg.match(/<circle\b/g) ?? []).length) throw new Error("Expected the Collab circle logo.");
   const [, width, height] = box.map(Number);
   const center = size / 2;
-  const scale = tile * mark / Math.max(width, height);
+  const scale = tile * .69 / Math.max(width, height);
   const dots = circles.map(([, x, y, r]) => ({ x: (Number(x) - width / 2) * scale, y: (Number(y) - height / 2) * scale, r: Number(r) * scale }));
-  if (maskable && dots.some(dot => Math.hypot(dot.x, dot.y) + dot.r + 1 > tile * .4)) throw new Error("Collab logo exceeds the maskable safe area.");
+  if (dots.some(dot => Math.hypot(dot.x, dot.y) + dot.r + 1 > tile * .4)) throw new Error("Collab logo exceeds the maskable safe area.");
 
   const ink = rgb(brand), base = rgb(dark), top = rgb("#192c3c"), edge = rgb("#293f50");
   const stride = 1 + size * 4;

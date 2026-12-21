@@ -46,10 +46,9 @@ export function installIcons(svg: string) {
 }
 
 // The macOS app icon: Apple's 1024 px grid puts an 824 px tile in its middle.
-// The Dock shows it beside icons whose marks fill most of the tile: the dots take about 78% of it.
 export function installMacosIcon(svg: string) {
   const { brand, page } = installColors();
-  return installIcon(svg, brand, page.dark, 1024, false, 824, .92);
+  return installIcon(svg, brand, page.dark, 1024, false, 824);
 }
 
 export function installManifest(theme?: string) {
