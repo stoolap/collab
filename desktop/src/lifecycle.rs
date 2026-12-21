@@ -27,7 +27,6 @@ use crate::terminal::Wake;
 use crate::transport;
 
 const STACK: usize = 8 << 20;
-const RESTART: &str = "Reopen Collab to restart this project.";
 
 #[derive(Clone, Default)]
 pub struct Lifecycle(Arc<Mutex<State>>);
@@ -35,6 +34,7 @@ pub struct Lifecycle(Arc<Mutex<State>>);
 #[derive(Default)]
 struct State {
     phase: Phase,
+    generation: u64,
     control: Option<Control>,
     pending: Option<Pending>,
     stopped: Option<View>,
@@ -42,6 +42,23 @@ struct State {
     force_dialog: bool,
     #[cfg(test)]
     before_wait: Option<Box<dyn FnOnce() + Send>>,
+    #[cfg(test)]
+    before_restart: Option<Box<dyn FnOnce() + Send>>,
+    #[cfg(test)]
+    fail_shell_show: bool,
+}
+
+impl State {
+    fn begin_stop(&mut self) -> Result<Option<Control>, Phase> {
+        match self.phase {
+            Phase::Starting | Phase::Running => {
+                self.phase = Phase::Stopping;
+                self.pending = None;
+                Ok(self.control.clone())
+            }
+            phase => Err(phase),
+        }
+    }
 }
 
 struct Pending {
@@ -49,7 +66,7 @@ struct Pending {
     reply: Sender<&'static str>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
     #[default]
     Idle,
@@ -93,30 +110,16 @@ impl Lifecycle {
 
     /// Request a normal stop. A repeated request does not force the project to stop.
     pub fn stop(&self, window: &WebviewWindow) -> bool {
-        let control = match self.begin_stop() {
+        let control = match self.lock().begin_stop() {
             Ok(control) => control,
             Err(phase) => return phase == Phase::Stopping,
         };
-        transport::file_event(window, FileEvent::Close);
-        if let Some(control) = control {
-            control.stop();
-        }
+        signal_stop(window, control);
         true
     }
 
-    fn begin_stop(&self) -> Result<Option<Control>, Phase> {
-        let mut state = self.lock();
-        match state.phase {
-            Phase::Starting | Phase::Running => {
-                state.phase = Phase::Stopping;
-                state.pending = None;
-                Ok(state.control.clone())
-            }
-            phase => Err(phase),
-        }
-    }
-
     fn request_close(&self, window: &WebviewWindow, projects: &Projects) {
+        let generation = self.lock().generation;
         match projects.begin_hide(window.label()) {
             HideWarning::Accepted => hide(window, projects),
             HideWarning::Open => {}
@@ -124,15 +127,23 @@ impl Lifecycle {
                 let target = window.clone();
                 let lifecycle = self.clone();
                 close_dialog(window, CLOSE_TITLE, WINDOW_CLOSED, &[DialogChoice::KeepRunning, DialogChoice::Stop], move |choice| {
-                    let projects = target.state::<Projects>();
-                    let active = matches!(lifecycle.lock().phase, Phase::Starting | Phase::Running);
-                    let hide_project = active && choice == DialogChoice::KeepRunning;
-                    if projects.finish_warning(target.label(), hide_project) {
-                        hide(&target, &projects);
-                    } else if active && choice == DialogChoice::Stop && !projects.quitting() {
-                        lifecycle.stop(&target);
-                    }
+                    lifecycle.finish_close(&target, generation, choice);
                 });
+            }
+        }
+    }
+
+    fn finish_close(&self, window: &WebviewWindow, generation: u64, choice: DialogChoice) {
+        let projects = window.state::<Projects>();
+        let mut state = self.lock();
+        let active = state.generation == generation && matches!(state.phase, Phase::Starting | Phase::Running);
+        if projects.finish_warning(window.label(), active && choice == DialogChoice::KeepRunning) {
+            hide(window, &projects);
+        } else if active && choice == DialogChoice::Stop && !projects.quitting() {
+            let stop = state.begin_stop();
+            drop(state);
+            if let Ok(control) = stop {
+                signal_stop(window, control);
             }
         }
     }
@@ -236,7 +247,36 @@ impl Lifecycle {
         state.stopped = Some(View::stopped(error.to_string()));
     }
 
-    fn run(&self, window: &WebviewWindow, paths: Paths) -> io::Result<End> {
+    fn run(&self, window: &WebviewWindow, paths: Paths) -> io::Result<()> {
+        let mut page = "live.html".to_owned();
+        loop {
+            if matches!(self.run_once(window, &paths, &page)?, End::Close) {
+                return Ok(());
+            }
+            let generation = {
+                let mut state = self.lock();
+                if state.phase == Phase::Stopping || window.try_state::<Projects>().is_some_and(|projects| projects.quitting()) {
+                    return Ok(());
+                }
+                state.phase = Phase::Starting;
+                state.control = None;
+                state.generation = state.generation.checked_add(1).ok_or_else(|| io::Error::other("No Collab page generations remain"))?;
+                state.generation
+            };
+            transport::restart_page(window, generation)?;
+            navigate(window, "shell.html")?;
+            #[cfg(test)]
+            {
+                let before_restart = self.lock().before_restart.take();
+                if let Some(before_restart) = before_restart {
+                    before_restart();
+                }
+            }
+            page = format!("live.html?generation={generation}");
+        }
+    }
+
+    fn run_once(&self, window: &WebviewWindow, paths: &Paths, page: &str) -> io::Result<End> {
         let names = paths.members();
         if let Some(name) = names.iter().find(|name| !valid_name(name)) {
             return Err(io::Error::other(format!("Invalid member name: {name}")));
@@ -262,7 +302,7 @@ impl Lifecycle {
             }
             match prepared.start(InstanceScreen::Plain(answers.decisions())) {
                 Ok(instance) => {
-                    if let Err(error) = crate::recent::opened(&paths) {
+                    if let Err(error) = crate::recent::opened(paths) {
                         eprintln!("Could not save the recent Collab project: {error}");
                     }
                     let control = instance.control();
@@ -279,7 +319,7 @@ impl Lifecycle {
                         transport::file_event(window, FileEvent::Close);
                         return self.await_close(window, &control, instance.stop().map(|_| End::Close));
                     }
-                    if let Err(error) = navigate(window, "live.html") {
+                    if let Err(error) = navigate(window, page) {
                         return self.await_close(window, &control, instance.stop().and(Err(error)));
                     }
                     #[cfg(test)]
@@ -297,7 +337,13 @@ impl Lifecycle {
                     }
                     let need = error.downcast::<NeedsDecision>()?;
                     let question = Question::new(need, &paths.root);
-                    let Some(code) = self.ask(question.view.clone()) else { return Ok(End::Close) };
+                    let Some(code) = self.ask(question.view.clone(), |id| {
+                        if page != "live.html" {
+                            show_shell(window, Some((self.clone(), id)));
+                        }
+                    }) else {
+                        return Ok(End::Close);
+                    };
                     if code == "exit" {
                         return Ok(End::Close);
                     }
@@ -312,15 +358,15 @@ impl Lifecycle {
             && error.kind() == io::ErrorKind::TimedOut
         {
             self.lock().stopped = Some(View::stopped(error.to_string()));
-            show_stopped(window);
+            show_shell(window, None);
             control.wait_for_cleanup();
         }
         result
     }
 
-    fn ask(&self, mut view: View) -> Option<&'static str> {
+    fn ask(&self, mut view: View, on_pending: impl FnOnce(u64)) -> Option<&'static str> {
         let (reply, answer) = channel();
-        {
+        let id = {
             let mut state = self.lock();
             state.control = None;
             if state.phase == Phase::Stopping {
@@ -329,11 +375,20 @@ impl Lifecycle {
             state.last_id += 1;
             view.id = state.last_id;
             state.pending = Some(Pending { view, reply });
-        }
+            state.last_id
+        };
+        on_pending(id);
         answer.recv().ok()
     }
 
-    fn finish(&self, window: &WebviewWindow, result: io::Result<End>) {
+    fn cancel_prompt(&self, id: u64) {
+        let mut state = self.lock();
+        if state.pending.as_ref().is_some_and(|pending| pending.view.id == id) {
+            let _ = state.begin_stop();
+        }
+    }
+
+    fn finish(&self, window: &WebviewWindow, result: io::Result<()>) {
         transport::file_event(window, FileEvent::Close);
         let (quitting, close) = {
             let mut state = self.lock();
@@ -342,7 +397,7 @@ impl Lifecycle {
             state.pending = None;
             state.force_dialog = false;
             let timed_out = result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
-            let close = matches!(result, Ok(End::Close));
+            let close = result.is_ok();
             if quitting
                 && timed_out
                 && let Err(error) = &result
@@ -351,8 +406,7 @@ impl Lifecycle {
             }
             state.phase = Phase::Stopped;
             state.stopped = Some(View::stopped(match result {
-                Ok(End::Restart) => RESTART.into(),
-                Ok(End::Close) => "The project is no longer running.".into(),
+                Ok(()) => "The project is no longer running.".into(),
                 Err(error) => error.to_string(),
             }));
             (quitting, close)
@@ -365,7 +419,7 @@ impl Lifecycle {
             if close {
                 close_window(window);
             } else {
-                show_stopped(window);
+                show_shell(window, None);
             }
         }
     }
@@ -377,6 +431,13 @@ fn release_project(window: &WebviewWindow) {
     }
 }
 
+fn signal_stop(window: &WebviewWindow, control: Option<Control>) {
+    transport::file_event(window, FileEvent::Close);
+    if let Some(control) = control {
+        control.stop();
+    }
+}
+
 pub(crate) fn close_window(window: &WebviewWindow) {
     transport::retire(window);
     if let Err(error) = window.destroy() {
@@ -384,26 +445,37 @@ pub(crate) fn close_window(window: &WebviewWindow) {
     }
 }
 
-fn show_stopped(window: &WebviewWindow) {
+fn show_shell(window: &WebviewWindow, pending: Option<(Lifecycle, u64)>) {
     let target = window.clone();
+    let startup = pending.clone();
     if let Err(error) = window.run_on_main_thread(move || {
         let projects = target.try_state::<Projects>();
         if projects.as_ref().is_some_and(|projects| projects.quitting()) {
             return;
         }
-        if target.url().is_ok_and(|url| url.path() != "/shell.html")
-            && let Err(error) = navigate(&target, "shell.html")
-        {
-            eprintln!("Could not show the stopped Collab window: {error}");
-        }
-        if let Some(projects) = projects
-            && let Err(error) = projects.show_if_hidden(&target)
-        {
-            eprintln!("Could not show the stopped Collab window: {error}");
-            close_window(&target);
+        let shown = (|| {
+            if target.url().is_ok_and(|url| url.path() != "/shell.html") {
+                navigate(&target, "shell.html")?;
+            }
+            #[cfg(test)]
+            if startup.as_ref().is_some_and(|(lifecycle, _)| lifecycle.lock().fail_shell_show) {
+                return Err(io::Error::other("fixture shell reveal failure"));
+            }
+            projects.map_or(Ok(()), |projects| projects.show_if_hidden(&target).map_err(io::Error::other))
+        })();
+        if let Err(error) = shown {
+            eprintln!("Could not show the Collab project window: {error}");
+            if let Some((lifecycle, id)) = startup {
+                lifecycle.cancel_prompt(id);
+            } else {
+                close_window(&target);
+            }
         }
     }) {
-        eprintln!("Could not show the stopped Collab window: {error}");
+        eprintln!("Could not show the Collab project shell: {error}");
+        if let Some((lifecycle, id)) = pending {
+            lifecycle.cancel_prompt(id);
+        }
     }
 }
 
@@ -491,7 +563,7 @@ fn close_dialog(window: &WebviewWindow, title: &str, message: &str, actions: &'s
     });
 }
 
-fn guarded(run: impl FnOnce() -> io::Result<End>) -> io::Result<End> {
+fn guarded(run: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)).unwrap_or_else(|panic| Err(io::Error::other(panic_text(&*panic))))
 }
 

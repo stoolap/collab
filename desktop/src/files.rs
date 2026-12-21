@@ -168,7 +168,7 @@ fn work(transport: &Transport, index: usize) {
         let active = || live(&transport.lock());
         let commit = |from: &Path, to: &Path| {
             #[cfg(test)]
-            fixture::pause(FileOperation::Save);
+            fixture::pause(FileOperation::Save, false);
             let current = transport.lock();
             if !live(&current) {
                 return Err(io::ErrorKind::ConnectionAborted.into());
@@ -177,7 +177,7 @@ fn work(transport: &Transport, index: usize) {
         };
         let finish_upload = || {
             #[cfg(test)]
-            fixture::pause(FileOperation::Upload);
+            fixture::pause(FileOperation::Upload, false);
             let mut current = transport.lock();
             if !live(&current) {
                 return false;
@@ -185,6 +185,8 @@ fn work(transport: &Transport, index: usize) {
             current.files.slots[index].current = None;
             true
         };
+        #[cfg(test)]
+        fixture::pause(operation, true);
         let result = service.request(operation, body, active, commit, finish_upload);
         let mut current = transport.lock();
         let active = live(&current);
@@ -270,6 +272,7 @@ pub(crate) mod fixture {
 
     struct Barrier {
         operation: FileOperation,
+        before_request: bool,
         ready: Sender<()>,
         resume: Receiver<()>,
     }
@@ -277,16 +280,24 @@ pub(crate) mod fixture {
     static BARRIER: Mutex<Option<Barrier>> = Mutex::new(None);
 
     pub fn hold(operation: FileOperation) -> (Receiver<()>, Sender<()>) {
+        hold_at(operation, false)
+    }
+
+    pub fn hold_request(operation: FileOperation) -> (Receiver<()>, Sender<()>) {
+        hold_at(operation, true)
+    }
+
+    fn hold_at(operation: FileOperation, before_request: bool) -> (Receiver<()>, Sender<()>) {
         let (ready, waiting) = channel();
         let (resume, held) = channel();
-        *BARRIER.lock().unwrap() = Some(Barrier { operation, ready, resume: held });
+        *BARRIER.lock().unwrap() = Some(Barrier { operation, before_request, ready, resume: held });
         (waiting, resume)
     }
 
-    pub(super) fn pause(operation: FileOperation) {
+    pub(super) fn pause(operation: FileOperation, before_request: bool) {
         let barrier = {
             let mut barrier = BARRIER.lock().unwrap();
-            if barrier.as_ref().is_none_or(|b| b.operation != operation) {
+            if barrier.as_ref().is_none_or(|b| b.operation != operation || b.before_request != before_request) {
                 return;
             }
             barrier.take().unwrap()

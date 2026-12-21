@@ -44,6 +44,7 @@ pub(crate) struct Transport {
 #[derive(Default)]
 pub(crate) struct Current {
     pub(crate) id: u64,
+    generation: u64,
     connection: Option<Connection>,
     abandoned_bytes: usize,
     pub(crate) files: files::State,
@@ -107,13 +108,17 @@ fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static s
 }
 
 #[tauri::command]
-fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>) -> Result<files::Connected, String> {
+fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
     let workspace = authorize(&window)?;
     let transport = &workspace.transport;
     if transport.attach.is_none() {
         return Err(CLOSED.into());
     }
     let mut state = transport.lock();
+    // A late connect from the old page must not retire the new connection.
+    if generation.unwrap_or("0").parse() != Ok(state.generation) {
+        return Err(CLOSED.into());
+    }
     let (peer, terminal, wake) = Peer::new(channel).map_err(|err| err.to_string())?;
     state.retire();
     state.connection = Some(Connection { peer, pending: Some((terminal, wake)), attachment_stopped });
@@ -189,6 +194,14 @@ pub(crate) fn retire(window: &WebviewWindow) {
     if let Some(workspace) = workspace(window) {
         workspace.transport.lock().retire();
     }
+}
+
+pub(crate) fn restart_page(window: &WebviewWindow, generation: u64) -> std::io::Result<()> {
+    let workspace = workspace(window).ok_or_else(|| std::io::Error::other(CLOSED))?;
+    let mut state = workspace.transport.lock();
+    state.retire();
+    state.generation = generation;
+    Ok(())
 }
 
 #[tauri::command]
@@ -601,6 +614,7 @@ mod tests {
             assert!(can_navigate(&url, windows, true));
             assert!(!can_navigate(&url, app_origin(true, true), true));
         }
+        assert!(can_navigate(&"http://tauri.localhost/live.html?generation=1".parse().unwrap(), windows, true));
         for other in [
             "https://tauri.localhost/shell.html",
             "http://tauri.localhost:8080/shell.html",

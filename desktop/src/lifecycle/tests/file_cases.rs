@@ -200,6 +200,46 @@ pub(super) fn check_own_file(window: &WebviewWindow, content: &str, id: u64) {
     );
 }
 
+pub(super) fn hold_restart_save(window: &WebviewWindow, id: u64) -> Sender<()> {
+    // Hold the old request outside ProjectFiles' write lock so shutdown can pass it.
+    let (waiting, resume) = fixture::hold_request(FileOperation::Save);
+    eval(
+        window,
+        "restart-save-pending",
+        &format!(
+            "const read = await post('/file', {{path: 'notes.txt'}}, {{}}, {id});
+             await post('/file-save', {{path: 'notes.txt', base: read.headers.get('x-collab-version'), text: 'stale'}}, {{}}, {id});"
+        ),
+    );
+    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
+    resume
+}
+
+pub(super) fn check_restarted_files(window: &WebviewWindow, root: &Path, old: u64) {
+    until(|| fixture::idle(window, "/file-save"));
+    assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "first window");
+    let transport = &transport::workspace(window).unwrap().transport;
+    let current = transport.lock().id;
+    js(
+        window,
+        "obsolete-restart-page",
+        &format!(
+            "const invoke = window.__TAURI_INTERNALS__.invoke;
+             const channel = '__CHANNEL__:' + window.__TAURI_INTERNALS__.transformCallback(() => {{}});
+             check(await invoke('terminal_connect', {{channel, attachmentStopped: channel}}).then(() => false, () => true), 'old connect');
+             check(await invoke('terminal_ack', {{id:{old}, count:0}}).then(() => false, () => true), 'old ack');
+             await invoke('terminal_disconnect', {{id:{old}}});
+             check((await post('/file', {{path: 'notes.txt'}}, {{}}, {old})).status === 403, 'old file grant');"
+        ),
+    );
+    assert!(transport.lock().live(current), "a late request retired the new channel");
+    check_own_file(window, "first window", current);
+    window.reload().unwrap();
+    until(|| transport.lock().id > current);
+    let reloaded = transport.lock().id;
+    check_own_file(window, "first window", reloaded);
+}
+
 fn js(window: &WebviewWindow, marker: &str, test: &str) {
     eval(window, marker, test);
     success(window, marker);

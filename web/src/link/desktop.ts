@@ -43,7 +43,8 @@ export class DesktopLink {
     };
     const attachmentStopped = new Channel<null>();
     attachmentStopped.onmessage = () => { if (this.#session === session) this.events.attachmentStopped?.(); };
-    void invoke<Connected>("terminal_connect", { channel: session.channel, attachmentStopped }).then(({ id, files }) => {
+    const generation = new URLSearchParams(window.location.search).get("generation");
+    void invoke<Connected>("terminal_connect", { channel: session.channel, attachmentStopped, generation }).then(({ id, files }) => {
       if (this.#session !== session) return invoke("terminal_disconnect", { id }).catch(() => {});
       session.id = id;
       // Check an idle link too: an interrupted WebView callback can leave a gap in channel delivery.

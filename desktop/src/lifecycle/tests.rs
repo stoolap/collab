@@ -44,7 +44,7 @@ fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_quest
     lifecycle.lock().phase = Phase::Starting;
     let wait = || {
         let lifecycle = lifecycle.clone();
-        thread::spawn(move || lifecycle.ask(Question::new(NeedsDecision::Setup, Path::new("/project")).view))
+        thread::spawn(move || lifecycle.ask(Question::new(NeedsDecision::Setup, Path::new("/project")).view, |_| {}))
     };
     let first = wait();
     until(|| lifecycle.view().is_some());
@@ -55,7 +55,9 @@ fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_quest
     let second = wait();
     until(|| lifecycle.view().is_some_and(|view| view.id == 2));
     assert!(lifecycle.answer(1, "claude").is_err());
-    assert!(matches!(lifecycle.begin_stop(), Ok(None)));
+    lifecycle.cancel_prompt(1);
+    assert_eq!(lifecycle.view().unwrap().id, 2);
+    assert!(matches!(lifecycle.lock().begin_stop(), Ok(None)));
     assert_eq!(second.join().unwrap(), None);
     assert!(lifecycle.answer(2, "claude").is_err());
     assert_eq!(wait().join().unwrap(), None, "a stop before a question must not wait for an answer");
@@ -114,7 +116,18 @@ fn opens_the_three_choices_and_starts_one_local_group() {
         return;
     }
     let cli = build_cli();
-    for case in ["normal", "restart", "decision-close", "error", "pair"] {
+    for case in [
+        "normal",
+        "restart-conflict",
+        "restart-decision",
+        "restart-quit",
+        "restart-stale-stop",
+        "restart-stale-keep",
+        "restart-reveal-failed",
+        "decision-close",
+        "error",
+        "pair",
+    ] {
         run_case(case, &cli);
     }
 }
@@ -272,7 +285,9 @@ fn project_process(project: PathBuf) {
     let exit_code = app.run_return(move |app, event| {
         match &event {
             tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(label),
-            tauri::RunEvent::ExitRequested { code, api, .. } if case == "pair" => app.state::<Projects>().exit_requested(app, *code, api),
+            tauri::RunEvent::ExitRequested { code, api, .. } if matches!(case.as_str(), "pair" | "restart-quit") => {
+                app.state::<Projects>().exit_requested(app, *code, api);
+            }
             _ => {}
         }
         if !matches!(event, tauri::RunEvent::Ready) {
@@ -305,19 +320,15 @@ fn project_process(project: PathBuf) {
                     assert!(!Paths::near(&project).unwrap().sock.exists());
                     return;
                 }
-                choose_startup(&window, &lifecycle, &project, case == "normal");
+                choose_startup(&window, &lifecycle, &project, "skip", case == "normal");
                 let paths = Paths::near(&project).unwrap();
                 until(|| paths.sock.exists() && lifecycle.lock().phase == Phase::Running && window.url().is_ok_and(|url| url.path() == "/live.html"));
                 let status = Command::new(&cli).arg("status").current_dir(&project).stdin(Stdio::null()).output().unwrap();
                 assert!(status.status.success(), "{:?}", status);
                 assert!(String::from_utf8_lossy(&status.stdout).starts_with("collab runs for "), "{status:?}");
                 assert!(tcp_listeners().is_empty());
-                if case == "restart" {
-                    submit(&window, "/restart");
-                    until(|| lifecycle.view().is_some_and(|view| view.id == 0) && window.url().is_ok_and(|url| url.path() == "/shell.html"));
-                    assert_eq!(serde_json::to_value(lifecycle.view().unwrap()).unwrap()["message"], RESTART);
-                    assert!(UnixStream::connect(&paths.sock).is_err(), "the member socket still accepts connections");
-                    screenshot(&window, "stopped", "document.getElementById('connection-title')?.textContent === 'Collab stopped'");
+                if case.starts_with("restart-") {
+                    restart_gap(&app, &window, &lifecycle, &paths, &case);
                     return;
                 }
                 if case == "normal" {
@@ -345,7 +356,7 @@ fn project_process(project: PathBuf) {
                 if case == "normal" {
                     window.close().unwrap();
                     until(|| warning_dialog(&app, Some(gtk::ResponseType::Reject)));
-                } else if case != "pair" && !lifecycle.stop(&window) {
+                } else if !matches!(case.as_str(), "pair" | "restart-quit" | "restart-reveal-failed") && !lifecycle.stop(&window) {
                     window.close().unwrap();
                 }
             } else {
@@ -363,8 +374,84 @@ fn project_process(project: PathBuf) {
     fs::write(PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("returned"), b"").unwrap();
 }
 
-fn choose_startup(window: &WebviewWindow, lifecycle: &Lifecycle, project: &Path, shots: bool) {
-    for (id, code, scene) in [(1, "claude", "setup"), (2, "shared", "first-commit"), (3, "skip", "trust")] {
+fn restart_gap(app: &tauri::AppHandle, window: &WebviewWindow, lifecycle: &Lifecycle, paths: &Paths, case: &str) {
+    let (reached, gap) = channel();
+    let (release, blocked) = channel();
+    lifecycle.lock().before_restart = Some(Box::new(move || {
+        reached.send(()).unwrap();
+        blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+    }));
+    page_shows(window, "restart-before", r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')"#);
+    window.close().unwrap();
+    let stale_response = match case {
+        "restart-stale-stop" => Some(gtk::ResponseType::Reject),
+        "restart-stale-keep" => Some(gtk::ResponseType::Accept),
+        _ => None,
+    };
+    if stale_response.is_some() {
+        until(|| warning_dialog(app, None));
+    } else {
+        until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
+        until(|| !window.is_visible().unwrap());
+    }
+    submit(window, "/restart");
+    gap.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(UnixStream::connect(&paths.sock).is_err(), "the old instance still owns its socket");
+    if case == "restart-quit" {
+        app.exit(0);
+        until(|| lifecycle.lock().phase == Phase::Stopping);
+        release.send(()).unwrap();
+        until(|| lifecycle.lock().phase == Phase::Stopped);
+        assert!(!paths.sock.exists());
+    } else if case == "restart-reveal-failed" {
+        let ui = app.clone();
+        app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(None)).unwrap()).unwrap();
+        until(|| app.get_webview_window("project-1").is_some());
+        lifecycle.lock().fail_shell_show = true;
+        release.send(()).unwrap();
+        until(|| lifecycle.lock().phase == Phase::Stopped && app.get_webview_window(window.label()).is_none());
+        assert!(lifecycle.lock().pending.is_none());
+        assert!(!paths.sock.exists());
+        reopen(app, &paths.root);
+        until(|| app.get_webview_window("project-2").is_some());
+        let retry = app.get_webview_window("project-2").unwrap();
+        let workspace = transport::workspace(&retry).unwrap();
+        until(|| workspace.lifecycle.stop(&retry));
+        until(|| app.get_webview_window("project-2").is_none());
+        app.exit(0);
+    } else if case == "restart-decision" || stale_response.is_some() {
+        release.send(()).unwrap();
+        until(|| lifecycle.view().is_some_and(|view| view.id == 4) && window.is_visible().unwrap());
+        if let Some(response) = stale_response {
+            assert!(warning_dialog(app, Some(response)));
+            assert!(window.is_visible().unwrap());
+            assert_eq!(lifecycle.view().unwrap().id, 4);
+            let projects = app.state::<Projects>();
+            assert!(matches!(projects.begin_hide(window.label()), HideWarning::Needed), "the stale warning must clear without accepting it");
+            projects.finish_warning(window.label(), false);
+        } else {
+            screenshot(window, "restart-decision", "document.getElementById('connection-title')?.textContent === 'Review repository trust'");
+        }
+        assert!(lifecycle.answer(3, "skip").is_err());
+    } else {
+        let (hub, server) = collab::runtime::server::start(paths).unwrap();
+        release.send(()).unwrap();
+        until(|| lifecycle.lock().phase == Phase::Stopped && window.is_visible().unwrap());
+        page_shows(window, "restart-conflict", "document.getElementById('connection-message')?.textContent.includes('already running for')");
+        screenshot(window, "restart-conflict", "document.getElementById('connection-title')?.textContent === 'Collab stopped'");
+        drop(hub);
+        server.close().unwrap();
+        reopen(app, &paths.root);
+        until(|| app.get_webview_window("project-1").is_some());
+        let retry = app.get_webview_window("project-1").unwrap();
+        let retry_state = transport::workspace(&retry).unwrap();
+        until(|| retry_state.lifecycle.stop(&retry));
+        until(|| app.get_webview_window("project-1").is_none());
+    }
+}
+
+fn choose_startup(window: &WebviewWindow, lifecycle: &Lifecycle, project: &Path, trust: &str, shots: bool) {
+    for (id, code, scene) in [(1, "claude", "setup"), (2, "shared", "first-commit"), (3, trust, "trust")] {
         until(|| lifecycle.view().is_some_and(|view| view.id == id));
         if shots {
             screenshot(window, scene, &format!("document.querySelector('[data-code={code}]')"));
@@ -381,9 +468,9 @@ fn choose_startup(window: &WebviewWindow, lifecycle: &Lifecycle, project: &Path,
 
 fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: &WebviewWindow, two: &Lifecycle, case_dir: &Path) {
     until(|| two.view().is_some_and(|view| view.id == 1));
-    choose_startup(first, one, project, false);
+    choose_startup(first, one, project, "trust", false);
     assert_eq!(two.view().unwrap().id, 1, "the first window answered the second window's question");
-    choose_startup(second, two, &project.with_file_name("other project"), false);
+    choose_startup(second, two, &project.with_file_name("other project"), "skip", false);
 
     file_cases::check_own_file(first, "first window", 1);
     file_cases::check_own_file(second, "second window", 1);
@@ -457,6 +544,43 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     submit(first, "/clear");
     page_shows(first, "after-clear", &visible("Cleared: every member starts a new conversation"));
     isolated();
+    let first_control = one.lock().control.clone().unwrap();
+    let paused_save = file_cases::hold_restart_save(first, id);
+    first.close().unwrap();
+    until(|| !first.is_visible().unwrap());
+    submit(first, "/restart");
+    let started_restart = Instant::now();
+    until(|| {
+        let live = transport::workspace(first).is_some_and(|workspace| {
+            let state = workspace.transport.lock();
+            state.id > id && state.live(state.id)
+        });
+        if !live && started_restart.elapsed() >= Duration::from_secs(7) {
+            let phase = one.lock().phase;
+            panic!(
+                "hidden restart did not attach: phase {phase:?}, status {:?}, view {}, URL {:?}, connection {}",
+                first_control.status(),
+                serde_json::json!(one.view()),
+                first.url(),
+                transport::workspace(first).unwrap().transport.lock().id,
+            );
+        }
+        live
+    });
+    assert!(!first.is_visible().unwrap(), "a clean restart showed a hidden window");
+    assert!(one.is_running());
+    isolated();
+    paused_save.send(()).unwrap();
+    file_cases::check_restarted_files(first, &projects[0].root, id);
+    reopen(app, project);
+    until(|| first.is_visible().unwrap());
+    let dock = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')"#;
+    page_shows(first, "restart-in-place", dock);
+    screenshot(first, "restart-in-place", dock);
+    assert_eq!(first.inner_size().unwrap(), size);
+    assert_eq!(first.outer_position().unwrap(), position);
+    assert_eq!(app.webview_windows().len(), 2);
+
     submit(first, "/quit");
     until(|| app.get_webview_window(first.label()).is_none());
     isolated();

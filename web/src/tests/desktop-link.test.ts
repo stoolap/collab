@@ -6,9 +6,9 @@ import { projectFiles } from "../link/files";
 const ipc = vi.hoisted(() => ({ invoke: vi.fn(), convertFileSrc: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, ...ipc }));
 
-const fixture = (files?: { text: number; image: number }) => {
+const fixture = (files?: { text: number; image: number }, search = "") => {
   vi.useFakeTimers();
-  vi.stubGlobal("window", { __TAURI_INTERNALS__: {} });
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, location: { search } });
   vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn() });
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 16));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
@@ -25,6 +25,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
   ipc.invoke.mockReset();
   ipc.convertFileSrc.mockReset();
+});
+
+test("the replacement page sends its generation only when it connects", async () => {
+  const { link } = fixture(undefined, "?generation=3");
+  await vi.dynamicImportSettled();
+  expect(ipc.invoke).toHaveBeenCalledWith("terminal_connect", expect.objectContaining({ generation: "3" }));
+  link.dispose();
 });
 
 test("a recorded scene keeps every frame and batches its delivery count, not its bytes", async () => {
