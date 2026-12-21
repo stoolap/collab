@@ -675,7 +675,7 @@ impl Brand {
 
 pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     if let Some(session) = session {
-        return tern(session, check_routes, std::env::var_os("TERN_TSP_RECORD").is_some());
+        return tern(session, check_routes, crate::platform::run::get().recording);
     }
     let mut term = ratatui::try_init()?;
     let mut out = io::stdout();

@@ -92,7 +92,7 @@ pub(super) fn start(l: &Launch, ix: usize, events: &Sender<(usize, AgentEvent)>)
             .map(PathBuf::from),
         _ => None,
     };
-    start_with(cmd, l, &crate::platform::paths::exe()?, old_dir, ix, events)
+    start_with(cmd, l, &crate::platform::run::get().cli, old_dir, ix, events)
 }
 
 fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>, ix: usize, events: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {

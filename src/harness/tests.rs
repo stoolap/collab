@@ -182,3 +182,27 @@ fn a_member_builds_under_build_dir_unless_its_own_or_collab_s_environment_names_
     assert_eq!(target_for(data, "bob", false), Some(root.join("bob").join("target")));
     assert_ne!(ann, root.join("bob").join("target"));
 }
+
+/// The hook runs the CLI given at start, with no `collab` on PATH and with
+/// an old one on it.
+#[cfg(unix)]
+#[test]
+fn a_hook_runs_the_given_cli_whatever_path_holds() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir().unwrap();
+    let script = |dir: &str, said: &str| {
+        let dir = root.path().join(dir);
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("collab");
+        std::fs::write(&file, format!("#!/bin/sh\necho {said}\n")).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        dir
+    };
+    let given = script("bundle", "given").join("collab");
+    let old = script("old", "old");
+    let hook = hook_command(&given, root.path(), "ann");
+    for path in [root.path().join("empty"), old] {
+        let out = Command::new("/bin/sh").arg("-c").arg(&hook).env("PATH", &path).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "given\n", "PATH={}", path.display());
+    }
+}

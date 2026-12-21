@@ -423,6 +423,13 @@ fn main() -> ExitCode {
         unsafe { std::env::remove_var(tui::ResumeToken::ENV) };
         tui::ResumeToken::new(value)
     });
+    // The runtime reads how it runs from this value, not from the environment.
+    match collab::platform::run::Run::from_env() {
+        Ok(run) => {
+            run.state();
+        }
+        Err(e) => return exit(Err(e)),
+    }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     // A command's arguments are not collab flags. Keep their original bytes.
     if let [cmd, rest @ ..] = args.as_slice()

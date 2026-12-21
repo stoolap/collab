@@ -489,6 +489,7 @@ fn inbox_head_fixture() {
     } else {
         let mut app = staged("message").unwrap();
         app.tern = true;
+        crate::platform::run::Run::from_env().unwrap().state();
         let (mut session, _) = super::super::connect_counted().expect("run in a Tern pane");
         let sf = session.open(SurfaceOptions::screen()).unwrap();
         session.stylesheet(sf, "collab", Some(SHEET)).unwrap();

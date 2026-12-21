@@ -1114,7 +1114,7 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
 /// Opens a sign-in `Address` in a browser when this machine has a screen.
 /// Call on a worker thread. Do not pass a pasted return address here.
 pub(in crate::harness) fn open(url: &str, stop: &AtomicBool) -> bool {
-    let Some(mut cmd) = opener(url) else { return false };
+    let Some(mut cmd) = opener(url, crate::platform::run::get().display) else { return false };
     let null = std::process::Stdio::null;
     open_with(cmd.stdin(null()).stdout(null()).stderr(null()), stop, Duration::from_secs(2))
 }

@@ -75,7 +75,7 @@ impl App {
             "/login" if rest == "others" => match crate::platform::paths::collab_home() {
                 Ok(home) => {
                     self.cancel_model_choice(None);
-                    self.other_endpoints = Some(other_endpoints::Window::new(home, self.tern && std::env::var_os("TERN_TSP_RECORD").is_some()));
+                    self.other_endpoints = Some(other_endpoints::Window::new(home, self.tern && crate::platform::run::get().recording));
                 }
                 Err(error) => self.error(error.to_string()),
             },

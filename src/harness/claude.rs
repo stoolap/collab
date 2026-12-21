@@ -145,7 +145,7 @@ user its progress from that output. ";
 /// a resumed session keeps as it began: its settings, system prompt and
 /// tool list, not its model, effort or what is only shown.
 pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, Option<Blocked>)> {
-    let exe = crate::platform::paths::exe()?;
+    let exe = &crate::platform::run::get().cli;
     let set = tool_set(l);
     let questions = set.is_some();
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!(server)];
@@ -164,7 +164,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // a side question's fork runs none; a skill's description cut at 500
     // characters, when to use it, in every call's prefix: a person's own
     // skill is whole, a long bundled one is cut
-    let mut hook = hook_command(&exe, &l.paths.data, l.name);
+    let mut hook = hook_command(exe, &l.paths.data, l.name);
     if server == "--btw" {
         hook.push_str(" --btw");
     }
@@ -1686,6 +1686,33 @@ mod tests {
             assert!(malformed || elapsed >= EXIT_GRACE, "normal EOF killed the process before its exit grace");
             assert!(status.is_some(), "the UI received the event before the child was reaped");
         }
+    }
+
+    #[test]
+    fn the_claude_member_starts_the_stated_cli_for_its_server_and_hook() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        let l = Launch {
+            name: "alice",
+            dir: root.path(),
+            paths: &paths,
+            model: None,
+            effort: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "place",
+            mode: "plan",
+            edits: false,
+            group: None,
+            hub: None,
+        };
+        let (cmd, ..) = command(&l, "--managed").unwrap();
+        let after = |flag| serde_json::from_str::<Value>(cmd.get_args().skip_while(|a| *a != flag).nth(1).unwrap().to_str().unwrap()).unwrap();
+        let cli = &crate::platform::run::get().cli;
+        assert_eq!(after("--mcp-config")["mcpServers"]["collab"]["command"], cli.to_str().unwrap());
+        let hook = &after("--settings")["hooks"]["PreToolUse"][0]["hooks"][0]["command"];
+        assert_eq!(hook, &crate::harness::hook_command(cli, &paths.data, "alice"));
     }
 
     #[test]

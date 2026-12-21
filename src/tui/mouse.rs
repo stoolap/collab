@@ -18,7 +18,7 @@ pub(super) fn left(kind: MouseEventKind) -> bool {
 }
 
 pub(super) fn capture() -> bool {
-    std::env::var_os("COLLAB_MOUSE").is_none_or(|v| v != "0")
+    crate::platform::run::get().mouse
 }
 
 impl<T: Clone + Eq> Mouse<T> {

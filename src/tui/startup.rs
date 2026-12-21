@@ -480,7 +480,7 @@ impl App {
 
     pub(super) fn run<W: io::Write>(&mut self, term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>, rx: &Receiver<Ev>) -> io::Result<()> {
         // in tern, what collab waits on shows in its tab, inbox and Agents widget
-        let tern = std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "tern");
+        let tern = crate::platform::run::get().tern;
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), StatusMsg::default());
         // the last events changed nothing drawn: the next frame waits for
         // the tick, not the same frame drawn again

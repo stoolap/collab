@@ -86,7 +86,7 @@ impl App {
 impl Link {
     pub(super) fn new(terminal: bool, restart: Option<RestartState>) -> Self {
         let interrupt = terminal.then(crate::mcp::stdio::Interrupt::catch);
-        let recording = !terminal && std::env::var_os("TERN_TSP_RECORD").is_some();
+        let recording = !terminal && crate::platform::run::get().recording;
         Self {
             inbox: WebScreenInbox::default(),
             server: None,
@@ -191,7 +191,7 @@ impl Link {
         let address = format!("http://127.0.0.1:{port}/");
         let code = server.pairing_code()?;
         let code = format!("{} {}", &code[..3], &code[3..]);
-        let forwarding = remote().then(|| format!("ssh -L 127.0.0.1:{port}:127.0.0.1:{port} YOUR_SERVER"));
+        let forwarding = crate::platform::run::get().remote.then(|| format!("ssh -L 127.0.0.1:{port}:127.0.0.1:{port} YOUR_SERVER"));
         self.notice(Window::Invite { address, code, forwarding });
         Ok(())
     }
@@ -424,17 +424,13 @@ fn pressed_enter() -> Option<bool> {
     None
 }
 
-fn remote() -> bool {
-    ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"].into_iter().any(|key| std::env::var_os(key).is_some())
-}
-
-fn browser_command(port: Option<u16>, remote: bool) -> Option<std::process::Command> {
-    let port = port.filter(|_| !remote)?;
-    crate::platform::browser::opener(&format!("http://127.0.0.1:{port}/"))
+fn browser_command(port: Option<u16>, run: &crate::platform::run::Run) -> Option<std::process::Command> {
+    let port = port.filter(|_| !run.remote)?;
+    crate::platform::browser::opener(&format!("http://127.0.0.1:{port}/"), run.display)
 }
 
 fn open(port: Option<u16>) {
-    let Some(mut command) = browser_command(port, remote()) else { return };
+    let Some(mut command) = browser_command(port, crate::platform::run::get()) else { return };
     let _ = std::thread::Builder::new().name("open web page".into()).spawn(move || {
         use std::process::Stdio;
         let _ = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
@@ -444,10 +440,12 @@ fn open(port: Option<u16>) {
 #[cfg(windows)]
 #[test]
 fn local_browser_receives_only_the_address_and_ssh_does_not_open_it() {
-    let command = browser_command(Some(48123), false).unwrap();
+    let local = crate::platform::run::Run::embedded("collab".into());
+    let remote = crate::platform::run::Run { remote: true, ..local.clone() };
+    let command = browser_command(Some(48123), &local).unwrap();
     assert_eq!(command.get_args().collect::<Vec<_>>(), ["url.dll,FileProtocolHandler", "http://127.0.0.1:48123/"]);
-    assert!(browser_command(Some(48123), true).is_none());
-    assert!(browser_command(None, false).is_none());
+    assert!(browser_command(Some(48123), &remote).is_none());
+    assert!(browser_command(None, &local).is_none());
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]

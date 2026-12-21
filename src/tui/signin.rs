@@ -310,7 +310,7 @@ impl Window {
         match action {
             Action::ApiKey if self.worker.is_none() && !self.api_key => {
                 self.failure = None;
-                if !self.opens_here && std::env::var_os("TERN_TSP_RECORD").is_some() {
+                if !self.opens_here && crate::platform::run::get().recording {
                     self.failure = Some(API_RECORDING.into());
                 } else {
                     self.api_key = true;

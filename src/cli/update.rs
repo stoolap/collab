@@ -210,7 +210,7 @@ fn put(new: &std::path::Path, exe: &std::path::Path) -> std::io::Result<()> {
 /// Whether collab updates itself in the background: COLLAB_NO_UPDATE is not
 /// set and it is installed, not a build in a checkout's `target`.
 pub fn automatic() -> bool {
-    std::env::var_os("COLLAB_NO_UPDATE").is_none() && crate::platform::paths::exe().is_ok_and(|e| !e.components().any(|c| c.as_os_str() == "target"))
+    crate::platform::run::get().update
 }
 
 /// Stop and join the updater before the session returns or restarts.

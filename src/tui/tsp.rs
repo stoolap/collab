@@ -650,7 +650,7 @@ pub(super) fn connect() -> Option<Session<Msg>> {
 /// (`Frames`). Inside tmux the SDK's own connect runs, uncounted: only it
 /// knows tmux's pane.
 pub(super) fn connect_counted() -> Option<(Session<Msg>, Frames)> {
-    if std::env::var_os("COLLAB_TSP").is_some_and(|v| v == "0") {
+    if !crate::platform::run::get().tsp {
         return None;
     }
     let frames = Frames::default();
