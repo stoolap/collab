@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tern_sdk::term::{Terminal, Waker};
@@ -23,6 +23,7 @@ struct State {
     offset: usize,
     pending: VecDeque<usize>,
     pending_bytes: usize,
+    delivery_deadline: Option<Instant>,
     abandoned_bytes: usize,
     delivered: u64,
 }
@@ -52,14 +53,16 @@ impl Peer {
     }
 
     pub fn close(&self) -> usize {
-        let mut state = self.lock();
+        self.close_locked(&mut self.lock())
+    }
+
+    fn close_locked(&self, state: &mut State) -> usize {
         if state.closed {
             return state.abandoned_bytes;
         }
         // Tauri's large-payload path can retain frames until the WebView closes.
         let abandoned_bytes = state.pending.iter().filter(|&&size| size >= 1024).sum();
         *state = State { closed: true, abandoned_bytes, ..State::default() };
-        drop(state);
         self.waker.wake();
         self.ready.notify_all();
         abandoned_bytes
@@ -87,12 +90,21 @@ impl Peer {
         if state.closed || delivered < state.delivered || delivered - state.delivered > state.pending.len() as u64 {
             return false;
         }
+        // A healthy idle link has no deadline. A repeated count is only a probe.
+        if state.delivery_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            self.close_locked(&mut state);
+            return false;
+        }
+        if delivered == state.delivered {
+            return true;
+        }
         while state.delivered < delivered {
             if let Some(size) = state.pending.pop_front() {
                 state.pending_bytes -= size;
             }
             state.delivered += 1;
         }
+        state.delivery_deadline = (!state.pending.is_empty()).then(|| Instant::now() + DELIVERY_TIMEOUT);
         self.ready.notify_all();
         true
     }
@@ -124,10 +136,10 @@ impl Terminal for ChannelTerminal {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
         if wait.timed_out() {
-            drop(state);
-            self.peer.close();
+            self.peer.close_locked(&mut state);
             return Err(io::ErrorKind::TimedOut.into());
         }
+        state.delivery_deadline.get_or_insert_with(|| Instant::now() + DELIVERY_TIMEOUT);
         state.pending_bytes += bytes.len();
         state.pending.push_back(bytes.len());
         drop(state);

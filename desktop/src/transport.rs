@@ -184,7 +184,7 @@ mod tests {
             let completed = completed.clone();
             thread::spawn(move || {
                 let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    for id in 1..=3 {
+                    for id in 1..=4 {
                         let mut terminal = receiver.recv_timeout(Duration::from_secs(8)).expect("packaged live page connects");
                         assert!(until(&mut *terminal, "\"term\":\"collab-web\"").starts_with("\x1b_tsp;r;"));
                         for frame in recording() {
@@ -193,10 +193,10 @@ mod tests {
                         assert!(until(&mut *terminal, "\"ev\":\"ack\"").contains("\"sf\":\"s1\""));
                         assert_eq!(window.state::<Transport>().lock().id, id);
                         if id == 1 {
-                            leave_pending_channel_payload(&window, &mut *terminal);
+                            leave_pending_channel_payload(&window, &mut *terminal, id);
                             window.reload().unwrap();
                             // `on_page_load` closes the old input even when pagehide does not arrive.
-                            until_closed(&mut *terminal);
+                            until_closed(&mut *terminal, Duration::from_secs(3));
                         } else if id == 2 {
                             assert!(window.state::<Transport>().lock().abandoned_bytes >= 8000);
                             assert!(matches!(input(&window, "tauri://localhost/live.html", 1), InvokeResponse::Err(_)));
@@ -204,6 +204,16 @@ mod tests {
                             assert!(matches!(input(&window, "tauri://localhost/live.html", 2), InvokeResponse::Ok(_)));
                             assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
                             withhold_delivery_ack(&window, &mut *terminal);
+                        } else if id == 3 {
+                            // No subsequent write: the health probe detects one lost frame.
+                            leave_pending_channel_payload(&window, &mut *terminal, id);
+                            until_closed(&mut *terminal, Duration::from_secs(8));
+                        } else {
+                            // The same probes keep an idle connection open past the delivery deadline.
+                            thread::sleep(Duration::from_secs(6));
+                            assert_eq!(window.state::<Transport>().lock().id, id);
+                            assert!(matches!(input(&window, "tauri://localhost/live.html", id), InvokeResponse::Ok(_)));
+                            assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
                         }
                     }
                     window.eval("location.assign('https://outside.invalid/')").unwrap();
@@ -219,19 +229,20 @@ mod tests {
         }
     }
 
-    fn leave_pending_channel_payload(window: &WebviewWindow, terminal: &mut dyn Terminal) {
+    fn leave_pending_channel_payload(window: &WebviewWindow, terminal: &mut dyn Terminal, id: u64) {
         window
-            .eval(
-                "const fetchChannel = window.fetch.bind(window);
+            .eval(format!(
+                "{{ const fetchChannel = window.fetch.bind(window);
                  const note = text => window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode(text),
-                    { headers: { 'collab-terminal': '1' } });
-                 window.fetch = (url, options) => {
+                    {{ headers: {{ 'collab-terminal': '{id}' }} }});
+                 window.fetch = (url, options) => {{
                    if (!String(url).includes('__TAURI_CHANNEL__')) return fetchChannel(url, options);
+                   window.fetch = fetchChannel;
                    note('pending fetch');
-                   return new Promise(() => {});
-                 };
-                 note('holding fetch');",
-            )
+                   return new Promise(() => {{}});
+                 }};
+                 note('holding fetch'); }}",
+            ))
             .unwrap();
         until(terminal, "holding fetch");
         terminal.write(&[b' '; 8000]).unwrap();
@@ -282,14 +293,14 @@ mod tests {
         response.recv_timeout(Duration::from_secs(2)).unwrap()
     }
 
-    fn until_closed(terminal: &mut dyn Terminal) {
-        let deadline = Instant::now() + Duration::from_secs(3);
+    fn until_closed(terminal: &mut dyn Terminal, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if terminal.read(&mut [0; 1024], Some(Duration::from_millis(50))).unwrap() == Some(0) {
                 return;
             }
         }
-        panic!("old terminal did not close after reload");
+        panic!("old terminal did not close");
     }
 
     #[test]
