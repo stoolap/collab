@@ -10,7 +10,32 @@ xvfb-run -a cargo nextest run --locked --manifest-path desktop/Cargo.toml
 sh desktop/package.sh /tmp/collab-desktop.deb
 ```
 
-The current window does not attach to a project. The unsigned local package puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. It does not replace an installed `collab` command.
+The unsigned local package puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. It does not replace an installed `collab` command. If you want the packaged CLI on your `PATH`, choose a directory on your `PATH` where `collab` does not exist. For example, if you use `~/.local/bin`:
+
+```sh
+mkdir -p "$HOME/.local/bin"
+ln -sT /usr/lib/collab-desktop/collab "$HOME/.local/bin/collab"
+```
+
+The link command fails if the destination already exists. An earlier standalone `collab` on `PATH` still takes precedence.
+
+### Linux release package
+
+On x86-64, build the package and its separate checksum record. Sign the record from the maintainer's terminal with the approved release key; the package build does not use a signing key. The Desktop record is separate from the standalone CLI archives' `SHA256SUMS`.
+
+```sh
+deb=collab-desktop-x86_64-unknown-linux-gnu.deb
+sh desktop/package.sh --release "$deb" &&
+minisign -S -s "$RELEASE_SIGNING_KEY" -m "$deb.sha256"
+```
+
+Before installing or upgrading, verify the signature with a trusted Collab release public key, then check the package against the signed record. Install or upgrade with the system package manager; Collab does not launch it.
+
+```sh
+minisign -V -P "$RELEASE_PUBLIC_KEY" -m "$deb.sha256" &&
+sha256sum --strict --check "$deb.sha256" &&
+sudo apt install "./$deb"
+```
 
 ## macOS local package
 
