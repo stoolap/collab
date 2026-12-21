@@ -22,7 +22,7 @@ const END: &str = "-----END ";
 const BEARER: &str = "Bearer ";
 
 #[derive(Default)]
-pub(in crate::tui) struct Stream {
+pub(crate) struct Stream {
     tail: String,
     word: bool,
     hide: Hide,
@@ -68,11 +68,11 @@ fn prefix_start(rest: &str) -> bool {
 }
 
 impl Stream {
-    pub(in crate::tui) fn pending(&self) -> bool {
+    pub(crate) fn pending(&self) -> bool {
         !self.tail.is_empty() || !matches!(self.hide, Hide::None)
     }
 
-    pub(in crate::tui) fn replace(&mut self, text: String) -> String {
+    pub(crate) fn replace(&mut self, text: String) -> String {
         // ACP can repeat an interrupted response as final text. Apply the
         // same rules to the replacement, including its unfinished tail.
         *self = Self::default();
@@ -81,7 +81,7 @@ impl Stream {
         safe
     }
 
-    pub(in crate::tui) fn push_owned(&mut self, piece: String) -> String {
+    pub(crate) fn push_owned(&mut self, piece: String) -> String {
         if self.tail.is_empty() && matches!(self.hide, Hide::None) {
             let mut word = self.word;
             let mut chars = piece.char_indices();
@@ -115,7 +115,7 @@ impl Stream {
         }
     }
 
-    pub(in crate::tui) fn finish(&mut self) -> String {
+    pub(crate) fn finish(&mut self) -> String {
         let mut old = std::mem::take(self);
         let rest = std::mem::take(&mut old.tail);
         old.scan(&rest, true)

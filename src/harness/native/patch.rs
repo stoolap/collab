@@ -23,7 +23,7 @@ use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
-use crate::tui::secrets::{self, LineMask};
+use crate::text::secrets::{self, LineMask};
 
 /// Display data only. Never part of the model's tool result.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]

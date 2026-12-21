@@ -473,14 +473,14 @@ fn command_at(args: &[&str]) -> usize {
 /// The executable passed to a named lock. The CLI takes argv, not shell
 /// source: do not interpret its command word as an assignment or keyword.
 fn lock_command_at(args: &[&str], mut at: usize) -> Result<usize, &'static str> {
-    use crate::cli::locks::{NAME_ERROR, valid_name};
+    use crate::names::{LOCK_NAME_ERROR, valid_lock_name};
     while let [tool, "lock", tail @ ..] = &args[at..] {
         if program(tool) != "collab" || matches!(tail, [] | ["--help" | "-h"]) {
             break;
         }
         let [name, "--", command, ..] = tail else { return Err("Use collab lock NAME -- COMMAND [ARGS ...].") };
-        if !valid_name(name) {
-            return Err(NAME_ERROR);
+        if !valid_lock_name(name) {
+            return Err(LOCK_NAME_ERROR);
         }
         if command.is_empty() || !command.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)) {
             return Err("Write the command after collab lock -- as a literal executable name.");

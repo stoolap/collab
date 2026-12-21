@@ -155,14 +155,14 @@ fn sample_with_focus(input: &serde_json::Value, focus: Option<&str>) -> String {
 const SECRET_NAMES: [&str; 6] = ["TOKEN", "SECRET", "PASSWORD", "PASSWD", "KEY", "AUTH"];
 
 /// `text` with each credential hidden: a known key's body, a Bearer token
-/// or a URL's password (`tui::secrets::mask`), and the value of a name
+/// or a URL's password (`text::secrets::mask`), and the value of a name
 /// that says it is one: `API_TOKEN=x`, `--password x`, a header
 /// `X-Api-Key: x`. A quoted value is hidden to its closing quote, a value
 /// inside quotes to their end, a `name: value` outside quotes to its
 /// line's end, any other value to the next blank.
 pub fn mask(text: &str) -> String {
-    let hidden = crate::tui::secrets::HIDDEN;
-    let text = crate::tui::secrets::mask(text);
+    let hidden = crate::text::secrets::HIDDEN;
+    let text = crate::text::secrets::mask(text);
     let bytes = text.as_bytes();
     let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b == b'-';
     let named = |name: &str| SECRET_NAMES.iter().any(|s| name.to_ascii_uppercase().contains(s));
@@ -306,7 +306,7 @@ pub(crate) mod tests {
         ] {
             let kept = sample(&serde_json::json!({ "command": command }));
             assert!(!kept.contains(gone), "{kept}");
-            assert!(kept.contains(crate::tui::secrets::HIDDEN), "{kept}");
+            assert!(kept.contains(crate::text::secrets::HIDDEN), "{kept}");
         }
         assert_eq!(mask("A_TOKEN='x y' z --key v w"), "A_TOKEN='…[secret]' z --key …[secret] w");
         assert_eq!(mask(r#"PASSWORD="fake\"tailvalue" make"#), "PASSWORD=\"…[secret]\" make");

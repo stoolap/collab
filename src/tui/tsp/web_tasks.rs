@@ -15,7 +15,8 @@
 use super::*;
 use crate::runtime::hub::{PersonTaskChange, Posted, person_task_actions};
 use crate::store::{PanelTask, PanelTaskDetail, PanelTaskEvent, PanelTaskStage as Stage, PanelTasks, PrWaits};
-use crate::tui::{commands::task_criteria, secrets::mask};
+use crate::text::secrets::{mask, mask_lines};
+use crate::tui::commands::task_criteria;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
@@ -327,7 +328,7 @@ impl App {
         });
         let note = crate::store::measured_of(metrics, task.id).iter().filter(|m| visible_metric(&m.name)).map(measure).collect::<Vec<_>>().join(" · ");
         let question = if task.held_reply.is_none() { task.question } else { None };
-        let mut row = json!({ "id":task.id, "title":super::super::secrets::mask(&task.title), "parent":task.parent,
+        let mut row = json!({ "id":task.id, "title":mask(&task.title), "parent":task.parent,
             "state":state, "since":task.state_since, "owner":task.owner.as_deref().map(assignee), "reviewer":task.reviewer.as_deref().map(assignee),
             "wait":task.waits_for, "question":question, "plan":waiting_plan, "needsYou":needs_review || waiting_plan.is_some() || question.is_some(),
             "sentBack":task.sent_back, "findings":task.findings, "progress":progress, "note":note });
@@ -376,7 +377,7 @@ impl App {
         let edit = actions.contains(&"edit");
         let edit_title = edit.then(|| mask(&task.title)).filter(|safe| safe == &task.title);
         let mut masked_lines = detail.accept.lines().map(str::to_owned).collect::<Vec<_>>();
-        crate::tui::secrets::mask_lines(masked_lines.iter_mut());
+        mask_lines(masked_lines.iter_mut());
         let edit_accept = (edit && detail.accept.lines().eq(masked_lines.iter().map(String::as_str))).then_some(detail.accept.as_str());
         let criteria = detail
             .accept
@@ -390,7 +391,7 @@ impl App {
         let branch = task.owner.as_ref().and_then(|owner| self.branches.get(owner).map(|(ahead, _)| json!({"name":format!("collab/{owner}"),"ahead":ahead})));
         let owner_role = task.owner.as_deref().and_then(|owner| self.hub.role(owner)).map(|role| role.name());
         let mut value = json!({ "row":self.web_task_row(task,None,&detail.measurements,waits), "author":detail.author, "role":owner_role, "source":detail.source, "pr":detail.pr, "branch":branch,
-            "commit":detail.commit, "note":detail.note.as_deref().map(super::super::secrets::mask), "handoff":detail.handoff.as_deref().map(super::super::secrets::mask),
+            "commit":detail.commit, "note":detail.note.as_deref().map(mask), "handoff":detail.handoff.as_deref().map(mask),
             "added":task.stages.get(&Stage::Added), "stages":stages,"accept":criteria,"parts":parts,"history":history,
             "earlier":detail.earlier,"measurements":measurements,"actions":actions,"editTitle":edit_title,"editAccept":edit_accept });
         if let Some(wait) = waits.get(&task.id) {

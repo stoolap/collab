@@ -3,11 +3,7 @@
 use std::ffi::OsString;
 use std::io;
 
-pub const NAME_ERROR: &str = "Lock name must have 1 to 64 characters: letters (A–Z, a–z), digits, '.', '_' or '-'.";
-
-pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 64 && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
-}
+pub use crate::names::{LOCK_NAME_ERROR as NAME_ERROR, valid_lock_name as valid_name};
 
 pub fn run(args: &[OsString]) -> io::Result<()> {
     let [name, separator, command, rest @ ..] = args else { return Err(usage()) };

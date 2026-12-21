@@ -41,7 +41,7 @@ use crate::runtime::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::runtime::server;
 use crate::store::{self, HeldKind, Paid, Refusal};
-use crate::text::md;
+use crate::text::{md, secrets};
 use help::{COMMANDS, help_commands};
 use prompt::Prompt;
 
@@ -77,7 +77,6 @@ mod question;
 mod recap;
 mod refs;
 mod render;
-pub(crate) mod secrets;
 mod selection;
 mod session;
 mod setup;

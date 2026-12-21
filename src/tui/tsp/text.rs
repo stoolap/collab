@@ -19,7 +19,8 @@ use std::fmt::Write as _;
 
 use super::*;
 use crate::runtime::hub::About;
-use crate::tui::{DiffFile, Entry, secrets};
+use crate::text::secrets;
+use crate::tui::{DiffFile, Entry};
 
 /// The task and its title of a notice of one added or claimed: "@ann
 /// added task 164 (part of 72): Lexer" or "@ann claimed task 1: Lexer".

@@ -26,8 +26,8 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+pub use crate::names::{SYSTEM, is_name_byte, valid_name};
 pub use crate::store::About;
-pub use crate::store::SYSTEM;
 use crate::store::{Measured, OpenPoll, Session, TaskWait};
 pub use crate::text::local_time;
 
@@ -1915,15 +1915,6 @@ pub fn cut(s: &str, n: usize) -> String {
         Some((i, _)) => format!("{}…", &s[..i]),
         None => s.to_owned(),
     }
-}
-
-pub fn is_name_byte(c: u8) -> bool {
-    c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-'
-}
-
-/// A valid agent name: 1 to 32 of `[a-z0-9_-]`, and not the system's.
-pub fn valid_name(name: &str) -> bool {
-    (1..=32).contains(&name.len()) && name.bytes().all(is_name_byte) && name != SYSTEM && name != "all"
 }
 
 /// The members: the roster, else those online.

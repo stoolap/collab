@@ -79,8 +79,7 @@ macro_rules! board_sql {
 const BOARD: &str = board_sql!(", w.reply, CASE WHEN w.reply IS NOT NULL THEN tasks.author END");
 const BOARD_LEGACY: &str = board_sql!("");
 
-/// The author of the messages collab writes itself.
-pub const SYSTEM: &str = "collab";
+pub use crate::names::SYSTEM;
 
 /// The name the recaps' usage is kept under in `turns`: no member's, as a
 /// member's name has no parenthesis (`hub::valid_name`).

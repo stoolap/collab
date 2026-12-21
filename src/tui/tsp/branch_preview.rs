@@ -183,7 +183,7 @@ pub(super) fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> b
 }
 
 fn error_note(why: &str) -> String {
-    let mut why = crate::tui::secrets::mask(why.lines().next().unwrap_or_default());
+    let mut why = crate::text::secrets::mask(why.lines().next().unwrap_or_default());
     why.retain(|c| !c.is_control());
     if why.len() > 180 {
         why.truncate(why.floor_char_boundary(180));

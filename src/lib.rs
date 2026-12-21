@@ -18,6 +18,7 @@ pub mod mcp;
 pub mod mcp_config;
 pub mod mcp_tools;
 mod model_names;
+mod names;
 pub mod nextest;
 mod openai_accounting;
 pub mod platform;

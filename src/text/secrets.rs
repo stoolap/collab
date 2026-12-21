@@ -17,7 +17,7 @@
 //! shot or an export leaks no key. The members' own context keeps them.
 
 mod stream;
-pub(super) use stream::Stream;
+pub(crate) use stream::Stream;
 
 /// Prefixes of the credentials whose body is hidden, longest first; true
 /// for the AWS ones, whose body is 16 capitals and digits.

@@ -16,6 +16,7 @@
 
 pub(crate) mod citations;
 pub mod md;
+pub(crate) mod secrets;
 pub mod syntax;
 
 /// How a rendered row continues the preceding row, before its display prefix.

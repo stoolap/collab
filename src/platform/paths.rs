@@ -26,7 +26,7 @@ pub(crate) const MAIN_FLOW_FILE: &str = "main-flow";
 
 /// The person's name in the group: the login name.
 pub fn person() -> String {
-    std::env::var("USER").map(|u| u.to_lowercase()).ok().filter(|u| crate::runtime::hub::valid_name(u)).unwrap_or_else(|| "you".into())
+    std::env::var("USER").map(|u| u.to_lowercase()).ok().filter(|u| crate::names::valid_name(u)).unwrap_or_else(|| "you".into())
 }
 
 #[derive(Clone)]
@@ -84,7 +84,7 @@ impl Paths {
             return None;
         }
         let member = parts.next()?.as_os_str().to_str()?;
-        if !crate::runtime::hub::valid_name(member) || !data.join("worktrees").join(member).join(".git").is_file() {
+        if !crate::names::valid_name(member) || !data.join("worktrees").join(member).join(".git").is_file() {
             return None;
         }
         // Only use the root the server recorded for this exact data directory.
