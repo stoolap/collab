@@ -43,7 +43,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const firstRow = find('row'), label = firstRow.firstElementChild, words = find('words');
           checked.helpSelection = title.textContent === section && selected.length === 1 && selected[0].textContent.startsWith(section);
           checked.helpGroups = chips.map(button => button.textContent.trim().replace(/ +/g, ' ')).join('|') ===
-            'Writing 9|Panels 6|A member asks 3|Group 9|Members 14|Tasks 9|Session 4|Rules 5';
+            'Writing 9|Panels 6|A member asks 3|Group 9|Members 14|Tasks 13|Session 4|Rules 5';
           checked.helpRows = content.querySelectorAll('[data-role="collab.help.row"]').length === ({ Writing: 9, Members: 14, Rules: 5 })[section];
           checked.helpDivider = parseFloat(getComputedStyle(firstRow).borderTopWidth) === 1;
           checked.helpLayout = narrow

@@ -525,9 +525,9 @@ export async function installRecordingPage(evaluate) {
         background.querySelector('.cb-background-mark').click();
         await tick();
       }
-      const nodes = Array.from(root.querySelectorAll('[data-id]'));
-      const dom = new Map(nodes.map((element, index) => [element.dataset.id, { element, index }]));
-      const errors = [];
+      const indexDom = () => new Map(Array.from(root.querySelectorAll('[data-id]'), (element, index) => [element.dataset.id, { element, index }]));
+      let dom = indexDom();
+      let errors = [];
       const tidy = value => value.replace(/\\s+/g, ' ').trim();
       const visibility = { opacityProperty: true, visibilityProperty: true };
       function drawnText(element) {
@@ -588,13 +588,19 @@ export async function installRecordingPage(evaluate) {
         // The Web receipt replaces the name and status punctuation with its face and status icon.
         if (element?.matches('[data-role="collab.view.fleet.receipt.name"]')) label = label.replace(/^@/, '');
         if (element?.matches('[data-role="collab.view.fleet.receipt.verb"]')) label = label.replace(/^· /, '');
+        // A search row draws the name and the kind as separate spans, without Tern's separator.
+        if (element?.querySelector('.cb-inbox-item-author .cb-inbox-item-kind')) label = label.replace(' · ', '');
+        // Usage design B draws a limit row's text as its own caption (provider, window, percent, reset).
+        const limitRow = surface.node(node.parent ?? '')?.props.usageLimit;
+        if (limitRow && !element && dom.get(node.parent)?.element.querySelector('.cb-usage-limit-caption')?.checkVisibility(visibility)) return;
         // The closing log uses this hidden text to size its column. Keep checking its child order.
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
           && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
         if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label);
-        const { avatar, end, foot, headStart } = node.props;
-        // These slots place named children outside the normal body order.
-        const start = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [headStart && id + '.' + headStart, end] : [];
+        const { avatar, end, foot, head, headStart } = node.props;
+        // These slots place named children outside the normal body order. A card draws its head and end in its head row.
+        const start = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [headStart && id + '.' + headStart, end]
+          : node.kind === 'card' ? [head, end] : [];
         const last = node.kind === 'overlay' ? [foot] : node.kind === 'status' ? node.children.filter(child => {
           const part = surface.node(child);
           return part?.kind === 'seg' && part.props.side === 'right';
@@ -607,12 +613,37 @@ export async function installRecordingPage(evaluate) {
           if (element?.matches('.cb-tray.tier-dots') && surface.node(child)?.props.role === 'collab.view.tray.card') continue;
           const current = visit(child);
           if (current === undefined) continue;
-          if (current < previous) errors.push({ id, outOfOrder: child });
+          if (current < previous && !usageLaidOut(id)) errors.push({ id, outOfOrder: child });
           previous = current;
         }
         return index;
       }
+      // Usage design B places its sections in a head, a limit strip and tabs, not in tree order.
+      const usageId = root.querySelector('.cb-usage')?.closest('[data-id]')?.dataset.id;
+      function usageLaidOut(id) {
+        return usageId !== undefined && (id === usageId || surface.node(id)?.parent === usageId);
+      }
       for (const id of surface.roots) visit(id);
+      // Usage mounts only the selected tab. Content passes when some tab shows it.
+      const tabs = Array.from(root.querySelectorAll('.cb-usage [data-usage-tab]'));
+      const selected = tabs.find(tab => tab.getAttribute('aria-selected') === 'true');
+      if (tabs.length > 1 && selected) {
+        const key = error => [error.id, error.kind ?? '', error.outOfOrder ?? ''].join('|');
+        let failing = errors;
+        for (const tab of tabs) {
+          if (tab === selected) continue;
+          tab.click();
+          await tick();
+          dom = indexDom();
+          errors = [];
+          for (const id of surface.roots) visit(id);
+          const still = new Set(errors.map(key));
+          failing = failing.filter(error => still.has(key(error)));
+        }
+        selected.click();
+        await tick();
+        errors = failing;
+      }
       return errors;
     }
     window.drawRecording = async (records, sheetText, dark = false, reader = false, { liveMemberBar = false, panelWidthKey } = {}) => {

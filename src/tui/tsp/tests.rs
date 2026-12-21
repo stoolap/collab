@@ -6706,6 +6706,8 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     assert!(c.contains(r#""text":"Approve""#) && c.contains(r#""text":"Send back""#) && !c.contains(r#""on":true"#), "{c}");
     // its owner works in the root: approving merges nothing, and the card says so
     assert!(c.contains(IN_ROOT), "{c}");
+    // a static note: the welcome tip's role fades it in 1.65 s late, past reduced motion
+    assert!(c.contains(r#""key":"in-root","role":"collab.setup.note""#), "{c}");
     // in a worktree of its own it does not
     let root = std::mem::replace(&mut app.agents[0].dir, app.paths.data.join("worktrees/alice"));
     assert!(!card(&app).contains("already in this directory"));

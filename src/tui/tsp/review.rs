@@ -1285,7 +1285,8 @@ impl App {
     pub(super) fn with_review(&self, e: &super::super::Entry, card: ui::Card<Msg>) -> ui::Card<Msg> {
         let Some((id, _, stat)) = self.review_of(e) else { return card };
         let card = if stat.is_empty() { card } else { card.meta(stat.clone()) };
-        let card = if self.in_root(e) { card.child(ui::text(IN_ROOT).key("in-root").role("collab.tip")) } else { card };
+        // A static note, as the shared directory's question shows it: `collab.tip` is the welcome line and rises in late.
+        let card = if self.in_root(e) { card.child(ui::text(IN_ROOT).key("in-root").role("collab.setup.note")) } else { card };
         card.end(self.review_buttons(*id))
     }
 
