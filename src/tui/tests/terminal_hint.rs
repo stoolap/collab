@@ -62,7 +62,7 @@ fn ctrl_c_explains_without_stopping_and_the_next_key_still_works() {
     assert_eq!(app.terminal_hint, Some("Use /stop to stop members. Clear the draft, then press Ctrl+D to exit."));
     let mut term = Terminal::new(TestBackend::new(32, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    assert!(preview::buffer_text(term.backend().buffer(), false).contains("Use /stop to stop members."));
+    assert!(buffer_text(term.backend().buffer(), false).contains("Use /stop to stop members."));
     app.input.set("/stop".into());
     press(&mut app, KeyCode::Enter);
     assert!(matches!(app.panel, Some((Panel::MemberCommand, _))));

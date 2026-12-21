@@ -1587,7 +1587,7 @@ impl App {
                 let root = self.paths.root.clone();
                 let hub = self.hub.clone();
                 if let Err(e) = self.event_workers.spawn("report", move |_| {
-                    let running = match render::stale_with(&root, |args| job.git(&hub, &root, args)) {
+                    let running = match stale_with(&root, |args| job.git(&hub, &root, args)) {
                         Some(Some(stale)) => stale,
                         Some(None) => "no newer code detected",
                         None => "unknown",

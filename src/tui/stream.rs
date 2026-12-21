@@ -40,43 +40,6 @@ impl TerminalApp {
     }
 }
 
-impl App {
-    /// Nothing said yet: the stream holds only collab's intro, so both
-    /// screens show the welcome in its place; any other line, as /help's
-    /// answer, ends it. A release's notes or an installed update do not:
-    /// they show under it.
-    pub(super) fn first_screen(&self) -> bool {
-        self.entries.iter().filter(|e| !e.inbox_only).all(|e| e.who == SYSTEM && e.kind == Kind::Info && (e.text.starts_with("collab for ") || is_update(e)))
-    }
-
-    /// While the welcome's logo blooms, how many of its dots show.
-    pub(super) fn blooming(&self) -> Option<usize> {
-        // past the first screen, its first entry that is no intro ends this at once
-        if !self.first_screen() {
-            return None;
-        }
-        let intro = self.entries.iter().find(|e| e.who == SYSTEM && e.text.starts_with("collab for "))?;
-        let shown = logo_shown(intro.since.elapsed().as_millis());
-        (shown <= include_str!("logo.svg").matches("<circle").count()).then_some(shown)
-    }
-
-    /// Whether `a` takes the user's message to no one: an
-    /// advisor in the group whose process has not ended.
-    pub(super) fn plans(&self, a: &Agent) -> bool {
-        !a.removed && a.status != Status::Exited && self.hub.role(&a.name) == Some(Role::Advisor)
-    }
-
-    /// What a message to no one wakes, as on_post wakes it: the advisors
-    /// when the group has one that runs, else everyone.
-    pub(super) fn wakes(&self) -> &'static str {
-        if self.agents.iter().any(|a| self.plans(a)) {
-            "a message wakes the advisor, who answers or plans it; @name only that member"
-        } else {
-            "a message wakes everyone, @name only that member"
-        }
-    }
-}
-
 impl TerminalApp {
     /// The welcome as tern draws it, in the middle of the stream: Collab,
     /// the version, the members, a tip.

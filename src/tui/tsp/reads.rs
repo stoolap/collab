@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use super::super::{Entry, Kind, ToolState, render};
+use super::super::{Entry, Kind, ToolState, failure};
 use super::{App, EntryAction, Msg, Node, ToolStyle, cards, ui};
 use std::collections::HashMap;
 use std::path::Path;
@@ -206,7 +206,7 @@ impl ReadGroup {
                 row.state = status;
                 if status == ToolState::Failed {
                     let (_, out) = e.detail.split_once("\n\n── result ──\n").unwrap_or_default();
-                    row.error = render::failure(out);
+                    row.error = failure(out);
                 }
             }
             if rank(status) > rank(state) {

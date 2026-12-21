@@ -876,3 +876,17 @@ impl App {
         self.sign_state();
     }
 }
+impl App {
+    /// Where the terminal's Members window opens: on the model the member
+    /// picked in it runs on; tern's keeps 0. Each opening reads the kept
+    /// sign-in once, for its rows; a frame reads none.
+    pub(super) fn members_at(&mut self) -> u16 {
+        self.sign_read();
+        if self.tern {
+            return 0;
+        }
+        let a = self.agents.iter().filter(|a| !a.removed).find(|a| Some(&a.name) == self.crew.as_ref()).or(self.agents.iter().find(|a| !a.removed));
+        let on = a.and_then(|a| a.model.as_deref()).unwrap_or("default");
+        self.picker_at(on)
+    }
+}

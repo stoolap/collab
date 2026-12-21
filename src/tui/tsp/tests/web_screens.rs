@@ -520,7 +520,7 @@ fn open_questions_use_existing_inbox_rows_in_all_three_frontends() {
     let mut app = TerminalApp::new(app);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    let terminal = crate::tui::preview::buffer_text(term.backend().buffer(), false);
+    let terminal = crate::tui::buffer_text(term.backend().buffer(), false);
     assert!(terminal.contains("@bob · question  needs answer · now"), "{terminal}");
     app.tern = true;
     let tern = record(&dir.path().join("tern"), &mut app);
@@ -533,7 +533,7 @@ fn open_questions_use_existing_inbox_rows_in_all_three_frontends() {
         let temp = std::env::temp_dir().canonicalize().unwrap();
         assert!(out.starts_with(&temp) && out != temp);
         std::fs::write(out.join("web-open-questions.jsonl"), web).unwrap();
-        std::fs::write(out.join("terminal-open-questions.ansi"), crate::tui::preview::buffer_text(term.backend().buffer(), true)).unwrap();
+        std::fs::write(out.join("terminal-open-questions.ansi"), crate::tui::buffer_text(term.backend().buffer(), true)).unwrap();
     }
 }
 

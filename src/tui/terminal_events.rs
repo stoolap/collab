@@ -116,3 +116,170 @@ impl TerminalApp {
         }
     }
 }
+impl TerminalApp {
+    /// Help's groups, in two columns when `width` holds them. Divide the
+    /// wrapped body between groups, not between rows of a group.
+    pub(super) fn keys_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let half = width / 2;
+        let two = half >= 56;
+        let column = if two { half - 2 } else { width };
+        let head = |h: &str| Line::styled(h.to_owned(), Style::default().add_modifier(Modifier::BOLD));
+        let key = Style::default().fg(Color::Cyan);
+        let quiet = Style::default().add_modifier(Modifier::DIM);
+        let rows = |label_width: usize, label: &str, what: &str, detail: &str| -> Vec<Line<'static>> {
+            let label_width = if column > label_width + 16 && label.chars().count() <= label_width { label_width } else { 0 };
+            let mut lines = Vec::new();
+            if label_width == 0 {
+                lines.extend(wrap(label, column).into_iter().map(|line| Line::styled(line, key)));
+            }
+            let indent = if label_width == 0 { 0 } else { label_width + 1 };
+            for (words, style) in [(what, Style::default()), (detail, quiet)] {
+                if words.is_empty() {
+                    continue;
+                }
+                for wording in wrap(words, column - indent) {
+                    let mut spans = Vec::new();
+                    if indent != 0 {
+                        let prefix = if lines.is_empty() { label } else { "" };
+                        spans.push(Span::styled(format!("{prefix:<indent$}"), key));
+                    }
+                    spans.push(Span::styled(wording, style));
+                    lines.push(Line::from(spans));
+                }
+            }
+            lines
+        };
+        let mut blocks = Vec::<Vec<Line<'static>>>::new();
+        let mut append = |heading: &str, section: &mut dyn Iterator<Item = Line<'static>>| {
+            let mut block = if blocks.is_empty() { Vec::new() } else { vec![Line::default()] };
+            block.push(head(heading));
+            block.extend(section);
+            blocks.push(block);
+        };
+        for (group, _, keys) in help::KEYS {
+            let mut keys = keys.iter().flat_map(|(ids, what)| {
+                let label = ids.iter().map(|id| keycap(id)).collect::<Vec<_>>().join(" ");
+                rows(16, &label, what.short, what.detail)
+            });
+            append(group, &mut keys);
+        }
+        let mut terminal = std::iter::once(("Mouse", selection::HELP)).chain(TERM_KEYS.iter().copied()).flat_map(|(label, what)| rows(20, label, what, ""));
+        append("In a terminal", &mut terminal);
+        for (group, commands) in help_commands() {
+            append(group, &mut commands.flat_map(|(label, what)| rows(25, label, what.short, what.detail)));
+        }
+        let prose = |text: &str| wrap(text, column).into_iter().map(Line::raw).collect();
+        append(
+            "Rules",
+            &mut [
+                prose("A rule refuses a member's tool call before it runs and tells the member why."),
+                prose("One rule per line: the tool | text its call holds | what to tell it."),
+                wrap("Bash | git stash pop | Never pop the shared stash", column).into_iter().map(|line| Line::styled(line, key)).collect(),
+                rows(14, "rules file", &self.paths.data.join(crate::rules::FILE).display().to_string(), ""),
+                rows(14, "always allowed", &self.paths.data.join(permissions::ALLOWED).display().to_string(), ""),
+                prose("Ctrl+A adds to always allowed; delete a line to take it back."),
+            ]
+            .into_iter()
+            .flatten(),
+        );
+        if !two {
+            return blocks.into_iter().flatten().collect();
+        }
+        let split = help_split(blocks.iter().map(Vec::len));
+        let mut right = blocks.split_off(split).into_iter().flatten().peekable();
+        if right.peek().is_some_and(|line| line.spans.is_empty()) {
+            right.next();
+        }
+        let mut left = blocks.into_iter().flatten();
+        std::iter::from_fn(|| match (left.next(), right.next()) {
+            (None, None) => None,
+            (l, r) => {
+                let mut line = l.unwrap_or_default();
+                if let Some(r) = r {
+                    line.spans.push(Span::raw(" ".repeat(half.saturating_sub(line.width()))));
+                    line.spans.extend(r.spans);
+                }
+                Some(line)
+            }
+        })
+        .collect()
+    }
+    /// A click on the terminal screen: the button drawn last under it
+    /// does what tern's click on it does.
+    #[cfg(test)]
+    pub(super) fn click(&mut self, at: Position) {
+        if let Some(m) = self.hit_at(at) {
+            self.click_target(m);
+        }
+    }
+
+    pub(super) fn terminal_pointer(&mut self, pointer: Pointer) -> bool {
+        let event = pointer.to_terminal();
+        if self.layout.mouse_revision != self.entry_revision {
+            self.layout.mouse.clear();
+            self.layout.mouse_revision = self.entry_revision;
+        }
+        if self.tern {
+            self.layout.mouse.clear();
+            return false;
+        }
+        let clear_notice = matches!(event.kind, MouseEventKind::Down(_)) && self.terminal_hint == Some(selection::SENT);
+        if clear_notice {
+            self.terminal_hint = None;
+        }
+        let clipboard = &mut self.layout.selection_clipboard;
+        let overlay = self.layout.overlay_selection.get_mut();
+        let input = self.layout.input_selection.get_mut();
+        let stream = self.layout.stream_selection.get_mut();
+        let base = if matches!(event.kind, MouseEventKind::Down(_)) && overlay.contains(Position::new(event.column, event.row)) {
+            // A peek can cover just part of the stream. Only the topmost
+            // region starts a selection at that press.
+            let was_marked = input.marked() || stream.marked();
+            input.clear();
+            stream.clear();
+            was_marked
+        } else {
+            input.mouse_with_copy(event, |text| clipboard.push(text)) | stream.mouse_with_copy(event, |text| clipboard.push(text))
+        };
+        let selected = clear_notice | base | overlay.mouse_with_copy(event, |text| clipboard.push(text));
+        if matches!(self.panel, Some((Panel::MemberCommand, _))) {
+            self.layout.mouse.clear();
+            return selected;
+        }
+        let target = self.layout.mouse.update(event, self.layout.hits.borrow().iter().rev(), |m| {
+            !matches!(
+                m,
+                tsp::Msg::Unfold(..)
+                    | tsp::Msg::Goto(_)
+                    | tsp::Msg::Pick(_)
+                    | tsp::Msg::Read(_)
+                    | tsp::Msg::DiffLine(..)
+                    | tsp::Msg::PlanLine(_)
+                    | tsp::Msg::ClosePanel
+            )
+        });
+        if let Some(m) = target {
+            self.click_target(m);
+            return true;
+        }
+        selected
+    }
+
+    fn click_target(&mut self, m: tsp::Msg) {
+        if matches!(self.panel, Some((Panel::MemberCommand, _))) {
+            return;
+        }
+        if let Some(name) = tsp::button(&m) {
+            self.used(&name);
+        }
+        let fx = self.on_msg(m);
+        if let Some(osc) = fx.copy {
+            let mut out = io::stdout();
+            let _ = out.write_all(osc.as_bytes());
+            let _ = out.flush();
+        }
+        if let Some(i) = fx.reveal.and_then(|serial| self.entry_index(serial)) {
+            self.sel = Some(i);
+        }
+    }
+}

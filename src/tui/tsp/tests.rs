@@ -11880,7 +11880,7 @@ fn task_usage_metrics_record_antigravity_tokens_without_requests() {
     };
 
     // Direct helper cases: all-zero writes nothing; unknown request count with tokens omits `requests`.
-    super::super::render::used(&app.hub, 1, [0, 0, 0, 0]).unwrap();
+    super::super::used(&app.hub, 1, [0, 0, 0, 0]).unwrap();
     assert_eq!(metrics_of(&app, 1), "name | v | note");
 
     // End-to-end delivery for an Antigravity task: claim -> turn with 0 requests & non-zero tokens -> done.
@@ -11918,7 +11918,7 @@ fn task_usage_metrics_record_antigravity_tokens_without_requests() {
     );
 
     // Claude/OpenAI tasks with known request count still write `requests` first.
-    super::super::render::used(&app.hub, 3, [4, 12_000, 7_000, 900]).unwrap();
+    super::super::used(&app.hub, 3, [4, 12_000, 7_000, 900]).unwrap();
     assert_eq!(
         metrics_of(&app, 3),
         "name | v | note\n\
@@ -11941,7 +11941,7 @@ fn task_note_keeps_member_measurements_and_owner_without_raw_usage() {
     let mut title = String::new();
     app.hub.write(|s| s.claim(id, "alex", &mut title)).unwrap();
     app.hub.write(|s| s.done(id, "alex", Some("done"), None, &mut title)).unwrap();
-    super::super::render::used(&app.hub, id, [4, 12_000, 7_000, 900]).unwrap();
+    super::super::used(&app.hub, id, [4, 12_000, 7_000, 900]).unwrap();
     app.hub.add_metric(id, SYSTEM, "group cost", 0.17, Some("$"), None, None).unwrap();
     for v in [12.5, 7.25] {
         app.hub.add_metric(id, "alex", "layout", v, Some("ms"), None, None).unwrap();

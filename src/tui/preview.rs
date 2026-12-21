@@ -246,7 +246,7 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                         Ok(())
                     })
                     .map_err(io::Error::other)?;
-                super::render::used(&app.hub, 1, [63, 7_711_038, 7_607_042, 12_134]).map_err(io::Error::other)?;
+                super::screen_data::used(&app.hub, 1, [63, 7_711_038, 7_607_042, 12_134]).map_err(io::Error::other)?;
                 app.hub.add_metric(1, SYSTEM, "group cost", 0.17, Some("$"), None, None).map_err(io::Error::other)?;
                 for v in [12.5, 7.25] {
                     app.hub.add_metric(1, "bob", "layout", v, Some("ms"), None, None).map_err(io::Error::other)?;
@@ -377,67 +377,4 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
         e.at = "20:15".into();
     }
     Ok(app)
-}
-
-/// A drawn screen as lines of text, styled with ANSI escapes if `color`.
-pub(super) fn buffer_text(buf: &ratatui::buffer::Buffer, color: bool) -> String {
-    let mut out = String::new();
-    for y in 0..buf.area.height {
-        let mut last = Style::default();
-        for x in 0..buf.area.width {
-            let cell = &buf[(x, y)];
-            let style = cell.style();
-            if color && style != last {
-                out.push_str("\x1b[0m");
-                out.push_str(&sgr(style));
-                last = style;
-            }
-            out.push_str(cell.symbol());
-        }
-        let trimmed = out.trim_end_matches(' ').len();
-        out.truncate(trimmed);
-        if color {
-            out.push_str("\x1b[0m");
-        }
-        out.push('\n');
-    }
-    out
-}
-
-/// The ANSI escape that sets `style`.
-pub(super) fn sgr(style: Style) -> String {
-    let code = |c: Color, bg: bool| -> Option<String> {
-        let base = if bg { 40 } else { 30 };
-        Some(match c {
-            Color::Reset => return None,
-            Color::Black => format!("{base}"),
-            Color::Red => format!("{}", base + 1),
-            Color::Green => format!("{}", base + 2),
-            Color::Yellow => format!("{}", base + 3),
-            Color::Blue => format!("{}", base + 4),
-            Color::Magenta => format!("{}", base + 5),
-            Color::Cyan => format!("{}", base + 6),
-            Color::Gray => format!("{}", base + 7),
-            Color::DarkGray => format!("{}", base + 60),
-            Color::LightRed => format!("{}", base + 61),
-            Color::LightGreen => format!("{}", base + 62),
-            Color::LightYellow => format!("{}", base + 63),
-            Color::LightBlue => format!("{}", base + 64),
-            Color::LightMagenta => format!("{}", base + 65),
-            Color::LightCyan => format!("{}", base + 66),
-            Color::White => format!("{}", base + 67),
-            Color::Indexed(n) => format!("{};5;{n}", base + 8),
-            Color::Rgb(r, g, b) => format!("{};2;{r};{g};{b}", base + 8),
-        })
-    };
-    let mut parts: Vec<String> = Vec::new();
-    if style.add_modifier.contains(Modifier::BOLD) {
-        parts.push("1".into());
-    }
-    if style.add_modifier.contains(Modifier::REVERSED) {
-        parts.push("7".into());
-    }
-    parts.extend(style.fg.and_then(|c| code(c, false)));
-    parts.extend(style.bg.and_then(|c| code(c, true)));
-    if parts.is_empty() { String::new() } else { format!("\x1b[{}m", parts.join(";")) }
 }

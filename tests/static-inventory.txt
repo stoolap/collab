@@ -27,13 +27,13 @@ shared src/platform/capture.rs:NO_TAIL
 shared src/platform/proc.rs:BOOT
 shared src/runtime/hub/held_calls.rs:NEXT
 shared src/tui/other_endpoints.rs:PAGES
-shared src/tui/render.rs:AGY_COMMAND_ANSWERS
-shared src/tui/render.rs:ALWAYS
 shared src/tui/render.rs:DASHES
 shared src/tui/render.rs:DOTS
-shared src/tui/render.rs:FIRST
-shared src/tui/render.rs:RELEASE
 shared src/tui/render.rs:SPACES
+shared src/tui/screen_data.rs:AGY_COMMAND_ANSWERS
+shared src/tui/screen_data.rs:ALWAYS
+shared src/tui/screen_data.rs:FIRST
+shared src/tui/screen_data.rs:RELEASE
 shared src/tui/tsp/cards.rs:START
 
 # test: allocator instrumentation, fixtures, and fault injection

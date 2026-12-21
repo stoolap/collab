@@ -402,7 +402,7 @@ fn command_use_keeps_the_snapshot_and_the_plain_detail() {
     next.detail = Some((index, 0));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 35)).unwrap();
     term.draw(|f| next.draw(f)).unwrap();
-    let screen = preview::buffer_text(term.backend().buffer(), false);
+    let screen = buffer_text(term.backend().buffer(), false);
     assert!(screen.contains("Used: /status 2"), "{screen}");
     assert!(!screen.contains(r#"{"used""#), "{screen}");
 }

@@ -48,6 +48,7 @@ use key::{KeyCode, KeyEvent, KeyModifiers};
 use prompt::Prompt;
 
 mod activity;
+mod activity_terminal;
 mod asks;
 mod browser_link;
 mod ci;
@@ -81,6 +82,7 @@ mod question;
 mod recap;
 mod refs;
 mod render;
+mod screen_data;
 mod selection;
 mod session;
 mod setup;
@@ -105,12 +107,16 @@ use context::*;
 use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
+use screen_data::*;
 pub use session::{
     BrowserOptions, Control, Decisions, FileEvent, FirstCommitDecision, FirstCommitMissing, Instance, InstanceScreen, NeedsDecision, Outcome, Prepared,
     ProjectStatus, SetupDecision, StatusEvent, TrustDecision, TrustItem, TrustReview, TrustRow, WaitKind, Waiting,
 };
 use spend::*;
 use startup::*;
+use term::buffer_text;
+#[cfg(test)]
+use term::sgr;
 use terminal_input::read_keys;
 #[cfg(test)]
 use terminal_input::read_keys_using;

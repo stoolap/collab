@@ -18,86 +18,6 @@
 use super::decision::Decision;
 use super::*;
 
-impl App {
-    /// The open poll the person has not voted on that shows over the
-    /// composer, as tern's ballot: its id, how many voted, its question, its
-    /// options, and every open one's id, for the card's tabs. It is the one
-    /// ←→ went to, else the first not put off by Esc.
-    #[allow(clippy::type_complexity)]
-    pub(super) fn ballot(&self) -> Option<(i64, String, String, Vec<String>, Vec<i64>)> {
-        if self.tern {
-            return None;
-        }
-        let mut board = String::new();
-        let _ = self.hub.board(&mut board);
-        let mut open = Vec::new();
-        for (id, voted, question) in board.lines().filter_map(poll_item) {
-            let Ok(id) = id.parse::<i64>() else { continue };
-            let mut options = Vec::new();
-            if self.hub.ballot(id, &self.opts.human, &mut options).unwrap_or(false) {
-                open.push((id, voted, question.to_owned(), options));
-            }
-        }
-        let tabs = open.iter().map(|b| b.0).collect();
-        // every one put off (Esc): none, till its seg is clicked
-        let at = open
-            .iter()
-            .position(|b| b.0 == self.poll_at.0 && !self.put_off.contains(&b.0))
-            .or_else(|| open.iter().position(|b| !self.put_off.contains(&b.0)))?;
-        let (id, voted, q, o) = open.swap_remove(at);
-        Some((id, voted, q, o, tabs))
-    }
-
-    /// Whether a card stands in the composer's place, as Claude Code's
-    /// question does: a permission ask or a poll is open and
-    /// nothing is written, no panel or search over it.
-    pub(super) fn card(&self) -> bool {
-        self.panel.is_none() && self.searching.is_none() && self.input.is_empty() && (!self.asks.is_empty() || self.ballot().is_some())
-    }
-
-    /// An option of poll `id` picked on its card (from 1): it votes at
-    /// once, as Claude Code's question answers; None of these first takes
-    /// its why in its row, as the group needs one.
-    pub(super) fn poll_pick(&mut self, id: i64, n: usize) {
-        let mut options = Vec::new();
-        if !self.hub.ballot(id, &self.opts.human, &mut options).unwrap_or(false) || n == 0 || n > options.len() {
-            return;
-        }
-        self.poll_at = (id, n - 1);
-        if options[n - 1] == crate::runtime::hub::NONE {
-            return self.navigation.poll_why = Some((id, String::new()));
-        }
-        self.vote_now(id, n, "");
-    }
-
-    /// The person's vote on poll `id`, from every way in: true when taken.
-    /// The hub tells only a poll's last vote, so a vote taken here reads
-    /// the polls that wait on the person again.
-    pub(super) fn vote(&mut self, id: i64, pick: &str, why: &str, out: &mut String) -> stoolap::Result<bool> {
-        let voted = self.hub.vote(id, &self.opts.human, pick, why, out)?;
-        if voted {
-            self.status_feed.stale();
-        }
-        Ok(voted)
-    }
-
-    /// The person's vote on poll `id`: its option (from 1) and why.
-    pub(super) fn vote_now(&mut self, id: i64, n: usize, why: &str) {
-        let mut out = String::new();
-        match self.vote(id, &n.to_string(), why, &mut out) {
-            Ok(voted) => {
-                // voted, the cards put off come back
-                if voted {
-                    self.navigation.poll_why = None;
-                    self.put_off.clear();
-                }
-                self.info(out);
-            }
-            Err(e) => self.error(format!("database error: {e}")),
-        }
-    }
-}
-
 impl TerminalApp {
     /// The poll card as Claude Code's question: a rule, the open polls as
     /// tabs, its question, each option numbered and written whole, ❯ on
@@ -181,23 +101,6 @@ impl TerminalApp {
             return picker(head, &text.join("\n"), &labels, at, keys.into(), width);
         }
         picker(head, text, &labels, at, keys.into(), width)
-    }
-}
-
-impl App {
-    /// The oldest ask's answers, with the scope of any saved approval.
-    pub(super) fn answers(&self) -> &'static [(&'static str, bool, bool)] {
-        let Some(e) = self.asks.front().map(|&ix| &self.entries[ix]) else { return &ANSWERS };
-        let Some(ask) = &e.ask else { return &ANSWERS };
-        if ask.group_commands {
-            AGY_COMMAND_ANSWERS.as_slice()
-        } else if ask.mcp {
-            &MCP_ANSWERS
-        } else if ask.rule.is_some() || e.agent.is_some_and(|i| !self.agents[i].harness.features().always_allow) {
-            &RULE_ANSWERS
-        } else {
-            &ANSWERS
-        }
     }
 }
 
@@ -706,21 +609,6 @@ impl TerminalApp {
         let end = lines.len().saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
         self.paint_panel(f, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), lines, None, scroll.min(end), false);
-    }
-}
-
-impl App {
-    /// Where the terminal's Members window opens: on the model the member
-    /// picked in it runs on; tern's keeps 0. Each opening reads the kept
-    /// sign-in once, for its rows; a frame reads none.
-    pub(super) fn members_at(&mut self) -> u16 {
-        self.sign_read();
-        if self.tern {
-            return 0;
-        }
-        let a = self.agents.iter().filter(|a| !a.removed).find(|a| Some(&a.name) == self.crew.as_ref()).or(self.agents.iter().find(|a| !a.removed));
-        let on = a.and_then(|a| a.model.as_deref()).unwrap_or("default");
-        self.picker_at(on)
     }
 }
 

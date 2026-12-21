@@ -15,17 +15,17 @@
 use super::*;
 
 #[derive(Clone, Copy)]
-enum Action {
+pub(super) enum Action {
     Stop,
     Compact,
     Rewind,
 }
 
 pub(super) struct Pick {
-    action: Action,
+    pub(super) action: Action,
     // Keep these names in place until the picker closes. A change in the
     // live roster must not move Enter's target to another name or to @all.
-    names: Vec<String>,
+    pub(super) names: Vec<String>,
 }
 
 impl Action {
@@ -135,24 +135,5 @@ impl App {
             Action::Rewind => "/rewind",
         };
         self.submit_text(&format!("{command} @{name}"), false);
-    }
-}
-
-impl TerminalApp {
-    pub(super) fn draw_member_command(&self, frame: &mut Frame, room: Rect, at: usize) {
-        let Some(pick) = &self.member_command else { return };
-        let (title, keys) = match pick.action {
-            Action::Stop => ("Stop a member", "↑↓ pick · Enter stops · Esc closes"),
-            Action::Compact => ("Compact a member's conversation", "↑↓ pick · Enter compacts · Esc closes"),
-            Action::Rewind => ("Rewind a member", "↑↓ pick · Enter opens · Esc closes"),
-        };
-        let area = Rect { height: room.height.min((pick.names.len() + 3).min(u16::MAX as usize) as u16), ..room };
-        let visible = usize::from(area.height.saturating_sub(3));
-        let first = (at + 1).saturating_sub(visible);
-        let mut lines: Vec<_> =
-            pick.names.iter().enumerate().skip(first).take(visible).map(|(i, n)| Line::raw(format!("{} @{n}", if at == i { "❯" } else { " " }))).collect();
-        lines.push(Line::raw(keys));
-        frame.render_widget(Clear, area);
-        self.paint_panel(frame, area, lines, Some(Block::default().borders(Borders::ALL).title(hint(title, area.width))), 0, false);
     }
 }

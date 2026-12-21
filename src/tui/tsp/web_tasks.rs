@@ -395,7 +395,7 @@ impl App {
             "added":task.stages.get(&Stage::Added), "stages":stages,"accept":criteria,"parts":parts,"history":history,
             "earlier":detail.earlier,"measurements":measurements,"actions":actions,"editTitle":edit_title,"editAccept":edit_accept });
         if let Some(wait) = waits.get(&task.id) {
-            let url = self.pr(&wait.pr.to_string()).and_then(|pr| crate::tui::render::pr_url(&pr[2]));
+            let url = self.pr(&wait.pr.to_string()).and_then(|pr| crate::tui::screen_data::pr_url(&pr[2]));
             value["prWait"] = json!({"number":wait.pr,"url":url,"release":wait.closed || wait.commits.is_some(),"commits":wait.commits});
         }
         value
@@ -533,7 +533,7 @@ impl App {
 }
 
 fn visible_metric(name: &str) -> bool {
-    name != "group cost" && !crate::tui::render::TASK_USAGE_METRICS.contains(&name)
+    name != "group cost" && !crate::tui::screen_data::TASK_USAGE_METRICS.contains(&name)
 }
 
 #[cfg(test)]

@@ -232,7 +232,7 @@ fn live_edit_hides_every_line_its_finished_card_hides() {
             "apply_patch" => crate::harness::native::patch::shown(input["patch"].as_str().unwrap(), std::path::Path::new("/nonexistent")),
             _ => (tool.to_owned(), input.clone()),
         };
-        let mut diff = render::edit_diff(&shown, &finished);
+        let mut diff = edit_diff(&shown, &finished);
         let raw: Vec<(Mark, String)> = diff.clone();
         secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
         let mut app = app();
@@ -251,7 +251,7 @@ fn live_edit_hides_every_line_its_finished_card_hides() {
         // the finished card, a NotebookEdit's its input, through the app,
         // and the same change as a rule asks it: no key in any
         assert!(live.contains("[secret]") && !live.contains('Q'), "{live}");
-        let asked = render::rule_change(&shown, &finished);
+        let asked = rule_change(&shown, &finished);
         app.agent_event(0, AgentEvent::ToolUse { id: "live".into(), name: shown, input: finished });
         app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: false, text: "done".into() });
         // the whole finished Tern card, its output carried: a NotebookEdit

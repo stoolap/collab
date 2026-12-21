@@ -71,7 +71,7 @@ fn a_checks_nextest_place_fills_its_bar_in_the_terminal() {
     let line = |app: &App| {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
-        let s = preview::buffer_text(term.backend().buffer(), false);
+        let s = buffer_text(term.backend().buffer(), false);
         s.lines().find(|l| l.contains("check · task 4")).map(str::trim).map(str::to_owned)
     };
     app.hub.check_start(4, "1a2b3c4");

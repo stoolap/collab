@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, mpsc};
 use std::thread;
 
-use super::secrets;
+use super::{AGY_COMMAND_ANSWERS, ANSWERS, App, MCP_ANSWERS, RULE_ANSWERS, secrets};
 use crate::runtime::hub::{Hub, cut};
 
 enum Kept {
@@ -141,6 +141,22 @@ fn without_queries(s: &str) -> String {
     out
 }
 
+impl App {
+    /// The oldest ask's answers, with the scope of any saved approval.
+    pub(super) fn answers(&self) -> &'static [(&'static str, bool, bool)] {
+        let Some(e) = self.asks.front().map(|&ix| &self.entries[ix]) else { return &ANSWERS };
+        let Some(ask) = &e.ask else { return &ANSWERS };
+        if ask.group_commands {
+            AGY_COMMAND_ANSWERS.as_slice()
+        } else if ask.mcp {
+            &MCP_ANSWERS
+        } else if ask.rule.is_some() || e.agent.is_some_and(|i| !self.agents[i].harness.features().always_allow) {
+            &RULE_ANSWERS
+        } else {
+            &ANSWERS
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,7 +12,7 @@ fn enter(app: &mut App, draft: &str) {
 fn screen(app: &App) -> String {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     term.draw(|frame| app.draw(frame)).unwrap();
-    preview::buffer_text(term.backend().buffer(), false)
+    buffer_text(term.backend().buffer(), false)
 }
 
 fn busy() -> App {

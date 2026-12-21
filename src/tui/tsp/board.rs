@@ -15,7 +15,7 @@
 //! The board in tern: the task queue, the checklist and the polls.
 
 use super::*;
-use crate::tui::render::TASK_USAGE_METRICS;
+use crate::tui::screen_data::TASK_USAGE_METRICS;
 
 impl App {
     /// The board's tasks as a checklist: a task with parts is a phase (its

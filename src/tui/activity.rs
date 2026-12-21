@@ -21,10 +21,8 @@ use chrono::{Datelike, Days, Local, NaiveDate};
 use tern_sdk::ui::{self, Node};
 
 use super::tsp::{Msg, screen_role};
-use ratatui::style::{Color, Style};
-use ratatui::text::{Line, Span};
 
-const WEEKS: usize = 53;
+pub(super) const WEEKS: usize = 53;
 /// The grid of a full-width Spend panel in Tern: the panel is 720 px at
 /// most, 684 inside; the row labels take 22 px of it.
 const FULL_GRID: u32 = 662;
@@ -35,12 +33,12 @@ const MD_STEP: u32 = 14;
 /// grid inside the panel at every width. Tern's reported cell size is in
 /// device pixels, with no scale to turn it into CSS pixels.
 const GRID_INSET: u32 = 78;
-const WEEKDAYS: [&str; 7] = ["M", "", "W", "", "F", "", ""];
-const METRIC: &str = "Recorded member turns per local day";
+pub(super) const WEEKDAYS: [&str; 7] = ["M", "", "W", "", "F", "", ""];
+pub(super) const METRIC: &str = "Recorded member turns per local day";
 const LOADING: &str = "Loading activity history…";
 const UNAVAILABLE: &str = "Could not read activity history. Reopen Usage to retry.";
 
-type Counts = BTreeMap<NaiveDate, u64>;
+pub(super) type Counts = BTreeMap<NaiveDate, u64>;
 
 #[derive(Default)]
 pub(super) struct Activity(RefCell<History>);
@@ -57,11 +55,11 @@ enum History {
     },
 }
 
-struct Calendar {
+pub(super) struct Calendar {
     first: NaiveDate,
     today: NaiveDate,
-    weeks: usize,
-    cells: [[Option<u8>; WEEKS]; 7],
+    pub(super) weeks: usize,
+    pub(super) cells: [[Option<u8>; WEEKS]; 7],
     active: usize,
     longest: usize,
     node: Option<Node<Msg>>,
@@ -103,7 +101,7 @@ impl Activity {
         }
     }
 
-    fn render<T>(
+    pub(super) fn render<T>(
         &self,
         today: NaiveDate,
         weeks: usize,
@@ -144,20 +142,6 @@ impl Activity {
         )
     }
 
-    pub(super) fn terminal(&self, width: usize, lines: &mut Vec<Line<'static>>) {
-        let rows = self.render(
-            Local::now().date_naive(),
-            terminal_weeks(width),
-            false,
-            |calendar, _| calendar.terminal_rows(width),
-            |reason| super::wrap(reason, width.max(1)).into_iter().map(Line::raw).collect(),
-        );
-        if let Some(rows) = rows {
-            lines.push(Line::raw(""));
-            lines.extend(rows);
-        }
-    }
-
     pub(super) fn from_counts(counts: Counts) -> Self {
         Self(RefCell::new(History::Ready { counts, cache: [None, None] }))
     }
@@ -179,12 +163,6 @@ fn web_weeks(cols: u32, cell_width: Option<f64>) -> usize {
     // CSS uses the actual card width to size the cells.
     let window = (f64::from(cols) * cell_width).min(1000.0) as u32;
     (window.saturating_sub(104) / MD_STEP).clamp(1, WEEKS as u32) as usize
-}
-
-/// The weeks that fit a terminal panel `width` columns wide, two columns a
-/// day after the weekday labels.
-fn terminal_weeks(width: usize) -> usize {
-    (width.saturating_sub(2) / 2).clamp(1, WEEKS)
 }
 
 impl Calendar {
@@ -210,16 +188,16 @@ impl Calendar {
         Self { first, today, weeks, cells, active, longest, node: None }
     }
 
-    fn dates(&self) -> String {
+    pub(super) fn dates(&self) -> String {
         format!("{} – {}", self.first.format("%-d %b %Y"), self.today.format("%-d %b %Y"))
     }
 
-    fn summary(&self) -> String {
+    pub(super) fn summary(&self) -> String {
         let days = |n| if n == 1 { "day" } else { "days" };
         format!("{} active {} · longest streak {} {}", self.active, days(self.active), self.longest, days(self.longest))
     }
 
-    fn months(&self) -> impl Iterator<Item = (usize, String)> + '_ {
+    pub(super) fn months(&self) -> impl Iterator<Item = (usize, String)> + '_ {
         let mut month = 0;
         (0..self.weeks).filter_map(move |week| {
             let date = self.first + Days::new(week as u64 * 7);
@@ -289,51 +267,11 @@ impl Calendar {
             section.child(footer.child(ui::spacer().grow(1.0)).child(scale)).into()
         }
     }
-
-    fn terminal_rows(&self, width: usize) -> Vec<Line<'static>> {
-        let width = width.max(1);
-        let weeks = self.weeks;
-        let dates = self.dates();
-        let mut rows = Vec::new();
-        if let Some(gap) = width.checked_sub("Activity ".len() + dates.chars().count()) {
-            rows.push(Line::raw(format!("Activity {}{dates}", " ".repeat(gap))));
-        } else {
-            rows.extend(super::wrap("Activity", width).into_iter().map(Line::raw));
-            rows.extend(super::wrap(&dates, width).into_iter().map(Line::raw));
-        }
-        if width >= 4 {
-            // each day takes two columns
-            let step = 2;
-            let span = weeks * step;
-            let mut labels = String::from("  ");
-            let mut used = 0;
-            for (week, name) in self.months() {
-                let column = (week * step).min(span.saturating_sub(name.len()));
-                if (used == 0 || column > used) && column + name.len() <= span {
-                    labels.push_str(&" ".repeat(column - used));
-                    labels.push_str(&name);
-                    used = column + name.len();
-                }
-            }
-            rows.push(Line::raw(labels));
-            for (row, label) in self.cells.iter().zip(WEEKDAYS) {
-                let cells: String = row[..weeks].iter().flat_map(|&n| std::iter::repeat_n(n.map_or(' ', glyph), step)).collect();
-                rows.push(Line::from(vec![Span::raw(format!("{label:<2}")), Span::styled(cells, Style::default().fg(Color::Cyan))]));
-            }
-        }
-        rows.extend(super::wrap(METRIC, width).into_iter().map(Line::raw));
-        rows.extend(super::wrap(&self.summary(), width).into_iter().map(Line::raw));
-        rows.extend(super::wrap("Less ·░▒▓█ More", width).into_iter().map(Line::raw));
-        rows
-    }
-}
-
-fn glyph(level: u8) -> char {
-    ['·', '░', '▒', '▓', '█'][usize::from(level)]
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::activity_terminal::terminal_weeks;
     use super::*;
 
     fn date(day: u32) -> NaiveDate {
@@ -380,7 +318,7 @@ mod tests {
         let narrow = Calendar::new(today, terminal_weeks(25), &counts).terminal_rows(25);
         assert!(wide.iter().any(|line| line.width() == 80));
         assert!(narrow.iter().all(|line| line.width() <= 25));
-        let monday = |rows: Vec<Line<'static>>| rows.into_iter().map(|line| line.to_string()).find(|row| row.starts_with("M ")).unwrap();
+        let monday = |rows: Vec<_>| rows.into_iter().map(|line: ratatui::text::Line<'static>| line.to_string()).find(|row| row.starts_with("M ")).unwrap();
         assert!(monday(wide).ends_with(&monday(narrow)[2..]));
     }
 
