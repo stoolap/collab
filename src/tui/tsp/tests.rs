@@ -6745,6 +6745,21 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
 }
 
 #[test]
+fn web_handover_keeps_unpaired_parentheses_and_following_receipts() {
+    let tail = "\n- accept: keep strings\nshot: fixture.png\n· 2m 18s · $0.42";
+    for note in ["Fix parsing of `(` in strings", "Keep `)` and the rest of the line", "Keep `(`\n\n- A second line"] {
+        let routed = format!("@alice finished task 1 at ab12cd3 ({note}); @bob reviews it once its check passes{tail}");
+        let expected = format!("{note}\n- accept: keep strings\n· 2m 18s · $0.42");
+        assert_eq!(handover_note(&routed, Some("bob")), expected);
+        assert_eq!(handover_note(&routed, None), expected);
+        let alone = format!("@alice finished task 1 at ab12cd3 ({note})\nshot: fixture.png\n· 2m 18s · $0.42");
+        assert_eq!(handover_note(&alone, None), format!("{note}\n· 2m 18s · $0.42"));
+    }
+    let unrecognized = "@alice finished task 1 (Keep `(` with the rest\n- accept: keep strings\n· 2m 18s · $0.42";
+    assert_eq!(handover_note(unrecognized, None), "Keep `(` with the rest\n- accept: keep strings\n· 2m 18s · $0.42");
+}
+
+#[test]
 fn web_handover_uses_the_current_board_assignment() {
     let mut app = app();
     let human = app.opts.human.clone();

@@ -220,12 +220,34 @@ pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String
 }
 
 /// The delivery's note, without the routing sentence after its closing paren.
-pub(super) fn handover_note(text: &str) -> String {
+pub(super) fn handover_note(text: &str, reviewer: Option<&str>) -> String {
     let (first, tail) = text.split_once('\n').unwrap_or((text, ""));
-    let note = first.find(" (").and_then(|at| {
-        let body = &text[at + 1..];
-        let end = closing(body)?;
-        Some((&body[1..end], body[end + 1..].split_once('\n').map_or("", |(_, tail)| tail)))
+    let note = first.split_once(" (").filter(|(head, _)| !head.contains(';')).map(|(head, _)| {
+        let body = &text[head.len() + 2..];
+        let mut notice = text;
+        while let Some((before, fact)) = notice.rsplit_once('\n')
+            && fact.starts_with("· ")
+            && fact.contains(" · $")
+        {
+            notice = before;
+        }
+        let note = crate::runtime::server::done_note(notice, reviewer).or_else(|| {
+            // Older notices did not store the reviewer's name.
+            let (_, route) = body.rsplit_once("); @")?;
+            let (name, _) = route.split_once(" reviews it")?;
+            if name.is_empty() || name.contains(char::is_whitespace) {
+                return None;
+            }
+            crate::runtime::server::done_note(notice, Some(name))
+        });
+        note.map_or_else(
+            || body.split_once('\n').unwrap_or((body, "")),
+            |note| {
+                // `done_note` returns the prefix of `body`; keep the lines after the routing sentence.
+                let after = &body[note.len()..];
+                (note, after.split_once('\n').map_or("", |(_, tail)| tail))
+            },
+        )
     });
     let (note, tail) = note.unwrap_or(("", tail));
     let mut out = note.to_owned();

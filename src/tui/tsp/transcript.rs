@@ -358,7 +358,8 @@ impl App {
                     .map_or("", |s| s.get(..s.len().min(7)).unwrap_or(s));
                 let summary = review.map_or("", |review| review.summary.as_str());
                 let label = verb.split_once(" as PR ").map_or_else(|| format!("finished task {id}"), |(_, pr)| format!("finished task {id} as PR {pr}"));
-                let mut card = notice_card(&label, title, &handover_note(&e.text), tone, shot, summary, sha).role("collab.view.review.handover");
+                let mut card =
+                    notice_card(&label, title, &handover_note(&e.text, e.about.whom.as_deref()), tone, shot, summary, sha).role("collab.view.review.handover");
                 if let Some(actor) = e.about.actor.as_deref().or(named) {
                     card = card.prop("actor", self.member_mark_fields(actor));
                 }

@@ -574,7 +574,7 @@ pub(super) fn parts_review(hub: &Hub, root: &Path, task: i64, out: &mut String) 
 /// The note of a done notice, "@ann finished task 12 at 1a2b3c4 (note);
 /// @bob reviews it…", when it has one, all its lines; `whom` is the
 /// reviewer it woke.
-pub(super) fn done_note<'a>(body: &'a str, whom: Option<&str>) -> Option<&'a str> {
+pub(crate) fn done_note<'a>(body: &'a str, whom: Option<&str>) -> Option<&'a str> {
     // what comes before the note has no " (": no title, a commit, a PR number
     let (head, rest) = body.split_once(" (")?;
     if head.contains('\n') {
