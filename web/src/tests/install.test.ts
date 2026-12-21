@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { expect, test } from "vitest";
-import { installIcons, installManifest, installThemeMeta, touchIcon } from "../../tools/install.ts";
+import { installIcons, installMacosIcon, installManifest, installThemeMeta, touchIcon } from "../../tools/install.ts";
 
 const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../../../src/tui/logo.svg", import.meta.url), "utf8");
 
@@ -32,6 +32,20 @@ test("install icons are deterministic PNGs and the maskable mark stays in the sa
     }
     expect(marked).toBeGreaterThan(0);
   }
+});
+
+test("the macOS app icon puts an 824 px tile in the middle of a clear 1024 px canvas", () => {
+  const bytes = installMacosIcon(logo());
+  expect([bytes.readUInt32BE(16), bytes.readUInt32BE(20)]).toEqual([1024, 1024]);
+  const pixels = inflateSync(bytes.subarray(41, 41 + bytes.readUInt32BE(33)));
+  const alpha = (x: number, y: number) => pixels[y * (1 + 1024 * 4) + 1 + x * 4 + 3];
+  let top = 1024, bottom = -1, left = 1024, right = -1;
+  for (let y = 0; y < 1024; y++) for (let x = 0; x < 1024; x++) if (alpha(x, y) > 127) {
+    top = Math.min(top, y); bottom = Math.max(bottom, y); left = Math.min(left, x); right = Math.max(right, x);
+  }
+  // The tile's own 0.12% inset adds at most one pixel to Apple's 100 px margin.
+  for (const margin of [top, left, 1023 - bottom, 1023 - right]) expect(margin === 100 || margin === 101).toBe(true);
+  expect([alpha(0, 0), alpha(150, 150), alpha(512, 512)]).toEqual([0, 0, 255]);
 });
 
 test("the title matches the overlay bar or the docked panel, with a standalone fallback", () => {

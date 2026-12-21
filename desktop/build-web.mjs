@@ -10,6 +10,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'web');
 const logo = 'src/tui/logo.svg';
 const windows = process.env.CARGO_CFG_TARGET_OS === 'windows';
+const macos = process.env.CARGO_CFG_TARGET_OS === 'macos';
 const dest = join(out, 'web');
 const stamp = join(out, 'web-build-key');
 const shellFiles = new Set(['shell.html', 'shell.css', 'shell.js']);
@@ -39,12 +40,13 @@ function fingerprint(base, paths, context = []) {
 function inputKey(files) {
   const environment = ['NODE_ENV', 'NODE_OPTIONS', 'BROWSERSLIST', 'BROWSERSLIST_ENV', 'BROWSERSLIST_CONFIG'].map(name => process.env[name]);
   return fingerprint(root, [logo, 'desktop/build.rs', 'desktop/build-web.mjs', 'web/build.sh', 'web/deps.sh',
-    ...files.map(name => join('web', name))], [process.version, process.platform, process.arch, windows, ...environment]);
+    ...files.map(name => join('web', name))], [process.version, process.platform, process.arch, windows, macos, ...environment]);
 }
 
 function record(key) {
   const files = readdirSync(dest).filter(name => !shellFiles.has(name)).map(name => join('web', name));
   if (windows) files.push('icon.ico');
+  if (macos) files.push('icon-macos.png');
   return `${key}\n${fingerprint(out, files)}\n`;
 }
 
@@ -84,6 +86,8 @@ if (!cached(key)) {
   // Tauri watches the generated files. Reuse them on Cargo's next check if the bytes still match.
   rmSync(stamp, { force: true });
   rmSync(dest, { recursive: true, force: true });
+  // package-macos.sh bundles this app icon. It stays out of the Web package.
+  if (macos) process.env.COLLAB_MACOS_ICON = join(out, 'icon-macos.png');
   if (windows) buildWindows(files);
   else execFileSync('sh', [join(source, 'build.sh'), dest], { stdio: 'inherit' });
   if (key === inputKey(webFiles())) {

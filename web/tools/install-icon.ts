@@ -17,22 +17,23 @@ const coverage = (distance: number) => Math.max(0, Math.min(1, .5 + distance));
 
 // The Collab logo is made only of circles. Rasterize those circles at the output size.
 // Keep the maskable background opaque and the logo inside the 80% safe circle.
-export function installIcon(svg: string, brand: string, dark: string, size: number, maskable: boolean) {
+// A tile smaller than the size leaves a clear margin around it, as macOS icons have.
+export function installIcon(svg: string, brand: string, dark: string, size: number, maskable: boolean, tile = size) {
   const box = svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/);
   const circles = [...svg.matchAll(/<circle cx="([\d.]+)" cy="([\d.]+)" r="([\d.]+)"\s*\/>/g)];
   if (!box || !circles.length || circles.length !== (svg.match(/<circle\b/g) ?? []).length) throw new Error("Expected the Collab circle logo.");
   const [, width, height] = box.map(Number);
   const center = size / 2;
-  const scale = size * .69 / Math.max(width, height);
+  const scale = tile * .69 / Math.max(width, height);
   const dots = circles.map(([, x, y, r]) => ({ x: (Number(x) - width / 2) * scale, y: (Number(y) - height / 2) * scale, r: Number(r) * scale }));
-  if (dots.some(dot => Math.hypot(dot.x, dot.y) + dot.r + 1 > size * .4)) throw new Error("Collab logo exceeds the maskable safe area.");
+  if (dots.some(dot => Math.hypot(dot.x, dot.y) + dot.r + 1 > tile * .4)) throw new Error("Collab logo exceeds the maskable safe area.");
 
   const ink = rgb(brand), base = rgb(dark), top = rgb("#192c3c"), edge = rgb("#293f50");
   const stride = 1 + size * 4;
   const pixels = Buffer.alloc(stride * size);
-  const radius = size * .224, inset = size * .0012, edgeWidth = size * .0024;
+  const radius = tile * .224, inset = tile * .0012 + (size - tile) / 2, edgeWidth = tile * .0024;
   for (let row = 0; row < size; row++) {
-    const background = top.map((value, i) => mix(value, base[i], (row + .5) / size));
+    const background = top.map((value, i) => mix(value, base[i], Math.min(1, Math.max(0, (row + .5 - (size - tile) / 2) / tile))));
     const dy = row + .5 - center;
     const visible = dots.filter(dot => Math.abs(dot.y - dy) <= dot.r + 1);
     for (let col = 0; col < size; col++) {

@@ -45,6 +45,12 @@ export function installIcons(svg: string) {
   return iconSizes.map(({ path, size, maskable }) => ({ path, bytes: installIcon(svg, brand, page.dark, size, !!maskable) }));
 }
 
+// The macOS app icon: Apple's 1024 px grid puts an 824 px tile in its middle.
+export function installMacosIcon(svg: string) {
+  const { brand, page } = installColors();
+  return installIcon(svg, brand, page.dark, 1024, false, 824);
+}
+
 export function installManifest(theme?: string) {
   const { page, dockedPanel } = installColors(theme);
   return {

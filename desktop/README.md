@@ -21,7 +21,7 @@ npm install --prefix "$PWD/desktop/target/bundler" --save-exact @tauri-apps/cli@
 PATH="$PWD/desktop/target/bundler/node_modules/.bin:$PATH" sh desktop/package-macos.sh
 ```
 
-The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an ad hoc signature for local use, not a distribution signature or notarization ticket. The bundle contains `Contents/MacOS/collab-desktop` and its private `Contents/MacOS/collab` CLI. Its icon, which the Dock and notifications show, is made from the Collab logo. To open a specific project and see startup errors, run `Collab.app/Contents/MacOS/collab-desktop PROJECT` from the bundle's parent directory.
+The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an ad hoc signature for local use, not a distribution signature or notarization ticket. The bundle contains `Contents/MacOS/collab-desktop` and its private `Contents/MacOS/collab` CLI. Its icon, `Contents/Resources/Collab.icns`, is drawn from the Collab logo on Apple's 1024 px grid: an 824 px tile with a clear margin. The script takes it from the build script output of the same `cargo build`. To open a specific project and see startup errors, run `Collab.app/Contents/MacOS/collab-desktop PROJECT` from the bundle's parent directory.
 
 ## Windows native build
 
