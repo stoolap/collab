@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { AiMagicIcon, SparklesIcon } from "@hugeicons/core-free-icons";
 import { within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
@@ -145,6 +146,19 @@ test("the other field remains the program's input when a question closes and reo
   expect(input.value).toBe("İzmir");
   expect((input.getRootNode() as ShadowRoot).activeElement).toBe(input);
   expect(node("unrelated")).toBeNull();
+});
+
+test("prompt suggestion chips draw AiMagic for sparkles without changing the shared icon", () => {
+  const { frame, node } = fixture(suggestions);
+  frame(2, [
+    ["set", "main.chips", { composerPart: "suggestions", items: [{ text: "Run the tests", icon: "sparkles" }] }],
+    ["add", "sparkles", "main", null, { id: "sparkles", k: "icon", p: { name: "sparkles" } }],
+  ]);
+  const paths = (element: HTMLElement) => Array.from(element.querySelectorAll("svg path"), path => path.getAttribute("d"));
+  const iconPaths = (icon: typeof AiMagicIcon) => icon.filter(([tag]) => tag === "path").map(([, attrs]) => attrs.d);
+  const chip = within(node("main.chips")).getByRole("button", { name: "Run the tests" });
+  expect(paths(chip)).toEqual(iconPaths(AiMagicIcon));
+  expect(paths(node("sparkles"))).toEqual(iconPaths(SparklesIcon));
 });
 
 test("suggestions, toast controls and segments emit their own actions", async () => {

@@ -4,7 +4,7 @@ import { classes, localButton, number, ownClick, pick, text, type NodeView, type
 import { composerPart } from "../parts";
 import { useClipboard } from "./clipboard";
 import { clipLines, sameClip, type Clip } from "./layout";
-import { Icon, Keys } from "./symbols";
+import { Icon, Keys, suggestionMagic } from "./symbols";
 import { visibleText } from "./text";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
@@ -174,12 +174,13 @@ export function Suggestions({ node, attrs, press, emit }: NodeView) {
     const id = text(item.id) ?? prompt;
     const detail = text(item.detail);
     const icon = text(item.icon) ?? (variant === "chips" ? "sparkle" : undefined);
+    const glyph = inBar && variant === "chips" && icon === "sparkles" ? suggestionMagic : icon ? <Icon name={icon} /> : "›";
     const keycaps = variant === "rows" && (item.keys ?? (i < 9 ? [String(i + 1)] : []));
     const activation = press(current => records(current.props.items).some(x => (text(x.id) ?? text(x.text)) === id && x.text === prompt) ? id : undefined,
       selected => emit({ ev: "activate", item: selected }));
     return <div key={id} role="listitem" className="cb-sug" data-item={id}>
       <button type="button" className="cb-sug-hit" title={!inBar && variant === "chips" ? detail : undefined} {...ownClick(activation)}>
-        {(icon || variant === "rows") && <span className="cb-sug-ic" aria-hidden="true">{icon ? <Icon name={icon} /> : "›"}</span>}
+        {(icon || variant === "rows") && <span className="cb-sug-ic" aria-hidden="true">{glyph}</span>}
         <span className="cb-sug-body"><span className="cb-sug-text">{prompt}</span>{detail && variant !== "chips" && <span className="cb-sug-detail">{detail}</span>}</span>
         {keycaps && <span className="cb-sug-keys" aria-hidden="true"><Keys keys={keycaps} /></span>}
       </button>

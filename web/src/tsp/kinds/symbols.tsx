@@ -1,6 +1,6 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  Activity03Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowLeft02Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
+  Activity03Icon, AiMagicIcon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowLeft02Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
   ArrowUp01Icon, ArrowUpRight01Icon, BracesIcon, Brain02Icon, BubbleChatIcon, Cancel01Icon, CancelCircleIcon, CheckListIcon, CheckmarkCircle03Icon,
   ChipIcon, CircleDotIcon, Clock01Icon, CornerUpRightIcon, ComputerTerminal01Icon, Copy01Icon, DarkModeIcon, DashboardSpeed01Icon, DashboardSpeed02Icon, Download01Icon,
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
@@ -43,12 +43,13 @@ const icons: Record<string, typeof Activity03Icon> = {
   tasks: LeftToRightListBulletIcon, plan: LeftToRightListBulletIcon, path: Folder01Icon, providers: ServerIcon,
 };
 // React elements are immutable. Aliases and separate surfaces can share the same drawing.
-const glyphs = new Map([...new Set(Object.values(icons))].map(nodes => [nodes,
+const drawGlyph = (nodes: typeof Activity03Icon) =>
   <svg className="ico" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.75">
     {nodes.map(([tag, { stroke, strokeWidth, ...attrs }], key) => createElement(tag, { ...attrs, key }))}
-  </svg>,
-]));
+  </svg>;
+const glyphs = new Map([...new Set(Object.values(icons))].map(nodes => [nodes, drawGlyph(nodes)]));
+export const suggestionMagic = drawGlyph(AiMagicIcon);
 
 // Model providers' marks, filled in their brands' colors (OpenAI's in the text color).
 // Claude and OpenAI: Simple Icons 16.41.0 (CC0); Google: the "G" of Google's sign-in branding.
