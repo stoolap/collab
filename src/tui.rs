@@ -37,9 +37,10 @@ use unicode_width::UnicodeWidthChar;
 use crate::harness;
 use crate::platform::paths::Paths;
 use crate::platform::proc::exit_without_waiting;
-use crate::runtime::agents::{self, Agent, AgentEvent, Options, Status};
+use crate::runtime::agents::{self, Agent, Options, Status};
 use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
-use crate::runtime::server;
+use crate::runtime::member::{self as member_types, AgentEvent, RecordedPatch, permissions, sign_in::Provider};
+use crate::runtime::{server, wake, worktree};
 use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::text::{md, secrets};
 use help::{COMMANDS, help_commands};
@@ -173,7 +174,7 @@ enum Ev {
     /// /restart's build ended: its error output if it failed.
     Built(Result<(), String>),
     /// /logout's sign-out ended: what came of it, or why it failed.
-    SignedOut(harness::sign_in::Provider, Result<String, String>),
+    SignedOut(Provider, Result<String, String>),
     /// The kept sign-in changed on disk, as another session or the CLI
     /// signed in or out: `watch_sign_in` saw it.
     SignChanged,
@@ -202,7 +203,7 @@ enum Ev {
     /// (`Provider::read_limits`), with the read's stop and the sign-in's
     /// account they were read for: None when the program's account is not
     /// collab's.
-    CodexLimits(Arc<AtomicBool>, Option<String>, Option<Vec<agents::Limit>>),
+    CodexLimits(Arc<AtomicBool>, Option<String>, Option<Vec<member_types::Limit>>),
     CodexMissing,
     AntigravityQuota(spend::AntigravityUsage),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
@@ -357,7 +358,7 @@ struct Entry {
     /// An edit's diff: where, the lines it removes and adds, and the
     /// unchanged lines around them.
     diff: Vec<(Mark, String)>,
-    patch: Option<crate::harness::native::patch::RecordedPatch>,
+    patch: Option<RecordedPatch>,
     /// When the entry came, to tell how long a tool call took.
     since: Instant,
     /// What a notice of collab's is about: "review", "merge", "join"…
@@ -517,7 +518,7 @@ struct Kept {
     run: usize,
     diff: Vec<(Mark, String)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    patch: Option<crate::harness::native::patch::RecordedPatch>,
+    patch: Option<RecordedPatch>,
     topic: String,
     took: Option<Duration>,
     post: i64,
@@ -586,7 +587,7 @@ fn requested(a: &Agent, route: harness::provider::Route) -> Option<Usage> {
     if !a.harness.features().records_requests || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
         return None;
     }
-    let provider = harness::provider::Provider::for_kind(a.harness)?;
+    let provider = Provider::for_kind(a.harness)?;
     let share = |n: u64| (n as f64 * 1000.0 / a.window as f64).round() / 10.0;
     let mut kept = a.prompt_tokens.as_ref().filter(|p| a.session.as_deref() == Some(p.0.as_str())).map_or([0; 4], |p| p.1);
     // a short conversation's input under the estimate: the parts shrink
@@ -873,7 +874,7 @@ struct App {
     events: events::State,
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
-    limits: Vec<agents::Limit>,
+    limits: Vec<member_types::Limit>,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -1207,14 +1208,14 @@ fn model_ids() -> impl Iterator<Item = String> {
     model_rows(true).map(|(m, _)| m)
 }
 
-fn sign_in_choice(id: &str) -> Option<harness::sign_in::Provider> {
-    harness::sign_in::Provider::named(id.strip_prefix("login:")?)
+fn sign_in_choice(id: &str) -> Option<Provider> {
+    Provider::named(id.strip_prefix("login:")?)
 }
 
 /// Why no OpenAI model is listed, when none is: the plan's list comes
 /// with a sign-in.
 fn unlisted() -> Option<&'static str> {
-    harness::provider::Provider::group_account().models().is_empty().then_some("sign in to see the plan's models")
+    Provider::group_account().models().is_empty().then_some("sign in to see the plan's models")
 }
 
 /// Whether /model and /spawn accept this choice.
@@ -1348,7 +1349,7 @@ fn first_line(text: &str) -> String {
     let first = lines.next().unwrap_or_default();
     match first.strip_prefix("[collab] ").and_then(|h| h.strip_suffix(" wrote to you:")) {
         Some(who) => {
-            let who = who.split_once(agents::SKILL_HINT_START).map_or(who, |(who, _)| who);
+            let who = who.split_once(wake::SKILL_HINT_START).map_or(who, |(who, _)| who);
             format!("{who}: {}", lines.next().unwrap_or_default())
         }
         None => first.to_owned(),

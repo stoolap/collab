@@ -11,7 +11,7 @@ fn scene() -> App {
 }
 
 pub(super) fn browser_scene(state: &str, cols: u32) -> App {
-    use crate::runtime::agents::Init;
+    use crate::runtime::member::Init;
 
     let mut app = scene();
     app.surface.browser = true;

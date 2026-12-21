@@ -174,7 +174,7 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     assert_eq!(agents::kept_renamed(&app.paths, "ann").as_deref(), Some("alice"));
     // no repository: no branch nor worktree to move; it works in the root
     assert_eq!(app.agents[0].dir, dir.path());
-    assert_eq!(agents::workdir(&app.paths, "ann"), dir.path());
+    assert_eq!(worktree::workdir(&app.paths, "ann"), dir.path());
     assert_eq!(app.agents[0].renamed_from.as_deref(), Some("alice"));
     assert!(matches!(app.agents[0].status, Status::NotStarted));
     let mut board = String::new();
@@ -234,7 +234,7 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     git(&["init", "-q", "-b", "main"]);
     std::fs::write(dir.path().join(".gitignore"), ".collab\n").unwrap();
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
-    let from = agents::workdir(&paths, "alice");
+    let from = worktree::workdir(&paths, "alice");
     std::fs::write(from.join("wip.rs"), "not committed").unwrap();
     std::fs::create_dir_all(paths.data.join("env")).unwrap();
     std::fs::write(paths.data.join("env/alice"), "X=1\n").unwrap();
@@ -303,7 +303,7 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     assert_eq!(paths.pending_rename().unwrap(), None);
     // stopped after all but the members and picks: those alone are left
     paths.begin_rename("ann", "bea").unwrap();
-    assert_eq!(agents::rename_tree(&paths, "ann", "bea").unwrap(), paths.data.join("worktrees/bea"));
+    assert_eq!(worktree::rename_tree(&paths, "ann", "bea").unwrap(), paths.data.join("worktrees/bea"));
     app.hub.rename_member("ann", "bea").unwrap();
     assert_eq!(finish_rename(&paths, &app.hub).unwrap(), Some(("ann".into(), "bea".into())));
     assert_eq!(app.hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
@@ -355,7 +355,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     // an OpenAI member's says why
     app.agent_event(0, AgentEvent::SessionGone("no rollout of thread t9".into()));
     assert!(app.entries.iter().any(|e| e.text == "@alice's session could not be continued (no rollout of thread t9); it starts a new one"));
-    assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == agents::NEWCOMER));
+    assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == wake::NEWCOMER));
     models::HOME.set(None);
 }
 

@@ -12,6 +12,7 @@ use crate::harness::Kind;
 use crate::harness::{Answer, Turn};
 #[cfg(unix)]
 use crate::platform::paths::Paths;
+use crate::runtime::member::permissions;
 
 #[cfg(unix)]
 const WAIT: Duration = Duration::from_secs(10);
@@ -335,14 +336,12 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
 /// approved too.
 #[test]
 fn a_member_started_in_plan_mode_is_planning_without_a_plan_file() {
-    use crate::runtime::agents;
-
     let tmp = tempfile::tempdir().unwrap();
     let paths = crate::platform::paths::Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
     let data = &paths.data;
     let cwd = data.join("worktrees/alice");
     std::fs::create_dir_all(&cwd).unwrap();
-    agents::allow_antigravity_commands(&paths).unwrap();
+    permissions::allow_antigravity_commands(&paths).unwrap();
     let build = rule_call(&cwd, "run_command", json!({"CommandLine":"cargo build"}));
     let write = rule_call(&cwd, "write_file", json!({"Path":"src/fixture.rs", "Content":"x"}));
     let read = rule_call(&cwd, "run_command", json!({"CommandLine":"git status"}));
@@ -368,16 +367,14 @@ fn a_member_started_in_plan_mode_is_planning_without_a_plan_file() {
 
 #[test]
 fn group_command_approval_leaves_both_rules_layers_in_place() {
-    use crate::runtime::agents;
-
     let tmp = tempfile::tempdir().unwrap();
     let paths = crate::platform::paths::Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
     let data = &paths.data;
     let cwd = data.join("worktrees/alice");
     std::fs::create_dir_all(cwd.join("src")).unwrap();
     std::fs::create_dir_all(data.join("worktrees/bob")).unwrap();
-    agents::allow_antigravity_commands(&paths).unwrap();
-    let saved = data.join(agents::ALLOWED);
+    permissions::allow_antigravity_commands(&paths).unwrap();
+    let saved = data.join(permissions::ALLOWED);
     let keep = std::fs::read_to_string(&saved).unwrap();
     let call = |tool, args| rule_call(&cwd, tool, args);
     let hook = |event: &Value| super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &event.to_string());
@@ -852,7 +849,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         )
         .unwrap();
         if case == "revoked" {
-            std::fs::remove_file(paths.data.join(crate::runtime::agents::ALLOWED)).unwrap();
+            std::fs::remove_file(paths.data.join(permissions::ALLOWED)).unwrap();
         }
         let plan = crate::platform::paths::planning_file(&paths.data, "alice");
         let keep_plan = || {
@@ -860,7 +857,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             std::fs::write(&plan, "").unwrap();
         };
         if case.starts_with("plan-") {
-            crate::runtime::agents::allow_antigravity_commands(&paths).unwrap();
+            permissions::allow_antigravity_commands(&paths).unwrap();
             if case == "plan-resumed" {
                 keep_plan();
             }
@@ -1042,7 +1039,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                     assert_eq!(tool, "run_command");
                     assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
                     if case == "opt-in" {
-                        crate::runtime::agents::allow_antigravity_commands(&paths).unwrap();
+                        permissions::allow_antigravity_commands(&paths).unwrap();
                         client.answer(&request_id, Answer::Allow { input: &input, suggestions: &Value::Null, always: false }).unwrap();
                     } else {
                         client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();

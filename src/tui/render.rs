@@ -661,16 +661,16 @@ pub(super) fn activity(a: &Agent) -> String {
 
 const STALL: Duration = Duration::from_secs(20);
 
-fn screen_wait(a: &Agent) -> Option<(Instant, agents::RequestState)> {
+fn screen_wait(a: &Agent) -> Option<(Instant, member_types::RequestState)> {
     if a.status != Status::Working || a.stopped || a.removed || a.signed_out || !a.calls.is_empty() || a.doing.is_some() {
         return None;
     }
-    a.request_state.or_else(|| Some((a.since?, agents::RequestState::Progress)))
+    a.request_state.or_else(|| Some((a.since?, member_types::RequestState::Progress)))
 }
 
 /// A local label. Do not publish it as the member's activity.
 pub(super) fn screen_activity(a: &Agent) -> String {
-    use agents::RequestState;
+    use member_types::RequestState;
     if let Some((since, state)) = screen_wait(a) {
         let now = Instant::now();
         if let RequestState::Retry { status, next, limit, until } = state
@@ -705,7 +705,7 @@ pub(super) fn screen_activity(a: &Agent) -> String {
 /// First change that would not already be drawn by input. Do not start a
 /// periodic clock for a static label or before the stall threshold.
 pub(super) fn wait_redraw(agents: &[Agent], now: Instant, last_draw: Instant) -> Option<Duration> {
-    use agents::RequestState;
+    use member_types::RequestState;
     let second = Duration::from_secs(1);
     agents
         .iter()

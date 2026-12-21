@@ -34,7 +34,7 @@ mod unix {
 
     use collab::harness::{Answer, Kind, Launch, Turn};
     use collab::platform::paths::Paths;
-    use collab::runtime::{agents::AgentEvent, server};
+    use collab::runtime::{member::AgentEvent, server};
     use serde_json::{Value, json};
 
     pub(super) fn main() {

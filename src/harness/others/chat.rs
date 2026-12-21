@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 
 use super::endpoint::{self, Endpoint};
 use crate::http;
-use crate::runtime::agents::PartialCall;
+use crate::runtime::member::PartialCall;
 
 /// The most bytes of one event of the stream, or of an answer that is not
 /// a stream.

@@ -1229,12 +1229,12 @@ fn a_click_on_a_member_in_the_status_line_peeks_and_open_opens_its_sheet() {
     let mut app = App::offline(&["alice", "bob"]);
     app.agents[1].status = Status::Working;
     app.agents[1].since = Some(Instant::now());
-    app.agents[1].init = Some(agents::Init {
+    app.agents[1].init = Some(member_types::Init {
         model: "claude-opus-5-5".into(),
         version: "2.1".into(),
         mode: "auto".into(),
         servers: vec![("collab".into(), "connected".into()), ("docs".into(), "failed".into())],
-        ..agents::Init::default()
+        ..member_types::Init::default()
     });
     for n in 0..30 {
         app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());

@@ -745,7 +745,7 @@ impl App {
                 facts.push(vec![Span::styled(plan, dim)]);
             }
             if a.harness.features().billing == harness::Billing::Collab
-                && let Some(provider) = harness::provider::Provider::for_kind(a.harness)
+                && let Some(provider) = Provider::for_kind(a.harness)
             {
                 let (label, url) = provider.manage_usage();
                 facts.push(vec![Span::styled(format!("{label}: {url}"), dim)]);

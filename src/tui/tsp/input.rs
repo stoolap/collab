@@ -61,7 +61,7 @@ impl App {
         if self.inbox_review_open() {
             return;
         }
-        if text.as_deref().is_some_and(crate::harness::sign_in::Provider::is_return_address) {
+        if text.as_deref().is_some_and(Provider::is_return_address) {
             self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
@@ -482,7 +482,7 @@ impl App {
                 {
                     return fx;
                 }
-                if crate::harness::sign_in::Provider::is_return_address(&text) {
+                if Provider::is_return_address(&text) {
                     self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
                     return fx;
                 }
@@ -492,7 +492,7 @@ impl App {
             // a click placing the caret, or a selection typed over; one
             // measured on text that has changed since is stale
             Msg::Edit(from, to, text, cursor, len) => {
-                if crate::harness::sign_in::Provider::is_return_address(&text) {
+                if Provider::is_return_address(&text) {
                     self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
                     return fx;
                 }

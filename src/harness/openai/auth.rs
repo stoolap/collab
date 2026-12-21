@@ -40,8 +40,8 @@ pub enum Failure {
 
 impl Failure {
     /// Why a member that failed so asks the user to sign in.
-    pub fn need(&self) -> crate::harness::sign_in::Need {
-        use crate::harness::sign_in::Need;
+    pub fn need(&self) -> crate::runtime::member::sign_in::Need {
+        use crate::runtime::member::sign_in::Need;
         if matches!(self, Self::SignIn(m) if m == NOT_SIGNED_IN) { Need::Missing } else { Need::Ended }
     }
 }
@@ -400,7 +400,7 @@ mod tests {
 
         use super::super::{api_key, member, turn};
         use crate::harness::{Launch, Turn};
-        use crate::runtime::agents::AgentEvent;
+        use crate::runtime::member::AgentEvent;
         use crate::store::Session;
 
         let home = tempfile::tempdir().unwrap();

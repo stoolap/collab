@@ -251,7 +251,7 @@ fn restored_review_verdicts_keep_web_capsules_out_of_tern() {
 }
 
 fn stream_redesign_scene() -> (App, Instant) {
-    use crate::runtime::agents::{AgentEvent, TurnRetry::Never};
+    use crate::runtime::member::{AgentEvent, TurnRetry::Never};
 
     let mut app = App::offline(&["cedar", "finch"]);
     app.tern = true;
@@ -287,7 +287,7 @@ fn stream_redesign_scene() -> (App, Instant) {
 }
 
 fn record_browser_work_thoughts(path: &Path) -> String {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use crate::store::About;
 
     let mut app = App::offline(&["cedar", "finch"]);
@@ -332,7 +332,7 @@ fn record_browser_work_thoughts(path: &Path) -> String {
 
 fn record_browser_work_permission(path: &Path) -> String {
     use crate::mcp_tools::Approval;
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = App::offline(&["cedar"]);
     app.tern = true;
@@ -848,7 +848,8 @@ fn tool_icon_shot_fixture() {
 #[test]
 #[ignore = "export native patch tool rows for the Tern and web shots"]
 fn refused_patch_shot_fixture() {
-    use crate::harness::native::patch::{RecordedFile, RecordedHunk, RecordedPatch, shown};
+    use crate::harness::native::patch::shown;
+    use crate::runtime::member::{RecordedFile, RecordedHunk, RecordedPatch};
     use crate::tui::AgentEvent;
 
     let dir = std::env::var_os("COLLAB_PATCH_ROW_RECORDS").unwrap();
@@ -900,7 +901,7 @@ fn refused_patch_shot_fixture() {
 #[test]
 #[ignore = "export new-file rows for the Tern and web shots"]
 fn new_file_rows_shot_fixture() {
-    use crate::runtime::agents::PartialCall;
+    use crate::runtime::member::PartialCall;
     use crate::tui::AgentEvent;
 
     let mut app = App::offline(&["cedar", "pine"]);
@@ -1228,7 +1229,7 @@ fn normalized(path: &Path) -> String {
 }
 
 fn record_browser_thought(path: &Path) -> String {
-    use crate::runtime::agents::Preview;
+    use crate::runtime::member::Preview;
     use crate::tui::AgentEvent;
 
     let mut session = session(path, peer());
@@ -1535,7 +1536,7 @@ fn sdk_web_screen_corpus() {
     app.open_plan(plan);
     save("plan", record(&temp.path().join("plan"), &mut app), "Compare the queue");
     app.panel = None;
-    app.open_sign_in(crate::harness::sign_in::Provider::Codex);
+    app.open_sign_in(crate::runtime::member::sign_in::Provider::Codex);
     save("sign-in", record(&temp.path().join("sign-in"), &mut app), "ChatGPT");
     app.on_msg(Msg::SignInAction(crate::tui::signin::Action::ApiKey));
     save("sign-in-form", record(&temp.path().join("sign-in-form"), &mut app), "\"k\":\"field\"");
@@ -1618,7 +1619,7 @@ fn sdk_web_screen_corpus() {
     let view = web.view_for_web(None, Instant::now(), &[]);
     save("browser-background", record_view(&temp.path().join("browser-background"), SurfaceOptions::inline(), view), screen_role!(true, "background.more"));
 
-    use crate::runtime::agents::{JobOutcome, JobResult, JobSource, NativeJob};
+    use crate::runtime::member::{JobOutcome, JobResult, JobSource, NativeJob};
     web.agent_event(
         0,
         AgentEvent::NativeJobs(vec![NativeJob {

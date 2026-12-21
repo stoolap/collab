@@ -17,7 +17,8 @@
 use std::borrow::Cow;
 
 use super::*;
-use crate::harness::provider::{ApiLimits, Estimate, Provider, Route, WeeklyQuota, read_weekly_quota};
+use crate::harness::provider::{ApiLimits, Estimate, Route, WeeklyQuota, read_weekly_quota};
+use crate::runtime::member::Limit;
 
 pub(super) const ANTIGRAVITY_LIMIT: &str = "antigravity_";
 const QUOTA_INTERVAL: Duration = Duration::from_secs(120);
@@ -125,7 +126,7 @@ impl State {
     }
 }
 
-fn quota_limits(quota: &[WeeklyQuota]) -> (Vec<QuotaLimit>, Vec<agents::Limit>) {
+fn quota_limits(quota: &[WeeklyQuota]) -> (Vec<QuotaLimit>, Vec<Limit>) {
     let mut rows = Vec::with_capacity(quota.len());
     let mut strictest: Vec<&WeeklyQuota> = Vec::new();
     for (i, q) in quota.iter().enumerate() {
@@ -154,7 +155,7 @@ fn quota_limits(quota: &[WeeklyQuota]) -> (Vec<QuotaLimit>, Vec<agents::Limit>) 
             } else {
                 "allowed"
             };
-            agents::Limit {
+            Limit {
                 name: format!("{ANTIGRAVITY_LIMIT}{}", q.group),
                 used: 1.0 - q.remaining,
                 resets: q.reset.map_or(0, |at| at.timestamp()),
@@ -362,7 +363,7 @@ pub(super) fn plan_limit(name: &str) -> bool {
 /// The usage limits Spend shows: a window the codex program read only when
 /// no OpenAI answer said the same window, as both are the ChatGPT plan's
 /// (the other windows stay).
-pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
+pub(super) fn shown_limits(limits: &[Limit]) -> impl Iterator<Item = &Limit> {
     limits.iter().filter(|l| {
         let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
         !limits.iter().any(|n| openai_window(&n.name) == Some(window))
@@ -372,12 +373,12 @@ pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &ag
 /// The ChatGPT plan's usage on an OpenAI member's card, "plan 5-hour 12% ·
 /// 7-day 40% · resets at 14:30" (the reset of the window used most).
 /// No usage shown until an OpenAI response reports it.
-pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
+pub(super) fn plan_words(a: &Agent, limits: &[Limit]) -> Option<String> {
     if a.harness.features().billing != harness::Billing::Collab {
         return None;
     }
     let mut words = String::new();
-    let mut most: Option<&agents::Limit> = None;
+    let mut most: Option<&Limit> = None;
     for l in limits.iter().filter(|l| openai_window(&l.name).is_some()) {
         words.push_str(&format!("{} {} {:.0}%", if words.is_empty() { "plan" } else { " ·" }, limit_window(&l.name).1, l.used * 100.0));
         most = most.filter(|m| m.used >= l.used).or(Some(l));
@@ -826,7 +827,7 @@ impl App {
     }
 
     /// A codex read ended: its limits are taken unless it was stopped.
-    pub(super) fn end_codex_read(&mut self, stop: &Arc<AtomicBool>, account: Option<String>, limits: Option<Vec<agents::Limit>>) {
+    pub(super) fn end_codex_read(&mut self, stop: &Arc<AtomicBool>, account: Option<String>, limits: Option<Vec<Limit>>) {
         if !self.spend.codex_stop.as_ref().is_some_and(|(current, _)| Arc::ptr_eq(current, stop)) {
             return;
         }
@@ -845,7 +846,7 @@ impl App {
     /// The codex program's limits, read for the sign-in `account`: kept
     /// only while that is still the signed-in plan. None, as for another
     /// account's program, takes the ones read before away.
-    pub(super) fn take_codex_limits(&mut self, account: Option<String>, limits: Option<Vec<agents::Limit>>) {
+    pub(super) fn take_codex_limits(&mut self, account: Option<String>, limits: Option<Vec<Limit>>) {
         self.sign_read();
         if account != self.picker.sign_who || !self.plan_signed_in() {
             return;

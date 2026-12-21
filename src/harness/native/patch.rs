@@ -18,82 +18,12 @@
 //! punctuation), and written only once every file of it applies: a patch
 //! that fails, or names a path outside the worktree, changes nothing.
 
-use std::fmt::Write as _;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+use crate::runtime::member::{AgentEvent, RecordedFile, RecordedHunk, RecordedPatch};
 use crate::text::secrets::{self, LineMask};
-
-/// Display data only. Never part of the model's tool result.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct RecordedPatch {
-    pub files: Vec<RecordedFile>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub uncertain: bool,
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct RecordedFile {
-    pub path: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub from: Option<String>,
-    pub hunks: Vec<RecordedHunk>,
-    #[serde(skip)]
-    wire: std::sync::OnceLock<(String, usize, usize)>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RecordedHunk {
-    pub old_start: u64,
-    pub new_start: u64,
-    pub lines: Vec<String>,
-}
-
-impl RecordedPatch {
-    pub(crate) fn counts(&self) -> (usize, usize) {
-        self.files.iter().fold((0, 0), |(add, del), file| {
-            let (_, added, removed) = file.wire();
-            (add + added, del + removed)
-        })
-    }
-}
-
-impl RecordedFile {
-    pub(crate) fn new(path: String, hunks: Vec<RecordedHunk>) -> Self {
-        Self { path, from: None, hunks, wire: Default::default() }
-    }
-
-    /// Keep one TSP string for a file instead of serializing each line on every frame.
-    pub(crate) fn diff_text(&self) -> &str {
-        &self.wire().0
-    }
-
-    fn wire(&self) -> &(String, usize, usize) {
-        self.wire.get_or_init(|| {
-            let mut text = String::new();
-            if let Some(from) = &self.from {
-                let header_path = |path: &str| path.replace('\r', "\\r").replace('\n', "\\n");
-                let _ = writeln!(text, "rename from {}\nrename to {}", header_path(from), header_path(&self.path));
-            }
-            let (mut added, mut removed) = (0, 0);
-            for h in &self.hunks {
-                let old = h.lines.iter().filter(|l| !l.starts_with('+')).count();
-                let new = h.lines.iter().filter(|l| !l.starts_with('-')).count();
-                added += h.lines.len() - old;
-                removed += h.lines.len() - new;
-                let _ = writeln!(text, "@@ -{},{} +{},{} @@", h.old_start, old, h.new_start, new);
-                for line in &h.lines {
-                    text.push_str(line);
-                    text.push('\n');
-                }
-            }
-            (text, added, removed)
-        })
-    }
-}
-
 fn marked(mark: char, mask: &mut LineMask, line: &str) -> String {
     let mut out = String::from(mark);
     out.push_str(&mask.line(line));
@@ -246,7 +176,7 @@ pub fn shown(patch: &str, root: &Path) -> (String, serde_json::Value) {
 /// The patch as its permission card asks it: `shown`'s first file, then
 /// each file it changes by what it does ("move a.rs to b.rs"), and the
 /// patch whole, as an approval runs all of it.
-pub(crate) fn asked(request_id: String, patch: &str, root: &Path) -> crate::runtime::agents::AgentEvent {
+pub(crate) fn asked(request_id: String, patch: &str, root: &Path) -> AgentEvent {
     let (tool, mut input) = shown(patch, root);
     let changes: Vec<String> = parse(patch)
         .unwrap_or_default()
@@ -262,7 +192,7 @@ pub(crate) fn asked(request_id: String, patch: &str, root: &Path) -> crate::runt
     let target = changes.join(", ");
     input["changes"] = changes.into();
     input["patch"] = patch.into();
-    crate::runtime::agents::AgentEvent::FileChangeAsk { request_id, tool, input, target }
+    AgentEvent::FileChangeAsk { request_id, tool, input, target }
 }
 
 /// `rel` in `root`, refused if it could leave it: absolute, `..`, or

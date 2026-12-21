@@ -165,8 +165,11 @@ mod live {
     use collab::harness::openai::auth;
     use collab::http;
     use collab::platform::paths::Paths;
-    use collab::runtime::agents::{Agent, AgentEvent, Options};
     use collab::runtime::server;
+    use collab::runtime::{
+        agents::{Agent, Options},
+        member::AgentEvent,
+    };
 
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "openai/gpt-6-luna";

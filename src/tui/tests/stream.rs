@@ -75,7 +75,7 @@ fn terminal_selection_copies_rails_and_table_cells_without_decoration() {
 
 #[test]
 fn live_thoughts_update_one_row_and_keep_only_the_masked_final_text() {
-    use agents::Preview::ThoughtDelta;
+    use member_types::Preview::ThoughtDelta;
     let dir = tempfile::tempdir().unwrap();
     let mut app = app();
     app.paths.data = dir.path().into();
@@ -113,7 +113,7 @@ fn live_thoughts_update_one_row_and_keep_only_the_masked_final_text() {
 
 #[test]
 fn interrupted_thoughts_never_become_finished_rows() {
-    use agents::{ApiAttempt, Preview};
+    use member_types::{ApiAttempt, Preview};
     for case in ["stop", "api retry", "other retry", "claude restart", "turn end", "trim"] {
         let mut app = app();
         let delta = |s: &str| AgentEvent::Preview(Preview::ThoughtDelta(s.into()));
@@ -720,7 +720,7 @@ fn the_final_text_cannot_restore_a_credentials_interrupted_tail() {
 
 #[test]
 fn a_discarded_attempt_cannot_carry_mask_state_into_a_retry() {
-    use agents::ApiAttempt::{Begin, Commit, Discard};
+    use member_types::ApiAttempt::{Begin, Commit, Discard};
     let mut app = app();
     app.agent_event(0, AgentEvent::ApiAttempt(Begin));
     app.agent_event(0, AgentEvent::Delta("key ghp_fixture".into()));
@@ -975,7 +975,7 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     app.agent_event(0, call("c2"));
     app.agent_event(0, result("c2", false));
     assert!(app.agents[0].planning);
-    assert_eq!(app.agents[0].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
+    assert_eq!(app.agents[0].queue, vec![(0, wake::PLAN_TURN.to_owned())]);
     // a second call queues no second turn
     app.agent_event(0, call("c3"));
     app.agent_event(0, result("c3", false));
@@ -985,7 +985,7 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     app.agent_event(1, AgentEvent::ToolUse { id: "c4".into(), name: "mcp__collab__plan_mode".into(), input: serde_json::json!({}) });
     app.agent_event(1, result("c4", false));
     assert!(app.agents[1].planning);
-    assert_eq!(app.agents[1].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
+    assert_eq!(app.agents[1].queue, vec![(0, wake::PLAN_TURN.to_owned())]);
 }
 
 #[test]

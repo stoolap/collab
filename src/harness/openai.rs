@@ -73,7 +73,7 @@ struct Quota {
 
 /// Keep an observation under the credential that sent the request. A
 /// late reply must not replace observations for a different sign-in.
-pub(crate) fn observe(url: &str, login: &dyn auth::Login, code: Option<&str>, limits: &[crate::runtime::agents::Limit]) {
+pub(crate) fn observe(url: &str, login: &dyn auth::Login, code: Option<&str>, limits: &[crate::runtime::member::Limit]) {
     let refused = matches!(code, Some(USAGE_LIMIT | USAGE_UNAVAILABLE));
     if !refused && limits.is_empty() {
         return;

@@ -113,7 +113,7 @@ pub(super) fn send_on(
     api: Option<ApiRetry<'_>>,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
-    use crate::runtime::agents::RequestState;
+    use crate::runtime::member::RequestState;
 
     // no retry: a 401 is not renewed and a 503 not waited out
     let waits: &[Duration] = if retry { &BUSY } else { &[] };
@@ -383,7 +383,7 @@ pub struct Tried {
     pub code: Option<String>,
     /// The plan's usage its answer's head said; every kind of request
     /// tells it.
-    pub limits: Vec<crate::runtime::agents::Limit>,
+    pub limits: Vec<crate::runtime::member::Limit>,
     pub api_limits: Option<responses::ApiLimits>,
     pub(super) api_observed: Option<Instant>,
     /// What the service said of each API try that failed, for the local

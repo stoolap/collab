@@ -1,6 +1,6 @@
 use super::startup::StatusMsg;
 use super::*;
-use agents::TurnRetry::{Never, PlanLimit, ProviderText};
+use member_types::TurnRetry::{Never, PlanLimit, ProviderText};
 
 mod asks;
 mod clear_rename;
@@ -259,7 +259,7 @@ fn model_picker_rows_cost() {
             let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
             let use_plan = ready && api.is_none();
             for row in model_rows(true)
-                .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
+                .filter(move |(m, _)| use_plan || Provider::for_model(m).is_none())
                 .chain(catalog)
                 .chain(app.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
             {
@@ -389,7 +389,7 @@ fn budget_cost() {
         .unwrap();
     app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
     app.hub.write(|s| s.claim(1, "alice", &mut String::new())).unwrap();
-    app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(member_types::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = Paid::Plan;
     app.delivery.claims.insert(1, Claim { owner: Some(working("alice", 0.0, (Paid::Plan, 0))), ..Claim::default() });
     let n = env("N", 20);

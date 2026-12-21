@@ -127,7 +127,7 @@ fn an_added_file_previews_its_source_only_if_its_id_arrives_first() {
         let mut source = String::new();
         let answer = stream(&e, body().as_bytes(), true, &none, &AtomicBool::new(false), Duration::from_secs(5), |e| {
             if let Event::Call { id, name, call, first } = e {
-                let crate::runtime::agents::AgentEvent::Preview(crate::runtime::agents::Preview::Call { text, .. }) = call.preview(id, name.into(), first)
+                let crate::runtime::member::AgentEvent::Preview(crate::runtime::member::Preview::Call { text, .. }) = call.preview(id, name.into(), first)
                 else {
                     unreachable!()
                 };
@@ -151,7 +151,7 @@ fn an_updated_file_previews_its_signed_lines() {
     stream(&e, body().as_bytes(), true, &none, &AtomicBool::new(false), Duration::from_secs(5), |e| {
         if let Event::Call { id, name, call, first } = e {
             let shown = crate::harness::native::run::shown_name(name, call);
-            let crate::runtime::agents::AgentEvent::Preview(crate::runtime::agents::Preview::Call { tool, text, .. }) = call.preview(id, shown, first) else {
+            let crate::runtime::member::AgentEvent::Preview(crate::runtime::member::Preview::Call { tool, text, .. }) = call.preview(id, shown, first) else {
                 unreachable!()
             };
             assert!(first || tool == "Edit", "{tool}");

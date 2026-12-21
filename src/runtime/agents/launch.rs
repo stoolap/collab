@@ -3,10 +3,13 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc::Sender;
 
-use super::{Agent, AgentEvent, NEWCOMER, Options, Status, base_mode, workdir_for};
+use super::{Agent, Options, Status, base_mode};
 use crate::harness::{self, Kind};
 use crate::platform::paths::Paths;
 use crate::runtime::hub::Hub;
+use crate::runtime::member::AgentEvent;
+use crate::runtime::wake::NEWCOMER;
+use crate::runtime::worktree::{prompt_file, workdir_for};
 
 impl Agent {
     /// What its program starts with; `place` is its place's text, as
@@ -262,12 +265,6 @@ const MAIN_BUILD: &str = "Build it with CARGO_TARGET_DIR=";
 
 /// The scratch sentence's start, as a kept system prompt is searched for it.
 const SCRATCH: &str = "Put files you can make again (builds, logs) in your scratch directory";
-
-/// Where member `name`'s session's system prompt and tool list are kept.
-pub(crate) fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
-    paths.data.join("prompt").join(name)
-}
-
 /// Where the name member `name` had until /rename is kept until it is
 /// told: a restart before its next start does not lose it.
 fn renamed_file(paths: &Paths, name: &str) -> PathBuf {

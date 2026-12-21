@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::runtime::agents::Limit;
+use crate::runtime::member::Limit;
 
 /// The plan's limits in app-server's `rateLimits`: its primary and
 /// secondary windows, each reached once any is.

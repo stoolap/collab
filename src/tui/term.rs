@@ -27,6 +27,7 @@ use super::tsp::{
     thought_head, tool_line,
 };
 use super::{App, Entry, Kind, Mark, TURN_ENDED, ToolState, cut, elapsed, took};
+use crate::runtime::member::sign_in::Provider;
 
 /// How many of a call's last output lines an opened card shows; Enter
 /// opens the whole.
@@ -401,7 +402,7 @@ impl App {
             Kind::Info if e.topic == "spawn models" => {
                 lines.push(Line::from(vec![pad(), Span::raw(e.text.clone())]));
                 // the sign-ins needed when it was said
-                for provider in e.detail.split(' ').filter_map(crate::harness::sign_in::Provider::named) {
+                for provider in e.detail.split(' ').filter_map(Provider::named) {
                     let mut line = Line::from(pad());
                     let (label, hit) = button(&line, provider.button(), Msg::SignIn(provider), lines.len());
                     line.spans.push(label);
@@ -415,7 +416,7 @@ impl App {
                 let said = e.failure_head();
                 let at = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed").map(|(_, at)| format!(" · retries at {at}"));
                 // why gives way, so Retry stays on the line
-                let sign_in = (e.topic == "failed").then(|| crate::harness::sign_in::Provider::in_error(&e.detail)).flatten();
+                let sign_in = (e.topic == "failed").then(|| Provider::in_error(&e.detail)).flatten();
                 let room = body_w.saturating_sub(said.chars().count() + at.as_ref().map_or(0, |a| a.chars().count()) + 12);
                 first.push(Span::styled(said, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)));
                 first.push(Span::styled(format!(" · {}", cut(&e.detail, room.saturating_sub(1))), dim));
@@ -441,8 +442,7 @@ impl App {
                 }
                 // the plan's usage page, whole on its own line: the cut
                 // reason above hides it
-                if let Some((label, url)) = crate::harness::sign_in::Provider::ALL.into_iter().map(|p| p.manage_usage()).find(|(_, url)| e.detail.contains(url))
-                {
+                if let Some((label, url)) = Provider::ALL.into_iter().map(|p| p.manage_usage()).find(|(_, url)| e.detail.contains(url)) {
                     let mut usage = vec![pad()];
                     usage.push(Span::styled(format!("{label}: "), dim));
                     usage.push(Span::styled(url, Style::default().fg(Color::Cyan)));

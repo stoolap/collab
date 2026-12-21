@@ -65,7 +65,7 @@ impl App {
     /// piece, where the finished call stands, with only what is whole of
     /// it; the same card goes on with the call. A post shows only its
     /// name, and the other collab calls no card, as their calls do.
-    pub(super) fn call_preview(&mut self, i: usize, id: String, tool: String, path: Option<String>, lines: usize, text: agents::CallText) {
+    pub(super) fn call_preview(&mut self, i: usize, id: String, tool: String, path: Option<String>, lines: usize, text: member_types::CallText) {
         if matches!(tool.as_str(), "TodoWrite" | "ExitPlanMode" | "EnterPlanMode") || (agents::is_quiet_tool(&tool) && tool != "mcp__collab__post") {
             return;
         }
@@ -283,7 +283,7 @@ impl App {
             self.agents[i].plan_call = None;
             if !is_error && !self.agents[i].planning {
                 self.agents[i].planning = true;
-                self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
+                self.agents[i].queue.push((0, wake::PLAN_TURN.into()));
             }
         }
         if let Some(key) = self.agents[i].calls.remove(&id) {
@@ -427,8 +427,8 @@ impl App {
         };
         // what the person allowed always for another member, or before
         // this member's session, is allowed again unasked
-        let rules = agents::allow_rules(&suggestions);
-        if !rules.is_empty() && rules.iter().all(|r| agents::allowed(&self.paths).contains(r)) {
+        let rules = permissions::allow_rules(&suggestions);
+        if !rules.is_empty() && rules.iter().all(|r| permissions::allowed(&self.paths).contains(r)) {
             if let Err(e) = self.agents[i].answer(&request_id, &input, &suggestions, true, true) {
                 self.error(format!("could not answer @{name}: {e}"));
             }
@@ -457,7 +457,7 @@ impl App {
         is_error: bool,
         cost: Option<f64>,
         window: u64,
-        (error, retry): (String, agents::TurnRetry),
+        (error, retry): (String, member_types::TurnRetry),
     ) {
         self.hub.held_calls.clear(&name);
         let stopped = self.agents[i].stopped;
@@ -483,7 +483,7 @@ impl App {
             self.unanswered_designs(i);
         }
         let report = self.report_turn_ended(&name, !is_error && !self.agents[i].stopped);
-        self.idle_advisor_ended(&name, is_error && !stopped && retry == agents::TurnRetry::PlanLimit);
+        self.idle_advisor_ended(&name, is_error && !stopped && retry == member_types::TurnRetry::PlanLimit);
         self.recap_turn_ended(report);
         self.remove_sign_in_waiter(i);
         // how it paid, before its end sends what waits and so
@@ -614,7 +614,7 @@ impl App {
             let mut retrying = false;
             // the ChatGPT plan's usage limit: no request until the
             // person chooses Retry, as OpenAI's errors page asks
-            self.agents[i].limited = retry == agents::TurnRetry::PlanLimit;
+            self.agents[i].limited = retry == member_types::TurnRetry::PlanLimit;
             if self.agents[i].limited {
                 // a timer from a failure before is spent: only the
                 // person's Retry ends the hold
@@ -623,7 +623,7 @@ impl App {
             } else if report {
                 self.events.retries.remove(&name);
                 text.push_str("; the report waits for new work or /resume");
-            } else if retry == agents::TurnRetry::ProviderText
+            } else if retry == member_types::TurnRetry::ProviderText
                 && let Some(after) = retry_after(&error, tries)
                 && let Some(tx) = self.tx.clone()
             {
@@ -632,7 +632,7 @@ impl App {
                 let at = chrono::Local::now() + chrono::TimeDelta::from_std(after).unwrap_or_default();
                 text = format!("{text}; collab retries at {}", at.format("%H:%M"));
                 let _ = self.event_workers.after_event("retry", after, tx, Ev::Retry(name.clone(), tries + 1));
-            } else if matches!(retry, agents::TurnRetry::Never | agents::TurnRetry::Refused(_)) {
+            } else if matches!(retry, member_types::TurnRetry::Never | member_types::TurnRetry::Refused(_)) {
                 self.events.retries.remove(&name);
             }
             if self.tern && !retrying && !self.agents[i].limited {
@@ -648,7 +648,7 @@ impl App {
             if self.tern && !retrying {
                 let why = if self.agents[i].limited {
                     "the ChatGPT plan's usage is used up. Choose Retry when it resets."
-                } else if let agents::TurnRetry::Refused(why) = retry {
+                } else if let member_types::TurnRetry::Refused(why) = retry {
                     why
                 } else {
                     "See the error in the transcript."

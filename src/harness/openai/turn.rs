@@ -33,7 +33,7 @@ use super::auth::{Login, Route};
 use super::responses::{self, Event};
 use super::{Output, Tools};
 use crate::http::{self, Error};
-use crate::runtime::agents::{AgentEvent, ApiAttempt, PartialCall, Preview, TurnRetry};
+use crate::runtime::member::{AgentEvent, ApiAttempt, Limit, PartialCall, Preview, RequestState, TurnRetry};
 use crate::store::{self, Session};
 
 mod compact;
@@ -169,7 +169,7 @@ pub fn aside(
     session: &str,
     cancelled: &(dyn Fn() -> bool + Sync),
     limit: Duration,
-) -> Result<(String, responses::Usage, Vec<crate::runtime::agents::Limit>), Error> {
+) -> Result<(String, responses::Usage, Vec<Limit>), Error> {
     aside_capped(url, login, store, name, kind, model, effort, instructions, input, tools, session, None, cancelled, limit)
 }
 
@@ -190,7 +190,7 @@ pub fn aside_capped(
     max_output: Option<u32>,
     cancelled: &(dyn Fn() -> bool + Sync),
     limit: Duration,
-) -> Result<(String, responses::Usage, Vec<crate::runtime::agents::Limit>), Error> {
+) -> Result<(String, responses::Usage, Vec<Limit>), Error> {
     if cancelled() {
         return Err(Error::Stopped);
     }
@@ -452,13 +452,7 @@ impl Member<'_> {
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
     /// keeps it in openai_requests: its row's id, none when not kept, and
     /// the plan's usage its answer said.
-    fn request(
-        &mut self,
-        kind: &str,
-        set: &Settings,
-        body: &[u8],
-        on: impl FnMut(Event<'_>),
-    ) -> (Result<responses::Usage, Error>, Option<i64>, Vec<crate::runtime::agents::Limit>) {
+    fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> (Result<responses::Usage, Error>, Option<i64>, Vec<Limit>) {
         // a side question the plan's usage limit refused in this turn holds
         // the turn too: no try goes until the person chooses Retry, a 503's
         // next one neither
@@ -622,7 +616,7 @@ impl Member<'_> {
                     writing.retain(|(seen, ..)| seen != item);
                     writing.push((item.to_owned(), call.to_owned(), name.to_owned(), partial));
                 }
-                Event::CallStart { .. } => emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress)),
+                Event::CallStart { .. } => emit(AgentEvent::RequestState(RequestState::Progress)),
                 Event::CallDelta { item, delta } => {
                     let mut changed = writing.iter_mut().find(|(i, ..)| i == item);
                     if changed.as_mut().is_some_and(|(.., args)| !args.feed(delta)) {
@@ -633,7 +627,7 @@ impl Member<'_> {
                             let tool = crate::harness::native::run::shown_name(name, args);
                             emit(args.preview(id, tool, false));
                         }
-                        None => emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress)),
+                        None => emit(AgentEvent::RequestState(RequestState::Progress)),
                     }
                 }
                 Event::Resending(on) => emit(AgentEvent::Resending(on)),
@@ -653,7 +647,7 @@ impl Member<'_> {
                     if !shown.is_empty() {
                         emit(AgentEvent::Delta(shown));
                     } else {
-                        emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));
+                        emit(AgentEvent::RequestState(RequestState::Progress));
                     }
                 }
                 Event::Text(d) => {
@@ -662,7 +656,7 @@ impl Member<'_> {
                     if !shown.is_empty() {
                         emit(AgentEvent::Delta(shown.into_owned()));
                     } else {
-                        emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));
+                        emit(AgentEvent::RequestState(RequestState::Progress));
                     }
                 }
                 Event::Summary(d) => {
@@ -677,7 +671,7 @@ impl Member<'_> {
                     }
                 }
                 Event::Item(raw, timing) => {
-                    emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));
+                    emit(AgentEvent::RequestState(RequestState::Progress));
                     let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
                     match &*it.kind {
                         "message" if !said.is_empty() && planning => {

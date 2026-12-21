@@ -119,7 +119,7 @@ fn begin(
     let starting = Starting(Some(server));
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn
-    let account = harness::provider::Provider::group_account();
+    let account = Provider::group_account();
     account.settle_route(&hub);
     let route = if hub.api_spend.is_api() { harness::provider::Route::Api } else { harness::provider::Route::Plan };
     opts.hub = Some(hub.clone());
@@ -183,7 +183,7 @@ fn begin(
         .transpose()?;
 
     if !hub.pr_main_flow {
-        agents::main_tree(&paths);
+        worktree::main_tree(&paths);
     }
     // a /rename collab stopped in, finished: the members read before it
     // under their new names
@@ -485,7 +485,7 @@ impl Started {
         drop(update);
         if result.is_ok() && app.restart && project.as_ref().is_none_or(|control| control.failure().is_none()) {
             let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
-            crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);
+            worktree::clean_builds(&app.paths, worktree::BUILD_LIMIT);
             let web = app.commands.web.take().map(|link| link.handoff(&app.paths.data)).transpose()?.flatten();
             return Ok((true, web));
         }

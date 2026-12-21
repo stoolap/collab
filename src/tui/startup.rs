@@ -28,7 +28,7 @@ pub(super) fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(Stri
         return Ok(None);
     };
     // its rows under the new name already when the old has none
-    agents::finish_tree(paths, &old, &new)
+    worktree::finish_tree(paths, &old, &new)
         .and_then(|()| hub.write(|s| if s.known(&old)? { s.rename_member(&old, &new, false) } else { Ok(()) }).map_err(|e| e.to_string()))
         .and_then(|()| paths.rename_kept(&old, &new).map_err(|e| e.to_string()))
         .map_err(|e| io::Error::other(format!("finishing the rename of @{old} to @{new}, which collab stopped in: {e}")))?;
@@ -92,7 +92,7 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
     }
     // a session belongs to the directory it began in
     if a.origin.is_none() {
-        a.dir = agents::workdir_for(paths, n, Some(hub));
+        a.dir = worktree::workdir_for(paths, n, Some(hub));
     }
     // its spend and contexts before a restart
     match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_cost(n, a.harness.provider())?, s.turn_api(n)?))) {

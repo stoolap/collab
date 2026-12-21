@@ -1,0 +1,104 @@
+//! Text that wakes a member and the read that accompanies it.
+
+/// What a member does while its context is compacted: its card, and the
+/// others' `read`.
+pub const COMPACTING: &str = "compacting";
+
+/// What an OpenAI member does while a request goes again after its stream
+/// said nothing.
+pub const RESENDING: &str = "no reply · sent again";
+
+/// What a new member is told with its first message: the group was here
+/// before it, so it learns what the group knows before it decides (carol
+/// hunted the whole disk for a file the group's history named).
+pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's may be older. Understand before \
+     you act: after `read`, `query` the group's history for what touches your work (what was decided, tried and \
+     found, and where things are: a file, a path, a command), and decide only then. What the group already knows, \
+     do not hunt for.";
+
+/// The turn a Codex member's `plan_mode` call starts, in plan mode.
+pub const PLAN_TURN: &str = "You are in plan mode now: read what the work touches, then write the plan. \
+collab posts it, a member reviews it, the user approves it, and your next turn after the approval leaves plan mode.";
+
+/// What collab's own word that should carry a member's read says when the
+/// read cannot be had.
+pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
+
+pub(crate) const COMPACTED: &str = "[collab] Your context was compacted, and its summary may have dropped some of this; the board says:";
+pub(crate) const COMPACTED_READ: &str = "\n\nCall `read` for the group's news, then go on.";
+
+/// Whom the user's message to no one is for, in an advisor's wake: its
+/// first line, which collab writes, so no message's text can make it.
+pub const FOR_ADVISOR: &str = "everyone, for you to handle";
+
+/// What an advisor's wake for the user's message to no one adds, after the
+/// message.
+pub const ADVISOR_ACTION: &str = "\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.";
+pub(crate) const QUESTION_REPLY: &str = " replied to your question";
+pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
+pub(crate) const TASK_WAIT_ANSWERED: &str = " recorded a reply to a held task";
+pub(crate) const PR_WAIT_UPDATED: &str = " updated a PR wait";
+pub(crate) const OPEN_TASKS: &str = " has open tasks";
+pub(crate) const SKILL_HINT_START: &str = " (use the ";
+pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
+
+fn saved_wake_header(head: &str) -> bool {
+    [QUESTION_REPLY, TASK_WAIT_ENDED, TASK_WAIT_ANSWERED, PR_WAIT_UPDATED, OPEN_TASKS].iter().any(|suffix| head.ends_with(suffix))
+}
+
+pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
+    id > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| saved_wake_header(head))
+}
+
+/// Remove when we no longer load wakes saved by 0.7.2 or older.
+pub(crate) fn refresh_saved_advisor_wake(text: &mut String) {
+    const OLD_DESTINATION: &str = "everyone, for you to plan";
+    const OLD_ACTION: &str = "\n\nPlan it and add its tasks; the writer claims them.";
+    let Some((head, body)) = text.split_once(":\n") else { return };
+    if !head.starts_with("[collab] #") || head.contains('\n') || !head.ends_with(OLD_DESTINATION) {
+        return;
+    }
+    if let Some(body) = body.strip_suffix(READ_FIRST).and_then(|body| body.strip_suffix(OLD_ACTION)) {
+        let head = &head[..head.len() - OLD_DESTINATION.len()];
+        *text = format!("{head}{FOR_ADVISOR}:\n{body}{ADVISOR_ACTION}{READ_FIRST}");
+    }
+}
+
+/// What a member is told with its read: each message's wake ("[collab] #7
+/// @ann wrote to you:\nbody\n\nCall `read` first…", `items` about message 7)
+/// is cut to its first line, as the read after it has the message whole;
+/// collab's own word (about 0) stays except for its request to read
+/// after compaction. Keep the advisor's instruction, which the read omits.
+pub fn woken(items: &[(i64, String)], read: &str) -> String {
+    let mut out = String::new();
+    for (about, t) in items {
+        match t.split_once(":\n").filter(|_| *about > 0) {
+            Some((head, body)) if saved_wake_header(head) && !read.contains(body.strip_suffix(READ_FIRST).unwrap_or(body)) => {
+                // A catch-up can omit or cut a saved delivery. Keep it if
+                // the read did not carry its exact text.
+                out.push_str(t.strip_suffix(READ_FIRST).unwrap_or(t));
+            }
+            Some((head, body)) => {
+                out.push_str(head);
+                if head.ends_with(FOR_ADVISOR) && head.starts_with("[collab] #") && !head.contains('\n') {
+                    let body = body.strip_suffix(READ_FIRST).and_then(|body| body.strip_suffix(ADVISOR_ACTION)).unwrap_or(body);
+                    if read.contains(body) {
+                        out.push('.');
+                    } else {
+                        out.push_str(":\n");
+                        out.push_str(body);
+                    }
+                    out.push_str(ADVISOR_ACTION);
+                } else {
+                    out.push('.');
+                }
+            }
+            None if *about == 0 && t.starts_with(COMPACTED) => out.push_str(t.strip_suffix(COMPACTED_READ).unwrap_or(t)),
+            None => out.push_str(t),
+        }
+        out.push_str("\n\n");
+    }
+    out.push_str("Your read, done for you (no need to call read now):\n");
+    out.push_str(read);
+    out
+}

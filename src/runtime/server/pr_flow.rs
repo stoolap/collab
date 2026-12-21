@@ -207,7 +207,7 @@ fn follow_main(paths: &Paths, stop: &dyn Fn() -> bool) -> Result<String, String>
     }
     let copy = paths.data.join("main");
     if !copy.join(".git").is_file() || !git_pr(&copy, &["rev-parse", "--verify", "HEAD"], stop).is_ok_and(|head| head.trim() == tip) {
-        let (mut cmd, _) = crate::runtime::agents::main_tree_at(paths, &tip);
+        let (mut cmd, _) = crate::runtime::worktree::main_tree_at(paths, &tip);
         output(&mut cmd, "Updating the kept main worktree", LIMIT, stop)?;
     }
     if git_pr(&copy, &["rev-parse", "--verify", "HEAD"], stop)?.trim() != tip {

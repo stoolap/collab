@@ -48,7 +48,7 @@ fn harness_record_releases_large_buffer_after_a_valid_record() {
 
 #[test]
 fn account_selection_accepts_native_and_legacy_models_without_changing_their_kind() {
-    use sign_in::Provider;
+    use crate::runtime::member::sign_in::Provider;
     let account = Some(Provider::group_account());
     assert_eq!(Provider::for_model("openai/gpt-test"), account);
     assert_eq!(Provider::for_model("codex/gpt-test"), account);

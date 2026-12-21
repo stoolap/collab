@@ -327,7 +327,7 @@ pub(super) fn permission(data: &Path, member: &str, cwd: &Path, edits: bool, fix
         Decision::Allow { allow_once: true, .. } => Permission::AllowOnce,
         Decision::Allow { change: true, .. } if edits => Permission::AllowOnce,
         Decision::Allow { command: Some(command), at_root, .. } => {
-            if (at_root && routine_read(command)) || crate::runtime::agents::antigravity_commands_allowed(data) {
+            if (at_root && routine_read(command)) || crate::runtime::member::permissions::antigravity_commands_allowed(data) {
                 Permission::AllowOnce
             } else {
                 Permission::AskGroupCommands

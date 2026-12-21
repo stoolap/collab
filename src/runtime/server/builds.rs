@@ -7,8 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::platform::scratch::{build_root, free_bytes, member_builds};
-use crate::runtime::agents::{build_size, built_at, idle_for, remove_build};
 use crate::runtime::hub::Hub;
+use crate::runtime::worktree::{build_size, built_at, idle_for, remove_build};
 use crate::store::Held;
 
 /// What a build takes from nothing: a member's directory measured 2.1 GB

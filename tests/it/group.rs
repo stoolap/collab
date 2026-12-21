@@ -3215,7 +3215,7 @@ fn shell_commands_find_the_group_that_owns_a_managed_worktree() {
     let inner = Paths::for_dir(&project).unwrap();
     let (hub, server) = server::start(&inner).unwrap();
     hub.add_task("Inner board", "robin", None, &[], 0, &mut String::new()).unwrap();
-    let tree = collab::runtime::agents::workdir(&inner, "alice");
+    let tree = collab::runtime::worktree::workdir(&inner, "alice");
     assert_eq!(tree, inner.data.join("worktrees/alice"));
     let nested = tree.join("src");
     std::fs::create_dir(&nested).unwrap();

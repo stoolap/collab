@@ -11,7 +11,7 @@ fn tern_reports_a_failed_turn_even_while_another_member_works() {
     }
     app.agent_event(
         0,
-        AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "Raw provider account: fixture-123".into(), retry: agents::TurnRetry::Never },
+        AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "Raw provider account: fixture-123".into(), retry: member_types::TurnRetry::Never },
     );
     let (mut out, mut msg) = (String::new(), StatusMsg::default());
     app.program_status(&mut out, &mut msg);
@@ -67,8 +67,8 @@ fn tern_only_uses_local_reasons_for_openai_turn_errors() {
     app.paused = true;
     let (mut out, mut msg) = (String::new(), StatusMsg::default());
     for (member, retry, why, expected) in [
-        (0, agents::TurnRetry::Refused(refusal), refusal, "@alice's turn failed: OpenAI blocked this request under its cybersecurity policy."),
-        (1, agents::TurnRetry::PlanLimit, "usage limit", "@bob's turn failed: the ChatGPT plan's usage is used up. Choose Retry when it resets."),
+        (0, member_types::TurnRetry::Refused(refusal), refusal, "@alice's turn failed: OpenAI blocked this request under its cybersecurity policy."),
+        (1, member_types::TurnRetry::PlanLimit, "usage limit", "@bob's turn failed: the ChatGPT plan's usage is used up. Choose Retry when it resets."),
     ] {
         app.agents[member].works();
         app.agents[member].begin_turn();
@@ -87,7 +87,7 @@ fn tern_only_uses_local_reasons_for_openai_turn_errors() {
     assert!(app.inbox().is_empty());
     // Prose from a provider cannot select a reason, even when it quotes the
     // adapter's exact words.
-    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: refusal.into(), retry: agents::TurnRetry::Never });
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: refusal.into(), retry: member_types::TurnRetry::Never });
     app.program_status(&mut out, &mut msg);
     assert_eq!(msg.text, "@alice's turn failed: See the error in the transcript.");
     let rows = app.inbox();

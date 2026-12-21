@@ -268,7 +268,8 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                     app.hub.add_metric(id, SYSTEM, "group cost", merge, Some("$"), None, None).map_err(io::Error::other)?;
                     app.hub.add_metric(id, SYSTEM, "cost", task, Some("$"), None, None).map_err(io::Error::other)?;
                 }
-                app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.8, resets: chrono::Utc::now().timestamp() + 3600, status: String::new() }];
+                app.limits =
+                    vec![member_types::Limit { name: "five_hour".into(), used: 0.8, resets: chrono::Utc::now().timestamp() + 3600, status: String::new() }];
                 let today = chrono::Local::now().date_naive();
                 app.days = (0..7).rev().map(|d| (today - chrono::Days::new(d), [3.0, 5.5, 0.0, 8.2, 6.1, 9.4, 4.3][6 - d as usize])).collect();
                 app.spend.activity = super::activity::Activity::from_counts(
@@ -278,7 +279,7 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                     a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>(), None);
                     a.reported_usd = Some(cost);
                     // on a Claude subscription: its limits show
-                    a.init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+                    a.init = Some(member_types::Init { key_source: "none".into(), ..Default::default() });
                     a.login = crate::store::Paid::Plan;
                 }
                 // alice moved to a OpenAI model on the plan, signed in: its tokens

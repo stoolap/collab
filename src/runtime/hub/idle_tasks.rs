@@ -215,7 +215,8 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::agents::{Agent, Job, Status};
+    use crate::runtime::agents::{Agent, Status};
+    use crate::runtime::member::Job;
     use crate::store::TaskWait;
 
     fn group() -> (Hub, [Agent; 2]) {

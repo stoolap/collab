@@ -56,7 +56,7 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     let trees = paths.data.join("worktrees");
     let (from, to) = (trees.join(old), trees.join(new));
     let env = paths.data.join("env");
-    let prompt = super::prompt_file(paths, old);
+    let prompt = prompt_file(paths, old);
     let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
     let moved = from.exists();
     if moved {
@@ -78,7 +78,7 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     if prompt.exists() {
         // The caller rolls back the tree and env if moving the attestation
         // fails, as it does when a later rename step fails.
-        std::fs::rename(&prompt, super::prompt_file(paths, new)).map_err(|e| format!("{}: {e}", prompt.display()))?;
+        std::fs::rename(&prompt, prompt_file(paths, new)).map_err(|e| format!("{}: {e}", prompt.display()))?;
     }
     Ok(if moved { to } else { paths.root.clone() })
 }
@@ -86,9 +86,7 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
 /// Refused when a worktree, env or prompt file is there under `new`'s name:
 /// a rename would move onto it.
 pub fn rename_free(paths: &Paths, new: &str) -> Result<(), String> {
-    if let Some(there) =
-        [paths.data.join("worktrees").join(new), paths.data.join("env").join(new), super::prompt_file(paths, new)].into_iter().find(|p| p.exists())
-    {
+    if let Some(there) = [paths.data.join("worktrees").join(new), paths.data.join("env").join(new), prompt_file(paths, new)].into_iter().find(|p| p.exists()) {
         return Err(format!("{} is there already", there.display()));
     }
     // nor its branch: an undo would find one under both names
@@ -115,7 +113,7 @@ pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
     let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
     let (trees, env) = (paths.data.join("worktrees"), paths.data.join("env"));
     let (from, to) = (trees.join(old), trees.join(new));
-    let (prompt, new_prompt) = (super::prompt_file(paths, old), super::prompt_file(paths, new));
+    let (prompt, new_prompt) = (prompt_file(paths, old), prompt_file(paths, new));
     let branch = (has(&ob), has(&nb));
     // nothing moves when one is
     for (both, what) in [
@@ -262,4 +260,9 @@ fn size(path: &Path) -> u64 {
         return meta.len();
     }
     std::fs::read_dir(path).map_or(0, |dirs| dirs.flatten().map(|d| size(&d.path())).sum())
+}
+
+/// Where member `name`'s session's system prompt and tool list are kept.
+pub(crate) fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
+    paths.data.join("prompt").join(name)
 }

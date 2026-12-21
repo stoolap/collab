@@ -233,9 +233,9 @@ mod tests {
         assert!(wakes[0].body.contains("dropped"));
         assert_eq!(hub.read(|s| s.task_wait(2)).unwrap(), None);
         let saved = &wakes[0];
-        let raw = format!("[collab] #{} @collab{}:\n{}", saved.id, crate::runtime::agents::TASK_WAIT_ENDED, saved.body);
+        let raw = format!("[collab] #{} @collab{}:\n{}", saved.id, crate::runtime::wake::TASK_WAIT_ENDED, saved.body);
         let wake = crate::runtime::hub::QuestionWake::new(&hub, "ann", vec![saved.id]);
-        let rendered = crate::runtime::agents::woken(&[(saved.id, raw)], "No new messages.");
+        let rendered = crate::runtime::wake::woken(&[(saved.id, raw)], "No new messages.");
         assert!(rendered.contains("Task 2 is no longer waiting. Task 1 was dropped."));
         let item = serde_json::value::to_raw_value(&json!({"type":"message", "content":rendered})).unwrap();
         assert!(wake.keep_native("resume", &item, None, || false).unwrap());

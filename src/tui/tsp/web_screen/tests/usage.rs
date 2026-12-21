@@ -42,7 +42,7 @@ fn paper_kite_usage_tabs_scene() {
         agent.since = None;
     }
     app.input.set(String::new());
-    app.limits.push(crate::runtime::agents::Limit {
+    app.limits.push(crate::runtime::member::Limit {
         name: format!("{}five_hour", crate::tui::OPENAI_LIMIT),
         used: 0.94,
         resets: chrono::Utc::now().timestamp() - 3600,

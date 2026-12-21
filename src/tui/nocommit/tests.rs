@@ -105,7 +105,7 @@ fn the_first_commit_is_empty_and_main_waits_for_the_review() {
     assert_eq!(git_out(&paths.root, &["status", "--porcelain"]), "A  staged.txt\n?? notes.txt".to_owned());
     assert_eq!(needed(&paths), None);
     // each member on a branch of its own: its commit leaves main as it was
-    let ann = crate::runtime::agents::workdir(&paths, "ann");
+    let ann = crate::runtime::worktree::workdir(&paths, "ann");
     assert_eq!(ann, paths.data.join("worktrees").join("ann"));
     std::fs::write(ann.join("lexer.rs"), "fn main() {}").unwrap();
     git_out(&ann, &["add", "lexer.rs"]);
@@ -118,7 +118,7 @@ fn a_directory_with_no_git_gets_a_repository_and_its_first_commit() {
     let (_env, _tmp, paths) = root(NAMED);
     make(&paths, Missing::Repository).unwrap();
     assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Initial commit");
-    assert_eq!(crate::runtime::agents::workdir(&paths, "ann"), paths.data.join("worktrees").join("ann"));
+    assert_eq!(crate::runtime::worktree::workdir(&paths, "ann"), paths.data.join("worktrees").join("ann"));
 }
 
 #[test]
@@ -328,7 +328,7 @@ fn the_shared_choice_is_kept_and_not_asked_again() {
     assert_eq!(needed(&paths), None);
     // the root stays as it was, and the members share it
     assert!(!paths.root.join(".git").exists());
-    assert_eq!(crate::runtime::agents::workdir(&paths, "ann"), paths.root);
+    assert_eq!(crate::runtime::worktree::workdir(&paths, "ann"), paths.root);
     // Esc on the question exits, and nothing is kept
     drop(env);
     let (_env, _tmp, paths) = root(NAMED);

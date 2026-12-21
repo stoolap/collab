@@ -179,8 +179,8 @@ fn skill_rows(members: &[(String, Option<SkillCatalog>)]) -> Vec<(String, String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::agents::{AgentEvent, Status};
     use crate::runtime::hub::Posted;
+    use crate::runtime::{agents::Status, member::AgentEvent};
     use crate::tui::{Filter, Kind as RowKind, Panel};
     use std::sync::mpsc::{self, Receiver};
 
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(saved[0].body, typed);
         let wake = &app.agents[0].queue[0];
         assert!(wake.1.contains(&format!("(use the dataviz skill for this request) wrote to you:\n{typed}")));
-        let auto_read = crate::runtime::agents::woken(std::slice::from_ref(wake), &format!("#{} robin [say] {typed}", wake.0));
+        let auto_read = crate::runtime::wake::woken(std::slice::from_ref(wake), &format!("#{} robin [say] {typed}", wake.0));
         assert!(auto_read.contains("(use the dataviz skill for this request) wrote to you."));
         assert_eq!(auto_read.matches(typed).count(), 1);
         assert_eq!(app.queued()[0].1, typed);

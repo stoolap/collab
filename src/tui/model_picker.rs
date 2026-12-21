@@ -48,7 +48,7 @@ pub(super) struct State {
     pub(super) sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
     /// /logout of it signs out.
-    pub(super) logout_ask: Option<(harness::sign_in::Provider, Instant)>,
+    pub(super) logout_ask: Option<(Provider, Instant)>,
     /// A sign-out is under way: the OpenAI members count as signed out
     /// already, so no turn starts before it ends.
     pub(super) logging_out: bool,
@@ -287,7 +287,7 @@ impl App {
             Some(m) => {
                 // Signed-out catalogs have no OpenAI rows, but an explicit
                 // request still needs the sign-in refusal, not "unknown model".
-                if self.check_model_sign_in(i, harness::sign_in::Provider::for_model(m)) {
+                if self.check_model_sign_in(i, Provider::for_model(m)) {
                     self.command_reply(format!("/model @{name} {m}: not one of {}", models_shown(true)));
                 }
             }
@@ -323,7 +323,7 @@ impl App {
 
     /// Whether `provider`'s model waits on a sign-in: no API key's catalog
     /// and no usable sign-in.
-    pub(super) fn needs_sign_in(&self, provider: harness::sign_in::Provider) -> bool {
+    pub(super) fn needs_sign_in(&self, provider: Provider) -> bool {
         self.picker.api_catalog.is_none() && matches!(provider.ready(), Ok(false))
     }
 
@@ -335,7 +335,7 @@ impl App {
     }
 
     /// Check local sign-in state before changing a model or moving its thread.
-    fn check_model_sign_in(&mut self, i: usize, provider: Option<harness::sign_in::Provider>) -> bool {
+    fn check_model_sign_in(&mut self, i: usize, provider: Option<Provider>) -> bool {
         let Some(provider) = provider else { return true };
         let ready = provider.ready();
         let a = &self.agents[i];
@@ -358,7 +358,7 @@ impl App {
         let m = m.as_str();
         let own = (m != "default").then_some(m);
         // The sign-in check must precede even the archival of older OpenAI turns.
-        let provider = own.or(self.opts.model.as_deref()).and_then(harness::sign_in::Provider::for_model);
+        let provider = own.or(self.opts.model.as_deref()).and_then(Provider::for_model);
         if !self.check_model_sign_in(i, provider) {
             return;
         }
@@ -436,7 +436,7 @@ impl App {
     /// their own: codex owns the thread, so they are older than it, and a
     /// OpenAI start reads the thread again. With none, nothing.
     fn openai_aside(&self, from: &str) -> stoolap::Result<()> {
-        let to = harness::provider::Provider::group_account().aside_session(from);
+        let to = Provider::group_account().aside_session(from);
         self.hub.write(|s| s.openai_move(from, &to))
     }
 
@@ -542,7 +542,7 @@ impl App {
     /// the start, a sign-in here or outside, an OpenAI member's start. With
     /// no list, or one with no order, none changes and they wait on.
     pub(super) fn fit_openai(&mut self) {
-        let provider = harness::provider::Provider::group_account();
+        let provider = Provider::group_account();
         if self.picker.openai_fit.is_empty() || provider.api_catalog().is_some() {
             return;
         }
@@ -553,11 +553,7 @@ impl App {
         let mut fit = Vec::new();
         for name in std::mem::take(&mut self.picker.openai_fit) {
             let Some(i) = agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) else { continue };
-            let Some(m) = self.agents[i]
-                .model
-                .clone()
-                .or(self.opts.model.clone())
-                .filter(|m| harness::provider::Provider::for_kind(harness::Kind::of(Some(m))) == Some(provider))
+            let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| Provider::for_kind(harness::Kind::of(Some(m))) == Some(provider))
             else {
                 continue;
             };
@@ -639,15 +635,15 @@ impl App {
     }
 
     /// The provider whose sign-in member `i` runs on: an OpenAI member's.
-    pub(super) fn provider_of(&self, i: usize) -> Option<harness::sign_in::Provider> {
+    pub(super) fn provider_of(&self, i: usize) -> Option<Provider> {
         let a = &self.agents[i];
-        a.model.as_deref().or(self.opts.model.as_deref()).and_then(harness::sign_in::Provider::for_model)
+        a.model.as_deref().or(self.opts.model.as_deref()).and_then(Provider::for_model)
     }
 
     /// Reads the kept sign-in into `sign_stamp`: the file read again only
     /// when it changed.
     pub(super) fn sign_read(&mut self) {
-        let p = harness::provider::Provider::group_account();
+        let p = Provider::group_account();
         let stamp = Some(p.changed_at());
         let api_stamp = p.key_changed_at();
         if stamp != self.sign_stamp.0 || self.picker.api_stamp != api_stamp {
@@ -675,7 +671,7 @@ impl App {
         {
             return !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b));
         }
-        let id = harness::provider::Provider::for_kind(kind).and_then(|p| p.model_slug(&model));
+        let id = Provider::for_kind(kind).and_then(|p| p.model_slug(&model));
         match (&self.picker.api_catalog, id) {
             (Some(_), Some(id)) => !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),
             _ => known_model(&model),
@@ -685,7 +681,7 @@ impl App {
     pub(super) fn warn_api_window(&mut self, model: Option<&str>) {
         if self.picker.api_catalog.is_some()
             && let Some(model) = model.map(crate::model_names::openai_of)
-            && harness::provider::Provider::for_model(&model).is_some_and(|p| p.api_window_unknown(&model))
+            && Provider::for_model(&model).is_some_and(|p| p.api_window_unknown(&model))
         {
             self.info(format!("Collab does not know the context window for {model}."));
         }
@@ -693,9 +689,9 @@ impl App {
 
     /// The providers whose sign-in a picker and /spawn's usage offer: those
     /// with none that lets a member run, as last read.
-    pub(super) fn sign_in_rows(&self) -> impl Iterator<Item = harness::sign_in::Provider> + use<> {
+    pub(super) fn sign_in_rows(&self) -> impl Iterator<Item = Provider> + use<> {
         let ready = self.sign_stamp.2;
-        harness::sign_in::Provider::ALL.into_iter().filter(move |_| !ready)
+        Provider::ALL.into_iter().filter(move |_| !ready)
     }
 
     /// The model pickers' rows: `model_rows`, those of a provider with no
@@ -709,7 +705,7 @@ impl App {
         let external_status =
             self.picker.external_error.or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
         model_rows(false)
-            .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
+            .filter(move |(m, _)| use_plan || Provider::for_model(m).is_none())
             .chain(catalog)
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
             .chain(external.into_iter().flatten().map(|m| (m.clone(), String::new())))
@@ -797,7 +793,7 @@ impl App {
         match rest {
             "openai --api-key" => {
                 self.picker.logout_ask = None;
-                return match harness::provider::Provider::group_account().remove_key() {
+                return match Provider::group_account().remove_key() {
                     Ok(note) => {
                         self.sign_state();
                         self.command_reply(note);
@@ -812,7 +808,7 @@ impl App {
             }
             _ => {}
         }
-        let Some(provider) = harness::sign_in::Provider::typed(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
+        let Some(provider) = Provider::typed(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
             return self.command_reply("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the
@@ -871,7 +867,7 @@ impl App {
 
     /// /logout's sign-out ended: said, and the members move with what
     /// the sign-in is now (a failed one leaves it as it was).
-    pub(super) fn signed_out_ended(&mut self, provider: harness::sign_in::Provider, got: Result<String, String>) {
+    pub(super) fn signed_out_ended(&mut self, provider: Provider, got: Result<String, String>) {
         self.picker.logging_out = false;
         match got {
             Ok(said) => self.command_reply(format!("{}: {said}", provider.command())),

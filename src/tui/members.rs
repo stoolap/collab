@@ -20,7 +20,7 @@ use crate::runtime::forward;
 impl Entry {
     /// A piece of the text a call the model writes shows: a Write's, or
     /// an edit's (`diff`) signed lines.
-    pub(super) fn code_piece(&mut self, mut piece: agents::CallText, diff: bool) {
+    pub(super) fn code_piece(&mut self, mut piece: member_types::CallText, diff: bool) {
         if piece.text.is_empty() && !(piece.end && self.live_code.is_some()) {
             return;
         }
@@ -115,8 +115,8 @@ impl App {
     pub(super) fn clear_member(&mut self, i: usize) {
         let name = self.agents[i].name.clone();
         self.hub.stop_question_calls(std::slice::from_ref(&name));
-        self.agents[i].queue.retain(|(id, text)| !agents::is_question_reply(*id, text));
-        self.held.retain(|(member, id, text)| member != &name || !agents::is_question_reply(*id, text));
+        self.agents[i].queue.retain(|(id, text)| !wake::is_question_reply(*id, text));
+        self.held.retain(|(member, id, text)| member != &name || !wake::is_question_reply(*id, text));
         if let Err(e) = self.hub.close_member_question(&name, &self.opts.human) {
             self.error(format!("could not close @{name}'s question: {e}"));
         }
@@ -505,7 +505,7 @@ impl App {
                 lines.push_str(&format!("\n- task {} by @{} waits on your review: {}", h.id, h.owner, h.title));
             }
         }
-        Some(format!("{}{lines}{}", agents::COMPACTED, agents::COMPACTED_READ))
+        Some(format!("{}{lines}{}", wake::COMPACTED, wake::COMPACTED_READ))
     }
 
     /// Goes back to before member `i`'s turn `k`: its process ends, the
@@ -591,7 +591,7 @@ impl App {
         }
         // a collab stopped from here on finishes it at its next start: onto
         // nothing of another's
-        if let Err(e) = agents::rename_free(&self.paths, new)
+        if let Err(e) = worktree::rename_free(&self.paths, new)
             // Register members that never ran. On restart the old row
             // tells finish_rename that the database move has not run yet.
             .and_then(|()| self.hub.write(|s| s.join(old)).map(drop).map_err(|e| e.to_string()))
@@ -615,17 +615,17 @@ impl App {
         a.kill();
         a.on_exit();
         a.status = Status::NotStarted;
-        let dir = match agents::rename_tree(&self.paths, old, new) {
+        let dir = match worktree::rename_tree(&self.paths, old, new) {
             Ok(dir) => dir,
             // what it moved before it failed, moved back: none of it is
             // another's (rename_free), so whatever is under `new` is its
             Err(e) => {
-                let back = agents::finish_tree(&self.paths, new, old);
+                let back = worktree::finish_tree(&self.paths, new, old);
                 return self.error(undone(&self.paths, back, e));
             }
         };
         if let Err(e) = self.hub.rename_member(old, new) {
-            let back = agents::finish_tree(&self.paths, new, old);
+            let back = worktree::finish_tree(&self.paths, new, old);
             return self.error(undone(&self.paths, back, e.to_string()));
         }
         // the next start's members, picks and roles under the new name, or
@@ -653,7 +653,7 @@ impl App {
                 .hub
                 .undo_rename_member(old, new)
                 .map_err(|e| e.to_string())
-                .and_then(|()| agents::finish_tree(&self.paths, new, old))
+                .and_then(|()| worktree::finish_tree(&self.paths, new, old))
                 .and_then(|()| self.paths.move_planning(new, old).map_err(|e| e.to_string()))
                 .and_then(|()| self.paths.keep_members(&members).map_err(|e| e.to_string()))
                 .and_then(|()| {

@@ -679,7 +679,7 @@ fn kept(f: &Fake, rec: &Record) -> (tempfile::TempDir, Signed) {
 #[test]
 fn quota_follows_the_account_and_sign_in_not_a_late_response() {
     use crate::harness::openai::{USAGE_LIMIT, low, observe};
-    use crate::runtime::agents::Limit;
+    use crate::runtime::member::Limit;
     const URL: &str = "https://example.invalid/plan-quota";
     let f = Fake::start();
     let old = Record { signed_in_at: Some("2026-12-21T14:00:00.000000001Z".into()), ..signed(now() + 3600) };
@@ -810,7 +810,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(matches!(&err, Failure::SignIn(_)), ends, "{code}: {err:?}");
         // the window says it ended, not that none is kept
         if ends {
-            assert_eq!(err.need(), crate::harness::sign_in::Need::Ended, "{code}");
+            assert_eq!(err.need(), crate::runtime::member::sign_in::Need::Ended, "{code}");
         }
         let err = String::from(err);
         assert!(err.contains(code) && !err.contains("rt-1"), "{code}: {err}");
@@ -823,7 +823,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
             assert_eq!(Signed::at(f.store(&dir)).err(), Some(missing()));
-            assert_eq!(missing().need(), crate::harness::sign_in::Need::Missing);
+            assert_eq!(missing().need(), crate::runtime::member::sign_in::Need::Missing);
         }
     }
 }

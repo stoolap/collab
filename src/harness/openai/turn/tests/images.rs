@@ -174,7 +174,7 @@ fn an_answer_whose_projection_is_not_kept_leaves_the_screen() {
     // the second request, the probe's, goes when the table is gone
     let mut sent = 0;
     let r = turn_on(items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), |e| {
-        if matches!(e, AgentEvent::RequestState(crate::runtime::agents::RequestState::Response)) {
+        if matches!(e, AgentEvent::RequestState(RequestState::Response)) {
             sent += 1;
             if sent == 2 {
                 store.exec("DROP TABLE openai_rejected_images").unwrap();

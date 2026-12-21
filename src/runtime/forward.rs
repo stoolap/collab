@@ -29,9 +29,9 @@ use serde_json::value::RawValue;
 
 use crate::mcp::{self, COLLAB, Tool};
 use crate::mcp_tools::{self, Approval, Pinned};
-use crate::runtime::agents::AgentEvent;
 use crate::runtime::grant::Grants;
 use crate::runtime::hub::Hub;
+use crate::runtime::member::AgentEvent;
 use crate::store::{ACP_CALL, Call, Offered, Session, acp_scope, mcp_calls};
 
 /// A call as its card showed it: its full name, its arguments, and where

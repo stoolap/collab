@@ -8,7 +8,7 @@ use std::time::{Duration, Instant, SystemTime};
 use super::{App, Ev, ci};
 use crate::nextest::{Nextest, Progress};
 use crate::rules::{Word, shell_words};
-use crate::runtime::agents::{Job, JobOutcome, JobResult, JobSource, NativeJob};
+use crate::runtime::member::{Job, JobOutcome, JobResult, JobSource, NativeJob};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Runner {
@@ -461,7 +461,7 @@ pub(super) const SHOWN_JOBS: usize = 2;
 
 pub(super) struct ProgressJob<'a> {
     pub(super) key: String,
-    pub(super) job: &'a crate::runtime::agents::Job,
+    pub(super) job: &'a Job,
     pub(super) member: &'a str,
     pub(super) progress: Option<Progress>,
 }

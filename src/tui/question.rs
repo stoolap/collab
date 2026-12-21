@@ -693,7 +693,7 @@ mod tests {
             app.hub = Arc::new(Hub::new(Session::new(db.clone()).unwrap()).unwrap());
             let (tx, rx) = std::sync::mpsc::channel();
             app.hub.set_listener(tx);
-            let mut told = vec![("ann".into(), uncertain, format!("[collab] #{uncertain} @robin{}:\nold queued copy", agents::QUESTION_REPLY))];
+            let mut told = vec![("ann".into(), uncertain, format!("[collab] #{uncertain} @robin{}:\nold queued copy", wake::QUESTION_REPLY))];
             app.recover_question_answers(&mut told);
             assert_eq!(told.len(), 1);
             assert_eq!((&*told[0].0, told[0].1), ("ann", unsent));
@@ -716,7 +716,7 @@ mod tests {
         for (command, busy) in [("/clear @ann", false), ("/clear @ann", true), ("/kill @ann", false)] {
             let mut app = App::offline(&["ann"]);
             let id = saved_test_answer(&app.hub, "ann");
-            app.held.push(("ann".into(), id, format!("[collab] #{id} @robin{}:\nanswer", agents::QUESTION_REPLY)));
+            app.held.push(("ann".into(), id, format!("[collab] #{id} @robin{}:\nanswer", wake::QUESTION_REPLY)));
             if busy {
                 app.agents[0].status = Status::Working;
             }

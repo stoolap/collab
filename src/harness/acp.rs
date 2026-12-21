@@ -25,8 +25,8 @@ use serde_json::{Value, json};
 
 use super::{Answer, Harness, Turn};
 use crate::platform::proc;
-use crate::runtime::agents::{AgentEvent, Preview, TurnRetry};
 use crate::runtime::forward::{self, AcpNotices};
+use crate::runtime::member::{AgentEvent, Preview, TurnRetry};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);

@@ -40,7 +40,7 @@ use crate::harness::native::prompt::{self, BASE, Collab, RETAINED, SUMMARIZE, SU
 use crate::harness::native::run::{Answered, Live, Pending, Runner, error, unkept, unknown};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
 use crate::harness::{Features, Launch, Listed, Started};
-use crate::runtime::agents::{AgentEvent, Preview, RequestState, TurnRetry};
+use crate::runtime::member::{AgentEvent, Preview, RequestState, TurnRetry};
 use crate::store::{self, Session};
 
 /// Its models are those of the saved endpoints; a model no endpoint lists

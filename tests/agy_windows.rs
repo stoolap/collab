@@ -32,7 +32,7 @@ mod windows {
 
     use collab::harness::{Kind, Launch};
     use collab::platform::paths::{Paths, canonical};
-    use collab::runtime::agents::AgentEvent;
+    use collab::runtime::member::AgentEvent;
     use serde_json::{Value, json};
 
     const TEST: &str = "starts_windows_antigravity_only_with_its_hook";

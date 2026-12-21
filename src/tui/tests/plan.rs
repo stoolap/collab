@@ -243,7 +243,7 @@ fn antigravity_starts_a_plan_from_the_marker_and_keeps_it_after_stop() {
         } else {
             let [(who, _, wake)] = app.held.as_slice() else { panic!("expected one plan turn: {:?}", app.held) };
             assert_eq!(who, "alice");
-            assert_ne!(wake, agents::PLAN_TURN);
+            assert_ne!(wake, wake::PLAN_TURN);
             assert!(wake.contains("Submit the plan with `post` kind `plan`. End the turn"), "{wake}");
         }
         assert!(kept_planning(&app.paths, &app.hub, "alice"));

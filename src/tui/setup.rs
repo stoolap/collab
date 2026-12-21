@@ -34,11 +34,8 @@ use super::tsp::Msg;
 use super::{mouse, other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
-use crate::harness::{
-    Kind,
-    antigravity::INSTALL_URL as AGY_INSTALL_URL,
-    provider::{Access, Provider},
-};
+use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider::Access};
+use crate::runtime::member::sign_in::Provider;
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";

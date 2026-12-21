@@ -32,6 +32,7 @@ use crate::harness::claude::probe;
 use crate::harness::claude::{ClaudeStatus, claude_auth, signed};
 use crate::harness::{antigravity, claude, others, provider};
 use crate::platform::paths::Paths;
+use crate::runtime::member::sign_in::Provider;
 use crate::{mcp, mcp_config, settings_paths, trust, update};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -164,14 +165,14 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     let auth = output(&exe, &["auth", "status"], None);
     let claude_status = if v.is_some() { signed(auth.as_ref().map(|(_, a)| a.as_str()), key) } else { ClaudeStatus::Missing };
     let claude = claude(v, auth, key);
-    let account = provider::Provider::group_account();
+    let account = Provider::group_account();
     let openai = [chatgpt(account.ready()), openai_key(account.key_configured())];
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
     let (agy, agy_start) = agy_checks(agy.as_deref(), Duration::from_secs(5));
     let (others, saved) = others_checks(crate::platform::paths::collab_home().as_deref());
     let starts = Starts {
         claude: claude_start(claude_status),
-        openai: openai_start(crate::harness::openai::auth::token_given(), || provider::Provider::Codex.access()),
+        openai: openai_start(crate::harness::openai::auth::token_given(), || Provider::Codex.access()),
         agy: agy_start,
         others: saved,
     };

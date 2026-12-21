@@ -662,12 +662,12 @@ fn always_allowed_is_the_group_s_and_not_asked_again() {
     assert_eq!(app.asks.len(), 1);
     // Ctrl+A: kept for the group, as --allowedTools takes it
     app.answer(true, true);
-    assert_eq!(agents::allowed(&app.paths), ["Bash(cargo test:*)"]);
+    assert_eq!(permissions::allowed(&app.paths), ["Bash(cargo test:*)"]);
     // another member's same request is allowed unasked
     ask(&mut app, 1);
     assert!(app.asks.is_empty());
     // a plain allow keeps nothing
-    assert_eq!(agents::allow_rules(&serde_json::Value::Null), Vec::<String>::new());
+    assert_eq!(permissions::allow_rules(&serde_json::Value::Null), Vec::<String>::new());
 }
 
 /// A local server's card shows its program and each argument as pinned,
@@ -809,20 +809,20 @@ fn antigravity_command_approval_only_persists_on_its_scoped_card() {
     };
     press(&mut term, &mut app, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
     assert!(app.asks.is_empty());
-    assert!(!agents::antigravity_commands_allowed(&app.paths.data));
+    assert!(!permissions::antigravity_commands_allowed(&app.paths.data));
 
     app.agent_event(0, AgentEvent::Ask { request_id: "2".into(), tool: "read_file".into(), input: Value::Null, suggestions: Value::Null, why: String::new() });
     let always = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
     press(&mut term, &mut app, always);
     assert_eq!(app.asks.len(), 1);
-    assert!(!agents::antigravity_commands_allowed(&app.paths.data));
+    assert!(!permissions::antigravity_commands_allowed(&app.paths.data));
     app.answer(false, false);
 
     app.agent_event(0, command());
     press(&mut term, &mut app, always);
     assert!(app.asks.is_empty());
-    assert!(agents::antigravity_commands_allowed(&app.paths.data));
-    assert!(agents::allowed(&app.paths).is_empty());
+    assert!(permissions::antigravity_commands_allowed(&app.paths.data));
+    assert!(permissions::allowed(&app.paths).is_empty());
 }
 
 #[test]
@@ -942,7 +942,7 @@ fn a_rule_s_ask_shows_the_change_and_allows_only_that_call() {
     app.answer(true, true);
     assert_eq!(app.asks.len(), 1);
     app.answer(true, false);
-    assert!(agents::allowed(&app.paths).is_empty());
+    assert!(permissions::allowed(&app.paths).is_empty());
     assert!(app.asks.is_empty());
     // a Write shows all it writes; a no sends the rule's refusal
     ask(&mut app, "q2", "Write", &serde_json::json!({"file_path": check, "content": "a\nb"}));

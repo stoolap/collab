@@ -32,7 +32,7 @@ pub enum Images {
 use super::permit::{self, Decision};
 use super::{Call, Output, Tools, group, image, patch, shell};
 use crate::mcp_tools::{OPENAI, Pinned};
-use crate::runtime::agents::AgentEvent;
+use crate::runtime::member::{AgentEvent, PartialCall, RecordedPatch};
 use crate::store::{self, Session};
 
 /// The person's answer to an `Ask`: its request id (the call's), and why
@@ -286,7 +286,7 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
 
 /// The tool `shown` names call `name` by, while its arguments are still
 /// written: a patch's from its first file header, once that is whole.
-pub(crate) fn shown_name(name: &str, call: &crate::runtime::agents::PartialCall) -> String {
+pub(crate) fn shown_name(name: &str, call: &PartialCall) -> String {
     match name {
         "shell" => "Bash".into(),
         "apply_patch" => call.patch_tool().unwrap_or("Edit").into(),
@@ -381,7 +381,7 @@ impl Runner<'_> {
         let record_patch = |emit: &mut dyn FnMut(AgentEvent), patch| emit(AgentEvent::PatchRecorded { id: p.id.clone(), patch });
         let uncertain_patch = |emit: &mut dyn FnMut(AgentEvent)| {
             if multi_patch {
-                record_patch(emit, patch::RecordedPatch { uncertain: true, ..Default::default() });
+                record_patch(emit, RecordedPatch { uncertain: true, ..Default::default() });
             }
         };
         match self.store.call_of(self.session, &p.id) {
@@ -433,7 +433,7 @@ impl Runner<'_> {
         if !collab || p.name == "move_lines" {
             let refuse = |why, emit: &mut dyn FnMut(AgentEvent)| {
                 if patch_call {
-                    record_patch(emit, patch::RecordedPatch::default());
+                    record_patch(emit, RecordedPatch::default());
                 }
                 error(format!("{} refused: {why}", p.name))
             };
@@ -472,7 +472,7 @@ impl Runner<'_> {
         // a resume gives the model the kept result: what it read is read
         self.tools.kept(done.is_ok());
         // An empty record is not a proposed patch: no file change survived.
-        if let Some(patch) = record.or_else(|| (multi_patch || patch_call && out.is_error).then(patch::RecordedPatch::default)) {
+        if let Some(patch) = record.or_else(|| (multi_patch || patch_call && out.is_error).then(RecordedPatch::default)) {
             record_patch(emit, patch);
         }
         if let Err(e) = done {
@@ -655,7 +655,7 @@ impl Runner<'_> {
         }
     }
 
-    fn patch(&self, args: &Value, record: &mut Option<patch::RecordedPatch>) -> Output {
+    fn patch(&self, args: &Value, record: &mut Option<RecordedPatch>) -> Output {
         let Some(text) = args["patch"].as_str() else { return error("apply_patch refused: the call has no patch.".into()) };
         // a Move Lines call of this member cannot land in its check
         match self.live.moves.edit(self.dir, self.stop, || patch::apply_with_record(text, self.dir, record)) {

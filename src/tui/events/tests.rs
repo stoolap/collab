@@ -1,17 +1,17 @@
 use super::*;
 
-fn finish(app: &mut App, id: &str, result: agents::JobResult, jobs: Vec<(String, String)>) {
+fn finish(app: &mut App, id: &str, result: member_types::JobResult, jobs: Vec<(String, String)>) {
     app.update_live_jobs(0, jobs.into_iter().map(|(id, label)| (id, label, None)), Some((id.into(), result)));
 }
 
-fn completed(outcome: agents::JobOutcome, exit_code: i32, log: &str) -> agents::JobResult {
-    agents::JobResult::Finished { outcome, exit_code: Some(exit_code), log: log.into() }
+fn completed(outcome: member_types::JobOutcome, exit_code: i32, log: &str) -> member_types::JobResult {
+    member_types::JobResult::Finished { outcome, exit_code: Some(exit_code), log: log.into() }
 }
 
 #[test]
 fn background_outcomes_survive_only_as_long_as_needed() {
-    use agents::JobOutcome::{Failed, Passed};
     use job_output::Readout;
+    use member_types::JobOutcome::{Failed, Passed};
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Claude;
     let job = |id: &str| (id.to_owned(), format!("run {id}"));
@@ -35,7 +35,7 @@ fn background_outcomes_survive_only_as_long_as_needed() {
     assert_eq!(app.completed_jobs["alice/tests"].3, Some(failed));
     assert!(!app.completed_jobs.contains_key("alice/unknown"));
 
-    finish(&mut app, "stopped", agents::JobResult::Stopped, vec![job("server")]);
+    finish(&mut app, "stopped", member_types::JobResult::Stopped, vec![job("server")]);
     assert!(!app.completed_jobs.contains_key("alice/stopped"));
     finish(&mut app, "server", completed(Passed, 0, "done"), Vec::new());
     assert!(app.agents[0].jobs.is_empty());
@@ -46,8 +46,8 @@ fn background_outcomes_survive_only_as_long_as_needed() {
 
 #[test]
 fn background_failures_expire_independently_but_passed_jobs_keep_their_rule() {
-    use agents::JobOutcome::{Failed, Passed};
     use job_output::FAILED_JOB_LINGER;
+    use member_types::JobOutcome::{Failed, Passed};
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Claude;
     let job = |id: &str| (id.to_owned(), format!("run {id}"));
@@ -76,8 +76,8 @@ fn background_failures_expire_independently_but_passed_jobs_keep_their_rule() {
 
 #[test]
 fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() {
-    use agents::JobOutcome::{Failed, Passed};
     use job_output::Readout;
+    use member_types::JobOutcome::{Failed, Passed};
     for remove in [false, true] {
         let mut app = App::offline(&["alice", "bob"]);
         app.agents.iter_mut().for_each(|a| a.harness = harness::Kind::Claude);
@@ -104,7 +104,7 @@ fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() 
 
 #[test]
 fn completed_ci_watch_keeps_its_known_result_without_requiring_a_shell_exit() {
-    use agents::JobOutcome::{Failed, Passed};
+    use member_types::JobOutcome::{Failed, Passed};
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Claude;
     let job = |id: &str| (id.to_owned(), format!("watch {id}"));
@@ -133,7 +133,7 @@ fn guarded_member_events_do_not_take_the_general_path() {
     app.agents[0].context_asked = false;
 
     app.agents[0].resuming = true;
-    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 200_000, error: String::new(), retry: agents::TurnRetry::Never });
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 200_000, error: String::new(), retry: member_types::TurnRetry::Never });
     assert!(app.agents[0].resuming);
     assert_ne!(app.agents[0].window, 200_000);
 
@@ -162,12 +162,12 @@ fn guarded_member_events_do_not_take_the_general_path() {
 fn provider_answers_drop_the_unused_forwarded_sender() {
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Claude;
-    std::fs::write(app.paths.data.join(agents::ALLOWED), "Read\n").unwrap();
+    std::fs::write(app.paths.data.join(permissions::ALLOWED), "Read\n").unwrap();
     let saved = AgentEvent::Ask {
         request_id: "read".into(),
         tool: "Read".into(),
         input: Value::Null,
-        suggestions: agents::with_rule(Value::Null, "Read", &Value::Null),
+        suggestions: permissions::with_rule(Value::Null, "Read", &Value::Null),
         why: String::new(),
     };
     let denied = AgentEvent::McpAsk {
@@ -234,7 +234,7 @@ impl crate::harness::Harness for Wakes {
 #[test]
 fn a_job_s_end_wakes_an_idle_member_or_waits_for_its_turn_s_end() {
     use std::sync::atomic::Ordering::SeqCst;
-    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: agents::TurnRetry::Never };
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: member_types::TurnRetry::Never };
     let mut app = App::offline(&["ann"]);
     app.agents[0].harness = harness::Kind::OpenAi;
     let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -269,7 +269,7 @@ fn a_job_s_end_wakes_an_idle_member_or_waits_for_its_turn_s_end() {
 #[test]
 fn a_job_s_end_held_by_a_pause_or_a_restart_wakes_its_member_as_the_wait_lifts() {
     use std::sync::atomic::Ordering::SeqCst;
-    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: agents::TurnRetry::Never };
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: member_types::TurnRetry::Never };
     let mut app = App::offline(&["ann", "bob"]);
     app.agents[0].harness = harness::Kind::OpenAi;
     let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

@@ -204,7 +204,7 @@ fn stop_all_ends_a_codex_read_and_drops_its_answer() {
     app.spend.codex = mute;
     app.agents[0].harness = harness::Kind::OpenAi;
     app.sign_read();
-    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
+    let week = member_types::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
     app.limits.push(week);
     app.submit("/spend");
     let read = app.spend.codex_read;
@@ -326,16 +326,16 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     app.agents[0].removed = true;
     app.submit("/spend");
     assert_eq!(app.spend.codex_read, None);
-    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
+    let week = member_types::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
     app.take_codex_limits(app.picker.sign_who.clone(), Some(vec![week]));
     assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
     // Spend shows it alone; with a OpenAI answer's, that one only
     assert_eq!(shown_limits(&app.limits).count(), 1);
-    let openai = agents::Limit { name: "openai_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
+    let openai = member_types::Limit { name: "openai_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
     app.limits.push(openai);
     assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["openai_seven_day"]);
     // an OpenAI 5-hour hides only the codex 5-hour: the 7-day stays
-    let limit = |name: &str| agents::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
+    let limit = |name: &str| member_types::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
     app.limits = vec![limit("openai_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
     let shown: Vec<_> = shown_limits(&app.limits).map(|l| limit_name(&l.name)).collect();
     assert_eq!(shown, ["OpenAI 5-hour", "OpenAI 7-day"]);
@@ -370,7 +370,7 @@ fn spend_does_not_show_plan_limits_until_openai_reports_them() {
     let before = draw(&app);
     assert!(before.contains(PLAN_USAGE) && before.contains("Manage ChatGPT usage") && !before.contains("limit "), "{before}");
     assert_eq!(app.close_summary().usage, ["OpenAI: limits not reported"]);
-    let week = agents::Limit { name: "openai_seven_day".into(), used: 0.61, resets: 0, status: "allowed".into() };
+    let week = member_types::Limit { name: "openai_seven_day".into(), used: 0.61, resets: 0, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![week]));
     let after = draw(&app);
     assert!(after.contains("7-day limit") && after.contains("61%"), "{after}");
@@ -461,16 +461,16 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
         )
     );
     // With a read, omit only collab's final instruction, not a quote in a task or message.
-    let board = note.strip_suffix(agents::COMPACTED_READ).unwrap();
+    let board = note.strip_suffix(wake::COMPACTED_READ).unwrap();
     let message = "User text: Call `read` for the group's news, then go on.";
     let read = format!("New messages:\n#7 robin [say] {message}");
-    let wake = (7, format!("[collab] #7 @robin wrote to {}:\n{message}{}{}", agents::FOR_ADVISOR, agents::ADVISOR_ACTION, agents::READ_FIRST));
-    let prefix = format!("[collab] #7 @robin wrote to {}.{}\n\n", agents::FOR_ADVISOR, agents::ADVISOR_ACTION);
+    let wake = (7, format!("[collab] #7 @robin wrote to {}:\n{message}{}{}", wake::FOR_ADVISOR, wake::ADVISOR_ACTION, wake::READ_FIRST));
+    let prefix = format!("[collab] #7 @robin wrote to {}.{}\n\n", wake::FOR_ADVISOR, wake::ADVISOR_ACTION);
     let supplied = format!("\n\nYour read, done for you (no need to call read now):\n{read}");
-    assert_eq!(agents::woken(&[wake.clone(), (0, note.clone())], &read), format!("{prefix}{board}{supplied}"));
+    assert_eq!(wake::woken(&[wake.clone(), (0, note.clone())], &read), format!("{prefix}{board}{supplied}"));
     let board_with_quote = board.replacen("a test for tabs", message, 1);
-    let note_with_quote = format!("{board_with_quote}{}", agents::COMPACTED_READ);
-    assert_eq!(agents::woken(&[wake, (0, note_with_quote)], &read), format!("{prefix}{board_with_quote}{supplied}"));
+    let note_with_quote = format!("{board_with_quote}{}", wake::COMPACTED_READ);
+    assert_eq!(wake::woken(&[wake, (0, note_with_quote)], &read), format!("{prefix}{board_with_quote}{supplied}"));
     // a member that holds and owes nothing is told nothing, nor one with
     // only its own in review: it has nothing to do; nor one not running,
     // which this would start
@@ -551,7 +551,7 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     }
     app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
     // on a plan, as the tasks weighed
-    app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(member_types::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = Paid::Plan;
     app.delivery.claims.insert(6, Claim { owner: Some(working("alice", 0.5, (Paid::Plan, 0))), ..Claim::default() });
     let end =
@@ -608,7 +608,7 @@ fn a_task_s_cost_says_how_it_was_paid() {
         app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
         // "none" with a subscription's login
         let pays = |app: &mut App, way: Option<&str>| {
-            app.agents[0].init = way.map(|s| agents::Init { key_source: s.into(), ..Default::default() });
+            app.agents[0].init = way.map(|s| member_types::Init { key_source: s.into(), ..Default::default() });
             app.agents[0].login = Paid::Plan;
         };
         let end =
@@ -679,7 +679,7 @@ fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
     end(&mut app, 10.0);
     assert_eq!(told(&app), 0);
     // on a key, as at its claim: four of collab's rows paid so are too few
-    app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    app.agents[0].init = Some(member_types::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     let paid = app.paid_now("alice");
     app.delivery.claims.insert(21, Claim { owner: Some(working("alice", 0.0, paid)), ..Claim::default() });
     end(&mut app, 10.5);
@@ -704,7 +704,7 @@ fn a_held_task_paid_two_ways_is_over_no_budget() {
             app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
         }
         app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
-        let pays = |app: &mut App, s: &str| app.agents[0].init = Some(agents::Init { key_source: s.into(), ..Default::default() });
+        let pays = |app: &mut App, s: &str| app.agents[0].init = Some(member_types::Init { key_source: s.into(), ..Default::default() });
         let end =
             |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: Some(cost), window: 0, error: String::new(), retry: Never });
         // how it pays at its claim
@@ -755,7 +755,7 @@ fn a_task_s_route_is_collab_s_last_cost_row_s() {
 #[test]
 fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     use std::sync::{Arc, atomic::AtomicBool};
-    let init = |app: &mut App, s: &str| app.agent_event(0, AgentEvent::Init(agents::Init { key_source: s.into(), ..Default::default() }));
+    let init = |app: &mut App, s: &str| app.agent_event(0, AgentEvent::Init(member_types::Init { key_source: s.into(), ..Default::default() }));
     let login = |app: &mut App, paid| app.agent_event(0, AgentEvent::Login(paid, Arc::new(AtomicBool::new(false))));
     let start = |app: &mut App| {
         app.agents[0].status = Status::Idle;
@@ -805,7 +805,7 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     all.carry(&[(4.0, 0)], Some(0.0));
     all.api_spent = 4.0;
     all.reported_usd = Some(4.0);
-    all.init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    all.init = Some(member_types::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     assert_eq!(app.spend_member_value(&all), "$4.00 API");
     // collab starts again, as its start reads a member back; its resumed
     // session reports from the session's start, the $4.00 included
@@ -859,7 +859,7 @@ fn spend_shows_the_claude_recaps_on_the_api_alone() {
     };
     let mut app = App::offline(&["alice"]);
     app.agents[0].run_on(Box::new(Suggests(Default::default())));
-    app.agent_event(0, AgentEvent::Init(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() }));
+    app.agent_event(0, AgentEvent::Init(member_types::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() }));
     app.open_spend();
     assert!(!lines(&app).iter().any(|l| l.starts_with("claude-recaps")), "{:?}", lines(&app));
     // a recap on the plan first: none of its cost is the API's
@@ -878,7 +878,7 @@ fn spend_shows_the_claude_recaps_on_the_api_alone() {
     app.open_spend();
     assert!(lines(&app).contains(&"claude-recaps: Recaps · $0.05".to_owned()), "{:?}", lines(&app));
     // on the plan: no dollars
-    app.agent_event(0, AgentEvent::Init(agents::Init { key_source: "none".into(), ..Default::default() }));
+    app.agent_event(0, AgentEvent::Init(member_types::Init { key_source: "none".into(), ..Default::default() }));
     app.agent_event(0, AgentEvent::Login(Paid::Plan, Arc::new(AtomicBool::new(false))));
     assert!(!lines(&app).iter().any(|l| l.starts_with("claude-recaps")), "{:?}", lines(&app));
 }
@@ -1641,7 +1641,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     let mut report = ApiLimits::default();
     report.requests.remaining = Some(17);
     ledger.report(ledger.capture(epoch, "ann").unwrap(), "ann", "gpt-5.4", report);
-    app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.91, resets: 0, status: "allowed".into() });
+    app.limits.push(member_types::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.91, resets: 0, status: "allowed".into() });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 40)).unwrap();
     let mut draw = |app: &App| {
         term.draw(|f| app.draw(f)).unwrap();
@@ -1816,7 +1816,7 @@ fn the_tape_draws_each_lane_in_time_and_a_member_s_name_opens_its_stream() {
 
 #[test]
 fn api_attempt_lines_do_not_survive_a_restart_until_committed() {
-    use agents::ApiAttempt;
+    use member_types::ApiAttempt;
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice", "bob"]);
     app.paths.data = dir.path().to_path_buf();
@@ -1853,7 +1853,7 @@ fn api_attempt_lines_do_not_survive_a_restart_until_committed() {
 
 #[test]
 fn api_failed_attempt_does_not_shorten_the_full_saved_stream() {
-    use agents::ApiAttempt;
+    use member_types::ApiAttempt;
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);
     app.paths.data = dir.path().to_path_buf();
@@ -1875,7 +1875,7 @@ fn api_failed_attempt_does_not_shorten_the_full_saved_stream() {
 /// screen and the saved stream keep why the turn ended, not the answer.
 #[test]
 fn an_answer_the_store_refuses_leaves_the_screen_and_the_saved_stream() {
-    use agents::ApiAttempt;
+    use member_types::ApiAttempt;
     let dir = tempfile::tempdir().unwrap();
     let mut app = app();
     app.paths.data = dir.path().to_path_buf();

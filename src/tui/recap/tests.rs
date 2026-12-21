@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::agents::TurnRetry::Never;
+use crate::runtime::member::TurnRetry::Never;
 
 fn notice(app: &mut App, kind: &str, body: &str, about: About) -> i64 {
     let id = app.hub.notice_to(kind, body, None, about.clone()).unwrap();

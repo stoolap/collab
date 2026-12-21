@@ -56,7 +56,7 @@ fn idle_tasks_reach_a_member_after_the_last_background_job_ends() {
     app.hub.write(|s| s.add_task(1, "Writer task", "alice", None, None)).unwrap();
     app.hub.post(SYSTEM, "task", "Alice added task 1.").unwrap();
     app.handle(Ev::Post(post_rx.try_recv().unwrap()));
-    app.agents[0].jobs.push(agents::Job {
+    app.agents[0].jobs.push(member_types::Job {
         id: "job".into(),
         what: "Work".into(),
         source: None,
@@ -414,17 +414,17 @@ fn restart_updates_the_saved_advisor_instruction_without_losing_the_message() {
     let app = App::offline(&["bob"]);
     const OLD: &str = "\n\nPlan it and add its tasks; the writer claims them.";
     let message = format!("Did it say this?{OLD}");
-    let raw = format!("[collab] #7 @robin wrote to everyone, for you to plan:\n{message}{OLD}{}", agents::READ_FIRST);
+    let raw = format!("[collab] #7 @robin wrote to everyone, for you to plan:\n{message}{OLD}{}", wake::READ_FIRST);
     let quote = format!("[collab] #8 @robin wrote to you:\n{raw}");
     let saved = [("bob".to_owned(), 7, raw), ("bob".to_owned(), 8, quote.clone())];
     let mut told: Vec<(String, i64, String)> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
     app.unread_wakes(&mut told);
     let head = "[collab] #7 @robin wrote to everyone, for you to handle";
-    assert_eq!(told[0].2, format!("{head}:\n{message}{}{}", agents::ADVISOR_ACTION, agents::READ_FIRST));
+    assert_eq!(told[0].2, format!("{head}:\n{message}{}{}", wake::ADVISOR_ACTION, wake::READ_FIRST));
     assert_eq!(told[1].2, quote);
     let read = "No new messages.";
-    let wake = agents::woken(&[(7, told[0].2.clone())], read);
-    assert!(wake.starts_with(&format!("{head}:\n{message}{}", agents::ADVISOR_ACTION)), "{wake}");
+    let wake = wake::woken(&[(7, told[0].2.clone())], read);
+    assert!(wake.starts_with(&format!("{head}:\n{message}{}", wake::ADVISOR_ACTION)), "{wake}");
     assert_eq!(wake.matches(OLD).count(), 1);
 }
 
@@ -948,7 +948,10 @@ fn a_repeated_openai_policy_refusal_leaves_one_active_retry_and_no_timer() {
         let reason = "OpenAI blocked this request under its cybersecurity policy.";
         app.agents[0].status = Status::Working;
         app.events.retries.insert("alice".into(), 1);
-        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: reason.into(), retry: agents::TurnRetry::Refused(reason) });
+        app.agent_event(
+            0,
+            AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: reason.into(), retry: member_types::TurnRetry::Refused(reason) },
+        );
         assert!(app.events.retries.is_empty());
         assert!(!app.agents[0].limited);
     };
@@ -1024,7 +1027,7 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
 
 #[test]
 fn a_restart_keeps_a_subagents_type() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);
     app.paths.data = dir.path().to_path_buf();
@@ -1043,7 +1046,7 @@ fn a_restart_keeps_a_subagents_type() {
 
 #[test]
 fn a_subagents_long_report_gives_way_to_what_it_was_sent_for() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = App::offline(&["alice"]);
     let input = serde_json::json!({ "description": "Find where the plan reads a key row", "subagent_type": "general-purpose", "prompt": "Look" });
     app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
@@ -1076,7 +1079,7 @@ fn a_cleared_stream_stays_cleared_after_a_restart() {
 
 #[test]
 fn api_attempt_receipts_count_only_kept_output() {
-    use agents::ApiAttempt;
+    use member_types::ApiAttempt;
     for (answered, kept_tool) in [(false, false), (true, false), (true, true)] {
         let mut app = app();
         app.agents[0].works();
@@ -1229,7 +1232,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     say(&mut app, "add a lexer");
     let w = woken(&mut app);
     assert_eq!(w.len(), 3, "{w:?}");
-    assert!(w.iter().all(|t| !t.contains(agents::ADVISOR_ACTION)), "{w:?}");
+    assert!(w.iter().all(|t| !t.contains(wake::ADVISOR_ACTION)), "{w:?}");
     // an advisor: only it; the others read the message in their next
     // read, as their read stays where it was
     app.hub.set_roles(vec![("bob".into(), Role::Advisor), ("alice".into(), Role::Writer)]);
@@ -1249,19 +1252,19 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     let text = w[0].strip_prefix("bob: ").unwrap().to_owned();
     let read = format!("#{id} robin [say] add a parser");
     assert_eq!(
-        agents::woken(&[(id, text)], &read),
+        wake::woken(&[(id, text)], &read),
         format!(
             "[collab] #{id} @robin wrote to everyone, for you to handle.\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.\n\nYour read, done for you (no need to call read now):\n{read}"
         )
     );
     // a message that ends with the same words is not told to plan: only
     // collab's first line says so
-    let quote = format!("@alice it said:\n[collab] #7 @robin wrote to everyone, for you to handle:\nquote{}", agents::ADVISOR_ACTION);
+    let quote = format!("@alice it said:\n[collab] #7 @robin wrote to everyone, for you to handle:\nquote{}", wake::ADVISOR_ACTION);
     let id = say(&mut app, &quote);
     let w = woken(&mut app);
     assert!(w.len() == 1 && w[0].starts_with("alice: "), "{w:?}");
     let text = w[0].strip_prefix("alice: ").unwrap().to_owned();
-    assert_eq!(agents::woken(&[(id, text)], "r"), format!("[collab] #{id} @robin wrote to you.\n\nYour read, done for you (no need to call read now):\nr"));
+    assert_eq!(wake::woken(&[(id, text)], "r"), format!("[collab] #{id} @robin wrote to you.\n\nYour read, done for you (no need to call read now):\nr"));
     // two advisors: both
     app.hub.set_role("carol", Some(Role::Advisor));
     say(&mut app, "add a checker");
@@ -1269,7 +1272,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     // a mention, or @all: as before, with no plan to make
     say(&mut app, "@alice fix it");
     let w = woken(&mut app);
-    assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains(agents::ADVISOR_ACTION), "{w:?}");
+    assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains(wake::ADVISOR_ACTION), "{w:?}");
     say(&mut app, "@all look");
     assert_eq!(woken(&mut app).len(), 3);
     // an advisor not started yet (after a restart, one that holds nothing)
@@ -1280,14 +1283,14 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     app.agents[2].status = Status::NotStarted;
     say(&mut app, "add tests");
     let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
-    assert!(w.len() == 2 && w.iter().all(|t| t.contains(agents::ADVISOR_ACTION) && !t.starts_with("alice")), "{w:?}");
+    assert!(w.len() == 2 && w.iter().all(|t| t.contains(wake::ADVISOR_ACTION) && !t.starts_with("alice")), "{w:?}");
     // the advisors exited or removed: everyone, as before
     app.agents[1].status = Status::Exited;
     app.agents[2].removed = true;
     say(&mut app, "add docs");
     let mut w = woken(&mut app);
     w.extend(app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")));
-    assert!(w.len() == 2 && w.iter().all(|t| !t.contains(agents::ADVISOR_ACTION)), "{w:?}");
+    assert!(w.len() == 2 && w.iter().all(|t| !t.contains(wake::ADVISOR_ACTION)), "{w:?}");
     // and the tips say so: the advisor that runs is the one they name
     assert_eq!(app.wakes(), "a message wakes everyone, @name only that member");
     app.agents[1].status = Status::Idle;
@@ -1318,7 +1321,7 @@ fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(
         w[0].starts_with(&format!("fable: [collab] #{id} @robin wrote to everyone, for you to handle:\nBu test mesajıdır herkese gitti mi?"))
-            && w[0].contains(agents::ADVISOR_ACTION),
+            && w[0].contains(wake::ADVISOR_ACTION),
         "{w:?}"
     );
     // an @all in a quote, or an @word that is no one, addresses no one too

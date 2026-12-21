@@ -2,11 +2,11 @@
 //! its first piece to its result.
 
 use super::*;
-use agents::Preview;
+use member_types::Preview;
 use serde_json::json;
 
 fn written(id: &str, tool: &str, path: Option<&std::path::Path>, lines: usize) -> AgentEvent {
-    let text = agents::CallText { first: path.is_none(), ..Default::default() };
+    let text = member_types::CallText { first: path.is_none(), ..Default::default() };
     AgentEvent::Preview(Preview::Call { id: id.into(), tool: tool.into(), path: path.map(|p| p.display().to_string()), lines, text })
 }
 
@@ -39,7 +39,7 @@ fn end_turn(app: &mut App) {
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
 }
 
-fn write_piece(app: &mut App, call: &mut agents::PartialCall, piece: &str, first: bool) {
+fn write_piece(app: &mut App, call: &mut member_types::PartialCall, piece: &str, first: bool) {
     if call.feed(piece) || first {
         app.agent_event(0, call.preview("live", "Write".into(), first));
     }
@@ -61,7 +61,7 @@ fn live_write_code_appends_in_tern_and_shows_only_eight_wrapped_terminal_rows() 
     use tern_sdk::wire::{Op, TextMode};
 
     let mut app = app();
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"file_path":"src/new.rs","content":"fn z"#, true);
     let ix = app.tools["live"];
     let serial = app.entries[ix].serial;
@@ -100,7 +100,7 @@ fn live_write_code_appends_in_tern_and_shows_only_eight_wrapped_terminal_rows() 
             tool: "Write".into(),
             path: None,
             lines: 3,
-            text: agents::CallText { text: "late tail".into(), ..Default::default() },
+            text: member_types::CallText { text: "late tail".into(), ..Default::default() },
         }),
     );
     assert!(app.entries[ix].live_code.is_none());
@@ -121,7 +121,7 @@ fn live_write_masks_json_decoded_credentials_at_every_cut() {
     ] {
         let input = format!(r#"{{"file_path":"safe.txt","content":"checking\n{source}after"}}"#);
         for at in 0..=input.len() {
-            let mut call = agents::PartialCall::new("Write");
+            let mut call = member_types::PartialCall::new("Write");
             let mut before = Doc::new();
             for (part, first) in [(&input[..at], true), (&input[at..], false)] {
                 write_piece(&mut app, &mut call, part, first);
@@ -139,7 +139,7 @@ fn live_write_masks_json_decoded_credentials_at_every_cut() {
             app.drop_oldest(app.entries.len());
         }
     }
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"content":"never export this preview"#, true);
     app.submit("/export");
     let md = std::fs::read_to_string(std::fs::read_dir(app.paths.data.join("exports")).unwrap().next().unwrap().unwrap().path()).unwrap();
@@ -155,7 +155,7 @@ fn live_write_masks_json_decoded_credentials_at_every_cut() {
 /// it: after each byte neither front end shows a `Q`.
 fn edit_bytes(app: &mut App, tool: &str, input: &str) -> usize {
     use tern_sdk::reconcile::Doc;
-    let mut call = agents::PartialCall::new(tool);
+    let mut call = member_types::PartialCall::new(tool);
     let mut before = Doc::new();
     for at in 0..input.len() {
         if call.feed(&input[at..at + 1]) || at == 0 {
@@ -319,9 +319,9 @@ fn live_edit_goes_at_a_denial_a_stop_and_a_dropped_attempt() {
         app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
         app.agents[0].status = Status::Idle;
         if case == "api retry" {
-            app.agent_event(0, AgentEvent::ApiAttempt(agents::ApiAttempt::Begin));
+            app.agent_event(0, AgentEvent::ApiAttempt(member_types::ApiAttempt::Begin));
         }
-        let mut call = agents::PartialCall::new("Edit");
+        let mut call = member_types::PartialCall::new("Edit");
         call.feed(start);
         app.agent_event(0, call.preview("live", "Edit".into(), true));
         let ix = app.tools["live"];
@@ -329,7 +329,7 @@ fn live_edit_goes_at_a_denial_a_stop_and_a_dropped_attempt() {
         match case {
             "denied" => app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: true, text: "Denied".into() }),
             "stop" => app.submit("/stop @alice"),
-            "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(agents::ApiAttempt::Discard(None))),
+            "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(member_types::ApiAttempt::Discard(None))),
             _ => app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "bad JSON".into(), retry: Never }),
         }
         assert!(app.entries[ix].live_code.is_none(), "{case}");
@@ -468,14 +468,14 @@ fn a_stop_while_written_ends_the_card_interrupted_and_a_late_call_opens_none() {
 /// endpoint's retry, a restarted message, a turn that ends.
 #[test]
 fn a_dropped_attempt_takes_its_written_cards_away() {
-    use agents::ApiAttempt;
+    use member_types::ApiAttempt;
     for case in ["api retry", "other retry", "claude restart", "turn end", "broken"] {
         let mut app = app();
         app.agents[0].status = Status::Idle;
         if case == "api retry" {
             app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
         }
-        let mut call = agents::PartialCall::new("Write");
+        let mut call = member_types::PartialCall::new("Write");
         write_piece(&mut app, &mut call, r#"{"content":"start ghp_0123"#, true);
         let row = app.tools["live"];
         assert!(code_node(&app, row).is_some());
@@ -501,11 +501,11 @@ fn live_write_restarts_its_mask_and_drops_code_on_stop_denial_and_trim() {
     let mut app = app();
     app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
     app.agents[0].status = Status::Idle;
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"content":"old words ghp_0123"#, true);
     let ix = app.tools["live"];
     assert!(term(&app, ix).join("\n").contains("old words"));
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"content":"new words"#, true);
     assert_eq!(code_node(&app, ix).unwrap()["p"]["text"], "new words");
     app.submit("/stop @alice");
@@ -513,14 +513,14 @@ fn live_write_restarts_its_mask_and_drops_code_on_stop_denial_and_trim() {
     assert!(code_node(&app, ix).is_none());
 
     let mut app = super::app();
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"content":"denied code"#, true);
     let ix = app.tools["live"];
     app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: true, text: "Denied".into() });
     assert!(app.entries[ix].live_code.is_none());
 
     let mut app = super::app();
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"content":"ghp_0123"#, true);
     app.drop_oldest(app.entries.len());
     write_piece(&mut app, &mut call, r#"4567abcdef"}"#, false);
@@ -652,7 +652,7 @@ fn live_write_event_cost() {
 
     let mut app = app();
     app.tern = true;
-    let mut call = agents::PartialCall::new("Write");
+    let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"file_path":"src/new.rs","content":"fn start() {}"#, true);
     for n in 0..300 {
         write_piece(&mut app, &mut call, &format!(r#"\n    let value_{n} = compute({n}, \"text\");"#), false);

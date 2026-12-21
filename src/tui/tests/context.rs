@@ -82,7 +82,7 @@ fn tokens_are_written_as_claude_codes_context_writes_them() {
 /// tern's in tsp's tests.
 #[test]
 fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
-    let init = |model: &str| AgentEvent::Init(crate::runtime::agents::Init { model: model.into(), ..Default::default() });
+    let init = |model: &str| AgentEvent::Init(member_types::Init { model: model.into(), ..Default::default() });
     let end = |app: &mut App, window| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window, error: String::new(), retry: Never });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 24)).unwrap();
     let mut draw = |app: &mut App| {
@@ -625,7 +625,7 @@ fn a_resend_after_a_silent_stream_says_so_until_it_ends() {
     let mut app = App::offline(&["ann"]);
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::Resending(true));
-    assert_eq!(activity(&app.agents[0]), agents::RESENDING);
+    assert_eq!(activity(&app.agents[0]), wake::RESENDING);
     app.agent_event(0, AgentEvent::Resending(false));
     assert_eq!(activity(&app.agents[0]), "thinking");
     app.agent_event(0, AgentEvent::Compacting(true));

@@ -26,7 +26,8 @@ use std::time::{Duration, Instant};
 
 use collab::harness::{Kind, SideAnswer};
 use collab::platform::paths::Paths;
-use collab::runtime::agents::{Agent, AgentEvent, Options, Status};
+use collab::runtime::agents::{Agent, Options, Status};
+use collab::runtime::member::{AgentEvent, sign_in::Provider};
 use collab::runtime::server;
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -269,7 +270,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     }
     let not = collab::harness::openai::auth::login().err();
     assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
-    let chatgpt = collab::harness::sign_in::Provider::Codex;
+    let chatgpt = Provider::Codex;
     assert!(chatgpt.signed_out() && chatgpt.ready() == Ok(false));
     // a local url with no token (the pilot's proxy) takes the login too
     unsafe { std::env::set_var("COLLAB_OPENAI_URL", &fake.url) };
@@ -663,7 +664,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(marker.exists(), "no plan mode marker");
     a.planning = true;
     fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser\n</proposed_plan>\n")));
-    let plan = planned(&mut a, collab::runtime::agents::PLAN_TURN).expect("no plan");
+    let plan = planned(&mut a, collab::runtime::wake::PLAN_TURN).expect("no plan");
     // collab posts it as the TUI does, and bob sends it back
     let posted = server::plan(&hub, "ann", &plan).unwrap();
     assert!(posted.contains("@bob reviews it"), "{posted}");
@@ -753,7 +754,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     let wait_login = |a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>| loop {
         match rx.recv_timeout(Duration::from_secs(3)).unwrap().1 {
             AgentEvent::Session(s) => a.session = Some(s),
-            AgentEvent::LoginNeeded(collab::harness::sign_in::Provider::Codex, _, reply) => break reply,
+            AgentEvent::LoginNeeded(Provider::Codex, _, reply) => break reply,
             AgentEvent::TurnEnd { error, .. } => panic!("ended before asking for sign-in: {error}"),
             _ => {}
         }

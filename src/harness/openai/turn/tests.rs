@@ -1240,8 +1240,8 @@ fn an_answer_s_plan_usage_is_told_as_limits_and_none_without_it() {
     let first = format!("{head}{}", sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(100)]));
     let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
-    let told: Vec<&Vec<crate::runtime::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
-    let five = crate::runtime::agents::Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+    let told: Vec<&Vec<Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
+    let five = Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
     assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
 }
 
@@ -1252,7 +1252,7 @@ fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
     let head = |used: u32| {
         format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
     };
-    let week = |used: f64| vec![crate::runtime::agents::Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
+    let week = |used: f64| vec![Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
     let dir = tempfile::tempdir().unwrap();
     let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
     let call =
@@ -1264,7 +1264,7 @@ fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
     ]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(end(&r.events), (false, ""));
-    let told: Vec<&Vec<crate::runtime::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
+    let told: Vec<&Vec<Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
     assert_eq!(told, [&week(0.81)], "only the compaction's answer has them");
     let (url, _) = server(vec![Some(format!("{}{}", head(90), answer("aside")))]);
     let login = &mut super::super::auth::Token("t".into());
@@ -1277,7 +1277,7 @@ fn a_text_answer_is_told_and_the_turn_ends() {
     let dir = tempfile::tempdir().unwrap();
     let (url, got) = server(vec![Some(answer("hello"))]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
-    use crate::runtime::agents::RequestState::{FirstEvent, Progress, Response};
+    use crate::runtime::member::RequestState::{FirstEvent, Progress, Response};
     assert!(matches!(&r.events[..], [
             AgentEvent::RequestState(Response), AgentEvent::RequestState(FirstEvent), AgentEvent::ApiAttempt(ApiAttempt::Begin), AgentEvent::Delta(d),
             AgentEvent::RequestState(Progress), AgentEvent::Text(t), AgentEvent::RequestState(Progress), AgentEvent::Context(105, None),
@@ -2710,7 +2710,7 @@ fn resends(events: &[AgentEvent]) -> Vec<bool> {
 
 #[test]
 fn screen_progress_before_any_output_does_not_prevent_a_resend() {
-    use crate::runtime::agents::RequestState::{FirstEvent, Progress, Response};
+    use crate::runtime::member::RequestState::{FirstEvent, Progress, Response};
     super::request::IDLE_FOR.set(Duration::from_millis(300));
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
     let said = sse(&[
@@ -2986,7 +2986,7 @@ fn plan_stream_retry_stops_before_or_during_its_wait() {
 pub(crate) const RETRY_FIXTURE_SECRETS: [&str; 3] = ["private account text", "person@private.example", "fixture-secret-key"];
 
 pub(crate) fn fake_busy_retry() -> AgentEvent {
-    use crate::runtime::agents::RequestState;
+    use crate::runtime::member::RequestState;
     let home = tempfile::tempdir().unwrap();
     super::super::models::HOME.set(Some(home.path().to_owned()));
     let body = serde_json::json!({"error":{"code":"server_is_overloaded","message": RETRY_FIXTURE_SECRETS.join(" ")}});

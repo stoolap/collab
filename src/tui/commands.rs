@@ -60,7 +60,7 @@ impl App {
         if text.is_empty() {
             return;
         }
-        if harness::sign_in::Provider::is_return_address(text) {
+        if Provider::is_return_address(text) {
             self.error(harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
@@ -84,7 +84,7 @@ impl App {
                 }
                 Err(error) => self.error(error.to_string()),
             },
-            "/login" => match harness::sign_in::Provider::typed(rest) {
+            "/login" => match Provider::typed(rest) {
                 Some(provider) => self.open_sign_in(provider),
                 None => self.command_reply("Sign-in help: /login antigravity, /login claude, /login openai, or /login others.".into()),
             },
@@ -442,7 +442,7 @@ impl App {
             self.open_sign_in(provider);
             return;
         }
-        if let Some(provider) = model.and_then(harness::sign_in::Provider::for_model)
+        if let Some(provider) = model.and_then(Provider::for_model)
             && self.needs_sign_in(provider)
         {
             self.open_sign_in(provider);
@@ -471,7 +471,7 @@ impl App {
                 self.agents[i].status = Status::NotStarted;
             }
             None => {
-                let dir = agents::workdir_for(&self.paths, name, Some(&self.hub));
+                let dir = worktree::workdir_for(&self.paths, name, Some(&self.hub));
                 let mut a = Agent::new(name, dir, None, None);
                 a.model = model.map(typed);
                 a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
@@ -545,7 +545,7 @@ impl App {
     /// The account's usage limits as a call left them, each kept by its
     /// name, as an event may carry only some; one that turns from allowed
     /// is said once, as a card.
-    pub(super) fn take_limits(&mut self, limits: Vec<agents::Limit>) {
+    pub(super) fn take_limits(&mut self, limits: Vec<member_types::Limit>) {
         for mut l in limits {
             let was = self.limits.iter().position(|o| o.name == l.name);
             let antigravity = l.name.starts_with(ANTIGRAVITY_LIMIT);
@@ -627,7 +627,7 @@ impl App {
         self.member_jobs_exited(i);
         self.agents[i].remove();
         crate::runtime::forward::end_member(&self.hub.personal_mcp, name);
-        self.held.retain(|(member, id, text)| member != name || !agents::is_question_reply(*id, text));
+        self.held.retain(|(member, id, text)| member != name || !wake::is_question_reply(*id, text));
         if let Err(e) = self.hub.close_member_question(name, &self.opts.human) {
             self.error(format!("could not close @{name}'s question: {e}"));
         }

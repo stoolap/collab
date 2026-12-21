@@ -1,12 +1,11 @@
 //! One made-up day in Paper Kite, played through the live view and SDK recorder.
 
 use super::*;
-use crate::runtime::agents::Preview;
 use crate::runtime::hub::SYSTEM;
+use crate::runtime::member::{PartialCall, Preview};
 use crate::store::questions::{Answer, OptionItem, Question};
 use crate::store::{About, PlanStep};
 use crate::tui::AgentEvent;
-use crate::tui::agents::PartialCall;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt::Write as _;

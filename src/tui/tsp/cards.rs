@@ -594,8 +594,8 @@ pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tail: &[Stri
 
 pub(super) fn web_job_detail(a: &Agent, j: &Job, run: Option<&[ci::Job]>, completed: Option<&crate::tui::job_output::Completed>) -> Node<Msg> {
     let status = match completed.map(|c| c.0) {
-        Some(crate::runtime::agents::JobOutcome::Failed) => "failed",
-        Some(crate::runtime::agents::JobOutcome::Passed) => "done",
+        Some(crate::runtime::member::JobOutcome::Failed) => "failed",
+        Some(crate::runtime::member::JobOutcome::Passed) => "done",
         None => "running",
     };
     let elapsed = ui::node("elapsed").key("time").role(screen_role!(true, "tray.time"));
@@ -1039,7 +1039,7 @@ pub(in crate::tui) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
 /// row per category with its tokens and share.
 /// What a member's process said of itself as it started: "model · v2.1 ·
 /// mode" and a badge for each MCP server, in its status's tone.
-pub(super) fn session_row(n: &crate::runtime::agents::Init, show_model: bool) -> Node<Msg> {
+pub(super) fn session_row(n: &crate::runtime::member::Init, show_model: bool) -> Node<Msg> {
     let what: Vec<String> =
         show_model.then(|| n.model.clone()).into_iter().chain([format!("v{}", n.version), n.mode.clone()]).filter(|s| !s.is_empty() && s != "v").collect();
     let mut row = ui::row().key("servers").gap(ui::Gap::Xs).prop("wrap", true);

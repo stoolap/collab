@@ -390,13 +390,13 @@ impl App {
             self.delivery.reached.insert(p.id);
         }
         let whom = if for_advisor {
-            agents::FOR_ADVISOR
+            wake::FOR_ADVISOR
         } else if all || p.mentions.iter().any(|m| m == "all") {
             "everyone"
         } else {
             "you"
         };
-        let instruction = if for_advisor { agents::ADVISOR_ACTION } else { "" };
+        let instruction = if for_advisor { wake::ADVISOR_ACTION } else { "" };
         // a member's design waits for an answer from each advisor it wakes;
         // a newer one of the same author's takes its place
         if p.kind == "design" && p.author != human && self.hub.role(&p.author) != Some(Role::Advisor) {
@@ -411,18 +411,18 @@ impl App {
         for i in targets {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
-            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + instruction.len() + agents::READ_FIRST.len());
+            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + instruction.len() + wake::READ_FIRST.len());
             let _ = write!(text, "[collab] #{} @{}", p.id, p.author);
             if let Some(skill) = skill.as_deref().filter(|_| p.author == human && p.kind == "say") {
                 // The read can replace the body of a wake, but keeps its header.
-                let _ = write!(text, "{}{skill}{}", agents::SKILL_HINT_START, agents::SKILL_HINT_END);
+                let _ = write!(text, "{}{skill}{}", wake::SKILL_HINT_START, wake::SKILL_HINT_END);
             }
             if let Some(marker) = match p.about.step.as_deref() {
-                Some(crate::store::questions::ANSWER) => Some(agents::QUESTION_REPLY),
-                Some(crate::store::WAIT_RELEASE) => Some(agents::TASK_WAIT_ENDED),
-                Some(crate::store::WAIT_REPLY) => Some(agents::TASK_WAIT_ANSWERED),
-                Some(crate::store::PR_WAIT_CHANGE) => Some(agents::PR_WAIT_UPDATED),
-                Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => Some(agents::OPEN_TASKS),
+                Some(crate::store::questions::ANSWER) => Some(wake::QUESTION_REPLY),
+                Some(crate::store::WAIT_RELEASE) => Some(wake::TASK_WAIT_ENDED),
+                Some(crate::store::WAIT_REPLY) => Some(wake::TASK_WAIT_ANSWERED),
+                Some(crate::store::PR_WAIT_CHANGE) => Some(wake::PR_WAIT_UPDATED),
+                Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => Some(wake::OPEN_TASKS),
                 _ => None,
             } {
                 let _ = writeln!(text, "{marker}:");
@@ -434,7 +434,7 @@ impl App {
                 let _ = write!(text, "\n\n{PLAN_LEFT}");
             }
             text.push_str(instruction);
-            text.push_str(agents::READ_FIRST);
+            text.push_str(wake::READ_FIRST);
             // the person's own post: a turn they may want a next message
             // after; collab's wakes cost a guess for no one
             if p.author == human {
@@ -1204,7 +1204,7 @@ impl App {
         told.retain(|(name, about, _)| *about == 0 || self.hub.write(|s| s.seen_of(name)).is_ok_and(|seen| *about > seen));
         for (_, about, text) in told {
             if *about > 0 {
-                agents::refresh_saved_advisor_wake(text);
+                wake::refresh_saved_advisor_wake(text);
             }
         }
     }
@@ -1212,7 +1212,7 @@ impl App {
     pub(super) fn recover_question_answers(&mut self, told: &mut Vec<(String, i64, String)>) {
         // The saved delivery, not the restart's queue or read cursor, owns
         // this wake. In particular a held wake cannot replay an uncertain write.
-        told.retain(|(_, id, text)| !agents::is_question_reply(*id, text));
+        told.retain(|(_, id, text)| !wake::is_question_reply(*id, text));
         match self.hub.read(|s| s.question_deliveries()) {
             Ok(answers) => {
                 for answer in answers {
@@ -1223,13 +1223,13 @@ impl App {
                         }
                     } else {
                         let marker = match step.as_deref() {
-                            Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => agents::OPEN_TASKS,
-                            Some(crate::store::WAIT_REPLY) => agents::TASK_WAIT_ANSWERED,
-                            Some(crate::store::PR_WAIT_CHANGE) => agents::PR_WAIT_UPDATED,
-                            _ if author == SYSTEM => agents::TASK_WAIT_ENDED,
-                            _ => agents::QUESTION_REPLY,
+                            Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => wake::OPEN_TASKS,
+                            Some(crate::store::WAIT_REPLY) => wake::TASK_WAIT_ANSWERED,
+                            Some(crate::store::PR_WAIT_CHANGE) => wake::PR_WAIT_UPDATED,
+                            _ if author == SYSTEM => wake::TASK_WAIT_ENDED,
+                            _ => wake::QUESTION_REPLY,
                         };
-                        told.push((member, id, format!("[collab] #{id} @{author}{marker}:\n{body}{}", agents::READ_FIRST)));
+                        told.push((member, id, format!("[collab] #{id} @{author}{marker}:\n{body}{}", wake::READ_FIRST)));
                     }
                 }
             }
@@ -1445,7 +1445,7 @@ impl App {
         if provider.is_some() {
             self.sign_state();
         }
-        if about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(agents::OPEN_TASKS)) {
+        if about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(wake::OPEN_TASKS)) {
             use crate::runtime::hub::MemberState;
             match self.hub.accept_idle_task_post(about, Some(self.agents[i].activity())) {
                 Ok(true) => {}
@@ -1462,7 +1462,7 @@ impl App {
             if about != 0 && self.agents[i].asked.iter().any(|(id, _)| *id == about) {
                 self.open_sign_in(provider);
                 if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
-                    group.window.need = harness::sign_in::Need::Missing;
+                    group.window.need = member_types::sign_in::Need::Missing;
                 }
             }
             self.held.push((self.agents[i].name.clone(), about, text));
@@ -1492,11 +1492,11 @@ impl App {
         }
         // an idle member's wake goes now, with its read
         let now = a.status == Status::Idle && a.joining.is_none() && !a.limited;
-        let wake = (now && agents::is_question_reply(about, &text)).then(|| crate::runtime::hub::QuestionWake::new(&self.hub, &a.name, vec![about]));
+        let wake = (now && wake::is_question_reply(about, &text)).then(|| crate::runtime::hub::QuestionWake::new(&self.hub, &a.name, vec![about]));
         let (text, mark) =
             match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
-                Some((read, mark)) => (agents::woken(&[(about, text)], &read), Some(mark)),
-                None if now && std::mem::take(&mut a.read_due) => (text + agents::READ_FIRST, None),
+                Some((read, mark)) => (wake::woken(&[(about, text)], &read), Some(mark)),
+                None if now && std::mem::take(&mut a.read_due) => (text + wake::READ_FIRST, None),
                 None => (text, None),
             };
         if now {

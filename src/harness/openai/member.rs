@@ -37,9 +37,8 @@ use crate::harness::native::Tools;
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
-use crate::harness::sign_in::Provider;
 use crate::harness::{Features, Launch, SideAnswer, SideQuestion, SideRun, Started};
-use crate::runtime::agents::{AgentEvent, TurnRetry};
+use crate::runtime::member::{AgentEvent, TurnRetry, sign_in::Provider};
 use crate::store::{self, Session};
 
 /// Its models are the ones the signed-in plan lists: with no

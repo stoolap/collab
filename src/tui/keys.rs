@@ -596,7 +596,7 @@ impl App {
                 prose("One rule per line: the tool | text its call holds | what to tell it."),
                 wrap("Bash | git stash pop | Never pop the shared stash", column).into_iter().map(|line| Line::styled(line, key)).collect(),
                 rows(14, "rules file", &self.paths.data.join(crate::rules::FILE).display().to_string(), ""),
-                rows(14, "always allowed", &self.paths.data.join(agents::ALLOWED).display().to_string(), ""),
+                rows(14, "always allowed", &self.paths.data.join(permissions::ALLOWED).display().to_string(), ""),
                 prose("Ctrl+A adds to always allowed; delete a line to take it back."),
             ]
             .into_iter()

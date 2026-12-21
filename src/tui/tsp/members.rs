@@ -16,7 +16,7 @@
 //! the model, effort, members and rewind pickers.
 
 use super::*;
-use crate::runtime::agents::{COMPACTING, JobOutcome};
+use crate::runtime::{member::JobOutcome, wake::COMPACTING};
 use crate::tui::job_output::{Completed, Readout};
 
 #[derive(Default)]

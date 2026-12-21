@@ -543,7 +543,7 @@ impl App {
                     && matches!(line.name, "Write" | "Edit" | "MultiEdit")
                     && line.why.starts_with("apply_patch refused:")
                     && e.agent.is_some_and(|a| matches!(self.agents[a].harness, crate::harness::Kind::OpenAi | crate::harness::Kind::Others)))
-                .then(|| crate::harness::native::patch::RecordedPatch { uncertain: line.why.contains("; these could not be put back:"), ..Default::default() });
+                .then(|| crate::runtime::member::RecordedPatch { uncertain: line.why.contains("; these could not be put back:"), ..Default::default() });
                 let patch = e.patch.as_ref().or(old_refusal.as_ref()).filter(|_| state != ToolState::Running);
                 let size = patch.map(|p| match p.counts() {
                     (0, 0) => String::new(),
@@ -866,7 +866,7 @@ impl App {
                 }
                 let retry = || ui::button("Retry").key("retry").on_click(Msg::Entry(e.serial, EntryAction::Retry));
                 let mut acts: Vec<Node<Msg>> = match e.topic.as_str() {
-                    "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => {
+                    "failed" if let Some(provider) = Provider::in_error(&e.detail) => {
                         vec![ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)).into(), retry().into()]
                     }
                     "failed" | "btw failed" | "report failed" => vec![retry().into()],
@@ -897,12 +897,7 @@ impl App {
             Kind::Info if e.topic == "spawn models" => ui::col()
                 .key(e.serial)
                 .child(ui::text(e.text.clone()).key("usage"))
-                .children(
-                    e.detail
-                        .split(' ')
-                        .filter_map(crate::harness::sign_in::Provider::named)
-                        .map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))),
-                )
+                .children(e.detail.split(' ').filter_map(Provider::named).map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))))
                 .into(),
             Kind::Info if e.topic == USES_TOPIC => match CommandUse::from_entry(e) {
                 Some(report) => command_use_card(report, e.serial, self.surface.browser),

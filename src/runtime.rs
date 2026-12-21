@@ -20,5 +20,8 @@ pub(crate) mod forward;
 pub(crate) mod grant;
 pub mod hub;
 pub mod mcp;
+pub mod member;
 pub(crate) mod move_lines;
 pub mod server;
+pub mod wake;
+pub mod worktree;

@@ -26,7 +26,7 @@ use serde_json::value::RawValue;
 use crate::http::{self, Error};
 use crate::openai_accounting::Route;
 pub use crate::openai_accounting::{ApiLimit, ApiLimits, Usage};
-use crate::runtime::agents::{Limit, RequestState};
+use crate::runtime::member::{ApiAttempt, Limit, RequestState};
 
 /// What the stream tells as it comes.
 #[derive(Debug)]
@@ -64,7 +64,7 @@ pub enum Event<'a> {
     /// Why an API response failed, for the local log only.
     ApiFailure(Box<ApiFailure>),
     /// A boundary from the caller's retry loop, not a service event.
-    ApiAttempt(crate::runtime::agents::ApiAttempt),
+    ApiAttempt(ApiAttempt),
     /// Screen state only. This does not stage output or block a retry.
     RequestState(RequestState),
     /// From the caller's retry loop: a request sent again after its stream

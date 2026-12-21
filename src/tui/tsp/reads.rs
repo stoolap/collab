@@ -272,7 +272,7 @@ impl ReadGroup {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use crate::tui::App;
     use serde_json::json;
 

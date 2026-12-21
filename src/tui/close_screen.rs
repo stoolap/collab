@@ -547,7 +547,7 @@ mod tests {
         app.agents[1].harness = harness::Kind::OpenAi;
         app.agents[1].status = Status::Working;
         app.agents[2].harness = harness::Kind::Antigravity;
-        app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+        app.agents[0].init = Some(member_types::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
         app.agents[0].api_spent = 93.0;
         app.close_screen.claude_api = 0.25;
         let request = |output| Total { api: Estimate::count("gpt-5.4", 1, [0, 0, output], 0), ..Default::default() };
@@ -563,20 +563,20 @@ mod tests {
         ledger.select_api(false);
         assert_eq!(app.close_summary().usage[0], "OpenAI: not signed in");
         app.sign_stamp.2 = true;
-        app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.4, resets: 0, status: String::new() });
-        app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}seven_day"), used: 0.9, resets: 1, status: String::new() });
+        app.limits.push(member_types::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.4, resets: 0, status: String::new() });
+        app.limits.push(member_types::Limit { name: format!("{OPENAI_LIMIT}seven_day"), used: 0.9, resets: 1, status: String::new() });
         assert_eq!(app.close_summary().usage[0], "OpenAI: 5-hour 60% left");
 
-        app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+        app.agents[0].init = Some(member_types::Init { key_source: "none".into(), ..Default::default() });
         app.agents[0].login = Paid::Plan;
-        app.limits.push(agents::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() });
-        app.limits.push(agents::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() });
-        app.limits.push(agents::Limit { name: format!("{}Gemini", spend::ANTIGRAVITY_LIMIT), used: 0.1, resets: 0, status: String::new() });
+        app.limits.push(member_types::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() });
+        app.limits.push(member_types::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() });
+        app.limits.push(member_types::Limit { name: format!("{}Gemini", spend::ANTIGRAVITY_LIMIT), used: 0.1, resets: 0, status: String::new() });
         assert_eq!(app.close_summary().usage, ["OpenAI: 5-hour 60% left", "Claude: 7-day 10% left · Fable 64% left", "Antigravity: Gemini 7-day 90% left"]);
 
         // Three active Claude windows exceed BRAND_TEXT_WIDTH and break cleanly at " · ".
-        app.limits.insert(2, agents::Limit { name: "five_hour".into(), used: 0.2, resets: 0, status: String::new() });
-        app.limits.push(agents::Limit { name: format!("{}Claude", spend::ANTIGRAVITY_LIMIT), used: 0.2, resets: 0, status: String::new() });
+        app.limits.insert(2, member_types::Limit { name: "five_hour".into(), used: 0.2, resets: 0, status: String::new() });
+        app.limits.push(member_types::Limit { name: format!("{}Claude", spend::ANTIGRAVITY_LIMIT), used: 0.2, resets: 0, status: String::new() });
         let summary = app.close_summary();
         assert_eq!(
             summary.usage,

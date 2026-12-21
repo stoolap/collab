@@ -315,11 +315,11 @@ mod tests {
         app.panel = Some((Panel::Spend, 0));
         app.spend_detail = Some(0);
         let a = &mut app.agents[0];
-        a.init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+        a.init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
         a.login = crate::store::Paid::Plan;
         a.tokens = [3, 8_000, 7_000, 500];
         (a.context, a.window) = (40_000, 200_000);
-        app.limits.push(crate::runtime::agents::Limit {
+        app.limits.push(crate::runtime::member::Limit {
             name: "five_hour".into(),
             used: 0.91,
             resets: chrono::Local::now().timestamp() - 60,

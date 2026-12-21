@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use super::shell::{Env, Held};
 use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
 use crate::platform::proc;
-use crate::runtime::agents::{AgentEvent, JobOutcome, JobResult, JobSource, NativeJob};
+use crate::runtime::member::{AgentEvent, JobOutcome, JobResult, JobSource, NativeJob};
 use crate::store::Session;
 
 mod status;

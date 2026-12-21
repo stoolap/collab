@@ -299,21 +299,18 @@ mod tests {
     #[test]
     #[ignore]
     fn close_screen_cost() {
-        use crate::tui::{
-            agents,
-            close_screen::{Outcome, Step, draw},
-        };
+        use crate::tui::close_screen::{Outcome, Step, draw};
         use std::sync::atomic::Ordering::Relaxed;
 
         let mut app = App::offline(&["alice", "bob"]);
-        app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+        app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
         app.agents[0].login = crate::store::Paid::Plan;
         app.agents[1].harness = crate::harness::Kind::OpenAi;
         app.sign_stamp.2 = true;
         app.limits.extend([
-            agents::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() },
-            agents::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() },
-            agents::Limit { name: "openai_five_hour".into(), used: 0.4, resets: 0, status: String::new() },
+            crate::runtime::member::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() },
+            crate::runtime::member::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() },
+            crate::runtime::member::Limit { name: "openai_five_hour".into(), used: 0.4, resets: 0, status: String::new() },
         ]);
         let mut progress = Progress::default();
         progress.set(Step::Claude, Outcome::Members { stopped: 2, all_stopped: true });

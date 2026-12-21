@@ -21,18 +21,22 @@ use std::process::{Command, Stdio};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
+    mpsc::Receiver,
 };
 use std::time::{Duration, Instant};
 
 use super::openai;
-pub use super::sign_in::Provider;
+use super::sign_in::{Model, PastedAddress, SignInEvent};
 pub use crate::openai_accounting::ApiLimits;
 pub use crate::openai_accounting::Route;
 pub use crate::openai_accounting::pricing::Estimate;
 #[cfg(test)]
 pub(crate) use crate::openai_accounting::pricing::Total;
-use crate::runtime::agents::Limit;
 use crate::runtime::hub::Hub;
+use crate::runtime::member::{
+    Limit,
+    sign_in::{Need, Provider},
+};
 pub use openai::models::ApiModel;
 
 mod quota;
@@ -238,7 +242,7 @@ impl Provider {
             Self::Codex => match openai::auth::credential() {
                 Ok(openai::auth::Credential::Plan(plan)) if plan.allows_plan() => Access::Plan,
                 Ok(openai::auth::Credential::Api { models, .. }) => Access::Api(models),
-                Err(error) if error.need() == super::sign_in::Need::Missing => Access::Missing,
+                Err(error) if error.need() == Need::Missing => Access::Missing,
                 _ => Access::Unavailable,
             },
         }
@@ -389,6 +393,183 @@ impl Provider {
     pub fn read_limits(self, program: &str, email: &str, stop: &AtomicBool, wait: Duration) -> io::Result<Option<Vec<Limit>>> {
         match self {
             Self::Codex => openai::limits::read_limits(program, email, stop, wait),
+        }
+    }
+}
+impl Provider {
+    pub const ALL: [Self; 1] = [Self::Codex];
+
+    /// The account behind the group's shared sign-in, usage and API key.
+    pub const fn group_account() -> Self {
+        Self::Codex
+    }
+
+    /// The provider of a stored id, as `id` gives it.
+    pub fn named(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// The provider the person typed in /login or /logout, as `command` gives it.
+    pub fn typed(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.command() == name)
+    }
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Codex => "codex",
+        }
+    }
+
+    /// The name /login and `collab login` show the person. `id` stays the
+    /// stored and key name.
+    pub const fn command(self) -> &'static str {
+        match self {
+            Self::Codex => "openai",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Codex => "ChatGPT plan",
+        }
+    }
+
+    /// The account's name in the sign-in window's words.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "ChatGPT",
+        }
+    }
+
+    pub const fn button(self) -> &'static str {
+        match self {
+            Self::Codex => "Continue with ChatGPT",
+        }
+    }
+
+    pub fn for_model(model: &str) -> Option<Self> {
+        match super::Kind::of(Some(model)) {
+            super::Kind::Wrapper => Some(Self::Codex),
+            kind => Self::for_kind(kind),
+        }
+    }
+
+    pub const fn for_kind(kind: super::Kind) -> Option<Self> {
+        match kind {
+            super::Kind::OpenAi => Some(Self::Codex),
+            _ => None,
+        }
+    }
+
+    pub fn sign_in_cli(self, out: &mut dyn std::io::Write, browser: bool, stop: &AtomicBool) -> Result<(), String> {
+        match self {
+            Self::Codex => openai::oauth::sign_in(out, browser, stop),
+        }
+    }
+
+    pub fn sign_out_cli(self, out: &mut dyn std::io::Write, stop: &AtomicBool) -> Result<(), String> {
+        match self {
+            Self::Codex => openai::oauth::sign_out(out, stop),
+        }
+    }
+
+    /// A late paste must not send a sign-in return address to a member.
+    pub fn is_return_address(text: &str) -> bool {
+        text.contains('?') && PastedAddress::callback_start(text).is_some()
+    }
+
+    pub fn in_error(error: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| match p {
+            Self::Codex => error.contains("`collab login codex`") || error.contains("`collab login openai`"),
+        })
+    }
+
+    /// Read local state only. This does not refresh the sign-in.
+    pub fn ready(self) -> Result<bool, String> {
+        match self {
+            Self::Codex if openai::auth::token_given() => Ok(true),
+            Self::Codex => openai::oauth::plan_allowed(),
+        }
+    }
+
+    /// The person signed out, and did not sign in since, or never signed
+    /// in: its members wait, and no wake opens a sign-in window.
+    /// Reads local state.
+    pub fn signed_out(self) -> bool {
+        match self {
+            Self::Codex => !openai::auth::token_given() && openai::oauth::signed_out().unwrap_or(false),
+        }
+    }
+
+    /// Whether explicit sign-out can change the kept state. Reads local state.
+    pub fn can_sign_out(self) -> Result<bool, String> {
+        match self {
+            Self::Codex => openai::oauth::can_sign_out(),
+        }
+    }
+
+    /// Whose its kept sign-in is, the same across a refresh; None when it
+    /// keeps none. Reads local state.
+    pub fn account(self) -> Option<String> {
+        match self {
+            Self::Codex => openai::oauth::account(),
+        }
+    }
+
+    /// When its kept sign-in last changed, and its size: `signed_out`
+    /// reads it again only then. None when it keeps none.
+    pub fn changed_at(self) -> Option<(std::time::SystemTime, u64)> {
+        match self {
+            Self::Codex => openai::oauth::changed_at(),
+        }
+    }
+
+    /// Signs out, as `collab logout <id>` does; what came of it. Run off
+    /// the UI thread: it asks the provider to end the sign-in, until stop.
+    pub fn sign_out(self, stop: &AtomicBool) -> Result<String, String> {
+        match self {
+            Self::Codex => openai::oauth::sign_out_here(stop).map(str::to_owned),
+        }
+    }
+
+    pub fn models(self) -> Arc<[Model]> {
+        match self {
+            Self::Codex => openai::models::kept(),
+        }
+    }
+
+    /// The plan's default of `list`, one of its `models`: the first start
+    /// offers it, and a member moved off a model the plan has no more goes
+    /// on it. None: the list does not say it.
+    pub fn default_of(self, list: &[Model]) -> Option<&Model> {
+        match self {
+            Self::Codex => openai::models::default_of(list),
+        }
+    }
+
+    /// Read and keep the models for the current sign-in. The caller owns
+    /// cancellation and starts this only after an explicit user action.
+    pub fn refresh_models(self, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+        match self {
+            Self::Codex => {
+                let (url, mut login) = openai::auth::login()?;
+                openai::models::refresh(&url, &mut *login, stop)
+            }
+        }
+    }
+
+    /// Run off the UI thread. The UI owns the paste channel and sets stop
+    /// when the user cancels. Open only the URL from `SignInEvent::Address`.
+    pub fn sign_in(self, paste: &Receiver<String>, stop: &AtomicBool, fetch_models: bool, show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
+        match self {
+            Self::Codex => openai::oauth::interactive(paste, stop, fetch_models, show),
+        }
+    }
+
+    /// Open the provider's sign-in address off the UI thread.
+    pub fn open(self, url: &str, stop: &AtomicBool) -> bool {
+        match self {
+            Self::Codex => openai::oauth::open(url, stop),
         }
     }
 }

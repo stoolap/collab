@@ -2,7 +2,7 @@ use super::super::tests::app;
 use super::review::in_review;
 use super::tape::task_lanes;
 use super::*;
-use crate::runtime::agents::TurnRetry::{Never, ProviderText};
+use crate::runtime::member::TurnRetry::{Never, ProviderText};
 use crate::tui::{AgentEvent, Value};
 
 pub(super) mod targets;
@@ -827,7 +827,7 @@ fn work_fold_fixture() {
 #[test]
 #[ignore = "run in a Tern pane"]
 fn streaming_thought_fixture() {
-    use crate::runtime::agents::Preview;
+    use crate::runtime::member::Preview;
     use serde_json::json;
 
     let mut app = App::offline(&["ann", "bob"]);
@@ -851,7 +851,7 @@ fn streaming_thought_fixture() {
 #[test]
 #[ignore = "capture in Tern or a terminal"]
 fn live_edit_fixture() {
-    use crate::runtime::agents::PartialCall;
+    use crate::runtime::member::PartialCall;
     use serde_json::json;
 
     let mut app = App::offline(&["ann"]);
@@ -956,7 +956,7 @@ fn tern_read_groups_end_where_tern_s_work_fold_ends() {
 /// fold goes on at the end, not inside the closed "Worked" group (#24637).
 #[test]
 fn a_streaming_thought_moves_below_a_reply_that_ends_its_fold() {
-    use crate::runtime::agents::Preview;
+    use crate::runtime::member::Preview;
 
     let mut app = App::offline(&["ann", "bob"]);
     app.tern = true;
@@ -1064,7 +1064,7 @@ fn a_retired_read_group_toggle_is_discarded_once_after_redraw() {
 #[test]
 #[ignore = "run in a Tern pane"]
 fn work_owner_fixture() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = App::offline(&["ann", "bob"]);
     let call = |id: &str, name: &str, input: serde_json::Value| AgentEvent::ToolUse { id: id.into(), name: name.into(), input };
     let done = |id: &str| AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() };
@@ -1105,7 +1105,7 @@ fn waiting_member_app() -> App {
 
 #[test]
 fn waiting_member_timer_starts_at_the_threshold_and_keeps_normal_activity() {
-    use crate::runtime::agents::RequestState;
+    use crate::runtime::member::RequestState;
     use crate::tui::wait_redraw;
     let mut app = waiting_member_app();
     let now = Instant::now();
@@ -1138,7 +1138,7 @@ fn waiting_member_timer_starts_at_the_threshold_and_keeps_normal_activity() {
 
 #[test]
 fn a_request_state_draws_only_when_it_changes_the_wait_label() {
-    use crate::runtime::agents::RequestState;
+    use crate::runtime::member::RequestState;
     let mut app = waiting_member_app();
     let state = |state| Ev::Agent(0, AgentEvent::RequestState(state));
     let now = Instant::now();
@@ -1194,7 +1194,7 @@ fn waiting_member_fake_retry_is_screen_only_and_omits_response_secrets() {
 #[test]
 #[ignore = "run in a Tern pane or a terminal pane"]
 fn waiting_member_fixture() {
-    use crate::runtime::agents::RequestState;
+    use crate::runtime::member::RequestState;
     let mut app = waiting_member_app();
     app.tern = std::env::var_os("WAIT_TERMINAL").is_none();
     let now = Instant::now();
@@ -1627,7 +1627,7 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
     let input = serde_json::json!({"id": 952, "reopen": true, "note": "A different writer takes it"});
     app.agent_event(
         0,
-        crate::runtime::agents::AgentEvent::Ask {
+        crate::runtime::member::AgentEvent::Ask {
             request_id: "c1".into(),
             tool: "mcp__collab__drop".into(),
             input,
@@ -1653,7 +1653,7 @@ fn an_mcp_card_names_the_server_and_the_tool_in_tern() {
     app.tern = true;
     app.agent_event(
         0,
-        crate::runtime::agents::AgentEvent::McpAsk {
+        crate::runtime::member::AgentEvent::McpAsk {
             request_id: "c1".into(),
             tool: "mcp__collab__stoolap__version".into(),
             input: serde_json::json!({}),
@@ -1670,7 +1670,7 @@ fn an_mcp_card_names_the_server_and_the_tool_in_tern() {
 
 #[test]
 fn an_interrupted_openai_attempt_disappears_from_the_tern_stream() {
-    use crate::runtime::agents::{AgentEvent, ApiAttempt};
+    use crate::runtime::member::{AgentEvent, ApiAttempt};
     let mut app = app();
     app.tern = true;
     app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
@@ -1690,7 +1690,7 @@ fn an_interrupted_openai_attempt_disappears_from_the_tern_stream() {
 /// Tern stream shows why the turn ended, not the answer.
 #[test]
 fn an_answer_the_store_refuses_leaves_the_tern_stream() {
-    use crate::runtime::agents::{AgentEvent, ApiAttempt, TurnRetry};
+    use crate::runtime::member::{AgentEvent, ApiAttempt, TurnRetry};
     let mut app = app();
     app.tern = true;
     app.agents[0].works();
@@ -1710,7 +1710,7 @@ fn an_answer_the_store_refuses_leaves_the_tern_stream() {
 /// Tern stream, not a notice line, which tern folds among the steps.
 #[test]
 fn a_members_notice_after_a_failed_call_is_a_reply_in_the_tern_stream() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     app.tern = true;
     app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}) });
@@ -1723,7 +1723,7 @@ fn a_members_notice_after_a_failed_call_is_a_reply_in_the_tern_stream() {
 
 #[test]
 fn retry_and_mcp_notices_between_tools_stay_visible_in_both_streams() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = App::offline(&["alice"]);
     let call = |app: &mut App, id: &str, file: &str| {
@@ -1762,7 +1762,7 @@ fn retry_and_mcp_notices_between_tools_stay_visible_in_both_streams() {
 
 #[test]
 fn retry_and_warning_follow_the_member_filter_in_both_frontends() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     for (member, marker) in [(0, "FIRST"), (1, "OTHER")] {
         app.agent_event(member, AgentEvent::RequestRetry(format!("{marker}: Retry after attempt 1")));
@@ -1868,16 +1868,16 @@ fn a_compacting_card_is_timed_from_the_compaction() {
     // idle, before its turn's first request: timed only while it compacts
     app.agents[0].status = Status::Idle;
     assert_eq!(time(&app), None);
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(true));
+    app.agent_event(0, crate::runtime::member::AgentEvent::Compacting(true));
     assert!(age(&app) < 60_000, "{}", age(&app));
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(false));
+    app.agent_event(0, crate::runtime::member::AgentEvent::Compacting(false));
     assert_eq!(time(&app), None);
     app.agents[0].status = Status::Working;
     app.agents[0].since = Some(std::time::Instant::now() - std::time::Duration::from_secs(360));
     assert!(age(&app) >= 360_000);
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(true));
+    app.agent_event(0, crate::runtime::member::AgentEvent::Compacting(true));
     assert!(age(&app) < 60_000, "{}", age(&app));
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(false));
+    app.agent_event(0, crate::runtime::member::AgentEvent::Compacting(false));
     assert!(age(&app) >= 360_000);
 }
 
@@ -1922,7 +1922,7 @@ fn a_multiline_collab_post_permission_shows_the_whole_message_in_tern() {
     app.tern = true;
     app.agent_event(
         0,
-        crate::runtime::agents::AgentEvent::Ask {
+        crate::runtime::member::AgentEvent::Ask {
             request_id: "p1".into(),
             tool: "mcp__collab__post".into(),
             input: serde_json::json!({"kind": "finding", "body": "First line\nSecond line with the reason"}),
@@ -2119,13 +2119,13 @@ fn the_context_picker_does_not_promise_antigravity_categories() {
 /// turn's end says 1m for each.
 #[test]
 fn the_context_list_its_table_and_the_card_say_one_size() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     for (model, window, said) in [("claude-fable-5-2", 1_000_000, "1m"), ("claude-opus-5-5", 400_000, "400k"), ("claude-sonnet-5-5", 200_000, "200k")] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
         app.tern = true;
         app.paths = crate::platform::paths::Paths::new(dir.path().into(), dir.path().join("unused.sock"));
-        app.agent_event(0, AgentEvent::Init(crate::runtime::agents::Init { model: model.into(), ..Default::default() }));
+        app.agent_event(0, AgentEvent::Init(crate::runtime::member::Init { model: model.into(), ..Default::default() }));
         app.agents[0].context_asked = true;
         app.agent_event(0, AgentEvent::Text(crate::tui::tests::context_table(model, said)));
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 1_000_000, error: String::new(), retry: Never });
@@ -2197,7 +2197,7 @@ fn the_context_picker_shows_an_openai_members_last_request() {
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains(r#""compacted""#) && !card.contains("\"meter\""), "{card}");
     // its next request counts it: the word goes
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Context(30_000, None));
+    app.agent_event(0, crate::runtime::member::AgentEvent::Context(30_000, None));
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(!card.contains(r#""compacted""#) && card.contains("\"meter\""), "{card}");
     assert!(picker(&app).contains("30k of 272k tokens"));
@@ -2232,7 +2232,7 @@ fn a_saved_context_table_is_brought_to_the_count_now() {
 #[test]
 #[ignore]
 fn view_cost() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use tern_sdk::reconcile::Doc;
     let mut app = app();
     // a Tern that types the streamed reply out: its md is marked streaming
@@ -2449,7 +2449,7 @@ fn spend_panel_cost() {
         app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
     }
     for (n, a) in app.agents.iter_mut().enumerate() {
-        a.init = Some(crate::runtime::agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+        a.init = Some(crate::runtime::member::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
         a.on_turn_end(Some(1.5 + n as f64), 0);
         (a.context, a.window) = (120_000 + n as u64 * 10_000, 400_000);
     }
@@ -2605,7 +2605,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     // /spawn usage in tern's stream and in the terminal's; then whether the
     // four pickers list the plan's model
     let mut offered = |app: &mut App| {
-        let button = crate::harness::sign_in::Provider::Codex.button();
+        let button = Provider::Codex.button();
         let row = "openai/gpt-6.2-sol";
         (app.panel, app.tern) = (None, false);
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
@@ -2695,7 +2695,7 @@ fn the_endpoint_window_hides_suggestions_and_ignores_waiting_chip_events() {
 
 #[test]
 fn a_todo_list_shows_as_a_checklist() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     let todos = serde_json::json!({ "todos": [
         { "content": "Read the code", "activeForm": "Reading the code", "status": "completed" },
@@ -2737,7 +2737,7 @@ fn a_todo_list_shows_as_a_checklist() {
 
 #[test]
 fn a_turn_ends_with_a_receipt() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     // a turn without a tool call leaves none
     app.agents[0].since = Some(Instant::now());
@@ -3366,7 +3366,7 @@ fn help_opens_the_keys_panel() {
 
     app.on_msg(Msg::HelpSection(u16::MAX));
     let rules = serde_json::Value::from(app.paths.data.join(crate::rules::FILE).display().to_string()).to_string();
-    let allowed = serde_json::Value::from(app.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string()).to_string();
+    let allowed = serde_json::Value::from(app.paths.data.join(crate::runtime::member::permissions::ALLOWED).display().to_string()).to_string();
     let view = app.view();
     let help = view.regions()[2].unwrap().to_json().to_string();
     assert!(help.contains(&rules) && help.contains(&allowed) && help.contains("refuses a member's tool call") && help.contains("Bash | git stash pop"));
@@ -3905,7 +3905,7 @@ fn a_tool_card_is_folded_so_a_long_command_is_one_line() {
 
 #[test]
 fn recorded_multi_file_patch_keeps_legacy_diff_and_reads_back_every_file() {
-    use crate::harness::native::patch::{RecordedFile, RecordedHunk, RecordedPatch};
+    use crate::runtime::member::{RecordedFile, RecordedHunk, RecordedPatch};
 
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);
@@ -3964,7 +3964,8 @@ fn recorded_multi_file_patch_keeps_legacy_diff_and_reads_back_every_file() {
 
 #[test]
 fn refused_native_patches_keep_the_owner_not_the_proposed_count() {
-    use crate::harness::native::patch::{RecordedFile, RecordedHunk, RecordedPatch, shown};
+    use crate::harness::native::patch::shown;
+    use crate::runtime::member::{RecordedFile, RecordedHunk, RecordedPatch};
 
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["luna", "sol"]);
@@ -5153,7 +5154,7 @@ fn a_thought_head_is_its_newest_title_without_bold_marks() {
 
 #[test]
 fn mixed_work_names_its_thoughts_and_tools_without_breaking_order() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     let call = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
     let thought = "**Checking the guard**\n\nIt holds the stripe.\n\n```text\n**literal**\n```\n\n**Checking output**";
@@ -5205,7 +5206,7 @@ fn mixed_work_names_its_thoughts_and_tools_without_breaking_order() {
 
 #[test]
 fn a_run_of_one_owner_names_only_its_last_step() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let call = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
     let done = |id: &str| AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() };
     // each step's name: a thought's head, a tool's title
@@ -5251,7 +5252,7 @@ fn a_run_of_one_owner_names_only_its_last_step() {
 
 #[test]
 fn a_failed_turn_offers_retry_once() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     let mut app = app();
     let failed = |app: &mut App| {
         app.agents[0].status = Status::Working;
@@ -5645,7 +5646,7 @@ fn an_open_tool_keeps_its_identity_and_detail_across_tern_frames() {
 
 #[test]
 fn an_unseen_failure_and_pending_permission_survive_stream_trims() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
     app.agents[0].status = Status::Working;
@@ -5696,7 +5697,7 @@ fn an_unseen_failure_and_pending_permission_survive_stream_trims() {
 
 #[test]
 fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     let mut app = app();
     let (tx, _rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
@@ -5742,7 +5743,7 @@ fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
 
 #[test]
 fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once() {
-    use crate::runtime::agents::{AgentEvent, Init};
+    use crate::runtime::member::{AgentEvent, Init};
     let mut app = app();
     let init = |collab: &str| {
         AgentEvent::Init(Init {
@@ -5770,7 +5771,7 @@ fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once()
 
 #[test]
 fn rewind_goes_back_to_before_a_message_with_a_note_and_the_read_then() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     let mut app = app();
     app.tern = true;
     // its read: up to 5 when it was told "first", 7 when that went, 9 since
@@ -5871,7 +5872,7 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     report.requests.remaining = Some(17);
     let attempt = ledger.capture(epoch, name).unwrap();
     ledger.report(attempt, name, "gpt-5.4", report);
-    app.limits.push(crate::runtime::agents::Limit {
+    app.limits.push(crate::runtime::member::Limit {
         name: format!("{}five_hour", super::super::OPENAI_LIMIT),
         used: 0.91,
         resets: 0,
@@ -5913,14 +5914,14 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
 
 #[test]
 fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
-    use crate::runtime::agents::{AgentEvent, Limit};
+    use crate::runtime::member::{AgentEvent, Limit};
     let mut app = app();
     let limits = |used: f64, status: &str| {
         AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used, resets: chrono::Local::now().timestamp() + 3600, status: status.into() }])
     };
     let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
     // on a subscription: Spend shows its limits
-    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     let card = |app: &App| app.node(app.entries.iter().rposition(|e| e.topic == "limit").unwrap(), false, false).to_json().to_string();
     app.agent_event(0, limits(0.75, "allowed"));
@@ -5968,9 +5969,9 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
 /// terminal say its share is old and fade its bar until a new one comes.
 #[test]
 fn a_limit_past_its_reset_is_said_to_be_old_and_faded() {
-    use crate::runtime::agents::{AgentEvent, Limit};
+    use crate::runtime::member::{AgentEvent, Limit};
     let mut app = app();
-    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     let past = chrono::Local::now().timestamp() - 60;
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used: 0.93, resets: past, status: "allowed".into() }]));
@@ -5989,7 +5990,7 @@ fn a_limit_past_its_reset_is_said_to_be_old_and_faded() {
 
 #[test]
 fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     let step = |app: &mut App, event: AgentEvent| app.agent_event(0, AgentEvent::Step { parent: "t1".into(), event: Box::new(event) });
     let input = serde_json::json!({ "description": "Find the parser", "subagent_type": "Explore", "prompt": "Where is usage parsed?" });
@@ -6034,7 +6035,7 @@ fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
 
 #[test]
 fn tool_cards_keep_their_fold_state_when_a_step_ends_or_starts() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     let edit = |app: &mut App, who: usize, id: &str| {
         let input = serde_json::json!({ "file_path": format!("/x/{id}.rs"), "old_string": "a", "new_string": "b\nc" });
@@ -6081,7 +6082,7 @@ fn tool_cards_keep_their_fold_state_when_a_step_ends_or_starts() {
 #[test]
 #[ignore]
 fn tool_cards_shot() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
     app.entry("robin", None, Kind::Mine, "Check both files.".into(), String::new());
@@ -6108,7 +6109,7 @@ fn tool_cards_shot() {
 
 #[test]
 fn a_background_subagent_runs_on_its_call_until_its_report() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     let card = |app: &App| {
         let view = app.view();
@@ -6151,7 +6152,7 @@ fn a_background_subagent_runs_on_its_call_until_its_report() {
 
 #[test]
 fn native_tool_cards_and_folded_words_show_on_the_screen() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     let call = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
     app.agent_event(0, call("1", "ls"));
@@ -7247,7 +7248,7 @@ fn notes_on_a_tasks_lines_go_with_its_review() {
 
 #[test]
 fn model_switches_a_members_model_from_a_picker() {
-    use crate::runtime::agents::{AgentEvent, Init};
+    use crate::runtime::member::{AgentEvent, Init};
     let mut app = app();
     app.tern = true;
     let last = |app: &App| app.entries.last().unwrap().text.clone();
@@ -7335,7 +7336,7 @@ fn model_switches_a_members_model_from_a_picker() {
 fn both_model_pickers_save_models_from_the_active_api_catalog() {
     let mut app = app();
     app.tern = true;
-    let api = crate::harness::sign_in::Provider::Codex;
+    let api = Provider::Codex;
     assert!(crate::harness::openai::models::kept().is_empty());
     app.sign_stamp = (Some(api.changed_at()), false, true);
     app.picker.api_stamp = crate::harness::openai::api_key::changed_at();
@@ -7741,7 +7742,7 @@ fn tern_tray_failure_clears_after_recovery_and_does_not_treat_stop_as_failure() 
 
 #[test]
 fn tern_tray_sign_in_failure_tracks_the_active_waiter() {
-    use crate::harness::{provider::Provider, sign_in::Need};
+    use crate::runtime::member::sign_in::Need;
 
     let mut app = App::offline(&["alice"]);
     app.tern = true;
@@ -9403,7 +9404,7 @@ fn tray_model_names_shot() {
         a.context = context;
         a.window = window;
     }
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Text("These cards use fixed sample values.".into()));
+    app.agent_event(0, crate::runtime::member::AgentEvent::Text("These cards use fixed sample values.".into()));
     if std::env::var_os("TERMINAL").is_some() {
         app.tern = false;
         app.peek = Some("astra".into());
@@ -9461,7 +9462,7 @@ fn tray_billing_shot() {
         app.agents[0].since = Some(Instant::now());
         app.agent_event(
             0,
-            crate::runtime::agents::AgentEvent::ApiAttempt(crate::runtime::agents::ApiAttempt::Discard(Some(Instant::now() + Duration::from_secs(59)))),
+            crate::runtime::member::AgentEvent::ApiAttempt(crate::runtime::member::ApiAttempt::Discard(Some(Instant::now() + Duration::from_secs(59)))),
         );
     }
     if std::env::var_os("TERMINAL").is_some() {
@@ -9554,7 +9555,7 @@ fn an_api_member_s_tray_card_head_shows_its_role_alone() {
 
 #[test]
 fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     let mut app = app();
     let card = |app: &App| tray_card(&app.agents[0], None, "").to_json().to_string();
     let hour = Duration::from_secs(3600);
@@ -9608,7 +9609,7 @@ fn an_idle_openai_member_shows_its_measured_cache_read() {
 
 #[test]
 fn a_background_shell_is_a_job_card_in_the_tray() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     let (tx, rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
@@ -9705,7 +9706,7 @@ fn background_progress_shows_nextest_while_compiling() {
 
 #[test]
 fn background_progress_keeps_the_nextest_row_when_the_summary_clears_its_counter() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use crate::tui::job_output::Readout;
     let mut app = app();
     app.tx = None;
@@ -9747,7 +9748,7 @@ fn background_progress_shows_ci_even_if_its_output_is_discarded() {
 
 #[test]
 fn background_progress_keeps_the_literal_ci_run_poll_even_without_log_counts() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     app.tx = None; // Observe the registered watch without starting gh.
     app.agent_event(0, AgentEvent::Jobs(vec![("ci".into(), "Watch CI".into())]));
@@ -9761,7 +9762,7 @@ fn background_progress_keeps_the_literal_ci_run_poll_even_without_log_counts() {
 }
 
 fn start_background_job(app: &mut App, id: &str, command: &str, path: &std::path::Path) {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({"command": command, "run_in_background": true}) });
     app.agent_event(
         0,
@@ -9774,7 +9775,7 @@ fn start_background_job(app: &mut App, id: &str, command: &str, path: &std::path
 }
 
 fn background_progress_before_counts(command: &str, log: &str) {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shell.output");
     let mut app = app();
@@ -9883,7 +9884,7 @@ fn background_progress_rows_share_counters_and_open_the_job_in_both_views() {
 
 #[test]
 fn a_background_subagent_is_a_job_card_in_the_tray() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let tray = |app: &App| {
@@ -9927,7 +9928,7 @@ fn a_background_subagent_is_a_job_card_in_the_tray() {
 
 #[test]
 fn a_command_of_several_lines_shows_whole_in_its_card() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     let commit = "git commit -m \"$(cat <<'EOF'\nIndex: one read\nEOF\n)\"";
     app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({ "command": commit }) });
@@ -9944,7 +9945,7 @@ fn a_command_of_several_lines_shows_whole_in_its_card() {
 
 #[test]
 fn a_background_ci_watch_reads_the_redirected_log_without_a_literal_run_id() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = app();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -9973,7 +9974,7 @@ fn a_background_ci_watch_reads_the_redirected_log_without_a_literal_run_id() {
 
 #[test]
 fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use crate::tui::ci::{Job as CiJob, State};
     let mut app = app();
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
@@ -10012,7 +10013,7 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
 
 #[test]
 fn the_members_are_tern_tray_over_the_composer() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = app();
     // past the welcome, which has no tray
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
@@ -10190,7 +10191,7 @@ fn the_members_are_tern_tray_over_the_composer() {
 
 #[test]
 fn completed_tools_without_a_duration_do_not_keep_counting() {
-    use crate::runtime::agents::{AgentEvent, ApiAttempt};
+    use crate::runtime::member::{AgentEvent, ApiAttempt};
     let mut app = app();
     app.tern = true;
     app.agents[0].harness = crate::harness::Kind::OpenAi;
@@ -10223,7 +10224,7 @@ fn completed_tools_without_a_duration_do_not_keep_counting() {
 
 #[test]
 fn an_observed_search_wait_is_shared_by_both_front_ends_but_not_saved() {
-    use crate::runtime::agents::ApiAttempt;
+    use crate::runtime::member::ApiAttempt;
     let mut app = app();
     app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
     let i = app.entries.len();
@@ -10416,7 +10417,7 @@ fn the_composer_has_omps_bar_its_branch_and_send_or_stop() {
 #[test]
 fn sign_in_omits_the_main_composer_input_row() {
     let mut app = app();
-    app.open_sign_in(crate::harness::sign_in::Provider::Codex);
+    app.open_sign_in(Provider::Codex);
     let view = app.view();
     let composer = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role").is_some_and(|r| r == "omp.editor")).unwrap();
     let [bar] = composer.child_nodes() else { panic!("sign-in keeps only the composer's bar") };
@@ -10482,7 +10483,7 @@ fn up_and_down_walk_what_the_person_sent() {
 
 #[test]
 fn pause_holds_what_members_are_sent_until_resume() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     let mut app = app();
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let paused = |app: &App| {
@@ -10829,7 +10830,7 @@ fn a_reply_streams_while_it_arrives_where_tern_paces_it() {
 
 #[test]
 fn a_thought_keeps_its_fold_and_streams_until_tern_finishes() {
-    use crate::runtime::agents::Preview;
+    use crate::runtime::member::Preview;
     let mut app = app();
     app.tern = true;
     app.surface.pace = true;
@@ -10858,7 +10859,7 @@ fn a_thought_keeps_its_fold_and_streams_until_tern_finishes() {
 
 #[test]
 fn browser_marks_an_active_thought_without_advertising_pace() {
-    use crate::runtime::agents::Preview;
+    use crate::runtime::member::Preview;
     let mut app = app();
     app.tern = true;
     app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta("Check the parser.".into())));
@@ -10954,7 +10955,7 @@ fn paced_reply_stores_only_the_masked_final_text_and_does_not_survive_a_hidden_p
 
 #[test]
 fn discarded_reply_stops_pacing_and_restarted_transcript_keeps_the_complete_reply() {
-    use crate::runtime::agents::ApiAttempt;
+    use crate::runtime::member::ApiAttempt;
     let dir = tempfile::tempdir().unwrap();
     let mut first = app();
     first.paths.data = dir.path().to_path_buf();
@@ -11305,7 +11306,7 @@ impl tern_sdk::term::Terminal for Fake {
 #[test]
 #[ignore]
 fn steps_cost() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use std::sync::atomic::Ordering::Relaxed;
     let mut app = App::offline(&["alice", "bob"]);
     let call = |app: &mut App, who: usize, id: String, name: &str, input: serde_json::Value| {
@@ -11359,7 +11360,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
                 "none" => ("none", Paid::Plan),
                 s => (s, Paid::Unknown),
             };
-            app.agents[i].init = (!source.is_empty()).then(|| crate::runtime::agents::Init { key_source: source.into(), ..Default::default() });
+            app.agents[i].init = (!source.is_empty()).then(|| crate::runtime::member::Init { key_source: source.into(), ..Default::default() });
             app.agents[i].login = login;
         }
         let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 60));
@@ -11386,7 +11387,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     assert!(text.contains(CLAUDE_NO_LIMITS) && tern.contains(CLAUDE_NO_LIMITS) && tern.contains(api), "{text}{tern}");
     // "none" whose login is not known yet: neither plan nor API
     let mut app = staged("spend").unwrap();
-    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Unknown;
     assert_eq!(app.spend_member_value(&app.agents[0]), "login not known");
     // both on the subscription: the plan row and its limits, no API line;
@@ -11426,7 +11427,7 @@ fn spend_puts_each_provider_under_its_heading() {
         app.agents[1].harness = alice;
         let source = if claude_key { "ANTHROPIC_API_KEY" } else { "none" };
         for i in [0, 2] {
-            app.agents[i].init = Some(crate::runtime::agents::Init { key_source: source.into(), ..Default::default() });
+            app.agents[i].init = Some(crate::runtime::member::Init { key_source: source.into(), ..Default::default() });
         }
         if alice == crate::harness::Kind::OpenAi {
             // a plan request and an API one, both earlier
@@ -11461,7 +11462,7 @@ fn spend_puts_each_provider_under_its_heading() {
 
 #[test]
 fn claude_names_its_fable_weekly_limit_in_both_views_and_the_warning() {
-    use crate::runtime::agents::{AgentEvent, Init};
+    use crate::runtime::member::{AgentEvent, Init};
     let mut app = App::offline(&["ann"]);
     app.agents[0].init = Some(Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
@@ -11498,7 +11499,7 @@ fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() 
     let mut app = super::super::staged("spend").unwrap();
     let a = &mut app.agents[0];
     a.carry(&[(90.0, 1000)], Some(90.0));
-    a.init = Some(crate::runtime::agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    a.init = Some(crate::runtime::member::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     assert_eq!(app.spend_member_value(&app.agents[0]), "$0.00 API");
 }
 
@@ -11597,7 +11598,7 @@ fn antigravity_spend_reuses_recent_quota_and_shares_quota_and_tokens() {
 #[cfg(unix)]
 #[test]
 fn antigravity_quota_stop_releases_the_next_turn_and_timeout_is_silent() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = App::offline(&["gemini"]);
     app.agents[0].harness = crate::harness::Kind::Antigravity;
@@ -11642,7 +11643,7 @@ fn antigravity_quota_stop_releases_the_next_turn_and_timeout_is_silent() {
 #[cfg(unix)]
 #[test]
 fn antigravity_quota_says_each_group_state_and_rearms_at_reset() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = App::offline(&["gemini"]);
     app.agents[0].harness = crate::harness::Kind::Antigravity;
@@ -11738,7 +11739,7 @@ fn closing_cancels_the_antigravity_quota_and_refuses_another_read() {
 #[test]
 fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
     use crate::harness::Kind;
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = App::offline(&["alex", "idle"]);
     let dir = tempfile::tempdir().unwrap();
@@ -11842,8 +11843,8 @@ fn spend_token_rows_shot() {
 #[test]
 fn task_usage_metrics_record_antigravity_tokens_without_requests() {
     use crate::harness::Kind;
-    use crate::runtime::agents::AgentEvent;
     use crate::runtime::hub::{About, Posted, SYSTEM};
+    use crate::runtime::member::AgentEvent;
 
     let mut app = App::offline(&["alex", "claude"]);
     app.agents[0].harness = Kind::Antigravity;
@@ -11992,9 +11993,9 @@ fn antigravity_spend_frame() {
     use std::sync::atomic::Ordering::Relaxed;
 
     let mut app = App::offline(&["alice", "gemini"]);
-    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
-    app.limits = vec![crate::runtime::agents::Limit { name: "five_hour".into(), used: 0.42, resets: 1_893_574_800, status: String::new() }];
+    app.limits = vec![crate::runtime::member::Limit { name: "five_hour".into(), used: 0.42, resets: 1_893_574_800, status: String::new() }];
     let a = &mut app.agents[1];
     a.harness = crate::harness::Kind::Antigravity;
     a.model = Some("google/gemini-fixture".into());
@@ -12043,8 +12044,8 @@ fn antigravity_spend_frame() {
 #[test]
 #[ignore]
 fn frame_cost() {
-    use crate::runtime::agents::AgentEvent;
     use crate::runtime::hub::Posted;
+    use crate::runtime::member::AgentEvent;
     use std::time::Instant;
     let mut app = app();
     let post = "**Task 22** is ready for review. The commit is on master: `dbc8d22`.\n\n- `done` moves the task to **review**.\n- A new tool, `review(id, approve, note, findings)`.";
@@ -12081,8 +12082,8 @@ fn frame_cost() {
 #[test]
 #[ignore]
 fn quiet_progress_cost() {
-    use crate::runtime::agents::{AgentEvent, RequestState};
     use crate::runtime::hub::Posted;
+    use crate::runtime::member::{AgentEvent, RequestState};
     use std::sync::atomic::Ordering::Relaxed;
     use std::time::Instant;
     let mut app = app();

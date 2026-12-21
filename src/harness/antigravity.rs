@@ -27,7 +27,8 @@ use std::sync::{Arc, mpsc::Sender};
 use serde_json::{Value, json};
 
 use super::{Features, Harness, Launch, Started, acp, own_env};
-use crate::runtime::agents::AgentEvent;
+use crate::runtime::member::AgentEvent;
+use crate::runtime::worktree::prompt_file;
 use crate::trust::{self, Snapshot};
 
 pub(super) const FEATURES: Features = Features {
@@ -117,7 +118,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let system = format!("{}\n\n{}", brief(l.name), l.place);
     const TASK_EDITS: &str = "\ncollab tool set: task edits";
     const COMPARE_SHOTS: &str = "\ncollab tool set: task edits compare shots";
-    let kept = previous.and_then(|_| std::fs::read_to_string(crate::runtime::agents::prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
+    let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
     let compare_shots = previous.is_none() || kept.ends_with(COMPARE_SHOTS);
     let task_edits = kept.ends_with(TASK_EDITS);
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];

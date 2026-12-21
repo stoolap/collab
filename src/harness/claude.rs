@@ -29,10 +29,14 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, McpAsk, Started, Turn, hook_command, own_env, read};
-use crate::runtime::agents::{AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry, allowed, with_rule, workdir_for};
 use crate::runtime::forward;
 use crate::runtime::hub::Hub;
+use crate::runtime::member::{
+    AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry,
+    permissions::{allowed, with_rule},
+};
 use crate::runtime::move_lines;
+use crate::runtime::worktree::{prompt_file, workdir_for};
 use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
@@ -156,7 +160,7 @@ fn tool_set(l: &Launch) -> Option<(&'static str, &'static str)> {
     if l.session.is_none() {
         return TOOL_SETS.last().copied();
     }
-    let kept = std::fs::read_to_string(crate::runtime::agents::prompt_file(l.paths, l.name)).ok()?;
+    let kept = std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()?;
     TOOL_SETS.into_iter().find(|(suffix, _)| kept.ends_with(suffix))
 }
 
@@ -1843,7 +1847,7 @@ mod tests {
             matches!(&member_events("alice", None, next)[..], [AgentEvent::Refused { request_id, why }] if request_id == "q" && why == "Use post to ask the user.")
         );
 
-        let kept = crate::runtime::agents::prompt_file(&paths, "alice");
+        let kept = prompt_file(&paths, "alice");
         std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
         std::fs::write(kept, &prompt).unwrap();
         l.session = Some("new");
@@ -1852,10 +1856,10 @@ mod tests {
         assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--hold-reply"]);
         assert!(contains(&resumed, "--resume") && contains(&resumed, "new") && contains(&resumed, "--disallowedTools"));
         assert_eq!(same, prompt);
-        crate::runtime::agents::rename_tree(&paths, "alice", "newname").unwrap();
+        crate::runtime::worktree::rename_tree(&paths, "alice", "newname").unwrap();
         l.name = "newname";
         assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--hold-reply");
-        crate::runtime::agents::finish_tree(&paths, "newname", "alice").unwrap();
+        crate::runtime::worktree::finish_tree(&paths, "newname", "alice").unwrap();
         l.name = "alice";
         assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--hold-reply");
 
@@ -1863,7 +1867,7 @@ mod tests {
         // refusals table, keeps its list and its kept prompt, byte for byte
         for (set, flag) in TOOL_SETS[..5].iter().copied() {
             let before = prompt.replace(TOOL_SETS[5].0, set);
-            std::fs::write(crate::runtime::agents::prompt_file(&paths, "alice"), &before).unwrap();
+            std::fs::write(prompt_file(&paths, "alice"), &before).unwrap();
             let (older, same, _) = member(&l).unwrap();
             assert_eq!(mcp_args(&older)[4], flag);
             assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", flag]);

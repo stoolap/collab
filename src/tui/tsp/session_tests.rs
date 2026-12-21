@@ -197,7 +197,7 @@ fn hidden_tern_session_skips_rendering_and_catches_up_when_shown() {
             6,
             Ev::Agent(
                 0,
-                crate::runtime::agents::AgentEvent::Ask {
+                crate::runtime::member::AgentEvent::Ask {
                     request_id: "1".into(),
                     tool: "Bash".into(),
                     input: serde_json::json!({"command":"fixture command"}),
@@ -463,7 +463,7 @@ fn returned_reply_fixture() {
 
 #[test]
 fn hidden_frames_replace_a_message_but_do_not_draw_member_work() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use serde_json::json;
     let mut app = working();
     let focus = || json!({"ev":"focus","sf":"s1","id":EDITOR});
@@ -506,7 +506,7 @@ fn an_edit_of_the_main_draft_withdraws_the_hidden_conversation_frame() {
 }
 
 fn hidden_permission() -> Ev {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use serde_json::json;
     Ev::Agent(
         0,
@@ -542,7 +542,7 @@ fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
 
 #[test]
 fn withdrawing_a_permission_restores_the_same_hidden_conversation() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     use serde_json::json;
     let mut app = working();
     let focus = || json!({"ev":"focus","sf":"s1","id":EDITOR});
@@ -568,7 +568,7 @@ fn withdrawing_a_permission_restores_the_same_hidden_conversation() {
 
 #[test]
 fn a_recap_can_trim_the_stream_before_the_hidden_conversation_is_drawn() {
-    use crate::runtime::agents::{AgentEvent, TurnRetry};
+    use crate::runtime::member::{AgentEvent, TurnRetry};
     use crate::tui::MAX_ENTRIES;
     use serde_json::json;
     let mut app = working();
@@ -602,7 +602,7 @@ fn a_key_after_a_hidden_report_draws_the_frame() {
     let log = dir.path().join("collab.log");
     let target = crate::platform::log::Target::open(&log).unwrap();
     let _scope = target.enter();
-    let ask = crate::runtime::agents::AgentEvent::Ask {
+    let ask = crate::runtime::member::AgentEvent::Ask {
         request_id: "1".into(),
         tool: "Bash".into(),
         input: serde_json::json!({"command":"fixture command"}),
@@ -645,7 +645,7 @@ fn a_key_after_a_hidden_report_draws_the_frame() {
 
 #[test]
 fn a_hidden_turn_error_is_sent_once_until_opened_in_my_messages() {
-    use crate::runtime::agents::{AgentEvent, TurnRetry};
+    use crate::runtime::member::{AgentEvent, TurnRetry};
     let mut app = app();
     app.filter = Filter::Group;
     let output = run_with_member_event(
@@ -955,7 +955,7 @@ fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
 
 #[test]
 fn the_tern_loop_stops_pacing_a_reply_without_another_member_event() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
     let mut app = conversation();
     app.tern = true;
     app.surface.pace = true;
@@ -988,7 +988,7 @@ fn working() -> App {
     app.checked = Some(Instant::now() + Duration::from_secs(3600));
     app.agents[0].status = Status::Working;
     app.agents[0].since = Some(Instant::now());
-    app.agents[0].request_state = Some((Instant::now(), crate::runtime::agents::RequestState::Progress));
+    app.agents[0].request_state = Some((Instant::now(), crate::runtime::member::RequestState::Progress));
     app
 }
 
@@ -1026,7 +1026,7 @@ fn frames_for(reads: Vec<Vec<Ev>>) -> usize {
 
 #[test]
 fn progress_ticks_that_change_no_label_draw_no_frame_and_the_next_text_draws_one() {
-    use crate::runtime::agents::{AgentEvent, RequestState};
+    use crate::runtime::member::{AgentEvent, RequestState};
     let tick = || vec![Ev::Agent(0, AgentEvent::RequestState(RequestState::Progress))];
     let text = || vec![Ev::Agent(0, AgentEvent::Delta("Checking the test".into()))];
     // the last tick makes sure the loop was woken for what came before it
@@ -1041,7 +1041,7 @@ fn progress_ticks_that_change_no_label_draw_no_frame_and_the_next_text_draws_one
 
 #[test]
 fn stop_is_taken_and_drawn_at_once_before_and_amid_quiet_progress_ticks() {
-    use crate::runtime::agents::{AgentEvent, RequestState};
+    use crate::runtime::member::{AgentEvent, RequestState};
     use std::sync::atomic::{AtomicBool, Ordering};
     let ack = || (serde_json::json!({"ev":"ack","sf":"s1","s":1}), vec![Ev::Agent(0, AgentEvent::RequestState(RequestState::Progress))]);
     let stop = || (serde_json::json!({"ev":"send","sf":"s1","id":EDITOR,"text":"/stop @all"}), Vec::new());

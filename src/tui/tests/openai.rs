@@ -702,7 +702,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     // process here, so the stop says it reached none)
     app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
     assert_eq!(last(&app), "could not interrupt @ann: not running");
-    app.handle(Ev::SignedOut(harness::sign_in::Provider::Codex, Ok("Signed out.".into())));
+    app.handle(Ev::SignedOut(Provider::Codex, Ok("Signed out.".into())));
     assert_eq!(last(&app), "openai: Signed out.");
     app.tell(1, 6, "[collab] #6 @ann wrote to you".into());
     assert!(app.sign_in.is_none());
@@ -716,7 +716,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.agents[0].status = Status::Working;
     // a wake's turn that asks for the sign-in opens none either
     let (reply, _rx) = mpsc::channel();
-    app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Missing, reply));
+    app.agent_event(0, AgentEvent::LoginNeeded(Provider::Codex, member_types::sign_in::Need::Missing, reply));
     assert!(app.sign_in.is_none());
     app.submit("/logout openai --chatgpt");
     assert_eq!(last(&app), "openai: not signed in.");
@@ -735,7 +735,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     // a sign-in that ended on its own is not the person's: a new sign-in window opens
     sign_out_fake(home.path(), false);
     let (reply, _rx) = mpsc::channel();
-    app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Ended, reply));
+    app.agent_event(0, AgentEvent::LoginNeeded(Provider::Codex, member_types::sign_in::Need::Ended, reply));
     assert!(app.sign_in.is_some() && !app.agents[0].signed_out);
     models::HOME.set(None);
 }
@@ -784,7 +784,7 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
                 go.recv().unwrap();
             }
             models::HOME.set(Some(dir.clone()));
-            harness::sign_in::Provider::Codex.changed_at()
+            Provider::Codex.changed_at()
         })
         .unwrap();
     let next = |app: &mut App| {
@@ -944,7 +944,7 @@ fn the_hub_learns_which_members_a_plan_pays_as_their_route_changes() {
     app.sync_roster();
     assert_eq!(app.hub.on_plan(), ["bob"]);
     let login = |app: &mut App, p| app.agent_event(3, AgentEvent::Login(p, Arc::new(AtomicBool::new(false))));
-    let init = |app: &mut App, s: &str| app.agent_event(3, AgentEvent::Init(agents::Init { key_source: s.into(), ..Default::default() }));
+    let init = |app: &mut App, s: &str| app.agent_event(3, AgentEvent::Init(member_types::Init { key_source: s.into(), ..Default::default() }));
     login(&mut app, Paid::Plan);
     assert_eq!(app.hub.on_plan(), ["bob"]);
     init(&mut app, "none");
@@ -976,11 +976,11 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     let at = chrono::Utc::now().timestamp() + 3600;
     // only Claude said its account's usage: not the OpenAI card's
-    let claude = agents::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
+    let claude = member_types::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
     app.agent_event(1, AgentEvent::Limits(vec![claude.clone()]));
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
-    let five = agents::Limit { name: "openai_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
-    let week = agents::Limit { name: "openai_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
+    let five = member_types::Limit { name: "openai_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
+    let week = member_types::Limit { name: "openai_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![five.clone(), week.clone()]));
     assert_eq!(app.limits, [claude, five, week]);
     let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at, chrono::Local::now()).unwrap());
@@ -988,11 +988,11 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     assert_eq!(plan_words(&app.agents[1], &app.limits), None);
     assert_eq!((limit_name("five_hour"), limit_name("openai_five_hour")), ("Claude 5-hour".into(), "OpenAI 5-hour".into()));
     // an OpenAI side answer's usage is taken too
-    let side = agents::Limit { name: "openai_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
+    let side = member_types::Limit { name: "openai_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: "a".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 81%")));
     // an empty one too, and it says there was no answer
-    let side = agents::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
+    let side = member_types::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: " ".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 85%")));
     assert!(app.entries.last().unwrap().text.contains("@ann gave no side answer"));
@@ -1005,7 +1005,7 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     app.sign_state();
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     // a Claude limit is not the ChatGPT plan's
-    app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.9, resets: at, status: "allowed".into() }];
+    app.limits = vec![member_types::Limit { name: "five_hour".into(), used: 0.9, resets: at, status: "allowed".into() }];
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
 }
 
@@ -1022,8 +1022,8 @@ fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
     app.agents[0].harness = harness::Kind::OpenAi;
     app.sign_read();
     let at = chrono::Utc::now().timestamp() + 3600;
-    let claude = agents::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
-    let week = agents::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
+    let claude = member_types::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
+    let week = member_types::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
     app.take_limits(vec![claude.clone()]);
     app.agent_event(0, AgentEvent::Limits(vec![week]));
     // the kept sign-in written again, the same account's: a refresh

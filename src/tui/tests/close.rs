@@ -453,7 +453,7 @@ fn stop_interrupts_only_the_named_side_questions_until_stop_all() {
 
 #[test]
 fn terminal_takes_stop_at_once_before_and_amid_quiet_progress_ticks() {
-    use crate::runtime::agents::{AgentEvent, RequestState};
+    use crate::runtime::member::{AgentEvent, RequestState};
 
     struct FirstFrame(Option<mpsc::Sender<()>>);
 

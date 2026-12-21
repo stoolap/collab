@@ -380,8 +380,8 @@ fn paper_kite_avatar_scenes() {
 #[test]
 fn paper_kite_member_bar_scenes() {
     use super::super::Panel;
-    use crate::runtime::agents::{Job, Status};
     use crate::runtime::hub::Role;
+    use crate::runtime::{agents::Status, member::Job};
     use crate::tui::AgentEvent;
 
     let (mut app, now) = paper_kite_scene(false);
@@ -553,8 +553,8 @@ fn record_stream_filter_scenes(root: &Path) {
     }
 }
 
-fn finish_background_job(app: &mut App, id: String, outcome: crate::runtime::agents::JobOutcome, log: &str, jobs: Vec<(String, String)>) {
-    use crate::runtime::agents::JobResult;
+fn finish_background_job(app: &mut App, id: String, outcome: crate::runtime::member::JobOutcome, log: &str, jobs: Vec<(String, String)>) {
+    use crate::runtime::member::JobResult;
     app.update_live_jobs(
         3,
         jobs.into_iter().map(|(id, label)| (id, label, None)),
@@ -626,7 +626,7 @@ fn web_working_mark_changes_only_when_work_starts_or_stops() {
 
 #[test]
 fn web_stream_activity_acknowledges_failures_without_changing_tern() {
-    use crate::runtime::agents::{JobOutcome, Status};
+    use crate::runtime::{agents::Status, member::JobOutcome};
     use crate::tui::AgentEvent;
 
     let (mut app, now) = paper_kite_scene(false);
@@ -673,7 +673,7 @@ fn web_stream_activity_acknowledges_failures_without_changing_tern() {
 
 #[test]
 fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_with_age() {
-    use crate::runtime::agents::{JobResult, JobSource, NativeJob};
+    use crate::runtime::member::{JobResult, JobSource, NativeJob};
     use crate::tui::{AgentEvent, job_output::Readout};
     use tern_sdk::reconcile::Doc;
 
@@ -711,7 +711,7 @@ fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_wi
     assert!(ops.contains("age") && !ops.contains("log") && !ops.contains("fixture output"), "{ops}");
 
     app.agent_event(3, AgentEvent::Jobs(vec![("check".into(), "Run export checks".into()), ("keep".into(), "Watch CI".into())]));
-    finish_background_job(&mut app, "check".into(), crate::runtime::agents::JobOutcome::Passed, "Checks complete", vec![("keep".into(), "Watch CI".into())]);
+    finish_background_job(&mut app, "check".into(), crate::runtime::member::JobOutcome::Passed, "Checks complete", vec![("keep".into(), "Watch CI".into())]);
     let node = app.web_background_jobs().unwrap().to_json();
     assert_eq!(node["c"][0]["p"]["status"], "done");
     assert!(node["c"][0]["p"]["exitCode"].is_null());
@@ -723,7 +723,7 @@ fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_wi
 
 #[test]
 fn background_rows_keep_running_jobs_first_and_acknowledge_only_shown_failures() {
-    use crate::runtime::agents::JobOutcome::{Failed, Passed};
+    use crate::runtime::member::JobOutcome::{Failed, Passed};
     use crate::tui::AgentEvent;
 
     let (mut app, now) = paper_kite_scene(false);
@@ -757,7 +757,7 @@ fn background_rows_keep_running_jobs_first_and_acknowledge_only_shown_failures()
 
 #[test]
 fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
-    use crate::runtime::agents::JobOutcome::Failed;
+    use crate::runtime::member::JobOutcome::Failed;
     use crate::tui::AgentEvent;
 
     let (mut app, now) = paper_kite_scene(false);
@@ -777,7 +777,7 @@ fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
 
 #[test]
 fn failed_background_expiry_waits_for_the_open_browser_popup() {
-    use crate::runtime::agents::JobOutcome::Failed;
+    use crate::runtime::member::JobOutcome::Failed;
     use crate::tui::{AgentEvent, job_output::FAILED_JOB_LINGER};
 
     for disconnect in [false, true] {
@@ -826,7 +826,7 @@ fn failed_background_expiry_waits_for_the_open_browser_popup() {
 
 #[test]
 fn paper_kite_stream_activity_scenes() {
-    use crate::runtime::agents::{JobOutcome, Status};
+    use crate::runtime::{agents::Status, member::JobOutcome};
     use crate::tui::{
         AgentEvent, Kind,
         job_output::{FAILED_JOB_LINGER, Readout},
@@ -938,7 +938,7 @@ fn paper_kite_stream_activity_scenes() {
 
 #[test]
 fn paper_kite_background_detail_scenes() {
-    use crate::runtime::agents::{JobOutcome, JobResult, JobSource, NativeJob};
+    use crate::runtime::member::{JobOutcome, JobResult, JobSource, NativeJob};
     use crate::tui::{AgentEvent, Kind, ci, job_output::Readout};
 
     for scene in ["running", "failed", "passed", "ci"] {
@@ -1008,7 +1008,7 @@ fn paper_kite_dir() -> Option<std::path::PathBuf> {
 
 #[test]
 fn live_compaction_scenes() {
-    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::runtime::{agents::Status, member::AgentEvent};
     use crate::tui::{Filter, Kind};
 
     fn find<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
@@ -1706,7 +1706,7 @@ fn tern_and_the_browser_share_a_draft_post_and_permission() {
 
 #[test]
 fn a_reply_completed_while_tern_is_hidden_does_not_stream_on_return() {
-    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::member::AgentEvent;
 
     let mut app = app();
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();

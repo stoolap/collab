@@ -39,8 +39,8 @@ use serde_json::Value;
 pub use crate::model_names::{of_old_picks, openai_of};
 
 use crate::platform::{files::file_text, paths::Paths, proc::run_command};
-use crate::runtime::agents::AgentEvent;
 use crate::runtime::hub::Hub;
+use crate::runtime::member::{AgentEvent, Limit};
 
 /// What a member's program starts with: who and where it is, and how it
 /// goes on.
@@ -476,7 +476,7 @@ pub enum SideAnswer {
         text: String,
         cost: Option<f64>,
         cached: u64,
-        limits: Vec<crate::runtime::agents::Limit>,
+        limits: Vec<Limit>,
     },
     Empty(String),
     PlanLimit(String),

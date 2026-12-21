@@ -28,8 +28,11 @@ use std::time::{Duration, Instant};
 
 use collab::cli::shim;
 use collab::platform::paths::Paths;
-use collab::runtime::agents::{Agent, AgentEvent, Options};
 use collab::runtime::server;
+use collab::runtime::{
+    agents::{Agent, Options},
+    member::AgentEvent,
+};
 use serde_json::Value;
 
 fn main() {

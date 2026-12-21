@@ -233,7 +233,7 @@ impl App {
             }
             Ev::Paste(s) if self.question_editing() => self.paste_question(&s),
             Ev::Paste(s) if self.check_terminal_open() => self.check_paste(&s),
-            Ev::Paste(s) if harness::sign_in::Provider::is_return_address(&s) => self.error(harness::sign_in::CLOSED_ADDRESS.into()),
+            Ev::Paste(s) if Provider::is_return_address(&s) => self.error(harness::sign_in::CLOSED_ADDRESS.into()),
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
                 let s = s.replace("\r\n", "\n").replace('\r', "\n");
@@ -409,8 +409,8 @@ impl App {
         }
     }
 
-    fn api_attempt(&mut self, i: usize, attempt: agents::ApiAttempt) {
-        use agents::ApiAttempt;
+    fn api_attempt(&mut self, i: usize, attempt: member_types::ApiAttempt) {
+        use member_types::ApiAttempt;
         if matches!(attempt, ApiAttempt::Begin) {
             self.agents[i].api_attempt = Some(Instant::now());
             self.agents[i].api_wait = None;
@@ -548,7 +548,7 @@ impl App {
     }
 
     fn agent_event_with_reply(&mut self, i: usize, e: AgentEvent, server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>) {
-        if matches!(e, AgentEvent::Preview(agents::Preview::Reset)) {
+        if matches!(e, AgentEvent::Preview(member_types::Preview::Reset)) {
             self.discard_thought(i);
             self.drop_prepared(i);
             return;
@@ -564,7 +564,7 @@ impl App {
             return;
         }
         if matches!(e, AgentEvent::Exited | AgentEvent::TurnEnd { .. }) && (self.agents[i].api_attempt.is_some() || self.agents[i].api_wait.is_some()) {
-            self.api_attempt(i, agents::ApiAttempt::Discard(None));
+            self.api_attempt(i, member_types::ApiAttempt::Discard(None));
         }
         if matches!(e, AgentEvent::Exited | AgentEvent::LaunchFailed(_)) {
             self.member_jobs_exited(i);
@@ -585,7 +585,7 @@ impl App {
             forget_suggestion(&mut self.ghosts, &name);
         }
         if matches!(a.status, Status::Working | Status::Asking) && (starts_turn || matches!(e, AgentEvent::ToolResult { .. })) {
-            a.request_state = Some((Instant::now(), agents::RequestState::Progress));
+            a.request_state = Some((Instant::now(), member_types::RequestState::Progress));
         }
         if a.status == Status::Working {
             if !self.surface.member_failures.is_empty() {
@@ -684,9 +684,9 @@ impl App {
             }
             // a thought between tool calls leaves their run whole
             AgentEvent::Thinking(t) => self.finish_thought(i, &name, t),
-            AgentEvent::Preview(agents::Preview::ThoughtDelta(d)) => self.thought_delta(i, &name, d),
-            AgentEvent::Preview(agents::Preview::Reset) => (),
-            AgentEvent::Preview(agents::Preview::Call { id, tool, path, lines, text }) => self.call_preview(i, id, tool, path, lines, text),
+            AgentEvent::Preview(member_types::Preview::ThoughtDelta(d)) => self.thought_delta(i, &name, d),
+            AgentEvent::Preview(member_types::Preview::Reset) => (),
+            AgentEvent::Preview(member_types::Preview::Call { id, tool, path, lines, text }) => self.call_preview(i, id, tool, path, lines, text),
             AgentEvent::AskCall { request_id, call } => {
                 self.ask_calls.insert(request_id, call);
             }
@@ -890,7 +890,7 @@ impl App {
             // before its turn's first request
             AgentEvent::Compacting(on) => {
                 let a = &mut self.agents[i];
-                (a.doing, a.doing_since) = if on { (Some(agents::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
+                (a.doing, a.doing_since) = if on { (Some(wake::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
             }
             // collab's own compaction waits for a turn that can take it
             AgentEvent::CompactUnavailable => {
@@ -903,8 +903,8 @@ impl App {
             // a compaction's resend stays "compacting"
             AgentEvent::Resending(on) => {
                 let a = &mut self.agents[i];
-                if a.doing_since.is_none() || a.doing.as_deref() == Some(agents::RESENDING) {
-                    (a.doing, a.doing_since) = if on { (Some(agents::RESENDING.into()), Some(Instant::now())) } else { (None, None) };
+                if a.doing_since.is_none() || a.doing.as_deref() == Some(wake::RESENDING) {
+                    (a.doing, a.doing_since) = if on { (Some(wake::RESENDING.into()), Some(Instant::now())) } else { (None, None) };
                 }
             }
             AgentEvent::Compacted { auto, before, after, summary } => self.member_compacted(i, name, auto, before, after, summary),
@@ -998,7 +998,7 @@ impl App {
             // without its collab server a member has none of the group's
             // tools: said once, as it fails, not again each turn it stays so
             AgentEvent::Init(init) => {
-                let collab = |n: &crate::runtime::agents::Init| n.servers.iter().find(|(s, _)| s == "collab").map(|(_, st)| st.clone());
+                let collab = |n: &member_types::Init| n.servers.iter().find(|(s, _)| s == "collab").map(|(_, st)| st.clone());
                 let now = collab(&init);
                 if now.as_deref() == Some("failed") && self.agents[i].init.as_ref().and_then(collab) != now {
                     self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));
@@ -1026,9 +1026,9 @@ impl App {
                 self.hub.rewind(&name, REREAD);
                 let a = &mut self.agents[i];
                 if a.rewind_at.take().is_some() {
-                    a.queue.push((0, format!("The rewind could not restore your history.\n{}", agents::NEWCOMER)));
+                    a.queue.push((0, format!("The rewind could not restore your history.\n{}", wake::NEWCOMER)));
                 } else {
-                    a.queue.push((0, agents::NEWCOMER.into()));
+                    a.queue.push((0, wake::NEWCOMER.into()));
                 }
                 a.read_due = true;
                 // the old conversation's points to rewind to and to ask
@@ -1232,9 +1232,9 @@ impl App {
         }
         // always is the group's, past this session: every member starts
         // with it, and one running is not asked it again
-        let keep_commands = if allow && always && req.group_commands { agents::allow_antigravity_commands(&self.paths) } else { Ok(()) };
+        let keep_commands = if allow && always && req.group_commands { permissions::allow_antigravity_commands(&self.paths) } else { Ok(()) };
         let always = always && !req.group_commands;
-        let rules = if allow && always { agents::allow_rules(&req.suggestions) } else { Vec::new() };
+        let rules = if allow && always { permissions::allow_rules(&req.suggestions) } else { Vec::new() };
         if let Err(e) = self.agents[a].answer(&req.request_id, &req.input, &req.suggestions, allow, always) {
             let name = self.agents[a].name.clone();
             self.error(format!("could not answer @{name}: {e}"));
@@ -1245,7 +1245,7 @@ impl App {
             }
         }
         if !rules.is_empty()
-            && let Err(e) = agents::keep_allowed(&self.paths, &rules)
+            && let Err(e) = permissions::keep_allowed(&self.paths, &rules)
         {
             self.error(format!("could not keep the rule: {e}"));
         }
