@@ -4,10 +4,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=../web");
     println!("cargo:rerun-if-changed=../src/tui/logo.svg");
     println!("cargo:rerun-if-changed=tauri.conf.json");
+    println!("cargo:rerun-if-changed=tauri.windows.conf.json");
     println!("cargo:rerun-if-changed=shell.html");
     println!("cargo:rerun-if-changed=shell.css");
     println!("cargo:rerun-if-changed=shell.js");
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?);
+    fs::copy("tauri.windows.conf.json", out.join("tauri.windows.conf.json"))?;
     let web = out.join("web");
     if web.exists() {
         fs::remove_dir_all(&web)?;

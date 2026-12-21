@@ -3,8 +3,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { liveLink } from "../link/live";
 import { projectFiles } from "../link/files";
 
-const ipc = vi.hoisted(() => ({ invoke: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, invoke: ipc.invoke }));
+const ipc = vi.hoisted(() => ({ invoke: vi.fn(), convertFileSrc: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, ...ipc }));
 
 const fixture = (files?: { text: number; image: number }) => {
   vi.useFakeTimers();
@@ -24,6 +24,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   ipc.invoke.mockReset();
+  ipc.convertFileSrc.mockReset();
 });
 
 test("a recorded scene keeps every frame and batches its delivery count, not its bytes", async () => {
@@ -71,7 +72,8 @@ test("input stays raw and ordered; an expired channel reconnects without reloadi
   link.dispose();
 });
 
-test("desktop file grants use the current generation and cancel the specific request", async () => {
+test.each(["collab-files://localhost", "http://collab-files.localhost"])("desktop file grants use %s and cancel only the current request", async origin => {
+  ipc.convertFileSrc.mockReturnValue(origin + "/");
   const { link, events } = fixture({ text: 1024, image: 2048 });
   const fetch = vi.fn(async (_: string, options: RequestInit) => new Promise<Response>((_, reject) => {
     options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
@@ -84,7 +86,8 @@ test("desktop file grants use the current generation and cancel the specific req
   const controller = new AbortController();
   const read = projectFiles(files).read("README", controller.signal);
   const [url, options] = fetch.mock.calls[0];
-  expect(url).toBe("collab-files://localhost/file");
+  expect(ipc.convertFileSrc).toHaveBeenCalledExactlyOnceWith("", "collab-files");
+  expect(url).toBe(origin + "/file");
   expect(options.mode).toBe("cors");
   expect([...new Headers(options.headers)]).toContainEqual(["collab-terminal", "1"]);
   controller.abort();

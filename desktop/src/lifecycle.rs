@@ -291,7 +291,7 @@ fn panic_text(panic: &(dyn Any + Send)) -> String {
 }
 
 fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
-    let url = Url::parse("tauri://localhost/").and_then(|url| url.join(page)).map_err(io::Error::other)?;
+    let url = Url::parse(transport::APP_ORIGIN).and_then(|url| url.join(page)).map_err(io::Error::other)?;
     window.navigate(url).map_err(io::Error::other)
 }
 

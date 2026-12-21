@@ -1,4 +1,4 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { AttachmentAccess, LiveEvents } from "./live";
 
 const frames = 64, bytes = 8 << 20;
@@ -59,6 +59,7 @@ export class DesktopLink {
       document.addEventListener("auxclick", links, { capture: true, signal: session.links.signal });
       if (files) {
         let sequence = 0;
+        const filesOrigin = convertFileSrc("", "collab-files").replace(/\/$/, "");
         const post = async (path: string, options: RequestInit) => {
           options.signal?.throwIfAborted();
           // WebKitGTK can crash when a custom scheme reads a Blob request body.
@@ -71,7 +72,7 @@ export class DesktopLink {
           const cancel = () => { void invoke("file_cancel", { id, path, sequence: request }).catch(() => {}); };
           options.signal?.addEventListener("abort", cancel, { once: true });
           try {
-            return await fetch(`collab-files://localhost${path}`, { ...options, body, headers, mode: "cors", credentials: "omit" });
+            return await fetch(filesOrigin + path, { ...options, body, headers, mode: "cors", credentials: "omit" });
           } finally {
             options.signal?.removeEventListener("abort", cancel);
           }

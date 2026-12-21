@@ -1,0 +1,7 @@
+{
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self' http://ipc.localhost http://collab-files.localhost; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+    }
+  }
+}

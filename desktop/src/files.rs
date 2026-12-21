@@ -11,9 +11,8 @@ use serde::Serialize;
 use tauri::http::{HeaderMap, Method, Request, Response};
 use tauri::{Manager, UriSchemeContext, UriSchemeResponder, Url, WebviewWindow, Wry};
 
-use crate::transport::{Transport, authorize};
+use crate::transport::{APP_ORIGIN, Transport, authorize};
 
-const ORIGIN: &str = "tauri://localhost";
 const VERSION: &str = "x-collab-version";
 
 #[derive(Serialize)]
@@ -103,7 +102,7 @@ fn id(headers: &HeaderMap, name: &str) -> Option<u64> {
 
 pub(crate) fn receive(context: UriSchemeContext<'_, Wry>, request: Request<Vec<u8>>, responder: UriSchemeResponder) {
     let Some(window) = context.app_handle().get_webview_window(context.webview_label()) else { return fail(responder, 403, "forbidden") };
-    if request.headers().get("origin").is_none_or(|origin| origin != ORIGIN) || authorize(&window).is_err() {
+    if request.headers().get("origin").is_none_or(|origin| origin != APP_ORIGIN) || authorize(&window).is_err() {
         return fail(responder, 403, "forbidden");
     }
     let uri = request.uri();
@@ -212,7 +211,7 @@ fn fail(responder: UriSchemeResponder, status: u16, reason: &'static str) {
 fn respond(responder: UriSchemeResponder, status: u16, mime: &'static str, version: Option<String>, body: Vec<u8>) {
     let mut response = Response::builder()
         .status(status)
-        .header("Access-Control-Allow-Origin", ORIGIN)
+        .header("Access-Control-Allow-Origin", APP_ORIGIN)
         .header("Access-Control-Allow-Methods", "POST")
         .header("Access-Control-Allow-Headers", "content-type, collab-terminal, collab-request, x-collab-files, x-collab-image-preview, x-collab-attachment")
         .header("Access-Control-Expose-Headers", VERSION)

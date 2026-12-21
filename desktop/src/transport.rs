@@ -52,8 +52,23 @@ impl Transport {
     }
 }
 
-fn is_app(url: &Url) -> bool {
-    url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+// Keep useHttpsScheme off: changing it moves the Windows page's local storage to a new origin.
+pub(crate) const APP_ORIGIN: &str = app_origin(cfg!(windows), false);
+
+const fn app_origin(windows: bool, use_https_scheme: bool) -> &'static str {
+    match (windows, use_https_scheme) {
+        (true, false) => "http://tauri.localhost",
+        (true, true) => "https://tauri.localhost",
+        (false, _) => "tauri://localhost",
+    }
+}
+
+fn is_app(url: &Url, origin: &str) -> bool {
+    url.as_str().strip_prefix(origin).is_some_and(|path| path.starts_with('/'))
+}
+
+fn can_navigate(url: &Url, origin: &str, windows: bool) -> bool {
+    is_app(url, origin) && (!windows || matches!(url.path(), "/shell.html" | "/live.html"))
 }
 
 pub(crate) fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
@@ -61,7 +76,7 @@ pub(crate) fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
 }
 
 fn page(window: &WebviewWindow, path: &str) -> Result<(), &'static str> {
-    if window.label() == "main" && window.url().is_ok_and(|url| is_app(&url) && url.path() == path) {
+    if window.label() == "main" && window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && url.path() == path) {
         Ok(())
     } else {
         Err("Command requires its local Collab page")
@@ -179,7 +194,7 @@ pub fn builder(builder: tauri::Builder<Wry>, lifecycle: Lifecycle, attach: Optio
 
 pub fn main_window(app: &tauri::App<Wry>) -> tauri::Result<WebviewWindow> {
     WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-        .on_navigation(is_app)
+        .on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
@@ -197,6 +212,10 @@ mod tests {
     use super::*;
     use tauri::ipc::{CallbackFn, InvokeResponse};
     use tauri::webview::InvokeRequest;
+
+    fn input_local(window: &WebviewWindow, id: u64) -> InvokeResponse {
+        input(window, &format!("{APP_ORIGIN}/live.html"), id)
+    }
 
     fn recording() -> impl Iterator<Item = Vec<u8>> {
         include_str!("../../web/fixtures/recorded-changes.jsonl").lines().filter_map(|line| {
@@ -262,9 +281,9 @@ mod tests {
                             until_closed(&mut *terminal, Duration::from_secs(3));
                         } else if id == 2 {
                             assert!(window.state::<Arc<Transport>>().lock().abandoned_bytes >= 8000);
-                            assert!(matches!(input(&window, "tauri://localhost/live.html", 1), InvokeResponse::Err(_)));
+                            assert!(matches!(input_local(&window, 1), InvokeResponse::Err(_)));
                             assert!(matches!(input(&window, "https://outside.invalid/", 2), InvokeResponse::Err(_)));
-                            assert!(matches!(input(&window, "tauri://localhost/live.html", 2), InvokeResponse::Ok(_)));
+                            assert!(matches!(input_local(&window, 2), InvokeResponse::Ok(_)));
                             assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
                             withhold_delivery_ack(&window, &mut *terminal);
                         } else if id == 3 {
@@ -275,13 +294,13 @@ mod tests {
                             // The same probes keep an idle connection open past the delivery deadline.
                             thread::sleep(Duration::from_secs(6));
                             assert_eq!(window.state::<Arc<Transport>>().lock().id, id);
-                            assert!(matches!(input(&window, "tauri://localhost/live.html", id), InvokeResponse::Ok(_)));
+                            assert!(matches!(input_local(&window, id), InvokeResponse::Ok(_)));
                             assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
                         }
                     }
                     window.eval("location.assign('https://outside.invalid/')").unwrap();
                     thread::sleep(Duration::from_millis(100));
-                    assert!(is_app(&window.url().unwrap()));
+                    assert!(is_app(&window.url().unwrap(), APP_ORIGIN));
                 }));
                 completed.send(result).unwrap();
                 app.exit(0);
@@ -369,9 +388,54 @@ mod tests {
 
     #[test]
     fn only_the_packaged_origin_is_local() {
-        assert!(is_app(&"tauri://localhost/live.html".parse().unwrap()));
-        for other in ["https://localhost/live.html", "tauri://localhost.outside.invalid/live.html", "tauri://localhost:2/live.html"] {
-            assert!(!is_app(&other.parse().unwrap()), "{other}");
+        let unix = app_origin(false, false);
+        assert!(is_app(&"tauri://localhost/live.html".parse().unwrap(), unix));
+        for other in
+            ["https://localhost/live.html", "tauri://localhost.outside.invalid/live.html", "tauri://localhost:2/live.html", "http://tauri.localhost/live.html"]
+        {
+            assert!(!is_app(&other.parse().unwrap(), unix), "{other}");
         }
+
+        let windows = app_origin(true, false);
+        for page in ["shell.html", "live.html"] {
+            let url = format!("http://tauri.localhost/{page}").parse().unwrap();
+            assert!(can_navigate(&url, windows, true));
+            assert!(!can_navigate(&url, app_origin(true, true), true));
+        }
+        for other in [
+            "https://tauri.localhost/shell.html",
+            "http://tauri.localhost:8080/shell.html",
+            "http://tauri.localhost.outside.invalid/live.html",
+            "http://user:password@tauri.localhost/live.html",
+            "http://tauri.localhost@outside.invalid/live.html",
+            "tauri://localhost/live.html",
+        ] {
+            assert!(!is_app(&other.parse().unwrap(), windows), "{other}");
+        }
+        assert!(!can_navigate(&"http://tauri.localhost/other.html".parse().unwrap(), windows, true));
+        assert!(can_navigate(&"https://tauri.localhost/live.html".parse().unwrap(), app_origin(true, true), true));
+    }
+
+    #[test]
+    fn csp_uses_only_the_target_ipc_and_file_origins() {
+        let common: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let windows: serde_json::Value = serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();
+        let setting = |value: &serde_json::Value| value["app"]["windows"][0]["useHttpsScheme"].as_bool();
+        let windows_https = setting(&windows).or_else(|| setting(&common)).unwrap_or(false);
+        assert!(!windows_https, "Changing the Windows origin also moves its local storage");
+        let windows_origin = app_origin(true, windows_https);
+        let scheme = windows_origin.split_once("://").unwrap().0;
+        let csp = |value: serde_json::Value| value["app"]["security"]["csp"].as_str().unwrap().to_owned();
+        let common_csp = csp(common);
+        let windows_csp = csp(windows);
+        assert_eq!(
+            windows_csp,
+            common_csp.replace("ipc:", &format!("{scheme}://ipc.localhost")).replace("collab-files://localhost", &format!("{scheme}://collab-files.localhost"))
+        );
+
+        let context: tauri::Context<Wry> = tauri::tauri_build_context!();
+        assert_eq!(app_origin(cfg!(windows), context.config().app.windows[0].use_https_scheme), APP_ORIGIN);
+        let tauri::utils::config::Csp::Policy(actual) = context.config().app.security.csp.as_ref().unwrap() else { panic!("expected one CSP policy") };
+        assert_eq!(actual, if cfg!(windows) { &windows_csp } else { &common_csp });
     }
 }
