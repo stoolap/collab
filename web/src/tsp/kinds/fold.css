@@ -23,7 +23,8 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 .cb-work-toggle:focus-visible { outline: 0; }
 .cb-work-toggle::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .cb-work-head-line { display: inline-flex; align-items: center; gap: var(--theme-space-6); }
-.cb-work-head-line strong { color: var(--t1); font-weight: var(--theme-semibold); }
+.cb-work-head-line > strong { font-weight: var(--theme-semibold); }
+.cb-work-head-line > [data-running] + strong { color: var(--t1); }
 .cb-work-head > svg:last-child { margin-inline-start: auto; pointer-events: none; }
 .cb-work-head > .cb-changes-at { position: static; align-self: flex-start; margin-block-start: var(--theme-space-1); }
 .cb-work-head .cb-changes-stat { border: 1px solid var(--theme-line); border-radius: var(--theme-radius-round); }

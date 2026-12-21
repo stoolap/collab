@@ -140,6 +140,45 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     expect(Math.abs(await query(clock, "getBoundingClientRect().right") - baseline) <= 0.5, `${name}: the fast time moved off the edge`);
   }
   assert.deepEqual(failures, [], "work step times share the right edge");
+
+  const finished = [timedRead, timedCommand, timedEdit, timedError, read, { ...edit, p: { ...edit.p, actor: pebble } }];
+  const live = [...finished.slice(0, -1), tool("live-label", { actor: pebble, status: "running" })];
+  const labelFailures = [];
+  const luminance = color => color.match(/\d+/g).reduce((sum, value, i) => {
+    const s = Number(value) / 255;
+    return sum + [.2126, .7152, .0722][i] * (s <= .04045 ? s / 12.92 : ((s + .055) / 1.055) ** 2.4);
+  }, .05);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: shots ? 4 : 1, mobile: false });
+  for (const dark of [false, true]) {
+    const theme = dark ? "dark" : "light";
+    await draw([...finished, boundary], dark);
+    for (const state of ["closed", "open", "live"]) {
+      if (state === "open") await evaluate(`(async () => {
+        ${root}.querySelector('.cb-work-toggle').click();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+      if (state === "live") await draw(live, dark);
+      const info = await evaluate(`(() => {
+        const root = ${root}, surface = getComputedStyle(root.querySelector('.cb-surface'));
+        const head = root.querySelector('.cb-work-head'), label = head.querySelector('strong');
+        const member = [...root.querySelectorAll('.cb-step-name')].find(name => name.checkVisibility());
+        const style = getComputedStyle(label), actor = getComputedStyle(member), box = head.getBoundingClientRect();
+        return { title: label.textContent, expanded: head.querySelector('.cb-work-toggle').getAttribute('aria-expanded'),
+          ink: style.color, expected: ${state === "live"} ? surface.color : actor.color,
+          type: [style.fontSize, style.fontWeight], actorType: [actor.fontSize, actor.fontWeight], page: surface.backgroundColor,
+          clip: { x: Math.floor(box.x), y: Math.floor(box.y), width: 290, height: 94, scale: 1 } };
+      })()`);
+      assert.equal(info.title, state === "live" ? "Working" : "Worked");
+      assert.equal(info.expanded, String(state === "open"));
+      assert.deepEqual(info.type, info.actorType, "the title and member name share a font size and weight");
+      const a = luminance(info.ink), b = luminance(info.page);
+      const contrast = Math.max(a, b) / Math.min(a, b);
+      if (info.ink !== info.expected || contrast < 4.5) labelFailures.push({ theme, state, actual: info.ink, expected: info.expected, contrast });
+      if (state === "closed") console.log(`Chromium: ${theme} Worked label contrast ${contrast.toFixed(2)}:1`);
+      if (shots) await capture(`a2-work-label-${theme}-${state}`, info.clip);
+    }
+  }
+  assert.deepEqual(labelFailures, [], "finished titles use member ink; live titles use primary ink");
   const trailTail = async id => {
     assert.equal(await query(`[data-id="${id}"].cb-work-tail`, "dataset.id"), id);
     assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-work-run')).backgroundSize`), "2px 20px, 2px 7px");
