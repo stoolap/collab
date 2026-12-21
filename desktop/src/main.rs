@@ -24,6 +24,10 @@ fn main() -> tauri::Result<()> {
     let owner = match collab::platform::ipc::desktop::endpoint().and_then(|endpoint| launch::start(&endpoint, path)) {
         Ok(launch::Launch::Owner(owner)) => owner,
         Ok(launch::Launch::Forwarded) => return Ok(()),
+        Ok(launch::Launch::Rejected) => {
+            eprintln!("The running Collab app did not accept the request. It may be quitting.");
+            std::process::exit(1);
+        }
         Err(error) => return show_launch_error(&error),
     };
     if let Err(error) = lifecycle::prepare_runtime() {
@@ -45,10 +49,7 @@ fn main() -> tauri::Result<()> {
         .manage(projects::Projects::default())
         .setup(move |app| {
             let handle = app.handle().clone();
-            let listener = launch::Server::start(owner, move |project| {
-                let app = handle.clone();
-                handle.run_on_main_thread(move || show_project(&app, Ok(project))).is_ok()
-            })?;
+            let listener = launch::Server::start(owner, move |project| queue_project(&handle, project))?;
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())
         })
@@ -62,7 +63,7 @@ fn main() -> tauri::Result<()> {
             }
         }
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<projects::Projects>().destroyed(&label),
-        RunEvent::ExitRequested { code: Some(_), api, .. } => app.state::<projects::Projects>().exit_requested(app, &api),
+        RunEvent::ExitRequested { code, api, .. } => app.state::<projects::Projects>().exit_requested(app, code, &api),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for path in urls.into_iter().filter_map(|url| url.to_file_path().ok()) {
@@ -82,6 +83,11 @@ fn main() -> tauri::Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+
+fn queue_project(handle: &AppHandle, project: Option<PathBuf>) -> bool {
+    let app = handle.clone();
+    !handle.state::<projects::Projects>().quitting() && handle.run_on_main_thread(move || show_project(&app, Ok(project))).is_ok()
 }
 
 fn show_project(app: &AppHandle, project: io::Result<Option<PathBuf>>) {

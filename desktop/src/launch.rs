@@ -19,6 +19,7 @@ const REJECT: u8 = 0;
 pub enum Launch {
     Owner(ipc::Owner),
     Forwarded,
+    Rejected,
 }
 
 pub fn start(endpoint: &Path, project: Option<&Path>) -> io::Result<Launch> {
@@ -36,8 +37,7 @@ fn try_start(wait: &Wait<'_>, endpoint: &Path, project: Option<&Path>) -> io::Re
         match ipc::connect(endpoint) {
             Ok(mut stream) => {
                 stream.allow_focus();
-                send(wait, &mut stream, project)?;
-                return Ok(Launch::Forwarded);
+                return send(wait, &mut stream, project);
             }
             Err(error) if pending(&error) || matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused | io::ErrorKind::TimedOut) => {
                 wait.pause()?;
@@ -137,7 +137,7 @@ impl<'a> Wait<'a> {
     }
 }
 
-fn send(wait: &Wait<'_>, stream: &mut (impl Read + Write), project: Option<&Path>) -> io::Result<()> {
+fn send(wait: &Wait<'_>, stream: &mut (impl Read + Write), project: Option<&Path>) -> io::Result<Launch> {
     let path = project.map(encode_path).unwrap_or_default();
     if path.len() > LIMIT {
         return Err(invalid("The project path is too long"));
@@ -149,7 +149,11 @@ fn send(wait: &Wait<'_>, stream: &mut (impl Read + Write), project: Option<&Path
     write(wait, stream, &path)?;
     let mut reply = [0];
     read(wait, stream, &mut reply)?;
-    if reply == [ACCEPT] { Ok(()) } else { Err(invalid("The running Collab app did not accept the request")) }
+    match reply[0] {
+        ACCEPT => Ok(Launch::Forwarded),
+        REJECT => Ok(Launch::Rejected),
+        _ => Err(invalid("Invalid Collab launch reply")),
+    }
 }
 
 fn receive(wait: &Wait<'_>, stream: &mut impl Read) -> io::Result<Option<PathBuf>> {

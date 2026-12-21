@@ -237,6 +237,9 @@ fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
     let root = recent.rows().get(id).map_err(|error| error.to_string())?.root.clone();
     let app = window.app_handle();
     let projects = app.state::<projects::Projects>();
+    if projects.quitting() {
+        return Err("Collab is quitting".into());
+    }
     if let Some(window) = projects.running_window(app, &root) {
         return projects.focus(&window).map_err(|error| error.to_string());
     }
@@ -254,6 +257,9 @@ fn recent_remove(window: WebviewWindow, id: String) -> Result<(), String> {
 #[tauri::command]
 fn recent_pick(window: WebviewWindow) -> Result<(), String> {
     let recent = recent_page(&window)?;
+    if window.state::<projects::Projects>().quitting() {
+        return Err("Collab is quitting".into());
+    }
     if !recent.picking.swap(true, Ordering::Relaxed) {
         pick_folder(&window, move |window, choice| {
             recent.picking.store(false, Ordering::Relaxed);
@@ -265,6 +271,13 @@ fn recent_pick(window: WebviewWindow) -> Result<(), String> {
             }
         });
     }
+    Ok(())
+}
+
+#[tauri::command]
+fn quit_app(window: WebviewWindow) -> Result<(), &'static str> {
+    recent_page(&window)?;
+    window.app_handle().exit(0);
     Ok(())
 }
 
@@ -323,7 +336,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             recent_list,
             recent_open,
             recent_remove,
-            recent_pick
+            recent_pick,
+            quit_app
         ])
 }
 

@@ -8,10 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use collab::platform::paths::Paths;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{
-    lifecycle::{Lifecycle, close_window},
-    transport,
-};
+use crate::{lifecycle::Lifecycle, transport};
 
 #[derive(Default)]
 pub struct Projects(Mutex<State>);
@@ -20,11 +17,12 @@ pub struct Projects(Mutex<State>);
 struct State {
     next: u64,
     chooser: Option<String>,
+    // Keep a claim until the runtime cleans up, independently of window destruction.
     windows: Vec<(PathBuf, String)>,
     hidden: HashSet<String>,
     warning: Option<String>,
     warned: bool,
-    quitting: bool,
+    exit_code: Option<i32>,
 }
 
 pub enum HideWarning {
@@ -55,7 +53,7 @@ impl Projects {
 
     pub fn open(&self, app: &AppHandle, project: io::Result<Option<PathBuf>>) -> tauri::Result<()> {
         if self.quitting() {
-            return Ok(());
+            return Err(io::Error::other("Collab is quitting").into());
         }
         let paths = project.and_then(|project| project.as_deref().map(resolve).transpose());
         let existing = match &paths {
@@ -125,15 +123,22 @@ impl Projects {
         if state.chooser.as_deref() == Some(label) {
             state.chooser = None;
         }
-        state.windows.retain(|(_, window)| window != label);
         state.hidden.remove(label);
         if state.warning.as_deref() == Some(label) {
             state.warning = None;
         }
     }
 
-    pub fn release(&self, label: &str) {
-        self.state().windows.retain(|(_, window)| window != label);
+    pub fn release(&self, window: &WebviewWindow) {
+        let code = {
+            let mut state = self.state();
+            let had_projects = !state.windows.is_empty();
+            state.windows.retain(|(_, label)| label != window.label());
+            state.exit_code.filter(|_| had_projects && state.windows.is_empty())
+        };
+        if let Some(code) = code {
+            window.app_handle().exit(code);
+        }
     }
 
     pub fn begin_hide(&self, label: &str) -> HideWarning {
@@ -155,7 +160,7 @@ impl Projects {
         }
         state.warning = None;
         state.warned = accepted;
-        accepted && !state.quitting
+        accepted && state.exit_code.is_none()
     }
 
     pub fn hide(&self, window: &WebviewWindow) -> tauri::Result<()> {
@@ -179,24 +184,34 @@ impl Projects {
     }
 
     pub fn quitting(&self) -> bool {
-        self.state().quitting
+        self.state().exit_code.is_some()
     }
 
-    pub fn exit_requested(&self, app: &AppHandle, api: &tauri::ExitRequestApi) {
-        self.state().quitting = true;
-        let mut wait = false;
-        let mut idle = Vec::new();
-        for window in app.webview_windows().into_values() {
-            if transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.stop(&window)) {
-                wait = true;
-            } else {
-                idle.push(window);
+    pub fn exit_requested(&self, app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
+        let repeat = {
+            let mut state = self.state();
+            let Some(code) = code else {
+                if state.exit_code.is_some() {
+                    api.prevent_exit();
+                }
+                return;
+            };
+            let repeat = state.exit_code.is_some();
+            let first = *state.exit_code.get_or_insert(code);
+            if state.windows.is_empty() && first == code {
+                return;
             }
-        }
-        if wait {
             api.prevent_exit();
-            for window in idle {
-                close_window(&window);
+            repeat
+        };
+        let windows = app.webview_windows().into_values();
+        if repeat {
+            windows.into_iter().any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
+        } else {
+            for window in windows {
+                if let Some(workspace) = transport::workspace(&window) {
+                    workspace.lifecycle.stop(&window);
+                }
             }
         }
     }
@@ -245,5 +260,5 @@ fn a_pending_project_claims_its_children_except_an_existing_nested_group() {
     projects.state().windows.push((paths.root.clone(), "project-2".to_owned()));
     assert_eq!(projects.existing(&paths).as_deref(), Some("project-2"));
     projects.destroyed("project-2");
-    assert_eq!(projects.existing(&paths), None);
+    assert_eq!(projects.existing(&paths).as_deref(), Some("project-2"), "window destruction must not release a project before cleanup");
 }

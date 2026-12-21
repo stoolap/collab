@@ -162,8 +162,10 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     let cli = cli.to_owned();
     let stage = stage.to_owned();
     app.run_return(move |app, event| {
-        if let tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } = &event {
-            app.state::<Projects>().destroyed(label);
+        match &event {
+            tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(label),
+            tauri::RunEvent::ExitRequested { code, api, .. } => app.state::<Projects>().exit_requested(app, *code, api),
+            _ => {}
         }
         if !matches!(event, tauri::RunEvent::Ready) {
             return;
@@ -229,8 +231,11 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             fs::write(dir.join(&stage), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
             send.send(checked).unwrap();
             if ok {
-                let window = if stage == "window-retry" { app.get_webview_window("project-1").unwrap() } else { window };
-                submit(&window, "/quit");
+                if stage == "window-first" {
+                    app.get_webview_window("project-1").unwrap().eval("window.__TAURI_INTERNALS__.invoke('quit_app')").unwrap();
+                } else {
+                    submit(&app.get_webview_window("project-1").unwrap(), "/quit");
+                }
             } else {
                 app.exit(1);
             }
@@ -299,8 +304,6 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     page_shows(&new, "startup-from-list", "document.getElementById('project')?.textContent.includes('benchmark fixtures')");
     assert!(transport::workspace(&new).unwrap().lifecycle.stop(&new));
     until(|| app.get_webview_window("project-2").is_none());
-    start.close().unwrap();
-    until(|| app.get_webview_window("project-1").is_none());
 }
 
 fn rejected(paths: &Paths) {

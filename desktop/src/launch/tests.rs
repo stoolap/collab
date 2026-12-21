@@ -26,6 +26,7 @@ fn simultaneous_launches_share_one_server_and_forward_the_other_folder() {
                 let server = match start(endpoint, Some(&path)).unwrap() {
                     Launch::Owner(owner) => Some(Server::start(owner, move |path| queued.send(path).is_ok()).unwrap()),
                     Launch::Forwarded => None,
+                    Launch::Rejected => panic!("the owner rejected a launch"),
                 };
                 send.send((path, server)).unwrap();
             });

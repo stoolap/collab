@@ -58,6 +58,7 @@ fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_quest
     assert!(matches!(lifecycle.begin_stop(), Ok(None)));
     assert_eq!(second.join().unwrap(), None);
     assert!(lifecycle.answer(2, "claude").is_err());
+    assert_eq!(wait().join().unwrap(), None, "a stop before a question must not wait for an answer");
 }
 
 #[test]
@@ -267,10 +268,11 @@ fn project_process(project: PathBuf) {
         .build(tauri::tauri_build_context!())
         .unwrap();
     let (send, result) = channel();
-    app.run_return(move |app, event| {
+    let pair_case = case == "pair";
+    let exit_code = app.run_return(move |app, event| {
         match &event {
             tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(label),
-            tauri::RunEvent::ExitRequested { code: Some(0), api, .. } if case == "pair" => app.state::<Projects>().exit_requested(app, api),
+            tauri::RunEvent::ExitRequested { code, api, .. } if case == "pair" => app.state::<Projects>().exit_requested(app, *code, api),
             _ => {}
         }
         if !matches!(event, tauri::RunEvent::Ready) {
@@ -340,12 +342,10 @@ fn project_process(project: PathBuf) {
             }));
             if checked.is_ok() {
                 send.send(checked).unwrap();
-                if case == "pair" {
-                    app.exit(0);
-                } else if case == "normal" {
+                if case == "normal" {
                     window.close().unwrap();
                     until(|| warning_dialog(&app, Some(gtk::ResponseType::Reject)));
-                } else if !lifecycle.stop(&window) {
+                } else if case != "pair" && !lifecycle.stop(&window) {
                     window.close().unwrap();
                 }
             } else {
@@ -354,8 +354,11 @@ fn project_process(project: PathBuf) {
             }
         });
     });
-    if let Err(panic) = result.try_recv().unwrap() {
+    if let Err(panic) = result.recv_timeout(Duration::from_secs(5)).unwrap() {
         std::panic::resume_unwind(panic);
+    }
+    if pair_case {
+        assert_eq!(exit_code, 7, "the later Quit replaced the original exit code");
     }
     fs::write(PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("returned"), b"").unwrap();
 }
@@ -497,13 +500,64 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     assert!(sockets[1].exists());
     second.close().unwrap();
     until(|| !second.is_visible().unwrap());
-    // WebKit's children close their inherited test pipes after the app returns.
-    fs::write(case_dir.join("web-processes"), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
     fs::write(case_dir.join("socket"), sockets[0].as_os_str().as_encoded_bytes()).unwrap();
     fs::write(case_dir.join("other-socket"), sockets[1].as_os_str().as_encoded_bytes()).unwrap();
+
+    let (release, blocked) = channel();
+    let (held_window, held) = reopen_with_wait_hook(app, project, "held-on-quit", move || {
+        blocked.recv_timeout(Duration::from_secs(15)).unwrap();
+    });
+    until(|| held.is_running());
+    let startup_root = case_dir.join("project-waiting-for-choice");
+    fs::create_dir(&startup_root).unwrap();
+    let (_pending_window, pending) = open_with_wait_hook(app, &startup_root, "waiting-on-quit", || panic!("Quit did not cancel startup"));
+    until(|| pending.view().is_some_and(|view| view.id == 1));
+    let ui = app.clone();
+    app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(None)).unwrap()).unwrap();
+    until(|| app.webview_windows().values().any(|window| window.url().is_ok_and(|url| url.path() == "/projects.html")));
+    let chooser = app.webview_windows().into_values().find(|window| window.url().is_ok_and(|url| url.path() == "/projects.html")).unwrap();
+
+    let endpoint_dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(endpoint_dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let endpoint = endpoint_dir.path().join("launch.sock");
+    let crate::launch::Launch::Owner(owner) = crate::launch::start(&endpoint, None).unwrap() else { panic!("No launch owner") };
+    let app_for_launch = app.clone();
+    let listener = crate::launch::Server::start(owner, move |path| crate::queue_project(&app_for_launch, path)).unwrap();
+
+    app.exit(7);
+    until(|| app.state::<Projects>().quitting() && held.lock().phase == Phase::Stopping);
+    until(|| pending.lock().phase == Phase::Stopped && !sockets[1].exists());
+    assert!(pending.answer(1, "claude").is_err());
+    assert!(matches!(crate::launch::start(&endpoint, Some(project)).unwrap(), crate::launch::Launch::Rejected));
+    let ui = app.clone();
+    let project = project.to_owned();
+    let (checked, result) = channel();
+    app.run_on_main_thread(move || checked.send(ui.state::<Projects>().open(&ui, Ok(Some(project))).is_err()).unwrap()).unwrap();
+    assert!(result.recv_timeout(Duration::from_secs(5)).unwrap(), "the app accepted a queued open while quitting");
+    chooser.eval("window.__TAURI_INTERNALS__.invoke('quit_app')").unwrap();
+    until(|| project_dialog(app, FORCE_TITLE, None));
+    screenshot(&held_window, "app-quit-force-project", "true");
+    assert!(project_dialog(app, FORCE_TITLE, Some(gtk::ResponseType::Reject)));
+    assert!(sockets[0].exists(), "the held project released its ownership before cleanup");
+    // WebKit's children close their inherited test pipes after the app returns.
+    fs::write(case_dir.join("web-processes"), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+    drop(listener);
+    release.send(()).unwrap();
 }
 
 fn reopen_with_wait_hook(app: &tauri::AppHandle, root: &Path, label: &'static str, hook: impl FnOnce() + Send + 'static) -> (WebviewWindow, Lifecycle) {
+    let (window, lifecycle) = open_with_wait_hook(app, root, label, hook);
+    until(|| {
+        if let Some(view) = lifecycle.view().filter(|view| view.id != 0) {
+            let choice = view.choices.iter().find(|choice| matches!(choice.code, "claude" | "shared" | "skip")).unwrap();
+            lifecycle.answer(view.id, choice.code).unwrap();
+        }
+        matches!(lifecycle.lock().phase, Phase::Running | Phase::Stopped)
+    });
+    (window, lifecycle)
+}
+
+fn open_with_wait_hook(app: &tauri::AppHandle, root: &Path, label: &'static str, hook: impl FnOnce() + Send + 'static) -> (WebviewWindow, Lifecycle) {
     let (send, receive) = channel();
     let ui = app.clone();
     let root = root.to_owned();
@@ -516,15 +570,7 @@ fn reopen_with_wait_hook(app: &tauri::AppHandle, root: &Path, label: &'static st
         send.send((window, lifecycle)).unwrap();
     })
     .unwrap();
-    let (window, lifecycle) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
-    until(|| {
-        if let Some(view) = lifecycle.view().filter(|view| view.id != 0) {
-            let choice = view.choices.iter().find(|choice| matches!(choice.code, "claude" | "shared" | "skip")).unwrap();
-            lifecycle.answer(view.id, choice.code).unwrap();
-        }
-        matches!(lifecycle.lock().phase, Phase::Running | Phase::Stopped)
-    });
-    (window, lifecycle)
+    receive.recv_timeout(Duration::from_secs(5)).unwrap()
 }
 
 fn reopen(app: &tauri::AppHandle, root: &Path) {

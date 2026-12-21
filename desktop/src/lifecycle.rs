@@ -137,13 +137,21 @@ impl Lifecycle {
         }
     }
 
-    fn request_force(&self, window: &WebviewWindow) {
+    pub(crate) fn request_force(&self, window: &WebviewWindow) -> bool {
         {
             let mut state = self.lock();
-            if state.phase != Phase::Stopping || state.stopped.is_some() || state.force_dialog || state.control.is_none() {
-                return;
+            if state.phase != Phase::Stopping || state.stopped.is_some() || state.control.is_none() {
+                return false;
+            }
+            if state.force_dialog {
+                return true;
             }
             state.force_dialog = true;
+        }
+        if let Some(projects) = window.try_state::<Projects>()
+            && let Err(error) = projects.show_if_hidden(window)
+        {
+            eprintln!("Could not show the Collab project window: {error}");
         }
         let lifecycle = self.clone();
         close_dialog(window, FORCE_TITLE, FORCE_MESSAGE, &[DialogChoice::Force], move |choice| {
@@ -151,6 +159,7 @@ impl Lifecycle {
                 control.force_stop();
             }
         });
+        true
     }
 
     fn finish_force_dialog(&self, choice: DialogChoice) -> Option<Control> {
@@ -326,15 +335,14 @@ impl Lifecycle {
 
     fn finish(&self, window: &WebviewWindow, result: io::Result<End>) {
         transport::file_event(window, FileEvent::Close);
-        release_project(window);
-        let close = {
+        let (quitting, close) = {
             let mut state = self.lock();
             let quitting = window.try_state::<Projects>().is_some_and(|projects| projects.quitting());
             state.control = None;
             state.pending = None;
             state.force_dialog = false;
             let timed_out = result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
-            let close = quitting || matches!(result, Ok(End::Close));
+            let close = matches!(result, Ok(End::Close));
             if quitting
                 && timed_out
                 && let Err(error) = &result
@@ -347,19 +355,25 @@ impl Lifecycle {
                 Ok(End::Close) => "The project is no longer running.".into(),
                 Err(error) => error.to_string(),
             }));
-            close
+            (quitting, close)
         };
-        if close {
-            close_window(window);
-        } else {
-            show_stopped(window);
+        if quitting {
+            transport::retire(window);
+        }
+        release_project(window);
+        if !quitting {
+            if close {
+                close_window(window);
+            } else {
+                show_stopped(window);
+            }
         }
     }
 }
 
 fn release_project(window: &WebviewWindow) {
     if let Some(projects) = window.try_state::<Projects>() {
-        projects.release(window.label());
+        projects.release(window);
     }
 }
 
