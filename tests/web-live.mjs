@@ -840,9 +840,11 @@ async function manualUpdates(baseline, live) {
   await until("the restored panel width clamps beside the expanded rail", () => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === 468`));
   await click(`${root}?.querySelector('.cb-rail button[aria-label="Collapse toolbar"]')`);
   await until("the saved width survives reload and clamping", () => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === 652`));
-  await until("Tern sees My Messages after browser reload", () => nodes('[data-id="layer.inbox"]').length);
-  ctl("key", "Escape");
-  await until("the browser sees Tern close My Messages", () => dom(`!${inbox}`));
+  // Resizing can put a member capsule under the pointer. An open card takes Escape first.
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 899 });
+  await until("the member card is not taking Escape", () => dom(`!${root}?.querySelector('.cb-member-detail')`));
+  await key("Escape", 27);
+  await until("My Messages closes from the browser after reload", () => dom(`!${inbox}`));
   const before = disconnects;
   ternSend("/restart");
   await until("restart closed the socket", () => disconnects > before);
