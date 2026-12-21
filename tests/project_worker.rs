@@ -33,8 +33,12 @@ impl Fixture {
         let paths = Paths::for_dir(&root).unwrap();
         let data = home.join("project").join(paths.data.file_name().unwrap());
         if existing {
-            for args in [&["init", "-q"][..], &["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Start"]]
-            {
+            for args in [
+                &["init", "-q"][..],
+                &["config", "--local", "user.name", "Fixture"],
+                &["config", "--local", "user.email", "test@example.invalid"],
+                &["-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "Start"],
+            ] {
                 assert!(Command::new("git").args(args).current_dir(&root).env("GIT_CONFIG_NOSYSTEM", "1").env("HOME", &home).status().unwrap().success());
             }
             fs::create_dir_all(&data).unwrap();
@@ -231,6 +235,34 @@ fn project_child_draws_missing_git_before_first_commit() {
     assert_eq!(child.outcome(), 0);
     assert!(child.status().success());
     assert!(!fixture.data.join("db").exists());
+}
+
+#[test]
+fn an_existing_project_with_no_git_identity_waits_for_the_page() {
+    let fixture = Fixture::new(true);
+    for key in ["user.name", "user.email"] {
+        assert!(Command::new("git").current_dir(&fixture.root).args(["config", "--local", "--unset", key]).status().unwrap().success());
+    }
+    let mut command = fixture.command();
+    command.env("GIT_CONFIG_GLOBAL", fixture.home.join("gitconfig"));
+    for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"] {
+        command.env_remove(key);
+    }
+    let mut child = Project::start_with(command);
+    child.until(|record| {
+        assert_ne!(record.kind, Kind::Running);
+        record.kind == Kind::StartupPending
+    });
+    child.attach(1);
+    child.until(|record| {
+        assert_ne!(record.kind, Kind::Running);
+        record.kind == Kind::Frame && record.page == 1 && contains(&record.body, "start.git-identity") && contains(&record.body, "all your repositories")
+    });
+    child.stop();
+    assert_eq!(child.outcome(), 0);
+    assert!(child.status().success());
+    assert!(!fixture.data.join("db").exists());
+    assert!(!fixture.home.join("gitconfig").exists());
 }
 
 #[test]

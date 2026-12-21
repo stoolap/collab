@@ -35,6 +35,7 @@ impl std::ops::DerefMut for TerminalApp {
 pub(super) const DRIVER: session::TerminalDriver = session::TerminalDriver {
     setup: setup_terminal::run,
     first_commit: nocommit_terminal::ask,
+    git_identity: nocommit_terminal::ask_identity,
     trust: trust_terminal::ask,
     input: |tx| {
         // Ask before the key reader starts, or it will take the answer.

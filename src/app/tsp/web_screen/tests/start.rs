@@ -140,6 +140,50 @@ fn one_page_answers_each_step_and_goes_on_to_the_group() {
 }
 
 #[test]
+fn a_first_commit_waits_for_git_identity_from_the_page() {
+    let (_tmp, paths) = paths();
+    // SAFETY: Nextest runs this fixture in its own process. Save can only
+    // write this test profile, never the person's Git configuration.
+    unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", paths.data.join("gitconfig"));
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        for key in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"] {
+            std::env::remove_var(key);
+        }
+    }
+    for key in ["user.name", "user.email"] {
+        assert!(Command::new("git").current_dir(&paths.root).args(["config", "--unset", key]).status().unwrap().success());
+    }
+    let prepared = prepared(&paths);
+    let control = prepared.control();
+    let running = thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || prepared.start(InstanceScreen::Page).and_then(Instance::wait).map(|outcome| outcome.restart))
+        .unwrap();
+    let page = Page::attach(&control);
+    let commit = page.frame_with(CREATE);
+    page.ack(&commit);
+    page.click(&commit, CREATE);
+    let identity = page.frame_with("main.identity.body.actions.confirm");
+    assert_eq!(identity["sf"], "start.git-identity");
+    assert!(!has_commit(&paths));
+    page.ack(&identity);
+    for (i, text) in ["Page Person", "page@example.invalid"].into_iter().enumerate() {
+        let id = format!("main.identity.body.field{i}.input");
+        page.event(json!({"ev":"focus","sf":identity["sf"],"id":id}));
+        page.event(json!({"ev":"edit","sf":identity["sf"],"id":id,"from":0,"to":0,"text":text,"cursor":text.len(),"len":0}));
+        page.ack(&page.frame_with(text));
+    }
+    page.click(&identity, "main.identity.body.actions.confirm");
+    page.frame_with(TRUST);
+    assert!(has_commit(&paths));
+    let log = Command::new("git").current_dir(&paths.root).args(["log", "-1", "--format=%an <%ae>"]).output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&log.stdout).trim(), "Page Person <page@example.invalid>");
+    control.stop();
+    assert_eq!(running.join().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+}
+
+#[test]
 fn a_stop_ends_a_step_that_waits_with_and_without_a_page() {
     for attached in [false, true] {
         let (_tmp, paths) = paths();
@@ -161,7 +205,9 @@ fn a_reload_draws_the_first_commit_whole_and_the_old_page_answers_nothing() {
     let (_tmp, paths) = paths();
     let inbox = WebScreenInbox::default();
     let at = paths.clone();
-    let (stop, running) = step(&inbox, "start.first-commit", move |screen| nocommit::show(&at, nocommit::Missing::Commit, screen));
+    let (stop, running) = step(&inbox, "start.first-commit", move |screen| {
+        nocommit::show(&at, nocommit::Missing::Commit, nocommit::CommitMode::AskWithoutIdentity, screen).map(|next| next == nocommit::Next::Go)
+    });
     let old = Page::open(&inbox);
     let first = old.frame_with(CREATE);
     old.ack(&first);

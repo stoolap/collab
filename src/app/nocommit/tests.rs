@@ -1,16 +1,26 @@
 use super::*;
 use crate::tui::nocommit_terminal::terminal_lines;
 
+fn choose(
+    paths: &Paths,
+    missing: Missing,
+    stop: &AtomicBool,
+    show: impl FnMut(&Shown) -> io::Result<()>,
+    input: impl FnMut() -> io::Result<Option<Action>>,
+) -> io::Result<bool> {
+    super::choose(paths, missing, CommitMode::AskWithoutIdentity, stop, show, input).map(|next| next == Next::Go)
+}
+
 /// The question for a directory with no repository, for the screen corpus.
 pub(in crate::app) fn record_first_commit(session: &mut tern_sdk::Session<Msg>) {
     let root = Path::new("/work/customers/northwind/warehouse-inventory-service").to_owned();
     let paths = Paths::new(root, Path::new("/work/sock").to_owned());
-    assert!(!show(&paths, Missing::Repository, StartScreen::tern(session, "collab")).unwrap());
+    assert_eq!(show(&paths, Missing::Repository, CommitMode::Ask, StartScreen::tern(session, "collab")).unwrap(), Next::Exit);
 }
 
 pub(in crate::app) fn record_missing_git(session: &mut tern_sdk::Session<Msg>) {
     let paths = Paths::new("/work/customers/northwind/warehouse-inventory-service".into(), "/work/sock".into());
-    assert!(!show(&paths, Missing::Git, StartScreen::tern(session, "collab")).unwrap());
+    assert_eq!(show(&paths, Missing::Git, CommitMode::Ask, StartScreen::tern(session, "collab")).unwrap(), Next::Exit);
 }
 
 /// Held while a test's git reads the config it set: `cargo test` runs the
@@ -18,7 +28,7 @@ pub(in crate::app) fn record_missing_git(session: &mut tern_sdk::Session<Msg>) {
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A root and its data, git reading only `config` while the guard is held.
-fn root(config: &str) -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir, Paths) {
+pub(super) fn root(config: &str) -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir, Paths) {
     let env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let global = tmp.path().join("gitconfig");
@@ -41,7 +51,7 @@ fn root(config: &str) -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir,
 
 const NAMED: &str = "[user]\n\tname = T\n\temail = t@t\n[init]\n\tdefaultBranch = main\n";
 
-fn git_out(root: &Path, args: &[&str]) -> String {
+pub(super) fn git_out(root: &Path, args: &[&str]) -> String {
     let o = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
     assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
     String::from_utf8_lossy(&o.stdout).trim().to_owned()

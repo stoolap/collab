@@ -92,7 +92,8 @@ impl Input<'_> {
         }
     }
 
-    pub(super) fn first_commit(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
+    pub(super) fn first_commit(&self, paths: &Paths, mut session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
+        use nocommit::{CommitMode, Missing, Next};
         let missing = match self.stop() {
             Some(stop) => nocommit::needed_stoppable(paths, stop)?,
             None => {
@@ -100,24 +101,57 @@ impl Input<'_> {
                 nocommit::needed_stoppable(paths, interrupt.flag())?
             }
         };
-        let Some(missing) = missing else { return Ok(true) };
+        if let Self::Values { decisions, stop } = self {
+            // The outgoing desktop shell does not own these screens.
+            let Some(missing @ (Missing::Commit | Missing::Repository)) = missing else { return Ok(true) };
+            let choice = decisions.first_commit.ok_or_else(|| NeedsDecision::FirstCommit(missing).error())?;
+            return nocommit::apply(paths, missing, choice, stop);
+        }
+        let next = match missing {
+            Some(missing) => self.commit_screen(paths, missing, CommitMode::Ask, session.as_deref_mut())?,
+            None => Next::Go,
+        };
+        match next {
+            Next::Exit => Ok(false),
+            Next::Go => self.git_identity(paths, false, session),
+            Next::VerifyIdentity(missing) => {
+                if !self.git_identity(paths, true, session.as_deref_mut())? {
+                    return Ok(false);
+                }
+                Ok(self.commit_screen(paths, missing, CommitMode::Create, session)? == Next::Go)
+            }
+        }
+    }
+
+    fn commit_screen(
+        &self,
+        paths: &Paths,
+        missing: FirstCommitMissing,
+        mode: nocommit::CommitMode,
+        session: Option<&mut Session<tsp::Msg>>,
+    ) -> io::Result<nocommit::Next> {
         match self {
             Self::Screen(terminal) => match session {
-                Some(session) => nocommit::show(paths, missing, StartScreen::tern(session, "collab")),
-                None => (terminal.first_commit)(paths, missing),
+                Some(session) => nocommit::show(paths, missing, mode, StartScreen::tern(session, "collab")),
+                None => (terminal.first_commit)(paths, missing, mode),
             },
-            Self::Values { decisions, stop } => {
-                // The outgoing desktop shell has no Git installer prompt.
-                if missing == nocommit::Missing::Git {
-                    return Ok(true);
-                }
-                let choice = decisions.first_commit.ok_or_else(|| NeedsDecision::FirstCommit(missing).error())?;
-                nocommit::apply(paths, missing, choice, stop)
-            }
+            Self::Values { .. } => Ok(nocommit::Next::Go),
             Self::Page { inbox, stop, pending } => {
                 pending.map_or(Ok(()), |notify| notify())?;
-                nocommit::show(paths, missing, StartScreen::page(inbox, stop, "collab", "start.first-commit"))
+                nocommit::show(paths, missing, mode, StartScreen::page(inbox, stop, "collab", "start.first-commit"))
             }
+        }
+    }
+
+    fn git_identity(&self, paths: &Paths, create: bool, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
+        use nocommit::identity;
+        match self {
+            Self::Screen(terminal) => match session {
+                Some(session) => identity::show(paths, create, StartScreen::tern(session, "collab"), None),
+                None => (terminal.git_identity)(paths, create),
+            },
+            Self::Values { .. } => Ok(true),
+            Self::Page { inbox, stop, pending } => identity::show(paths, create, StartScreen::page(inbox, stop, "collab", "start.git-identity"), *pending),
         }
     }
 

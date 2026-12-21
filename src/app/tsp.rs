@@ -391,6 +391,7 @@ pub(crate) enum Msg {
     Setup(setup::Action),
     /// The choice for a directory with no git commit, before the group opens.
     NoCommit(super::nocommit::Action),
+    GitIdentity(super::nocommit::identity::Action),
     /// The repository trust choice, before the group opens.
     Trust(super::trust::Action),
     SignIn(Provider),

@@ -1390,6 +1390,7 @@ fn sdk_web_screen_corpus() {
     save("setup", start_screen(&temp.path().join("setup"), crate::app::setup::record_setup), "collab.setup.rows");
     save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
     save("missing-git", start_screen(&temp.path().join("missing-git"), crate::app::nocommit::record_missing_git), "Check again");
+    save("git-identity", start_screen(&temp.path().join("git-identity"), crate::app::nocommit::identity::record), "Set your Git identity");
     save("trust", start_screen(&temp.path().join("trust"), |session| crate::app::trust::record_trust(session, false)), "Trust it only if");
     save("trust-details", start_screen(&temp.path().join("trust-details"), |session| crate::app::trust::record_trust(session, true)), "collab.trust.place");
     let mut suggestions = composer_suggestions_app();

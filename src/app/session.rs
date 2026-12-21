@@ -17,7 +17,8 @@ type RunTerminal = fn(App, Receiver<Ev>, &mut Option<server::Server>, &mut bool)
 
 pub(crate) struct TerminalDriver {
     pub setup: fn() -> io::Result<SetupDecision>,
-    pub first_commit: fn(&Paths, FirstCommitMissing) -> io::Result<bool>,
+    pub first_commit: fn(&Paths, FirstCommitMissing, nocommit::CommitMode) -> io::Result<nocommit::Next>,
+    pub git_identity: fn(&Paths, bool) -> io::Result<bool>,
     pub trust: fn(&Paths, TrustReview) -> io::Result<bool>,
     pub input: fn(Sender<Ev>) -> io::Result<bool>,
     pub title: fn(&str),

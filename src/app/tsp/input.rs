@@ -279,7 +279,7 @@ impl App {
         }
         let mut focus_editor = false;
         match m {
-            Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
+            Msg::Setup(_) | Msg::NoCommit(_) | Msg::GitIdentity(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
             Msg::NewBrowserCode if !self.surface.browser => self.renew_browser_code(),
             Msg::CloseBrowserInvite if !self.surface.browser => {
                 if let Some(link) = &mut self.commands.web {

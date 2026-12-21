@@ -91,7 +91,12 @@ fn test_command(stage: &str) -> Command {
 
 fn round_trip(dir: &Path, cli: &Path, stage: &str) {
     let project = dir.join("project");
-    for args in [&["init", "-q"][..], &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "Start"]] {
+    for args in [
+        &["init", "-q"][..],
+        &["config", "--local", "user.name", "Fixture"],
+        &["config", "--local", "user.email", "fixture@example.invalid"],
+        &["-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "Start"],
+    ] {
         assert!(Command::new("git").args(args).status().unwrap().success());
     }
     let paths = Paths::near(&project).unwrap();

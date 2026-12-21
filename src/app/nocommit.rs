@@ -34,6 +34,8 @@ use crate::platform::git as platform_git;
 use crate::platform::paths::{Paths, SHARED};
 use crate::platform::proc;
 
+pub(crate) mod identity;
+
 pub(crate) const TICK: Duration = Duration::from_millis(50);
 const CANCELLED: &str = "Cancelled.";
 
@@ -205,6 +207,10 @@ fn run_git(cmd: &mut Command, stop: &AtomicBool) -> io::Result<(ExitStatus, Stri
 /// signs it as the person set. A first commit already there, made before or
 /// while this runs, stays as it is: none is made over it.
 fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), String> {
+    if !platform_git::apple_tools_available(&|| stop.load(Ordering::Relaxed)) {
+        check_stop(stop).map_err(|_| CANCELLED.to_owned())?;
+        return Err("Git is not available.".into());
+    }
     if missing == Missing::Repository {
         git(root, &["init", "-q"], stop)?;
     }
@@ -216,7 +222,8 @@ fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), 
     // commit-tree signs only when told to, unlike commit
     // a setting git cannot read is said, not taken as no signature
     let sign = git(root, &["config", "--type=bool", "--default=false", "--get", "commit.gpgSign"], stop)? == "true";
-    let commit = git(root, &[&["commit-tree", &tree, "-m", "Initial commit"][..], if sign { &["-S"] } else { &[] }].concat(), stop)?;
+    let commit =
+        git(root, &[&["-c", "user.useConfigOnly=true", "commit-tree", &tree, "-m", "Initial commit"][..], if sign { &["-S"] } else { &[] }].concat(), stop)?;
     // the empty old value: written only while HEAD has no commit
     match git(root, &["update-ref", "HEAD", &commit, ""], stop) {
         Err(_) if head() => Ok(()),
@@ -239,14 +246,14 @@ pub(super) fn apply(paths: &Paths, missing: Missing, decision: Decision, stop: &
 }
 
 /// A start screen command. On drop, stop the command and wait for it.
-struct Work {
+struct Work<T> {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
-    result: Receiver<io::Result<Outcome>>,
+    result: Receiver<io::Result<T>>,
 }
 
-impl Work {
-    fn start(run: impl FnOnce(&AtomicBool) -> io::Result<Outcome> + Send + 'static) -> io::Result<Self> {
+impl<T: Send + 'static> Work<T> {
+    fn start(run: impl FnOnce(&AtomicBool) -> io::Result<T> + Send + 'static) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (send, result) = std::sync::mpsc::channel();
         let check = Arc::clone(&stop);
@@ -257,7 +264,7 @@ impl Work {
     }
 }
 
-impl Drop for Work {
+impl<T> Drop for Work<T> {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
@@ -311,19 +318,36 @@ impl Shown<'_> {
     }
 }
 
-/// The front ends share the choice: true to go on, false to exit. `stop`
-/// ends a git that runs between frames with an `Interrupted` error.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Next {
+    Go,
+    Exit,
+    VerifyIdentity(Missing),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum CommitMode {
+    Ask,
+    Create,
+    #[cfg(test)]
+    AskWithoutIdentity,
+}
+
+/// The first choice hands off to the identity step before writing a commit.
+/// Once verified, start the commit and keep its progress cancellable.
 pub(crate) fn choose(
     paths: &Paths,
     mut missing: Missing,
+    mode: CommitMode,
     stop: &AtomicBool,
     mut show: impl FnMut(&Shown) -> io::Result<()>,
     mut input: impl FnMut() -> io::Result<Option<Action>>,
-) -> io::Result<bool> {
-    let mut making: Option<Work> = None;
+) -> io::Result<Next> {
+    let mut making: Option<Work<Outcome>> = None;
     let mut error: Option<String> = None;
-    let mut has_files = untracked(&paths.root, missing, stop)?;
+    let mut has_files = mode != CommitMode::Create && untracked(&paths.root, missing, stop)?;
     let mut dirty = true;
+    let mut create = mode == CommitMode::Create;
     loop {
         check_stop(stop)?;
         if let Some(m) = &making {
@@ -333,8 +357,8 @@ pub(crate) fn choose(
                 Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("The command stopped."))),
             };
             match done {
-                Some(Ok(Outcome::Commit(go))) => return Ok(go),
-                Some(Ok(Outcome::Probe(None))) => return Ok(true),
+                Some(Ok(Outcome::Commit(go))) => return Ok(if go { Next::Go } else { Next::Exit }),
+                Some(Ok(Outcome::Probe(None))) => return Ok(Next::Go),
                 Some(done) => {
                     making = None;
                     match done {
@@ -354,15 +378,15 @@ pub(crate) fn choose(
                 None => {}
             }
         }
-        if dirty {
+        if dirty && !create {
             let root = paths.root.as_path();
             show(&Shown { root, missing, untracked: has_files, making: making.is_some(), error: error.as_deref() })?;
             dirty = false;
         }
-        let Some(action) = input()? else { continue };
+        let Some(action) = (if std::mem::take(&mut create) { Some(Action::Create) } else { input()? }) else { continue };
         dirty = true;
         match action {
-            Action::Exit => return Ok(false),
+            Action::Exit => return Ok(Next::Exit),
             Action::Cancel if making.is_some() => {
                 making = None;
                 error = Some(CANCELLED.into());
@@ -370,7 +394,8 @@ pub(crate) fn choose(
                     missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
                 }
             }
-            Action::Cancel => return Ok(false),
+            Action::Cancel => return Ok(Next::Exit),
+            Action::Create if mode == CommitMode::Ask && making.is_none() && missing != Missing::Git => return Ok(Next::VerifyIdentity(missing)),
             Action::Create if making.is_none() && missing != Missing::Git => {
                 error = None;
                 let paths = paths.clone();
@@ -387,7 +412,7 @@ pub(crate) fn choose(
                     making = Some(Work::start(move |stop| install(installer, stop))?);
                 }
             }
-            Action::Shared if making.is_none() => return apply(paths, missing, Decision::Shared, stop),
+            Action::Shared if making.is_none() => return apply(paths, missing, Decision::Shared, stop).map(|_| Next::Go),
             _ => {}
         }
     }
@@ -423,7 +448,7 @@ pub(crate) fn key_action(command: &mut StopCommand, key: KeyEvent) -> Option<Act
     }
 }
 
-pub(super) fn show(paths: &Paths, missing: Missing, screen: StartScreen<'_>) -> io::Result<bool> {
+pub(super) fn show(paths: &Paths, missing: Missing, mode: CommitMode, screen: StartScreen<'_>) -> io::Result<Next> {
     use super::tsp::{brand, buttons_row, keyed};
     let never = AtomicBool::new(false);
     let stop = screen.stop().unwrap_or(&never);
@@ -432,6 +457,7 @@ pub(super) fn show(paths: &Paths, missing: Missing, screen: StartScreen<'_>) -> 
     let result = choose(
         paths,
         missing,
+        mode,
         stop,
         |shown| {
             let view = |head: &Head| {

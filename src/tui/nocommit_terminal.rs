@@ -35,7 +35,7 @@ pub(crate) fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
 
 /// Asks, before the first member starts, when the root has no commit.
 /// True to go on: the commit is made, or the members share the root.
-pub(in crate::tui) fn ask(paths: &Paths, missing: Missing) -> io::Result<bool> {
+pub(in crate::tui) fn ask(paths: &Paths, missing: Missing, mode: CommitMode) -> io::Result<Next> {
     let mut term = ratatui::try_init()?;
     let mut out = io::stdout();
     let mut command = StopCommand::default();
@@ -43,6 +43,7 @@ pub(in crate::tui) fn ask(paths: &Paths, missing: Missing) -> io::Result<bool> {
         choose(
             paths,
             missing,
+            mode,
             &AtomicBool::new(false),
             |shown| {
                 term.draw(|f| {
@@ -66,4 +67,70 @@ pub(in crate::tui) fn ask(paths: &Paths, missing: Missing) -> io::Result<bool> {
     let paste = crossterm::execute!(out, event::DisableBracketedPaste);
     let restored = ratatui::try_restore();
     result.and_then(|go| paste.and(restored).map(|()| go))
+}
+
+pub(crate) fn identity_lines(form: &identity::Form) -> Vec<Line<'static>> {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let mut lines = vec![Line::styled(identity::TITLE, bold).centered(), Line::default()];
+    if form.busy() {
+        lines.push(identity::WAIT.into());
+    } else {
+        lines.extend([identity::SCOPE.into(), Line::default()]);
+        for (i, label, field) in form.fields() {
+            let editing = i == form.selected();
+            let cursor = if editing { "›" } else { " " };
+            let (before, after) = field.text().split_at(field.cursor());
+            let caret = if editing { "│" } else { "" };
+            lines.push(Line::styled(format!("{cursor} {label}: {before}{caret}{after}"), if editing { bold } else { Style::default() }));
+        }
+        if let Some(note) = form.note() {
+            lines.push(Line::styled(note.to_owned(), Style::default().fg(Color::Red)));
+        }
+        lines.push(Line::default());
+        let confirm = if form.check_only() { "Enter  Check again" } else { "Enter  Save" };
+        let tab = if form.fields().count() == 2 { "Tab  Next     " } else { "" };
+        lines.push(Line::from(format!("{tab}{confirm}    Esc  Exit")).centered());
+        return lines;
+    }
+    lines.push(Line::from("Esc  Exit").centered());
+    lines
+}
+
+pub(in crate::tui) fn ask_identity(paths: &Paths, create: bool) -> io::Result<bool> {
+    let mut term = None;
+    let mut out = io::stdout();
+    let interrupt = crate::platform::proc::Interrupt::catch();
+    let result = identity::choose(
+        &paths.root,
+        create,
+        interrupt.flag(),
+        |form| {
+            if term.is_none() {
+                term = Some(ratatui::try_init()?);
+                crossterm::execute!(out, event::EnableBracketedPaste)?;
+            }
+            if let Some(term) = term.as_mut() {
+                term.draw(|f| f.render_widget(setup_terminal::branded(identity_lines(form)), f.area()))?;
+            }
+            Ok(())
+        },
+        || {
+            if !event::poll(TICK)? {
+                return Ok(None);
+            }
+            Ok(match event::read()? {
+                Event::Key(key) => terminal_key(key).map(identity::Action::Key),
+                Event::Paste(text) => Some(identity::Action::Paste(text)),
+                Event::Resize(..) => Some(identity::Action::Redraw),
+                _ => None,
+            })
+        },
+    );
+    if term.is_some() {
+        let paste = crossterm::execute!(out, event::DisableBracketedPaste);
+        let restored = ratatui::try_restore();
+        result.and_then(|go| paste.and(restored).map(|()| go))
+    } else {
+        result
+    }
 }
