@@ -7,7 +7,7 @@ use crate::{
 #[test]
 #[ignore = "local sign-in frame measurement"]
 fn sign_in_choice_cost() {
-    let window = Window::new(Provider::Codex);
+    let window = Window::new(Provider::Codex, false);
     let draw = || std::hint::black_box(window.tern(&["ann", "bob"], |_| ()));
     drop(draw());
     let n: u64 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(12_000);
@@ -83,7 +83,7 @@ fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
 
 #[test]
 fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_after_the_mask() {
-    let mut window = Window::new(Provider::Codex);
+    let mut window = Window::new(Provider::Codex, false);
     window.opens_here = true;
     assert!(!window.shows_field());
     window.act(Action::ApiKey);
@@ -102,7 +102,7 @@ fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_af
     assert!(!tree.to_string().contains("sk-fake"));
     assert_eq!(window.input, format!("{secret}x"));
 
-    let mut window = Window::new(Provider::Codex);
+    let mut window = Window::new(Provider::Codex, false);
     window.address = Some(("http://127.0.0.1:1455/authorize".into(), 1455));
     window.paste("http://127.0.0.1:1455/auth/callback?state=test&code=HIDDEN".into());
     let tree = window.tern(&[], |_| ()).to_json();
@@ -115,7 +115,7 @@ fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_af
 
 #[test]
 fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
-    let mut window = Window::new(Provider::Codex);
+    let mut window = Window::new(Provider::Codex, false);
     window.opens_here = true;
     window.act(Action::ApiKey);
     window.paste("x".repeat(MAX_ADDRESS - 2));
@@ -200,7 +200,7 @@ fn a_return_address_pasted_as_keys_arrives_whole() {
 fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
     for width in [40, 200] {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
-        let mut window = Window::first_member(Provider::Codex);
+        let mut window = Window::first_member(Provider::Codex, false);
         for api_key in [false, true] {
             window.api_key = api_key;
             let mut cancel = None;
@@ -372,7 +372,7 @@ fn a_late_multiline_return_address_does_not_reach_the_composer_or_history() {
 
 #[test]
 fn frame_changes_on_worker_progress_input_and_timer() {
-    let mut window = Window::first_member(Provider::Codex);
+    let mut window = Window::first_member(Provider::Codex, false);
     let (send, events) = mpsc::channel();
     let (paste, _receive) = mpsc::channel();
     window.worker = Some(Worker { paste, events, stop: Arc::new(AtomicBool::new(false)) });
@@ -397,7 +397,7 @@ fn frame_changes_on_worker_progress_input_and_timer() {
 #[test]
 fn only_a_return_address_s_start_shows_and_a_paste_in_parts_is_whole() {
     // A code alone, a user name or another host shows as • only
-    let mut w = Window::new(Provider::Codex);
+    let mut w = Window::new(Provider::Codex, false);
     w.address = Some(("http://127.0.0.1:1/authorize".into(), 1455));
     let shown = |w: &mut Window, text: &str| {
         w.input.clear();
@@ -430,7 +430,7 @@ fn only_a_return_address_s_start_shows_and_a_paste_in_parts_is_whole() {
 
 #[test]
 fn the_first_screen_says_who_waits_why_and_what_comes() {
-    let mut w = Window::new(Provider::Codex);
+    let mut w = Window::new(Provider::Codex, false);
     assert_eq!(
         w.before(&["test2"]),
         ["@test2 is waiting: the ChatGPT sign-in is missing.", "Your browser opens. After you sign in, collab continues the waiting message."]
@@ -448,7 +448,10 @@ fn the_first_screen_says_who_waits_why_and_what_comes() {
     w.opens_here = false;
     assert_eq!(w.before(&["ann"])[1], "To use an API key, close this window and enter /logout openai --chatgpt.");
     assert_eq!(w.steps(1455)[0], "1. Open the sign-in page or copy its link, then sign in in the browser.");
-    assert_eq!(Window::first_member(Provider::Codex).before(&[])[1], "Your browser opens the ChatGPT sign-in page.");
+    let terminal = Window::first_member(Provider::Codex, false);
+    let tern = Window::first_member(Provider::Codex, true);
+    assert_eq!(tern.before(&[])[1], "Then open the ChatGPT sign-in page.");
+    assert_eq!(terminal.before(&[])[1], "Your browser opens the ChatGPT sign-in page.");
 }
 
 /// The window says why it opened, from where it

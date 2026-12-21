@@ -178,6 +178,42 @@ fn a_plain_instance_starts_shows_its_first_frame_and_stops_without_a_terminal() 
     plain_run(&paths, || ());
 }
 
+#[test]
+fn two_plain_projects_keep_separate_logs_and_restore_the_caller() {
+    use std::io::Write;
+
+    let caller = tempfile::tempdir().unwrap();
+    let caller_log = crate::platform::log::Target::open(&caller.path().join("collab.log")).unwrap();
+    let _scope = caller_log.enter();
+    let (_a, a) = paths();
+    let (_b, b) = paths();
+    let (first, _) = start(&a);
+    let (second, _) = start(&b);
+    crate::log!("between start and wait");
+
+    for (paths, name) in [(&a, "bad/first"), (&b, "bad/second")] {
+        let mut conn = crate::runtime::ipc::connect(&paths.sock).unwrap();
+        writeln!(conn, "collab-hello {name}").unwrap();
+    }
+    let log = |data: &Path| fs::read_to_string(data.join("collab.log")).unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !log(&a.data).contains("bad/first") || !log(&b.data).contains("bad/second") {
+        assert!(Instant::now() < deadline, "a connection worker did not log to its project");
+        thread::sleep(Duration::from_millis(5));
+    }
+    second.stop().unwrap();
+    first.stop().unwrap();
+    crate::log!("after wait");
+
+    for (paths, other) in [(&a, "bad/second"), (&b, "bad/first")] {
+        let text = log(&paths.data);
+        assert!(!text.contains(other));
+        assert!(!text.contains("between start and wait"));
+        assert!(!text.contains("after wait"));
+    }
+    assert_eq!(log(caller.path()), "between start and wait\nafter wait\n");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_plain_instance_writes_nothing_to_stdout_or_stderr_and_catches_no_ctrl_c() {

@@ -447,9 +447,8 @@ fn returned_reply_fixture() {
     let mut app = conversation();
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
-    if let Some(log) = std::env::var_os("RETURNED_LOG") {
-        crate::platform::log::to_file(std::path::Path::new(&log)).unwrap();
-    }
+    let log = std::env::var_os("RETURNED_LOG").map(|log| crate::platform::log::Target::open(std::path::Path::new(&log)).unwrap());
+    let _scope = log.as_ref().map(|log| log.enter());
     let (session, frames) = connect_counted().expect("run in a Tern pane");
     app.surface.wire = frames;
     let (tx, rx) = mpsc::sync_channel(2);
@@ -601,7 +600,8 @@ fn a_key_after_a_hidden_report_draws_the_frame() {
     let mut app = conversation();
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("collab.log");
-    crate::platform::log::to_file(&log).unwrap();
+    let target = crate::platform::log::Target::open(&log).unwrap();
+    let _scope = target.enter();
     let ask = crate::runtime::agents::AgentEvent::Ask {
         request_id: "1".into(),
         tool: "Bash".into(),
@@ -750,7 +750,8 @@ fn terminal_error_logs_only_safe_diagnostics() {
     let mut app = conversation();
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("collab.log");
-    crate::platform::log::to_file(&log).unwrap();
+    let target = crate::platform::log::Target::open(&log).unwrap();
+    let _scope = target.enter();
     run(
         &mut app,
         true,
@@ -889,7 +890,8 @@ fn a_silent_wait_logs_a_stall_and_the_input_before_the_ack_that_ends_it() {
     let mut app = conversation();
     let dir = tempfile::tempdir().unwrap();
     let log = dir.path().join("collab.log");
-    crate::platform::log::to_file(&log).unwrap();
+    let target = crate::platform::log::Target::open(&log).unwrap();
+    let _scope = target.enter();
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
     let ev = |e: serde_json::Value| format!("\x1b_tsp;e;{e}\x1b\\").into_bytes();

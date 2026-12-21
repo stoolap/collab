@@ -741,10 +741,6 @@ pub(crate) fn k(n: u64) -> String {
 /// sign's two columns in it), the text in the normal colour, or in a
 /// language collab knows (`lang`) in its colours; a line around the change
 /// grey.
-pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>) -> Line<'static> {
-    diff_line_for(mark, l, w, lang, LIGHT.load(std::sync::atomic::Ordering::Relaxed))
-}
-
 pub(super) fn diff_line_for(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>, light: bool) -> Line<'static> {
     let (sign, bg, sign_fg) = match mark {
         Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
@@ -810,9 +806,6 @@ pub(super) const DEL_BG: Color = Color::Rgb(72, 24, 28);
 /// The same on a light terminal, where the text is dark.
 pub(super) const LIGHT_ADD_BG: Color = Color::Rgb(214, 244, 220);
 pub(super) const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
-
-/// Whether the terminal's background is light, asked as the screen starts.
-pub(super) static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) fn grounds_for(light: bool) -> (Color, Color) {
     if light { (LIGHT_ADD_BG, LIGHT_DEL_BG) } else { (ADD_BG, DEL_BG) }

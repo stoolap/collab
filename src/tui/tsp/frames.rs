@@ -512,7 +512,8 @@ mod tests {
     fn a_stall_writes_a_line_when_it_starts_and_one_when_it_ends() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("collab.log");
-        crate::platform::log::to_file(&log).unwrap();
+        let target = crate::platform::log::Target::open(&log).unwrap();
+        let _scope = target.enter();
         let lines = || std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
         let (peer, frames, mut s) = counted(1, None);
         let sf = s.open(SurfaceOptions::inline()).unwrap();
@@ -596,7 +597,8 @@ mod tests {
     fn acks_a_frame_behind_are_no_stall() {
         let dir = tempfile::tempdir().unwrap();
         let log = dir.path().join("collab.log");
-        crate::platform::log::to_file(&log).unwrap();
+        let target = crate::platform::log::Target::open(&log).unwrap();
+        let _scope = target.enter();
         let (frames, mut watch, start) = (Frames::default(), Watch::default(), Instant::now());
         for s in 1..20u32 {
             let at = start + STALL / 2 * s;

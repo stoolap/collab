@@ -168,7 +168,7 @@ impl Conn {
         let work = self.hub.question_call(&self.name);
         let stop = work.stop.clone();
         self.forwarding().push((key.clone(), stop.clone()));
-        let spawned = thread::Builder::new().name(if shots { "compare_shots" } else { "ask" }.into()).spawn(move || {
+        let spawned = crate::platform::log::spawn(thread::Builder::new().name(if shots { "compare_shots" } else { "ask" }.into()), move || {
             let mut previews = None;
             let (mut text, ok) = match conn.hub.admit() {
                 Some(_work) if shots => {
@@ -324,7 +324,7 @@ impl Conn {
         };
         self.forwarding().push((id.to_owned(), stop.clone()));
         let (conn, key, own) = (self.clone(), id.to_owned(), stop.clone());
-        let spawned = thread::Builder::new().name("mcp call".into()).spawn(move || {
+        let spawned = crate::platform::log::spawn(thread::Builder::new().name("mcp call".into()), move || {
             let work = conn.hub.admit();
             let (mut text, is_error, uncertain) = match &work {
                 Some(_work) => route.run(&conn.hub, &conn.session, &conn.data, conn.mcp.as_deref(), &conn.name, &full, input, &own),

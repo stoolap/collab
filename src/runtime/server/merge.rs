@@ -210,7 +210,7 @@ pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHan
         MergeNews::Ended { who, merged: Merged::Not(why) | Merged::Failed(why), .. } if !why.is_empty() => crate::log!("collab: merge @{who}: {why}"),
         MergeNews::Ended { .. } => {}
     })?;
-    thread::Builder::new().name("ready".into()).spawn(move || {
+    crate::platform::log::spawn(thread::Builder::new().name("ready".into()), move || {
         for p in rx {
             if p.author == SYSTEM
                 && p.kind == "ready"
@@ -267,7 +267,7 @@ impl Merges {
     pub fn start(hub: Arc<Hub>, paths: Paths, limit: Duration, news: impl Fn(MergeNews) + Send + 'static) -> io::Result<Merges> {
         let queue = Shared::default();
         let q = queue.clone();
-        thread::Builder::new().name("merge".into()).spawn(move || {
+        crate::platform::log::spawn(thread::Builder::new().name("merge".into()), move || {
             while let Some(job) = next(&q) {
                 let Some(_work) = hub.admit() else { break };
                 let (start, told) = (std::time::Instant::now(), std::cell::Cell::new(false));
@@ -351,7 +351,7 @@ pub(super) fn scratch_notice(hub: Arc<Hub>, data: &Path, who: &str, task: i64, s
         return;
     }
     let who = who.to_owned();
-    let _ = thread::Builder::new().name("scratch".into()).spawn(move || {
+    let _ = crate::platform::log::spawn(thread::Builder::new().name("scratch".into()), move || {
         let size = crate::platform::scratch::size(&dir, false, std::time::Instant::now() + SCRATCH_TIME, stopped);
         let Some(body) = scratch_body(&dir, size) else { return };
         let Some(_work) = hub.admit() else { return };

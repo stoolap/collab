@@ -203,7 +203,7 @@ impl App {
         let (hub, worker_stop, fallback) = (self.hub.clone(), stop.clone(), line.clone());
         // /stop @name and the close stop it with the side questions
         self.commands.side_runs.retain(|run| !run.thread.is_finished());
-        match thread::Builder::new().name("recap".into()).spawn(move || {
+        match crate::platform::log::spawn(thread::Builder::new().name("recap".into()), move || {
             let answer = run.run_until(hub.stop_flag(), &worker_stop, Some(Instant::now() + WAIT));
             let _ = tx.send(Ev::Recap(worker_stop, answer, fallback));
         }) {

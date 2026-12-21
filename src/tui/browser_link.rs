@@ -162,7 +162,7 @@ impl Link {
         let keep_serving = self.server.is_some();
         let skip = if automatic { [self.served_tree.clone(), self.tried_tree.clone()] } else { [None, None] };
         let (send, result) = mpsc::sync_channel(1);
-        let thread = std::thread::Builder::new().name("collab web build".into()).spawn(move || {
+        let thread = crate::platform::log::spawn(std::thread::Builder::new().name("collab web build".into()), move || {
             let _ = send.send(build(&data, keep_serving, skip, &|| signal.load(Ordering::Relaxed)));
             if let Some(wake) = wake {
                 let _ = wake.send(Ev::Redraw);

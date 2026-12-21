@@ -135,7 +135,7 @@ pub(crate) fn start_with_probe(
     let notices = notices.map(|(state, db, name)| NoticeSource { state, db, name, ix, events: events.clone() });
     let (tx, rx) = mpsc::channel();
     let incoming = tx.clone();
-    let worker = thread::Builder::new().name("acp".into()).spawn(move || {
+    let worker = crate::platform::log::spawn(thread::Builder::new().name("acp".into()), move || {
         let mut verified = probe.is_none();
         let mut emit = |event| {
             verified |= matches!(&event, AgentEvent::Session(_) | AgentEvent::SessionAt(_, _));
@@ -261,7 +261,7 @@ fn run_child(
         let stdout = child.stdout.take().ok_or_else(|| io::Error::other("ACP stdout is missing"))?;
         let (write, outgoing) = mpsc::channel::<Outgoing>();
         let tx = incoming.clone();
-        thread::Builder::new().name("acp-write".into()).spawn(move || {
+        crate::platform::log::spawn(thread::Builder::new().name("acp-write".into()), move || {
             let mut stdin = BufWriter::new(stdin);
             let mut notices = source.and_then(|NoticeSource { state, db, name, ix, events }| match crate::store::Session::new(db) {
                 Ok(store) => Some((AcpNotices::new(state, store, &name), ix, events)),
@@ -284,7 +284,7 @@ fn run_child(
             }
         })?;
         let tx = incoming.clone();
-        thread::Builder::new().name("acp-read".into()).spawn(move || {
+        crate::platform::log::spawn(thread::Builder::new().name("acp-read".into()), move || {
             let end = match read_frames(stdout, &tx) {
                 Ok(()) => Input::Eof,
                 Err(error) => Input::ReadFailed(error),

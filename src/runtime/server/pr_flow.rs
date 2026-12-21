@@ -52,7 +52,7 @@ pub(super) fn start(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHandl
     let (send, recv) = mpsc::sync_channel(1);
     let _ = hub.pr_poll.send.set(send);
     hub.pr_poll.wake(true);
-    thread::Builder::new().name("pr-poll".into()).spawn(move || poll(&hub, &paths, &recv))
+    crate::platform::log::spawn(thread::Builder::new().name("pr-poll".into()), move || poll(&hub, &paths, &recv))
 }
 
 #[derive(Default)]

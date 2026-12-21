@@ -212,7 +212,7 @@ fn each_key_does_what_its_row_or_button_says() {
 
 #[test]
 fn a_row_that_is_not_ready_opens_its_next_step() {
-    let next = |route: Route| match route.open() {
+    let next = |route: Route| match route.open(false) {
         Continue(Step::Next(text)) => text,
         _ => panic!("expected a next step"),
     };
@@ -222,9 +222,9 @@ fn a_row_that_is_not_ready_opens_its_next_step() {
     assert_eq!(next(Route::Antigravity(AgyStatus::Missing)), format!("Install Antigravity: {AGY_INSTALL_URL}"));
     assert_eq!(next(Route::Antigravity(AgyStatus::SignInRequired)), "Run agy login in another terminal.");
     assert_eq!(next(Route::Antigravity(AgyStatus::Unknown)), "Run agy login --status in another terminal.");
-    assert!(matches!(Route::Claude(ClaudeStatus::Ready).open(), Break(Start::Claude)));
+    assert!(matches!(Route::Claude(ClaudeStatus::Ready).open(false), Break(Start::Claude)));
     for openai in [Access::Missing, Access::Unavailable] {
-        assert!(matches!(Route::Provider(Provider::Codex, openai).open(), Continue(Step::SignIn(_))));
+        assert!(matches!(Route::Provider(Provider::Codex, openai).open(false), Continue(Step::SignIn(_))));
     }
 }
 
@@ -235,6 +235,7 @@ fn drive(check: fn(&AtomicBool) -> Vec<Route>, actions: Vec<Action>) -> (Start, 
     let shown = std::cell::RefCell::new(Vec::new());
     let mut actions = actions.into_iter();
     let start = choose(
+        false,
         false,
         check,
         Duration::ZERO,
@@ -312,7 +313,7 @@ fn a_failed_start_retries_the_sign_in() {
 #[test]
 fn timed_out_sign_in_retries_sign_in_not_models() {
     let provider = Provider::Codex;
-    let mut window = signin::Window::first_member(provider);
+    let mut window = signin::Window::first_member(provider, false);
     window.expire();
     let mut step = Step::SignIn(window);
     let mut frame = SignInFrame::default();
@@ -320,14 +321,14 @@ fn timed_out_sign_in_retries_sign_in_not_models() {
     assert_eq!(frame.poll(&mut step), (true, None));
     let Step::Error(retry, message) = &step else { panic!("expected sign-in timeout") };
     assert_eq!(message, "Sign-in timed out.");
-    step = retry.start();
+    step = retry.start(false);
     assert!(matches!(step, Step::SignIn(_)));
     assert_eq!(frame.poll(&mut step), (true, None));
 }
 
 #[test]
 fn idle_sign_in_does_not_request_another_frame() {
-    let mut step = Step::SignIn(signin::Window::first_member(Provider::Codex));
+    let mut step = Step::SignIn(signin::Window::first_member(Provider::Codex, false));
     let mut frame = SignInFrame::default();
     assert_eq!(frame.poll(&mut step), (true, None));
     for _ in 0..200 {
@@ -367,18 +368,18 @@ fn setup_selects_the_catalog_of_the_local_credential() {
     std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["gpt-6.2-sol","gpt-5.4-mini"]}"#).unwrap();
     let picker = provider.api_catalog().unwrap();
     assert_eq!(picker, ["gpt-5.4-mini", "gpt-6.2-sol"]);
-    assert!(matches!(provider.access().start(provider), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
+    assert!(matches!(provider.access().start(provider, false), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
     // a sign-in with that key ends: it starts, and the rows learn the key
     let mut rows = none_ready();
-    assert!(matches!(after_sign_in(provider, true, Some(&mut rows)), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
+    assert!(matches!(after_sign_in(provider, true, Some(&mut rows), false), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
     assert!(rows[2].ready(), "{}", rows[2].status());
     TEST_ENV.set(Some("test-env-key".to_owned()));
-    assert!(matches!(provider.access().start(provider), Continue(Step::Error(Retry::SignIn(_), _))));
+    assert!(matches!(provider.access().start(provider, false), Continue(Step::Error(Retry::SignIn(_), _))));
     assert!(matches!(api_start(provider, Some(&[])), Continue(Step::Error(Retry::SignIn(_), _))));
     sign_in_fake(home.path());
     assert!(matches!(provider.access(), Access::Plan));
     sign_out_fake(home.path(), false);
-    assert!(matches!(provider.access().start(provider), Continue(Step::SignIn(_))));
+    assert!(matches!(provider.access().start(provider, false), Continue(Step::SignIn(_))));
     TEST_ENV.set(None);
     HOME.set(None);
 }

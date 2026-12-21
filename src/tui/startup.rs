@@ -118,10 +118,12 @@ pub(super) struct Starting(pub(super) Option<server::Server>);
 
 impl Drop for Starting {
     fn drop(&mut self) {
-        if let Some(server) = self.0.take()
-            && let Err(e) = server.close()
-        {
-            crate::log!("collab: closing the database after a failed start: {e}");
+        if let Some(server) = self.0.take() {
+            let log = server.log.clone();
+            let _scope = log.enter();
+            if let Err(e) = server.close() {
+                crate::log!("collab: closing the database after a failed start: {e}");
+            }
         }
     }
 }
@@ -252,7 +254,7 @@ impl App {
         let phase = Arc::new(AtomicU8::new(0));
         let worker = phase.clone();
         let events = self.tx.clone();
-        thread::Builder::new().name("close".into()).spawn(move || {
+        crate::platform::log::spawn(thread::Builder::new().name("close".into()), move || {
             let stop = server.stop();
             for (_, process) in &mut processes {
                 process.kill();

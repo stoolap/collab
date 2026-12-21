@@ -85,7 +85,6 @@ fn begin(
         eprintln!("HTTPS origin enabled: {}. A paired tab can read and write project files and approve tool calls.", origin.as_str());
     }
     let headless = tsp.is_none() && headless;
-    signin::in_tern(tsp.is_some());
     let start = input.setup(&paths, setup, tsp.as_mut())?;
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
         if let Some(session) = tsp {
@@ -115,8 +114,8 @@ fn begin(
         setup::apply(&paths, &names, start)?;
     }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-    crate::platform::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
+    let _log = server.log.enter();
     // a start that fails from here closes the database too
     let starting = Starting(Some(server));
     // the kept credential's route, so a restored card has its model's
@@ -165,11 +164,14 @@ fn begin(
     forward(mcp_rx, tx.clone(), |(name, card)| Ev::Forwarded(name, card));
 
     // in tern the session reads the keys
-    if tsp.is_none() && !headless {
+    let light = if tsp.is_none() && !headless {
         // asked before the keys' reader starts, which would take the answer
-        LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
+        let light = light_ground();
         read_keys(tx.clone())?;
-    }
+        light
+    } else {
+        false
+    };
     watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
@@ -233,6 +235,8 @@ fn begin(
         asks: VecDeque::new(),
         ask_log: Default::default(),
         sign_in: None,
+        in_tern: tsp.is_some(),
+        light,
         other_endpoints: None,
         turns: vec![(false, None); names.len()],
         runs: vec![None; names.len()],
@@ -400,6 +404,8 @@ fn begin(
 impl Started {
     /// Run the screen loop on this thread, then close the group as today.
     fn run(self, resume: Option<&ResumeToken>) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
+        let log = self.starting.0.as_ref().map(|server| server.log.clone());
+        let _log = log.as_ref().map(|log| log.enter());
         let Self { mut app, rx, tsp, wire, web, mut starting, update, headless } = self;
         // the terminal's own title comes back on leaving, in tern too
         if !headless {

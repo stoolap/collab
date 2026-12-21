@@ -381,7 +381,7 @@ impl App {
                 _ => {
                     // an edit numbered and whole, as its card opened
                     let lang = crate::text::syntax::lang(tsp::tool_line(&e.text).target);
-                    let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX, true).0;
+                    let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX, true, self.light).0;
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()
                 }

@@ -534,7 +534,7 @@ impl App {
         self.commands.side_runs.retain(|run| !run.thread.is_finished());
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_stop, worker_name) = (stop.clone(), name.clone());
-        if let Ok(thread) = thread::Builder::new().name("btw".into()).spawn(move || {
+        if let Ok(thread) = crate::platform::log::spawn(thread::Builder::new().name("btw".into()), move || {
             let answer = side.run(hub.stop_flag(), &worker_stop).map_err(|e| e.to_string());
             let _ = tx.send(Ev::Btw(worker_name, question, answer));
         }) {

@@ -161,7 +161,7 @@ impl App {
         let indent = " ".repeat(left);
         let body = |l: Vec<Span<'static>>| Line::from([vec![Span::raw(indent.clone())], l].concat());
         if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
-            for row in code.rows(body_w, lang) {
+            for row in code.rows(body_w, lang, self.light) {
                 let label = row.first().map_or(0, Span::width);
                 let sign = if code.diff.is_some() { row.get(1).map_or(0, Span::width) } else { 0 };
                 row_start(lines.len(), Hard, left + label + sign);
@@ -191,7 +191,7 @@ impl App {
         }
         // an edit's lines, numbered as in its file; a long one folded
         if !e.diff.is_empty() {
-            let (rows, all) = edit_lines(&e.diff, body_w, lang, if open { usize::MAX } else { EDIT_LINES }, false);
+            let (rows, all) = edit_lines(&e.diff, body_w, lang, if open { usize::MAX } else { EDIT_LINES }, false, self.light);
             let shown = rows.len();
             for mut line in rows {
                 row_start(lines.len(), Hard, left + line.spans.iter().take(2).map(Span::width).sum::<usize>());
@@ -210,7 +210,7 @@ impl App {
                 lines.extend(rows.into_iter().map(|l| body(vec![Span::styled(l, Style::default().fg(Color::Cyan))])));
             }
             // what collab reads the output as, as tern's view of it; else its last lines
-            if let Some(view) = native_lines(e, body_w) {
+            if let Some(view) = native_lines(e, body_w, self.light) {
                 for line in view {
                     row_start(lines.len(), Hard, left);
                     lines.push(body(line));
@@ -863,7 +863,14 @@ fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
 /// An edit's lines numbered as in its file, `w` wide, the first `n` of
 /// them, a long one cut or, `whole`, its rest on the rows under its text;
 /// and how many it has. Its card and its box both draw them.
-pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::text::syntax::Lang>, n: usize, whole: bool) -> (Vec<Line<'static>>, usize) {
+pub(super) fn edit_lines(
+    diff: &[(Mark, String)],
+    w: usize,
+    lang: Option<crate::text::syntax::Lang>,
+    n: usize,
+    whole: bool,
+    light: bool,
+) -> (Vec<Line<'static>>, usize) {
     let dim = Style::default().fg(Color::DarkGray);
     let hunks = diff_hunks(diff);
     // the numbers' column as wide as the largest of them, as Claude Code's
@@ -874,7 +881,7 @@ pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::
     for &(num, mark, text) in rows.iter().take(n) {
         // highlighted whole, then cut into rows by cells: a string a row
         // break cuts keeps its colour, a wide character takes two
-        let mut spans = super::diff_line(mark, text.to_owned(), 0, lang).spans.into_iter();
+        let mut spans = super::diff_line_for(mark, text.to_owned(), 0, lang, light).spans.into_iter();
         let sign = spans.next().unwrap_or_default();
         let mut pieces = wrapped(spans, room);
         if !whole {
@@ -921,7 +928,7 @@ fn wrapped(spans: impl IntoIterator<Item = Span<'static>>, room: usize) -> Vec<(
 }
 
 impl super::LiveCode {
-    fn rows(&self, width: usize, lang: Option<crate::text::syntax::Lang>) -> Vec<Vec<Span<'static>>> {
+    fn rows(&self, width: usize, lang: Option<crate::text::syntax::Lang>, light: bool) -> Vec<Vec<Span<'static>>> {
         // an edit's last lines as its finished card draws them, with no
         // numbers yet
         if self.diff.is_some() {
@@ -933,7 +940,7 @@ impl super::LiveCode {
                 .map(|l| (Mark::of(l.chars().next().unwrap_or(' ')), l.get(1..).unwrap_or_default().to_owned()))
                 .collect();
             diff.reverse();
-            let mut lines = edit_lines(&diff, width, lang, usize::MAX, true).0;
+            let mut lines = edit_lines(&diff, width, lang, usize::MAX, true, light).0;
             lines.drain(..lines.len().saturating_sub(super::CODE_TAIL));
             return lines.into_iter().map(|l| l.spans).collect();
         }
@@ -971,7 +978,7 @@ fn digits(hunks: &[tern_sdk::ui::Hunk]) -> usize {
 /// a diff's files with their lines, a test run's counts and failed tests,
 /// a CI run's jobs, a build's errors and warnings, a search's matches by
 /// file. None when it is none of them.
-fn native_lines(e: &Entry, w: usize) -> Option<Vec<Vec<Span<'static>>>> {
+fn native_lines(e: &Entry, w: usize, light: bool) -> Option<Vec<Vec<Span<'static>>>> {
     const MATCH_FILES: usize = 12;
     const DIAGS: usize = 12;
     let dim = Style::default().fg(Color::DarkGray);
@@ -995,8 +1002,14 @@ fn native_lines(e: &Entry, w: usize) -> Option<Vec<Vec<Span<'static>>>> {
                     out.push(vec![Span::styled(format!("{:>digits$}", "⋯"), dim)]);
                 }
                 for (num, mark, text) in numbered(h) {
-                    let mut spans =
-                        super::diff_line(mark, cut(text, w.saturating_sub(digits + 3)), w.saturating_sub(digits + 1), crate::text::syntax::lang(&f.path)).spans;
+                    let mut spans = super::diff_line_for(
+                        mark,
+                        cut(text, w.saturating_sub(digits + 3)),
+                        w.saturating_sub(digits + 1),
+                        crate::text::syntax::lang(&f.path),
+                        light,
+                    )
+                    .spans;
                     spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
                     out.push(spans);
                 }

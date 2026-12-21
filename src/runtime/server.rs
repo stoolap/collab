@@ -100,6 +100,7 @@ fn other(e: impl std::fmt::Display) -> io::Error {
 pub struct Server {
     hub: Arc<Hub>,
     db: Database,
+    pub(crate) log: crate::platform::log::Target,
     socket: std::path::PathBuf,
     accept: thread::JoinHandle<()>,
     due: thread::JoinHandle<()>,
@@ -137,6 +138,7 @@ impl Server {
     /// Report whether MCP drained cleanly. Then close the database unless
     /// cancelled. Report the database result and time separately.
     pub(crate) fn close_with(mut self, before_db: impl FnOnce(bool) -> bool, after_db: impl FnOnce(Duration, bool)) -> io::Result<()> {
+        let _scope = self.log.enter();
         let wake = self.stop();
         // A missing socket path can leave accept blocked. Its closed gate
         // prevents DB access even if the listener cannot be joined.
@@ -222,6 +224,10 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
 }
 
 pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&AtomicBool>) -> io::Result<(Arc<Hub>, Server)> {
+    use crate::platform::log;
+
+    let log = log::Target::open(&paths.data.join("collab.log"))?;
+    let _scope = log.enter();
     crate::platform::proc::raise_file_limit();
     let db = open_stoppable(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
@@ -245,7 +251,7 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
     // a scheduled task comes on the board at its time; one whose time
     // passed while collab was not running, at once
     let due = hub.clone();
-    let due = thread::Builder::new().name("due".into()).spawn(move || {
+    let due = log::spawn(thread::Builder::new().name("due".into()), move || {
         loop {
             {
                 let Some(_work) = due.admit() else { break };
@@ -271,7 +277,7 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
     let served_db = db.clone();
     let owner = Arc::new(owner);
     let listener_owner = owner.clone();
-    let accept = match thread::Builder::new().name("accept".into()).spawn(move || {
+    let accept = match log::spawn(thread::Builder::new().name("accept".into()), move || {
         // Some callers keep only the hub; the live listener still owns the project.
         let _owner = listener_owner;
         let listener = listener;
@@ -282,7 +288,7 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
             }
             let Ok(stream) = stream else { continue };
             let (hub, db, root, data) = (hub.clone(), served_db.clone(), root.clone(), data.clone());
-            let _ = thread::Builder::new().name("conn".into()).spawn(move || {
+            let _ = log::spawn(thread::Builder::new().name("conn".into()), move || {
                 if let Err(e) = serve(hub, db, root, data, stream) {
                     crate::log!("collab: connection: {e}");
                 }
@@ -300,7 +306,7 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake: None, _owner: owner }))
+    Ok((hub.clone(), Server { hub, db, log, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake: None, _owner: owner }))
 }
 
 /// The longest `open` waits for a lock no running collab holds.
@@ -617,7 +623,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let (jobs, rx) = mpsc::channel::<WaitJob>();
     let waiter = {
         let conn = conn.clone();
-        thread::Builder::new().name("wait".into()).spawn(move || {
+        crate::platform::log::spawn(thread::Builder::new().name("wait".into()), move || {
             let mut b = Bufs::new();
             for job in rx {
                 conn.run_wait(job, &mut b);

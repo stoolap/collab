@@ -261,7 +261,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
     let live = own.live.clone();
     let hub = l.hub.cloned();
-    let thread = std::thread::Builder::new().name(format!("others-{}", l.name)).spawn(move || {
+    let thread = crate::platform::log::spawn(std::thread::Builder::new().name(format!("others-{}", l.name)), move || {
         // admitted until the thread drops its session
         let _work = match &hub {
             Some(hub) => match hub.admit() {

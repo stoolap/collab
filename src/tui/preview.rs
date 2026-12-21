@@ -59,6 +59,8 @@ impl App {
             asks: VecDeque::new(),
             ask_log: Default::default(),
             sign_in: None,
+            in_tern: false,
+            light: false,
             other_endpoints: None,
             turns: vec![(false, None); names.len()],
             runs: vec![None; names.len()],

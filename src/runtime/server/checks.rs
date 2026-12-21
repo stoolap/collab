@@ -261,7 +261,7 @@ impl PendingCheck {
 
     pub(super) fn start(self, root: Arc<Path>, data: Arc<Path>, commands: Checks, reviewer: Option<String>, carry: bool) {
         self.check.ready.store(true, Ordering::Release);
-        thread::spawn(move || self.run(&root, &data, &commands, reviewer, carry));
+        thread::spawn(crate::platform::log::inherit(move || self.run(&root, &data, &commands, reviewer, carry)));
     }
 
     fn run(&self, root: &Path, data: &Path, commands: &Checks, reviewer: Option<String>, carry: bool) {

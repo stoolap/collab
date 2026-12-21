@@ -30,14 +30,6 @@ use crate::harness::sign_in::{BadAddress, Need, PastedAddress, Provider, SignInE
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
 /// The terminal's Open found no browser on collab's machine (SSH, no screen).
-/// collab draws on Tern's screen: Tern, which can run on another machine,
-/// opens the sign-in page, not collab. Set as the screen starts.
-static IN_TERN: AtomicBool = AtomicBool::new(false);
-
-pub(super) fn in_tern(tern: bool) {
-    IN_TERN.store(tern, Ordering::Relaxed);
-}
-
 const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
 /// What comes before the tunnel command, with a browser on another computer.
 const TUNNEL: &str = "With no paste: before you open the link, connect with";
@@ -111,7 +103,7 @@ pub(super) struct Group {
 impl super::App {
     pub(super) fn open_sign_in(&mut self, provider: Provider) {
         if self.sign_in.is_none() {
-            self.sign_in = Some(Group { window: Window::new(provider), waiters: Vec::new() });
+            self.sign_in = Some(Group { window: Window::new(provider, self.in_tern), waiters: Vec::new() });
         }
     }
 
@@ -161,7 +153,7 @@ impl super::App {
 }
 
 impl Window {
-    pub(super) fn new(provider: Provider) -> Self {
+    pub(super) fn new(provider: Provider, in_tern: bool) -> Self {
         Self {
             provider,
             first_member: false,
@@ -175,14 +167,15 @@ impl Window {
             failure: None,
             opening: None,
             unopened: false,
-            opens_here: !IN_TERN.load(Ordering::Relaxed),
+            // Tern can run on another machine. It opens the sign-in page there.
+            opens_here: !in_tern,
             revision: 0,
             need: Need::Asked,
         }
     }
 
-    pub(super) fn first_member(provider: Provider) -> Self {
-        Self { first_member: true, ..Self::new(provider) }
+    pub(super) fn first_member(provider: Provider, in_tern: bool) -> Self {
+        Self { first_member: true, ..Self::new(provider, in_tern) }
     }
 
     pub(super) fn using_api_key(&self) -> bool {

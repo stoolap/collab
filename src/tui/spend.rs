@@ -781,7 +781,7 @@ impl App {
         let (codex, wait) = (self.spend.codex.clone(), self.spend.codex_wait);
         let stop = Arc::new(AtomicBool::new(false));
         let ours = stop.clone();
-        let read = thread::Builder::new().name("codex-limits".into()).spawn(move || {
+        let read = crate::platform::log::spawn(thread::Builder::new().name("codex-limits".into()), move || {
             // a read that fails shows no limits: the ones before can be stale
             let limits = Provider::group_account().read_limits(&codex, &email, &stop, wait).unwrap_or_else(|e| {
                 // no error names the program's account (limits.rs)

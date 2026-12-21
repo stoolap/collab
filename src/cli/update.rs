@@ -226,7 +226,7 @@ impl Background {
         update: impl Fn(&dyn Fn() -> bool) -> Result<Option<Version>, String> + Send + 'static,
     ) -> std::io::Result<Self> {
         let (stop, rx) = mpsc::channel::<()>();
-        let worker = thread::Builder::new().name("update".into()).spawn(move || {
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("update".into()), move || {
             let stopped = || matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) || session_stopping();
             while !stopped() {
                 match update(&stopped) {

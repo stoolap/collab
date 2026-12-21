@@ -767,6 +767,8 @@ struct App {
     /// Writes each card shown and its answer to the asks table.
     ask_log: asks::Log,
     sign_in: Option<signin::Group>,
+    in_tern: bool,
+    light: bool,
     other_endpoints: Option<other_endpoints::Window>,
     /// Per member, in its current turn: whether it posted, and its last text.
     turns: Vec<(bool, Option<usize>)>,

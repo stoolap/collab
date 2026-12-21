@@ -461,7 +461,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let _ = own.live.jobs.set(native::jobs::Jobs::new(ix, tx.clone(), job_store, &own.session, native::jobs::Jobs::dir(&l.paths.data, l.name)));
     let live = own.live.clone();
     let hub = l.hub.cloned();
-    let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
+    let thread = crate::platform::log::spawn(std::thread::Builder::new().name(thread_name), move || {
         // Keep admission until the worker drops its session. A previously
         // stopped member can still be unwinding when shutdown begins.
         let _work = match &hub {

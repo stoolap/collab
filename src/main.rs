@@ -554,7 +554,8 @@ fn doctor(dir: &str) -> std::io::Result<()> {
 /// member's, whose worktree is its own to edit.
 fn hook(data: &str, name: Option<&str>) -> std::io::Result<()> {
     // a refusal's reason goes to collab's log, not to the member's stderr
-    let _ = collab::platform::log::to_file(&Path::new(data).join("collab.log"));
+    let log = collab::platform::log::Target::open(&Path::new(data).join("collab.log")).ok();
+    let _scope = log.as_ref().map(|log| log.enter());
     let mut event = String::new();
     let read = std::io::Read::read_to_string(&mut std::io::stdin(), &mut event).map(|_| event);
     if let Some(out) = hook_answer(read, |event| collab::rules::hook(Path::new(data), name, event)) {

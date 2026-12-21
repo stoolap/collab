@@ -132,11 +132,11 @@ impl AgyStatus {
 }
 
 impl Access {
-    fn start(&self, provider: Provider) -> ControlFlow<Start, Step> {
+    fn start(&self, provider: Provider, in_tern: bool) -> ControlFlow<Start, Step> {
         match self {
             Self::Plan => plan_model(provider, &provider.models()).map_or_else(|| Continue(load(Catalog::Provider(provider))), Break),
             Self::Api(ids) => api_start(provider, ids.as_deref()),
-            Self::Missing | Self::Unavailable => Continue(Step::SignIn(signin::Window::first_member(provider))),
+            Self::Missing | Self::Unavailable => Continue(Step::SignIn(signin::Window::first_member(provider, in_tern))),
         }
     }
 }
@@ -199,7 +199,7 @@ impl Route {
 
     /// What Enter on the row does, but for Others: start, or the next
     /// step to make it ready.
-    fn open(&self) -> ControlFlow<Start, Step> {
+    fn open(&self, in_tern: bool) -> ControlFlow<Start, Step> {
         let next = |text: String| Continue(Step::Next(text));
         match self {
             Self::Antigravity(AgyStatus::Ready) => Continue(load(Catalog::Antigravity)),
@@ -210,7 +210,7 @@ impl Route {
             Self::Claude(ClaudeStatus::Missing) => next("Install Claude Code: https://code.claude.com/docs/en/setup".into()),
             Self::Claude(ClaudeStatus::SignInRequired) => next("Run claude auth login in another terminal.".into()),
             Self::Claude(ClaudeStatus::Unknown) => next("Run claude auth status in another terminal.".into()),
-            Self::Provider(p, access) => access.start(*p),
+            Self::Provider(p, access) => access.start(*p, in_tern),
             Self::Others => Continue(Step::Routes),
         }
     }
@@ -392,9 +392,9 @@ impl Catalog {
 }
 
 impl Retry {
-    fn start(&self) -> Step {
+    fn start(&self, in_tern: bool) -> Step {
         match *self {
-            Self::SignIn(p) => Step::SignIn(signin::Window::first_member(p)),
+            Self::SignIn(p) => Step::SignIn(signin::Window::first_member(p, in_tern)),
             Self::Models(p) => load(p),
         }
     }
@@ -431,6 +431,7 @@ fn plan_model(provider: Provider, models: &[Model]) -> Option<Start> {
 /// The front ends share readiness, actions, and the decision to start.
 /// `check` reads the routes; `guard` is GUARD but in tests.
 fn choose(
+    in_tern: bool,
     recording: bool,
     check: fn(&AtomicBool) -> Vec<Route>,
     guard: Duration,
@@ -453,7 +454,7 @@ fn choose(
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
         if let Some((p, api_key)) = signed_in {
-            match after_sign_in(p, api_key, report.as_deref_mut()) {
+            match after_sign_in(p, api_key, report.as_deref_mut(), in_tern) {
                 Break(start) => return Ok(start),
                 Continue(next) => step = next,
             }
@@ -495,7 +496,7 @@ fn choose(
                     step = Step::Endpoints(other_endpoints::Window::setup(home, recording));
                     continue;
                 }
-                match route.open() {
+                match route.open(in_tern) {
                     Break(start) => return Ok(start),
                     Continue(next) => step = next,
                 }
@@ -515,7 +516,7 @@ fn choose(
                     dirty = false;
                 }
             }
-            (Action::Retry, Step::Error(retry, _)) => step = retry.start(),
+            (Action::Retry, Step::Error(retry, _)) => step = retry.start(in_tern),
             _ => {}
         }
     }
@@ -523,10 +524,10 @@ fn choose(
 
 /// `p`'s sign-in ended well: start, or load its models. `routes` learn
 /// the new credential, for an Esc back to them.
-fn after_sign_in(p: Provider, api_key: bool, routes: Option<&mut [Route]>) -> ControlFlow<Start, Step> {
+fn after_sign_in(p: Provider, api_key: bool, routes: Option<&mut [Route]>, in_tern: bool) -> ControlFlow<Start, Step> {
     let openai = p.access();
     // Saving a key does not displace an existing ChatGPT login.
-    let next = if api_key { openai.start(p) } else { Continue(load(Catalog::Provider(p))) };
+    let next = if api_key { openai.start(p, in_tern) } else { Continue(load(Catalog::Provider(p))) };
     if let Some(Route::Provider(_, previous)) = routes.and_then(|r| r.iter_mut().find(|route| matches!(route, Route::Provider(provider, _) if *provider == p)))
     {
         *previous = openai;
@@ -701,6 +702,7 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     let selection_notice = std::cell::Cell::new(false);
     let mut pointer = mouse::Mouse::default();
     let result = choose(
+        false,
         false,
         check_routes,
         GUARD,
@@ -898,6 +900,7 @@ fn tern(session: &mut Session<Msg>, check: fn(&AtomicBool) -> Vec<Route>, record
     let surface = std::cell::Cell::new(None);
     let focused = std::cell::Cell::new(None);
     let result = choose(
+        true,
         recording,
         check,
         GUARD,

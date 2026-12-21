@@ -920,7 +920,7 @@ fn spawn_io(name: String, work: impl FnOnce() + Send + 'static) -> io::Result<()
     if FAIL_IO_SPAWN.take() {
         return Err(io::Error::other("fake thread creation error"));
     }
-    thread::Builder::new().name(name).spawn(work).map(drop)
+    crate::platform::log::spawn(thread::Builder::new().name(name), work).map(drop)
 }
 
 impl Claude {

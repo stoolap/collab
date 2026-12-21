@@ -471,7 +471,7 @@ impl App {
         let lang = crate::text::syntax::lang(tsp::tool_line(&e.text).target);
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
-            let mut line = diff_line(*mark, l, body_w, lang);
+            let mut line = diff_line_for(*mark, l, body_w, lang, self.light);
             line.spans.insert(0, Span::raw(indent.clone()));
             out.push(line);
         }

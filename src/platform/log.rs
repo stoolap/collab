@@ -14,17 +14,60 @@
 
 //! Diagnostics: to stderr, or to a file once the TUI owns the terminal.
 
+use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
+use std::marker::PhantomData;
 use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, Weak};
+use std::thread;
 
-static FILE: OnceLock<Mutex<File>> = OnceLock::new();
+#[derive(Clone)]
+pub struct Target(Arc<Mutex<File>>);
 
-pub fn to_file(path: &Path) -> io::Result<()> {
-    let f = OpenOptions::new().create(true).append(true).open(path)?;
-    let _ = FILE.set(Mutex::new(f));
-    Ok(())
+thread_local! {
+    // A thread borrows a project's destination only during project work.
+    static TARGET: RefCell<Option<Weak<Mutex<File>>>> = const { RefCell::new(None) };
+}
+
+impl Target {
+    pub fn open(path: &Path) -> io::Result<Self> {
+        let file = OpenOptions::new().create(true).append(true).open(path)?;
+        Ok(Self(Arc::new(Mutex::new(file))))
+    }
+
+    pub fn enter(&self) -> Scope {
+        Scope::enter(Some(Arc::downgrade(&self.0)))
+    }
+}
+
+#[must_use = "keep the scope alive while writing project diagnostics"]
+pub struct Scope(Option<Weak<Mutex<File>>>, PhantomData<Rc<()>>);
+
+impl Scope {
+    fn enter(target: Option<Weak<Mutex<File>>>) -> Self {
+        Self(TARGET.replace(target), PhantomData)
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        TARGET.replace(self.0.take());
+    }
+}
+
+/// Start a project worker with the caller's log destination.
+pub(crate) fn spawn<T: Send + 'static>(builder: thread::Builder, work: impl FnOnce() -> T + Send + 'static) -> io::Result<thread::JoinHandle<T>> {
+    builder.spawn(inherit(work))
+}
+
+pub(crate) fn inherit<T>(work: impl FnOnce() -> T + Send) -> impl FnOnce() -> T + Send {
+    let target = TARGET.with(|slot| slot.borrow().clone());
+    move || {
+        let _scope = Scope::enter(target);
+        work()
+    }
 }
 
 /// Logs an offline command's detail without changing the process log destination.
@@ -35,12 +78,35 @@ pub fn in_group(data: &Path, args: std::fmt::Arguments) {
 }
 
 pub fn line(args: std::fmt::Arguments) {
-    match FILE.get() {
-        Some(f) => {
-            let _ = writeln!(f.lock().unwrap_or_else(|e| e.into_inner()), "{args}");
+    TARGET.with(|slot| match slot.borrow().as_ref() {
+        Some(target) => {
+            // A late worker must not keep the file open or write to stderr.
+            if let Some(f) = target.upgrade() {
+                let _ = writeln!(f.lock().unwrap_or_else(|e| e.into_inner()), "{args}");
+            }
         }
         None => eprintln!("{args}"),
-    }
+    });
+}
+
+#[test]
+fn a_panicking_scope_restores_the_callers_log() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let outer = Target::open(&a.path().join("collab.log")).unwrap();
+    let inner = Target::open(&b.path().join("collab.log")).unwrap();
+    let _scope = outer.enter();
+    assert!(
+        std::panic::catch_unwind(|| {
+            let _scope = inner.enter();
+            line(format_args!("inner"));
+            panic!("test unwind");
+        })
+        .is_err()
+    );
+    line(format_args!("outer"));
+    assert_eq!(std::fs::read_to_string(a.path().join("collab.log")).unwrap(), "outer\n");
+    assert_eq!(std::fs::read_to_string(b.path().join("collab.log")).unwrap(), "inner\n");
 }
 
 #[macro_export]

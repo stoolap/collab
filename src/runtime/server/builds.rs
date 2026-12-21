@@ -87,7 +87,7 @@ fn idle_builds(hub: &Hub, root: &Path) -> Result<Vec<(String, PathBuf)>, String>
 pub(super) fn after_merge(hub: Arc<Hub>, data: &Path, who: &str, stopped: impl Fn() -> bool + Send + 'static) {
     let Some(Ok(root)) = build_root(data) else { return };
     let who = who.to_owned();
-    let _ = std::thread::Builder::new().name("builds".into()).spawn(move || {
+    let _ = crate::platform::log::spawn(std::thread::Builder::new().name("builds".into()), move || {
         let start = std::time::Instant::now();
         while hub.working(&who) {
             if stopped() || start.elapsed() >= TURN_END {
