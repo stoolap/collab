@@ -3,6 +3,10 @@
 use std::io::{self, BufReader};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Mutex, PoisonError,
+    atomic::{AtomicBool, Ordering},
+};
 
 use serde::Serialize;
 use serde_json::json;
@@ -35,11 +39,18 @@ impl FileOperation {
 pub struct ProjectFiles {
     root: PathBuf,
     attachments: PathBuf,
+    closed: AtomicBool,
+    write: Mutex<()>,
 }
 
 impl ProjectFiles {
     pub(crate) fn prepare(root: &Path, data: &Path) -> io::Result<Self> {
-        Ok(Self { root: root.canonicalize()?, attachments: attachment::prepare(data)? })
+        Ok(Self { root: root.canonicalize()?, attachments: attachment::prepare(data)?, closed: AtomicBool::new(false), write: Mutex::new(()) })
+    }
+
+    pub(crate) fn close(&self) -> bool {
+        let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+        !self.closed.swap(true, Ordering::AcqRel)
     }
 
     pub fn text_limit() -> u64 {
@@ -51,7 +62,7 @@ impl ProjectFiles {
     }
 
     pub(crate) fn is_attachment(&self, path: &Path) -> bool {
-        attachment::recognized(&self.attachments, path)
+        !self.closed.load(Ordering::Acquire) && attachment::recognized(&self.attachments, path)
     }
 
     /// `commit` checks the save's lease and renames under the same authorization lock.
@@ -64,6 +75,7 @@ impl ProjectFiles {
         commit: impl FnOnce(&Path, &Path) -> io::Result<()>,
         finish_upload: impl FnOnce() -> bool,
     ) -> io::Result<Option<Reply>> {
+        let active = || !self.closed.load(Ordering::Acquire) && active();
         if !active() {
             return Ok(None);
         }
@@ -71,13 +83,22 @@ impl ProjectFiles {
             return Reply::error("413 Content Too Large", if op == FileOperation::Upload { "size" } else { "request" }).map(Some);
         }
         match op {
-            FileOperation::Save => save::edit(&self.root, body, active, commit),
-            FileOperation::Upload => attachment::image(&self.attachments, &body, active, finish_upload),
+            FileOperation::Save => save::edit(&self.root, body, active, |from, to| {
+                let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+                if self.closed.load(Ordering::Acquire) {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                commit(from, to)
+            }),
+            FileOperation::Upload => attachment::image(&self.attachments, &body, active, || {
+                let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
+                !self.closed.load(Ordering::Acquire) && finish_upload()
+            }),
             _ => {
                 let Some(path) = preview::path(&body) else { return Reply::error("400 Bad Request", "path").map(Some) };
                 let reply = match op {
-                    FileOperation::List | FileOperation::Read => tree::view(&self.root, &path, op == FileOperation::List, &active),
-                    _ => preview::image(Some(&self.root), &path, op == FileOperation::ProjectImage, &active),
+                    FileOperation::List | FileOperation::Read => tree::view(&self.root, &path, op == FileOperation::List, active),
+                    _ => preview::image(Some(&self.root), &path, op == FileOperation::ProjectImage, active),
                 }?;
                 Ok(active().then_some(reply))
             }

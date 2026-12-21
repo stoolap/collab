@@ -112,7 +112,8 @@ fn begin(
         setup::apply(&paths, &names, start)?;
     }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-    let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
+    let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
+    let (hub, server) = server::start_owned(&paths, owner, Some(stop), project_control.as_ref().map(Control::worker_panic))?;
     let _log = server.log.enter();
     // a start that fails from here closes the database too
     let starting = Starting(Some(server));
@@ -124,7 +125,6 @@ fn begin(
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
     control.listen(tx.clone());
-    let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
     let (link, web, local_files) = match screen {
         Screen::Plain(web) => {
             control.prepare_files(&paths)?;
@@ -414,14 +414,19 @@ impl Started {
         if !headless {
             let _ = io::stdout().write_all(b"\x1b[22;0t");
         }
-        let mut server = starting.0.take();
+        let server = &mut starting.0;
         let mut forced = false;
+        let project = app.project_control.clone();
         let result = if web.is_some() {
             app.surface.wire = wire.unwrap_or_default();
-            app.run_tsp_screens(tsp, web, rx, &mut server, &mut forced, resume)
+            let run = || app.run_tsp_screens(tsp, web, rx, server, &mut forced, resume);
+            match &project {
+                Some(control) => control.runtime(run),
+                None => run(),
+            }
         } else if let Some(session) = tsp {
             app.surface.wire = wire.unwrap_or_default();
-            app.run_tsp(session, rx, &mut server, &mut forced, resume)
+            app.run_tsp(session, rx, server, &mut forced, resume)
         } else {
             let mut term = ratatui::init();
             // a paste arrives whole, not as keys that would send each line; a
@@ -432,7 +437,7 @@ impl Started {
             if mouse {
                 let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);
             }
-            let result = app.run(&mut term, &rx).and_then(|()| app.close_term(&mut term, &rx, &mut server, &mut forced));
+            let result = app.run(&mut term, &rx).and_then(|()| app.close_term(&mut term, &rx, server, &mut forced));
             if mouse {
                 let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture);
             }
@@ -468,7 +473,7 @@ impl Started {
         }
         // An input or rendering error may leave through a different path.
         let result = match server.take() {
-            Some(server) => result.and(app.begin_close(server)?.wait_project(app.project_control.as_ref())),
+            Some(server) => result.and(app.begin_close(server).and_then(|closing| closing.wait_project(project.as_ref()))),
             None => result,
         };
         if forced {
@@ -476,6 +481,12 @@ impl Started {
             exit_without_waiting();
         }
         drop(update);
+        if let Some(control) = &project
+            && let Some(error) = control.failure()
+        {
+            control.wait_for_cleanup();
+            return Err(error);
+        }
         if result.is_ok() && app.restart {
             let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
             crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);

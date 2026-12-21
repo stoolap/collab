@@ -157,13 +157,13 @@ impl Server {
         let closed = self.db.close().map_err(other);
         after_db(started.elapsed(), closed.is_ok());
         closed?;
-        accept?;
         #[cfg(unix)]
         if let Err(e) = std::fs::remove_file(&self.socket)
             && e.kind() != io::ErrorKind::NotFound
         {
             return Err(e);
         }
+        accept?;
         due.map_err(|_| other("scheduler panicked during shutdown"))
     }
 }
@@ -212,13 +212,18 @@ impl Drop for ProjectOwner {
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
-    start_owned(paths, ProjectOwner::acquire(paths)?, None)
+    start_owned(paths, ProjectOwner::acquire(paths)?, None, None)
 }
 
-pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&AtomicBool>) -> io::Result<(Arc<Hub>, Server)> {
+pub(crate) fn start_owned(
+    paths: &Paths,
+    owner: ProjectOwner,
+    stop: Option<&AtomicBool>,
+    worker_panic: Option<crate::platform::log::WorkerPanic>,
+) -> io::Result<(Arc<Hub>, Server)> {
     use crate::platform::log;
 
-    let log = log::Target::open(&paths.data.join("collab.log"))?;
+    let log = log::Target::open_project(&paths.data.join("collab.log"), worker_panic)?;
     let _scope = log.enter();
     let db = open_stoppable(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`

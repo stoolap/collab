@@ -91,7 +91,7 @@ impl App {
             let got = req.read(&stop);
             return self.branch_preview_ready(req.id, got);
         };
-        if let Err(e) = std::thread::Builder::new().name("branch preview".into()).spawn(move || {
+        if let Err(e) = crate::platform::log::spawn(std::thread::Builder::new().name("branch preview".into()), move || {
             let got = req.read(&stop);
             let _ = tx.send(Ev::BranchPreview(req.id, got));
         }) {

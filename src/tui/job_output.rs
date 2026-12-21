@@ -229,55 +229,53 @@ pub(super) enum Request {
 pub(super) fn start(events: mpsc::Sender<Ev>) -> Option<mpsc::Sender<Request>> {
     use std::collections::HashMap;
     let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name("job-output".into())
-        .spawn(move || {
-            let mut scans = HashMap::<String, Scan>::new();
+    crate::platform::log::spawn(std::thread::Builder::new().name("job-output".into()), move || {
+        let mut scans = HashMap::<String, Scan>::new();
+        loop {
+            let poll = Duration::from_millis(500);
+            let request = if scans.is_empty() { rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) } else { rx.recv_timeout(poll) };
+            let mut apply = |request| match request {
+                Request::Watch(key, begun, since, source) => {
+                    scans.insert(key, Scan { source, begun, since, shown: None, cursor: 0, nextest: Nextest::default(), ambiguous: false });
+                }
+                Request::End(key) => {
+                    scans.remove(&key);
+                }
+            };
+            match request {
+                Ok(request) => apply(request),
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
             loop {
-                let poll = Duration::from_millis(500);
-                let request = if scans.is_empty() { rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) } else { rx.recv_timeout(poll) };
-                let mut apply = |request| match request {
-                    Request::Watch(key, begun, since, source) => {
-                        scans.insert(key, Scan { source, begun, since, shown: None, cursor: 0, nextest: Nextest::default(), ambiguous: false });
-                    }
-                    Request::End(key) => {
-                        scans.remove(&key);
-                    }
-                };
-                match request {
+                match rx.try_recv() {
                     Ok(request) => apply(request),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {}
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(mpsc::TryRecvError::Empty) => break,
+                    Err(mpsc::TryRecvError::Disconnected) => return,
                 }
-                loop {
-                    match rx.try_recv() {
-                        Ok(request) => apply(request),
-                        Err(mpsc::TryRecvError::Empty) => break,
-                        Err(mpsc::TryRecvError::Disconnected) => return,
-                    }
-                }
-                let mut counts = HashMap::new();
-                let keys: Vec<_> = scans
-                    .iter_mut()
-                    .map(|(key, scan)| {
-                        let id = log_id(&scan.source.path);
-                        *counts.entry(id.clone()).or_insert(0) += 1;
-                        (key, scan, id)
-                    })
-                    .collect();
-                for (key, scan, id) in keys {
-                    scan.ambiguous |= counts[&id] > 1;
-                    let got = if scan.ambiguous { None } else { scan.read() };
-                    if got != scan.shown {
-                        scan.shown.clone_from(&got);
-                        if events.send(Ev::JobOutput(key.clone(), scan.begun, got)).is_err() {
-                            return;
-                        }
+            }
+            let mut counts = HashMap::new();
+            let keys: Vec<_> = scans
+                .iter_mut()
+                .map(|(key, scan)| {
+                    let id = log_id(&scan.source.path);
+                    *counts.entry(id.clone()).or_insert(0) += 1;
+                    (key, scan, id)
+                })
+                .collect();
+            for (key, scan, id) in keys {
+                scan.ambiguous |= counts[&id] > 1;
+                let got = if scan.ambiguous { None } else { scan.read() };
+                if got != scan.shown {
+                    scan.shown.clone_from(&got);
+                    if events.send(Ev::JobOutput(key.clone(), scan.begun, got)).is_err() {
+                        return;
                     }
                 }
             }
-        })
-        .ok()?;
+        }
+    })
+    .ok()?;
     Some(tx)
 }
 

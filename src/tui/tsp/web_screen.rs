@@ -186,6 +186,7 @@ pub(super) struct Worker {
     pub(super) notices: Receiver<Notice>,
     commands: SyncSender<Command>,
     done: Receiver<()>,
+    thread: Option<thread::JoinHandle<()>>,
     control: Arc<Control>,
     wake: Wake,
     closing: bool,
@@ -201,7 +202,7 @@ impl Worker {
         let control = Arc::new(Control::default());
         let counted = frames.clone();
         let worker_control = control.clone();
-        let spawn = thread::Builder::new().name("collab-web-screen".into()).spawn(move || {
+        let spawn = crate::platform::log::spawn(thread::Builder::new().name("collab-web-screen".into()), move || {
             let drive = Drive { inbox, generation, control: worker_control, notify, send, receive };
             let waker = terminal.waker();
             let _ = drive.run(Transport(terminal, waker), counted, title);
@@ -210,7 +211,7 @@ impl Worker {
         if spawn.is_err() {
             control.ended.store(true, Ordering::Release);
         }
-        Self { generation, frames, notices, commands, done, control, wake, closing: false }
+        Self { generation, frames, notices, commands, done, thread: spawn.ok(), control, wake, closing: false }
     }
 
     pub(super) fn current(&self, inbox: &WebScreenInbox) -> bool {
@@ -236,7 +237,7 @@ impl Worker {
         true
     }
 
-    pub(super) fn close(mut self, view: View<Msg>) {
+    fn close(&mut self, view: View<Msg>) {
         self.closing = self.send(Command::Close(Box::new(view)));
         if self.closing && matches!(self.done.recv_timeout(CLOSE_WAIT), Err(mpsc::RecvTimeoutError::Timeout)) {
             self.closing = false;
@@ -411,6 +412,7 @@ pub(super) struct Browser {
     /// The browser's project folder in the composer bar.
     bar: [Node<Msg>; 1],
     worker: Option<Worker>,
+    retired: Option<Vec<thread::JoinHandle<()>>>,
     state: ScreenState,
     /// Keep Tern's clock preference when its pane closes or the tab reloads.
     tern_hour12: Option<bool>,
@@ -445,6 +447,7 @@ impl Browser {
             notify,
             bar: [folder.into()],
             worker: None,
+            retired: None,
             state: ScreenState::default(),
             tern_hour12,
             surface: String::new(),
@@ -457,6 +460,12 @@ impl Browser {
             status: String::new(),
             pressed_at: None,
         }
+    }
+
+    /// Track embedded transports until project shutdown, not tab replacement.
+    pub(super) fn join_on_close(mut self) -> Self {
+        self.retired = Some(Vec::new());
+        self
     }
 
     /// A tab is connected, whether it shows the surface or not.
@@ -513,10 +522,20 @@ impl Browser {
     }
 
     fn disconnect(&mut self) {
-        self.worker = None;
+        self.retire_worker();
         self.visible = false;
         self.state.background.close();
         self.state.performance.close();
+    }
+
+    fn retire_worker(&mut self) {
+        if let Some(mut worker) = self.worker.take()
+            && let Some(retired) = &mut self.retired
+            && let Some(thread) = worker.thread.take()
+        {
+            retired.retain(|thread| !thread.is_finished());
+            retired.push(thread);
+        }
     }
 
     pub(super) fn hidden_interval(&mut self, group_visible: bool, first_hidden: Option<u64>) {
@@ -675,7 +694,7 @@ impl Browser {
     }
 
     pub(super) fn close(mut self, app: &App, result: &io::Result<()>) {
-        if let Some(worker) = self.worker.take().filter(|worker| worker.current(&self.inbox)) {
+        if let Some(worker) = self.worker.as_mut().filter(|worker| worker.current(&self.inbox)) {
             let title = if result.is_ok() { "Collab closed." } else { "Collab could not close cleanly." };
             worker.close(app.browser_close_view(self.state.logo.as_ref(), title));
         }
@@ -720,6 +739,10 @@ impl Browser {
 impl Drop for Browser {
     fn drop(&mut self) {
         self.inbox.notify(None);
+        self.retire_worker();
+        for thread in self.retired.take().into_iter().flatten() {
+            let _ = thread.join();
+        }
     }
 }
 

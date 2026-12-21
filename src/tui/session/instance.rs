@@ -25,6 +25,7 @@ pub struct Control(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
+    failed: OnceLock<String>,
     forced_at: OnceLock<Instant>,
     cleaning: Mutex<bool>,
     cleaned: Condvar,
@@ -34,19 +35,52 @@ struct Shared {
 }
 
 impl Control {
+    fn fail(&self, message: String) {
+        let _ = self.0.failed.set(message);
+        self.stop();
+    }
+
+    pub(super) fn worker_panic(&self) -> crate::platform::log::WorkerPanic {
+        let shared = Arc::downgrade(&self.0);
+        Box::new(move |message| {
+            if let Some(shared) = shared.upgrade() {
+                Control(shared).fail(message);
+            }
+        })
+    }
+
+    pub(super) fn runtime<T>(&self, run: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
+            Ok(result) => result,
+            Err(panic) => {
+                let message = format!("Collab runtime panicked: {}", crate::platform::log::panic_text(&*panic));
+                self.fail(message.clone());
+                Err(io::Error::other(message))
+            }
+        }
+    }
+
+    pub(super) fn failure(&self) -> Option<io::Error> {
+        self.0.failed.get().map(|message| io::Error::other(message.clone()))
+    }
+
     /// Give the plain screen a transport. A later attach replaces it.
     /// `wake` interrupts the terminal's read. Return false if a newer
     /// attach took its place first.
     pub fn attach(&self, terminal: Box<dyn Terminal + Send>, wake: Arc<dyn Fn() + Send + Sync>) -> bool {
+        if self.0.stop.load(Ordering::Acquire) {
+            return false;
+        }
         let inbox = &self.0.inbox;
-        inbox.attach(inbox.reserve(), terminal, wake)
+        let generation = inbox.reserve();
+        !self.0.stop.load(Ordering::Acquire) && inbox.attach(generation, terminal, wake)
     }
 
     /// Cancel the start, or end the screen loop as /quit does. `wait`
     /// then closes the group.
     pub fn stop(&self) {
         let events = self.0.events.lock().unwrap_or_else(PoisonError::into_inner);
-        self.0.stop.store(true, Ordering::Relaxed);
+        self.0.stop.store(true, Ordering::Release);
         if let Some(events) = &*events {
             let _ = events.send(Ev::Stop);
         }
@@ -76,6 +110,9 @@ impl Control {
     }
 
     pub fn project_files(&self) -> Option<Arc<ProjectFiles>> {
+        if self.0.stop.load(Ordering::Acquire) {
+            return None;
+        }
         self.0.local_files.get()?.service.get().cloned()
     }
 
@@ -85,8 +122,24 @@ impl Control {
 
     pub(in crate::tui) fn file_event(&self, event: FileEvent) {
         if let Some(local) = self.0.local_files.get() {
-            (local.emit)(event);
+            if matches!(event, FileEvent::Close)
+                && let Some(files) = local.service.get()
+                && !files.close()
+            {
+                return;
+            }
+            let _ = self.runtime(|| {
+                (local.emit)(event);
+                Ok(())
+            });
         }
+    }
+
+    pub(super) fn retire(&self) {
+        self.0.stop.store(true, Ordering::Release);
+        self.0.events.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.0.inbox.reserve();
+        self.file_event(FileEvent::Close);
     }
 
     pub(super) fn prepare_files(&self, paths: &Paths) -> io::Result<()> {
@@ -148,7 +201,8 @@ pub struct Instance<'a> {
 
 /// How the group ended.
 pub struct Outcome {
-    /// The person asked for a restart: run the program again.
+    /// Reopen this project after cleanup. The CLI restarts the process;
+    /// an embedding app can start a new instance for the project.
     pub restart: bool,
     /// The browser connection to hand to the restarted program.
     pub web: Option<crate::web::RestartGuard>,
@@ -171,8 +225,16 @@ impl Instance<'_> {
     /// Run the screen loop until the person quits or `Control::stop`, then
     /// close the group.
     pub fn wait(self) -> io::Result<Outcome> {
-        let Some(started) = self.started else { return Ok(Outcome { restart: false, web: None }) };
-        let (restart, web) = started.run(self.resume)?;
+        let Some(started) = self.started else {
+            self.control.retire();
+            return Ok(Outcome { restart: false, web: None });
+        };
+        let result = started.run(self.resume);
+        self.control.retire();
+        if let Some(error) = self.control.failure() {
+            return Err(error);
+        }
+        let (restart, web) = result?;
         Ok(Outcome { restart, web })
     }
 
@@ -207,7 +269,14 @@ impl Prepared {
             }
             Screen::Plain(decisions) => {
                 let input = decisions::Input::Values { decisions, stop: &control.0.stop };
-                (begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control)?, None)
+                let started = control.runtime(|| begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control));
+                (
+                    started.map_err(|error| {
+                        control.retire();
+                        control.failure().unwrap_or(error)
+                    })?,
+                    None,
+                )
             }
         };
         Ok(Instance { started, resume, control })

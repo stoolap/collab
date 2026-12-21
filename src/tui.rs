@@ -154,6 +154,8 @@ enum Panel {
 enum Ev {
     Key(KeyEvent),
     KeyReadFailed(io::Error),
+    #[cfg(test)]
+    RuntimePanic,
     Paste(String),
     /// A left click in the terminal, at its column and row.
     #[cfg(test)]

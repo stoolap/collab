@@ -215,6 +215,10 @@ impl App {
 
     pub(super) fn begin_close_with(&mut self, mut server: server::Server, at_database: impl FnOnce() + Send + 'static) -> io::Result<Closing> {
         // what members hold stays theirs, to go on with when collab starts again
+        if let Some(control) = &self.project_control {
+            control.stop();
+            control.file_event(FileEvent::Close);
+        }
         let sign_in = self.sign_in.take();
         let endpoints = self.other_endpoints.take();
         self.stop_branch_preview(false);

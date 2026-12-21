@@ -868,6 +868,9 @@ impl App {
     /// Starts building collab when it is this project's own build: Ev::Built
     /// reports the end. Returns false when there is nothing to build.
     fn build(&mut self, requested: bool) -> bool {
+        if self.project_control.is_some() {
+            return false;
+        }
         let Some(tx) = self.tx.clone().filter(|_| own_build(&self.paths.root).is_some()) else {
             return false;
         };
@@ -1038,7 +1041,7 @@ impl App {
             let (hub, root, person) = (self.hub.clone(), self.paths.root.clone(), self.opts.human.clone());
             let stop = Arc::new(AtomicBool::new(false));
             let worker_stop = stop.clone();
-            match std::thread::Builder::new().name("task wait".into()).spawn(move || {
+            match crate::platform::log::spawn(std::thread::Builder::new().name("task wait".into()), move || {
                 let result = server::person_task_wait(&hub, &root, &person, id, wait, || worker_stop.load(Ordering::Acquire)).map_err(|e| e.to_string());
                 let _ = tx.send(Ev::TaskWaitChanged(id, result));
             }) {

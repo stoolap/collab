@@ -222,7 +222,7 @@ impl App {
             Some(tx) if !self.review.reading_git => {
                 self.review.reading_git = true;
                 self.clear_reads = self.clear_reads.map(|_| true);
-                let _ = thread::Builder::new().name("git".into()).spawn(move || {
+                let _ = crate::platform::log::spawn(thread::Builder::new().name("git".into()), move || {
                     let _ = tx.send(read());
                 });
             }
@@ -779,12 +779,10 @@ impl App {
             // A static screen fixture does not have an event loop.
             return self.branch_read_ready(read());
         };
-        if thread::Builder::new()
-            .name("branch status".into())
-            .spawn(move || {
-                let _ = tx.send(Ev::BranchRead(read()));
-            })
-            .is_err()
+        if crate::platform::log::spawn(thread::Builder::new().name("branch status".into()), move || {
+            let _ = tx.send(Ev::BranchRead(read()));
+        })
+        .is_err()
         {
             self.branch_read_ready(None);
         }

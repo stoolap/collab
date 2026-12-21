@@ -128,7 +128,7 @@ impl App {
         let hub = self.hub.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = stop.clone();
-        match thread::Builder::new().name("inbox search".into()).spawn(move || {
+        match crate::platform::log::spawn(thread::Builder::new().name("inbox search".into()), move || {
             let stopped = || stop.load(Relaxed) || hub.is_stopping();
             let due = started + delay;
             while !stopped() && Instant::now() < due {

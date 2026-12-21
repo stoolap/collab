@@ -266,7 +266,7 @@ fn spawn(request: Request, revision: u64, full: bool, hub: Arc<Hub>, person: Str
     let worker_stop = stop.clone();
     let req = request.clone();
     let (tx, result) = mpsc::sync_channel(1);
-    std::thread::Builder::new().name("web-performance".into()).spawn(move || {
+    crate::platform::log::spawn(std::thread::Builder::new().name("web-performance".into()), move || {
         let stopped = || worker_stop.load(Ordering::Acquire) || hub.is_stopping();
         let outcome = (|| {
             let (from, until) = req.bounds()?;

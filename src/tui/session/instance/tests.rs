@@ -109,6 +109,168 @@ fn normal_and_forced_close_leave_the_other_projects_shell_running() {
     b.stop().unwrap();
 }
 
+#[cfg(unix)]
+#[test]
+fn two_instances_keep_the_same_members_mcp_calls_and_approvals_separate() {
+    use crate::mcp::fake::{ANSWER, gone, local};
+    use crate::runtime::{forward, hub::Hub};
+    use crate::store::Session;
+    use serde_json::{Value, json};
+
+    const NAME: &str = "ann";
+    const TOOL: &str = "mcp__collab__local__peek";
+    let (_dir, peer) = paths();
+    let (b, _) = start(&peer);
+    let b_hub = b.started.as_ref().unwrap().app.hub.clone();
+    for force in [false, true] {
+        let f = local(
+            "",
+            &format!(
+                r#"case "$l" in *'"hold":true'*)
+                i=0; while [ ! -e "$1/release" ] && [ "$i" -lt 200 ]; do sleep 0.05; i=$((i+1)); done;; esac; {ANSWER}"#
+            ),
+        );
+        let (_dir, this) = paths();
+        let (mut a, control) = start(&this);
+        let a_hub = a.started.as_ref().unwrap().app.hub.clone();
+        let suffix = usize::from(force);
+        let active = format!("active-{suffix}");
+        let pending = format!("pending-{suffix}");
+        let hold = json!({"hold":true});
+        let fast = json!({});
+        for hub in [&a_hub, &b_hub] {
+            let state = &hub.personal_mcp;
+            assert_eq!(hub.read(|s| forward::list(state, s, Some(&f.dir), 0, NAME, hub.stop_flag(), drop)).len(), 1);
+            forward::asked(state, NAME, Some(&f.dir), &active, &active, TOOL, &hold).unwrap();
+            assert_eq!(forward::answered(state, NAME, &active, Some(&hold)).as_deref(), Some(active.as_str()));
+            forward::asked(state, NAME, Some(&f.dir), &pending, &pending, TOOL, &fast).unwrap();
+        }
+        let call = |hub: &Hub, paths: &Paths, id: &str, args: &Value| {
+            let db = hub.read(|s| Session::new(s.database())).unwrap();
+            forward::Route::Claude(id.to_owned()).run(hub, &db, &paths.data, Some(&f.dir), NAME, TOOL, args.clone(), &Arc::default())
+        };
+        thread::scope(|scope| {
+            let b_call = scope.spawn(|| call(&b_hub, &peer, &active, &hold));
+            f.wait_for("tools/call", 1);
+            let b_pid = f.pids()[0].clone();
+            let a_call = scope.spawn(|| call(&a_hub, &this, &active, &hold));
+            f.wait_for("tools/call", 2);
+            let a_pid = f.pids()[1].clone();
+
+            let app = &mut a.started.as_mut().unwrap().app;
+            app.submit("/clear");
+            assert!(a_call.join().unwrap().1);
+            assert!(gone(&a_pid));
+            assert_eq!(forward::answered(&a_hub.personal_mcp, NAME, &pending, Some(&fast)), None);
+            app.submit("/rename @ann bea");
+            assert_eq!(app.agents[0].name, "bea");
+            if force {
+                control.force_stop();
+            }
+            a.stop().unwrap();
+            assert!(!b_call.is_finished());
+            assert!(!gone(&b_pid));
+
+            fs::write(f.seen.path().join("release"), "").unwrap();
+            let (result, error, _) = b_call.join().unwrap();
+            assert!(!error && result.ends_with(&format!("call 1 of {b_pid}")), "{result}");
+            assert_eq!(forward::answered(&b_hub.personal_mcp, NAME, &pending, Some(&fast)).as_deref(), Some(pending.as_str()));
+            let (result, error, _) = call(&b_hub, &peer, &pending, &fast);
+            assert!(!error && result.ends_with(&format!("call 2 of {b_pid}")), "{result}");
+        });
+        forward::end_member(&b_hub.personal_mcp, NAME);
+    }
+    b.stop().unwrap();
+}
+
+#[cfg(unix)]
+fn panic_leaves_the_other_project_running(worker: bool) {
+    let (_a, a) = paths();
+    let (_b, b) = paths();
+    let (ready, running) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    let peer = thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let (mut instance, _) = start(&b);
+            let started = instance.started.as_mut().unwrap();
+            started.app.shell("while [ ! -e release ]; do sleep 0.02; done; printf 'peer completed'");
+            ready.send(started.app.shells[0]).unwrap();
+            released.recv_timeout(WAIT).unwrap();
+            fs::write(b.root.join("release"), "").unwrap();
+            for (command, expected) in [(None, "peer completed"), (Some("printf 'peer restarted'"), "peer restarted")] {
+                if let Some(command) = command {
+                    started.app.shell(command);
+                }
+                let deadline = Instant::now() + WAIT;
+                loop {
+                    let ev = started.rx.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+                    if let Ev::Shell(_, ok, text) = &ev {
+                        assert!(*ok);
+                        assert_eq!(text, expected);
+                        started.app.handle(ev);
+                        break;
+                    }
+                }
+            }
+            instance.stop().unwrap();
+        })
+        .unwrap();
+    let peer_pid = running.recv_timeout(WAIT).unwrap();
+    thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let (mut instance, _) = start(&a);
+            let started = instance.started.as_mut().unwrap();
+            started.app.shell("exec sleep 60");
+            let local_pid = started.app.shells[0];
+            let expected = if worker {
+                let _log = started.starting.0.as_ref().unwrap().log.enter();
+                let shared = Arc::new(Mutex::new(()));
+                let locked = shared.clone();
+                let handle = crate::platform::log::spawn(thread::Builder::new().name("fixture".into()), move || {
+                    let _guard = locked.lock().unwrap();
+                    panic!("fixture worker panic");
+                })
+                .unwrap();
+                let deadline = Instant::now() + WAIT;
+                while !handle.is_finished() {
+                    assert!(Instant::now() < deadline);
+                    thread::yield_now();
+                }
+                drop(handle);
+                assert!(shared.is_poisoned());
+                "Worker 'fixture' panicked: fixture worker panic"
+            } else {
+                started.app.tx.as_ref().unwrap().send(Ev::RuntimePanic).unwrap();
+                "Collab runtime panicked: fixture runtime panic"
+            };
+            let Err(error) = instance.wait() else { panic!("the panicking project reported success") };
+            assert_eq!(error.to_string(), expected);
+            assert!(!crate::platform::proc::group_left(local_pid));
+            assert!(!a.sock.exists());
+            prepare(&a).start(InstanceScreen::Plain(Decisions::default())).unwrap().stop().unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(crate::platform::proc::group_left(peer_pid));
+    release.send(()).unwrap();
+    peer.join().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_runtime_panic_closes_only_its_project() {
+    panic_leaves_the_other_project_running(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_finished_worker_panic_closes_only_its_project() {
+    panic_leaves_the_other_project_running(true);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn one_hundred_plain_starts_and_stops_return_project_resources() {
@@ -427,6 +589,44 @@ fn a_stop_before_the_wait_closes_the_group_at_once() {
     let outcome = instance.stop().unwrap();
     assert!(!outcome.restart);
     assert!(at.elapsed() < WAIT);
+}
+
+#[test]
+fn an_embedded_restart_reopens_without_the_old_controls_or_file_service() {
+    use crate::web::FileOperation;
+
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (close, closed) = mpsc::channel();
+    let mut instance = prepare(&paths)
+        .with_local_files(move |event| {
+            let _ = close.send(event);
+        })
+        .start(InstanceScreen::Plain(Decisions::default()))
+        .unwrap();
+    let old = instance.control();
+    let files = old.project_files().unwrap();
+    let app = &mut instance.started.as_mut().unwrap().app;
+    let reply = app.tx.as_ref().unwrap().clone();
+    app.restart();
+    let outcome = instance.wait().unwrap();
+    assert!(outcome.restart && outcome.web.is_none());
+    assert!(matches!(closed.recv_timeout(WAIT), Ok(FileEvent::Close)));
+    assert!(closed.try_recv().is_err());
+
+    let next = prepare(&paths).with_local_files(|_| ()).start(InstanceScreen::Plain(Decisions::default())).unwrap();
+    old.stop();
+    assert!(!next.control().start_stop().load(Ordering::Acquire));
+    assert!(reply.send(Ev::Stop).is_err());
+    let terminal = Memory { input: mpsc::channel().1, output: mpsc::channel().0, waker: Waker::new().unwrap() };
+    assert!(!old.attach(Box::new(terminal), Arc::new(|| ())));
+    let read = |files: &ProjectFiles| {
+        files.request(FileOperation::Read, br#"{"path":".mcp.json"}"#.to_vec(), || true, |_, _| unreachable!(), || unreachable!()).unwrap()
+    };
+    assert!(old.project_files().is_none());
+    assert!(read(&files).is_none());
+    assert_eq!(read(&next.control().project_files().unwrap()).unwrap().status, "200 OK");
+    next.stop().unwrap();
 }
 
 #[test]
