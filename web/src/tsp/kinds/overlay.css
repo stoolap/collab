@@ -11,6 +11,7 @@
 .cb-covered *, .cb-covered ::before, .cb-covered ::after { animation-play-state: paused !important; }
 
 .cb-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: var(--theme-space-12); }
+.cb-overlay.cb-file-sheet { top: var(--cb-window-caption-height, 0px); }
 .cb-overlay.at-center { justify-content: center; }
 .cb-overlay.at-top { justify-content: flex-start; padding-top: var(--theme-overlay-start); }
 .cb-overlay.at-bottom { justify-content: flex-end; padding-bottom: var(--theme-space-16); }

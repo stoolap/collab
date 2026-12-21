@@ -151,6 +151,8 @@
   --theme-motion-brand-turn: 60s;
   --theme-motion-brand-bloom: 1.8s;
   --theme-member-bar-height: 44px;
+  --theme-window-controls-inset: 96px;
+  --theme-window-caption-height: 53px;
   --theme-member-capsule-width: 176px;
   --theme-member-task-overlay-min: 64px;
   --theme-member-detail-width: 480px;

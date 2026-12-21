@@ -384,6 +384,19 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       surface.getRootNode().removeEventListener("keydown", escape as EventListener, true);
     };
   }, [open, card?.ref]);
+  useLayoutEffect(() => {
+    const section = bar.current, viewport = strip.current;
+    if (!section || !viewport) return;
+    const doc = section.ownerDocument, win = doc.defaultView;
+    const regions = [section, viewport.parentElement, viewport, row.current];
+    const sync = () => {
+      const enabled = doc.documentElement.dataset.windowControls === "left";
+      for (const region of regions) region?.toggleAttribute("data-tauri-drag-region", enabled);
+    };
+    sync();
+    win?.addEventListener("window-controls-change", sync);
+    return () => win?.removeEventListener("window-controls-change", sync);
+  }, []);
   const edgeMark = (edge: "left" | "right", hidden: Card[]) => {
     const member = urgentMember(hidden);
     if (!member) return null;

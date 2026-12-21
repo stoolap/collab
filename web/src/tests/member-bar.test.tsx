@@ -55,6 +55,31 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("only the native caption state marks bare window drag regions", async () => {
+  const { section, cedar, activity, sent, peek } = activityFixture();
+  const marker = "data-tauri-drag-region";
+  const root = document.documentElement;
+  expect(section.hasAttribute(marker)).toBe(false);
+  expect(section.querySelector(`[${marker}]`)).toBeNull();
+  try {
+    root.dataset.windowControls = "left";
+    window.dispatchEvent(new Event("window-controls-change"));
+    expect(section.getAttribute(marker)).toBe("");
+    expect([...section.querySelectorAll(`[${marker}]`)].map(region => region.className)).toEqual([
+      "cb-member-strip-wrap", "cb-member-strip", "cb-member-row",
+    ]);
+    expect(cedar.hasAttribute(marker)).toBe(false);
+    expect(activity.getByRole("button", { name: "Tasks, 2/3" }).hasAttribute(marker)).toBe(false);
+    await userEvent.setup().click(cedar);
+    expect(sent.at(-1)).toEqual(peek("cedar"));
+  } finally {
+    root.removeAttribute("data-window-controls");
+    window.dispatchEvent(new Event("window-controls-change"));
+  }
+  expect(section.hasAttribute(marker)).toBe(false);
+  expect(section.querySelector(`[${marker}]`)).toBeNull();
+});
+
 test("the member of the day gets one avatar star and an action in the existing card", async () => {
   const { activity, bar, frame, sent, section } = activityFixture();
   frame(4, [["set", bar, { memberOfDay: { today: { name: "cedar", merged: 4, firstPass: 3 }, yesterday: null } }]]);

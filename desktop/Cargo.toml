@@ -15,6 +15,11 @@ tern-sdk = "0.2.0"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSToolbar", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString"] }
+
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
 tauri-plugin-dialog = { version = "=2.8.4", default-features = false }

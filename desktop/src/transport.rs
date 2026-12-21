@@ -193,15 +193,25 @@ pub fn builder(builder: tauri::Builder<Wry>, lifecycle: Lifecycle, attach: Optio
 }
 
 pub fn main_window(app: &tauri::App<Wry>) -> tauri::Result<WebviewWindow> {
-    WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+    let config = &app.config().app.windows[0];
+    #[cfg(target_os = "macos")]
+    let config = &tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config.clone() };
+    let window = WebviewWindowBuilder::from_config(app, config)?
         .on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_page_load(|window, payload| {
             if payload.event() == PageLoadEvent::Started {
                 window.state::<Arc<Transport>>().lock().retire();
+                #[cfg(target_os = "macos")]
+                if matches!(payload.url().path(), "/shell.html" | "/live.html") {
+                    crate::caption::page_started(&window);
+                }
             }
         })
-        .build()
+        .build()?;
+    #[cfg(target_os = "macos")]
+    crate::caption::install(&window)?;
+    Ok(window)
 }
 
 #[cfg(test)]

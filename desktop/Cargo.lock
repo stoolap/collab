@@ -448,6 +448,9 @@ version = "0.8.0"
 dependencies = [
  "collab",
  "gtk",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "open",
  "serde",
  "serde_json",

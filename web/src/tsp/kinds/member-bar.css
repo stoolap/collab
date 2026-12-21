@@ -1,5 +1,5 @@
 .cb-reader[data-member-bar] {
-  --cb-member-bar-height: var(--theme-member-bar-height);
+  --cb-member-bar-height: var(--cb-window-caption-height, var(--theme-member-bar-height));
   & > .cb-main-area { margin-block-start: var(--cb-member-bar-height); }
   & > .cb-layer > .cb-overlay.at-side.side-right { top: var(--cb-member-bar-height); }
   /* Keep a right panel below the bar popups without raising them above other overlays. */
@@ -8,13 +8,15 @@
   &::before { content: none; }
 }
 .cb-member-bar {
-  --cb-member-popup-top: calc(var(--theme-member-bar-height) + var(--theme-space-6));
+  --cb-member-popup-top: calc(var(--cb-window-caption-height, var(--theme-member-bar-height)) + var(--theme-space-6));
   --cb-member-popup-room: calc(100dvh - var(--cb-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-6) - var(--theme-space-16));
-  position: absolute; inset: 0 0 auto var(--cb-reader-left, 0px); height: var(--theme-member-bar-height);
+  position: absolute; inset: 0 0 auto var(--cb-reader-left, 0px); height: var(--cb-window-caption-height, var(--theme-member-bar-height));
   display: grid; grid-template-columns: 70% 10% 20%; align-items: center;
   padding-inline: var(--theme-space-8); border-block-end: var(--theme-panel-divider); background: var(--theme-page);
+  padding-inline-start: var(--cb-window-controls-inset, var(--theme-space-8));
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
+.cb-member-bar[data-tauri-drag-region] { left: calc(-1 * var(--cb-rail-width, 0px)); }
 /* The app window's top line follows the bar, without crossing an open file tree. */
 .cb-member-bar::before {
   content: var(--cb-reader-window-trim, none); position: absolute; inset: 0 0 auto; border-top: var(--theme-panel-divider); pointer-events: none;

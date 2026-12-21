@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod caption;
 mod files;
 mod lifecycle;
 mod startup;
@@ -22,6 +24,34 @@ fn main() -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn caption_only_allows_drag_and_zoom_from_the_local_mac_window() {
+        use tauri::utils::{
+            acl::{ExecutionContext, get_capabilities, resolved::Resolved},
+            platform::Target,
+        };
+
+        let context: tauri::Context<tauri::Wry> = tauri::tauri_build_context!();
+        assert!(context.config().app.security.capabilities.is_empty());
+        let manifests = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/acl-manifests.json"))).unwrap();
+        let capabilities = serde_json::from_str(include_str!(concat!(env!("OUT_DIR"), "/capabilities.json"))).unwrap();
+        let capabilities = get_capabilities(context.config(), capabilities, None).unwrap();
+        for target in [Target::Linux, Target::Windows, Target::MacOS] {
+            let resolved = Resolved::resolve(&manifests, capabilities.clone(), target).unwrap();
+            if target == Target::MacOS {
+                assert_eq!(resolved.allowed_commands.len(), 2);
+                for command in ["plugin:window|start_dragging", "plugin:window|internal_toggle_maximize"] {
+                    let [scope] = &resolved.allowed_commands[command][..] else { panic!("Expected just one scope for {command}") };
+                    assert!(matches!(scope.context, ExecutionContext::Local));
+                    assert_eq!(scope.windows.iter().map(|label| label.as_str()).collect::<Vec<_>>(), ["main"]);
+                    assert!(scope.webviews.is_empty());
+                }
+            } else {
+                assert!(resolved.allowed_commands.is_empty());
+            }
+        }
+    }
+
     #[test]
     fn the_window_bundles_the_web_page_without_loading_a_remote_origin() {
         let context: tauri::Context<tauri::Wry> = tauri::tauri_build_context!();

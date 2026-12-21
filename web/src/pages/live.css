@@ -47,6 +47,11 @@ body { margin: 0; background-color: var(--page); }
 #reconnect[open] { display: flex; }
 #reconnect::backdrop { background: color-mix(in srgb, var(--page) 60%, transparent); }
 #reconnect p { margin: 0; color: var(--muted); font-size: var(--theme-badge-size); }
+:root[data-window-controls="left"] {
+  --cb-window-controls-inset: var(--theme-window-controls-inset);
+  --cb-window-caption-height: var(--theme-window-caption-height);
+}
+
 .connection-logo svg { display: block; width: var(--connection-logo-size, 80px); height: auto; }
 .connection-logo circle { fill: var(--theme-connection-dot); }
 .connection-logo circle[data-lit] { fill: var(--theme-brand); }

@@ -1,0 +1,7 @@
+{
+  "identifier": "window-caption",
+  "local": true,
+  "platforms": ["macOS"],
+  "windows": ["main"],
+  "permissions": ["core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+}

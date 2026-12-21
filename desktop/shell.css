@@ -1,3 +1,15 @@
+#window-caption { display: none; }
+:root[data-window-controls="left"] #window-caption {
+  display: block;
+  position: absolute;
+  inset: 0 0 auto var(--cb-window-controls-inset);
+  height: var(--cb-window-caption-height);
+  z-index: 1;
+}
+:root[data-window-controls="left"] #connection {
+  padding-top: max(var(--theme-connection-gutter), var(--cb-window-caption-height));
+}
+
 #status #project { margin-block-start: var(--theme-space-8); overflow-wrap: anywhere; }
 #details {
   display: grid;
