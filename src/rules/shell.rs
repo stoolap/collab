@@ -211,6 +211,67 @@ pub(super) fn simple_group_source(command: &str) -> bool {
     quote.is_none()
 }
 
+/// The bodies of the command substitutions (`$(…)`, `` `…` ``) in
+/// `command`, bare or in double quotes, outermost only. Single quotes keep
+/// theirs literal.
+pub(super) fn substitutions(command: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut double = false;
+    let mut chars = command.char_indices().peekable();
+    while let Some((at, c)) = chars.next() {
+        match c {
+            '\\' => {
+                chars.next();
+            }
+            '\'' if !double => while chars.next().is_some_and(|(_, q)| q != '\'') {},
+            '"' => double = !double,
+            '`' => {
+                let start = at + 1;
+                let mut end = command.len();
+                while let Some((i, b)) = chars.next() {
+                    match b {
+                        '\\' => {
+                            chars.next();
+                        }
+                        '`' => {
+                            end = i;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                out.push(&command[start..end]);
+            }
+            '$' if chars.next_if(|&(_, n)| n == '(').is_some() => {
+                let start = at + 2;
+                let (mut depth, mut quote, mut end) = (1, None, command.len());
+                while let Some((i, b)) = chars.next() {
+                    match (quote, b) {
+                        (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+                        (Some('\''), _) => {}
+                        (_, '\\') => {
+                            chars.next();
+                        }
+                        (None, '\'' | '"') => quote = Some(b),
+                        (None, '(') => depth += 1,
+                        (None, ')') => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = i;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                out.push(&command[start..end]);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Take a simple loop or an immediately called function, only if each
 /// body command is a read. Leave other shell grammar to the normal checks.
 pub(super) fn read_group(words: &[Word], mut read: impl FnMut(&[&str], Option<(&str, &[Word])>) -> bool) -> Option<usize> {

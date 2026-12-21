@@ -50,7 +50,7 @@ use paths::{
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
 pub(crate) use shell::{Word, shell_words};
-use shell::{command_slice, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts};
+use shell::{command_slice, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts, substitutions};
 
 pub const FILE: &str = "rules";
 
@@ -979,6 +979,15 @@ fn writes(
             (cmd.len() != words.len() && (command.len() > refusals::SAMPLE || depth > 0)).then(|| command_slice(command, words.len() - after.len()).to_owned())
         };
         let deny = |reason| Some((reason, source()));
+        // a substitution's command runs first, from where this one runs;
+        // a bare $(…) is already split into commands of its own
+        if depth < 3 && (command.contains('`') || command.contains("$(")) {
+            for body in substitutions(command_slice(command, words.len() - after.len())) {
+                if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), body, depth + 1) {
+                    return Some((reason, focus.or_else(|| Some(body.trim().to_owned()))));
+                }
+            }
+        }
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
                 && matches!(op.as_str(), "<" | ">" | ">>" | ">|" | "&>" | "&>>" | ">&")

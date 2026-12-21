@@ -1242,6 +1242,42 @@ fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
 }
 
 #[test]
+fn a_substitution_s_command_is_judged_in_double_quotes_and_backticks() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let hooked = |c: &str| {
+        let event = json!({ "tool_name": "Bash", "cwd": cwd, "tool_input": { "command": c } }).to_string();
+        hook(dir.path(), Some("bob"), &event).filter(|o| o.contains("deny"))
+    };
+    let native = |c: &str| refusal(dir.path(), Some("bob"), "Bash", &json!({ "command": c }), &cwd, true, false);
+    for c in [
+        "echo $(rm -rf ../../db)",
+        "echo \"$(rm -rf ../../db)\"",
+        "ls \"$(rm -rf ../../db)\"",
+        "taskset -c \"$(rm -rf ../../db)\" ls",
+        "echo `rm -rf ../../db`",
+        "echo \"`rm -rf ../../db`\"",
+        "echo \"a $(echo \"$(rm -rf ../../db)\") b\"",
+        "A=\"$(rm -rf ../../db)\"",
+        "cd ../.. && echo \"$(rm -rf db)\"",
+    ] {
+        assert!(hooked(c).is_some_and(|o| o.contains("is collab's")), "hook {c}");
+        assert!(native(c).is_some_and(|m| m.contains("is collab's")), "native {c}");
+    }
+    // single quotes stay literal; a substitution that only reads is judged by its outer command
+    for c in [
+        "grep '$(rm -rf ../../db)' f",
+        "echo '`rm -rf ../../db`'",
+        "taskset -c \"$(cat /sys/devices/cpu_atom/cpus)\" cargo build",
+        "echo \"$(git rev-parse HEAD)\"",
+    ] {
+        assert_eq!(hooked(c), None, "hook {c}");
+        assert_eq!(native(c), None, "native {c}");
+    }
+}
+
+#[test]
 fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
     // commands an older rule set let through
     let data = Path::new("/home/u/.collab/p/1");
