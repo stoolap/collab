@@ -181,7 +181,7 @@ fn hash_picker_frame_cost() {
 #[ignore = "run in a Tern pane"]
 fn hash_picker_tern_fixture() {
     let mut app = hash_fixture();
-    crate::platform::run::Run::from_env().unwrap().state();
+    crate::platform::run::Run::from_env().state();
     let (mut session, _) = super::super::connect_counted().expect("run in a Tern pane");
     let sf = session.open(SurfaceOptions::screen()).unwrap();
     session.stylesheet(sf, "collab", Some(super::super::SHEET)).unwrap();

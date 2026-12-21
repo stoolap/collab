@@ -650,13 +650,13 @@ pub(super) fn connect() -> Option<Session<Msg>> {
 /// (`Frames`). Inside tmux the SDK's own connect runs, uncounted: only it
 /// knows tmux's pane.
 pub(super) fn connect_counted() -> Option<(Session<Msg>, Frames)> {
-    if !crate::platform::run::get().tsp {
+    let run = crate::platform::run::get();
+    if !run.tsp {
         return None;
     }
     let frames = Frames::default();
-    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
     // the SDK's connect probes nothing in these: it stays the judge
-    let session = if set("TMUX") || set("STY") || set("ZELLIJ") || std::env::var_os("TERN_TSP").is_some_and(|v| v == "0") || !tern_sdk::term::is_tty() {
+    let session = if run.sdk_connect || !tern_sdk::term::is_tty() {
         Session::connect(options())
     } else {
         tern_sdk::term::Tty::open().map_err(tern_sdk::Error::from).and_then(|tty| Session::with_terminal(frames::Counted::new(tty, frames.clone()), options()))

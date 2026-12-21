@@ -3,7 +3,8 @@
 //! embeds collab gives fixed values. The runtime reads this value and
 //! never guesses from DISPLAY, SSH or terminal variables.
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,8 +18,9 @@ pub enum Mode {
 #[derive(Clone, Debug)]
 pub struct Run {
     pub mode: Mode,
-    /// The `collab` command that hooks and member tools start.
-    pub cli: PathBuf,
+    /// The `collab` command that hooks and member tools start; none when
+    /// the CLI cannot find its own file.
+    pub cli: Option<PathBuf>,
     /// A browser can open on this machine.
     pub display: bool,
     /// The person works over SSH, so a local address needs a tunnel.
@@ -27,6 +29,9 @@ pub struct Run {
     pub tern: bool,
     /// Tern's surface protocol may draw the screen (COLLAB_TSP=0 refuses it).
     pub tsp: bool,
+    /// The Tern SDK's own connect judges the terminal: in tmux, screen or
+    /// zellij, or with TERN_TSP=0.
+    pub sdk_connect: bool,
     /// Tern records the session, so no secret goes to its screen.
     pub recording: bool,
     /// The terminal screen takes the mouse (COLLAB_MOUSE=0 leaves it).
@@ -39,26 +44,43 @@ static RUN: OnceLock<Run> = OnceLock::new();
 
 impl Run {
     /// The CLI's run: read from its environment.
-    pub fn from_env() -> std::io::Result<Self> {
-        let var = |key: &str| std::env::var_os(key);
-        let cli = super::paths::exe()?;
-        let update = var("COLLAB_NO_UPDATE").is_none() && !cli.components().any(|c| c.as_os_str() == "target");
-        Ok(Self {
+    pub fn from_env() -> Self {
+        Self::from_vars(super::paths::exe(), |key| std::env::var_os(key))
+    }
+
+    fn from_vars(exe: std::io::Result<PathBuf>, var: impl Fn(&str) -> Option<OsString>) -> Self {
+        let set = |key: &str| var(key).is_some_and(|v| !v.is_empty());
+        let cli = exe.ok();
+        // a build in a target directory, or no file to replace, updates nothing
+        let update = var("COLLAB_NO_UPDATE").is_none() && cli.as_ref().is_some_and(|cli| !cli.components().any(|c| c.as_os_str() == "target"));
+        Self {
             mode: Mode::Cli,
             display: cfg!(any(target_os = "macos", windows)) || var("DISPLAY").is_some() || var("WAYLAND_DISPLAY").is_some(),
             remote: ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"].into_iter().any(|key| var(key).is_some()),
             tern: var("TERM_PROGRAM").is_some_and(|t| t == "tern"),
             tsp: var("COLLAB_TSP").is_none_or(|v| v != "0"),
+            sdk_connect: set("TMUX") || set("STY") || set("ZELLIJ") || var("TERN_TSP").is_some_and(|v| v == "0"),
             recording: var("TERN_TSP_RECORD").is_some(),
             mouse: var("COLLAB_MOUSE").is_none_or(|v| v != "0"),
             update,
             cli,
-        })
+        }
     }
 
     /// An embedding app's run: no terminal, its own window and updater.
     pub fn embedded(cli: PathBuf) -> Self {
-        Self { mode: Mode::Embedded, cli, display: true, remote: false, tern: false, tsp: false, recording: false, mouse: false, update: false }
+        Self {
+            mode: Mode::Embedded,
+            cli: Some(cli),
+            display: true,
+            remote: false,
+            tern: false,
+            tsp: false,
+            sdk_connect: false,
+            recording: false,
+            mouse: false,
+            update: false,
+        }
     }
 
     /// State this process's run. Call once, before the runtime starts.
@@ -66,13 +88,18 @@ impl Run {
     pub fn state(self) -> bool {
         RUN.set(self).is_ok()
     }
+
+    /// The `collab` command a member's hooks and tools start.
+    pub fn cli(&self) -> std::io::Result<&Path> {
+        self.cli.as_deref().ok_or_else(|| std::io::Error::other("collab cannot find its own program file, so it cannot start a member"))
+    }
 }
 
 /// The stated run. A unit test that states none gets the embedded run of
 /// its own binary with no browser, so no test reads the person's
 /// environment or opens a page.
 pub fn get() -> &'static Run {
-    RUN.get_or_init(|| Run { display: false, ..Run::embedded(super::paths::exe().unwrap_or_else(|_| "collab".into())) })
+    RUN.get_or_init(|| Run { display: false, cli: super::paths::exe().ok(), ..Run::embedded(PathBuf::new()) })
 }
 
 #[cfg(test)]
@@ -83,7 +110,30 @@ mod tests {
     fn an_embedded_run_neither_updates_nor_reads_a_terminal() {
         let run = Run::embedded("/opt/collab/bin/collab".into());
         assert_eq!(run.mode, Mode::Embedded);
-        assert!(!run.update && !run.tern && !run.tsp && !run.recording && !run.mouse && !run.remote);
+        assert!(!run.update && !run.tern && !run.tsp && !run.sdk_connect && !run.recording && !run.mouse && !run.remote);
         assert!(run.display);
+    }
+
+    #[test]
+    fn a_cli_without_its_own_file_runs_without_updates_or_members() {
+        let none = |_: &str| None;
+        let lost = Run::from_vars(Err(std::io::Error::other("no /proc")), none);
+        assert!(lost.cli.is_none() && !lost.update);
+        assert_eq!(lost.cli().unwrap_err().to_string(), "collab cannot find its own program file, so it cannot start a member");
+        let found = Run::from_vars(Ok("/usr/local/bin/collab".into()), none);
+        assert_eq!(found.cli().unwrap(), Path::new("/usr/local/bin/collab"));
+        assert!(found.update && found.tsp && found.mouse && !found.sdk_connect);
+        let built = Run::from_vars(Ok("/src/collab/target/debug/collab".into()), none);
+        assert!(!built.update);
+    }
+
+    #[test]
+    fn a_multiplexer_or_tern_tsp_0_leaves_the_connect_to_the_sdk() {
+        for (key, value, sdk) in
+            [("TMUX", "/tmp/tmux", true), ("STY", "1.pts", true), ("ZELLIJ", "0", true), ("TERN_TSP", "0", true), ("TMUX", "", false), ("TERN_TSP", "1", false)]
+        {
+            let run = Run::from_vars(Ok("/usr/bin/collab".into()), |k| (k == key).then(|| value.into()));
+            assert_eq!(run.sdk_connect, sdk, "{key}={value}");
+        }
     }
 }
