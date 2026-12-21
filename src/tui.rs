@@ -34,10 +34,10 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
+use crate::agents::{self, Agent, Options, Status};
 use crate::harness;
 use crate::platform::paths::Paths;
 use crate::platform::proc::exit_without_waiting;
-use crate::runtime::agents::{self, Agent, Options, Status};
 use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::runtime::member::{self as member_types, AgentEvent, RecordedPatch, permissions, sign_in::Provider};
 use crate::runtime::{server, wake, worktree};
@@ -340,7 +340,7 @@ struct Entry {
     /// The full content, for the detail view.
     detail: String,
     /// Tool presentation from the live event. Older entries derive it from their heading.
-    tool_style: Option<crate::runtime::agents::ToolStyle>,
+    tool_style: Option<agents::ToolStyle>,
     /// Tern-only compaction detail. Do not keep it in the saved stream.
     compaction: Option<Box<CompactionSummary>>,
     ask: Option<AskReq>,

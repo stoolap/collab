@@ -50,7 +50,7 @@ pub(super) fn record_day(path: &std::path::Path) -> String {
     app.tern = true;
     for member in &mut app.agents {
         // As in the offline screen, a wake can queue but cannot start a member.
-        member.status = crate::runtime::agents::Status::Working;
+        member.status = crate::agents::Status::Working;
     }
     let (tx, rx) = mpsc::channel();
     app.hub.set_listener(tx);

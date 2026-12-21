@@ -166,9 +166,9 @@ mod live {
     use collab::http;
     use collab::platform::paths::Paths;
     use collab::runtime::server;
-    use collab::runtime::{
+    use collab::{
         agents::{Agent, Options},
-        member::AgentEvent,
+        runtime::member::AgentEvent,
     };
 
     /// The smallest model, as real_codex runs.

@@ -26,7 +26,7 @@ use tern_sdk::ui::{self, Side, Span, Tone, View};
 use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::Event, wire::RevealAt, wire::feature};
 
 use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, screen_activity, setup, stale};
-use crate::runtime::agents::{Agent, Status, ToolStyle};
+use crate::agents::{Agent, Status, ToolStyle};
 use crate::runtime::member::{Job, sign_in::Provider};
 
 /// The builder gets a static name in the target screen's vocabulary.

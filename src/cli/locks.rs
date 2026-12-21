@@ -38,8 +38,8 @@ mod platform {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod platform {
     use super::*;
-    use crate::harness::native::group::started_at;
     use crate::platform::paths::{self, Paths};
+    use crate::platform::proc::started_at;
     use serde::{Deserialize, Serialize};
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read, Write};

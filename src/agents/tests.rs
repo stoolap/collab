@@ -3,7 +3,7 @@ use std::process::Stdio;
 use serde_json::json;
 
 use super::*;
-use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, events, resume_args, set_effort, set_model, stop_task, tools};
+use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, btw_result, events, resume_args, set_effort, set_model, stop_task, tools};
 use crate::harness::read;
 use crate::runtime::member::{Limit, Preview, permissions::allow_rules};
 use crate::runtime::wake::*;

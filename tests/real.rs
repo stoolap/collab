@@ -29,9 +29,9 @@ use std::time::{Duration, Instant};
 use collab::cli::shim;
 use collab::platform::paths::Paths;
 use collab::runtime::server;
-use collab::runtime::{
+use collab::{
     agents::{Agent, Options},
-    member::AgentEvent,
+    runtime::member::AgentEvent,
 };
 use serde_json::Value;
 
@@ -136,7 +136,7 @@ fn smoke() {
     // /btw: a fork of its session answers from its conversation, joins nothing
     let out = a.btw(&paths, &opts, "Which word did you reply with just now? Answer with that word alone.").unwrap().unwrap().output().unwrap();
     assert!(out.status.success(), "btw: {}", String::from_utf8_lossy(&out.stderr));
-    let answer: Value = collab::runtime::agents::btw_result(&out.stdout).expect("no result");
+    let answer: Value = collab::harness::claude::btw_result(&out.stdout).expect("no result");
     assert!(answer["result"].as_str().is_some_and(|r| r.contains("PONG")), "btw: {answer}");
     let mut after = String::new();
     hub.online(&mut after);

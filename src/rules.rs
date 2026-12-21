@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 mod loop_guard;
 mod paths;
+pub(crate) mod permit;
 pub mod refusals;
 mod shell;
 mod shell_compare;

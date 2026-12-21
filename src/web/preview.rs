@@ -10,7 +10,7 @@ use serde::Deserialize;
 use super::attachment::{Slot, Tab, reject};
 use super::project_files::Reply;
 use super::{Shared, State, save, tree, wire};
-use crate::harness::native::image::{IMAGE_MAX, kind};
+use crate::runtime::media::image::{IMAGE_MAX, kind};
 
 pub(super) const REQUEST_MAX: usize = 16 << 10;
 

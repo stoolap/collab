@@ -146,7 +146,7 @@ fn antigravity_read_file_checks_the_group_rule_in_both_layers() {
 
 #[test]
 fn recorded_antigravity_tools_have_a_policy_and_a_heading() {
-    use crate::runtime::agents::summary;
+    use crate::agents::summary;
     use acp::Permission;
 
     let tmp = tempfile::tempdir().unwrap();
@@ -922,7 +922,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             assert!(matches!(next(), AgentEvent::SessionGone(why) if why.contains("no verified directory")));
         }
         if case.starts_with("plan-") {
-            use crate::runtime::agents::{Agent, Options};
+            use crate::agents::{Agent, Options};
             let mut agent = Agent::new("alice", dir.clone(), None, None);
             agent.harness = Kind::Antigravity;
             if case != "plan-resumed" {
@@ -975,7 +975,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         if case == "accept-edits" {
             client.set_model(Some("gemini-4-hydrogen")).unwrap();
             client.set_effort(None).unwrap();
-            use crate::runtime::agents::{Agent, Options};
+            use crate::agents::{Agent, Options};
             let opts = Options { model: None, permission_mode: Some(launch.mode.into()), human: "user".into(), resume: Vec::new(), name: None, hub: None };
             let mut agent = Agent::new("alice", dir.clone(), None, None);
             agent.harness = Kind::Antigravity;

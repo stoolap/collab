@@ -11,7 +11,8 @@ use collab::platform::{
     paths::{Paths, person},
     run::Run,
 };
-use collab::runtime::{agents::Options, hub::valid_name};
+use collab::agents::Options;
+use collab::runtime::hub::valid_name;
 use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;

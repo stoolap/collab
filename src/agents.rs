@@ -30,10 +30,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-pub use crate::harness::claude::btw_result;
 use crate::harness::{self, Answer, Harness, Kind};
 use crate::platform::paths::Paths;
-use crate::runtime::hub::{Hub, MemberActivity, MemberState};
+use crate::runtime::hub::{Hub, MemberActivity, MemberState, QuestionWake, ReadMark};
 use crate::runtime::member::{AgentEvent, Init, Job, RequestState};
 use crate::runtime::wake::{COMPACTING, READ_FIRST, is_question_reply, woken};
 
@@ -468,8 +467,8 @@ impl Agent {
         opts: &Options,
         ix: usize,
         tx: &Sender<(usize, AgentEvent)>,
-        wake: Option<super::hub::QuestionWake>,
-        read: Option<super::hub::ReadMark>,
+        wake: Option<QuestionWake>,
+        read: Option<ReadMark>,
     ) -> io::Result<()> {
         // a wake queued here is not written: `read`, dropped, leaves its
         // messages unread
@@ -531,16 +530,11 @@ impl Agent {
     /// during that turn: a turn about it would only say there is nothing new.
     /// A message's wake goes with the member's read (`read`, None when it
     /// cannot be had), as `woken` makes it.
-    pub fn flush(&mut self, seen: i64, read: impl FnOnce() -> Option<(String, super::hub::ReadMark)>) -> io::Result<()> {
+    pub fn flush(&mut self, seen: i64, read: impl FnOnce() -> Option<(String, ReadMark)>) -> io::Result<()> {
         self.flush_wakes(seen, read, None)
     }
 
-    pub(crate) fn flush_wakes(
-        &mut self,
-        seen: i64,
-        read: impl FnOnce() -> Option<(String, super::hub::ReadMark)>,
-        hub: Option<&Arc<super::hub::Hub>>,
-    ) -> io::Result<()> {
+    pub(crate) fn flush_wakes(&mut self, seen: i64, read: impl FnOnce() -> Option<(String, ReadMark)>, hub: Option<&Arc<Hub>>) -> io::Result<()> {
         if self.status != Status::Idle || self.joining.is_some() || self.limited {
             return Ok(());
         }
@@ -560,7 +554,7 @@ impl Agent {
         }
         let wake = hub.and_then(|hub| {
             let ids: Vec<_> = fresh.iter().filter(|(id, text)| is_question_reply(*id, text)).map(|(id, _)| *id).collect();
-            (!ids.is_empty()).then(|| super::hub::QuestionWake::new(hub, &self.name, ids))
+            (!ids.is_empty()).then(|| QuestionWake::new(hub, &self.name, ids))
         });
         let due = std::mem::take(&mut self.read_due);
         let (text, mark) = match (due || fresh.iter().any(|(id, _)| *id > 0)).then(read).flatten() {
@@ -589,7 +583,7 @@ impl Agent {
         Ok(())
     }
 
-    pub(crate) fn allow_next_plan_turn(&mut self, hub: &super::hub::Hub) {
+    pub(crate) fn allow_next_plan_turn(&mut self, hub: &Hub) {
         if let Some(turn) = self.cancelled_plan_turn.take() {
             hub.next_plan_turn(&self.name, turn);
         }
@@ -702,13 +696,7 @@ impl Agent {
         self.send_user_inner(text, suggest, None, None)
     }
 
-    fn send_user_inner(
-        &mut self,
-        text: &str,
-        suggest: Option<String>,
-        wake: Option<super::hub::QuestionWake>,
-        read: Option<super::hub::ReadMark>,
-    ) -> io::Result<()> {
+    fn send_user_inner(&mut self, text: &str, suggest: Option<String>, wake: Option<QuestionWake>, read: Option<ReadMark>) -> io::Result<()> {
         let briefed;
         let text = if self.brief_due {
             briefed = format!("{}\n\n{text}", self.brief_note);

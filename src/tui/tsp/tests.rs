@@ -2033,7 +2033,7 @@ fn a_rewind_row_opened_asks_before_it_goes_back() {
     let mut app = app();
     app.tern = true;
     for t in ["first ask", "second ask", "third ask"] {
-        app.agents[0].turns.push(crate::runtime::agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
+        app.agents[0].turns.push(crate::agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
     }
     app.submit("/rewind @alice");
     let picker = |app: &App| app.rewind_picker(0).to_json();
@@ -2059,7 +2059,7 @@ fn a_rewind_row_opened_asks_before_it_goes_back() {
     assert!(picker(&app)["p"].get("confirm").is_none());
     // a message after the question: Rewind asks again with the new count
     app.on_msg(Msg::RewindAsk("2".into()));
-    app.agents[0].turns.push(crate::runtime::agents::Turn { at: "12:01".into(), text: "fourth ask".into(), seen: 0, uuid: String::new() });
+    app.agents[0].turns.push(crate::agents::Turn { at: "12:01".into(), text: "fourth ask".into(), seen: 0, uuid: String::new() });
     app.on_msg(Msg::Rewind("2".into()));
     assert!(app.panel.is_some() && app.agents[0].turns.len() == 4);
     assert_eq!(
@@ -2316,7 +2316,7 @@ fn tray_cost() {
     }
     if std::env::var("PART").as_deref() == Ok("cache") {
         let a = &mut app.agents[0];
-        a.status = crate::runtime::agents::Status::Idle;
+        a.status = crate::agents::Status::Idle;
         a.last = [16_000, 15_000, 324, 0];
         a.last_at = Some(crate::harness::openai::turn::now_ms() - 180_000);
         app.peek = Some(a.name.clone());
@@ -5252,7 +5252,7 @@ fn a_run_of_one_owner_names_only_its_last_step() {
 
 #[test]
 fn a_failed_turn_offers_retry_once() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     let mut app = app();
     let failed = |app: &mut App| {
         app.agents[0].status = Status::Working;
@@ -5646,7 +5646,7 @@ fn an_open_tool_keeps_its_identity_and_detail_across_tern_frames() {
 
 #[test]
 fn an_unseen_failure_and_pending_permission_survive_stream_trims() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
     app.agents[0].status = Status::Working;
@@ -5697,7 +5697,7 @@ fn an_unseen_failure_and_pending_permission_survive_stream_trims() {
 
 #[test]
 fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     let mut app = app();
     let (tx, _rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
@@ -5771,7 +5771,7 @@ fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once()
 
 #[test]
 fn rewind_goes_back_to_before_a_message_with_a_note_and_the_read_then() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     let mut app = app();
     app.tern = true;
     // its read: up to 5 when it was told "first", 7 when that went, 9 since
@@ -9400,7 +9400,7 @@ fn tray_model_names_shot() {
         a.harness = crate::harness::Kind::of(Some(model));
         a.model = Some(model.into());
         a.effort = Some("high".into());
-        a.status = crate::runtime::agents::Status::Working;
+        a.status = crate::agents::Status::Working;
         a.context = context;
         a.window = window;
     }
@@ -9555,7 +9555,7 @@ fn an_api_member_s_tray_card_head_shows_its_role_alone() {
 
 #[test]
 fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     let mut app = app();
     let card = |app: &App| tray_card(&app.agents[0], None, "").to_json().to_string();
     let hour = Duration::from_secs(3600);
@@ -9584,8 +9584,8 @@ fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
 
 #[test]
 fn an_idle_openai_member_shows_its_measured_cache_read() {
+    use crate::agents::Status;
     use crate::harness::openai::turn::now_ms;
-    use crate::runtime::agents::Status;
     let mut a = Agent::new("alice", std::env::temp_dir(), None, None);
     (a.harness, a.status) = (crate::harness::Kind::OpenAi, Status::Idle);
     let card = |a: &Agent| tray_card(a, None, "").to_json().to_string();
@@ -10029,7 +10029,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     let idle = tray(&app);
     assert_eq!(idle.props()["quiet"], true);
     assert_eq!(idle.child_nodes()[0].props()["status"], "queued");
-    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].status = crate::agents::Status::Working;
     app.agents[0].since = Some(Instant::now());
     app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Bash".into(), input: serde_json::json!({ "command": "cargo build --release" }) });
     let working = tray(&app);
@@ -10061,12 +10061,12 @@ fn the_members_are_tern_tray_over_the_composer() {
     // person is there by name, its card perhaps out of view
     assert!(!r.contains("@alice Bash cargo build"), "{r}");
     let mut bob = crate::tui::Agent::new("bob", std::env::temp_dir(), None, None);
-    (bob.status, bob.since) = (crate::runtime::agents::Status::Asking, Some(Instant::now()));
+    (bob.status, bob.since) = (crate::agents::Status::Asking, Some(Instant::now()));
     app.agents.push(bob);
     assert!(row(&app).contains(r#""text":"1 working · @bob waits for you""#), "{}", row(&app));
-    app.agents[0].status = crate::runtime::agents::Status::Idle;
+    app.agents[0].status = crate::agents::Status::Idle;
     assert!(row(&app).contains(r#""text":"@bob waits for you""#), "{}", row(&app));
-    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].status = crate::agents::Status::Working;
     app.agents.pop();
     // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out
     app.surface.spin = Some("spin-blob".into());
@@ -10403,7 +10403,7 @@ fn the_composer_has_omps_bar_its_branch_and_send_or_stop() {
     );
     assert_eq!(b["c"][1]["p"]["role"], "omp.composer.send");
     // while a member works, Stop takes the send key's place
-    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].status = crate::agents::Status::Working;
     assert_eq!(bar(&app)["c"][1]["p"]["role"], "omp.composer.stop");
     let dir = std::env::temp_dir().join(format!("collab-head-{}", std::process::id()));
     std::fs::create_dir_all(dir.join(".git")).unwrap();
@@ -10483,7 +10483,7 @@ fn up_and_down_walk_what_the_person_sent() {
 
 #[test]
 fn pause_holds_what_members_are_sent_until_resume() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     let mut app = app();
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let paused = |app: &App| {
@@ -11212,7 +11212,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
     app.on_msg(Msg::SetModel(0, "default".into()));
     // the picked member, the first, is a tern agent row in the preview: state, the task it holds, the tool it runs, its stats
-    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].status = crate::agents::Status::Working;
     app.agents[0].since = Some(Instant::now());
     app.agents[0].doing = Some("Bash cargo test".into());
     (app.agents[0].context, app.agents[0].window) = (50_000, 200_000);
@@ -11882,7 +11882,7 @@ fn task_usage_metrics_record_antigravity_tokens_without_requests() {
         mentions: Vec::new(),
         about: About::of("alex", Some(id), None),
     });
-    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].status = crate::agents::Status::Working;
     app.agent_event(0, AgentEvent::Used([0, 12_000, 7_000, 900]));
     app.hub.write(|s| s.done(id, "alex", Some("done"), None, &mut title)).unwrap();
     app.posted(Posted {

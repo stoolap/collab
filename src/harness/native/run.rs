@@ -29,11 +29,15 @@ pub enum Images {
     Pair([Vec<u8>; 2]),
 }
 
-use super::permit::{self, Decision};
-use super::{Call, Output, Tools, group, image, patch, shell};
+use super::{Call, Output, Tools, patch, shell};
 use crate::mcp_tools::{OPENAI, Pinned};
+use crate::rules::permit::{self, Decision};
+use crate::runtime::media::image;
 use crate::runtime::member::{AgentEvent, PartialCall, RecordedPatch};
 use crate::store::{self, Session};
+
+#[cfg(test)]
+mod permission_tests;
 
 /// The person's answer to an `Ask`: its request id (the call's), and why
 /// not if refused.
@@ -437,7 +441,9 @@ impl Runner<'_> {
                 }
                 error(format!("{} refused: {why}", p.name))
             };
-            match permit::decide_with(self.data, (self.name, self.provider), self.dir, mode, &p.name, args, shell_env) {
+            let var = |key: &str| shell_env.and_then(|env| env.var(key));
+            let lookup = shell_env.is_some().then_some(&var as &dyn Fn(&str) -> Option<String>);
+            match permit::decide_with(self.data, (self.name, self.provider), self.dir, mode, &p.name, args, lookup) {
                 Decision::Allow => {}
                 Decision::Deny(why) => return refuse(why, emit),
                 Decision::Ask => {
@@ -622,7 +628,7 @@ impl Runner<'_> {
         self.live.steer_open(moving.is_some());
         let ran = shell::run_moving(cmd, self.dir, env, Duration::from_millis(ms), self.stop, moving, |pid| {
             // a start this system cannot say is kept as 0: never proven, never killed
-            let started = group::started_at(pid).unwrap_or(0);
+            let started = crate::platform::proc::started_at(pid).unwrap_or(0);
             self.store.call_group(self.session, &p.id, i64::from(pid), started).map_err(|e| std::io::Error::other(e.to_string()))
         });
         self.live.steer_open(false);

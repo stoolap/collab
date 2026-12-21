@@ -421,7 +421,7 @@ impl App {
     /// subagent's with its report.
     pub(super) fn stop(&mut self, r: String) {
         let Some((name, id)) = r.split_once('/') else { return self.interrupt(&[r]) };
-        let Some(i) = crate::runtime::agents::find(&self.agents, name) else { return };
+        let Some(i) = crate::agents::find(&self.agents, name) else { return };
         let job = self.agents[i].jobs.iter().find(|j| j.id == id).map(|j| (j.id.clone(), j.what.clone()));
         let sub = || {
             let e = &self.entries[*self.tools.get(id)?];
@@ -562,7 +562,7 @@ impl App {
     }
 
     fn member_tool_tail(&self, a: &Agent) -> (usize, Option<Node<Msg>>) {
-        let i = crate::runtime::agents::find(&self.agents, &a.name);
+        let i = crate::agents::find(&self.agents, &a.name);
         let calls = (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_)));
         let mut count = 0;
         let rows = calls
@@ -615,7 +615,7 @@ impl App {
             self.panel = (!open).then_some((Panel::Steps, 0));
             return;
         }
-        if let Some(i) = crate::runtime::agents::find(&self.agents, name) {
+        if let Some(i) = crate::agents::find(&self.agents, name) {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Member(i))).then_some((Panel::Member(i), 0));
         }
     }

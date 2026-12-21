@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::agents::Status;
+use crate::agents::Status;
 use crate::tui::{KeyCode, KeyEvent, KeyModifiers};
 use tern_sdk::reconcile::Doc;
 

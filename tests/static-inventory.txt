@@ -22,8 +22,8 @@ resource src/mcp_tools/revocations.rs:BLOCKED
 thread src/platform/log.rs:TARGET
 
 # shared: immutable, clock, or unique counter, with no mutable project state
-shared src/harness/native/group.rs:BOOT
 shared src/platform/capture.rs:NO_TAIL
+shared src/platform/proc.rs:BOOT
 shared src/runtime/hub/held_calls.rs:NEXT
 shared src/tui/other_endpoints.rs:PAGES
 shared src/tui/render.rs:AGY_COMMAND_ANSWERS
@@ -46,7 +46,7 @@ test src/harness/openai/turn/request.rs:IDLE_FOR
 test src/lib.rs:ALLOC_BYTES
 test src/lib.rs:ALLOCS
 test src/lib.rs:GLOBAL
-test src/runtime/agents/launch.rs:STARTS
+test src/agents/launch.rs:STARTS
 test src/runtime/server/checks.rs:MOVING
 test src/runtime/server/project_check.rs:BEFORE_ANSWER_WRITE
 test src/runtime/server/review.rs:AFTER_WRITE

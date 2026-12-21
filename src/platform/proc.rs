@@ -62,7 +62,7 @@ fn start_group(cmd: &mut Command, tied: bool) -> std::io::Result<Child> {
 
 /// `spawn_group`, but on Windows its job also ends when collab does, however
 /// collab ends: an OpenAI member's command. On Unix collab's
-/// start looks for what is left (`harness::native::group`).
+/// start looks for what is left (`recover_group`).
 pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
     start_group(cmd, true)
 }
@@ -529,6 +529,12 @@ mod windows_tests {
     use super::*;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn a_recorded_job_ended_with_its_owner() {
+        assert_eq!(recover_group(Some((123, 456))), Swept::Gone);
+        assert_eq!(recover_group(None), Swept::NoGroup);
+    }
+
     /// Run as its own process by the test below: starts a tied command,
     /// says its pid on a file, and waits to be killed.
     #[test]
@@ -657,3 +663,100 @@ mod windows_tests {
         assert!(gone, "ping {pid} outlived its owner");
     }
 }
+
+/// What collab's start found of a command kept as started.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Swept {
+    /// Its group was still running, and it was killed.
+    #[cfg_attr(windows, allow(dead_code))]
+    Stopped,
+    /// No process of its group was left.
+    Gone,
+    /// It may still run: its group's leader is gone or not the one kept,
+    /// but the group is not, so it is not proven ours.
+    #[cfg_attr(windows, allow(dead_code))]
+    Unknown(i64),
+    /// collab died before its group was kept.
+    NoGroup,
+}
+
+/// Linux counts a start in ticks since boot, the same again after a reboot
+/// for an early process: the low 40 bits hold them (348 years at 100 Hz),
+/// the bits above this boot's.
+#[cfg(target_os = "linux")]
+const TICKS: u32 = 40;
+
+/// This boot, as 23 bits of its boot id; 0 if it cannot be read, as every
+/// boot then, so a start is told apart by its ticks alone.
+#[cfg(target_os = "linux")]
+fn boot() -> i64 {
+    static BOOT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(|| {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
+        id.and_then(|s| i64::from_str_radix(s.get(..6)?, 16).ok()).map_or(0, |b| b & 0x7f_ffff)
+    })
+}
+
+/// When process `pid` started, as the system counts it, on Linux with the
+/// boot it started in; none if it is gone or this system cannot say.
+pub(crate) fn started_at(pid: u32) -> Option<i64> {
+    #[cfg(target_os = "linux")]
+    {
+        // field 22, starttime: after the name's closing paren, the 20th
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let ticks: i64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+        Some(boot() << TICKS | ticks & ((1 << TICKS) - 1))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut info = std::mem::MaybeUninit::<libc::proc_bsdinfo>::zeroed();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        // SAFETY: info is a proc_bsdinfo of `size` bytes, which this fills
+        let n = unsafe { libc::proc_pidinfo(pid as libc::c_int, libc::PROC_PIDTBSDINFO, 0, info.as_mut_ptr().cast(), size) };
+        // SAFETY: a full answer filled it
+        (n == size).then(|| unsafe { info.assume_init() }).map(|i| i.pbi_start_tvsec as i64 * 1_000_000 + i.pbi_start_tvusec as i64)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Looks at group `pgid` whose leader started at `started`; kills it if it
+/// is proven the one kept.
+#[cfg(unix)]
+fn sweep_group(pgid: i64, started: i64) -> Swept {
+    let Ok(pid) = i32::try_from(pgid) else { return Swept::Gone };
+    if pid <= 1 {
+        return Swept::Gone;
+    }
+    // kept in another boot: nothing of it can run now, whatever has its pid
+    #[cfg(target_os = "linux")]
+    if started >> TICKS != boot() {
+        return Swept::Gone;
+    }
+    if started_at(pid as u32) == Some(started) {
+        // SAFETY: a signal to a group proven the command's
+        unsafe { libc::kill(-pid, libc::SIGKILL) };
+        return Swept::Stopped;
+    }
+    // SAFETY: signal 0 only asks whether the group has a process
+    let none = unsafe { libc::kill(-pid, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+    if none { Swept::Gone } else { Swept::Unknown(pgid) }
+}
+
+/// Recover a group by its ID and the recorded start time of its leader.
+pub(crate) fn recover_group(group: Option<(i64, i64)>) -> Swept {
+    match group {
+        None => Swept::NoGroup,
+        #[cfg(unix)]
+        Some((pgid, started)) => sweep_group(pgid, started),
+        // A Windows job ends with its owner.
+        #[cfg(windows)]
+        Some(_) => Swept::Gone,
+    }
+}
+
+#[cfg(all(test, unix))]
+pub(crate) mod recovery_tests;

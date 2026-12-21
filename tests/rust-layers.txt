@@ -1,28 +1,5 @@
 # Lowest to highest. Imports may point down, not up.
-order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools harness runtime web update tui cli
-
-# Existing upward imports. Remove their entries when the imports go away.
-import src/harness.rs runtime # Member events and hub types define the provider contract.
-import src/harness/acp.rs runtime # Member events, hub wake types and ACP forwarding.
-import src/harness/antigravity.rs runtime # Member events, stored prompts and ACP forwarding.
-import src/harness/antigravity/hooks.rs runtime # Member command policy.
-import src/harness/claude.rs runtime # Member events, hub wake types, forwarding, grants and move requests.
-import src/harness/native/jobs.rs runtime # Member job events and results.
-import src/harness/native/patch.rs runtime # File approval event.
-import src/harness/native/prompt.rs runtime # Local session handle and MCP tool definitions.
-import src/harness/native/run.rs runtime # Member events, move state and forwarding state.
-import src/harness/native/thread.rs runtime # Hub question and read wake types.
-import src/harness/openai.rs runtime # Provider rate limit type.
-import src/harness/openai/auth.rs runtime # Hub for effective credentials and charge notices.
-import src/harness/openai/limits.rs runtime # Provider rate limit type.
-import src/harness/openai/member.rs runtime # Member events, hub wake types and local session access.
-import src/harness/openai/responses.rs runtime # Provider limits and request state.
-import src/harness/openai/turn.rs runtime # Member events, provider limits and hub wake types.
-import src/harness/openai/turn/compact.rs runtime # Standing decisions from the local session.
-import src/harness/openai/turn/request.rs runtime # Provider rate limit type.
-import src/harness/others/chat.rs runtime # Partial tool call type.
-import src/harness/others/member.rs runtime # Member events, hub wake types and local session access.
-import src/harness/provider.rs runtime # Provider rate limits and hub access in the provider contract.
+order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools runtime harness agents web update tui cli
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
@@ -30,7 +7,6 @@ cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 3 # Socket activation and process start.
 cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable permissions.
 cfg src/harness/claude/session_env.rs 5 # Session file sizing and replacement.
-cfg src/harness/native/group.rs 11 # Process age, group membership and shutdown.
 cfg src/main.rs 6 # Process restart and entry point handling.
 cfg src/mcp/stdio.rs 20 # Child stdin, shell, exit and cancellation.
 cfg src/rules.rs 4 # Shell comparison and path normalization.

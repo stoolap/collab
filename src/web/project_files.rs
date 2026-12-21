@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{attachment, preview, save, tree, wire};
-use crate::harness::native::image::IMAGE_MAX;
+use crate::runtime::media::image::IMAGE_MAX;
 
 /// A bounded operation. External previews cannot list, read text or write.
 #[derive(Clone, Copy, PartialEq, Eq)]

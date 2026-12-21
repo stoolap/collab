@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use super::{App, COMMANDS};
+use crate::agents::{Agent, SkillCatalog};
 use crate::harness::{Kind, native::skills::valid_name};
-use crate::runtime::agents::{Agent, SkillCatalog};
 use crate::runtime::hub;
 
 pub(super) enum Submission {
@@ -180,8 +180,8 @@ fn skill_rows(members: &[(String, Option<SkillCatalog>)]) -> Vec<(String, String
 mod tests {
     use super::*;
     use crate::runtime::hub::Posted;
-    use crate::runtime::{agents::Status, member::AgentEvent};
     use crate::tui::{Filter, Kind as RowKind, Panel};
+    use crate::{agents::Status, runtime::member::AgentEvent};
     use std::sync::mpsc::{self, Receiver};
 
     fn group() -> (App, Receiver<Posted>) {

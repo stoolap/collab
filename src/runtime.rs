@@ -15,13 +15,14 @@
 //! The running group: its members, the hub, the main process's server, the
 //! local socket and the MCP that members speak over it.
 
-pub mod agents;
 pub(crate) mod forward;
 pub(crate) mod grant;
 pub mod hub;
 pub mod mcp;
+pub mod media;
 pub mod member;
 pub(crate) mod move_lines;
 pub mod server;
+pub(crate) mod shell_recovery;
 pub mod wake;
 pub mod worktree;

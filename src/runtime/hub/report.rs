@@ -14,7 +14,7 @@
 
 use super::*;
 #[cfg(test)]
-use crate::runtime::agents::{Agent, Status};
+use crate::agents::{Agent, Status};
 use crate::store::ReportBatch;
 use std::path::Path;
 use std::process::{Command, Stdio};

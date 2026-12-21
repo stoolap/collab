@@ -149,7 +149,14 @@ impl Tools for Collab {
         Output { text, is_error }
     }
 
-    fn compare_shots(&self, args: &Value, dir: &Path, mode: &str, provider: &str, stop: &AtomicBool) -> Result<super::shots::Comparison, String> {
+    fn compare_shots(
+        &self,
+        args: &Value,
+        dir: &Path,
+        mode: &str,
+        provider: &str,
+        stop: &AtomicBool,
+    ) -> Result<crate::runtime::media::shots::Comparison, String> {
         self.0.as_ref().ok_or("Collab's screenshot tool is not here.")?.compare_shots(args, dir, mode, provider, stop)
     }
 
@@ -201,7 +208,7 @@ pub fn collab_tools(images: bool, questions: bool, task_edits: bool, compare_sho
     if task_edits {
         crate::runtime::mcp::with_task_edits(list);
     }
-    if compare_shots && let Ok(spec) = serde_json::from_str(super::shots::SPEC) {
+    if compare_shots && let Ok(spec) = serde_json::from_str(crate::runtime::media::shots::SPEC) {
         list.push(spec);
     }
     std::mem::take(list)

@@ -324,7 +324,7 @@ fn add_paper_kite_inbox_rows(app: &mut App) {
 #[test]
 fn paper_kite_avatar_scenes() {
     use super::super::{Msg, Panel};
-    use crate::runtime::{agents::Status, hub::Posted};
+    use crate::{agents::Status, runtime::hub::Posted};
 
     let names = ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren", "lichen", "fern", "lark"];
     let text = [
@@ -381,8 +381,8 @@ fn paper_kite_avatar_scenes() {
 fn paper_kite_member_bar_scenes() {
     use super::super::Panel;
     use crate::runtime::hub::Role;
-    use crate::runtime::{agents::Status, member::Job};
     use crate::tui::AgentEvent;
+    use crate::{agents::Status, runtime::member::Job};
 
     let (mut app, now) = paper_kite_scene(false);
     app.tern = true;
@@ -497,7 +497,7 @@ fn paper_kite_member_bar_scenes() {
     app.panel = None;
 
     for name in ["tamarack", "longleaf", "cottonwood", "silver-maple", "ponderosa"] {
-        app.agents.push(crate::runtime::agents::Agent::new(name, root.into(), None, None));
+        app.agents.push(crate::agents::Agent::new(name, root.into(), None, None));
     }
     app.agents[11].status = Status::Asking;
     let (mut browser, tab, _) = paper_kite_tab(&mut app, root);
@@ -564,7 +564,7 @@ fn finish_background_job(app: &mut App, id: String, outcome: crate::runtime::mem
 
 #[test]
 fn web_working_mark_changes_only_when_work_starts_or_stops() {
-    use crate::runtime::agents::Status;
+    use crate::agents::Status;
     use tern_sdk::reconcile::Doc;
 
     const MARK: &str = screen_role!(true, "working.mark");
@@ -626,8 +626,8 @@ fn web_working_mark_changes_only_when_work_starts_or_stops() {
 
 #[test]
 fn web_stream_activity_acknowledges_failures_without_changing_tern() {
-    use crate::runtime::{agents::Status, member::JobOutcome};
     use crate::tui::AgentEvent;
+    use crate::{agents::Status, runtime::member::JobOutcome};
 
     let (mut app, now) = paper_kite_scene(false);
     app.agents[3].harness = crate::harness::Kind::Claude;
@@ -826,11 +826,11 @@ fn failed_background_expiry_waits_for_the_open_browser_popup() {
 
 #[test]
 fn paper_kite_stream_activity_scenes() {
-    use crate::runtime::{agents::Status, member::JobOutcome};
     use crate::tui::{
         AgentEvent, Kind,
         job_output::{FAILED_JOB_LINGER, Readout},
     };
+    use crate::{agents::Status, runtime::member::JobOutcome};
 
     let (mut app, now) = paper_kite_scene(false);
     app.asks.clear();
@@ -1008,8 +1008,8 @@ fn paper_kite_dir() -> Option<std::path::PathBuf> {
 
 #[test]
 fn live_compaction_scenes() {
-    use crate::runtime::{agents::Status, member::AgentEvent};
     use crate::tui::{Filter, Kind};
+    use crate::{agents::Status, runtime::member::AgentEvent};
 
     fn find<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
         if node["id"] == id {
@@ -1101,9 +1101,9 @@ fn save_paper_kite(name: &str, stream: &[u8]) {
 }
 
 fn paper_kite_scene(stress: bool) -> (App, Instant) {
-    use crate::runtime::{agents::Status, hub::SYSTEM};
     use crate::store::About;
     use crate::tui::{AgentEvent, Filter};
+    use crate::{agents::Status, runtime::hub::SYSTEM};
 
     // One short moment from the Paper Kite day. Keep the long Tern playback separate.
     let mut app = App::offline(&["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"]);
@@ -1910,7 +1910,7 @@ fn web_background_frame_cost() {
     let mut app = App::offline(&["alice"]);
     let now = Instant::now();
     app.agents[0].harness = crate::harness::Kind::Claude;
-    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agents[0].status = crate::agents::Status::Working;
     app.agents[0].since = Some(now);
     app.entry("alice", None, crate::tui::Kind::Text, "Check the export".into(), String::new());
     app.agent_event(0, AgentEvent::Jobs(vec![("job".into(), "Run the export checks".into())]));

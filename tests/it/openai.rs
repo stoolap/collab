@@ -24,9 +24,9 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use collab::agents::{Agent, Options, Status};
 use collab::harness::{Kind, SideAnswer};
 use collab::platform::paths::Paths;
-use collab::runtime::agents::{Agent, Options, Status};
 use collab::runtime::member::{AgentEvent, sign_in::Provider};
 use collab::runtime::server;
 use serde_json::Value;

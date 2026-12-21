@@ -306,10 +306,10 @@ fn collab_s_start_answers_a_job_it_died_under_naming_its_command() {
     let mut leader = proc::spawn_group(&mut c).unwrap();
     let (pid, child) = pids(&f.work.path().join("pids"));
     s.job_started("s", "b123456", "cargo nextest run\n--all", "/tmp/x/b123456.log").unwrap();
-    s.call_group("s", "b123456", i64::from(pid), super::super::group::started_at(pid as u32).unwrap()).unwrap();
+    s.call_group("s", "b123456", i64::from(pid), proc::started_at(pid as u32).unwrap()).unwrap();
     // one collab died under as it started
     s.job_started("s", "b654321", "make", "/tmp/x/b654321.log").unwrap();
-    assert_eq!(super::super::group::sweep(&s).unwrap(), 2);
+    assert_eq!(crate::runtime::shell_recovery::sweep(&s).unwrap(), 2);
     let _ = leader.wait();
     assert!(!alive(-pid) && !alive(child));
     let untold = s.jobs_untold("s").unwrap();
@@ -321,7 +321,7 @@ fn collab_s_start_answers_a_job_it_died_under_naming_its_command() {
     // the command does not run again: the member reads the notes
     assert!(f.jobs.load());
     assert_eq!(f.jobs.take().len(), 2);
-    assert_eq!(super::super::group::sweep(&s).unwrap(), 0);
+    assert_eq!(crate::runtime::shell_recovery::sweep(&s).unwrap(), 0);
 }
 
 #[test]
@@ -473,7 +473,7 @@ fn a_job_a_compaction_moved_ends_once_in_the_new_session() {
     let ended = restarted.take();
     assert_eq!(ended.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*running]);
     assert!(ended[0].text.contains("collab closed or restarted"));
-    assert_eq!(super::super::group::sweep(&s).unwrap(), 0, "nothing is left to answer again");
+    assert_eq!(crate::runtime::shell_recovery::sweep(&s).unwrap(), 0, "nothing is left to answer again");
 }
 
 /// An end the store could not keep done is still read once: its row goes
@@ -490,7 +490,7 @@ fn an_end_the_store_did_not_keep_is_read_once_and_a_failing_store_starts_none() 
     s.items_add_told("s", &[item()], &ids(&ended)).unwrap();
     f.jobs.settle(ended);
     assert!(f.jobs.take().is_empty());
-    assert_eq!(super::super::group::sweep(&s).unwrap(), 0);
+    assert_eq!(crate::runtime::shell_recovery::sweep(&s).unwrap(), 0);
     let mut items = Vec::new();
     s.items_of("s", &mut items).unwrap();
     assert!(s.items_add_told("s", &[item()], &["b999999"]).is_err());
@@ -545,7 +545,7 @@ fn held_to(f: &Fixture, call: &str, command: &str, after: Duration, open: crate:
     };
     let moving = shell::Move { asked: &asked, open };
     let ran = shell::run_moving(command, f.work.path(), Env::default(), Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
-        s.call_group("s", call, i64::from(pid), super::super::group::started_at(pid).unwrap()).map_err(|e| io::Error::other(e.to_string()))
+        s.call_group("s", call, i64::from(pid), proc::started_at(pid).unwrap()).map_err(|e| io::Error::other(e.to_string()))
     })
     .unwrap();
     setter.join().unwrap();
@@ -715,7 +715,7 @@ fn a_moved_job_is_kept_whole_and_a_crash_after_it_leaves_one_note() {
     let pid = held.child.id() as i32;
     let (id, _) = adopt(&f, "c1", "sleep 300", held);
     // collab dies here: its next start finds the job's group
-    assert_eq!(super::super::group::sweep(&s).unwrap(), 1);
+    assert_eq!(crate::runtime::shell_recovery::sweep(&s).unwrap(), 1);
     assert!(!alive(-pid), "group {pid} lives on");
     let (restarted, _rx) = on(&f.db, f.out.path(), "s");
     assert!(restarted.load());

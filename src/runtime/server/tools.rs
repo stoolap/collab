@@ -230,9 +230,10 @@ impl Conn {
         mode: &str,
         provider: &str,
         stop: &AtomicBool,
-    ) -> Result<crate::harness::native::shots::Comparison, String> {
-        use crate::harness::native::{permit, shots};
+    ) -> Result<crate::runtime::media::shots::Comparison, String> {
         use crate::platform::scratch;
+        use crate::rules::permit;
+        use crate::runtime::media::shots;
         let stopped = || stop.load(Ordering::Acquire) || self.hub.is_stopping();
         if stopped() {
             return Err("The person stopped the turn.".into());

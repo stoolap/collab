@@ -297,7 +297,7 @@ impl Client {
     fn attachment(&mut self, server: &Server) -> String {
         self.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "attachments": true }));
         let opened = self.json();
-        assert_eq!(opened["attachment"]["max_bytes"], crate::harness::native::image::IMAGE_MAX);
+        assert_eq!(opened["attachment"]["max_bytes"], crate::runtime::media::image::IMAGE_MAX);
         opened["attachment"]["token"].as_str().unwrap().into()
     }
 
@@ -499,7 +499,7 @@ fn stop_replacement_and_shutdown_cancel_partial_uploads() {
 fn preview_access(tab: &mut Client, server: &Server) -> (String, String) {
     tab.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "attachments": true, "image_preview": true }));
     let opened = tab.json();
-    assert_eq!(opened["image_preview"]["max_bytes"], crate::harness::native::image::IMAGE_MAX);
+    assert_eq!(opened["image_preview"]["max_bytes"], crate::runtime::media::image::IMAGE_MAX);
     let access = |key| opened[key]["token"].as_str().unwrap().to_owned();
     (access("attachment"), access("image_preview"))
 }
@@ -581,7 +581,7 @@ fn only_the_ready_tab_can_preview_a_local_raster_image() {
     let text = data.path().join("text.png");
     fs::write(&text, "<svg/>").unwrap();
     let large = data.path().join("large.png");
-    fs::File::create(&large).unwrap().set_len(crate::harness::native::image::IMAGE_MAX + 1).unwrap();
+    fs::File::create(&large).unwrap().set_len(crate::runtime::media::image::IMAGE_MAX + 1).unwrap();
     assert_eq!(uploaded(preview(&origin, &read_token, &text), "415")["error"], "type");
     assert_eq!(uploaded(preview(&origin, &read_token, &large), "413")["error"], "size");
     assert_eq!(uploaded(preview(&origin, &read_token, &data.path().join("missing.png")), "404")["error"], "unavailable");

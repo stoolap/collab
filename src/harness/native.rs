@@ -20,16 +20,12 @@
 // a panic here ends a member's turn: production code returns errors
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
-pub mod group;
-pub mod image;
 pub mod jobs;
 pub mod patch;
-pub mod permit;
 pub mod plan;
 pub mod prompt;
 pub mod run;
 pub mod shell;
-pub mod shots;
 pub mod skills;
 pub mod thread;
 
@@ -60,7 +56,14 @@ pub struct Output {
 pub trait Tools: Send {
     fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output;
 
-    fn compare_shots(&self, _args: &Value, _dir: &std::path::Path, _mode: &str, _provider: &str, _stop: &AtomicBool) -> Result<shots::Comparison, String> {
+    fn compare_shots(
+        &self,
+        _args: &Value,
+        _dir: &std::path::Path,
+        _mode: &str,
+        _provider: &str,
+        _stop: &AtomicBool,
+    ) -> Result<crate::runtime::media::shots::Comparison, String> {
         Err("Collab's screenshot tool is not here.".into())
     }
 

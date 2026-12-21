@@ -538,7 +538,7 @@ impl App {
                 }
             }
             Msg::Open(name) => self.open(&name),
-            Msg::Watch(ref name) | Msg::ToggleWatch(ref name) => match crate::runtime::agents::find(&self.agents, name) {
+            Msg::Watch(ref name) | Msg::ToggleWatch(ref name) => match crate::agents::find(&self.agents, name) {
                 Some(i) if !name.contains('/') && !self.agents[i].removed => {
                     self.filter = if matches!(m, Msg::ToggleWatch(_)) && self.filter == Filter::Agent(i) { Filter::All } else { Filter::Agent(i) };
                     self.peek = None;
@@ -605,7 +605,7 @@ impl App {
                 self.web_task_action(super::web_tasks::Action::Detail(id), &mut fx, &mut focus_editor);
             }
             Msg::TapeMember(name) if self.tape && self.surface.browser => {
-                if let Some(i) = crate::runtime::agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) {
+                if let Some(i) = crate::agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) {
                     self.tape = false;
                     self.panel = Some((Panel::Member(i), 0));
                 }
@@ -618,7 +618,7 @@ impl App {
             Msg::MemberBarPeek { name, show } => self.surface.member_bar_peek = (!name.is_empty()).then_some((name, show)),
             Msg::Thread(name) => {
                 self.tape = false;
-                if let Some(i) = crate::runtime::agents::find(&self.agents, &name) {
+                if let Some(i) = crate::agents::find(&self.agents, &name) {
                     self.filter = Filter::Agent(i);
                 }
             }

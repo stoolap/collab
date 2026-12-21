@@ -15,9 +15,9 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use collab::agents::Options;
 use collab::cli::{locks, mcp_server, shim};
 use collab::platform::paths::{Paths, person};
-use collab::runtime::agents::Options;
 use collab::runtime::hub::valid_name;
 use collab::runtime::member::sign_in::Provider;
 use collab::runtime::server;

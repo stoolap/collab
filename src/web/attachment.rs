@@ -11,7 +11,7 @@ use serde_json::json;
 
 use super::project_files::Reply;
 use super::{Shared, auth, wire};
-use crate::harness::native::image::{IMAGE_MAX, kind};
+use crate::runtime::media::image::{IMAGE_MAX, kind};
 
 const LABEL: &[u8] = b"collab-web.1 attachment";
 const PREVIEW_LABEL: &[u8] = b"collab-web.1 image preview";

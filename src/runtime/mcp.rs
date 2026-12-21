@@ -218,7 +218,7 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, query
         }
         with_task_waits(tools, query == Query::HoldReply);
         if matches!(query, Query::CompareShots | Query::HoldReply) {
-            tools.push(serde_json::from_str(crate::harness::native::shots::SPEC).expect("compare_shots spec is JSON"));
+            tools.push(serde_json::from_str(super::media::shots::SPEC).expect("compare_shots spec is JSON"));
         }
     }
     list.to_string()

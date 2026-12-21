@@ -265,6 +265,7 @@ const MAIN_BUILD: &str = "Build it with CARGO_TARGET_DIR=";
 
 /// The scratch sentence's start, as a kept system prompt is searched for it.
 const SCRATCH: &str = "Put files you can make again (builds, logs) in your scratch directory";
+
 /// Where the name member `name` had until /rename is kept until it is
 /// told: a restart before its next start does not lose it.
 fn renamed_file(paths: &Paths, name: &str) -> PathBuf {

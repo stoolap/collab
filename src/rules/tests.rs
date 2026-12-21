@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn named_locks_keep_the_command_permissions() {
-    use crate::harness::native::permit::{Decision, decide};
+    use super::permit::{Decision, decide};
 
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -57,7 +57,7 @@ fn named_locks_keep_the_command_permissions() {
 #[cfg(unix)]
 #[test]
 fn comparison_forms_keep_the_plain_commands_permissions() {
-    use crate::harness::native::permit::{Decision, decide};
+    use super::permit::{Decision, decide};
 
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -124,7 +124,7 @@ fn comparison_forms_keep_the_plain_commands_permissions() {
 
 #[test]
 fn looking_up_a_command_does_not_run_it() {
-    use crate::harness::native::permit::{Decision, decide};
+    use super::permit::{Decision, decide};
 
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -586,7 +586,7 @@ fn a_command_that_only_reads_is_told_from_one_that_writes() {
 
 #[test]
 fn each_provider_keeps_one_refusal_a_call_and_none_for_an_allowed_one() {
-    use crate::harness::native::permit::decide;
+    use super::permit::decide;
     use refusals::tests::kept;
 
     let dir = tempfile::tempdir().unwrap();
@@ -823,7 +823,7 @@ fn a_codex_member_leaves_no_shell_open_to_type_into() {
 
 #[test]
 fn nested_shells_pass_finite_stdin_to_the_command_that_receives_it() {
-    use crate::harness::native::permit::{Decision, decide};
+    use super::permit::{Decision, decide};
 
     let data = tempfile::tempdir().unwrap();
     let data = data.path();
@@ -874,7 +874,7 @@ fn nested_shells_pass_finite_stdin_to_the_command_that_receives_it() {
 
 #[test]
 fn openai_allows_node_test_runs_without_a_script_operand() {
-    use crate::harness::native::permit::{Decision, decide};
+    use super::permit::{Decision, decide};
 
     let data = tempfile::tempdir().unwrap();
     let cwd = data.path().join("worktrees/alice");

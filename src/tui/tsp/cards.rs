@@ -515,10 +515,10 @@ pub(in crate::tui) fn with_cache_state<T>(a: &Agent, show: impl FnOnce(Option<(&
     show(Some((&text, cold)))
 }
 
-fn cache_line(sample: (u64, u64, i64), minutes: i64) -> crate::runtime::agents::CacheLine {
+fn cache_line(sample: (u64, u64, i64), minutes: i64) -> crate::agents::CacheLine {
     let (input, cached, _) = sample;
     let percent = (cached.min(input) as f64 * 100.0 / input as f64).round() as u64;
-    crate::runtime::agents::CacheLine { sample, minutes, text: format!(" · cached {percent}% · {minutes}m ago") }
+    crate::agents::CacheLine { sample, minutes, text: format!(" · cached {percent}% · {minutes}m ago") }
 }
 
 fn claude_cache_state(a: &Agent, t: Instant, ttl: Duration) -> (String, bool) {

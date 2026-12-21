@@ -232,7 +232,7 @@ impl Jobs {
         // its write end closes here: the pipe ends with the group
         drop(cmd);
         let pid = child.id();
-        let started = super::group::started_at(pid).unwrap_or(0);
+        let started = proc::started_at(pid).unwrap_or(0);
         if let Err(e) = store.call_group(session, &id, i64::from(pid), started) {
             let _ = proc::kill_groups(&[pid], false);
             let _ = child.wait();
@@ -301,7 +301,7 @@ impl Jobs {
         };
         let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         let pid = held.child.id();
-        let started = super::group::started_at(pid).unwrap_or(0);
+        let started = proc::started_at(pid).unwrap_or(0);
         {
             let kept = lock(&self.0.store);
             let output = path.to_string_lossy();

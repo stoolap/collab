@@ -1153,7 +1153,7 @@ impl App {
                 }
                 // its work is in: a big context is compacted, so each later
                 // call reads less
-                if let Some(i) = crate::runtime::agents::find(&self.agents, who)
+                if let Some(i) = agents::find(&self.agents, who)
                     && compacts(self.agents[i].context, self.agents[i].window, COMPACT_AT)
                     && above_floor(self.agents[i].context, self.agents[i].floor)
                     && let Err(e) = self.agents[i].compact_automatically()

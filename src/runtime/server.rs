@@ -209,7 +209,7 @@ pub(crate) fn start_owned(
     // the refusals kept while collab was down
     session.take_refusals(&paths.data);
     // the OpenAI members' commands collab died under, before any resumes
-    if let Err(e) = crate::harness::native::group::sweep(&session) {
+    if let Err(e) = super::shell_recovery::sweep(&session) {
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
@@ -645,7 +645,7 @@ impl Local {
         mode: &str,
         provider: &str,
         stop: &AtomicBool,
-    ) -> Result<crate::harness::native::shots::Comparison, String> {
+    ) -> Result<super::media::shots::Comparison, String> {
         let Some(_work) = self.conn.hub.admit() else { return Err("Collab is closing.".into()) };
         self.conn.compare_shots(args, dir, mode, provider, stop)
     }
