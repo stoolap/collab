@@ -32,6 +32,10 @@ use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 pub(in crate::platform) fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
+    with_token_user(f)?
+}
+
+fn with_token_user<T>(f: impl FnOnce(PSID) -> T) -> io::Result<T> {
     #[repr(C)]
     struct UserInfo {
         user: TOKEN_USER,
@@ -52,7 +56,11 @@ pub(in crate::platform) fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -
         return Err(io::Error::last_os_error());
     }
     // SAFETY: TokenUser initialized `user`; its SID points into the live info buffer for the call.
-    f(unsafe { (*info.as_ptr()).user.User.Sid })
+    Ok(f(unsafe { (*info.as_ptr()).user.User.Sid }))
+}
+
+fn mcp_token_error(_: io::Error) -> io::Error {
+    io::Error::other("Cannot make MCP settings private to the current Windows user.")
 }
 
 /// Replace the inherited DACL with access for the current user only. Call this
@@ -60,7 +68,11 @@ pub(in crate::platform) fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -
 pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
     let path = path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
     let inheritance = if directory { OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE } else { 0 };
-    with_user_acl(inheritance, |_, acl| {
+    with_token_user(|sid| set_private_dacl(&path, inheritance, sid)).map_err(mcp_token_error)?
+}
+
+fn set_private_dacl(path: &[u16], inheritance: u32, sid: PSID) -> io::Result<()> {
+    with_acl(sid, inheritance, |acl| {
         // SAFETY: The path is NUL-terminated and `acl` is valid through the call.
         let status = unsafe {
             SetNamedSecurityInfoW(
@@ -79,29 +91,31 @@ pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
 }
 
 pub(in crate::platform) fn with_user_acl<T>(inheritance: u32, f: impl FnOnce(PSID, *mut ACL) -> io::Result<T>) -> io::Result<T> {
-    with_user(|sid| {
-        let entry = EXPLICIT_ACCESS_W {
-            grfAccessPermissions: FILE_ALL_ACCESS,
-            grfAccessMode: GRANT_ACCESS,
-            grfInheritance: inheritance,
-            Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_USER, ptstrName: sid.cast(), ..Default::default() },
-        };
-        let mut acl = null_mut();
-        // SAFETY: The entry and SID stay live. Windows allocates the returned ACL.
-        let status = unsafe { SetEntriesInAclW(1, &entry, null_mut(), &mut acl) };
-        if status != 0 {
-            return Err(io::Error::from_raw_os_error(status as i32));
-        }
-        let result = f(sid, acl);
-        // SAFETY: SetEntriesInAclW allocated this ACL with LocalAlloc.
-        unsafe { LocalFree(acl.cast()) };
-        result
-    })
+    with_user(|sid| with_acl(sid, inheritance, |acl| f(sid, acl)))
+}
+
+fn with_acl<T>(sid: PSID, inheritance: u32, f: impl FnOnce(*mut ACL) -> io::Result<T>) -> io::Result<T> {
+    let entry = EXPLICIT_ACCESS_W {
+        grfAccessPermissions: FILE_ALL_ACCESS,
+        grfAccessMode: GRANT_ACCESS,
+        grfInheritance: inheritance,
+        Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_USER, ptstrName: sid.cast(), ..Default::default() },
+    };
+    let mut acl = null_mut();
+    // SAFETY: The entry and SID stay live. Windows allocates the returned ACL.
+    let status = unsafe { SetEntriesInAclW(1, &entry, null_mut(), &mut acl) };
+    if status != 0 {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let result = f(acl);
+    // SAFETY: SetEntriesInAclW allocated this ACL with LocalAlloc.
+    unsafe { LocalFree(acl.cast()) };
+    result
 }
 
 /// Verify the one-user DACL that `protect` writes, through the file's own handle.
 pub(crate) fn protected_file(file: &std::fs::File) -> io::Result<()> {
-    with_user(|sid| {
+    with_token_user(|sid| {
         let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
         // SAFETY: file is open and the result pointers point to writable local slots.
         let status = unsafe {
@@ -150,5 +164,16 @@ pub(crate) fn protected_file(file: &std::fs::File) -> io::Result<()> {
         // SAFETY: GetSecurityInfo allocated the descriptor with LocalAlloc.
         unsafe { LocalFree(descriptor.cast()) };
         result
+    })
+    .map_err(mcp_token_error)?
+}
+
+#[cfg(test)]
+pub(super) fn set_fixture_owner(path: &Path) -> io::Result<()> {
+    let path = path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    with_user(|sid| {
+        // SAFETY: The path and SID stay live. Only the owner is set.
+        let status = unsafe { SetNamedSecurityInfoW(path.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, sid, null_mut(), null_mut(), null_mut()) };
+        if status == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(status as i32)) }
     })
 }

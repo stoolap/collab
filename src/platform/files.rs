@@ -459,10 +459,17 @@ mod tests {
         work_dir_ready(&work).unwrap();
         let path = work.join("secret");
         fs::write(&path, b"secret").unwrap();
+        // The token's default owner can be a group. Change only the owner,
+        // so the credential check still verifies the inherited DACL.
+        windows::set_fixture_owner(&path).unwrap();
         let file = File::open(&path).unwrap();
         protected_file(&file).unwrap();
         assert!(is_executable_file(&file.metadata().unwrap()));
-        protect_mcp_credential(&path).unwrap();
-        protected_file(&file).unwrap();
+
+        let explicit = dir.path().join("explicit");
+        fs::write(&explicit, b"secret").unwrap();
+        windows::set_fixture_owner(&explicit).unwrap();
+        protect_mcp_credential(&explicit).unwrap();
+        protected_file(&File::open(&explicit).unwrap()).unwrap();
     }
 }
