@@ -81,8 +81,8 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   const out = (verb, body) => ({ dir: "out", verb, body });
   const frame = (s, ops) => out("f", { sf: "work", s, ops });
   const root = "document.querySelector('.tsp-surface').shadowRoot";
-  const draw = (c, dark = false, height = 700) => evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "work", mode: "inline" }),
-    frame(1, [["add", "main", "work", null, { id: "main", k: "col", c }]])])}, ${dark}, 0, { reader: true, height: ${height} })`);
+  const draw = (c, dark = false, height = 700, extra = []) => evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "work", mode: "inline" }),
+    frame(1, [["add", "main", "work", null, { id: "main", k: "col", c }], ...extra])])}, ${dark}, 0, { reader: true, height: ${height} })`);
   const query = (selector, property) => evaluate(`${root}.querySelector(${JSON.stringify(selector)})?.${property}`);
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
   const boundary = text("boundary", "The report is ready for review.");
@@ -320,6 +320,40 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     await draw([read, timedCommand]);
     assert.equal(await query(runRing, "getAnimations().length"), 0);
   } finally { await send("Emulation.setEmulatedMedia", { features: [] }); }
+
+  const card = "layer.member-bar.pebble", elapsed = `${card}.head.time`;
+  const layer = { id: "layer", k: "col", c: [{ id: "layer.member-bar", k: "col", c: [
+    { id: card, k: "col", p: { role: "collab.view.tray.card", item: "agent", ref: "pebble" }, c: [
+      { id: `${card}.head`, k: "row", p: { role: "collab.view.tray.head" }, c: [
+        { id: elapsed, k: "elapsed", p: { age: 11000, role: "collab.view.tray.time" } },
+      ] },
+    ] },
+  ] }] };
+  const review = { id: "main.reviews", k: "row", p: { role: "collab.reviews" } };
+  const activity = { id: "main.stream-activity", k: "row", p: { role: "collab.view.stream.activity" } };
+  const label = () => query(".cb-work-head-line > strong", "textContent");
+  const compactionClock = () => query('.cb-work-head-line [role="timer"]', "textContent");
+  await draw([read, command, review, activity], false, 700, [["add", "layer", "work", null, layer]]);
+  assert.equal(await label(), "Working", "an older card without the field keeps its work label");
+  await apply(frame(2, [["set", card, { compacting: true }]]));
+  assert.equal(await label(), "Compacting", "a card-only frame updates the tail head");
+  assert.match(await compactionClock(), /^(?:11|12|13)\.\ds$/);
+  assert.equal(await query(`${runRing}[data-running]`, "getAnimations().length"), 1);
+  await apply(frame(3, [["set", read.id, { status: "pending" }]]));
+  assert.equal(await label(), "Working", "another member has an active step in the same run");
+  await apply(frame(4, [["set", read.id, { status: "done" }], ["set", command.id, { status: "done", took: 2700 }]]));
+  assert.equal(await label(), "Compacting", "finishing the last step does not finish compaction");
+  await apply(frame(5, [["set", elapsed, { age: 21000 }]]));
+  assert.match(await compactionClock(), /^(?:21|22|23)\.\ds$/);
+  assert.equal(await query(".cb-work-head-line > span:last-child", "textContent"), "· 2 steps");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  try { assert.equal(await query(`${runRing}[data-running]`, "getAnimations().length"), 0); }
+  finally { await send("Emulation.setEmulatedMedia", { features: [] }); }
+  await apply(frame(6, [["set", card, { compacting: null }], ["set", command.id, { status: "running" }]]));
+  assert.equal(await label(), "Working");
+  assert.equal(await compactionClock(), undefined);
+  await apply(frame(7, [["set", card, { compacting: true }], ["set", command.id, { status: "done" }], ["add", reply.id, "main", review.id, reply]]));
+  assert.equal(await label(), "Worked", "a real reply closes the run even if the member compacts again");
 
   if (shots) {
     const trail = [tool("hidden"), tool("face"), tool("first-dot"), tool("second-dot"), tool("third-dot"),

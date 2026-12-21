@@ -2,7 +2,7 @@ import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import type { Node } from "../../engine";
 import { classes, localButton, type NodeView, type WorkFold } from "../common";
 import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
-import { foldLayout, mayFoldChildren, seconds, type FoldLayout, type Step } from "./fold-model";
+import { foldLayout, mayFoldChildren, seconds, type FoldLayout, type Run, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { ChangeCounts, WorkActor, waitingForPermission, workActor } from "./work-meta";
@@ -161,6 +161,34 @@ function OlderSteps({ steps }: { steps: readonly Step[] }) {
   return <span className="cb-fold-older">{steps.length} earlier {steps.length === 1 ? "step" : "steps"}{[...icons].map(name => <Icon key={name} name={name} />)}</span>;
 }
 
+function workTitle(run: Run, clock?: ReactNode) {
+  const status = clock ? "Compacting" : run.working ? "Working" : "Worked";
+  const time = clock || (run.took > 0 ? <span>{seconds(run.took)}</span> : undefined);
+  const count = run.steps.length;
+  return <span className="cb-work-head-line"><span className="cb-work-ring" data-running={clock || run.working ? true : undefined} aria-hidden="true" />
+    <strong>{status}</strong>{time}
+    {count > 0 && <span>{`${time ? "· " : ""}${count} ${count === 1 ? "step" : "steps"}`}</span>}</span>;
+}
+
+function TailWorkTitle({ run, store, card, render }: { run: Run; store: ViewStore; card: string; render: Mark }) {
+  const subscribe = useCallback((notify: () => void) => store.subscribe(card, notify), [store, card]);
+  const compacting = useSyncExternalStore(subscribe, () => store.node(card)?.props.compacting === true);
+  const actor = run.steps.at(-1)?.actor;
+  const show = compacting && !run.steps.some(step => step.actor !== actor && (step.status === "pending" || step.status === "running" || step.thought?.live));
+  return workTitle(run, show ? render(`${card}.head.time`) : undefined);
+}
+
+function tailMemberCard(ids: readonly string[], run: Run | undefined, node: ViewStore["node"]) {
+  const last = run?.steps.at(-1);
+  if (!last?.actor || last.status === "cancelled") return;
+  for (let i = ids.length - 1; i >= 0; i--) {
+    const id = ids[i], row = node(id);
+    // The review controls and activity footer are appended after the transcript.
+    if (!row || row.props.hidden === true || row.kind === "toast" || id === "main.reviews" || row.props.role === "collab.view.stream.activity") continue;
+    return id === (last.members.at(-1) ?? last.id) ? `layer.member-bar.${last.actor}` : undefined;
+  }
+}
+
 export const FoldedMain = memo(function FoldedMain({ store, root, options, reveal, render }: {
   store: ViewStore; root: RefObject<HTMLElement | null>; options: FoldOptions; reveal?: RefObject<RevealFold | null>; render: Mark;
 }) {
@@ -249,6 +277,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       slots.set(id, { ...prior, ...slot, mark: classes(prior?.mark, slot.mark) });
     }
   };
+  const tailRun = layout.runs.at(-1);
+  const tailCard = tailMemberCard(layout.ids, tailRun, store.node);
   for (const run of layout.runs) {
     const keys = run.steps.map(step => step.id);
     const start = Math.max(0, run.steps.length - 5);
@@ -259,10 +289,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       (step.status !== "ask" || !waitingForPermission(store.node(step.id))));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const title = <span className="cb-work-head-line"><span className="cb-work-ring" data-running={run.working || undefined} aria-hidden="true" />
-      <strong>{run.working ? "Working" : "Worked"}</strong>
-      {run.took > 0 && <span>{seconds(run.took)}</span>}
-      {run.steps.length > 0 && <span>{`${run.took > 0 ? "· " : ""}${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}`}</span>}</span>;
+    const title = run === tailRun && tailCard ? <TailWorkTitle run={run} store={store} card={tailCard} render={render} /> : workTitle(run);
     // The toggle covers the head; the count is its own button above it, never inside it.
     mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")} data-older={earlier > 0 && !all ? "" : undefined}>
       {earlier ? <button type="button" className="cb-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>
