@@ -512,21 +512,12 @@ fn read(base: &Path, name: &Path, external: bool, links: bool) -> io::Result<Opt
         owner(&base.metadata()?)?;
         owner(&path.parent().ok_or_else(|| invalid("a launcher has no directory"))?.metadata()?)?;
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    let file = options.open(&path)?;
+    use crate::platform::files::{nonblocking_no_follow, open_reparse_point, unix_id};
+    let file = open_reparse_point(nonblocking_no_follow(OpenOptions::new().read(true))).open(&path)?;
     let after = file.metadata()?;
     regular(&after)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
-            return Err(invalid("a launcher changed while it was opened"));
-        }
+    if unix_id(&before) != unix_id(&after) {
+        return Err(invalid("a launcher changed while it was opened"));
     }
     if external {
         owner(&after)?;
@@ -550,27 +541,14 @@ fn regular(meta: &Metadata) -> io::Result<()> {
 }
 
 fn link(meta: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
-        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    meta.file_type().is_symlink()
+    crate::platform::files::is_link(meta)
 }
 
 fn owner(meta: &Metadata) -> io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: this reads the process's effective UID and no memory.
-        if meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0 {
-            return Ok(());
-        }
+    use crate::platform::files::{has_mode_bits, owned_by_euid};
+    if owned_by_euid(meta) && !has_mode_bits(meta, 0o022) {
+        return Ok(());
     }
-    #[cfg(not(unix))]
-    let _ = meta;
     Err(invalid("an external launcher or its directory is not private to the person"))
 }
 

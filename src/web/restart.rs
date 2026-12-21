@@ -66,7 +66,7 @@ impl Server {
         #[cfg(unix)]
         let listener_fd = {
             use std::os::fd::AsRawFd as _;
-            super::check_private_dir(dir)?;
+            crate::platform::files::check_private_dir(dir)?;
             Some(listener.as_raw_fd())
         };
         #[cfg(not(unix))]
@@ -146,23 +146,7 @@ pub fn take_restart(dir: &Path, expected: bool) -> io::Result<Option<RestartStat
         return Ok(None);
     }
     let path = dir.join(FILE);
-    #[cfg(unix)]
-    let file = super::files::open(&path, false, true);
-    #[cfg(windows)]
-    let file = {
-        use std::fs::OpenOptions;
-        use std::os::windows::fs::OpenOptionsExt as _;
-        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
-        OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&path).and_then(|file| {
-            let meta = file.metadata()?;
-            if !meta.is_file() || crate::platform::files::is_reparse_point(&meta) {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-            crate::platform::files::protected_file(&file)?;
-            Ok(file)
-        })
-    };
-    let file = match file {
+    let file = match crate::platform::files::open_private_restart(&path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(_) => {

@@ -132,8 +132,7 @@ impl Drop for Tab {
 pub(super) fn prepare(data: &Path) -> io::Result<PathBuf> {
     let dir = data.canonicalize()?.join("attachments");
     crate::mcp_config::private_dir(&dir)?;
-    #[cfg(unix)]
-    super::check_private_dir(&dir)?;
+    crate::platform::files::check_private_dir(&dir)?;
     for entry in fs::read_dir(&dir)? {
         let entry = entry?;
         let name = entry.file_name();
@@ -231,8 +230,7 @@ impl Drop for Upload<'_> {
 }
 
 fn store(dir: &Path, bytes: &[u8], kind: &str, active: impl Fn() -> bool, finish: impl FnOnce() -> bool) -> io::Result<PathBuf> {
-    #[cfg(unix)]
-    super::check_private_dir(dir)?;
+    crate::platform::files::check_private_dir(dir)?;
     let mut pending = tempfile::Builder::new().prefix(PREFIX).suffix(SUFFIX).tempfile_in(dir)?;
     crate::platform::files::protect_on_windows(pending.path(), false)?;
     for chunk in bytes.chunks(64 << 10) {

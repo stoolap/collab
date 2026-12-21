@@ -120,14 +120,7 @@ fn record_range(old: &[&str], new: &[&str], old_at: usize, new_at: usize, old_ma
 /// Do not let display data change whether the patch can run.
 fn display_text(path: &Path) -> Option<String> {
     const MAX: u64 = 1_048_576;
-    let mut open = fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    match open.open(path) {
+    match crate::platform::files::nonblocking_no_follow(fs::OpenOptions::new().read(true)).open(path) {
         Ok(file) => {
             if !file.metadata().ok()?.is_file() {
                 return None;

@@ -181,37 +181,15 @@ fn resolve(value: &str) -> Option<PathBuf> {
 }
 
 fn open(path: &Path) -> io::Result<File> {
+    use crate::platform::files::{is_disk_file, nonblocking, unix_id};
     let before = fs::metadata(path)?;
     if !before.is_file() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
-    }
-    let file = options.open(path)?;
+    let file = nonblocking(fs::OpenOptions::new().read(true)).open(path)?;
     let after = file.metadata()?;
-    if !after.is_file() {
+    if !after.is_file() || unix_id(&before) != unix_id(&after) || !is_disk_file(&file) {
         return Err(io::ErrorKind::InvalidInput.into());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
-        // SAFETY: the File keeps this handle open during the call.
-        if unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
     }
     Ok(file)
 }

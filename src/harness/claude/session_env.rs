@@ -140,8 +140,8 @@ pub(crate) fn after(dir: &Path) -> Option<u64> {
 /// `At`: a test looks at the file or adds lines there.
 #[cfg(unix)]
 fn replace(path: &Path, mut at: impl FnMut(At)) -> Option<u64> {
+    use crate::platform::files::unix_id;
     use std::io::{Read as _, Write as _};
-    use std::os::unix::fs::MetadataExt as _;
     let (mut old, text) = crate::platform::files::file_text(path)?;
     let short = shorten(&text)?;
     let before = old.metadata().ok()?;
@@ -156,7 +156,7 @@ fn replace(path: &Path, mut at: impl FnMut(At)) -> Option<u64> {
     at(At::Created(&tmp));
     let written = f.write_all(&short).and_then(|()| f.set_permissions(before.permissions())).and_then(|()| f.sync_all());
     let same = fs::symlink_metadata(path)
-        .is_ok_and(|now| (now.dev(), now.ino(), now.len()) == (before.dev(), before.ino(), text.len() as u64) && now.modified().ok() == before.modified().ok());
+        .is_ok_and(|now| unix_id(&now) == unix_id(&before) && now.len() == text.len() as u64 && now.modified().ok() == before.modified().ok());
     at(At::Checked);
     if written.is_err() || !same || fs::rename(&tmp, path).is_err() {
         let _ = fs::remove_file(&tmp);

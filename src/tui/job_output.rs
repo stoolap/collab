@@ -34,9 +34,7 @@ const TAIL: u64 = 64 << 10;
 
 fn read_log(path: &Path, since: SystemTime, cursor: Option<u64>) -> Option<(u64, u64, Vec<u8>)> {
     let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    crate::platform::files::nonblocking_no_follow(opts.read(true));
     // Refuse devices and pipes before opening. Check the open handle too:
     // the path may have changed since the first check.
     if !path.symlink_metadata().ok()?.is_file() {
@@ -282,17 +280,12 @@ pub(super) fn start(events: mpsc::Sender<Ev>) -> Option<mpsc::Sender<Request>> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum LogId {
     Path(PathBuf),
-    #[cfg(unix)]
     File(u64, u64),
 }
 
 fn log_id(path: &Path) -> LogId {
-    #[cfg(unix)]
-    if let Ok(meta) = path.metadata()
-        && meta.is_file()
-    {
-        use std::os::unix::fs::MetadataExt;
-        return LogId::File(meta.dev(), meta.ino());
+    if let Some((dev, ino)) = crate::platform::files::unix_regular_id(path) {
+        return LogId::File(dev, ino);
     }
     LogId::Path(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
 }

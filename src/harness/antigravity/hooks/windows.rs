@@ -16,7 +16,6 @@ use std::ffi::c_void;
 use std::fs;
 use std::io;
 use std::os::windows::ffi::OsStrExt as _;
-use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::ptr::{copy_nonoverlapping, null_mut};
 
@@ -26,10 +25,9 @@ use windows_sys::Win32::Security::Authorization::{
     TRUSTEE_IS_WELL_KNOWN_GROUP, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE, WinWorldSid};
-use windows_sys::Win32::Storage::FileSystem::{
-    FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
-};
+use windows_sys::Win32::Storage::FileSystem::{FILE_APPEND_DATA, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA};
+
+use crate::platform::files::{deny_delete_sharing, deny_sharing, directory_handle, is_reparse_point, open_reparse_point};
 
 // Create the unshared marker first, so even a crash during setup leaves
 // enough information to remove the abandoned directory on the next start.
@@ -71,7 +69,7 @@ fn missing(path: &Path) -> bool {
 
 fn lease_file() -> fs::OpenOptions {
     let mut options = fs::OpenOptions::new();
-    options.read(true).write(true).share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    open_reparse_point(deny_sharing(options.read(true).write(true)));
     options
 }
 
@@ -86,11 +84,11 @@ fn reap(data: &Path) {
         let marker = entry.path();
         // Live owners and other cleaners hold this file without sharing.
         let Ok(file) = lease_file().open(&marker) else { continue };
-        if !file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == 0 && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+        if !file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == 0 && !is_reparse_point(&meta)) {
             continue;
         }
         let root = data.join(leaf);
-        if root.symlink_metadata().is_ok_and(|meta| meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+        if root.symlink_metadata().is_ok_and(|meta| meta.is_dir() && !is_reparse_point(&meta))
             && let Err(error) = fs::remove_dir_all(&root)
         {
             crate::log!("Could not remove an abandoned Antigravity hook directory: {error}");
@@ -115,8 +113,7 @@ impl Protection {
         for path in [config, agents, workspace] {
             // A delete may use rights on the parent instead of on the object.
             // Do not share delete access while the agent can use these paths.
-            self.handles
-                .push(fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path)?);
+            self.handles.push(directory_handle(deny_delete_sharing(fs::OpenOptions::new().read(true))).open(path)?);
             self.saved.push(SavedAcl::deny(path, writes)?);
         }
         denied(fs::OpenOptions::new().write(true).open(config))?;

@@ -301,6 +301,18 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+pub(crate) fn parent_dir(path: &Path) -> io::Result<&Path> {
+    path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| io::Error::other("Missing parent directory."))
+}
+
+pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    sync_dir(parent_dir(path)?)?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn directory_sync_only_opens_a_directory_on_unix() {

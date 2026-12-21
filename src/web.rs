@@ -16,8 +16,6 @@ use tern_sdk::term::Terminal;
 mod assets;
 mod attachment;
 mod auth;
-#[cfg(unix)]
-mod files;
 mod preview;
 mod project_files;
 mod restart;
@@ -47,11 +45,6 @@ const WAITING_LIMIT: usize = 8;
 const THREAD_LIMIT: usize = 24;
 const HELLO_LIMIT: usize = 16384;
 const HELLO_TIME: Duration = Duration::from_secs(5);
-
-#[cfg(unix)]
-pub(crate) fn check_private_dir(path: &std::path::Path) -> io::Result<()> {
-    files::open(path, true, true).map(drop)
-}
 
 /// Implemented by the app's screen inbox. Both calls are nonblocking.
 pub trait Inbox: Send + Sync + 'static {

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use crate::platform::files::private_temp_dir;
-use crate::web::{Assets, check_private_dir};
+use crate::platform::files::{check_private_dir, private_temp_dir};
+use crate::web::Assets;
 
 #[path = "web_inputs.rs"]
 mod inputs;

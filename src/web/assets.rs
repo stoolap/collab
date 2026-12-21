@@ -122,7 +122,7 @@ impl Assets {
         use std::io::Read as _;
 
         fn read(path: &std::path::Path, limit: usize) -> io::Result<Vec<u8>> {
-            let file = super::files::open(path, false, false)?;
+            let file = crate::platform::files::open_owned(path, false, false)?;
             if file.metadata()?.len() > limit as u64 {
                 return Err(invalid("The web package is too large."));
             }
@@ -131,7 +131,7 @@ impl Assets {
             if bytes.len() <= limit { Ok(bytes) } else { Err(invalid("The web package is too large.")) }
         }
 
-        super::check_private_dir(dir)?;
+        crate::platform::files::check_private_dir(dir)?;
         let manifest = read(&dir.join("SHA256SUMS"), MAX_MANIFEST)?;
         let expected = entries(&manifest)?;
         let mut names = BTreeSet::new();
@@ -141,7 +141,7 @@ impl Assets {
             match entry.as_str() {
                 "SHA256SUMS" => {}
                 "assets" if expected.keys().any(|path| path.starts_with("assets/")) => {
-                    let _assets = super::files::open(&item.path(), true, true)?;
+                    let _assets = crate::platform::files::open_owned(&item.path(), true, true)?;
                     for asset in std::fs::read_dir(item.path())? {
                         let asset = asset?.file_name().into_string().map_err(|_| invalid("Invalid web asset filename."))?;
                         let path = format!("assets/{asset}");

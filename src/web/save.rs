@@ -119,7 +119,7 @@ fn write(path: &Path, base: &str, bytes: &[u8], active: impl Fn() -> bool, commi
     if !meta.is_file() {
         return Err(Failure::Unavailable);
     }
-    if !writable(path, &meta) {
+    if !crate::platform::files::writable_for_replace(path, &meta) {
         return Err(Failure::ReadOnly);
     }
     let folder = path.parent().ok_or(Failure::Unavailable)?;
@@ -155,26 +155,6 @@ fn create(folder: &Path) -> io::Result<(File, Temporary)> {
     options.write(true).create_new(true);
     let file = crate::platform::files::private_mode(&mut options).open(&path)?;
     Ok((file, Temporary(Some(path))))
-}
-
-/// A rename replaces even a file its user may not write, and splits a hard-linked file from its other names:
-/// both are refused.
-fn writable(path: &Path, meta: &fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        use std::os::unix::fs::MetadataExt;
-        let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
-            return false;
-        };
-        // SAFETY: `name` is a NUL-terminated path that outlives the call.
-        meta.nlink() == 1 && unsafe { libc::access(name.as_ptr(), libc::W_OK) } == 0
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        !meta.permissions().readonly()
-    }
 }
 
 #[cfg(test)]

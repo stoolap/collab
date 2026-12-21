@@ -40,9 +40,8 @@ pub(super) struct HookFiles {
 fn write_access(path: &Path, directory: bool, writable: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
         let mode = 0o400 | if directory { 0o100 } else { 0 } | if writable { 0o200 } else { 0 };
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        crate::platform::files::set_unix_mode(path, mode)
     }
     #[cfg(not(unix))]
     {

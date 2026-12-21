@@ -31,31 +31,20 @@ cfg src/cli/shim.rs 3 # Socket activation and process start.
 cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable permissions.
 cfg src/harness/claude/session_env.rs 5 # Session file sizing and replacement.
 cfg src/harness/native/group.rs 11 # Process age, group membership and shutdown.
-cfg src/harness/native/image.rs 4 # File identity for image reads.
-cfg src/harness/native/jobs/status.rs 2 # Safe job log open and link check.
-cfg src/harness/native/patch.rs 1 # Preserve Unix executable permissions.
 cfg src/main.rs 6 # Process restart and entry point handling.
 cfg src/mcp/stdio.rs 20 # Child stdin, shell, exit and cancellation.
 cfg src/rules.rs 4 # Shell comparison and path normalization.
 cfg src/rules/paths.rs 3 # Windows path case and containment.
-cfg src/runtime/move_lines.rs 11 # File permissions for tool-side changes.
-cfg src/runtime/server.rs 1 # Private project lock file mode and open flags.
+cfg src/runtime/move_lines.rs 5 # Roll back created directories by handle on Unix; other hosts require existing parents.
 cfg src/runtime/server/builds.rs 2 # Reclaim idle benchmark builds under disk pressure.
 cfg src/runtime/server/checks.rs 2 # Build cancellation and status.
-cfg src/runtime/server/project_check.rs 1 # Project check file creation mode.
-cfg src/store/openai_migration.rs 1 # Open the directory for migration sync.
 cfg src/store/openai_retention/backup.rs 2 # Check available space for accounting backups.
-cfg src/trust.rs 7 # Local file identity, permissions and path handling.
 cfg src/tui.rs 1 # Enable the local Web package build.
 cfg src/tui/browser_link.rs 9 # Browser helper startup and process cleanup.
-cfg src/tui/job_output.rs 3 # Job log file identity and open flags.
 cfg src/tui/render.rs 3 # Platform-specific terminal display.
 cfg src/tui/web_package.rs 1 # Use shared memory for temporary Web packages.
 cfg src/update.rs 7 # Release target, archive and extraction commands.
-cfg src/web.rs 2 # Unix private file and directory access.
 cfg src/web/assets.rs 1 # Local asset build on supported hosts.
-cfg src/web/attachment.rs 2 # Attachment file opening and path checks.
-cfg src/web/preview.rs 5 # Preview path validation and metadata.
-cfg src/web/restart.rs 21 # Browser helper restart and signal handling.
-cfg src/web/save.rs 2 # Save path validation and file permissions.
+cfg src/web/preview.rs 2 # Preview path validation.
+cfg src/web/restart.rs 19 # Browser helper restart and signal handling.
 cfg src/web/tree.rs 1 # Reject Windows path separators in tree names.

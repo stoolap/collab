@@ -24,6 +24,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, Weak};
 use std::time::Duration;
 
+use crate::platform::files::{aliases, is_link};
+use crate::platform::paths::{parent_dir as parent, sync_parent};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
@@ -73,7 +75,7 @@ fn check_path(root: &Path, rel: &Path) -> io::Result<PathBuf> {
         }
         let leaf = parts.peek().is_none();
         match fs::symlink_metadata(&path) {
-            Ok(m) if !link(&m) && if leaf { m.is_file() } else { m.is_dir() } => {}
+            Ok(m) if !m.file_type().is_symlink() && !is_link(&m) && if leaf { m.is_file() } else { m.is_dir() } => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => missing = true,
             _ => return Err(io::Error::other(format!("Not a regular worktree path: {}.", rel.display()))),
         }
@@ -91,25 +93,10 @@ struct Made(Vec<(File, std::ffi::CString)>);
 #[cfg(unix)]
 impl Drop for Made {
     fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
         for (parent, name) in self.0.iter().rev() {
-            // SAFETY: both are valid for the call; a failure leaves the directory.
-            unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
+            crate::platform::files::remove_empty_dir_at(parent, name);
         }
     }
-}
-
-#[cfg(unix)]
-fn open_dir(parent: &File, name: &std::ffi::CStr) -> io::Result<File> {
-    use std::os::fd::{AsRawFd, FromRawFd};
-    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-    // SAFETY: a valid directory handle and a NUL-terminated name.
-    let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
-    if fd < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openat returned this handle to us alone.
-    Ok(unsafe { File::from_raw_fd(fd) })
 }
 
 /// Makes the missing directories of the target `rel`. Each step opens the
@@ -119,21 +106,18 @@ fn open_dir(parent: &File, name: &std::ffi::CStr) -> io::Result<File> {
 /// but in a test) before the source is cut.
 #[cfg(unix)]
 fn make_parents(root: &Path, rel: &Path, sync: fn(&File) -> io::Result<()>) -> io::Result<Made> {
-    use std::os::fd::AsRawFd;
+    use crate::platform::files::{make_dir_at, open_dir_at};
     use std::os::unix::ffi::OsStrExt;
     let refused = || io::Error::other(format!("Not a regular worktree path: {}.", rel.display()));
     let mut made = Made(Vec::new());
     let mut dir = File::open(root)?;
     for part in parent(rel).map_or_else(|_| Path::new("").components(), Path::components) {
         let name = std::ffi::CString::new(part.as_os_str().as_bytes()).map_err(|_| refused())?;
-        let next = match open_dir(&dir, &name) {
+        let next = match open_dir_at(&dir, &name) {
             Ok(next) => next,
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                // SAFETY: a valid directory handle and a NUL-terminated name.
-                if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o777) } != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-                let next = sync(&dir).and_then(|()| open_dir(&dir, &name).map_err(|_| refused()));
+                make_dir_at(&dir, &name)?;
+                let next = sync(&dir).and_then(|()| open_dir_at(&dir, &name).map_err(|_| refused()));
                 // Kept before any return, so a failure removes it too.
                 made.0.push((dir, name));
                 next?
@@ -158,29 +142,6 @@ fn make_parents(root: &Path, rel: &Path, _: fn(&File) -> io::Result<()>) -> io::
         return Err(io::Error::other(format!("Make the directory of {} first.", rel.display())));
     }
     Ok(Made(Vec::new()))
-}
-
-fn link(m: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const REPARSE_POINT: u32 = 0x400;
-        if m.file_attributes() & REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    m.file_type().is_symlink()
-}
-
-fn aliases(source: &Path, target: &Path) -> io::Result<bool> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let (a, b) = (fs::metadata(source)?, fs::metadata(target)?);
-        Ok((a.dev(), a.ino()) == (b.dev(), b.ino()))
-    }
-    #[cfg(not(unix))]
-    Ok(source.canonicalize()? == target.canonicalize()?)
 }
 
 fn read(root: &Path, rel: &Path) -> io::Result<Option<Text>> {
@@ -220,10 +181,6 @@ fn stopped(stop: &AtomicBool) -> io::Result<()> {
     if stop.load(Ordering::Relaxed) { Err(io::Error::other("The person stopped the move.")) } else { Ok(()) }
 }
 
-fn parent(path: &Path) -> io::Result<&Path> {
-    path.parent().filter(|p| !p.as_os_str().is_empty()).ok_or_else(|| io::Error::other("Missing parent directory."))
-}
-
 fn stage(path: &Path, bytes: &[u8], mode: Option<&Permissions>) -> io::Result<NamedTempFile> {
     let mut temp = NamedTempFile::new_in(parent(path)?)?;
     temp.write_all(bytes)?;
@@ -232,14 +189,6 @@ fn stage(path: &Path, bytes: &[u8], mode: Option<&Permissions>) -> io::Result<Na
     }
     temp.as_file().sync_all()?;
     Ok(temp)
-}
-
-fn sync_parent(path: &Path) -> io::Result<()> {
-    #[cfg(unix)]
-    File::open(parent(path)?)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
 }
 
 type Hash = [u8; 32];

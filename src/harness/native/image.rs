@@ -70,22 +70,14 @@ pub(super) fn read(
     if path.is_empty() {
         return Err("the call has no path.".into());
     }
-    // opened without a wait: a FIFO with no writer would block the open;
-    // its handle then shows it is no file
-    let mut open = std::fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
-    // a folder opens too, so its handle shows it is no file
-    #[cfg(windows)]
-    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut open, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS);
+    use crate::platform::files::{file_id, open_for_identity};
     let cannot = |e: std::io::Error| format!("{path} cannot be read: {e}.");
     // opened before its permission is asked: the file read is the file
     // asked for, even if the path leads elsewhere once the card is
     // answered; the real path must name that file
-    let mut file = open.open(dir.join(path)).map_err(cannot)?;
+    let mut file = open_for_identity(&dir.join(path)).map_err(cannot)?;
     let at = dir.join(path).canonicalize().map_err(cannot)?;
-    if id(&file).map_err(cannot)? != id(&open.open(&at).map_err(cannot)?).map_err(cannot)? {
+    if file_id(&file).map_err(cannot)? != file_id(&open_for_identity(&at).map_err(cannot)?).map_err(cannot)? {
         return Err(format!("{path} changed while it was opened."));
     }
     let meta = file.metadata().map_err(cannot)?;
@@ -117,29 +109,6 @@ pub(super) fn read(
         }
     }
     Ok(bytes)
-}
-
-/// An open file's identity, the same through any path to it: its device
-/// and inode.
-#[cfg(unix)]
-fn id(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
-    let meta = file.metadata()?;
-    Ok((meta.dev(), meta.ino()))
-}
-
-/// An open file's identity, the same through any path to it: its
-/// volume's serial number and its index on that volume.
-#[cfg(windows)]
-fn id(file: &std::fs::File) -> std::io::Result<(u64, u64)> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
-    // SAFETY: the handle is open while `file` lives; the call only fills `info`
-    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
-    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok((info.dwVolumeSerialNumber.into(), (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow)))
 }
 
 #[cfg(test)]
@@ -248,7 +217,7 @@ mod tests {
         let (data, dir) = data();
         std::fs::write(dir.join("a.png"), PNG).unwrap();
         std::fs::write(dir.join("b.png"), PNG).unwrap();
-        let open = |p: &Path| id(&std::fs::File::open(p).unwrap()).unwrap();
+        let open = |p: &Path| crate::platform::files::file_id(&std::fs::File::open(p).unwrap()).unwrap();
         let a = open(&dir.join("a.png"));
         assert_eq!(a, open(&data.path().join("worktrees/ann/../ann/a.png").canonicalize().unwrap()));
         assert_ne!(a, open(&dir.join("b.png")));

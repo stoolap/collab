@@ -44,7 +44,7 @@ mod platform {
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
-    use std::os::unix::{fs::OpenOptionsExt, process::CommandExt};
+    use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -116,7 +116,8 @@ mod platform {
     }
 
     fn open(path: &Path, create: bool) -> io::Result<File> {
-        let f = OpenOptions::new().read(true).write(create).create(create).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+        use crate::platform::files::{nonblocking_no_follow, private_mode};
+        let f = nonblocking_no_follow(private_mode(OpenOptions::new().read(true).write(create).create(create))).open(path)?;
         if !f.metadata()?.is_file() {
             return Err(io::Error::other("A lock entry is not a regular file."));
         }

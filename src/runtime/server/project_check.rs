@@ -28,14 +28,7 @@ pub(crate) fn inspect(data: &Path) -> io::Result<CheckFile> {
         Ok(meta) if !meta.is_file() => return Err(io::Error::other("check is not a regular file")),
         _ => {}
     }
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let file = options.open(path)?;
+    let file = crate::platform::files::nonblocking_no_follow(OpenOptions::new().read(true)).open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("check is not a regular file"));
     }

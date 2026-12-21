@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use stoolap::Database;
 
 use crate::model_names::{OLD_MODEL, of_old_picks, openai_of};
+use crate::platform::files::sync_file;
 use crate::platform::paths::{OLD_PICKS, OPENAI_FIT, PICKS, sync_dir, whole};
 
 pub(super) mod backup;
@@ -205,16 +206,6 @@ impl Settings {
         }
         Ok(())
     }
-}
-
-/// Puts `path`'s bytes on the disk. Windows flushes a file only through
-/// a handle that may write it; elsewhere a read-only file flushes too.
-fn sync_file(path: &Path) -> io::Result<()> {
-    let mut open = fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(windows)]
-    open.write(true);
-    open.open(path)?.sync_all()
 }
 
 #[cfg(test)]

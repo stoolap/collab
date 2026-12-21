@@ -156,15 +156,11 @@ pub(crate) struct ProjectOwner {
 
 impl ProjectOwner {
     pub(crate) fn acquire(paths: &Paths) -> io::Result<Self> {
+        use crate::platform::files::{nonblocking_no_follow, private_mode};
         paths.create_data()?;
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true).truncate(false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-        }
-        let file = options.open(paths.data.join("project.lock"))?;
+        let file = nonblocking_no_follow(private_mode(&mut options)).open(paths.data.join("project.lock"))?;
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "Collab's project lock is not a regular file"));
         }

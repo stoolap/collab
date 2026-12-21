@@ -74,16 +74,13 @@ fn read_log(path: &Path, lines: usize, stopped: impl Fn() -> bool) -> io::Result
     let stop = || if stopped() { Err(io::Error::from(io::ErrorKind::Interrupted)) } else { Ok(()) };
     stop()?;
     let mut opts = std::fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    crate::platform::files::nonblocking_no_follow(opts.read(true));
     if !path.symlink_metadata()?.is_file() {
         return Err(io::Error::other("not a regular file"));
     }
     let mut file = opts.open(path)?;
     let meta = file.metadata()?;
-    #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::nlink(&meta) != 1 {
+    if !crate::platform::files::one_link_on_unix(&meta) {
         return Err(io::Error::other("not a private log file"));
     }
     if !meta.is_file() || meta.len() > FILE_MAX {

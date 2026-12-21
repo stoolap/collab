@@ -46,13 +46,13 @@ fn drop_if_idle(hub: &Hub, who: &str, dir: &Path, stop: &dyn Fn() -> bool) {
 /// its flock for the removal, and leave the lock file in place afterward.
 #[cfg(unix)]
 fn drop_bench_if_idle(root: &Path, stop: &dyn Fn() -> bool) {
+    use crate::platform::files::nonblocking_no_follow;
     use crate::platform::scratch::bench_build;
     use std::fs::OpenOptions;
-    use std::os::unix::fs::OpenOptionsExt;
 
     let Some(dir) = bench_build(root) else { return };
     let Some(cache) = dir.parent() else { return };
-    let Ok(lock) = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(cache.join("lock")) else { return };
+    let Ok(lock) = nonblocking_no_follow(OpenOptions::new().read(true).write(true)).open(cache.join("lock")) else { return };
     if !lock.metadata().is_ok_and(|m| m.is_file()) || lock.try_lock().is_err() {
         return;
     }
