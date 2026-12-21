@@ -60,6 +60,44 @@ fn force_timeout_keeps_project_owned_until_the_checkpoint_finishes() {
     assert!(!paths.sock.exists());
 }
 
+#[test]
+fn forced_close_preserves_the_panic_and_timeout_while_checkpoint_owns_the_project() {
+    let (_dir, paths) = paths();
+    let (entered, at_checkpoint) = mpsc::channel();
+    let (release, ready) = mpsc::channel();
+    let (started, running) = mpsc::channel();
+    let (done, result) = mpsc::channel();
+    let project = paths.clone();
+    let worker = thread::Builder::new()
+        .stack_size(8 << 20)
+        .spawn(move || {
+            let (instance, control) = start(&project);
+            *control.0.checkpoint.lock().unwrap() = Some(Box::new(move || {
+                entered.send(()).unwrap();
+                let _ = ready.recv_timeout(WAIT);
+            }));
+            started.send(control).unwrap();
+            instance.started.as_ref().unwrap().app.tx.as_ref().unwrap().send(Ev::RuntimePanic).unwrap();
+            let Err(error) = instance.wait() else { panic!("the panicking project reported success") };
+            done.send(error).unwrap();
+        })
+        .unwrap();
+    let control = running.recv_timeout(WAIT).unwrap();
+    at_checkpoint.recv_timeout(WAIT).unwrap();
+    let at = Instant::now();
+    control.force_stop();
+    let error = result.recv_timeout(Duration::from_secs(7)).unwrap();
+    assert!(at.elapsed() >= Duration::from_secs(5));
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    let message = error.to_string();
+    assert!(message.contains("did not close within five seconds") && message.contains("fixture runtime panic"), "{message}");
+    assert!(server::ProjectOwner::acquire(&paths).is_err());
+    release.send(()).unwrap();
+    control.wait_for_cleanup();
+    worker.join().unwrap();
+    assert!(server::ProjectOwner::acquire(&paths).is_ok());
+}
+
 /// Start with the three decisions, asking again when one changes the next.
 fn start(paths: &Paths) -> (Instance<'static>, Control) {
     let decide = |trust| Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust };
@@ -184,7 +222,14 @@ fn two_instances_keep_the_same_members_mcp_calls_and_approvals_separate() {
 }
 
 #[cfg(unix)]
-fn panic_leaves_the_other_project_running(worker: bool) {
+enum PanicAt {
+    Runtime,
+    Worker,
+    Wake,
+}
+
+#[cfg(unix)]
+fn panic_leaves_the_other_project_running(panic_at: PanicAt) {
     let (_a, a) = paths();
     let (_b, b) = paths();
     let (ready, running) = mpsc::channel();
@@ -220,30 +265,46 @@ fn panic_leaves_the_other_project_running(worker: bool) {
     thread::Builder::new()
         .stack_size(8 << 20)
         .spawn(move || {
-            let (mut instance, _) = start(&a);
+            let (mut instance, control) = start(&a);
             let started = instance.started.as_mut().unwrap();
             started.app.shell("exec sleep 60");
             let local_pid = started.app.shells[0];
-            let expected = if worker {
-                let _log = started.starting.0.as_ref().unwrap().log.enter();
-                let shared = Arc::new(Mutex::new(()));
-                let locked = shared.clone();
-                let handle = crate::platform::log::spawn(thread::Builder::new().name("fixture".into()), move || {
-                    let _guard = locked.lock().unwrap();
-                    panic!("fixture worker panic");
-                })
-                .unwrap();
-                let deadline = Instant::now() + WAIT;
-                while !handle.is_finished() {
-                    assert!(Instant::now() < deadline);
-                    thread::yield_now();
+            let _tab = match panic_at {
+                PanicAt::Wake => {
+                    let (input, rx) = mpsc::channel();
+                    let (tx, output) = mpsc::channel();
+                    let hello = serde_json::json!({"r":"hello","v":1,"term":"collab-web","apc":65536,"credits":8,"cols":100,"features":["send","edit"]});
+                    input.send(Some(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())).unwrap();
+                    let terminal = Memory { input: rx, output: tx, waker: Waker::new().unwrap() };
+                    assert!(control.attach(Box::new(terminal), Arc::new(|| panic!("fixture wake panic"))));
+                    Some((input, output))
                 }
-                drop(handle);
-                assert!(shared.is_poisoned());
-                "Worker 'fixture' panicked: fixture worker panic"
-            } else {
-                started.app.tx.as_ref().unwrap().send(Ev::RuntimePanic).unwrap();
-                "Collab runtime panicked: fixture runtime panic"
+                _ => None,
+            };
+            let expected = match panic_at {
+                PanicAt::Worker => {
+                    let _log = started.starting.0.as_ref().unwrap().log.enter();
+                    let shared = Arc::new(Mutex::new(()));
+                    let locked = shared.clone();
+                    let handle = crate::platform::log::spawn(thread::Builder::new().name("fixture".into()), move || {
+                        let _guard = locked.lock().unwrap();
+                        panic!("fixture worker panic");
+                    })
+                    .unwrap();
+                    let deadline = Instant::now() + WAIT;
+                    while !handle.is_finished() {
+                        assert!(Instant::now() < deadline);
+                        thread::yield_now();
+                    }
+                    drop(handle);
+                    assert!(shared.is_poisoned());
+                    "Worker 'fixture' panicked: fixture worker panic"
+                }
+                PanicAt::Runtime => {
+                    started.app.tx.as_ref().unwrap().send(Ev::RuntimePanic).unwrap();
+                    "Collab runtime panicked: fixture runtime panic"
+                }
+                PanicAt::Wake => "Screen wake panicked: fixture wake panic",
             };
             let Err(error) = instance.wait() else { panic!("the panicking project reported success") };
             assert_eq!(error.to_string(), expected);
@@ -262,13 +323,19 @@ fn panic_leaves_the_other_project_running(worker: bool) {
 #[cfg(unix)]
 #[test]
 fn a_runtime_panic_closes_only_its_project() {
-    panic_leaves_the_other_project_running(false);
+    panic_leaves_the_other_project_running(PanicAt::Runtime);
 }
 
 #[cfg(unix)]
 #[test]
 fn a_finished_worker_panic_closes_only_its_project() {
-    panic_leaves_the_other_project_running(true);
+    panic_leaves_the_other_project_running(PanicAt::Worker);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_screen_wake_that_always_panics_closes_only_its_project() {
+    panic_leaves_the_other_project_running(PanicAt::Wake);
 }
 
 #[cfg(target_os = "linux")]

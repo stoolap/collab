@@ -210,6 +210,10 @@ impl Closing {
 
 impl App {
     pub(super) fn begin_close(&mut self, server: server::Server) -> io::Result<Closing> {
+        #[cfg(test)]
+        if let Some(checkpoint) = self.project_control.as_ref().and_then(Control::take_checkpoint) {
+            return self.begin_close_with(server, checkpoint);
+        }
         self.begin_close_with(server, || ())
     }
 

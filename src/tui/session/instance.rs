@@ -32,6 +32,8 @@ struct Shared {
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
     local_files: OnceLock<LocalFiles>,
+    #[cfg(test)]
+    checkpoint: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Control {
@@ -64,6 +66,23 @@ impl Control {
         self.0.failed.get().map(|message| io::Error::other(message.clone()))
     }
 
+    fn wake(&self, wake: Arc<dyn Fn() + Send + Sync>, fallback: Option<tern_sdk::term::Waker>) -> Arc<dyn Fn() + Send + Sync> {
+        let shared = Arc::downgrade(&self.0);
+        let failed = AtomicBool::new(false);
+        Arc::new(move || {
+            if !failed.load(Ordering::Acquire) {
+                let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake())) else { return };
+                failed.store(true, Ordering::Release);
+                if let Some(shared) = shared.upgrade() {
+                    Control(shared).fail(format!("Screen wake panicked: {}", crate::platform::log::panic_text(&*panic)));
+                }
+            }
+            if let Some(fallback) = &fallback {
+                fallback.wake();
+            }
+        })
+    }
+
     /// Give the plain screen a transport. A later attach replaces it.
     /// `wake` interrupts the terminal's read. Return false if a newer
     /// attach took its place first.
@@ -71,9 +90,10 @@ impl Control {
         if self.0.stop.load(Ordering::Acquire) {
             return false;
         }
+        let Ok(fallback) = self.runtime(|| Ok(terminal.waker())) else { return false };
         let inbox = &self.0.inbox;
         let generation = inbox.reserve();
-        !self.0.stop.load(Ordering::Acquire) && inbox.attach(generation, terminal, wake)
+        !self.0.stop.load(Ordering::Acquire) && inbox.attach(generation, terminal, self.wake(wake, fallback))
     }
 
     /// Cancel the start, or end the screen loop as /quit does. `wait`
@@ -100,6 +120,11 @@ impl Control {
     pub(in crate::tui) fn cleaning(&self) -> Cleanup {
         *self.0.cleaning.lock().unwrap_or_else(PoisonError::into_inner) = true;
         Cleanup(self.clone())
+    }
+
+    #[cfg(test)]
+    pub(in crate::tui) fn take_checkpoint(&self) -> Option<Box<dyn FnOnce() + Send>> {
+        self.0.checkpoint.lock().unwrap().take()
     }
 
     /// After a forced-close timeout, wait for the remaining cleanup before
@@ -232,6 +257,11 @@ impl Instance<'_> {
         let result = started.run(self.resume);
         self.control.retire();
         if let Some(error) = self.control.failure() {
+            if let Err(timeout) = &result
+                && timeout.kind() == io::ErrorKind::TimedOut
+            {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{timeout} {error}")));
+            }
             return Err(error);
         }
         let (restart, web) = result?;

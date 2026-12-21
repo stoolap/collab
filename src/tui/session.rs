@@ -472,22 +472,18 @@ impl Started {
             let _ = io::stdout().flush();
         }
         // An input or rendering error may leave through a different path.
-        let result = match server.take() {
-            Some(server) => result.and(app.begin_close(server).and_then(|closing| closing.wait_project(project.as_ref()))),
-            None => result,
+        let result = if let Some(server) = server.take() {
+            let close = app.begin_close(server).and_then(|closing| closing.wait_project(project.as_ref()));
+            if close.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut) { close } else { result.and(close) }
+        } else {
+            result
         };
         if forced {
             // The terminal is already restored and the restart marker is not set.
             exit_without_waiting();
         }
         drop(update);
-        if let Some(control) = &project
-            && let Some(error) = control.failure()
-        {
-            control.wait_for_cleanup();
-            return Err(error);
-        }
-        if result.is_ok() && app.restart {
+        if result.is_ok() && app.restart && project.as_ref().is_none_or(|control| control.failure().is_none()) {
             let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
             crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);
             let web = app.commands.web.take().map(|link| link.handoff(&app.paths.data)).transpose()?.flatten();
