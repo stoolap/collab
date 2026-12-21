@@ -47,6 +47,12 @@ let reconnectTimer: ReturnType<typeof setInterval> | undefined;
 let disconnectedPosition: Position | undefined;
 let initialPosition: Position | undefined;
 let attachments: Attachments | undefined;
+const theme = window.collabTheme;
+theme.subscribe(() => {
+  const { dark } = theme.snapshot();
+  view?.term.theme(dark);
+  if (displayed !== view) displayed?.term.theme(dark);
+});
 try {
   const value = sessionStorage.getItem(viewStorage);
   sessionStorage.removeItem(viewStorage);
@@ -257,7 +263,7 @@ const link = liveLink(endpoint, saved, {
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     const folder = provider ? projectFolder(provider, "collab-web.1 project files") : rendererFamilies.chrome.seg;
     if (provider || endpoint.protocol === "wss:") roles[projectFolderRole] = endpoint.protocol === "wss:" ? pairedTitle(folder) : folder;
-    const term = mountTsp(host, { position, reader: true, roles, css: programCss,
+    const term = mountTsp(host, { position, reader: true, roles, css: programCss, dark: theme.snapshot().dark,
       firstDraw: replacing ? () => {
         disposeView(displayed);
         displayed = next;

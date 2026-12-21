@@ -32,11 +32,11 @@ export function installColors(theme = readFileSync(new URL("../src/tsp/theme.css
 
 export function installThemeMeta(theme?: string) {
   const { page, dockedPanel } = installColors(theme);
-  const meta = ([scheme, color]: [string, string], mode = "") =>
-    `<meta name="theme-color" content="${color}" media="${mode}(prefers-color-scheme: ${scheme})">`;
+  const meta = ({ light, dark }: typeof page, mode = "") =>
+    `<meta name="theme-color" content="${light}" data-light="${light}" data-dark="${dark}"${mode}>`;
   return [
-    ...Object.entries(page).map(entry => meta(entry, "(display-mode: window-controls-overlay) and ")),
-    ...Object.entries(dockedPanel).map(entry => meta(entry)),
+    meta(page, ' media="(display-mode: window-controls-overlay)"'),
+    meta(dockedPanel),
   ].join("\n");
 }
 

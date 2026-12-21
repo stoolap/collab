@@ -58,6 +58,7 @@ fi
 
 cp package.json package-lock.json tsconfig.json vite.config.ts ./*.html "$work/"
 cp -R src tools "$work/"
+[ ! -d public ] || cp -R public "$work/"
 [ ! -f registry.json ] || cp registry.json "$work/"
 [ ! -d fixtures ] || cp -R fixtures "$work/"
 export COLLAB_WEB_LOGO="$PWD/../src/tui/logo.svg"

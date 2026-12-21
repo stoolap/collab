@@ -1,5 +1,7 @@
 // CHROMIUM=/path/to/chrome node web/tools/install-browser.mjs PORT 'project · collab'
 import assert from "node:assert/strict";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 
@@ -17,16 +19,18 @@ for (const host of ["127.0.0.1", "localhost"]) {
       assert.ok(!result.exceptionDetails, result.exceptionDetails?.exception?.description);
       return result.result.value;
     };
+    const waitFor = async expression => {
+      const deadline = Date.now() + 5000;
+      do {
+        if (await evaluate(expression)) return;
+        await delay(50);
+      } while (Date.now() < deadline);
+      assert.fail(`Expected ${expression} at ${address}`);
+    };
     const navigation = await page("Page.navigate", { url: address });
     assert.ok(!navigation.errorText, `${address}: ${navigation.errorText}`);
-    let loaded;
-    const deadline = Date.now() + 5000;
-    do {
-      loaded = await evaluate(`document.readyState === 'complete' && isSecureContext &&
-        location.href === ${JSON.stringify(address)} && !!document.querySelector('link[rel="manifest"]')`);
-      if (!loaded) await delay(50);
-    } while (!loaded && Date.now() < deadline);
-    assert.ok(loaded, `The live install page must load in a secure context at ${address}`);
+    await waitFor(`document.readyState === 'complete' && isSecureContext &&
+      location.href === ${JSON.stringify(address)} && !!document.querySelector('link[rel="manifest"]')`);
     const manifest = await page("Page.getAppManifest");
     assert.deepEqual(manifest.errors, []);
     assert.equal(new URL(manifest.url).origin, new URL(address).origin);
@@ -39,8 +43,9 @@ for (const host of ["127.0.0.1", "localhost"]) {
 
     for (const scheme of ["light", "dark"]) {
       await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+      await waitFor(`document.documentElement.dataset.liveTheme === '${scheme}'`);
       const colors = await evaluate(`(() => {
-        const active = [...document.querySelectorAll('meta[name="theme-color"]')].filter(tag => matchMedia(tag.media).matches);
+        const active = [...document.querySelectorAll('meta[name="theme-color"]')].filter(tag => !tag.media || matchMedia(tag.media).matches);
         if (active.length !== 1) throw Error('Expected one active theme-color tag.');
         const probe = document.createElement('span');
         probe.style.backgroundColor = 'var(--theme-docked-panel)';
@@ -74,7 +79,33 @@ for (const host of ["127.0.0.1", "localhost"]) {
         assert.equal(colors.splash, colors.page);
       }
     }
-    console.log(`Chromium: installable as ${name} in both themes at ${address}`);
+
+    // Reload with the live module blocked. The connection screen must paint in the stored theme without it.
+    const [origin, module] = await evaluate(`(() => {
+      const boot = document.head.querySelector('script[src="/assets/theme-preference.js"]');
+      if (!boot || boot.type || boot.defer || boot.async) throw Error('The theme script must block the head parser.');
+      localStorage.setItem('collab-web.1 theme', 'light');
+      return [performance.timeOrigin, document.head.querySelector('script[type="module"][src]').src];
+    })()`);
+    await page("Network.enable");
+    await page("Network.setBlockedURLs", { urls: [module] });
+    await page("Page.reload", { ignoreCache: true });
+    await waitFor(`performance.timeOrigin !== ${origin} && performance.getEntriesByName('first-contentful-paint').length > 0`);
+    const firstPaint = await evaluate(`({
+      systemDark: matchMedia('(prefers-color-scheme: dark)').matches,
+      scheme: getComputedStyle(document.documentElement).colorScheme,
+      body: getComputedStyle(document.body).backgroundColor,
+      meta: document.querySelector('meta[name="theme-color"]:not([media])').content,
+      connection: !document.querySelector('#connection').hidden,
+    })`);
+    const lightPage = `rgb(${app.background_color.slice(1).match(/../g).map(hex => parseInt(hex, 16)).join(", ")})`;
+    assert.deepEqual(firstPaint, { systemDark: true, scheme: "light", body: lightPage,
+      meta: app.theme_color, connection: true });
+    if (host === "127.0.0.1" && process.env.SHOTS) {
+      const { data } = await page("Page.captureScreenshot", { format: "png" });
+      writeFileSync(join(process.env.SHOTS, "connection-stored-light-system-dark.png"), Buffer.from(data, "base64"));
+    }
+    console.log(`Chromium: installable as ${name}; stored Light paints before the live module on a dark system at ${address}`);
   } finally {
     removeHandlers();
     await chrome.close();

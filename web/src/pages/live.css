@@ -1,5 +1,7 @@
 @import "../tsp/theme.css";
 
+:root[data-live-theme="light"] { color-scheme: light; }
+:root[data-live-theme="dark"] { color-scheme: dark; }
 :root {
   color-scheme: light dark;
   scrollbar-color: var(--theme-scroll-thumb) var(--theme-scroll-track);

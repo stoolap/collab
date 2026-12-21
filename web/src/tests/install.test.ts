@@ -42,10 +42,8 @@ test("the title matches the overlay bar or the docked panel, with a standalone f
     --theme-brand: #123456;
   `;
   expect(installThemeMeta(theme)).toBe([
-    '<meta name="theme-color" content="#ffffff" media="(display-mode: window-controls-overlay) and (prefers-color-scheme: light)">',
-    '<meta name="theme-color" content="#111111" media="(display-mode: window-controls-overlay) and (prefers-color-scheme: dark)">',
-    '<meta name="theme-color" content="#eeeeee" media="(prefers-color-scheme: light)">',
-    '<meta name="theme-color" content="#222222" media="(prefers-color-scheme: dark)">',
+    '<meta name="theme-color" content="#ffffff" data-light="#ffffff" data-dark="#111111" media="(display-mode: window-controls-overlay)">',
+    '<meta name="theme-color" content="#eeeeee" data-light="#eeeeee" data-dark="#222222">',
   ].join("\n"));
   expect(installManifest(theme)).toMatchObject({
     id: "/", start_url: "/", scope: "/", display: "standalone", display_override: ["window-controls-overlay"],
