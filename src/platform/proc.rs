@@ -15,6 +15,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod interrupt;
 pub use interrupt::Interrupt;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod project;
+
+/// How long the desktop gives a project to finish forced cleanup before termination.
+pub const PROJECT_FORCE_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
 // Keep the group until its owner calls ended, even if its leader exits first.
 #[cfg(unix)]
 static GROUPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
@@ -88,6 +94,12 @@ fn start_group(cmd: &mut Command, tied: bool) -> std::io::Result<Child> {
 /// start looks for what is left (`recover_group`).
 pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
     start_group(cmd, true)
+}
+
+/// Start a desktop project in a private job without creating a console window.
+#[cfg(windows)]
+pub fn spawn_project_worker(cmd: &mut Command) -> io::Result<Child> {
+    job::spawn_project(cmd)
 }
 
 /// The group `spawn_group` started as `pid` is waited for: on Windows its
@@ -249,7 +261,7 @@ mod job {
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, GetCurrentProcess};
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess};
 
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -294,8 +306,16 @@ mod job {
         spawn_with(cmd, tied, |_| ())
     }
 
+    pub(super) fn spawn_project(cmd: &mut Command) -> io::Result<Child> {
+        spawn_with_flags(cmd, true, CREATE_NO_WINDOW, |_| ())
+    }
+
     pub(super) fn spawn_with(cmd: &mut Command, tied: bool, after_create: impl FnOnce(&Child)) -> io::Result<Child> {
-        let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
+        spawn_with_flags(cmd, tied, 0, after_create)
+    }
+
+    fn spawn_with_flags(cmd: &mut Command, tied: bool, flags: u32, after_create: impl FnOnce(&Child)) -> io::Result<Child> {
+        let mut child = cmd.creation_flags(CREATE_SUSPENDED | flags).spawn()?;
         after_create(&child);
         let process = child.as_raw_handle() as HANDLE;
         // SAFETY: process is the child's live handle; job is checked before use
