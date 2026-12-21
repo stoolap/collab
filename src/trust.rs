@@ -192,7 +192,7 @@ pub(crate) fn worktrees(paths: &Paths) -> io::Result<BTreeMap<PathBuf, String>> 
     };
     for entry in dir {
         let entry = entry?;
-        if let Some(name) = entry.file_name().to_str().filter(|name| crate::runtime::hub::valid_name(name)) {
+        if let Some(name) = entry.file_name().to_str().filter(|name| crate::names::valid_name(name)) {
             trees.insert(canonical(&entry.path())?, name.to_owned());
         }
     }

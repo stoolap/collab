@@ -111,7 +111,7 @@ pub(crate) fn work(db: &Database, from: At, until: At, day_starts: &[i64], perso
         }
         let h = history.entry(e.task).or_default();
         let in_period = e.at >= from;
-        let name = !e.actor.is_empty() && e.actor != crate::runtime::hub::SYSTEM;
+        let name = !e.actor.is_empty() && e.actor != super::SYSTEM;
         match e.step.as_str() {
             "merge.ok" if !h.merged => {
                 h.merged = true;

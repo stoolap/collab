@@ -31,10 +31,8 @@ import src/platform/scratch.rs harness # Bounded file read for the scratch repor
 import src/rules.rs runtime # Approval fallback and forwarded tool detection.
 import src/rules/paths.rs harness # Paths for provider credentials and endpoints.
 import src/store/mcp_offers.rs mcp_tools # Tool change payload and notice kind.
-import src/store/performance.rs runtime # System actor name through the hub export.
 import src/store/refusals.rs rules # Refusal record type and location.
 import src/trust.rs harness # Bounded Git command for trust checks.
-import src/trust.rs runtime # Existing member name check through the hub export.
 import src/tui/history.rs cli # Update installation notice.
 import src/tui/render.rs cli # Installed version display.
 import src/tui/session.rs cli # Background updater and release notes.

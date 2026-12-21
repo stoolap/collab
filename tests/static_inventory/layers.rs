@@ -198,6 +198,12 @@ impl<'ast> Visit<'ast> for Scan<'_> {
         }
     }
 
+    fn visit_expr_block(&mut self, expr: &'ast syn::ExprBlock) {
+        if !test_only(&expr.attrs) {
+            visit::visit_expr_block(self, expr);
+        }
+    }
+
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
         for attr in &item.attrs {
             self.visit_attribute(attr);
@@ -369,7 +375,11 @@ fn scans_rust_paths_and_platform_conditions_in_production_modules() {
             #[cfg(any(test, windows))] fn windows_also_builds_this() {}
             #[cfg_attr(not(unix), allow(unused_mut))] fn attr() {}
             #[cfg_attr(feature = "package", cfg(target_os = "macos"))] fn nested_attr() {}
-            fn condition() { assert!(cfg!(not(windows))); let _ = cfg!(unix); }
+            fn condition() {
+                assert!(cfg!(not(windows)));
+                let _ = cfg!(unix);
+                #[cfg(test)] { crate::test_dependency::run(); let _ = cfg!(windows); }
+            }
             #[cfg_attr(test, cfg(unix))] fn test_attribute_does_not_change_production() {}
             macro_rules! example { () => { #[cfg(unix)] fn item() { $crate::from_macro::run(); } } }
             const STRING: &str = "cfg!(windows) crate::test_dependency";
