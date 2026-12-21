@@ -41,11 +41,40 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   border: 1px solid currentColor; border-radius: 50%; background: var(--page);
   box-shadow: 0 0 0 var(--theme-space-3) var(--page);
 }
-.cb-work-ring { display: inline-block; flex: none; inline-size: 14px; block-size: 14px; border: 2px dotted currentColor; border-radius: 50%; }
-.cb-work-head-line > .cb-work-ring { margin-inline-start: calc(var(--cb-node-center) - var(--theme-space-4) - var(--theme-space-7)); }
-.cb-work-ring[data-running] { color: var(--cb-c-accent); border-block-start-color: transparent; }
+.cb-work-ring { display: inline-block; flex: none; inline-size: 14px; block-size: 14px; }
+.cb-work-head-line > .cb-work-ring {
+  position: relative;
+  margin-inline-start: calc(var(--cb-node-center) - var(--theme-space-4) - var(--theme-space-7));
+}
+/* A 45° step swaps the ink at the same eight points. The diagonal offset is 6 / √2. */
+.cb-work-head-line > .cb-work-ring::before {
+  --cb-ring-arm: 6px;
+  --cb-ring-diagonal: 4.243px;
+  --cb-ring-back: calc(-1 * var(--cb-ring-arm));
+  --cb-ring-back-diagonal: calc(-1 * var(--cb-ring-diagonal));
+  content: ""; position: absolute; inset: var(--cb-ring-arm); border-radius: 50%;
+  box-shadow:
+    0 var(--cb-ring-back) currentColor,
+    var(--cb-ring-back-diagonal) var(--cb-ring-back-diagonal) var(--cb-ring-near, currentColor),
+    var(--cb-ring-back) 0 var(--cb-ring-far, currentColor),
+    var(--cb-ring-back-diagonal) var(--cb-ring-diagonal) var(--cb-ring-rest, currentColor),
+    0 var(--cb-ring-arm) var(--cb-ring-rest, currentColor),
+    var(--cb-ring-diagonal) var(--cb-ring-diagonal) var(--cb-ring-rest, currentColor),
+    var(--cb-ring-arm) 0 var(--cb-ring-rest, currentColor),
+    var(--cb-ring-diagonal) var(--cb-ring-back-diagonal) var(--cb-ring-rest, currentColor);
+}
+.cb-work-ring[data-running] { color: var(--cb-c-accent); }
+.cb-work-head-line > .cb-work-ring[data-running] {
+  --cb-ring-near: color-mix(in srgb, currentColor 62%, transparent);
+  --cb-ring-far: color-mix(in srgb, currentColor 40%, transparent);
+  --cb-ring-rest: color-mix(in srgb, currentColor 26%, transparent);
+}
+@media (forced-colors: active) {
+  .cb-work-head-line > .cb-work-ring { forced-color-adjust: none; color: var(--theme-system-button-text); }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .cb-work-ring[data-running] { animation: cb-trail-ring var(--theme-motion-indeterminate) steps(12) infinite; }
+  .cb-work-head-line > .cb-work-ring[data-running] { animation: cb-trail-ring var(--theme-motion-work-ring) steps(8) infinite; }
+  .cb-step-state > .cb-work-ring[data-running] { animation: cb-trail-ring var(--theme-motion-indeterminate) steps(12) infinite; }
 }
 @keyframes cb-trail-ring { to { transform: rotate(1turn); } }
 .cb-work-run {
@@ -123,7 +152,9 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 .cb-step-state[data-tone="error"] { --step-ink: var(--theme-error); }
 .cb-step-state[data-tone="allowed"] { --step-ink: var(--theme-success); }
 .cb-step-state .cb-tool-time { color: inherit; font: inherit; }
-.cb-step-state .cb-work-ring { inline-size: 10px; block-size: 10px; }
+.cb-step-state .cb-work-ring {
+  inline-size: 10px; block-size: 10px; border: 2px dotted currentColor; border-radius: 50%; border-block-start-color: transparent;
+}
 .cb-work-run .cb-thought-step:is(.links-before, .links-after)::before,
 .cb-work-run .cb-thought-step:is(.links-before, .links-after)::after { content: none; }
 .cb-main > :is(.cb-work-line, .cb-work-step, .cb-work-open, .cb-work-now, .cb-work-thought) { margin-block-start: calc(-1 * var(--cb-block-gap, var(--theme-space-16))); }

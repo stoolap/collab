@@ -250,10 +250,22 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     }
     if (shots) await capture(`a2-trail-states-${width}-${dark ? "dark" : "light"}`);
   }
+  const runRing = '.cb-work-head-line > .cb-work-ring';
+  await draw([read, command]);
+  assert.deepEqual(await evaluate(`(() => {
+    const ring = ${root}.querySelector('${runRing}[data-running]');
+    const animation = ring.getAnimations()[0];
+    const timing = animation.effect.getTiming();
+    return [ring.offsetWidth, ring.offsetHeight, ring.childElementCount,
+      getComputedStyle(ring, '::before').boxShadow.match(/ 0px 0px(?=,|$)/g).length,
+      timing.duration, getComputedStyle(ring).animationTimingFunction];
+  })()`), [14, 14, 0, 8, 800, "steps(8)"]);
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   try {
     await draw([read, command]);
-    assert.equal(await query('.cb-work-ring[data-running]', "getAnimations().length"), 0);
+    assert.equal(await query(`${runRing}[data-running]`, "getAnimations().length"), 0);
+    await draw([read, timedCommand]);
+    assert.equal(await query(runRing, "getAnimations().length"), 0);
   } finally { await send("Emulation.setEmulatedMedia", { features: [] }); }
 
   if (shots) {
