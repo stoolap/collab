@@ -1161,6 +1161,9 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         "cd ../alice && cargo nextest list",
         "cargo nextest list --manifest-path ../alice/Cargo.toml",
         "cd ../../main && CARGO_TARGET_DIR=X cargo nextest archive --archive-file a",
+        // a directory and a manifest of two trees: each must be allowed
+        "cd ../../main && CARGO_TARGET_DIR=X cargo nextest run --manifest-path ../worktrees/alice/Cargo.toml",
+        "cd ../alice && CARGO_TARGET_DIR=X cargo nextest run --manifest-path ../../main/Cargo.toml",
     ] {
         let c = c.replace('X', &format!("'{}'", want.display()));
         assert!(said(&c).is_some(), "{c}");

@@ -1088,10 +1088,19 @@ fn writes(
         let nextest = name == "cargo"
             && cargo_sub(rest) == Some("nextest")
             && matches!(rest.iter().copied().filter(|a| !a.starts_with(['-', '+'])).nth(1), Some("run" | "r" | "list"));
-        let main_build = name == "cargo"
-            && (read_only || nextest)
-            && (here.as_deref().is_some_and(in_main) || option_value(rest, "--manifest-path").and_then(|m| at(&here, m, &vars)).is_some_and(|p| in_main(&p)));
-        let effect = match main_build.then(|| main_target(data, own)).flatten() {
+        let manifest = option_value(rest, "--manifest-path").map(|m| at(&here, m, &vars));
+        let manifest_in_main = manifest.as_ref().is_some_and(|m| m.as_deref().is_some_and(in_main));
+        let here_in_main = here.as_deref().is_some_and(in_main);
+        // the test runner: a manifest given is main's, else the directory is
+        // main; and it runs from main or the member's own tree only
+        let nextest_main = nextest
+            && if manifest.is_some() { manifest_in_main } else { here_in_main }
+            && here.as_deref().is_some_and(|h| in_main(h) || own.is_some_and(|o| under(&lexical(h), o)));
+        let main_build = name == "cargo" && ((read_only && (here_in_main || manifest_in_main)) || nextest_main);
+        let target = main_build.then(|| main_target(data, own)).flatten();
+        // the test runner reads only as a checked main build
+        let read_only = read_only || (nextest && target.is_some());
+        let effect = match target {
             None => effect,
             Some(want) => {
                 // --target-dir wins over the variable; only one set for cargo
@@ -1104,7 +1113,6 @@ fn writes(
                 None
             }
         };
-        let read_only = read_only || (nextest && main_build && main_target(data, own).is_some());
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" if start == executable => {
