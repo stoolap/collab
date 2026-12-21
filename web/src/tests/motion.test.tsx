@@ -7,7 +7,7 @@ import { workingMark } from "../pages/working-mark";
 import { mountTsp } from "../tsp";
 import type { Renderers } from "../tsp/common";
 import { webReplayRoles } from "../tsp/role-names";
-import { short, withUnit } from "../tsp/kinds/chart";
+import { chart, short, withUnit } from "../tsp/kinds/chart";
 import { formatElapsed } from "../tsp/kinds/motion";
 
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
@@ -370,11 +370,11 @@ test("chart draws heatmap levels, bars, lines with their last value, and a donut
   expect(heat.dataset.size).toBe("sm");
   expect(heat.getAttribute("aria-label")).toBe("Runs per day");
   expect(Array.from(heat.querySelectorAll<HTMLElement>('.wk[style*="--x: 0"] .c')).map(c => c.dataset.l).join("")).toBe("0130200");
-  expect(heat.querySelector<HTMLElement>(".c")!.title).toBe("Mon: none");
+  expect(heat.querySelector(".c")!.getAttribute("aria-label")).toBe("Mon: none");
   expect(Array.from(heat.querySelectorAll(".ml")).map(ml => ml.textContent)).toEqual(["Nov", "Dec"]);
   const bars = Array.from(v.node("main.bars").querySelectorAll<HTMLElement>(".b"));
   expect(bars.map(bar => bar.style.getPropertyValue("--v"))).toEqual(["0.3333333333333333", "0.7777777777777778", "0", "0.5555555555555556", "1"]);
-  expect([bars[3].dataset.tone, bars[4].title]).toEqual(["warning", "nine runs"]);
+  expect([bars[3].dataset.tone, bars[4].getAttribute("aria-label")]).toEqual(["warning", "nine runs"]);
   expect(v.node("main.bars").querySelector<HTMLElement>(".mk")!.style.getPropertyValue("--v")).toBe("0.6666666666666666");
   const line = v.node("main.line");
   expect(line.querySelector(".lv")!.textContent).toBe("182 ms");
@@ -382,7 +382,7 @@ test("chart draws heatmap levels, bars, lines with their last value, and a donut
   expect(line.querySelector(".st")!.getAttribute("d")!.match(/M/g)!.length).toBe(2);
   expect(Array.from(line.querySelectorAll(".x")).map(x => [x.textContent, x.className])).toEqual([
     ["Mon", "x s"], ["Tue", "x"], ["Wed", "x"], ["Thu", "x"], ["Fri", "x"], ["Sat", "x e"]]);
-  expect(line.querySelector<HTMLElement>(".col")!.title).toBe("Mon · 120 ms");
+  expect(line.querySelector(".col")!.getAttribute("aria-label")).toBe("Mon · 120 ms");
   const lines = v.node("main.lines");
   expect(Array.from(lines.querySelectorAll(".lgi")).map(chip => chip.textContent)).toEqual(["p50", "p99"]);
   expect([lines.querySelectorAll(".end").length, lines.querySelector(".lv"), lines.querySelector(".fa")]).toEqual([2, null, null]);
@@ -390,7 +390,32 @@ test("chart draws heatmap levels, bars, lines with their last value, and a donut
   const donut = v.node("main.donut");
   expect(donut.querySelector(".tot")!.textContent).toBe("100%");
   expect(donut.querySelector(".cap")!.textContent).toBe("requests");
-  expect(Array.from(donut.querySelectorAll<HTMLElement>(".lr")).map(row => [row.textContent, row.title])).toEqual([
+  expect(Array.from(donut.querySelectorAll(".lr")).map(row => [row.textContent, row.getAttribute("aria-label")])).toEqual([
     ["api55%", "api · 55% · 55%"], ["web30%", "web · 30% · 30%"], ["jobs15%", "jobs · 15% · 15%"]]);
   expect(donut.querySelector(".dv")!.getAttribute("class")).toBe("dv rd");
+  expect([heat, line, donut, v.node("main.bars")].flatMap(plot => [...plot.querySelectorAll("[title], title")])).toEqual([]);
+});
+
+test("a 30-column hover sweep changes the tooltip without rendering the SVG again", () => {
+  const View = chart.chart.View;
+  const series = Array.from({ length: 3 }, (_, i) => ({ label: `Series ${i}`, values: Array.from({ length: 30 }, (_, x) => x + i) }));
+  const readSeries = vi.fn(() => series);
+  const role = "test.chart-count";
+  const v = mount({ [role]: { props: [], View: view => <View {...view} node={{ ...view.node, props: {
+    ...view.node.props, get series() { return readSeries(); },
+  } }} /> } });
+  v.draw([node("sweep", "chart", { role, kind: "line", unit: "K" })]);
+  const cols = v.$$(".cb-chart .col");
+  const svg = v.$(".cb-chart svg");
+  expect(cols).toHaveLength(30);
+  expect(readSeries).toHaveBeenCalled();
+  readSeries.mockClear();
+  for (let i = 0; i < cols.length; i++) {
+    fireEvent.pointerOver(cols[i], { pointerType: "mouse" });
+    expect(v.$(".cb-chart-tip strong").textContent).toBe(`${i} K`);
+  }
+  expect(readSeries).not.toHaveBeenCalled();
+  expect(v.$(".cb-chart svg")).toBe(svg);
+  expect(v.$$(".cb-chart-tip")).toHaveLength(1);
+  expect(v.$(".cb-chart-tip-label")).toBeNull();
 });

@@ -1,6 +1,7 @@
 import { useId, type CSSProperties, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, pick, plain, text, tone, type NodeView, type Renderers } from "../common";
+import { ChartTooltip, tipMark, type TipRow } from "./chart-tooltip";
 import { clamp01 } from "./motion";
 import { ink, spans } from "./text";
 
@@ -36,8 +37,9 @@ const readMarks = (value: unknown): Mark[] => records(value).flatMap(mark => {
   const at = finite(mark.value);
   return at === undefined ? [] : [{ value: at, tone: tone(mark.tone), title: text(mark.title) }];
 });
-const markLines = (marks: Mark[], place: (value: number) => number) =>
-  marks.map((mark, i) => <span key={`m${i}`} className="mk" data-tone={mark.tone} title={mark.title} style={vars({ "--v": clamp01(place(mark.value)) })} />);
+const markLines = (marks: Mark[], place: (value: number) => number, unit?: string) =>
+  marks.map((mark, i) => <span key={`m${i}`} className="mk" data-tone={mark.tone} {...tipMark(mark.title ?? withUnit(mark.value, unit))}
+    style={vars({ "--v": clamp01(place(mark.value)) })} />);
 
 function Heatmap({ p }: { p: Record<string, unknown> }) {
   const cells = Array.isArray(p.cells) ? p.cells.map(row => Array.isArray(row) ? row : []) : [];
@@ -55,14 +57,16 @@ function Heatmap({ p }: { p: Record<string, unknown> }) {
     <div className="grid">
       {rows.length > 0 && <div className="rls">{Array.from({ length: height }, (_, r) => <span key={r} className="rl">{rows[r] ?? ""}</span>)}</div>}
       {Array.from({ length: width }, (_, x) => <div key={x} className="wk" style={vars({ "--x": x })}>
-        {Array.from({ length: height }, (_, r) => <span key={r} className="c" data-l={level(cells[r]?.[x])} title={text(tips[r]?.[x])} />)}
+        {Array.from({ length: height }, (_, r) => <span key={r} className="c" data-l={level(cells[r]?.[x])} {...tipMark(text(tips[r]?.[x]))} />)}
       </div>)}
     </div>
+    <ChartTooltip />
   </div>;
 }
 
 function Bars({ p }: { p: Record<string, unknown> }) {
   const series = records(p.series);
+  const unit = text(p.unit);
   const marks = readMarks(p.marks);
   const values = series.map(entry => finite(entry.value));
   const min = finite(p.min) ?? 0;
@@ -72,10 +76,18 @@ function Bars({ p }: { p: Record<string, unknown> }) {
   return <div className="bars">
     {series.map((entry, x) => {
       const value = values[x];
-      return <span key={x} className="b" data-tone={tone(entry.tone)} title={text(entry.title) ?? text(entry.label)}
+      const label = text(entry.title) ?? [text(entry.label), value === undefined ? "" : withUnit(value, unit)].filter(Boolean).join(" · ");
+      return <span key={x} className="b" data-tone={tone(entry.tone)} {...tipMark(label, x)}
         style={vars({ "--v": value === undefined || value <= 0 ? 0 : place(value), "--x": x })} />;
     })}
-    {markLines(marks, place)}
+    {markLines(marks, place, unit)}
+    <ChartTooltip find={mark => {
+      if (!mark.classList.contains("b")) return;
+      const i = Number(mark.getAttribute("data-chart-tip"));
+      const entry = series[i], value = values[i];
+      if (text(entry?.title) || value === undefined) return;
+      return { label: text(entry.label), rows: [{ name: "Value", value: withUnit(value, unit), color: palette(0), tone: tone(entry.tone) }] };
+    }} />
   </div>;
 }
 
@@ -141,7 +153,7 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
   const shown = named.filter((_, n) => n % every === 0);
   const fills = !several || area;
   const tip = (i: number) => {
-    const own = !several ? series[0].points[i]?.title : undefined;
+    const own = series.length === 1 ? series[0].points[i]?.title : undefined;
     if (own) return own;
     const values = series.flatMap(s => {
       const v = s.points[i]?.value;
@@ -168,18 +180,28 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
           <div className="ov">
             {Array.from({ length: count }, (_, i) => {
               const [x0, x1] = [i ? (x(i - 1) + x(i)) / 2 : 0, i < count - 1 ? (x(i) + x(i + 1)) / 2 : 1];
-              return <span key={i} className="col" title={tip(i)} style={vars({ "--x0": x0, "--x1": x1, "--px": x1 > x0 ? (x(i) - x0) / (x1 - x0) : 0 })}>
+              return <span key={i} className="col" {...tipMark(tip(i), i)} style={vars({ "--x0": x0, "--x1": x1, "--px": x1 > x0 ? (x(i) - x0) / (x1 - x0) : 0 })}>
                 <i className="vl" />
                 {series.map((s, n) => s.points[i]?.value !== undefined && <i key={n} className="pd" {...seriesColor(s, { "--v": place(s.points[i].value!) })} />)}
               </span>;
             })}
-            {markLines(marks, place)}
+            {markLines(marks, place, unit)}
           </div>
         </div>
         {shown.length > 0 && <div className="xl" aria-hidden="true">{shown.map(({ label, i }, n) =>
           <span key={i} className={classes("x", n === 0 && "s", n === shown.length - 1 && n > 0 && "e")} style={vars({ "--x": x(i) })}>{label}</span>)}</div>}
       </div>
       {lastValue !== undefined && <div className="sd"><span className={classes("lv", !shown.length && "nx")} style={vars({ "--v": ends[0]!.v })}>{lastValue}</span></div>}
+      <ChartTooltip find={mark => {
+        if (!mark.classList.contains("col")) return;
+        const i = Number(mark.getAttribute("data-chart-tip"));
+        const own = series.length === 1 ? series[0].points[i]?.title : undefined;
+        if (own) return { text: own };
+        return { label: labels[i], rows: series.flatMap((s): TipRow[] => {
+          const value = s.points[i]?.value;
+          return value === undefined ? [] : [{ name: s.label ?? "Value", value: withUnit(value, unit), color: s.color, contextColor: s.contextColor }];
+        }) };
+      }} />
     </div>
   </>;
 }
@@ -200,6 +222,13 @@ function Donut({ p, size }: { p: Record<string, unknown>; size: string }) {
   const gap = parts.filter(part => part.value).length > 1 ? 1.6 : 0;
   const round = parts.every(part => !part.value || part.value / total * 100 > gap + 2 * cap + 0.5);
   let start = 0;
+  const arcs = parts.map(({ value }) => {
+    const length = total ? value / total * 100 : 0;
+    const from = start;
+    start += length;
+    return { angle: (from + length / 2) * Math.PI / 50, length: Math.max(0, length - gap - (round ? 2 * cap : 0)),
+      offset: -(from + gap / 2 + (round ? cap : 0)) };
+  });
   const share = (part: { value: number }) => total ? Math.round(part.value / total * 100) : 0;
   const tip = (part: typeof parts[number]) => part.title ?? [part.label, part.shown === undefined ? undefined : withUnit(part.shown, unit), `${share(part)}%`].filter(Boolean).join(" · ");
   return <div className="dn">
@@ -207,23 +236,26 @@ function Donut({ p, size }: { p: Record<string, unknown>; size: string }) {
       <div className="ring">
         <svg className={classes("dv", round && "rd")} viewBox="0 0 100 100">
           <circle className="tr" cx="50" cy="50" r={r} strokeWidth={width} />
-          {parts.map((part, i) => {
-            const length = total ? part.value / total * 100 : 0;
-            const from = start;
-            start += length;
-            const drawn = Math.max(0, length - gap - (round ? 2 * cap : 0));
-            return <circle key={i} className={classes("sg", !part.value && "off")} cx="50" cy="50" r={r} strokeWidth={width} pathLength={100}
-              transform="rotate(-90 50 50)" strokeDasharray={`${drawn} 100`} strokeDashoffset={-(from + gap / 2 + (round ? cap : 0))}
-              style={vars({ "--sc": part.color, "--i": i })}><title>{tip(part)}</title></circle>;
-          })}
+          {parts.map((part, i) => <circle key={i} className={classes("sg", !part.value && "off")} cx="50" cy="50" r={r} strokeWidth={width} pathLength={100}
+            transform="rotate(-90 50 50)" strokeDasharray={`${arcs[i].length} 100`} strokeDashoffset={arcs[i].offset}
+            {...tipMark(tip(part), i)} style={vars({ "--sc": part.color, "--i": i })} />)}
         </svg>
         <div className="ctr"><span className="tot">{p.total != null ? spans(p.total) : withUnit(total, unit)}</span></div>
       </div>
       <span className={classes("cap", plain(p.caption) === "" && "off")}>{spans(p.caption)}</span>
     </div>
-    <div className="leg">{parts.map((part, i) => <div key={i} className="lr" title={tip(part)} style={vars({ "--sc": part.color, "--i": i })}>
+    <div className="leg">{parts.map((part, i) => <div key={i} className="lr" {...tipMark(tip(part), i)} style={vars({ "--sc": part.color, "--i": i })}>
       <i className="dot" /><span className="t">{part.label}</span><span className="v">{part.shown === undefined ? "" : withUnit(part.shown, unit)}</span>
     </div>)}</div>
+    <ChartTooltip find={mark => {
+      const i = Number(mark.getAttribute("data-chart-tip"));
+      const part = parts[i];
+      const angle = arcs[i]?.angle;
+      if (!part) return;
+      if (part.title) return { text: part.title, angle };
+      const value = part.shown === undefined ? "" : withUnit(part.shown, unit);
+      return { angle, rows: [{ name: part.label ?? "Share", color: part.color, value: [value, `${share(part)}%`].filter(Boolean).join(" · ") }] };
+    }} />
   </div>;
 }
 

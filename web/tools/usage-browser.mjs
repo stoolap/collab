@@ -4,6 +4,106 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { withScene } from "./today-browser.mjs";
 
+async function chartTip(reader, mark) {
+  assert.equal(await mark.getAttribute("title"), null);
+  assert.ok(await mark.getAttribute("aria-label"));
+  await mark.hover();
+  const tip = reader.locator(".cb-chart-tip:popover-open");
+  await tip.waitFor();
+  assert.equal(await tip.count(), 1);
+  const inside = await tip.evaluate(el => {
+    const t = el.getBoundingClientRect();
+    const p = el.closest(".cb-usage-window")?.getBoundingClientRect();
+    return t.left >= Math.max(0, p?.left ?? 0) && t.right <= Math.min(innerWidth, p?.right ?? Infinity)
+      && t.top >= Math.max(0, p?.top ?? 0) && t.bottom <= Math.min(innerHeight, p?.bottom ?? Infinity);
+  });
+  assert.ok(inside, "the chart card stays in the window and viewport");
+  return tip;
+}
+
+function editFrame(recording, update) {
+  return Buffer.from(recording.toString().replace(/(\x1b_tsp;f;)([^\x1b]+)(\x1b\\)/, (_, start, json, end) => {
+    const frame = JSON.parse(json);
+    update(frame.ops);
+    return start + JSON.stringify(frame) + end;
+  }));
+}
+
+async function verifyContextTips(base, browser, initial, shots) {
+  const three = editFrame(initial, ops => {
+    const usage = ops.find(op => op[1] === "layer")[4].c.find(node => node.id === "layer.spend");
+    const legend = usage.c.find(node => node.id.endsWith(".context-legend"));
+    const plot = usage.c.find(node => node.id.endsWith(".contexts"));
+    legend.c = legend.c.slice(0, 3);
+    legend.p.attrs["data-filtered"] = true;
+    legend.c.forEach((node, i) => { node.p.attrs["aria-pressed"] = i < 2; });
+    plot.p.series = plot.p.series.slice(0, 2);
+    plot.p.summary = "2 members · context at each turn's end";
+  });
+  const openChart = async reader => {
+    const members = reader.getByRole("tab", { name: "Members" });
+    if (await members.count()) await members.click();
+    return reader.locator('[data-id="layer.spend.contexts"]');
+  };
+  for (const scheme of ["dark", "light"]) {
+    await withScene(browser, base, three, async (page, reader) => {
+      const chart = await openChart(reader);
+      const edge = chart.locator(".col").last();
+      const tip = await chartTip(reader, edge);
+      assert.deepEqual(await tip.locator(".cb-chart-tip-row > span").allTextContents(), ["@cedar", "@finch"]);
+      assert.equal(await reader.locator('[data-id="layer.spend.context-legend"]').getByRole("button").count(), 3);
+      const point = await edge.locator(".vl").boundingBox();
+      const card = await tip.boundingBox();
+      assert.ok(card.x + card.width / 2 < point.x, "rightmost tooltip shifts left");
+      await page.screenshot({ path: join(shots, `usage-tooltip-context-edge-${scheme}.png`) });
+      await chart.evaluate(el => el.closest(".cb-ov-body")?.dispatchEvent(new Event("scroll")));
+      await tip.waitFor({ state: "hidden" });
+      const line = chart.locator(".mk");
+      const limit = await chartTip(reader, line);
+      assert.match(await limit.innerText(), /compacted past this/);
+    }, scheme);
+  }
+  await withScene(browser, base, three, async (_page, reader) => {
+    const chart = await openChart(reader);
+    const point = chart.locator(".col").nth(1);
+    await point.tap();
+    const tip = reader.locator(".cb-chart-tip:popover-open");
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /@cedar/);
+    await reader.locator(".cb-usage-head .cb-ov-title").tap();
+    await tip.waitFor({ state: "hidden" });
+  }, "dark", 1, { hasTouch: true });
+}
+
+async function verifyStreamTips(base, browser, initial) {
+  const title = "This recorded measurement has a longer description. ".repeat(7).trim();
+  const fixture = editFrame(initial, ops => {
+    const layer = ops.find(op => op[1] === "layer")[4];
+    layer.c = layer.c.filter(node => node.id !== "layer.spend");
+    ops.find(op => op[1] === "main")[4].c = [
+      { id: "main.metric.check", k: "chart", p: { kind: "line", size: "sm", unit: "ms", series: [{ value: 12, title }, { value: 9 }] } },
+      { id: "main.donut", k: "chart", p: { kind: "donut", unit: "%", series: [{ label: "One", value: 50 }, { label: "Two", value: 50 }] } },
+    ];
+  });
+  await withScene(browser, base, fixture, async (page, reader) => {
+    const metric = reader.locator('[data-id="main.metric.check"]');
+    const column = metric.locator(".col").first();
+    const tip = await chartTip(reader, column);
+    assert.equal(await tip.innerText(), title);
+    const card = await tip.boundingBox(), plot = await column.boundingBox();
+    assert.ok(card.width <= 280 && card.height > 100, "a long producer title wraps");
+    assert.ok(card.y >= plot.y + plot.height, "the card opens below the plot when there is no room above it");
+    await chartTip(reader, metric.locator(".col").last());
+    assert.equal(await tip.locator("strong").innerText(), "9 ms");
+    const donut = reader.locator('[data-id="main.donut"] .dv');
+    const ring = await donut.boundingBox();
+    await page.mouse.move(ring.x + ring.width * .94, ring.y + ring.height / 2);
+    await tip.waitFor();
+    assert.match(await tip.innerText(), /One/);
+    assert.ok((await tip.boundingBox()).x >= ring.x + ring.width, "the ring card opens outside the slice");
+  });
+}
+
 export async function verifyContextLegend(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
   const [initial, ...updates] = await Promise.all(["all", "one", "two", "last", "reset"].map(scene => readFile(join(corpus, `paper-kite-usage-${scene}.tsp`))));
@@ -55,8 +155,8 @@ export async function verifyContextLegend(base, browser, corpus, shots) {
       assert.equal(await finch.getAttribute("title"), "Add @finch");
       assert.match(await summary.textContent(), /a merge compacts/);
       const firstPoint = chart.locator(".ov .col").first();
-      assert.match(await firstPoint.getAttribute("title"), /^@cedar .* K$/);
-      assert.doesNotMatch(await firstPoint.getAttribute("title"), /@finch/);
+      assert.match(await firstPoint.getAttribute("aria-label"), /^@cedar .* K$/);
+      assert.doesNotMatch(await firstPoint.getAttribute("aria-label"), /@finch/);
       const chipStyle = () => finch.evaluate(node => [getComputedStyle(node).backgroundColor, getComputedStyle(node, "::before").backgroundColor]);
       const resting = await chipStyle();
       assert.equal(resting[0], "rgba(0, 0, 0, 0)");
@@ -74,14 +174,22 @@ export async function verifyContextLegend(base, browser, corpus, shots) {
       assert.deepEqual((await dotColors()).slice(0, 2), colors.slice(0, 2));
       assert.equal(await measure(), height);
       assert.match(await summary.textContent(), /a merge compacts/);
+      const tip = await chartTip(reader, firstPoint);
+      assert.deepEqual(await tip.locator(".cb-chart-tip-row > span").allTextContents(), ["@cedar", "@finch"]);
+      assert.equal(await tip.locator(".cb-chart-tip-label").count(), 0);
+      const text = await tip.innerText();
+      const next = chart.locator(".ov .col").nth(1);
+      await chartTip(reader, next);
+      assert.notEqual(await tip.innerText(), text);
       await page.mouse.move(0, 0);
+      await tip.waitFor({ state: "hidden" });
       await page.screenshot({ path: join(shots, `usage-picked-${scheme}.png`) });
 
       await cedar.click();
       await drawn(1);
       assert.deepEqual(await strokeColors(), [colors[1]]);
-      assert.match(await firstPoint.getAttribute("title"), /^@finch .* K$/);
-      assert.doesNotMatch(await firstPoint.getAttribute("title"), /@cedar/);
+      assert.match(await firstPoint.getAttribute("aria-label"), /^@finch .* K$/);
+      assert.doesNotMatch(await firstPoint.getAttribute("aria-label"), /@cedar/);
       await finch.click();
       await drawn(10);
       assert.deepEqual(await strokeColors(), colors);
@@ -114,6 +222,8 @@ export async function verifyContextLegend(base, browser, corpus, shots) {
       clicks.push([id, act]);
     } });
   }
+  await verifyContextTips(base, browser, initial, shots);
+  await verifyStreamTips(base, browser, initial);
   console.log("Chromium: Usage legend filters, colors, keyboard focus and 390 px wrapping checked");
 }
 
@@ -143,17 +253,15 @@ async function traceIdle(page, shots) {
 }
 
 function costScene(recording, barsOnly) {
-  return Buffer.from(recording.toString().replace(/(\x1b_tsp;f;)([^\x1b]+)(\x1b\\)/, (_, start, json, end) => {
-    const frame = JSON.parse(json);
-    const layer = frame.ops.find(op => op[0] === "add" && op[1] === "layer")[4];
+  return editFrame(recording, ops => {
+    const layer = ops.find(op => op[0] === "add" && op[1] === "layer")[4];
     const usage = layer.c.find(node => node.id === "layer.spend");
     const days = usage.c.find(node => node.id === "layer.spend.days");
     const values = [8.50, 5.25, 12, 9, 11, 0, 21, 50, 54, 51, 37, 18, 6, 0.47];
     days.p.series = values.map((value, i) => ({ value, title: `Dec ${i + 1}: $${value.toFixed(2)}` }));
     days.p.summary = "Reported USD by day · today $0.47";
     if (barsOnly) usage.c = usage.c.filter(node => node.id !== "layer.spend.merges");
-    return start + JSON.stringify(frame) + end;
-  }));
+  });
 }
 
 async function verifyCostPlots(base, browser, initial, shots, scheme, barsOnly) {
@@ -175,7 +283,7 @@ async function verifyCostPlots(base, browser, initial, shots, scheme, barsOnly) 
           baseline, peak: Math.min(...bars.map(bar => rect(bar).top)), height: rect(card.querySelector(".bars")).height,
           plotHeight: parseFloat(style.getPropertyValue("--ph")), gutter: rect(card).bottom - baseline - parseFloat(style.borderBottomWidth),
           padding: parseFloat(style.paddingBottom), bottoms: bars.map(bar => rect(bar).bottom),
-          zero: rect(bars[5]).height, small: rect(bars.at(-1)).height, tip: bars.at(-1).title,
+          zero: rect(bars[5]).height, small: rect(bars.at(-1)).height, tip: bars.at(-1).getAttribute("aria-label"),
           lineBottom: line && rect(line.querySelector(".g:first-child")).bottom,
           lineTop: line && rect(line.querySelector(".g:last-child")).bottom,
         };
@@ -195,6 +303,22 @@ async function verifyCostPlots(base, browser, initial, shots, scheme, barsOnly) 
         console.log(`Chromium: Usage ${scheme} 1100 px · baseline bars ${baseline}, line ${lineBottom} · peak ${peak}, line top ${lineTop}`);
       } else assert.ok(baseline < lineTop, "charts stack at 390 px");
       await charts.screenshot({ path: join(shots, `usage-cost-${barsOnly ? "daily-" : ""}${scheme}-${width}.png`) });
+      if (width === 1100 && !barsOnly) {
+        const bar = charts.locator(".b").last();
+        const tip = await chartTip(reader, bar);
+        assert.equal(await tip.innerText(), "Dec 14: $0.47");
+        assert.ok((await tip.boundingBox()).y + (await tip.boundingBox()).height <= (await bar.boundingBox()).y);
+        await page.screenshot({ path: join(shots, `usage-tooltip-days-${scheme}.png`) });
+        const column = charts.locator(".col").nth(1);
+        await chartTip(reader, column);
+        const box = await tip.boundingBox();
+        assert.ok(box.y + box.height <= (await column.boundingBox()).y, "line card sits above the plot");
+        const point = await column.locator(".vl").boundingBox();
+        near(box.x + box.width / 2, point.x, "line card centers on the point");
+        await column.hover({ position: { x: 2, y: 45 } });
+        assert.deepEqual(await tip.boundingBox(), box, "vertical motion does not move the card");
+        await page.screenshot({ path: join(shots, `usage-tooltip-cost-${scheme}.png`) });
+      }
     }
   }, scheme);
 }
@@ -260,7 +384,7 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
           assert.equal(await calendar.locator('[data-id$=".scale"] .c').first().evaluate(el => el.getBoundingClientRect().width), 11);
           assert.ok(await calendar.evaluate(el => el.scrollWidth <= el.clientWidth), "calendar has no horizontal scroll");
           assert.equal(await chart.locator(".grid").evaluate(el => getComputedStyle(el).columnGap), "3px");
-          return last.getAttribute("title");
+          return last.getAttribute("aria-label");
         };
         const newest = await checkGrid(53);
         await shot("activity");
@@ -278,8 +402,13 @@ export async function verifyUsageTabs(base, browser, corpus, shots) {
           assert.equal(await limits.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(" ").length), 1);
           if (name !== "Activity") await shot(name.toLowerCase(), 390);
         }
+        const cell = chart.locator(".wk:last-child [data-chart-tip]").first();
+        const tip = await chartTip(reader, cell);
+        assert.equal(await tip.innerText(), await cell.getAttribute("aria-label"));
+        await shot("tooltip-activity-edge", 390);
         await page.keyboard.press("Escape");
         await dialog.waitFor({ state: "detached" });
+        await tip.waitFor({ state: "detached" });
         assert.deepEqual(events, ["member", "close"]);
       }, scheme, 1, { appPage, onConnect(socket) { connection = socket; }, onSelect(event, socket) {
         assert.deepEqual([event.id, event.item], ["layer.spend.members", "layer.spend.members.1"]);
