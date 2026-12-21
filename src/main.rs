@@ -761,7 +761,6 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]
         {
-            use std::os::unix::process::CommandExt;
             let mut cmd = std::process::Command::new(collab::platform::paths::exe()?);
             cmd.args(std::env::args_os().skip(1));
             if let Some(token) = resume {
@@ -770,7 +769,7 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
             if let Some(web) = &web {
                 web.arm()?;
             }
-            let err = cmd.exec();
+            let err = collab::platform::proc::exec(&mut cmd);
             return Err(bad(format!("restart: {err}")));
         }
         // Windows has no exec: this one ends, freeing the database and the

@@ -17,6 +17,26 @@ use std::sync::atomic::{AtomicBool, Ordering};
 static GROUPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static EXITING: AtomicBool = AtomicBool::new(false);
 
+/// Replace this process. Return the error if exec fails.
+#[cfg(unix)]
+pub fn exec(cmd: &mut Command) -> io::Error {
+    use std::os::unix::process::CommandExt;
+    cmd.exec()
+}
+
+/// Set or clear close-on-exec without changing other descriptor flags.
+#[cfg(unix)]
+pub(crate) fn cloexec(fd: i32, on: bool) -> io::Result<()> {
+    // SAFETY: both operations take an integer descriptor and flags, no pointers.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = if on { flags | libc::FD_CLOEXEC } else { flags & !libc::FD_CLOEXEC };
+    // SAFETY: as for F_GETFD above.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
 /// Starts `cmd` in a group of its own, for `kill_groups`; `ended` once it
 /// is waited for.
 pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {

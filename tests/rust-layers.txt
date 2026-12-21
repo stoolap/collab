@@ -22,5 +22,5 @@ cfg src/tui/web_package.rs 1 # Use shared memory for temporary Web packages.
 cfg src/update.rs 7 # Release target, archive and extraction commands.
 cfg src/web/assets.rs 1 # Local asset build on supported hosts.
 cfg src/web/preview.rs 2 # Preview path validation.
-cfg src/web/restart.rs 19 # Browser helper restart and signal handling.
+cfg src/web/restart.rs 18 # Browser helper restart and signal handling.
 cfg src/web/tree.rs 1 # Reject Windows path separators in tree names.

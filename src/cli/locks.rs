@@ -39,12 +39,11 @@ mod platform {
 mod platform {
     use super::*;
     use crate::platform::paths::{self, Paths};
-    use crate::platform::proc::started_at;
+    use crate::platform::proc::{cloexec, exec, started_at};
     use serde::{Deserialize, Serialize};
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
-    use std::os::unix::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
@@ -141,16 +140,6 @@ mod platform {
         Ok((l.l_type != libc::F_UNLCK as libc::c_short).then_some(l.l_pid as u32))
     }
 
-    fn inherit(f: &File) -> io::Result<()> {
-        let fd = f.as_raw_fd();
-        // SAFETY: f owns this fd; these operations only read and change its flags.
-        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-        if flags == -1 || unsafe { libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) } == -1 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(())
-    }
-
     fn holder_label(dir: &Path, name: &str, pid: u32, project: &str) -> String {
         Owner::read(dir, name, pid).map_or_else(|| "unknown".into(), |owner| owner.label(project))
     }
@@ -183,8 +172,8 @@ mod platform {
         // The record explains the kernel lock. A publication error cannot
         // invalidate the lock, and a record from a different holder is ignored.
         let _ = Owner::publish(&dir, name, &project, command, args);
-        inherit(&f)?;
-        Err(Command::new(command).args(args).exec())
+        cloexec(f.as_raw_fd(), false)?;
+        Err(exec(Command::new(command).args(args)))
     }
 
     pub(super) fn list() -> io::Result<()> {

@@ -115,7 +115,7 @@ impl RestartGuard {
             if ARMED_HERE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
                 return Err(io::Error::other("Another web restart is armed."));
             }
-            if let Err(e) = cloexec(self.listener.as_raw_fd(), false) {
+            if let Err(e) = crate::platform::proc::cloexec(self.listener.as_raw_fd(), false) {
                 ARMED_HERE.store(false, Ordering::Release);
                 return Err(e);
             }
@@ -130,7 +130,7 @@ impl Drop for RestartGuard {
         #[cfg(unix)]
         if self.armed.load(Ordering::Acquire) {
             use std::os::fd::AsRawFd as _;
-            let _ = cloexec(self.listener.as_raw_fd(), true);
+            let _ = crate::platform::proc::cloexec(self.listener.as_raw_fd(), true);
             ARMED_HERE.store(false, Ordering::Release);
         }
         let _ = fs::remove_file(&self.file);
@@ -178,7 +178,7 @@ pub fn take_restart(dir: &Path, expected: bool) -> io::Result<Option<RestartStat
         if saved.pid != std::process::id() || flags < 0 || flags & libc::FD_CLOEXEC != 0 || !is_listener(fd, saved.port) {
             return Ok(None);
         }
-        cloexec(fd, true)?;
+        crate::platform::proc::cloexec(fd, true)?;
         // SAFETY: this same PID carried a listening, exact loopback socket
         // through exec. No Rust owner exists yet; CLOEXEC is back in place.
         unsafe { TcpListener::from_raw_fd(fd) }
@@ -191,18 +191,6 @@ pub fn take_restart(dir: &Path, expected: bool) -> io::Result<Option<RestartStat
         TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, saved.port))?
     };
     Ok(Some(RestartState { listener, credential }))
-}
-
-#[cfg(unix)]
-fn cloexec(fd: i32, on: bool) -> io::Result<()> {
-    // SAFETY: both operations take an integer descriptor and flags, no pointers.
-    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
-    if flags < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let flags = if on { flags | libc::FD_CLOEXEC } else { flags & !libc::FD_CLOEXEC };
-    // SAFETY: as for F_GETFD above.
-    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -270,6 +258,26 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn unrelated_exec_does_not_hold_the_restart_listener() {
+        if let (Ok(fd), Ok(port)) = (std::env::var("COLLAB_TEST_RESTART_FD"), std::env::var("COLLAB_TEST_RESTART_PORT")) {
+            assert!(!is_listener(fd.parse().unwrap(), port.parse().unwrap()));
+        }
+    }
+
+    #[cfg(unix)]
+    fn check_unrelated_exec(listener: &TcpListener) {
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "web::restart::tests::unrelated_exec_does_not_hold_the_restart_listener"])
+            .env("COLLAB_TEST_RESTART_FD", listener.as_raw_fd().to_string())
+            .env("COLLAB_TEST_RESTART_PORT", listener.local_addr().unwrap().port().to_string())
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&child.stdout);
+        assert!(child.status.success() && out.contains("1 passed"), "{out}");
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn inherited_listener_holds_the_port_and_is_closed_on_future_execs() {
         let dir = tempfile::tempdir().unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -278,12 +286,11 @@ mod tests {
         let guard = server.prepare_restart(dir.path()).unwrap();
         assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
         assert_eq!(fs::metadata(dir.path().join(FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        check_unrelated_exec(&guard.listener);
         guard.arm().unwrap();
         assert!(take_restart(dir.path(), true).unwrap().is_none());
         // Model exec: the old Rust owner does not drop; the process and fd survive.
         let fd = guard.listener.as_raw_fd();
-        #[cfg(target_os = "linux")]
-        let socket = fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
         std::mem::forget(guard);
         ARMED_HERE.store(false, Ordering::Release);
         let inherited = take_restart(dir.path(), true).unwrap().unwrap();
@@ -293,11 +300,7 @@ mod tests {
         // SAFETY: this only reads the flags of the still-owned listener.
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
         assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
-        #[cfg(target_os = "linux")]
-        {
-            let child = std::process::Command::new("readlink").arg(format!("/proc/self/fd/{fd}")).output().unwrap();
-            assert_ne!(String::from_utf8_lossy(&child.stdout).trim(), socket.to_str().unwrap());
-        }
+        check_unrelated_exec(&inherited.listener);
     }
 
     #[cfg(unix)]
