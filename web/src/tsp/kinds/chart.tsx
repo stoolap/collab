@@ -86,7 +86,7 @@ function Bars({ p }: { p: Record<string, unknown> }) {
       const i = Number(mark.getAttribute("data-chart-tip"));
       const entry = series[i], value = values[i];
       if (text(entry?.title) || value === undefined) return;
-      return { label: text(entry.label), rows: [{ name: "Value", value: withUnit(value, unit), color: palette(0), tone: tone(entry.tone) }] };
+      return { label: text(entry.label), rows: [{ value: withUnit(value, unit), color: palette(0), tone: tone(entry.tone) }] };
     }} />
   </div>;
 }
@@ -120,6 +120,7 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
   const id = useId();
   const { series, several, labels } = readSeries(p);
   const unit = text(p.unit);
+  const format = (value: number) => unit === "$" ? `${value < 0 ? "−" : ""}$${Math.abs(value).toFixed(2)}` : withUnit(value, unit);
   const marks = readMarks(p.marks);
   const count = series.reduce((longest, s) => Math.max(longest, s.points.length), 0);
   const all = series.flatMap(s => s.points.flatMap(pt => pt.value === undefined ? [] : [pt.value]));
@@ -146,20 +147,19 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
     while (i >= 0 && s.points[i].value === undefined) i--;
     return i < 0 ? undefined : { x: x(i), v: place(s.points[i].value!), value: s.points[i].value! };
   });
-  const lastValue = !several && ends[0] ? (p.last === false ? undefined : p.last === undefined || p.last === true ? withUnit(ends[0].value, unit) : spans(p.last)) : undefined;
+  const lastValue = !several && ends[0] ? (p.last === false ? undefined : p.last === undefined || p.last === true ? format(ends[0].value) : spans(p.last)) : undefined;
   // More than 8 labels are thinned evenly; the first aligns left and the last right.
   const named = labels.map((label, i) => ({ label, i })).filter(entry => entry.label);
   const every = Math.ceil(named.length / 8);
   const shown = named.filter((_, n) => n % every === 0);
   const fills = !several || area;
+  const heading = (i: number) => labels[i] || (series.length === 1 ? series[0].points[i]?.title : undefined);
   const tip = (i: number) => {
-    const own = series.length === 1 ? series[0].points[i]?.title : undefined;
-    if (own) return own;
     const values = series.flatMap(s => {
       const v = s.points[i]?.value;
-      return v === undefined ? [] : [several ? `${s.label ?? ""} ${withUnit(v, unit)}`.trim() : withUnit(v, unit)];
+      return v === undefined ? [] : [s.label ? `${s.label} ${format(v)}` : format(v)];
     });
-    return [labels[i], ...values].filter(Boolean).join(" · ");
+    return [heading(i), ...values].filter(Boolean).join(" · ");
   };
   return <>
     {several && <div className="lg">{series.map((s, i) => <span key={i} className="lgi" {...seriesColor(s)}><i className="dot" /><span className="t">{s.label}</span></span>)}</div>}
@@ -195,11 +195,9 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
       <ChartTooltip find={mark => {
         if (!mark.classList.contains("col")) return;
         const i = Number(mark.getAttribute("data-chart-tip"));
-        const own = series.length === 1 ? series[0].points[i]?.title : undefined;
-        if (own) return { text: own };
-        return { label: labels[i], rows: series.flatMap((s): TipRow[] => {
+        return { label: heading(i), rows: series.flatMap((s): TipRow[] => {
           const value = s.points[i]?.value;
-          return value === undefined ? [] : [{ name: s.label ?? "Value", value: withUnit(value, unit), color: s.color, contextColor: s.contextColor }];
+          return value === undefined ? [] : [{ name: s.label, value: format(value), color: s.color, contextColor: s.contextColor }];
         }) };
       }} />
     </div>

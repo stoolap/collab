@@ -89,7 +89,8 @@ async function verifyStreamTips(base, browser, initial) {
     const metric = reader.locator('[data-id="main.metric.check"]');
     const column = metric.locator(".col").first();
     const tip = await chartTip(reader, column);
-    assert.equal(await tip.innerText(), title);
+    assert.equal(await tip.locator(".cb-chart-tip-label").innerText(), title);
+    assert.equal(await tip.locator("strong").innerText(), "12 ms");
     const card = await tip.boundingBox(), plot = await column.boundingBox();
     assert.ok(card.width <= 280 && card.height > 100, "a long producer title wraps");
     assert.ok(card.y >= plot.y + plot.height, "the card opens below the plot when there is no room above it");
@@ -317,7 +318,23 @@ async function verifyCostPlots(base, browser, initial, shots, scheme, barsOnly) 
         near(box.x + box.width / 2, point.x, "line card centers on the point");
         await column.hover({ position: { x: 2, y: 45 } });
         assert.deepEqual(await tip.boundingBox(), box, "vertical motion does not move the card");
-        await page.screenshot({ path: join(shots, `usage-tooltip-cost-${scheme}.png`) });
+      }
+      if (!barsOnly) {
+        const line = charts.locator('[data-id="layer.spend.merges"]');
+        const before = (await line.boundingBox()).height;
+        assert.equal(await line.locator(".xl").count(), 0, "task numbers do not add a tick row");
+        assert.equal(await line.locator(".lv").innerText(), "$2.80");
+        for (const [index, task, amount] of [[1, 11, "$3.20"], [3, 13, "$2.80"]]) {
+          const column = line.locator(".col").nth(index);
+          const card = await chartTip(reader, column);
+          assert.equal(await card.locator(".cb-chart-tip-label").innerText(), `Task ${task}`);
+          assert.equal(await card.locator("strong").innerText(), amount);
+          assert.equal(await column.getAttribute("aria-label"), `Task ${task} · ${amount}`);
+          assert.equal(await card.getByRole("link").count(), 0);
+          assert.doesNotMatch(await card.innerText(), /Value/);
+          assert.equal((await line.boundingBox()).height, before);
+          await page.screenshot({ path: join(shots, `usage-tooltip-merge-${task}-${scheme}-${width}.png`) });
+        }
       }
     }
   }, scheme);

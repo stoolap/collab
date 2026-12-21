@@ -42,7 +42,7 @@ impl App {
                 Panel::Spend => {
                     let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
                     let w = area.width.saturating_sub(4) as usize;
-                    let (merges, tasks) = self.costs();
+                    let (merges, tasks) = self.costs(|_, value| value);
                     self.spend_panel_totals(w, &members, &merges, &tasks, &mut lines);
                     self.spend_panel_charts(area, &merges, &mut lines, &mut context_hits);
                     self.spend_panel_members(w, &members, &mut lines, &mut spend_hits);

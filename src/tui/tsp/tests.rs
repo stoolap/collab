@@ -3688,6 +3688,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     let merge = |o: &serde_json::Value| o["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "merges").unwrap()["p"].clone();
     let p = merge(&o);
     assert_eq!(p["series"].as_array().unwrap().len(), MERGE_POINTS);
+    assert!(p["series"].as_array().unwrap().iter().all(|point| point.get("title").is_none()));
     let summary = format!("Reported USD per merge, the {MERGE_POINTS} highest-numbered tasks · $10.00 → ${:.2}", (9 + MERGE_POINTS) as f64);
     assert_eq!(p["summary"], serde_json::json!(summary));
     // a low-numbered task merged last: in the tile's mean, not in the
@@ -3697,6 +3698,15 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert_eq!(o["c"][0]["p"]["items"][1]["sub"], serde_json::json!(format!("mean of {}", MERGE_POINTS + 3)));
     let p = merge(&o);
     assert_eq!((p["series"].as_array().unwrap().len(), &p["summary"]), (MERGE_POINTS, &serde_json::json!(summary)));
+    app.surface.browser = true;
+    let web = app.spend().into_iter().map(|node| node.to_json()).find(|node| node["p"]["key"] == "merges").unwrap();
+    let points = web["p"]["series"].as_array().unwrap();
+    for (task, point) in (10..10 + MERGE_POINTS).zip(points) {
+        assert_eq!(point["value"], serde_json::json!(task as f64));
+        assert_eq!(point["title"], serde_json::json!(format!("Task {task}")));
+        assert!(point.get("label").is_none());
+    }
+    app.surface.browser = false;
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
 }

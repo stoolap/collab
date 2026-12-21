@@ -396,6 +396,25 @@ test("chart draws heatmap levels, bars, lines with their last value, and a donut
   expect([heat, line, donut, v.node("main.bars")].flatMap(plot => [...plot.querySelectorAll("[title], title")])).toEqual([]);
 });
 
+test("an unnamed chart shows its value without a filler series name", () => {
+  const v = mount();
+  v.draw([
+    node("main.line", "chart", { kind: "line", unit: "$", series: [{ value: 3.2, title: "Task 7" }, { value: 2.8, label: "Tue", title: "Task 8" }] }),
+    node("main.bars", "chart", { kind: "bars", unit: "ms", series: [{ value: 15, label: "Mon" }] }),
+  ]);
+  const line = v.node("main.line");
+  expect(line.querySelector(".lv")!.textContent).toBe("$2.80");
+  expect([...line.querySelectorAll(".x")].map(tick => tick.textContent)).toEqual(["Tue"]);
+  for (const [id, mark, label, value] of [
+    ["main.line", ".col:first-child", "Task 7", "$3.20"], ["main.line", ".col:last-child", "Tue", "$2.80"], ["main.bars", ".b", "Mon", "15 ms"],
+  ]) {
+    const chart = v.node(id);
+    fireEvent.pointerOver(chart.querySelector(mark)!, { pointerType: "mouse" });
+    expect(chart.querySelector(".cb-chart-tip-label")!.textContent).toBe(label);
+    expect(chart.querySelector(".cb-chart-tip-row")!.textContent).toBe(value);
+  }
+});
+
 test("a 30-column hover sweep changes the tooltip without rendering the SVG again", () => {
   const View = chart.chart.View;
   const series = Array.from({ length: 3 }, (_, i) => ({ label: `Series ${i}`, values: Array.from({ length: 30 }, (_, x) => x + i) }));

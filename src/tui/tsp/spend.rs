@@ -42,7 +42,7 @@ fn context_key((i, a): (usize, &Agent)) -> (usize, &str, &[u64], bool) {
 
 impl App {
     /// Each merge's group cost and each task's cost, in task order.
-    pub(in crate::tui) fn costs(&self) -> (Vec<f64>, Vec<f64>) {
+    pub(in crate::tui) fn costs<M>(&self, merge: impl Fn(i64, f64) -> M) -> (Vec<M>, Vec<f64>) {
         // a metric's last value per task, in task order
         // none of $0: no turn costs nothing, so it is a cost never counted,
         // as before 359 every one was
@@ -52,7 +52,7 @@ impl App {
                 let (mut merges, mut tasks) = (Vec::new(), Vec::new());
                 for m in all.iter().filter(|m| m.last > 0.0) {
                     match m.name.as_str() {
-                        "group cost" => merges.push(m.last),
+                        "group cost" => merges.push(merge(m.task, m.last)),
                         "cost" => tasks.push(m.last),
                         _ => {}
                     }
@@ -66,8 +66,7 @@ impl App {
     /// cost of a merge and of a task as tiles; each merge's group cost in
     /// task order as a line, a saving's before and after; a row per member.
     pub(super) fn spend(&self) -> Vec<Node<Msg>> {
-        let (merges, tasks) = self.costs();
-        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let (merges, tasks) = self.costs(|task, value| (task, value));
         let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
         let stat = |label: &str, value: String, sub: String| ui::StatItem::new(label.to_owned(), value).sub(sub);
         // short words: the sheet's tiles are narrow
@@ -83,10 +82,12 @@ impl App {
             stats.push(stat("Unmeasured", usage.unmeasured.to_string(), "members".to_owned()));
         }
         if !merges.is_empty() {
-            stats.push(stat("USD per merge", format!("${:.2}", mean(&merges)), format!("mean of {}", merges.len())));
+            let mean = merges.iter().map(|&(_, value)| value).sum::<f64>() / merges.len() as f64;
+            stats.push(stat("USD per merge", format!("${mean:.2}"), format!("mean of {}", merges.len())));
         }
         if !tasks.is_empty() {
-            stats.push(stat("USD per task", format!("${:.2}", mean(&tasks)), format!("mean of {}", tasks.len())));
+            let mean = tasks.iter().sum::<f64>() / tasks.len() as f64;
+            stats.push(stat("USD per task", format!("${mean:.2}"), format!("mean of {}", tasks.len())));
         }
         let mut rows: Vec<Node<Msg>> = Vec::new();
         if !stats.is_empty() {
@@ -132,9 +133,12 @@ impl App {
             // has the last that fit: each point is a node a frame; an old
             // task merged late is left out with the rest
             let shown = &merges[merges.len().saturating_sub(MERGE_POINTS)..];
-            let points: Vec<_> = shown.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
+            let points: Vec<_> = shown
+                .iter()
+                .map(|&(task, value)| ui::Point { value, title: self.surface.browser.then(|| format!("Task {task}")), ..ui::Point::default() })
+                .collect();
             let last = if shown.len() < merges.len() { format!(", the {} highest-numbered tasks", shown.len()) } else { String::new() };
-            let summary = format!("Reported USD per merge{last} · ${:.2} → ${:.2}", shown[0], shown[shown.len() - 1]);
+            let summary = format!("Reported USD per merge{last} · ${:.2} → ${:.2}", shown[0].1, shown[shown.len() - 1].1);
             rows.push(ui::chart(ui::ChartKind::Line).series(points).summary(summary).unit("$").last(true).key("merges").into());
         }
         // what the group spent each day, from the turns kept, so it outlives
