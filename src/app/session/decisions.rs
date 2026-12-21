@@ -95,7 +95,10 @@ impl Input<'_> {
     pub(super) fn first_commit(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
         let missing = match self.stop() {
             Some(stop) => nocommit::needed_stoppable(paths, stop)?,
-            None => nocommit::needed(paths),
+            None => {
+                let interrupt = crate::platform::proc::Interrupt::catch();
+                nocommit::needed_stoppable(paths, interrupt.flag())?
+            }
         };
         let Some(missing) = missing else { return Ok(true) };
         match self {
@@ -104,6 +107,10 @@ impl Input<'_> {
                 None => (terminal.first_commit)(paths, missing),
             },
             Self::Values { decisions, stop } => {
+                // The outgoing desktop shell has no Git installer prompt.
+                if missing == nocommit::Missing::Git {
+                    return Ok(true);
+                }
                 let choice = decisions.first_commit.ok_or_else(|| NeedsDecision::FirstCommit(missing).error())?;
                 nocommit::apply(paths, missing, choice, stop)
             }

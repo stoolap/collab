@@ -218,9 +218,12 @@ pub(crate) fn start_owned(
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     // a branch's move to its rebase, cut by a stop, ends before any
-    // member commits or a check runs
-    finish_rebases(&hub, &root, &data);
-    resume_checks(&hub, &root, &data);
+    // member commits or a check runs. Leave recovery pending if only
+    // the Apple Git stub is present.
+    if crate::platform::git::apple_tools_available(&|| stop.is_some_and(|stop| stop.load(Ordering::Relaxed))) {
+        finish_rebases(&hub, &root, &data);
+        resume_checks(&hub, &root, &data);
+    }
     // a scheduled task comes on the board at its time; one whose time
     // passed while collab was not running, at once
     let due = hub.clone();

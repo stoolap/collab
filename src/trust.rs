@@ -292,6 +292,14 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration, stopped: &d
     }
     let failed_as = |kind, why: String| io::Error::new(kind, format!("git ls-files failed: {why}"));
     let failed = |why| failed_as(io::ErrorKind::Other, why);
+    let end = Instant::now() + wait;
+    let cancelled = || stopped() || Instant::now() >= end;
+    if git == Path::new("git") && !crate::platform::git::apple_tools_available(&cancelled) {
+        if stopped() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
+        }
+        return Err(failed("Git is not available. Install the Apple command line tools.".into()));
+    }
     let mut stderr = tempfile::tempfile()?;
     let mut cmd = std::process::Command::new(git);
     for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"] {
@@ -299,8 +307,7 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration, stopped: &d
     }
     cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]);
     cmd.arg(format!(":(glob)**/{tree}/**")).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
-    let end = Instant::now() + wait;
-    let ran = crate::platform::proc::run_command_capped(&mut cmd, &|| stopped() || Instant::now() >= end, Duration::from_millis(2), GIT_OUTPUT)?;
+    let ran = crate::platform::proc::run_command_capped(&mut cmd, &cancelled, Duration::from_millis(2), GIT_OUTPUT)?;
     if stopped() {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
     }

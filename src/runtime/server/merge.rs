@@ -458,6 +458,9 @@ pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Op
 
 /// Runs git in `dir`; its trimmed output when it succeeds.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    if !crate::platform::git::apple_tools_available(&|| false) {
+        return None;
+    }
     // a fetch that wants credentials fails, never waits on a prompt
     let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())

@@ -1374,6 +1374,7 @@ fn sdk_web_screen_corpus() {
     save("browser-task-edited", record_view(&temp.path().join("browser-task-edited"), SurfaceOptions::inline(), view), "changeResult");
     save("setup", start_screen(&temp.path().join("setup"), crate::app::setup::record_setup), "collab.setup.rows");
     save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
+    save("missing-git", start_screen(&temp.path().join("missing-git"), crate::app::nocommit::record_missing_git), "Check again");
     save("trust", start_screen(&temp.path().join("trust"), |session| crate::app::trust::record_trust(session, false)), "Trust it only if");
     save("trust-details", start_screen(&temp.path().join("trust-details"), |session| crate::app::trust::record_trust(session, true)), "collab.trust.place");
     let mut suggestions = composer_suggestions_app();

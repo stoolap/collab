@@ -333,11 +333,14 @@ fn git_within(root: &Path, args: &[&str], stdout: Stdio, limit: Duration, stoppe
     if stopped() || limit.is_zero() {
         return None;
     }
+    let deadline = Instant::now() + limit;
+    if !crate::platform::git::apple_tools_available(&|| stopped() || Instant::now() >= deadline) {
+        return None;
+    }
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null());
     let mut child = crate::platform::proc::spawn_tied(&mut cmd).ok()?;
     let pid = child.id();
-    let deadline = Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,

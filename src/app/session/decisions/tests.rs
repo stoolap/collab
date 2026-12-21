@@ -44,13 +44,13 @@ fn plain_needs_the_first_commit_choice_after_setup() {
     let decisions = Decisions { setup: Some(SetupDecision::Claude), ..Decisions::default() };
     assert!(matches!(needed(plain(&paths, decisions)), NeedsDecision::FirstCommit(nocommit::Missing::Repository)));
     assert!(!paths.root.join(".git").exists());
-    assert!(!paths.data.join(nocommit::SHARED).exists());
+    assert!(!paths.shared());
 
     let decisions = Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Exit), trust: None };
     assert!(!plain(&paths, decisions).unwrap());
     assert!(paths.data.is_dir());
     assert!(!paths.root.join(".git").exists());
-    assert!(!paths.data.join(nocommit::SHARED).exists());
+    assert!(!paths.shared());
 }
 
 #[test]

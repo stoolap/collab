@@ -17,12 +17,18 @@ pub(crate) fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
         lines.push(Line::default());
     }
     if shown.making {
-        lines.extend(["Creating the first commit…".into(), Line::from("Esc  Cancel").centered()]);
+        lines.extend([shown.progress().into(), Line::from("Esc  Cancel").centered()]);
     } else {
-        lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)).centered());
+        let key = if shown.missing == Missing::Git { "(R)" } else { "Enter" };
+        lines.push(Line::styled(format!("{key}  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)).centered());
+        if shown.missing == Missing::Git
+            && let Some(installer) = crate::platform::git::installer()
+        {
+            lines.push(Line::from(format!("(I) {}", installer.label)).centered());
+        }
         lines.push(Line::from(format!("(S) {SHARE}    Esc  Exit")).centered());
         lines.push(Line::default());
-        lines.push(Line::styled(SHARED_NOTE, Style::default().add_modifier(Modifier::DIM)));
+        lines.push(Line::styled(shown.shared_note(), Style::default().add_modifier(Modifier::DIM)));
     }
     lines
 }

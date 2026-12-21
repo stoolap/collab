@@ -8,6 +8,11 @@ pub(in crate::app) fn record_first_commit(session: &mut tern_sdk::Session<Msg>) 
     assert!(!show(&paths, Missing::Repository, StartScreen::tern(session, "collab")).unwrap());
 }
 
+pub(in crate::app) fn record_missing_git(session: &mut tern_sdk::Session<Msg>) {
+    let paths = Paths::new("/work/customers/northwind/warehouse-inventory-service".into(), "/work/sock".into());
+    assert!(!show(&paths, Missing::Git, StartScreen::tern(session, "collab")).unwrap());
+}
+
 /// Held while a test's git reads the config it set: `cargo test` runs the
 /// tests in one process, with one environment.
 static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -193,7 +198,7 @@ fn an_already_stopped_first_commit_does_not_start_git() {
 
 #[cfg(unix)]
 #[test]
-fn a_stop_ends_each_git_probe_and_missing_git_is_accepted() {
+fn a_stop_ends_each_git_probe_and_missing_git_is_reported() {
     use std::os::unix::fs::PermissionsExt;
 
     let (_env, tmp, paths) = root(NAMED);
@@ -203,7 +208,7 @@ fn a_stop_ends_each_git_probe_and_missing_git_is_accepted() {
     // SAFETY: Nextest runs this test in its own process; ENV also excludes the other Git fixtures.
     unsafe { std::env::set_var("PATH", tmp.path()) };
     let missing = needed_stoppable(&paths, &AtomicBool::new(false));
-    assert!(matches!(missing, Ok(None)));
+    assert_eq!(missing.unwrap(), Some(Missing::Git));
     // the screen's own probe, before its first frame
     let ask = |stop: &AtomicBool| choose(&paths, Missing::Commit, stop, |_| panic!("drawn"), || panic!("asked")).map(|_| None);
     for wait_for in ["--verify", "--git-dir", "--porcelain"] {
@@ -242,6 +247,109 @@ fn a_stop_ends_each_git_probe_and_missing_git_is_accepted() {
             std::env::remove_var("PATH");
         }
     }
+}
+
+#[test]
+fn a_failed_apple_tools_probe_never_runs_git() {
+    let (_env, _tmp, paths) = root(NAMED);
+    let mut calls = 0;
+    let result = needed_with(&paths, true, |cmd| {
+        calls += 1;
+        assert_eq!(cmd.get_program(), "/usr/bin/xcode-select");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-p"]);
+        // Use a fake failed command; never invoke Apple's shim or installer.
+        #[cfg(unix)]
+        return Command::new("/bin/sh").args(["-c", "exit 1"]).status();
+        #[cfg(windows)]
+        return Command::new("cmd.exe").args(["/C", "exit 1"]).status();
+    });
+    assert_eq!(result.unwrap(), Some(Missing::Git));
+    assert_eq!(calls, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn check_again_steps_from_missing_git_to_first_commit_without_committing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_env, tmp, paths) = root(NAMED);
+    let bin = tmp.path().join("empty-bin");
+    std::fs::create_dir(&bin).unwrap();
+    // SAFETY: Nextest runs this fixture in a separate process.
+    unsafe { std::env::set_var("PATH", &bin) };
+    let stop = AtomicBool::new(false);
+    let missing = needed_stoppable(&paths, &stop).unwrap().unwrap();
+    let seen = std::cell::Cell::new(missing);
+    let mut install = true;
+    let start = std::time::Instant::now();
+    assert!(
+        !choose(
+            &paths,
+            missing,
+            &stop,
+            |shown| {
+                seen.set(shown.missing);
+                Ok(())
+            },
+            || {
+                assert!(start.elapsed() < Duration::from_secs(5), "Git check did not finish");
+                if std::mem::take(&mut install) {
+                    let script = bin.join("git");
+                    std::fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();
+                    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+                    return Ok(Some(Action::Check));
+                }
+                thread::sleep(TICK);
+                Ok((seen.get() == Missing::Repository).then_some(Action::Exit))
+            }
+        )
+        .unwrap()
+    );
+    assert_eq!(missing, Missing::Git);
+    assert!(!paths.root.join(".git").exists());
+    assert!(!paths.data.join(SHARED).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn slash_stop_before_and_during_check_again_leaves_no_git_process() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_env, tmp, paths) = root(NAMED);
+    let started = tmp.path().join("probe.pid");
+    let script = tmp.path().join("git");
+    std::fs::write(&script, format!("#!/bin/sh\necho $$ > '{}'\nexec /bin/sleep 30\n", started.display())).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    // SAFETY: Nextest runs this fixture in a separate process.
+    unsafe { std::env::set_var("PATH", tmp.path()) };
+    for running in [false, true] {
+        let mut command = StopCommand::default();
+        let start = std::time::Instant::now();
+        let mut choose_again = running;
+        let go = choose(
+            &paths,
+            Missing::Git,
+            &AtomicBool::new(false),
+            |_| Ok(()),
+            || {
+                assert!(start.elapsed() < Duration::from_secs(5), "fake Git did not start");
+                if std::mem::take(&mut choose_again) {
+                    return Ok(key_action(&mut command, CHECK_KEY));
+                }
+                if !running || started.metadata().is_ok_and(|m| m.len() > 0) {
+                    return Ok(command.paste("/stop").then_some(Action::Exit));
+                }
+                thread::sleep(TICK);
+                Ok(None)
+            },
+        )
+        .unwrap();
+        assert!(!go);
+        assert_eq!(started.exists(), running);
+    }
+    let pid = std::fs::read_to_string(&started).unwrap().trim().parse::<i32>().unwrap();
+    // SAFETY: signal 0 checks whether the process is still present.
+    assert_ne!(unsafe { libc::kill(pid, 0) }, 0, "the stopped Git is still running");
 }
 
 #[test]
@@ -297,15 +405,19 @@ fn the_keys_and_both_front_ends_say_the_choice() {
     assert!(!text.iter().any(|l| l == UNTRACKED) && text.iter().any(|l| l == "Enter  Create the first commit"));
     // what the shared choice gives up is said beside it
     assert!(text.iter().any(|l| l == SHARED_NOTE));
+    let shown = Shown { missing: Missing::Git, ..shown };
+    let text = terminal_lines(&shown).iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
+    assert!(text.contains("Git is not available.") && text.contains("Check again"));
+    assert!(!text.contains("Create the first commit"));
 }
 
 #[test]
 fn the_notice_wraps_its_explanation_at_the_brand_limit() {
-    use super::super::setup::BRAND_TEXT_WIDTH;
+    use super::super::setup::{BRAND_TEXT_WIDTH, brand_block_width};
     use crate::tui::setup_terminal::{BRAND_WIDTH, branded};
-    for missing in [Missing::Repository, Missing::Commit] {
+    for missing in [Missing::Git, Missing::Repository, Missing::Commit] {
         let shown = Shown { root: Path::new("/home/robin/test"), missing, untracked: true, making: false, error: None };
-        let sentences = [shown.lines(), vec![SHARED_NOTE]].concat();
+        let sentences = [shown.lines(), vec![shown.shared_note()]].concat();
         for s in &sentences {
             assert!(s.chars().count() <= 56, "{s}");
         }
@@ -318,7 +430,8 @@ fn the_notice_wraps_its_explanation_at_the_brand_limit() {
             let buffer = term.backend().buffer();
             let rows: Vec<String> = (0..40).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
             let controls = terminal_lines(&shown).into_iter().skip(1).filter(|line| line.alignment == Some(ratatui::layout::Alignment::Center));
-            let column = controls.map(|line| line.width()).max().unwrap().max(usize::from(BRAND_TEXT_WIDTH)).min(usize::from(width - 4));
+            let widest = sentences.iter().map(|s| s.len()).max().unwrap();
+            let column = usize::from(brand_block_width(widest, controls.map(|line| line.width()).max().unwrap())).min(usize::from(width - 4));
             let left = (usize::from(width) - column) / 2;
             // Each sentence starts at the same edge, even if its wrap is narrower than the controls.
             for s in &sentences {
@@ -347,6 +460,10 @@ fn the_shared_choice_is_kept_and_not_asked_again() {
     // the root stays as it was, and the members share it
     assert!(!paths.root.join(".git").exists());
     assert_eq!(crate::runtime::worktree::workdir(&paths, "ann"), paths.root);
+    git_out(&paths.root, &["init", "-q"]);
+    git_out(&paths.root, &["commit", "-q", "--allow-empty", "-m", "Git installed later"]);
+    assert_eq!(crate::runtime::worktree::workdir(&paths, "bob"), paths.root);
+    assert!(crate::runtime::worktree::main_tree_git(&paths).is_none());
     // Esc on the question exits, and nothing is kept
     drop(env);
     let (_env, _tmp, paths) = root(NAMED);

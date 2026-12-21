@@ -23,6 +23,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 pub(crate) const MAIN_FLOW_FILE: &str = "main-flow";
+/// The person chose to work in the shared project directory.
+pub(crate) const SHARED: &str = "shared";
 
 /// The person's name in the group: the login name.
 pub fn person() -> String {
@@ -38,6 +40,10 @@ pub struct Paths {
 }
 
 impl Paths {
+    pub(crate) fn shared(&self) -> bool {
+        self.data.join(SHARED).exists()
+    }
+
     pub(crate) fn pr_main_flow(&self) -> io::Result<bool> {
         match std::fs::read_to_string(self.data.join(MAIN_FLOW_FILE)) {
             Ok(value) if value == "pr\n" => Ok(true),

@@ -19,6 +19,7 @@ pub(crate) mod browser;
 pub(crate) mod capture;
 pub mod command_shell;
 pub(crate) mod files;
+pub(crate) mod git;
 pub mod ipc;
 pub mod log;
 pub mod paths;

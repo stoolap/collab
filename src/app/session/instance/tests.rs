@@ -743,6 +743,64 @@ fn a_failure_after_opening_the_database_releases_project_ownership() {
 
 #[cfg(unix)]
 #[test]
+fn shared_start_and_reopen_refresh_without_running_the_apple_git_stub() {
+    use std::os::unix::fs::PermissionsExt;
+
+    const PROBE: &str = "COLLAB_TEST_APPLE_GIT_PROBE";
+    if std::env::var_os(PROBE).is_none() {
+        let fake = tempfile::tempdir().unwrap();
+        for (name, script) in [
+            ("xcode-select", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COLLAB_TEST_PROBE_CALLS\"\nexit 1\n"),
+            ("git", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$COLLAB_TEST_GIT_CALLS\"\nexit 1\n"),
+        ] {
+            let file = fake.path().join(name);
+            fs::write(&file, script).unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let calls = fake.path().join("calls");
+        let probes = fake.path().join("probes");
+        let (_, module) = module_path!().split_once("::").unwrap();
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("{module}::shared_start_and_reopen_refresh_without_running_the_apple_git_stub"), "--nocapture"])
+            .env(PROBE, fake.path().join("xcode-select"))
+            .env("COLLAB_TEST_GIT_CALLS", &calls)
+            .env("COLLAB_TEST_PROBE_CALLS", &probes)
+            .env("PATH", fake.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(fs::read_to_string(probes).unwrap().lines().all(|args| args == "-p"));
+        assert!(!calls.exists(), "Apple Git ran: {}", fs::read_to_string(calls).unwrap_or_default());
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    fs::create_dir(&root).unwrap();
+    let paths = Paths { data: tmp.path().join("data"), ..Paths::new(root.clone(), tmp.path().join("sock")) };
+    paths.make_data().unwrap();
+    assert_eq!(nocommit::needed(&paths), Some(FirstCommitMissing::Git));
+    assert!(nocommit::apply(&paths, FirstCommitMissing::Git, FirstCommitDecision::Shared, &AtomicBool::new(false)).unwrap());
+
+    for _ in 0..2 {
+        let opts = Options { model: None, permission_mode: None, human: "person".into(), resume: Vec::new(), name: None, hub: None };
+        let mut instance = Instance::prepare(paths.clone(), vec!["ann".into()], opts, false).start(InstanceScreen::Page).unwrap();
+        let started = instance.started.as_mut().expect("shared choice starts the group");
+        assert_eq!(started.app.agents[0].dir, root);
+        started.app.refresh_git();
+        let end = Instant::now() + WAIT;
+        loop {
+            if let Ev::Git(_, branches, _) = started.rx.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap() {
+                assert!(branches.is_empty());
+                break;
+            }
+        }
+        instance.stop().unwrap();
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn stopping_a_waiting_first_commit_releases_project_ownership() {
     use std::os::unix::fs::PermissionsExt;
 

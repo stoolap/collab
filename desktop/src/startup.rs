@@ -96,7 +96,7 @@ impl Question {
             }
             NeedsDecision::FirstCommit(missing) => {
                 view.title = match missing {
-                    FirstCommitMissing::Repository => "This directory is not a Git repository",
+                    FirstCommitMissing::Git | FirstCommitMissing::Repository => "This directory is not a Git repository",
                     FirstCommitMissing::Commit => "This repository has no commits",
                 };
                 view.details.push("On separate branches, members see only the files you commit. You review each merge.".into());

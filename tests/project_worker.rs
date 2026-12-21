@@ -68,14 +68,17 @@ struct Project {
 
 impl Project {
     fn start(fixture: &Fixture) -> Self {
-        let (project, output) = Self::raw(fixture);
+        Self::start_with(fixture.command())
+    }
+
+    fn start_with(command: Command) -> Self {
+        let (project, output) = Self::raw(command);
         let out = project.queue.clone();
         thread::spawn(move || out.write_to(output));
         project
     }
 
-    fn raw(fixture: &Fixture) -> (Self, UnixStream) {
-        let mut command = fixture.command();
+    fn raw(mut command: Command) -> (Self, UnixStream) {
         command.arg(SUPERVISOR_ARG).stdin(Stdio::piped());
         let (mut process, input, output) = start(&mut command, |cmd| cmd.spawn()).unwrap();
         let owner = process.stdin.take().unwrap();
@@ -209,6 +212,28 @@ fn startup_page_reloads_and_stop_cancels_it() {
 }
 
 #[test]
+fn project_child_draws_missing_git_before_first_commit() {
+    let fixture = Fixture::new(true);
+    let empty = fixture.home.join("empty-bin");
+    fs::create_dir(&empty).unwrap();
+    let mut command = fixture.command();
+    command.env("PATH", empty);
+    let mut child = Project::start_with(command);
+    child.until(|record| record.kind == Kind::StartupPending);
+    child.attach(1);
+    let frame = child.until(|record| record.kind == Kind::Frame && record.page == 1 && contains(&record.body, "Git is not available."));
+    assert!(contains(&frame.body, "start.first-commit"));
+    for control in ["Check again", "Work in the shared directory", "Exit"] {
+        assert!(contains(&frame.body, control), "missing {control}");
+    }
+    assert!(!contains(&frame.body, "Create the first commit"));
+    child.stop();
+    assert_eq!(child.outcome(), 0);
+    assert!(child.status().success());
+    assert!(!fixture.data.join("db").exists());
+}
+
+#[test]
 fn running_project_answers_files_and_stops_cleanly() {
     let fixture = Fixture::new(true);
     fs::write(fixture.root.join("note.txt"), "fixture body").unwrap();
@@ -256,7 +281,7 @@ fn without_hello(bytes: &mut Cursor<Vec<u8>>) -> &[u8] {
 #[test]
 fn the_worker_discards_the_tail_of_a_canceled_upload_and_reuses_the_slot() {
     let fixture = Fixture::new(true);
-    let (mut child, mut output) = Project::raw(&fixture);
+    let (mut child, mut output) = Project::raw(fixture.command());
     let initial = Queue::default();
     initial.send(Record::new(Kind::Attach, 1, Vec::new())).unwrap();
     output.write_all(encode(initial).get_ref()).unwrap();

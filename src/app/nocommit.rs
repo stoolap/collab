@@ -30,13 +30,11 @@ use tern_sdk::{Input, ui};
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::trust::StopCommand;
 use super::tsp::{Head, Msg, StartInput, StartScreen};
-use crate::platform::paths::Paths;
+use crate::platform::git as platform_git;
+use crate::platform::paths::{Paths, SHARED};
 use crate::platform::proc;
 
 pub(crate) const TICK: Duration = Duration::from_millis(50);
-/// The file in the data directory that says the members share the root:
-/// the question is not asked again.
-pub(crate) const SHARED: &str = "shared";
 const CANCELLED: &str = "Cancelled.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +47,8 @@ pub enum Decision {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Action {
     Create,
+    Check,
+    Install,
     Shared,
     /// Esc: stops the commit, or exits when none is made.
     Cancel,
@@ -59,6 +59,7 @@ pub(crate) enum Action {
 /// What the root lacks for the members' worktrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Missing {
+    Git,
     Repository,
     Commit,
 }
@@ -66,6 +67,7 @@ pub enum Missing {
 impl Missing {
     pub(crate) fn said(self, root: &Path) -> String {
         match self {
+            Self::Git => "Git is not available.".into(),
             Self::Repository => format!("{} is not a git repository.", root.display()),
             Self::Commit => format!("{} has no git commit yet.", root.display()),
         }
@@ -74,6 +76,7 @@ impl Missing {
     /// What the first choice makes, in one line.
     fn needs(self) -> &'static str {
         match self {
+            Self::Git => "Install Git, then check again.",
             Self::Repository => "That needs a git repository and an empty first commit.",
             Self::Commit => "That needs an empty first commit, with your git name.",
         }
@@ -81,6 +84,7 @@ impl Missing {
 
     pub(crate) fn create(self) -> &'static str {
         match self {
+            Self::Git => "Check again",
             Self::Repository => "Create a git repository and the first commit",
             Self::Commit => "Create the first commit",
         }
@@ -93,39 +97,41 @@ const UNTRACKED: &str = "Members see only the files you commit.";
 pub(crate) const SHARE: &str = "Work in the shared directory";
 /// What the shared choice gives up, said beside it.
 pub(crate) const SHARED_NOTE: &str = "In the shared directory, members commit unreviewed.";
-/// What the root lacks, when the person was not asked yet; none with git
-/// missing, as no choice makes a worktree then.
-pub fn needed(paths: &Paths) -> Option<Missing> {
-    needed_with(paths, Command::status).unwrap_or_default()
-}
-
+/// What the root lacks, if the person has not already chosen shared work.
 pub(super) fn needed_stoppable(paths: &Paths, stop: &AtomicBool) -> io::Result<Option<Missing>> {
     check_stop(stop)?;
-    let missing = needed_with(paths, |cmd| run_git(cmd, stop).map(|(status, _, _)| status))?;
+    let mut run = |cmd: &mut Command| run_git(cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()), stop).map(|(status, _, _)| status);
+    let missing = needed_with(paths, platform_git::apple_git_shim(), &mut run)?;
     check_stop(stop)?;
     Ok(missing)
 }
 
-fn needed_with(paths: &Paths, mut run: impl FnMut(&mut Command) -> io::Result<ExitStatus>) -> io::Result<Option<Missing>> {
-    if paths.data.join(SHARED).exists() {
+pub fn needed(paths: &Paths) -> Option<Missing> {
+    needed_stoppable(paths, &AtomicBool::new(false)).unwrap_or_default()
+}
+
+fn needed_with(paths: &Paths, apple_shim: bool, mut run: impl FnMut(&mut Command) -> io::Result<ExitStatus>) -> io::Result<Option<Missing>> {
+    if paths.shared() {
         return Ok(None);
     }
-    let mut git = |args: &[&str]| {
-        let mut cmd = Command::new("git");
-        cmd.arg("-C").arg(&paths.root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        match run(&mut cmd) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(e),
-            result => Ok(result.ok().map(|status| status.success())),
-        }
-    };
-    if git(&["rev-parse", "--verify", "HEAD"])? != Some(false) {
-        return Ok(None);
+    if apple_shim && !run(&mut platform_git::tools_probe())?.success() {
+        return Ok(Some(Missing::Git));
     }
-    Ok(Some(if git(&["rev-parse", "--git-dir"])? == Some(true) { Missing::Commit } else { Missing::Repository }))
+    let mut git = |args: &[&str]| run(Command::new("git").arg("-C").arg(&paths.root).args(args));
+    match git(&["rev-parse", "--verify", "HEAD"]) {
+        Ok(status) if status.success() => return Ok(None),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Some(Missing::Git)),
+        Err(e) => return Err(e),
+        Ok(_) => {}
+    }
+    Ok(Some(if git(&["rev-parse", "--git-dir"])?.success() { Missing::Commit } else { Missing::Repository }))
 }
 
 /// Whether the root has files the first commit leaves out.
 fn untracked(root: &Path, missing: Missing, stop: &AtomicBool) -> io::Result<bool> {
+    if missing == Missing::Git {
+        return Ok(false);
+    }
     if missing == Missing::Repository {
         return Ok(std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_some()));
     }
@@ -221,6 +227,7 @@ fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), 
 pub(super) fn apply(paths: &Paths, missing: Missing, decision: Decision, stop: &AtomicBool) -> io::Result<bool> {
     check_stop(stop)?;
     match decision {
+        Decision::Create if missing == Missing::Git => return Err(io::Error::new(io::ErrorKind::NotFound, "Git is not available.")),
         Decision::Create => first_commit(&paths.root, missing, stop).map_err(|e| {
             let kind = if e == CANCELLED { io::ErrorKind::Interrupted } else { io::ErrorKind::Other };
             io::Error::new(kind, e)
@@ -231,32 +238,47 @@ pub(super) fn apply(paths: &Paths, missing: Missing, decision: Decision, stop: &
     Ok(true)
 }
 
-/// The first commit, made on a thread: dropped, it stops git and waits.
-struct Making {
+/// A start screen command. On drop, stop the command and wait for it.
+struct Work {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
-    result: Receiver<io::Result<bool>>,
+    result: Receiver<io::Result<Outcome>>,
 }
 
-impl Making {
-    fn start(paths: &Paths, missing: Missing) -> io::Result<Self> {
+impl Work {
+    fn start(run: impl FnOnce(&AtomicBool) -> io::Result<Outcome> + Send + 'static) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (send, result) = std::sync::mpsc::channel();
-        let (paths, check) = (paths.clone(), Arc::clone(&stop));
+        let check = Arc::clone(&stop);
         let worker = thread::Builder::new().name("first-commit".into()).spawn(move || {
-            let _ = send.send(apply(&paths, missing, Decision::Create, &check));
+            let _ = send.send(run(&check));
         })?;
         Ok(Self { stop, worker: Some(worker), result })
     }
 }
 
-impl Drop for Making {
+impl Drop for Work {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
+}
+
+enum Outcome {
+    Commit(bool),
+    Probe(Option<Missing>),
+    Install,
+}
+
+fn install(installer: platform_git::Installer, stop: &AtomicBool) -> io::Result<Outcome> {
+    let mut cmd = (installer.command)().ok_or_else(|| io::Error::other("No installer action."))?;
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if !run_git(&mut cmd, stop)?.0.success() {
+        return Err(io::Error::other("Could not open the Git installer."));
+    }
+    Ok(Outcome::Install)
 }
 
 /// What the screen shows.
@@ -270,11 +292,22 @@ pub(crate) struct Shown<'a> {
 
 impl Shown<'_> {
     pub(crate) fn lines(&self) -> Vec<&str> {
+        if self.missing == Missing::Git {
+            return vec![self.missing.needs()];
+        }
         let mut lines = vec![WHY, self.missing.needs()];
         if self.untracked {
             lines.push(UNTRACKED);
         }
         lines
+    }
+
+    pub(crate) fn shared_note(&self) -> &'static str {
+        if self.missing == Missing::Git { "Members work without separate branches." } else { SHARED_NOTE }
+    }
+
+    pub(crate) fn progress(&self) -> &'static str {
+        if self.missing == Missing::Git { "Waiting for Git…" } else { "Creating the first commit…" }
     }
 }
 
@@ -287,24 +320,34 @@ pub(crate) fn choose(
     mut show: impl FnMut(&Shown) -> io::Result<()>,
     mut input: impl FnMut() -> io::Result<Option<Action>>,
 ) -> io::Result<bool> {
-    let mut making: Option<Making> = None;
+    let mut making: Option<Work> = None;
     let mut error: Option<String> = None;
     let mut has_files = untracked(&paths.root, missing, stop)?;
     let mut dirty = true;
     loop {
+        check_stop(stop)?;
         if let Some(m) = &making {
             let done = match m.result.try_recv() {
                 Ok(r) => Some(r),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("The commit stopped."))),
+                Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("The command stopped."))),
             };
             match done {
-                Some(Ok(go)) => return Ok(go),
-                Some(Err(e)) => {
+                Some(Ok(Outcome::Commit(go))) => return Ok(go),
+                Some(Ok(Outcome::Probe(None))) => return Ok(true),
+                Some(done) => {
                     making = None;
-                    error = Some(e.to_string());
-                    // a repository git init made stays: the commit is what is missing
-                    missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
+                    match done {
+                        Ok(Outcome::Probe(Some(next))) => missing = next,
+                        Err(e) => {
+                            error = Some(e.to_string());
+                            // A repository git init made stays.
+                            if missing != Missing::Git {
+                                missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
+                            }
+                        }
+                        _ => {}
+                    }
                     has_files = untracked(&paths.root, missing, stop)?;
                     dirty = true;
                 }
@@ -319,18 +362,32 @@ pub(crate) fn choose(
         let Some(action) = input()? else { continue };
         dirty = true;
         match action {
-            Action::Exit => return apply(paths, missing, Decision::Exit, &AtomicBool::new(false)),
+            Action::Exit => return Ok(false),
             Action::Cancel if making.is_some() => {
                 making = None;
                 error = Some(CANCELLED.into());
-                missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
+                if missing != Missing::Git {
+                    missing = needed_stoppable(paths, stop)?.unwrap_or(missing);
+                }
             }
-            Action::Cancel => return apply(paths, missing, Decision::Exit, &AtomicBool::new(false)),
-            Action::Create if making.is_none() => {
+            Action::Cancel => return Ok(false),
+            Action::Create if making.is_none() && missing != Missing::Git => {
                 error = None;
-                making = Some(Making::start(paths, missing)?);
+                let paths = paths.clone();
+                making = Some(Work::start(move |stop| apply(&paths, missing, Decision::Create, stop).map(Outcome::Commit))?);
             }
-            Action::Shared if making.is_none() => return apply(paths, missing, Decision::Shared, &AtomicBool::new(false)),
+            Action::Check if making.is_none() && missing == Missing::Git => {
+                error = None;
+                let paths = paths.clone();
+                making = Some(Work::start(move |stop| needed_stoppable(&paths, stop).map(Outcome::Probe))?);
+            }
+            Action::Install if making.is_none() && missing == Missing::Git => {
+                if let Some(installer) = platform_git::installer() {
+                    error = None;
+                    making = Some(Work::start(move |stop| install(installer, stop))?);
+                }
+            }
+            Action::Shared if making.is_none() => return apply(paths, missing, Decision::Shared, stop),
             _ => {}
         }
     }
@@ -338,6 +395,8 @@ pub(crate) fn choose(
 
 /// The keys drawn on Tern's buttons, each one `key_action` reads.
 const CREATE_KEY: KeyEvent = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+const CHECK_KEY: KeyEvent = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::NONE);
+const INSTALL_KEY: KeyEvent = KeyEvent::new(KeyCode::Char('i'), KeyModifiers::NONE);
 const SHARE_KEY: KeyEvent = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
 const ESC: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
 
@@ -352,8 +411,13 @@ pub(crate) fn key_action(command: &mut StopCommand, key: KeyEvent) -> Option<Act
     if let Some(stop) = command.feed(key) {
         return stop.then_some(Action::Exit);
     }
+    if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) {
+        return None;
+    }
     match key.code {
         KeyCode::Enter => Some(Action::Create),
+        KeyCode::Char('r' | 'R') => Some(Action::Check),
+        KeyCode::Char('i' | 'I') => Some(Action::Install),
         KeyCode::Char('s' | 'S') => Some(Action::Shared),
         _ => None,
     }
@@ -387,20 +451,26 @@ pub(super) fn show(paths: &Paths, missing: Missing, screen: StartScreen<'_>) -> 
                 }
                 let mut buttons = buttons_row("actions").role("collab.setup.actions");
                 if shown.making {
-                    body = body.child(ui::text("Creating the first commit…").key("making"));
+                    body = body.child(ui::text(shown.progress()).key("making"));
                     buttons = buttons.child(keyed("Cancel", ESC).key("cancel").on_click(Msg::NoCommit(Action::Cancel)));
                 } else {
                     // Exit is Esc's Cancel: with no commit being made, it exits
+                    let (key, shortcut, action) =
+                        if shown.missing == Missing::Git { ("check", CHECK_KEY, Action::Check) } else { ("create", CREATE_KEY, Action::Create) };
+                    buttons =
+                        buttons.child(keyed(shown.missing.create(), shortcut).key(key).variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(action)));
+                    if shown.missing == Missing::Git
+                        && let Some(installer) = platform_git::installer()
+                    {
+                        buttons = buttons.child(keyed(installer.label, INSTALL_KEY).key("install").on_click(Msg::NoCommit(Action::Install)));
+                    }
                     buttons = buttons
-                        .child(
-                            keyed(shown.missing.create(), CREATE_KEY).key("create").variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(Action::Create)),
-                        )
                         .child(keyed(SHARE, SHARE_KEY).key("shared").on_click(Msg::NoCommit(Action::Shared)))
                         .child(keyed("Exit", ESC).key("exit").on_click(Msg::NoCommit(Action::Cancel)));
                 }
                 body = body.child(buttons);
                 if !shown.making {
-                    body = body.child(ui::text(SHARED_NOTE).key("shared-note").role("collab.setup.note"));
+                    body = body.child(ui::text(shown.shared_note()).key("shared-note").role("collab.setup.note"));
                 }
                 ui::View::new().main(ui::col().child(ui::col().key("nocommit").role("collab.setup").child(brand).child(body)))
             };
@@ -429,4 +499,4 @@ pub(super) fn show(paths: &Paths, missing: Missing, screen: StartScreen<'_>) -> 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(super) use tests::record_first_commit;
+pub(super) use tests::{record_first_commit, record_missing_git};

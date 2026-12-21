@@ -243,8 +243,11 @@ pub(super) fn logo_shown(ms: u128) -> usize {
 
 /// Each member's branch against the main checkout's HEAD: commits ahead
 /// and behind. A member without a branch is left out.
-pub(super) fn branches(root: &Path, names: &[String]) -> HashMap<String, (u32, u32)> {
+pub(super) fn branches(root: &Path, names: &[String], stopped: &dyn Fn() -> bool) -> HashMap<String, (u32, u32)> {
     let mut out = HashMap::new();
+    if names.is_empty() || stopped() || !crate::platform::git::apple_tools_available(stopped) {
+        return out;
+    }
     for name in names {
         let range = format!("HEAD...collab/{name}");
         let Ok(o) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-list", "--left-right", "--count", &range]).output() else { continue };

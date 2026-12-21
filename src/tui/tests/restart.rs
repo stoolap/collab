@@ -1346,7 +1346,7 @@ fn a_branch_is_counted_ahead_and_behind() {
     commit("one");
     commit("two");
     git(&["checkout", "-q", "main"]);
-    let b = branches(dir.path(), &["alice".into(), "bob".into()]);
+    let b = branches(dir.path(), &["alice".into(), "bob".into()], &|| false);
     assert_eq!(b.get("alice"), Some(&(2, 1)));
     assert!(!b.contains_key("bob"));
     assert_eq!(ahead_behind(2, 1), "2 ahead, 1 behind");

@@ -168,6 +168,9 @@ pub(super) fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> b
     if stopped() {
         return Err(interrupted());
     }
+    if !crate::platform::git::apple_tools_available(stopped) {
+        return Err(if stopped() { interrupted() } else { io::Error::other("Install the Apple command line tools to use Git.") });
+    }
     let mut stderr = tempfile::tempfile()?;
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);

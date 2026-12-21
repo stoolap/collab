@@ -23,6 +23,9 @@ pub(crate) fn workdir_for(paths: &Paths, name: &str, hub: Option<&Hub>) -> PathB
         }
         return dir;
     }
+    if paths.shared() || !crate::platform::git::apple_tools_available(&|| hub.is_some_and(Hub::is_stopping)) {
+        return paths.root.clone();
+    }
     let git = |args: &[&str]| {
         Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
     };
@@ -103,6 +106,9 @@ pub fn rename_free(paths: &Paths, new: &str) -> Result<(), String> {
 /// branch, worktree, env file and prompt file still under `old`'s name moves
 /// to `new`'s; one there under both names is not this rename's to finish.
 pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
+    if !crate::platform::git::apple_tools_available(&|| false) {
+        return Err("Install the Apple command line tools to finish the rename.".into());
+    }
     let git = |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).output();
     let has = |b: &str| git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok_and(|o| o.status.success());
     let run = |args: &[&str]| match git(args) {
@@ -158,6 +164,9 @@ pub fn main_tree(paths: &Paths) {
 /// directory and that HEAD, for a caller that bounds it: a merge, whose
 /// post-checkout hook can hang. None outside a git repository.
 pub fn main_tree_git(paths: &Paths) -> Option<(Command, PathBuf, String)> {
+    if paths.shared() || !crate::platform::git::apple_tools_available(&|| false) {
+        return None;
+    }
     let head = Command::new("git")
         .arg("-C")
         .arg(&paths.root)

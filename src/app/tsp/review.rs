@@ -220,7 +220,7 @@ impl App {
         let supervised = self.project_control.is_some();
         let read = move || {
             let newer = restart_hint(supervised, || stale(&root));
-            Ev::Git(newer, super::super::branches(&root, &names), in_review(&hub, &root))
+            Ev::Git(newer, super::super::branches(&root, &names, &|| hub.is_stopping()), in_review(&hub, &root))
         };
         match self.tx.clone() {
             Some(tx) if !self.review.reading_git => {
