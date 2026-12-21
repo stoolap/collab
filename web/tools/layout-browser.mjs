@@ -69,16 +69,40 @@ export async function verifyReviewCards({ evaluate, send, corpus, shots, capture
       assert.equal(done.tooltip, "Keep the saved report's date, label and preview heading when an older export has no date field");
     }
   }
-  // Enter on "N more lines" opens the note; a tap on the head folds it again.
+  const key = async (key, code, windowsVirtualKeyCode, text) => {
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode,
+      ...(type === "keyDown" && text && { text }) });
+    await settle();
+  };
+  // Enter on "N more lines" opens each note, in both themes.
+  for (const dark of [false, true]) {
+    const name = `review-cards-1440-${dark ? "dark" : "light"}-open`;
+    await draw(1440, dark);
+    for (const role of ["handover", "sent-back"]) {
+      await evaluate(`${card(role)}.querySelector('.cb-review-detail > .cb-more').focus()`);
+      await key("Enter", "Enter", 13, "\r");
+      const open = await measure(role);
+      assert.ok(open.noteLines > 4 && open.more === "" && open.control === "button", `${name}: Enter opens the ${role} note: ${JSON.stringify(open)}`);
+    }
+    assert.equal((await measure("handover")).shot, true, `${name}: the shot shows under the open note`);
+    if (shots) await capture(name);
+  }
+  // Tab from the head reaches the link under the fold: the note opens and its first line stays in view.
   await draw(1440, true);
-  const more = `${card("handover")}.querySelector('.cb-review-detail > .cb-more')`;
-  await evaluate(`${more}.focus()`);
-  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
-    ...(type === "keyDown" && { text: "\r" }) });
-  await settle();
-  const open = await measure("handover");
-  assert.ok(open.noteLines > 4 && open.more === "" && open.shot, `Enter opens the note: ${JSON.stringify(open)}`);
-  if (shots) await capture("review-cards-1440-dark-open");
+  await evaluate(`${card("handover")}.querySelector('.cb-step-head').focus()`);
+  let focus;
+  for (let i = 0; i < 4; i++) {
+    await key("Tab", "Tab", 9);
+    focus = await evaluate(`(() => { const note = ${card("handover")}.querySelector('.cb-review-note'), el = ${root}.activeElement;
+      return { link: !!el && el.tagName === 'A' && note.contains(el), text: el?.textContent ?? '', scroll: note.scrollTop,
+        firstLine: note.firstElementChild.getBoundingClientRect().top - note.getBoundingClientRect().top }; })()`);
+    if (focus.link) break;
+  }
+  const tabbed = await measure("handover");
+  assert.ok(focus.link && focus.text === "run log", `Tab reaches the folded link: ${JSON.stringify(focus)}`);
+  assert.ok(tabbed.noteLines > 4 && tabbed.more === "", `Tab to the folded link opens the note: ${JSON.stringify(tabbed)}`);
+  assert.ok(focus.scroll === 0 && Math.abs(focus.firstLine) < 1, `the note's first line stays in view: ${JSON.stringify(focus)}`);
+  // A tap on the head folds it again.
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   try {
     const point = await evaluate(`(() => { const box = ${card("handover")}.querySelector('.cb-step-head').getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + box.height / 2 }; })()`);

@@ -178,6 +178,12 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, useNodeV
     if (legacyThought) thought?.pin(0, closed);
     emit({ ev: "toggle", collapsed: !closed, ...(typeof p.key === "string" ? { key: p.key } : {}) });
   };
+  const reveal = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (closed) return;
+    reveal.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    reveal.current = null;
+  }, [closed]);
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
   const more = closed && lines > 0 && !!clip?.hidden && <button type="button" className="cb-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>;
   const clamp = lines && (!clip || clip.height) ? { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--cb-lh))` } : {};
@@ -199,7 +205,14 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, useNodeV
       {title && <div className="cb-handover-title" title={tip || undefined}>{child(title)}</div>}
       {p.reviewState !== undefined && <div className="cb-review-capsule"><ReviewCapsule state={text(p.reviewState)} reviewer={text(p.reviewer)} /></div>}
       <div className="cb-review-detail cb-stack">
-        {note && <div className="cb-review-note" data-folded={closed ? "" : undefined} ref={body}>{child(note)}</div>}
+        {note && <div className="cb-review-note" data-folded={closed ? "" : undefined} ref={body} onFocus={event => {
+          // A link under the fold is still in the tab order, and focus may already have scrolled the clip to it.
+          const note = event.currentTarget;
+          if (!folds || !closed || event.target.getBoundingClientRect().bottom + note.scrollTop <= note.getBoundingClientRect().bottom) return;
+          note.scrollTop = 0;
+          reveal.current = event.target;
+          toggle();
+        }}>{child(note)}</div>}
         {more}
         {shot && child(shot)}
         {ordered.map(child)}

@@ -1053,7 +1053,7 @@ fn review_cards() -> App {
         "Old reports without a date show Unknown in the heading and keep their file name; reports with a date show it in the reader's own time zone.",
         "The saved file is not written again when only the preview changes, so its checksum and its modification time stay the same after a preview.",
         "Both the light and the dark preview were checked at 1440 and 390 pixels, and the heading stays on one line in each of them.",
-        "The fixture folder holds the three reports used for the measurements, and the scratch folder holds the logs of every run.",
+        "The fixture folder holds the three reports used for the measurements, and the [run log](https://example.com/run-log) holds the logs of every run.",
         "No other part of the export changed: the command line, the file format and the stored settings are the same as on main.",
     ]
     .join(" ");
