@@ -478,18 +478,24 @@ fn collab_compacts_on_its_own_only_a_context_well_above_its_floor() {
     assert_eq!(tried(&app), 0);
     end(&mut app, 160_000);
     assert_eq!(tried(&app), 1);
+    // past 150k but within 20k of a 145k floor: none; 20k above it: one
+    app.agents[0].floor = Some(145_000);
+    end(&mut app, 160_000);
+    assert_eq!(tried(&app), 1);
+    end(&mut app, 165_000);
+    assert_eq!(tried(&app), 2);
     // with no floor known, as before: idle at 50k compacts
     app.agents[0].floor = None;
     app.agents[0].context = IDLE_COMPACT_AT;
     let at = app.agents[0].cache.unwrap().0;
     app.handle(Ev::Idle("alice".into(), at));
-    assert_eq!(tried(&app), 2);
+    assert_eq!(tried(&app), 3);
     // the person's /compact compacts whatever the floor
     app.agents[0].floor = Some(90_000);
     app.agents[0].context = 91_000;
     app.agents[0].status = Status::Idle;
     app.submit("/compact @alice");
-    assert_eq!(tried(&app), 3);
+    assert_eq!(tried(&app), 4);
     assert!(above_floor(110_000, Some(90_000)) && !above_floor(109_999, Some(90_000)) && above_floor(1, None));
 }
 
