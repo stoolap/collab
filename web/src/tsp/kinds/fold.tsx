@@ -298,7 +298,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
         continue;
       }
       prevLinks = undefined;
-      const now = run.working && end;
+      const now = run.openTail && end;
       const shown = now || keep(step);
       const node = store.node(step.id);
       const waiting = waitingForPermission(node);

@@ -25,7 +25,7 @@ export type Step = {
   thought?: { section: string; index: number; live: boolean; segmented: boolean };
 };
 
-export type Run = { steps: Step[]; working: boolean; took: number; added: number; removed: number; before: string };
+export type Run = { steps: Step[]; working: boolean; openTail: boolean; took: number; added: number; removed: number; before: string };
 export type FoldLayout = { runs: Run[]; chains: string[][] };
 
 export function isTool(node: Node) {
@@ -89,12 +89,20 @@ function streaming(node: Node, lookup: Lookup): boolean {
   });
 }
 
+const countsAsRow = (node: Node | undefined): node is Node => !!node && node.props.hidden !== true && node.kind !== "toast";
+
+function lastVisibleRow(ids: readonly string[], lookup: Lookup) {
+  for (let i = ids.length - 1; i >= 0; i--) if (countsAsRow(lookup(ids[i]))) return ids[i];
+}
+
 /** Derive presentation only. Members always keep their original parent and order. */
 export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boolean, foldThinking: boolean): FoldLayout {
   const runs: Run[] = [], chains: string[][] = [];
   let steps: Step[] = [], chain: string[] = [];
+  let active = false;
+  const lastRow = foldWork ? lastVisibleRow(ids, lookup) : undefined;
   const flushChain = () => { if (chain.length) chains.push(chain); chain = []; };
-  const end = (working: boolean, next?: Node, thoughts: Node[] = []) => {
+  const end = (atTail: boolean, next?: Node, thoughts: Node[] = []) => {
     const last = steps.at(-1);
     const before = steps[0]?.id ?? (thoughts.length ? next?.id : undefined);
     if (!before) return;
@@ -103,13 +111,15 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     const stopAt = nextAt === undefined ? endAt : endAt === undefined ? nextAt : Math.max(nextAt, endAt);
     const took = (firstAt !== undefined && stopAt !== undefined && stopAt >= firstAt
       ? stopAt - firstAt : steps.reduce((sum, step) => sum + step.took, 0)) + thoughtTime(thoughts);
-    runs.push({ steps, before, working: working && last?.status !== "cancelled" && !(next && last?.status === "error"), took,
+    const openTail = atTail && last?.status !== "cancelled" && !(next && last?.status === "error");
+    runs.push({ steps, before, working: active || openTail, openTail, took,
       added: steps.reduce((total, step) => total + step.added, 0), removed: steps.reduce((total, step) => total + step.removed, 0) });
     steps = [];
+    active = false;
   };
   for (const id of ids) {
     const node = lookup(id);
-    if (!node || node.props.hidden === true || node.kind === "toast") continue;
+    if (!countsAsRow(node)) continue;
     const part = chatPart(node.props);
     const reply = isReply(node);
     const kids = reply ? childrenOf(node, lookup) : [];
@@ -124,7 +134,9 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     }
     if (!foldWork) continue;
     if (isTool(node)) {
-      steps.push(toolStep(node, lookup));
+      const step = toolStep(node, lookup);
+      active ||= step.status === "pending" || step.status === "running";
+      steps.push(step);
     } else if (part === "notice" || part === "note" || reply && !kids.length) {
       steps.at(-1)?.members.push(id);
     } else if (reply && thoughts.length && leading < 0) {
@@ -133,6 +145,7 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
         const segmented = body?.kind === "md";
         const live = segmented ? thoughtLive(section, body) : streaming(section, lookup);
         const count = segmented ? readThought(body, live).steps.length : 1;
+        active ||= live && count > 0;
         for (let index = 0; index < count; index++) steps.push({
           id, members: [], actor: text(workActor(section.props.actor)?.text), label: "Thought", icon: "brain", at: number(node.props.at),
           took: index === count - 1 ? number(section.props.took) ?? 0 : 0, added: 0, removed: 0,
@@ -141,8 +154,8 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
       }
     } else {
       const interrupted = reply && node.props.interrupted === true;
-      if (interrupted) steps = [];
-      else end(reply && id === ids.at(-1) && streaming(node, lookup), node, thoughts);
+      if (interrupted) { steps = []; active = false; }
+      else end(reply && id === lastRow && streaming(node, lookup), node, thoughts);
     }
   }
   end(true);
