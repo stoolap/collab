@@ -166,7 +166,7 @@ mod unix {
         writeln!(input, "{}", json!({"jsonrpc":"2.0","id":1,"method":"tools/list"})).unwrap();
         let list = read(&mut output);
         assert_eq!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "ask"), available);
-        let questions: Value = serde_json::from_str(include_str!("../src/tui/question-example.json")).unwrap();
+        let questions: Value = serde_json::from_str(include_str!("../src/app/question-example.json")).unwrap();
         writeln!(input, "{}", json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask","arguments":{"questions":questions}}})).unwrap();
         let result = read(&mut output);
         let text = result["result"]["content"][0]["text"].as_str().unwrap();

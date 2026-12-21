@@ -23,7 +23,7 @@ fn glyph(level: u8) -> char {
 }
 
 impl Calendar {
-    pub(super) fn terminal_rows(&self, width: usize) -> Vec<Line<'static>> {
+    pub(crate) fn terminal_rows(&self, width: usize) -> Vec<Line<'static>> {
         let width = width.max(1);
         let weeks = self.weeks;
         let dates = self.dates();
@@ -63,12 +63,12 @@ impl Calendar {
 
 /// The weeks that fit a terminal panel `width` columns wide, two columns a
 /// day after the weekday labels.
-pub(super) fn terminal_weeks(width: usize) -> usize {
+pub(crate) fn terminal_weeks(width: usize) -> usize {
     (width.saturating_sub(2) / 2).clamp(1, WEEKS)
 }
 
 impl Activity {
-    pub(super) fn terminal(&self, width: usize, lines: &mut Vec<Line<'static>>) {
+    pub(crate) fn terminal(&self, width: usize, lines: &mut Vec<Line<'static>>) {
         let rows = self.render(
             Local::now().date_naive(),
             terminal_weeks(width),

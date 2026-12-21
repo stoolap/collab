@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** collab's own files under src/tui, also from the copied workspace the checks run in. */
-export const files = process.env.COLLAB_WEB_LOGO ? dirname(process.env.COLLAB_WEB_LOGO) : fileURLToPath(new URL("../../src/tui/", import.meta.url));
+export const files = process.env.COLLAB_WEB_LOGO ? dirname(process.env.COLLAB_WEB_LOGO) : fileURLToPath(new URL("../../src/app/", import.meta.url));
 const out = (verb, body, params = {}) => ({ t: 0, dir: "out", verb, params, body });
 const blob = (bytes, mime) => [createHash("sha256").update(bytes).digest("hex"), out("b", Buffer.from(bytes).toString("base64"), mime ? { mime } : {})];
 const open = id => out("o", { id, mode: "screen" });

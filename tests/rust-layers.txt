@@ -1,5 +1,5 @@
 # Lowest to highest. Imports may point down, not up.
-order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools runtime harness agents web update tui cli
+order names model_names openai_accounting text platform settings_paths http mcp mcp_config nextest store trust rules mcp_tools runtime harness agents web update app tui cli
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
@@ -15,10 +15,10 @@ cfg src/runtime/move_lines.rs 5 # Roll back created directories by handle on Uni
 cfg src/runtime/server/builds.rs 2 # Reclaim idle benchmark builds under disk pressure.
 cfg src/runtime/server/checks.rs 2 # Build cancellation and status.
 cfg src/store/openai_retention/backup.rs 2 # Check available space for accounting backups.
-cfg src/tui.rs 1 # Enable the local Web package build.
-cfg src/tui/browser_link.rs 9 # Browser helper startup and process cleanup.
+cfg src/app.rs 1 # Enable the local Web package build.
+cfg src/app/browser_link.rs 9 # Browser helper startup and process cleanup.
+cfg src/app/web_package.rs 1 # Use shared memory for temporary Web packages.
 cfg src/tui/render.rs 3 # Platform-specific terminal display.
-cfg src/tui/web_package.rs 1 # Use shared memory for temporary Web packages.
 cfg src/update.rs 7 # Release target, archive and extraction commands.
 cfg src/web/assets.rs 1 # Local asset build on supported hosts.
 cfg src/web/preview.rs 2 # Preview path validation.

@@ -13,7 +13,7 @@ use collab::platform::{
     run::Run,
 };
 use collab::runtime::hub::valid_name;
-use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
+use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};

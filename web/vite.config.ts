@@ -5,7 +5,7 @@ import { licenses } from "./tools/licenses.ts";
 
 const liveOnly = process.env.COLLAB_WEB_LIVE === "1";
 const faviconPath = "assets/favicon.svg";
-const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../src/tui/logo.svg", import.meta.url), "utf8");
+const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../src/app/logo.svg", import.meta.url), "utf8");
 
 function favicon() {
   const { brand } = installColors();

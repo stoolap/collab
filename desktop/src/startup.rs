@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use collab::runtime::member::sign_in::Provider;
-use collab::tui::{Decisions, FirstCommitDecision, FirstCommitMissing, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview};
+use collab::app::{Decisions, FirstCommitDecision, FirstCommitMissing, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview};
 use serde::Serialize;
 
 #[derive(Clone, Serialize)]

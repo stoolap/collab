@@ -14,14 +14,14 @@
 
 //! The terminal's stream: the welcome, the entries and their lines.
 
-use super::setup::terminal::{BRAND_WIDTH, brand_column};
+use super::setup_terminal::{BRAND_WIDTH, brand_column};
 use super::*;
 use crate::text::LineBreak;
 
 type Drawn = (Vec<Line<'static>>, Vec<term::Button>, bool);
 
 impl TerminalApp {
-    pub(super) fn draw_stream(&self, f: &mut Frame, area: Rect) {
+    pub(crate) fn draw_stream(&self, f: &mut Frame, area: Rect) {
         let mut ranges = self.layout.stream_ranges.borrow_mut();
         let (lines, buttons, _) = self.stream_rows(area.height as usize, area.width as usize, &mut ranges);
         if self.first_screen() {
@@ -77,7 +77,7 @@ impl TerminalApp {
     /// the selected entry and what precedes it, then a line saying how many
     /// newer ones are below.
     #[cfg(test)]
-    pub(super) fn stream_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {
+    pub(crate) fn stream_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {
         self.stream_rows(height, width, &mut Vec::new()).0
     }
 
@@ -264,7 +264,7 @@ impl TerminalApp {
 
     /// Entry `ix`'s lines and their buttons.
     #[cfg(test)]
-    pub(super) fn entry_lines(&self, ix: usize, selected: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
+    pub(crate) fn entry_lines(&self, ix: usize, selected: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
         self.entry_lines_mapped(ix, selected, who_w, body_w, |_, _, _| {})
     }
 
@@ -319,7 +319,7 @@ impl TerminalApp {
     /// Entry `e`'s lines, whole when `open`, and the row of its "… N lines"
     /// line when it was cut.
     #[cfg(test)]
-    pub(super) fn render_entry(&self, e: &Entry, selected: bool, open: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Option<usize>) {
+    pub(crate) fn render_entry(&self, e: &Entry, selected: bool, open: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Option<usize>) {
         self.render_entry_mapped(e, selected, open, who_w, body_w, |_, _, _| {})
     }
 

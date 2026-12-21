@@ -32,7 +32,7 @@ fn a_clear_names_unmerged_branches_without_waiting_on_git() {
     std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "tui::tests::clear_rename::a_clear_names_unmerged_branches_without_waiting_on_git"])
+        .args(["--exact", "app::tests::clear_rename::a_clear_names_unmerged_branches_without_waiting_on_git"])
         .env(PROBE, dir.path())
         .env("PATH", path)
         .status()
@@ -66,7 +66,8 @@ fn clear_with_git_held(dir: &Path) {
     app.handle(ev);
     assert!(said(&app).ends_with(" @alice's branch keeps 1 unmerged commit."), "{}", said(&app));
     // said once: the next 15 s read adds nothing
-    app.handle(Ev::Git(None, app.branches.clone(), Vec::new()));
+    let branches = app.branches.clone();
+    app.handle(Ev::Git(None, branches, Vec::new()));
     assert_eq!(said(&app).matches("@alice's").count(), 1);
 }
 

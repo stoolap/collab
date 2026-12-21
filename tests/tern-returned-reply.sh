@@ -14,7 +14,7 @@ export XDG_STATE_HOME="$tmp/state" XDG_CACHE_HOME="$tmp/cache"
 # of real time (`wait` passes app time only).
 cat > "$tmp/returned-reply.txt" <<EOF
 ready
-run "'$bin' --quiet --ignored --exact tui::tsp::session_tests::returned_reply_fixture"
+run "'$bin' --quiet --ignored --exact app::tsp::session_tests::returned_reply_fixture"
 wait 1500
 tab new
 ready

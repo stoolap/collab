@@ -185,7 +185,7 @@ for scenario do
   if [ "$UI" != terminal ]; then
     for log in "$tmp/home"/*/*/collab.log; do
       [ -f "$log" ] || continue
-      # Match the error lines from log_terminal_error in src/tui/tsp.rs.
+      # Match the error lines from log_terminal_error in src/app/tsp.rs.
       if grep -E '^[0-9]{2}:[0-9]{2}:[0-9]{2} Tern (protocol|stylesheet) error: frame=' "$log" >&2; then
         printf 'run.sh: %s logged a Tern error\n' "$name" >&2
         exit 1

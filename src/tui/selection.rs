@@ -13,7 +13,7 @@ use std::io::{self, Write};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-pub(super) const SENT: &str = "Selection sent to the terminal clipboard.";
+pub(crate) const SENT: &str = "Selection sent to the terminal clipboard.";
 pub(super) const HELP: &str = "Drag to select text. Release to copy it.";
 
 pub(super) fn recopy(key: KeyEvent) -> bool {
@@ -52,7 +52,7 @@ pub(super) struct Row<'a> {
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(super) struct Range {
+pub(crate) struct Range {
     pub id: Option<(u64, usize)>,
     pub left: usize,
     pub right: usize,
@@ -138,7 +138,7 @@ fn join_rows<'a>(rows: impl Iterator<Item = (&'a Row<'a>, usize, usize)>) -> Opt
 /// Reusable placement data for one renderer. It owns only lines that the
 /// renderer already built for the terminal, not the underlying sources.
 #[derive(Default)]
-pub(super) struct Region {
+pub(crate) struct Region {
     area: Rect,
     lines: Vec<Line<'static>>,
     ranges: Vec<Range>,
@@ -184,7 +184,7 @@ impl Region {
         self.ranges.clear();
     }
 
-    pub(super) fn draw(&mut self, f: &mut Frame, area: Rect, lines: Vec<Line<'static>>, ranges: &[Range]) {
+    pub(crate) fn draw(&mut self, f: &mut Frame, area: Rect, lines: Vec<Line<'static>>, ranges: &[Range]) {
         self.replace_frame(area, lines, ranges);
         // Stream and composer rows are already wrapped and left-aligned.
         // Borrow their graphemes; Line's widget clones each owned span.
@@ -265,7 +265,7 @@ impl Region {
     }
 
     #[cfg(test)]
-    pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
+    pub(crate) fn mouse(&mut self, event: MouseEvent) -> bool {
         self.mouse_with_copy(event, |_| {})
     }
 
@@ -327,7 +327,7 @@ impl Region {
         Some((range.id?, x))
     }
 
-    pub(super) fn text(&self) -> Option<String> {
+    pub(crate) fn text(&self) -> Option<String> {
         let drag = self.drag.as_ref()?;
         drag.end?;
         let (a, b) = drag.ends();
@@ -354,7 +354,7 @@ impl Region {
 
 /// A panel can paint separate columns. A gesture stays in its first column.
 #[derive(Default)]
-pub(super) struct Regions {
+pub(crate) struct Regions {
     regions: Vec<Region>,
     used: usize,
 }
@@ -364,7 +364,7 @@ impl Regions {
         self.used = 0;
     }
 
-    pub(super) fn next(&mut self) -> &mut Region {
+    pub(crate) fn next(&mut self) -> &mut Region {
         let i = self.used;
         if self.regions.len() == i {
             self.regions.push(Region::default());
@@ -399,7 +399,7 @@ impl Regions {
         self.regions.iter().any(Region::marked)
     }
 
-    pub(super) fn text(&self) -> Option<String> {
+    pub(crate) fn text(&self) -> Option<String> {
         self.regions.iter().rev().find_map(Region::text)
     }
 

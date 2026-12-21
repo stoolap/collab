@@ -1433,7 +1433,7 @@ fn compaction_keeps_current_tools_and_answers_them_without_rejoining() {
     let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), "s1", Some(paths.data.clone()));
     let (job, _) = jobs.start("echo built", dir.path(), Default::default(), Duration::from_secs(5), &AtomicBool::new(false)).unwrap();
     job_ended(&events);
-    let questions: Value = serde_json::from_str(include_str!("../../../tui/question-example.json")).unwrap();
+    let questions: Value = serde_json::from_str(include_str!("../../../app/question-example.json")).unwrap();
     let (url, got) = server(vec![
         Some(answer("before compaction")),
         Some(answer("summary")),
@@ -1983,7 +1983,7 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
     use crate::store::questions::Answer;
     use serde_json::json;
 
-    let questions: Value = serde_json::from_str(include_str!("../../../tui/question-example.json")).unwrap();
+    let questions: Value = serde_json::from_str(include_str!("../../../app/question-example.json")).unwrap();
     for mode in ["plan", "auto"] {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));

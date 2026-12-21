@@ -65,7 +65,7 @@ test("the handover folds the note but keeps the facts and review actions availab
 });
 
 test("the working mark centres the drawn logo dots in its viewBox", () => {
-  const logo = new DOMParser().parseFromString(readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/tui/logo.svg", "utf8"), "image/svg+xml");
+  const logo = new DOMParser().parseFromString(readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/app/logo.svg", "utf8"), "image/svg+xml");
   const role = "collab.view.working.mark";
   const v = mount({ [role]: workingMark(logo.querySelector("svg")!) });
   v.draw([node("mark", "col", { role })]);

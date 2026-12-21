@@ -5,7 +5,7 @@ use super::{MouseEvent, MouseEventKind, Position, Rect};
 use crossterm::event::MouseButton;
 
 /// Keep the hit from the frame that received the press, not the release.
-pub(super) struct Mouse<T>(Option<(Position, Rect, T)>);
+pub(crate) struct Mouse<T>(Option<(Position, Rect, T)>);
 
 impl<T> Default for Mouse<T> {
     fn default() -> Self {

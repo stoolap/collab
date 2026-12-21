@@ -169,12 +169,12 @@ fn terminal_disconnect(window: WebviewWindow, id: u64) -> Result<(), &'static st
     Ok(())
 }
 
-pub(crate) fn file_event(window: &WebviewWindow, event: collab::tui::FileEvent) {
+pub(crate) fn file_event(window: &WebviewWindow, event: collab::app::FileEvent) {
     let Some(workspace) = workspace(window) else { return };
     let channel = {
         let mut current = workspace.transport.lock();
         current.files.cancel_all();
-        if matches!(event, collab::tui::FileEvent::Close) {
+        if matches!(event, collab::app::FileEvent::Close) {
             current.files.service = None;
         }
         current.connection.as_ref().map(|connection| connection.attachment_stopped.clone())

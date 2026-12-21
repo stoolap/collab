@@ -19,7 +19,7 @@ case "${1:-}" in
   --usage) scene=usage::paper_kite_usage_chart_scene ;;
   --poll) scene=poll::paper_kite_poll_scenes ;;
 esac
-prefix=tui::tsp::web_screen::tests::
+prefix=app::tsp::web_screen::tests::
 filter="test(=$prefix$scene)"
 case "${1:-}" in
   --activity|--surfaces) filter="$filter | test(=${prefix}paper_kite_background_detail_scenes)" ;;

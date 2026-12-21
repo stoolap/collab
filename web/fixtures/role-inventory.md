@@ -3,7 +3,7 @@
 The TSP node kind and its properties still apply when a role has no style or
 renderer of its own. This inventory covers `omp.*` roles in the production
 Rust sources and the exported Collab SDK corpus. It excludes `collab.*` roles,
-whose program styles belong in `src/tui/collab.css`, except the last row: the
+whose program styles belong in `src/app/collab.css`, except the last row: the
 `collab.*` roles that have no style there and no code in the web that reads them.
 `kind-fixtures.test.ts` checks that every role in `../registry.json` has a role
 view, a style, code that reads it or a row here.

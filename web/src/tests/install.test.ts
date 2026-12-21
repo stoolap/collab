@@ -3,7 +3,7 @@ import { inflateSync } from "node:zlib";
 import { expect, test } from "vitest";
 import { installIcons, installMacosIcon, installManifest, installThemeMeta, touchIcon } from "../../tools/install.ts";
 
-const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../../../src/tui/logo.svg", import.meta.url), "utf8");
+const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../../../src/app/logo.svg", import.meta.url), "utf8");
 
 test("install icons are deterministic PNGs and the maskable mark stays in the safe circle", () => {
   const icons = installIcons(logo());

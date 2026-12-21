@@ -26,15 +26,15 @@ thread src/platform/log.rs:TARGET
 shared src/platform/capture.rs:NO_TAIL
 shared src/platform/proc.rs:BOOT
 shared src/runtime/hub/held_calls.rs:NEXT
-shared src/tui/other_endpoints.rs:PAGES
+shared src/app/other_endpoints.rs:PAGES
+shared src/app/screen_data.rs:AGY_COMMAND_ANSWERS
+shared src/app/screen_data.rs:ALWAYS
+shared src/app/screen_data.rs:FIRST
+shared src/app/screen_data.rs:RELEASE
+shared src/app/tsp/cards.rs:START
 shared src/tui/render.rs:DASHES
 shared src/tui/render.rs:DOTS
 shared src/tui/render.rs:SPACES
-shared src/tui/screen_data.rs:AGY_COMMAND_ANSWERS
-shared src/tui/screen_data.rs:ALWAYS
-shared src/tui/screen_data.rs:FIRST
-shared src/tui/screen_data.rs:RELEASE
-shared src/tui/tsp/cards.rs:START
 
 # test: allocator instrumentation, fixtures, and fault injection
 test desktop/src/files.rs:BARRIER
@@ -54,9 +54,9 @@ test src/runtime/server/review.rs:AFTER_WRITE
 test src/runtime/server/task_waits.rs:BEFORE_WAIT_SAVE
 test src/runtime/server/tools/task_delivery.rs:BEFORE_DONE_WRITE
 test src/runtime/server/tools/task_delivery.rs:CUT_AFTER_DONE_WRITE
-test src/tui/nocommit/tests.rs:ENV
-test src/tui/question.rs:SECONDS
-test src/tui/tsp/tests/web_registry.rs:REGISTRY
+test src/app/nocommit/tests.rs:ENV
+test src/app/question.rs:SECONDS
+test src/app/tsp/tests/web_registry.rs:REGISTRY
 
 # example: allocator instrumentation in a separate binary
 example examples/bench.rs:ALLOCS

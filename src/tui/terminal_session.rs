@@ -2,18 +2,18 @@
 
 use super::*;
 
-pub(super) struct TerminalApp {
-    pub(super) app: App,
-    pub(super) layout: layout::State,
+pub(crate) struct TerminalApp {
+    pub(crate) app: App,
+    pub(crate) layout: layout::State,
 }
 
 impl TerminalApp {
-    pub(super) fn new(app: App) -> Self {
+    pub(crate) fn new(app: App) -> Self {
         Self { app, layout: Default::default() }
     }
 
     #[cfg(test)]
-    pub(super) fn offline(names: &[&str]) -> Self {
+    pub(crate) fn offline(names: &[&str]) -> Self {
         Self::new(App::offline(names))
     }
 }
@@ -33,9 +33,9 @@ impl std::ops::DerefMut for TerminalApp {
 }
 
 pub(super) const DRIVER: session::TerminalDriver = session::TerminalDriver {
-    setup: setup::terminal::run,
-    first_commit: nocommit::terminal::ask,
-    trust: trust::terminal::ask,
+    setup: setup_terminal::run,
+    first_commit: nocommit_terminal::ask,
+    trust: trust_terminal::ask,
     input: |tx| {
         // Ask before the key reader starts, or it will take the answer.
         let light = light_ground();
@@ -123,7 +123,7 @@ impl TerminalApp {
                 let draw = term.draw(|f| {
                     if let Some(frame) = &frame {
                         let lines = progress.terminal_lines(frame.visible, line, completed.map(|_| self.close_summary().usage), result.is_none());
-                        close_screen::terminal::draw(f, lines, frame.lit, Some(closing.log_size.cells));
+                        close_terminal::draw(f, lines, frame.lit, Some(closing.log_size.cells));
                     } else {
                         f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
                     }
@@ -154,7 +154,7 @@ impl TerminalApp {
             }
         }
     }
-    pub(super) fn run<W: io::Write>(&mut self, term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>, rx: &Receiver<Ev>) -> io::Result<()> {
+    pub(crate) fn run<W: io::Write>(&mut self, term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>, rx: &Receiver<Ev>) -> io::Result<()> {
         // in tern, what collab waits on shows in its tab, inbox and Agents widget
         let tern = crate::platform::run::get().tern;
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), StatusMsg::default());
@@ -272,13 +272,13 @@ impl TerminalApp {
         self.events.key_error.take().map_or(Ok(()), Err)
     }
 
-    pub(super) fn write_selection(&mut self, out: &mut impl io::Write) {
+    pub(crate) fn write_selection(&mut self, out: &mut impl io::Write) {
         if matches!(self.layout.selection_clipboard.write(out), Ok(true)) {
             self.terminal_hint = Some(selection::SENT);
         }
     }
 
-    pub(super) fn terminal_batch(&mut self, mut ev: Ev, rx: &Receiver<Ev>) -> bool {
+    pub(crate) fn terminal_batch(&mut self, mut ev: Ev, rx: &Receiver<Ev>) -> bool {
         let mut drawn = false;
         loop {
             // Mouse cells refer to the previous frame. A scroll under a

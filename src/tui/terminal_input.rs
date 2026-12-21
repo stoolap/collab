@@ -7,7 +7,7 @@ pub(super) fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
     read_keys_using(tx, event::read)
 }
 
-pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Result<TermEvent> + Send + 'static) -> io::Result<()> {
+pub(crate) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Result<TermEvent> + Send + 'static) -> io::Result<()> {
     thread::Builder::new().name("keys".into()).spawn(move || {
         loop {
             let e = match read() {
@@ -43,7 +43,7 @@ pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Resu
 }
 
 impl Pointer {
-    pub(super) fn from_terminal(event: MouseEvent) -> Option<Self> {
+    pub(crate) fn from_terminal(event: MouseEvent) -> Option<Self> {
         let phase = match event.kind {
             MouseEventKind::Down(Left) => PointerPhase::Down,
             MouseEventKind::Drag(Left) => PointerPhase::Drag,

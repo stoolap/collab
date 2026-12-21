@@ -1,24 +1,50 @@
-use super::TerminalApp as App;
 use super::startup::StatusMsg;
 use super::*;
+use crate::app::help::help_commands;
+use crate::tui::TerminalApp as App;
+use crate::tui::render::*;
+use crate::tui::term::sgr;
+use crate::tui::terminal_input::read_keys_using;
+use crate::tui::*;
+use crossterm::event::{self, Event as TermEvent, MouseEvent, MouseEventKind};
 use member_types::TurnRetry::{Never, PlanLimit, ProviderText};
+use ratatui::layout::{Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 
+#[path = "tests/asks.rs"]
 mod asks;
+#[path = "tests/clear_rename.rs"]
 mod clear_rename;
+#[path = "tests/close.rs"]
 mod close;
+#[path = "tests/composer.rs"]
 mod composer;
+#[path = "tests/context.rs"]
 mod context;
+#[path = "tests/git.rs"]
 mod git;
+#[path = "tests/member_command.rs"]
 mod member_command;
+#[path = "tests/openai.rs"]
 mod openai;
+#[path = "tests/panels.rs"]
 mod panels;
+#[path = "tests/plan.rs"]
 mod plan;
+#[path = "tests/prepare.rs"]
 mod prepare;
+#[path = "tests/restart.rs"]
 mod restart;
+#[path = "tests/spend.rs"]
 mod spend;
+#[path = "tests/stream.rs"]
 mod stream;
+#[path = "tests/task_edit.rs"]
 mod task_edit;
+#[path = "tests/terminal_hint.rs"]
 mod terminal_hint;
+#[path = "tests/tern.rs"]
 mod tern;
 
 pub(super) fn app() -> TerminalApp {

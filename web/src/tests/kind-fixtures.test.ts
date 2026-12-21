@@ -99,7 +99,7 @@ const inventory = readFileSync(new URL("role-inventory.md", root), "utf8").split
     .map(match => index === 0 ? webRole(`${match[1]}.`).slice(0, -1) : match[1])));
 const readers = [...readdirSync(new URL("../", import.meta.url), { recursive: true, withFileTypes: true })
   .filter(entry => entry.isFile() && !entry.parentPath.includes(`${sep}tests`) && /\.(tsx?|css)$/.test(entry.name))
-  .map(entry => join(entry.parentPath, entry.name)), join(process.env.COLLAB_WEB_RUST_SRC ?? "../src", "tui/collab.css")]
+  .map(entry => join(entry.parentPath, entry.name)), join(process.env.COLLAB_WEB_RUST_SRC ?? "../src", "app/collab.css")]
   .map(path => webRoleSelectors(readFileSync(path, "utf8"))).join("\n");
 function unexplained(roles: readonly string[]) {
   return roles.filter(role => !Object.hasOwn(roleTables, role) && !readers.includes(`"${role}"`) && !readers.includes(`'${role}'`)

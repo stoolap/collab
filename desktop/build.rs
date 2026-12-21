@@ -8,7 +8,7 @@ use std::{
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=../web");
-    println!("cargo:rerun-if-changed=../src/tui/logo.svg");
+    println!("cargo:rerun-if-changed=../src/app/logo.svg");
     println!("cargo:rerun-if-changed=build-web.mjs");
     println!("cargo:rerun-if-changed=tauri.conf.json");
     println!("cargo:rerun-if-changed=tauri.windows.conf.json");
@@ -33,7 +33,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(str::trim_start)
         .find(|line| line.starts_with("<link rel=\"stylesheet\"") && line.contains("href=\"/assets/live-"))
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
-    let shell = include_str!("shell.html").replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/tui/logo.svg"));
+    let shell = include_str!("shell.html").replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
     write_changed(&web.join("shell.html"), shell.as_bytes())?;
     write_changed(&web.join("shell.css"), include_bytes!("shell.css"))?;
     write_changed(&web.join("shell.js"), include_bytes!("shell.js"))?;

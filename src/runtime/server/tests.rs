@@ -130,7 +130,7 @@ fn native_question_mcp_returns_before_the_user_and_recovers_across_restart() {
         assert_eq!(read(&mut receiver)["id"], 0);
         (sender, receiver)
     };
-    let questions: Value = serde_json::from_str(include_str!("../../tui/question-example.json")).unwrap();
+    let questions: Value = serde_json::from_str(include_str!("../../app/question-example.json")).unwrap();
     let ask = |id| json!({"jsonrpc":"2.0", "id":id, "method":"tools/call", "params":{"name":"ask", "arguments":{"questions":questions}}});
     let (hub, server) = start(&paths).unwrap();
     hub.set_person("robin");

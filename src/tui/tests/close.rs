@@ -37,7 +37,7 @@ fn close_releases_the_disk_lock_before_the_process_exits() {
     closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     assert!(!closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), "a finished checkpoint cannot be abandoned");
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "tui::tests::close::close_releases_the_disk_lock_before_the_process_exits"])
+        .args(["--exact", "app::tests::close::close_releases_the_disk_lock_before_the_process_exits"])
         .env(PROBE, &app.paths.dsn)
         .status()
         .unwrap();
@@ -61,7 +61,7 @@ fn a_failed_start_closes_the_database_while_the_hub_lives() {
     // this process, as in the threads that hold it
     drop(starting);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "tui::tests::close::a_failed_start_closes_the_database_while_the_hub_lives"])
+        .args(["--exact", "app::tests::close::a_failed_start_closes_the_database_while_the_hub_lives"])
         .env(PROBE, &app.paths.dsn)
         .status()
         .unwrap();
@@ -126,7 +126,7 @@ fn close_keeps_the_asks_still_queued() {
     let seen = seen.recv().unwrap().map(Result::unwrap).unwrap_or_default();
     assert!(seen.ends_with("\n101 | 100 | 100"), "{seen}");
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "tui::tests::close::close_keeps_the_asks_still_queued"])
+        .args(["--exact", "app::tests::close::close_keeps_the_asks_still_queued"])
         .env(PROBE, &app.paths.dsn)
         .status()
         .unwrap();
@@ -281,7 +281,7 @@ fn force_exit_kills_children_and_recovers_commits() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::{Command, Stdio};
 
-    const TEST: &str = "tui::tests::close::force_exit_kills_children_and_recovers_commits";
+    const TEST: &str = "app::tests::close::force_exit_kills_children_and_recovers_commits";
     const ROOT: &str = "COLLAB_TEST_FORCE_ROOT";
     const STAGE: &str = "COLLAB_TEST_FORCE_STAGE";
 

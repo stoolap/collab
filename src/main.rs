@@ -21,7 +21,7 @@ use collab::platform::paths::{Paths, person};
 use collab::runtime::hub::valid_name;
 use collab::runtime::member::sign_in::Provider;
 use collab::runtime::server;
-use collab::tui;
+use collab::{app, tui};
 
 fn login_api_key() -> std::io::Result<()> {
     if let Some(key) = hidden_input("OpenAI API key", "Enter the API key in an interactive terminal.")? {
@@ -418,10 +418,10 @@ fn the_overview_keeps_two_spaces_after_the_longest_name() {
 }
 
 fn main() -> ExitCode {
-    let resume = std::env::var_os(tui::ResumeToken::ENV).and_then(|value| {
+    let resume = std::env::var_os(app::ResumeToken::ENV).and_then(|value| {
         // SAFETY: main has not started threads or child processes.
-        unsafe { std::env::remove_var(tui::ResumeToken::ENV) };
-        tui::ResumeToken::new(value)
+        unsafe { std::env::remove_var(app::ResumeToken::ENV) };
+        app::ResumeToken::new(value)
     });
     // The runtime reads how it runs from this value, not from the environment.
     collab::platform::run::Run::from_env().state();
@@ -699,7 +699,7 @@ fn program_resume_only_reports_starts_that_plain_up_can_restore() {
     }
 }
 
-fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) -> std::io::Result<()> {
+fn up(args: &[String], resume: Option<&app::ResumeToken>, browser_only: bool) -> std::io::Result<()> {
     warn_renamed_openai_env();
     let mut dir = None;
     let mut members = None;
@@ -754,8 +754,8 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
-    let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
-    let tui::Outcome { restart, web } = tui::start(tui::Instance::prepare(paths, names, opts, setup), resume, browser)?.wait()?;
+    let browser = app::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
+    let app::Outcome { restart, web } = tui::start(app::Instance::prepare(paths, names, opts, setup), resume, browser)?.wait()?;
     if restart {
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]
@@ -792,7 +792,7 @@ const RESTART: i32 = 75;
 /// again, from the file a new build may have replaced, each time it ends
 /// asking for that; it ends as the child ends otherwise. The child goes on.
 #[cfg(windows)]
-fn windows_restarts(resume: Option<&tui::ResumeToken>, browser_only: bool) -> std::io::Result<bool> {
+fn windows_restarts(resume: Option<&app::ResumeToken>, browser_only: bool) -> std::io::Result<bool> {
     const CHILD: &str = "COLLAB_GROUP_CHILD";
     if let Some(mode) = std::env::var_os(CHILD) {
         return Ok(mode == "restart");
@@ -956,9 +956,9 @@ fn serve(dir: Option<&str>) -> std::io::Result<()> {
     };
     collab::platform::proc::raise_file_limit();
     let (hub, accept) = server::start(&paths)?;
-    // no screen to ask on: tui::nocommit asks where there is one. One line:
+    // No screen to ask on. This command prints one line:
     // a reader of the first line may close the pipe after it.
-    let shared = if tui::nocommit::needed(&paths).is_some() { " (no git commit: the members all work in this directory)" } else { "" };
+    let shared = if app::nocommit::needed(&paths).is_some() { " (no git commit: the members all work in this directory)" } else { "" };
     eprintln!("collab: serving {} on {}{shared}", paths.root.display(), paths.sock.display());
     // no screen merges what is marked ready: this does
     server::merge_on_ready(hub, paths)?;

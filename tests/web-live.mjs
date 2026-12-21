@@ -277,7 +277,7 @@ async function automaticUpdates() {
   ternSend("/merge @ann");
   await merged(beforePair);
   await until("the listening server updates before a tab pairs", async () => (await (await fetch(url)).text()).includes('content="before-pair"'), 60000);
-  const logo = "src/tui/logo.svg";
+  const logo = "src/app/logo.svg";
   const logoOnly = commit(logo, readFileSync(join(source, logo), "utf8").replace("<svg ", '<svg data-fixture-logo="updated" '));
   ternSend("/merge @ann");
   await merged(logoOnly);
@@ -378,7 +378,7 @@ ${build}`);
   await until("Tern sees the cleared draft", () => nodes('[data-id="dock.line.ed"]').every(node => !node.text.includes(draft)));
 
   if (compatibility) {
-    const rust = "src/tui/tsp/view.rs", web = "web/src/tsp/parts.ts";
+    const rust = "src/app/tsp/view.rs", web = "web/src/tsp/parts.ts";
     const replace = (path, from, to) => {
       const text = readFileSync(join(source, path), "utf8");
       assert(text.includes(from), `The coupling fixture must change ${path}`);

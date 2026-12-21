@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf, absolute};
 use std::process::Command;
 use std::{env, fs, io};
 
-#[path = "src/tui/web_inputs.rs"]
+#[path = "src/app/web_inputs.rs"]
 mod web_inputs;
 
 fn main() -> Result<(), Box<dyn Error>> {

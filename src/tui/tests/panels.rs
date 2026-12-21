@@ -243,7 +243,7 @@ fn the_persons_message_has_no_kind_however_it_starts() {
         // member's post without its kind
         let card = |i: usize| {
             let e = &app.entries[i];
-            crate::tui::refs::card("re", e.post as u64, &[], || None, &[], || Some((e.who.clone(), e.first_line().to_owned())), 0)
+            crate::app::refs::card("re", e.post as u64, &[], || None, &[], || Some((e.who.clone(), e.first_line().to_owned())), 0)
         };
         assert_eq!(card(m), Some((image.to_owned(), format!("@robin · #{mine}"))));
         assert_eq!(card(t), Some((answer(mine), format!("@bob · #{theirs}"))));
@@ -883,7 +883,7 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
         about: Default::default(),
     });
     let ix = app.entries.len() - 1;
-    app.reviews = vec![crate::tui::tsp::TaskReview { id: 1, commit: "c1".into(), stat: "lex.rs +2 −1".into(), ..Default::default() }];
+    app.reviews = vec![crate::app::tsp::TaskReview { id: 1, commit: "c1".into(), stat: "lex.rs +2 −1".into(), ..Default::default() }];
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut draw = |app: &mut App| {
         term.draw(|f| app.draw(f)).unwrap();

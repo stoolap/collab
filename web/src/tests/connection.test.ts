@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { connectionPanel } from "../pages/connection";
 
 function scene() {
-  const logo = readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/tui/logo.svg", "utf8");
+  const logo = readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/app/logo.svg", "utf8");
   const html = readFileSync("live.html", "utf8").replace("<!-- collab-logo -->", logo);
   const panel = new DOMParser().parseFromString(html, "text/html").querySelector<HTMLElement>("#connection")!;
   document.body.append(panel);

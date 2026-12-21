@@ -130,7 +130,7 @@ fn smoke() {
     a.ask_context().unwrap();
     let (text, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(!failed, "context: {text:?}");
-    let u = collab::tui::usage(&text).unwrap_or_else(|| panic!("an unread /context reply: {text:?}"));
+    let u = collab::app::usage(&text).unwrap_or_else(|| panic!("an unread /context reply: {text:?}"));
     assert!(u.used > 0 && u.window > u.used && u.rows.iter().any(|(c, ..)| c == "Messages"), "context: {u:?}");
 
     // /btw: a fork of its session answers from its conversation, joins nothing

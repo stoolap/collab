@@ -52,7 +52,7 @@ fn task_wait_dependency_stops_before_and_during_git() {
         let path = std::env::var_os("PATH").unwrap();
         let path = std::env::join_paths(std::iter::once(tmp.path().to_owned()).chain(std::env::split_paths(&path))).unwrap();
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "tui::tests::task_edit::task_wait_dependency_stops_before_and_during_git", "--nocapture"])
+            .args(["--exact", "app::tests::task_edit::task_wait_dependency_stops_before_and_during_git", "--nocapture"])
             .env("PATH", path)
             .env(SHIM, tmp.path())
             .status()

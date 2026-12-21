@@ -41,7 +41,7 @@ impl App {
     /// head) its whole command and its output's last lines; a failure
     /// shows its last 3 lines folded too.
     #[cfg(test)]
-    pub(super) fn tool_lines(&self, i: usize, e: &Entry, state: ToolState, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
+    pub(crate) fn tool_lines(&self, i: usize, e: &Entry, state: ToolState, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
         self.tool_lines_mapped(i, e, state, selected, (who_w, body_w), |_, _, _| {})
     }
 
@@ -241,7 +241,7 @@ impl App {
 
 /// A button in an entry's lines: its row in them, where it starts, how
 /// wide, and what its click sends, as tern's.
-pub(super) type Button = (usize, u16, u16, Msg);
+pub(crate) type Button = (usize, u16, u16, Msg);
 
 impl App {
     /// The entries tern draws as more than a line of text, as it does: a
@@ -250,7 +250,7 @@ impl App {
     /// notes, the usage limit's gauge, a failed turn with Retry, closing
     /// closing notes, a post to the person marked
     /// "for you" while unread and a plan's Review. None for the rest.
-    pub(super) fn special_lines(&self, i: usize, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Option<(Vec<Line<'static>>, Vec<Button>)> {
+    pub(crate) fn special_lines(&self, i: usize, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Option<(Vec<Line<'static>>, Vec<Button>)> {
         let dim = Style::default().fg(Color::DarkGray);
         let indent = 6 + who_w + 3;
         let pad = || Span::raw(" ".repeat(indent));
@@ -558,7 +558,7 @@ impl App {
     /// a line per call, each with its state, time and what it found (a
     /// test or CI run's counts, a diff's size, a build's errors, a
     /// search's matches) or why it failed.
-    pub(super) fn run_lines(&self, i: usize, e: &Entry, state: ToolState, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
+    pub(crate) fn run_lines(&self, i: usize, e: &Entry, state: ToolState, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
         let dim = Style::default().fg(Color::DarkGray);
         let mut calls: Vec<usize> =
             (0..i).rev().filter(|&j| self.entries[j].agent == e.agent && matches!(self.entries[j].kind, Kind::Tool(_))).take(e.run).collect();
@@ -735,7 +735,7 @@ impl App {
     /// rail, cut to the line, the first after who thought it; one opens to
     /// the whole of it on a click.
     #[cfg(test)]
-    pub(super) fn thought_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
+    pub(crate) fn thought_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
         self.thought_lines_mapped(run, selected, who_w, body_w, |_, _, _| {})
     }
 
@@ -863,7 +863,7 @@ fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
 /// An edit's lines numbered as in its file, `w` wide, the first `n` of
 /// them, a long one cut or, `whole`, its rest on the rows under its text;
 /// and how many it has. Its card and its box both draw them.
-pub(super) fn edit_lines(
+pub(crate) fn edit_lines(
     diff: &[(Mark, String)],
     w: usize,
     lang: Option<crate::text::syntax::Lang>,
@@ -1140,7 +1140,7 @@ fn multi_line(e: &Entry) -> Option<String> {
     command.contains('\n').then_some(command)
 }
 /// A drawn screen as lines of text, styled with ANSI escapes if `color`.
-pub(super) fn buffer_text(buf: &ratatui::buffer::Buffer, color: bool) -> String {
+pub(crate) fn buffer_text(buf: &ratatui::buffer::Buffer, color: bool) -> String {
     let mut out = String::new();
     for y in 0..buf.area.height {
         let mut last = Style::default();
@@ -1165,7 +1165,7 @@ pub(super) fn buffer_text(buf: &ratatui::buffer::Buffer, color: bool) -> String 
 }
 
 /// The ANSI escape that sets `style`.
-pub(super) fn sgr(style: Style) -> String {
+pub(crate) fn sgr(style: Style) -> String {
     let code = |c: Color, bg: bool| -> Option<String> {
         let base = if bg { 40 } else { 30 };
         Some(match c {

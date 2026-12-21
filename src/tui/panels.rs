@@ -68,7 +68,7 @@ impl TerminalApp {
     /// who asks, its call, the answers numbered with ❯ on
     /// the one ↑↓ moved to, and its keys; each row with the answer it is
     /// of (from 1), for its click. With something written, Ctrl's keys.
-    pub(super) fn ask_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+    pub(crate) fn ask_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
         let Some(&ix) = self.asks.front() else { return Vec::new() };
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
@@ -438,7 +438,7 @@ impl TerminalApp {
     /// main checkout's last commits (whose, which task, how long ago; "N
     /// more" for the rest) and the pull requests members opened. Each its
     /// id, as `pick_branch_row` takes it, or none for a group's head.
-    pub(super) fn branch_rows(&self) -> Vec<(Option<String>, Line<'static>)> {
+    pub(crate) fn branch_rows(&self) -> Vec<(Option<String>, Line<'static>)> {
         let (commits, dirty) = match &self.log {
             Some((c, d, _)) => (c.as_slice(), Some(d)),
             None => (&[][..], None),
@@ -616,7 +616,7 @@ impl TerminalApp {
     /// Member `a` in full: what it does and for how long, its context,
     /// spend and branch, and the tasks it holds or reviews on `board`;
     /// the facts a line each when one line of `width` holds them not.
-    pub(super) fn member_facts(&self, a: &Agent, board: &str, width: usize) -> Vec<Line<'static>> {
+    pub(crate) fn member_facts(&self, a: &Agent, board: &str, width: usize) -> Vec<Line<'static>> {
         let dim = Style::default().fg(Color::DarkGray);
         let (dot, color) = dot(a);
         let mut head = vec![
@@ -698,7 +698,7 @@ impl TerminalApp {
     /// sheet), Steer and Stop turn while it works, the task it holds, what
     /// it has cost and its last calls timed; a background shell's head
     /// with Stop, then its CI run's jobs or its last lines. × closes it.
-    pub(super) fn draw_peek(&self, f: &mut Frame, stream: Rect) {
+    pub(crate) fn draw_peek(&self, f: &mut Frame, stream: Rect) {
         const SHELL_LINES: usize = 10;
         let Some(r) = self.peek.as_deref() else { return };
         let dim = Style::default().fg(Color::DarkGray);
@@ -937,7 +937,7 @@ impl TerminalApp {
     /// dot of its state; the picked one's models, the one it runs on
     /// checked and `at` the row picked; its effort under them, a bar
     /// filled up to its level; what it does in full at the right.
-    pub(super) fn draw_members(&self, f: &mut Frame, area: Rect, at: usize) {
+    pub(crate) fn draw_members(&self, f: &mut Frame, area: Rect, at: usize) {
         let dim = Style::default().fg(Color::DarkGray);
         let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
         let picked = members.iter().position(|(_, a)| Some(&a.name) == self.crew.as_ref()).unwrap_or(0);
@@ -1069,7 +1069,7 @@ impl TerminalApp {
     /// models, the one it is on checked; its effort levels, each with a bar
     /// of its depth; its messages newest first, the picked one whole
     /// beside them. `at` is the row picked.
-    pub(super) fn draw_pick(&self, f: &mut Frame, area: Rect, open: Panel, at: usize) {
+    pub(crate) fn draw_pick(&self, f: &mut Frame, area: Rect, open: Panel, at: usize) {
         let dim = Style::default().fg(Color::DarkGray);
         let (Panel::Model(i) | Panel::Effort(i) | Panel::Rewind(i)) = open else { return };
         let a = &self.agents[i];

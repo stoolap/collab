@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 const [out] = process.argv.slice(2);
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'web');
-const logo = 'src/tui/logo.svg';
+const logo = 'src/app/logo.svg';
 const windows = process.env.CARGO_CFG_TARGET_OS === 'windows';
 const macos = process.env.CARGO_CFG_TARGET_OS === 'macos';
 const dest = join(out, 'web');

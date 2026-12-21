@@ -31,14 +31,14 @@ pub(super) fn state_style(state: &str) -> Style {
 
 /// A line with its buttons: where each starts in it, how wide, what its
 /// click does.
-pub(super) type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
+pub(crate) type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
 
 /// How many rows of the / or @ list show over the composer.
-pub(super) const LIST_ROWS: usize = 8;
+pub(crate) const LIST_ROWS: usize = 8;
 
 /// The selected entry's background: a dark grey that every 256-colour
 /// terminal has.
-pub(super) const SELECTED: Color = Color::Indexed(236);
+pub(crate) const SELECTED: Color = Color::Indexed(236);
 
 /// A seg of a bar: its text, and what a click on it sends.
 pub(super) type Seg = (Span<'static>, Option<tsp::Msg>);
@@ -98,11 +98,11 @@ pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 /// dots a filled disc as big as the svg draws it, in half blocks, so the
 /// spiral reads as one shape; in blues paler at the centre, only the first
 /// `shown` from the centre out, so it blooms. 14 columns by 7 rows.
-pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
+pub(crate) fn logo(shown: usize) -> Vec<Line<'static>> {
     logo_where(|dots, x, y| dots.iter().take(shown).position(|&d| in_dot(d, x, y)))
 }
 
-pub(super) fn logo_mask(lit: u32) -> Vec<Line<'static>> {
+pub(crate) fn logo_mask(lit: u32) -> Vec<Line<'static>> {
     logo_where(|dots, x, y| dots.iter().enumerate().position(|(i, &d)| lit & (1 << i) != 0 && in_dot(d, x, y)))
 }
 
@@ -155,7 +155,7 @@ pub(super) fn brand_lines(shown: usize, room_for_logo: usize) -> Vec<Line<'stati
     brand_mark(logo(shown), room_for_logo)
 }
 
-pub(super) fn brand_mark(mark: Vec<Line<'static>>, room_for_logo: usize) -> Vec<Line<'static>> {
+pub(crate) fn brand_mark(mark: Vec<Line<'static>>, room_for_logo: usize) -> Vec<Line<'static>> {
     let mut lines = if mark.len() < room_for_logo { mark } else { Vec::new() };
     if !lines.is_empty() {
         lines.push(Line::default());
@@ -166,7 +166,7 @@ pub(super) fn brand_mark(mark: Vec<Line<'static>>, room_for_logo: usize) -> Vec<
 }
 
 /// "collab" in letters four rows tall, under the welcome's logo: each letter eight pixels high, two to a cell in half blocks.
-pub(super) fn big_name() -> Vec<Line<'static>> {
+pub(crate) fn big_name() -> Vec<Line<'static>> {
     const C: [&str; 8] = ["....", "....", "....", ".###", "#...", "#...", "#...", ".###"];
     const O: [&str; 8] = ["....", "....", "....", ".##.", "#..#", "#..#", "#..#", ".##."];
     const L: [&str; 8] = ["#"; 8];
@@ -200,7 +200,7 @@ pub(super) fn big_name() -> Vec<Line<'static>> {
 /// the edge, so the disc is never empty. `wide`, it is two cells across,
 /// four dots by four without the corners; else one cell's eight dots, as a
 /// member's mark beside the others' one-cell dots.
-pub(super) fn spin(ms: u128, wide: bool) -> String {
+pub(crate) fn spin(ms: u128, wide: bool) -> String {
     // each dot's bit in its cell (U+2800's order)
     const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
     const ROUND: u128 = 1600;
@@ -232,14 +232,14 @@ pub(super) fn spin(ms: u128, wide: bool) -> String {
 }
 
 /// A share from 0 to 1 as a bar `w` cells wide.
-pub(super) fn meter(share: f64, w: usize) -> String {
+pub(crate) fn meter(share: f64, w: usize) -> String {
     let full = ((share.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
     format!("{}{}", "█".repeat(full), "░".repeat(w - full))
 }
 
 /// Values as bars of block heights in `w` columns, the last that fit, a
 /// full block at `top` or the highest; up to two columns a bar, apart.
-pub(super) fn spark(values: &[f64], top: f64, w: usize) -> String {
+pub(crate) fn spark(values: &[f64], top: f64, w: usize) -> String {
     const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     let per = (w / values.len().max(1)).clamp(1, 3);
     let values = &values[values.len().saturating_sub(w / per)..];
@@ -267,7 +267,7 @@ static SPACES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| " ".rep
 /// series' color, x its index from the first, y from 0 to the highest
 /// value or `mark`, `mark`'s row dashed where no dot is. A gutter labels
 /// the top, the mark and 0 in `unit`.
-pub(super) fn plot(series: &[(Color, &[f64])], mark: Option<f64>, unit: &str, w: usize, h: usize) -> Vec<Line<'static>> {
+pub(crate) fn plot(series: &[(Color, &[f64])], mark: Option<f64>, unit: &str, w: usize, h: usize) -> Vec<Line<'static>> {
     let h = h.max(2);
     let n = series.iter().map(|s| s.1.len()).max().unwrap_or(0);
     let top = series.iter().flat_map(|s| s.1.iter().copied()).chain(mark).fold(0.0, f64::max);
@@ -330,7 +330,7 @@ pub(super) fn plot(series: &[(Color, &[f64])], mark: Option<f64>, unit: &str, w:
 /// A panel's title or key hint, " a · b · c ", on a border `w` cells wide:
 /// its last parts go whole till it fits between the corners, so it is not
 /// cut mid-word nor run into one.
-pub(super) fn hint(s: &str, w: u16) -> String {
+pub(crate) fn hint(s: &str, w: u16) -> String {
     let mut s = s.trim().to_owned();
     while Span::raw(&s).width() + 4 > w as usize
         && let Some(i) = s.rfind(" · ")
@@ -341,7 +341,7 @@ pub(super) fn hint(s: &str, w: u16) -> String {
 }
 
 /// A member's mark: a spinner while it works, else a dot colored by its state.
-pub(super) fn dot(a: &Agent) -> (String, Color) {
+pub(crate) fn dot(a: &Agent) -> (String, Color) {
     let (mark, color) = match a.status {
         Status::NotStarted => ("◌", Color::DarkGray),
         Status::Idle => ("●", Color::Green),
@@ -361,7 +361,7 @@ pub(super) fn dot(a: &Agent) -> (String, Color) {
 /// sign's two columns in it), the text in the normal colour, or in a
 /// language collab knows (`lang`) in its colours; a line around the change
 /// grey.
-pub(super) fn diff_line_for(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>, light: bool) -> Line<'static> {
+pub(crate) fn diff_line_for(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>, light: bool) -> Line<'static> {
     let (sign, bg, sign_fg) = match mark {
         Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
         // a context line of known code in its colours, as Claude Code's, on no ground
@@ -407,13 +407,13 @@ pub(super) fn diff_line_for(mark: Mark, l: String, w: usize, lang: Option<crate:
 
 /// A hunk's "@@ -10,6 +10,7 @@ fn lex()" as Claude Code marks a gap: a dim
 /// "⋯ fn lex()", the numbers beside the lines saying where they are.
-pub(super) fn hunk_head(text: &str) -> Line<'static> {
+pub(crate) fn hunk_head(text: &str) -> Line<'static> {
     let at = text.strip_prefix("@@").and_then(|r| r.split_once("@@")).map_or(text, |(_, c)| c).trim();
     Line::styled(if at.is_empty() { "⋯".to_owned() } else { format!("⋯ {at}") }, Style::default().fg(Color::DarkGray))
 }
 
 /// A file's "+3 −0" as its green and red counts, a side with none left out.
-pub(super) fn stat_spans(stat: &str) -> Vec<Span<'static>> {
+pub(crate) fn stat_spans(stat: &str) -> Vec<Span<'static>> {
     stat.split_whitespace()
         .filter(|s| s.get(s.chars().next().map_or(0, char::len_utf8)..) != Some("0"))
         .map(|s| Span::styled(format!(" {s}"), Style::default().fg(if s.starts_with('+') { Color::Green } else { Color::Red })))
@@ -421,13 +421,13 @@ pub(super) fn stat_spans(stat: &str) -> Vec<Span<'static>> {
 }
 
 /// The grounds of a diff's added and removed lines, under their colours.
-pub(super) const ADD_BG: Color = Color::Rgb(22, 62, 34);
-pub(super) const DEL_BG: Color = Color::Rgb(72, 24, 28);
+pub(crate) const ADD_BG: Color = Color::Rgb(22, 62, 34);
+pub(crate) const DEL_BG: Color = Color::Rgb(72, 24, 28);
 /// The same on a light terminal, where the text is dark.
-pub(super) const LIGHT_ADD_BG: Color = Color::Rgb(214, 244, 220);
-pub(super) const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
+pub(crate) const LIGHT_ADD_BG: Color = Color::Rgb(214, 244, 220);
+pub(crate) const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
 
-pub(super) fn grounds_for(light: bool) -> (Color, Color) {
+pub(crate) fn grounds_for(light: bool) -> (Color, Color) {
     if light { (LIGHT_ADD_BG, LIGHT_DEL_BG) } else { (ADD_BG, DEL_BG) }
 }
 
@@ -468,7 +468,7 @@ pub(super) fn light_ground() -> bool {
 
 /// Whether an OSC 11 answer ("…rgb:ffff/ffff/ffff…") names a light colour.
 #[cfg(any(unix, test))]
-pub(super) fn is_light(answer: &str) -> bool {
+pub(crate) fn is_light(answer: &str) -> bool {
     let Some(rgb) = answer.split("rgb:").nth(1) else { return false };
     let parts: Vec<f64> = rgb
         .split('/')
@@ -531,7 +531,7 @@ pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>
 /// (on a short terminal the keys were cut). Its blank rows go
 /// first, and where even one option and its "… more" do not fit, the
 /// question's later rows, a row saying so in their place, then the rule.
-pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
+pub(crate) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
     while lines.len() > h
         && let Some(b) = lines.iter().rposition(|l| l.1.is_none() && l.0.width() == 0)
     {
@@ -590,7 +590,7 @@ pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> V
 
 /// Splits `text` into lines at most `width` columns wide, breaking at
 /// spaces where it can.
-pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     wrap_mapped(text, width, |_, _| {})
 }
 

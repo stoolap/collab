@@ -537,7 +537,7 @@ fn keep_plan_request_cost() {
 fn successful_stream_cost() {
     let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
     let home = tempfile::tempdir().unwrap();
-    let mut feed = crate::tui::stream_cost_sink(home.path());
+    let mut feed = crate::app::stream_cost_sink(home.path());
     let store = db();
     let (url, _) = server(vec![Some(answer("One local response.")); n as usize + 1]);
     let mut login: Box<dyn Login> = if std::env::var_os("API").is_some() {

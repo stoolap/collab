@@ -192,7 +192,7 @@ fn known_reads_pass_in_a_protected_directory() {
         "check() { date -u; df -h /; }; check",
         "git archive -o /tmp/collab-rules-archive.tar HEAD",
         "git -C ../../main archive HEAD web",
-        "git archive --format=tar HEAD web src/tui/logo.svg | wc -c",
+        "git archive --format=tar HEAD web src/app/logo.svg | wc -c",
         "git -C ../../main archive --output=/tmp/old.tar HEAD web",
         "git clone --no-hardlinks --no-checkout . /tmp/collab-rules-clone",
         "mkdir -p /tmp/collab-rules-dir/mshots",

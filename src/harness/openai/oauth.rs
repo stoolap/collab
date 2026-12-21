@@ -545,7 +545,7 @@ p { margin: 0; }
 <body>
 <main>
 <div class="logo" aria-hidden="true">"#,
-    include_str!("../../tui/logo.svg"),
+    include_str!("../../app/logo.svg"),
     r#"</div>
 <h1>collab</h1>
 "#

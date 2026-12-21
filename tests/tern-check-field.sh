@@ -15,7 +15,7 @@ command=".sf-dock .sf-col.gap-sm > .sf-editor"
 main=".sf-dock .sf-tray-low > .sf-editor"
 cat > "$tmp/check-field.txt" <<EOF
 ready
-run "'$bin' --quiet --ignored --exact tui::tsp::session_tests::check_field_fixture"
+run "'$bin' --quiet --ignored --exact app::tsp::session_tests::check_field_fixture"
 wait 2500
 shot open
 click $command

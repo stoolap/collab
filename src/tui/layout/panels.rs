@@ -15,7 +15,7 @@
 //! Terminal panels that share the dock's frame and scrolling layout.
 
 use super::*;
-use crate::tui::member_command::Action;
+use crate::app::member_command::Action;
 
 impl TerminalApp {
     pub(super) fn draw_dock_panel(&self, f: &mut Frame, room: Rect) {

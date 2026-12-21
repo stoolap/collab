@@ -22,31 +22,31 @@ mod panels;
 
 /// What the terminal's frame keeps of its last draw.
 #[derive(Default)]
-pub(super) struct State {
+pub(crate) struct State {
     /// The terminal screen's buttons as last drawn: where each is and the
     /// message its click sends, as tern's do; the last drawn is on top.
-    pub(super) hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
+    pub(crate) hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
     pub(super) mouse: mouse::Mouse<tsp::Msg>,
     pub(super) mouse_revision: u64,
-    pub(super) input_selection: std::cell::RefCell<selection::Region>,
-    pub(super) stream_selection: std::cell::RefCell<selection::Region>,
-    pub(super) stream_ranges: std::cell::RefCell<Vec<selection::Range>>,
-    pub(super) overlay_selection: std::cell::RefCell<selection::Regions>,
+    pub(crate) input_selection: std::cell::RefCell<selection::Region>,
+    pub(crate) stream_selection: std::cell::RefCell<selection::Region>,
+    pub(crate) stream_ranges: std::cell::RefCell<Vec<selection::Range>>,
+    pub(crate) overlay_selection: std::cell::RefCell<selection::Regions>,
     pub(super) selection_clipboard: selection::Clipboard,
     input_breaks: std::cell::RefCell<Vec<crate::text::LineBreak>>,
     /// The / or @ list's first row shown, as last drawn: it moves only when
     /// the pick leaves the window.
     list_top: std::cell::Cell<usize>,
     /// The entry at the stream's end when last drawn. A click selects in place.
-    pub(super) view: std::cell::Cell<Option<usize>>,
+    pub(crate) view: std::cell::Cell<Option<usize>>,
 }
 
 impl TerminalApp {
-    pub(super) fn draw(&self, f: &mut Frame) {
+    pub(crate) fn draw(&self, f: &mut Frame) {
         self.draw_at(f, Instant::now());
     }
 
-    pub(super) fn draw_at(&self, f: &mut Frame, now: Instant) {
+    pub(crate) fn draw_at(&self, f: &mut Frame, now: Instant) {
         self.layout.hits.borrow_mut().clear();
         self.layout.overlay_selection.borrow_mut().start_frame();
         self.draw_main(f, now);
@@ -383,28 +383,6 @@ impl TerminalApp {
     }
 }
 
-impl App {
-    /// The open box scrolled `by` rows, never past its last line.
-    pub(super) fn scroll_detail(&mut self, by: isize) {
-        let end = self.navigation.detail_end.get();
-        if let Some((_, scroll)) = &mut self.detail {
-            *scroll = (*scroll).min(end).saturating_add_signed(by as i16).min(end);
-        }
-    }
-
-    /// The Work Tape's lanes moved `by` lanes, up for less than 0; its
-    /// draw keeps the last lane at the bottom.
-    pub(super) fn scroll_tape(&self, by: isize) {
-        let (top, fit) = self.navigation.tape_top.get();
-        self.navigation.tape_top.set((top.saturating_add_signed(by), fit));
-    }
-
-    /// The Work Tape's page for PgUp/PgDn: the lanes that fit, as drawn.
-    pub(super) fn tape_page(&self) -> isize {
-        self.navigation.tape_top.get().1.max(1) as isize
-    }
-}
-
 impl TerminalApp {
     /// tern's Work Tape over the screen: a lane per member, its calls as
     /// cells in time (yellow while one runs, red where one failed), then a
@@ -473,18 +451,6 @@ impl TerminalApp {
     }
 }
 
-impl App {
-    /// Tells the hub what each member is doing, for the others' `read`.
-    pub(super) fn publish(&self) {
-        for a in self.agents.iter().filter(|a| !a.removed) {
-            self.hub.set_doing(&a.name, &activity(a), a.doing_for());
-            self.hub.set_warm(&a.name, a.cache.map(|(t, ttl)| t + ttl));
-        }
-        let unread: Vec<i64> = self.unread.iter().map(|&i| self.entries[i].post).collect();
-        self.hub.set_unread(&unread);
-    }
-}
-
 impl TerminalApp {
     /// Each member, its dot and name ("⠋ alice"; its context only once it
     /// is 70% full; what it does is the dock's), then the group's spend and
@@ -493,7 +459,7 @@ impl TerminalApp {
     /// shell and subagent a member runs in the background. A click on a
     /// member or shell peeks at it, again closes the peek; on a subagent
     /// opens its steps.
-    pub(super) fn status_line(&self, area: Rect) -> Line<'_> {
+    pub(crate) fn status_line(&self, area: Rect) -> Line<'_> {
         let dim = Style::default().fg(Color::DarkGray);
         let shown: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
         let width = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
@@ -619,7 +585,7 @@ impl TerminalApp {
     /// Over the message line, only what waits on the person: an open poll
     /// and a branch ready to merge. The tasks members hold are Ctrl+T's,
     /// what each does the dock's.
-    pub(super) fn tasks_line(&self) -> Line<'_> {
+    pub(crate) fn tasks_line(&self) -> Line<'_> {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let ready = self.hub.ready();
@@ -744,7 +710,7 @@ impl TerminalApp {
     /// thinks the person writes next, newest first, for Tab one by one.
     /// Each line comes with its buttons: where each starts, how wide, what
     /// its click does, as tern's.
-    pub(super) fn queue_lines(&self, width: usize) -> Vec<Buttoned> {
+    pub(crate) fn queue_lines(&self, width: usize) -> Vec<Buttoned> {
         let dim = Style::default().fg(Color::DarkGray);
         let key = Style::default().fg(Color::Cyan);
         // a span, and a button when it does something
@@ -802,7 +768,7 @@ impl TerminalApp {
     /// branch (a click opens the Branch panel), whom the
     /// message goes to, each reference picked in its colour, the session's
     /// name last; at the right Stop all while a member works, else Send.
-    pub(super) fn composer_line(&self, width: usize) -> Buttoned {
+    pub(crate) fn composer_line(&self, width: usize) -> Buttoned {
         let dim = Style::default().fg(Color::DarkGray);
         // the status bar's, on the same line: the members and
         // the spend are the status line's, at the top
@@ -980,20 +946,5 @@ impl TerminalApp {
         if self.detail.is_none() {
             f.set_cursor_position(Position::new(area.x + 2 + cursor.0 as u16, area.y + (cursor.1 - top) as u16));
         }
-    }
-}
-
-impl App {
-    /// What a restart is at, if one is building, waiting or to be run.
-    pub(super) fn restart_label(&self) -> Option<String> {
-        if self.building {
-            return Some("⟳ Building".into());
-        }
-        if self.waiting {
-            let busy: Vec<String> =
-                self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).map(|a| format!("@{}", a.name)).collect();
-            return Some(format!("⟳ Restart waits for {}", busy.join(" ")));
-        }
-        self.review.stale.map(|s| format!("⟳ {s}"))
     }
 }

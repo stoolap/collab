@@ -21,7 +21,7 @@ impl TerminalApp {
         }
         false
     }
-    pub(super) fn handle_drawn(&mut self, ev: Ev) -> bool {
+    pub(crate) fn handle_drawn(&mut self, ev: Ev) -> bool {
         if let Ev::Mouse(pointer) = ev {
             return !self.close_screen.confirming && self.terminal_pointer(pointer);
         }
@@ -31,7 +31,7 @@ impl TerminalApp {
         }
     }
 
-    pub(super) fn handle(&mut self, ev: Ev) {
+    pub(crate) fn handle(&mut self, ev: Ev) {
         if let Some(ev) = self.local_event(ev) {
             self.app.handle(ev);
         }
@@ -119,7 +119,7 @@ impl TerminalApp {
 impl TerminalApp {
     /// Help's groups, in two columns when `width` holds them. Divide the
     /// wrapped body between groups, not between rows of a group.
-    pub(super) fn keys_lines(&self, width: usize) -> Vec<Line<'static>> {
+    pub(crate) fn keys_lines(&self, width: usize) -> Vec<Line<'static>> {
         let half = width / 2;
         let two = half >= 56;
         let column = if two { half - 2 } else { width };
@@ -207,7 +207,7 @@ impl TerminalApp {
     /// A click on the terminal screen: the button drawn last under it
     /// does what tern's click on it does.
     #[cfg(test)]
-    pub(super) fn click(&mut self, at: Position) {
+    pub(crate) fn click(&mut self, at: Position) {
         if let Some(m) = self.hit_at(at) {
             self.click_target(m);
         }
