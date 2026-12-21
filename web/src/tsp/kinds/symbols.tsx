@@ -2,13 +2,13 @@ import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
   Activity03Icon, Alert02Icon, ArrowDown01Icon, ArrowLeft01Icon, ArrowLeft02Icon, ArrowMoveDownRightIcon, ArrowRight01Icon, ArrowTurnBackwardIcon,
   ArrowUp01Icon, ArrowUpRight01Icon, BracesIcon, Brain02Icon, BubbleChatIcon, Cancel01Icon, CancelCircleIcon, CheckListIcon,
-  ChipIcon, CircleDotIcon, Clock01Icon, CornerUpRightIcon, ComputerTerminal01Icon, Copy01Icon, DashboardSpeed01Icon, DashboardSpeed02Icon, Download01Icon,
+  ChipIcon, CircleDotIcon, Clock01Icon, CornerUpRightIcon, ComputerIcon, ComputerTerminal01Icon, Copy01Icon, DashboardSpeed01Icon, DashboardSpeed02Icon, Download01Icon,
   File01Icon, File02Icon, FileAudioIcon, FileImageIcon, FileLockedIcon, FileManagementIcon, FilePlusIcon, FileScriptIcon,
   FileTerminalIcon, FileVideoIcon, FileZipIcon, FilterIcon, FilterRemoveIcon, Folder01Icon, FolderOpenIcon, GitBranchIcon, GitCommitIcon, GitCompareIcon,
   GitMergeIcon, GitPullRequestIcon, Globe02Icon, HelpCircleIcon, HistoryIcon, Image01Icon, InboxIcon, InformationCircleIcon, KeyboardIcon, LayoutTwoColumnIcon,
-  LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, MoreHorizontalIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
+  LeftToRightListBulletIcon, Link04Icon, MessagesSquareIcon, MinusSignIcon, Moon02Icon, MoreHorizontalIcon, Note01Icon, Notification03Icon, NotificationOff03Icon, PanelLeftCloseIcon, PanelLeftOpenIcon, PauseIcon, PencilEdit01Icon, PencilEdit02Icon, Plug01Icon,
   PlusSignIcon, PythonIcon, RepeatIcon, Search01Icon, SentIcon, ServerIcon, Settings01Icon, SidebarRightIcon, SlidersHorizontalIcon, SourceCodeIcon,
-  SparklesIcon, SquareLock02Icon, StarIcon, StopIcon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
+  SparklesIcon, SquareLock02Icon, StarIcon, StopIcon, Sun03Icon, TapeMeasureIcon, TerminalIcon, TextAlignJustifyCenterIcon, TextBoldIcon, TextItalicIcon, Tick02Icon,
   UserGroupIcon, UserIcon, ViewIcon, ZapIcon,
 } from "@hugeicons/core-free-icons";
 import { useBlob } from "../content/blobs";
@@ -21,6 +21,7 @@ const icons: Record<string, typeof Activity03Icon> = {
   "file-music": FileAudioIcon, "file-play": FileVideoIcon, "file-terminal": FileTerminalIcon,
   plug: Plug01Icon, python: PythonIcon, "square-terminal": ComputerTerminal01Icon, zap: ZapIcon,
   bell: Notification03Icon, "bell-off": NotificationOff03Icon, bold: TextBoldIcon, brain: Brain02Icon, branch: GitBranchIcon, check: Tick02Icon,
+  computer: ComputerIcon, "sun-03": Sun03Icon, "moon-02": Moon02Icon,
   chev: ArrowDown01Icon, "chevron-down": ArrowDown01Icon, "chevron-left": ArrowLeft01Icon, "chevron-right": ArrowRight01Icon, "chevron-up": ArrowUp01Icon,
   "circle-dot": CircleDotIcon, clock: Clock01Icon, code: SourceCodeIcon, columns: LayoutTwoColumnIcon, commit: GitCommitIcon, copy: Copy01Icon, cpu: ChipIcon,
   "corner-down-right": ArrowMoveDownRightIcon, diff: GitCompareIcon, download: Download01Icon, eye: ViewIcon, file: File01Icon, folder: Folder01Icon,

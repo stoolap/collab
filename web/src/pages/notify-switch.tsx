@@ -42,7 +42,7 @@ export function notifySwitch(notices: SystemNotices, enabled: () => void) {
     };
     return <button type="button" role="switch" aria-label="System notifications" aria-checked={on}
       aria-describedby={description} aria-disabled={disabled || undefined}
-      className={classes("cb-notify-switch", compact ? "cb-notify-head" : "cb-rail-item")} {...localButton(press)}
+      className={classes("cb-notify-switch", compact ? "cb-rail-head-item" : "cb-rail-item")} {...localButton(press)}
       onBlur={() => setFailed(undefined)}>
       <Icon name={on ? "bell" : "bell-off"} />
       {!compact && <><span className="cb-rail-label" aria-hidden="true">Notifications</span><span className="cb-rail-value" aria-hidden="true">{state}</span></>}

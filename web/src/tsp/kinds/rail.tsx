@@ -6,10 +6,11 @@ import { opener, returnFocus } from "../input/return-focus";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./sheet-motion";
 import { Icon } from "./symbols";
 
-type NotificationSwitch = ComponentType<{ compact?: boolean }>;
-export type RailOptions = { extras: string; name: string; logo: string; storageKey: string; notificationSwitch?: NotificationSwitch };
+type RailSwitch = ComponentType<{ compact?: boolean }>;
+type RailSwitches = { notificationSwitch?: RailSwitch; themeSwitch?: RailSwitch };
+export type RailOptions = RailSwitches & { extras: string; name: string; logo: string; storageKey: string };
 export const RailExtras = createContext<string | undefined>(undefined);
-export const NarrowNotificationSwitch = createContext<NotificationSwitch | undefined>(undefined);
+export const NarrowRailSwitches = createContext<RailSwitches | undefined>(undefined);
 type Entry = { key: string | RegExp; group: "doors" | "status" | "bottom"; label?: string; panel?: string; railIcon?: string; icon?: string; count?: boolean };
 const entries: readonly Entry[] = [
   { key: "folder", group: "doors", label: "Project files" },
@@ -191,10 +192,10 @@ export function Rail({ options, ids, item, version, expanded, canExpand, toggle 
 }) {
   const tip = useId();
   const { nav, peek, events } = usePeek(expanded);
-  const Switch = options.notificationSwitch;
+  const { notificationSwitch: Notifications, themeSwitch: Theme } = options;
   const grouped = (group: Entry["group"]) => entries.filter(entry => entry.group === group).flatMap(entry => {
     const children = ids.filter(id => matches(entry, keyOf(options.extras, id))).map(item);
-    return entry.key === "keys" && Switch ? [<Switch key="notifications" />, ...children] : children;
+    return entry.key === "keys" ? [Notifications && <Notifications key="notifications" />, Theme && <Theme key="theme" />, ...children] : children;
   });
   const name = expanded ? "Collapse toolbar" : peek && canExpand ? "Keep toolbar open" : "Expand toolbar";
   return <nav className="cb-rail" ref={nav} aria-label="Workspace tools" data-expanded={expanded || undefined} data-peek={peek || undefined}

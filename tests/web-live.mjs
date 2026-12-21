@@ -17,6 +17,7 @@ import { launchChromium, onInterrupt } from "../web/tools/chromium.mjs";
 import { pageFault } from "../web/tools/page-faults.mjs";
 import { verifyAttachments } from "./web-attachments.mjs";
 import { fakeNotifications, verifyNotifications } from "./web-notify.mjs";
+import { verifyThemeSwitch } from "./web-theme.mjs";
 
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
@@ -773,7 +774,9 @@ async function manualUpdates(baseline, live) {
   await key("Escape", 27);
   await until("Help panel closed", () => dom(`!${root}?.querySelector('[data-role="collab.view.overlay.hotkeys"]')`));
   assert(await dom(`${root}.activeElement === ${help}`), "Escape returns to the Help rail item");
+  await verifyThemeSwitch({ root, send, dom, click, key, until, shot });
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  const theme = `${root}.querySelector('.cb-theme-switch')`;
   const messages = `${root}?.querySelector('.cb-rail [data-id="dock.line.bar.extras.unread"]')`;
   const inbox = `${root}?.querySelector('.cb-overlay.side-right[data-id="layer.inbox"][data-beside]')`;
   await click(messages);
@@ -785,6 +788,11 @@ async function manualUpdates(baseline, live) {
     await shot(`web-rail-and-messages-${scheme}`);
   }
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+  await until("System follows the light system", () => dom(`${theme}.getAttribute('aria-label').includes('Change to Dark')`));
+  for (const choice of ["Dark", "Light", "System"]) {
+    await click(theme);
+    await until(`My Messages stays open with theme ${choice}`, () => dom(`Boolean(${inbox}) && ${theme}.getAttribute('aria-label').startsWith('Theme: ${choice}.')`));
+  }
   await key("Escape", 27);
   await until("Escape closes My Messages after a pointer click", () => dom(`!${inbox}`));
   assert(await dom(`${root}.activeElement?.matches('.cb-ime')`), "A pointer opener returns the keys to the composer");
@@ -845,10 +853,26 @@ async function manualUpdates(baseline, live) {
   await until("the member card is not taking Escape", () => dom(`!${root}?.querySelector('.cb-member-detail')`));
   await key("Escape", 27);
   await until("My Messages closes from the browser after reload", () => dom(`!${inbox}`));
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await until("the System theme is dark before restart", () => dom(`${theme}.getAttribute('aria-label').includes('Change to Light')`));
+  await dom(`${theme}.click()`);
+  await until("the manual theme is light", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === 'light'`));
+  await dom(`(() => {
+    const reconnect = document.querySelector('#reconnect');
+    const watch = new MutationObserver(() => {
+      if (!reconnect.open) return;
+      window.reconnectScheme = getComputedStyle(reconnect).colorScheme;
+      watch.disconnect();
+    });
+    watch.observe(reconnect, { attributeFilter: ['open'] });
+  })()`);
   const before = disconnects;
   ternSend("/restart");
   await until("restart closed the socket", () => disconnects > before);
-  await until("conversation after restart", () => has("Web smoke: permission denied."));
+  await until("the reconnect dialog opened", () => dom("window.reconnectScheme"));
+  assert.equal(await dom("window.reconnectScheme"), "light", "Reconnect uses the chosen theme under a dark system");
+  await until("conversation after restart", async () => await dom("!document.querySelector('#reconnect').open") && await has("Web smoke: permission denied."));
+  assert.equal(await dom(`${root}.querySelector('.cb-surface').dataset.theme`), "light", "The replacement surface keeps the theme");
   await favicon(url);
   assert(await dom("webCloseCodes.includes(4002)"), "A real /restart sends the restart reason and keeps the browser key");
   assert.deepEqual(traffic(), ["message", "deny"]);

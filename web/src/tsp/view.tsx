@@ -8,7 +8,7 @@ import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from ".
 import { FileViewHost, type FileViewOptions } from "./kinds/file-viewer";
 import { ImagePreview } from "./kinds/image-preview";
 import { panelWidths, resizePanel } from "./kinds/panel-resize";
-import { NarrowNotificationSwitch, Rail, RailExtras, readerRoom, useRailWidth, watchRailPanel, type RailOptions } from "./kinds/rail";
+import { NarrowRailSwitches, Rail, RailExtras, readerRoom, useRailWidth, watchRailPanel, type RailOptions } from "./kinds/rail";
 import { ScrollJump } from "./kinds/scroll-jump";
 import { reduceSheetMotion, sheetTiming, slideReader } from "./kinds/sheet-motion";
 import { composerPart } from "./parts";
@@ -396,9 +396,9 @@ export function SurfaceView({ store, scope, app, version, dark, fold, reveal, re
     style={toolbar.width ? { "--cb-rail-width": `${toolbar.width}px` } as CSSProperties : undefined}
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <RailExtras.Provider value={toolbar.width ? rail?.extras : undefined}>
-      <NarrowNotificationSwitch.Provider value={toolbar.width ? undefined : rail?.notificationSwitch}>
+      <NarrowRailSwitches.Provider value={toolbar.width ? undefined : rail}>
         {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}
-      </NarrowNotificationSwitch.Provider>
+      </NarrowRailSwitches.Provider>
     </RailExtras.Provider>
   </ImagePreview></div></ToastProvider></StoreContext.Provider>;
 

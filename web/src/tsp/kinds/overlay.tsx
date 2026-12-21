@@ -4,7 +4,7 @@ import { byData, classes, pick, plain, text, type NodeView, type Renderers } fro
 import { useStore } from "../view";
 import { DiffCounts } from "./diff";
 import { useNoticeCover } from "./notices";
-import { NarrowNotificationSwitch, railPanelIcon } from "./rail";
+import { NarrowRailSwitches, railPanelIcon } from "./rail";
 import { ReviewHead, TaskReviewLayout } from "./review";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
@@ -63,7 +63,8 @@ function place(root: HTMLElement, card: HTMLElement, anchor: Anchor, field: bool
 
 function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
-  const Switch = useContext(NarrowNotificationSwitch);
+  const switches = useContext(NarrowRailSwitches);
+  const Notifications = switches?.notificationSwitch, Theme = switches?.themeSwitch;
   const store = useStore();
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
@@ -143,7 +144,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     const keeps = (e: Event) => {
       const path = e.composedPath();
       if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open ||
-        n instanceof HTMLButtonElement && n.matches(".cb-main-jump, .cb-rail-toggle, .cb-notify-switch"))) return true;
+        n instanceof HTMLButtonElement && n.matches(".cb-main-jump, .cb-rail-toggle, .cb-notify-switch, .cb-theme-switch"))) return true;
       const dock = surface.querySelector(".cb-dock");
       return surface.dataset.sheet === "beside" && !!dock && path.includes(dock);
     };
@@ -200,7 +201,8 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
         {startId && <div className="cb-ov-start">{child(startId)}</div>}
         {title}
         <span className="cb-ov-meta">{spans(p.meta)}</span>
-        {Switch && help && <Switch compact />}
+        {help && Notifications && <Notifications compact />}
+        {help && Theme && <Theme compact />}
         {end}
       </div>}
       <div className="cb-ov-body">

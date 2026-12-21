@@ -11,6 +11,7 @@ import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
+import { ThemeSwitch } from "./theme-switch";
 import { connectionLogo, connectionPanel } from "./connection";
 import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
@@ -273,7 +274,7 @@ const link = liveLink(endpoint, saved, {
         if (shown()) placeNotice();
       } : undefined,
       rail: { extras: "dock.line.bar.extras", name: "collab", logo: "/assets/favicon.svg", storageKey: "collab-web.1 rail",
-        notificationSwitch: notifySwitch(notices, hideOffer) },
+        notificationSwitch: notifySwitch(notices, hideOffer), themeSwitch: ThemeSwitch },
       panelWidthKey: "collab-web.1 panel widths",
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       fileView: provider && { folder: projectFolderNode, provider },

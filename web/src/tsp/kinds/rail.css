@@ -54,7 +54,7 @@
 }
 .cb-rail-item > .ico { width: 16px; height: 16px; }
 .cb-rail-item:is(button:not(:disabled, [aria-disabled="true"]), [role="button"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
-.cb-rail .cb-rail-item:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.cb-rail .cb-rail-item:focus-visible, .cb-rail-head-item:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .cb-rail-item:disabled { opacity: .48; }
 .cb-rail .cb-rail-toggle { grid-area: 1 / 3; justify-content: center; width: 28px; min-height: 28px; padding: 0; }
 .cb-rail:not([data-expanded], [data-peek]) .cb-rail-toggle { grid-area: 1 / 1; justify-self: center; }
@@ -85,21 +85,21 @@
 .cb-rail-tip kbd { margin-inline-start: var(--theme-space-8); color: var(--theme-muted); }
 .cb-rail-tip-detail { display: block; color: var(--theme-muted); }
 .cb-rail-item:is(:hover, :focus-visible) > .cb-rail-tip { display: block; }
-.cb-notify-switch { font: inherit; }
+.cb-notify-switch, .cb-theme-switch { font: inherit; }
 .cb-notify-switch[aria-checked="false"] > .ico { color: var(--theme-muted); }
 .cb-notify-switch[aria-disabled="true"] > :not(.cb-rail-tip) { opacity: .48; }
-.cb-ov-head:has(> .cb-notify-head) { position: relative; overflow: visible; }
-.cb-notify-head {
+.cb-ov-head:has(> .cb-rail-head-item) { position: relative; overflow: visible; }
+.cb-rail-head-item {
   flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
   border: 0; border-radius: var(--theme-radius-small); color: inherit; background: transparent;
 }
-.cb-notify-head > .ico { width: 16px; height: 16px; }
-.cb-notify-head:not([aria-disabled="true"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
-.cb-notify-head > .cb-rail-tip {
+.cb-rail-head-item > .ico { width: 16px; height: 16px; }
+.cb-rail-head-item:not([aria-disabled="true"]):hover { background: var(--theme-hover-fill); cursor: pointer; }
+.cb-rail-head-item > .cb-rail-tip {
   position: absolute; inset: calc(100% + var(--theme-space-8)) var(--theme-space-14) auto auto;
   max-width: min(320px, calc(100% - 2 * var(--theme-space-14))); text-align: start; white-space: normal;
 }
-.cb-notify-head:is(:hover, :focus-visible) > .cb-rail-tip, .cb-notify-switch > .cb-rail-tip[data-notify-failed] { display: block; }
+.cb-rail-head-item:is(:hover, :focus-visible) > .cb-rail-tip, .cb-notify-switch > .cb-rail-tip[data-notify-failed] { display: block; }
 /* While the rail moves (rail.tsx useRailWidth), it keeps its open width under a moving clip, the words fade in or out
    and no tooltip shows. */
 .cb-rail[data-moving] { width: var(--cb-rail-open); }
