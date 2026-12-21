@@ -8829,11 +8829,11 @@ fn the_first_screen_is_a_welcome_until_something_is_said() {
     assert!(SHEET.contains("\n[data-role='collab.tip'] { animation-delay: 1.65s; }"));
     assert!(SHEET.contains("\n@media (prefers-reduced-motion: reduce) { [data-role='collab.welcome']"));
     // the logo's dots bloom from the centre out, the last at 980ms, while their group closes in
-    // from wider about the logo's centre, then it turns without end in steps
+    // from wider about the logo's centre, then the logo remains still
     assert!(SHEET.contains("\n[data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom"));
     assert!(SHEET.contains("\n[data-role='collab.logo'] g { transform-box: view-box; transform-origin: 36px 34px; animation: collab-gather"));
     assert!(SHEET.contains("\n[data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }"));
-    assert!(SHEET.contains("animation: collab-turn 60s steps(600) 1.5s infinite; }"));
+    assert!(!SHEET.contains("collab-turn"));
 }
 
 #[test]

@@ -253,11 +253,16 @@ export async function verifyImages(evaluate, capture, requests) {
     await imagesReady(evaluate, ".cb-img-svg", 2);
     const animated = await evaluate(`(() => {
       const root = document.querySelector('.tsp-surface').shadowRoot;
-      const logo = root.querySelector('[data-role="collab.logo"] circle');
+      const logo = root.querySelector('[data-role="collab.logo"] svg');
       const spin = root.querySelector('[data-role="collab.spin"] rect');
-      return [getComputedStyle(logo).animationName.includes('collab-bloom'), getComputedStyle(spin).animationName.includes('collab-pix')];
+      return {
+        bloom: getComputedStyle(logo.querySelector('circle')).animationName.endsWith('collab-bloom'),
+        gather: getComputedStyle(logo.querySelector('g')).animationName.endsWith('collab-gather'),
+        finite: logo.getAnimations({ subtree: true }).every(animation => Number.isFinite(animation.effect.getTiming().iterations)),
+        spinner: getComputedStyle(spin).animationName.endsWith('collab-pix'),
+      };
     })()`);
-    assert.deepEqual(animated, [true, true]);
+    assert.deepEqual(animated, { bloom: true, gather: true, finite: true, spinner: true });
     await evaluate("new Promise(resolve => setTimeout(resolve, 1500))");
     await capture(dark ? "image-brand-dark" : "image-brand");
   }
