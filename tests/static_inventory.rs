@@ -1,5 +1,9 @@
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use syn::visit::{self, Visit};
+
+#[path = "static_inventory/layers.rs"]
+mod layers;
 
 #[derive(Default)]
 struct Statics(Vec<String>);
@@ -19,32 +23,38 @@ impl<'ast> Visit<'ast> for Statics {
     }
 }
 
-fn collect(root: &Path, dir: &Path, found: &mut Vec<String>) {
+fn collect(root: &Path, dir: &Path, found: &mut Vec<String>, files: &mut BTreeMap<PathBuf, syn::File>) {
     for entry in std::fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
-            collect(root, &path, found);
+            collect(root, &path, found, files);
         } else if path.extension().is_some_and(|ext| ext == "rs") {
-            collect_file(root, &path, found);
+            let (relative, file) = collect_file(root, &path, found);
+            if relative.starts_with("src") {
+                files.insert(relative, file);
+            }
         }
     }
 }
 
-fn collect_file(root: &Path, path: &Path, found: &mut Vec<String>) {
+fn collect_file(root: &Path, path: &Path, found: &mut Vec<String>) -> (PathBuf, syn::File) {
     let source = std::fs::read_to_string(path).unwrap();
     let file = syn::parse_file(&source).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let mut items = Statics::default();
     items.visit_file(&file);
-    let relative = path.strip_prefix(root).unwrap().to_str().unwrap().replace('\\', "/");
-    found.extend(items.0.into_iter().map(|name| format!("{relative}:{name}")));
+    let relative = path.strip_prefix(root).unwrap();
+    let label = relative.to_str().unwrap().replace('\\', "/");
+    found.extend(items.0.into_iter().map(|name| format!("{label}:{name}")));
+    (relative.to_owned(), file)
 }
 
 #[test]
-fn project_statics_have_an_ownership_class() {
+fn project_source_matches_its_inventories() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found = Vec::new();
+    let mut files = BTreeMap::new();
     for dir in ["src", "desktop/src", "examples"] {
-        collect(root, &root.join(dir), &mut found);
+        collect(root, &root.join(dir), &mut found, &mut files);
     }
     for script in ["build.rs", "desktop/build.rs"] {
         collect_file(root, &root.join(script), &mut found);
@@ -60,6 +70,7 @@ fn project_statics_have_an_ownership_class() {
     let unclassified: Vec<_> = found.iter().filter(|name| !classified.contains(name)).collect();
     let removed: Vec<_> = classified.iter().filter(|name| !found.contains(name)).collect();
     assert_eq!(found, classified, "unclassified: {unclassified:?}; removed: {removed:?}");
+    layers::check(&files);
 }
 
 #[test]
