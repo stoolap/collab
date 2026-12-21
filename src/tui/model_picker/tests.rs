@@ -16,7 +16,7 @@ fn picker_uses_a_key_free_snapshot_of_three_hundred_models_with_full_ids() {
     server.join().unwrap();
     endpoint::set_tools(home.path(), "a", ID, Some(true)).unwrap();
     endpoint::set_tools(home.path(), "b", ID, Some(false)).unwrap();
-    let mut app = App::offline(&["alice"]);
+    let mut app = TerminalApp::offline(&["alice"]);
     app.read_others(home.path());
     endpoint::remove(home.path(), "a").unwrap();
     // Removing the file does not change a frame. Opening the picker anew reads it again.

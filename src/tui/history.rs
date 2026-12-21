@@ -121,7 +121,7 @@ impl App {
                 self.inbox_history.unread.retain(|post| present.contains(post));
             }
         }
-        self.layout.mouse.clear();
+        self.entry_revision = self.entry_revision.wrapping_add(1);
         let keep = |i: &mut usize| {
             moved(*i).is_some_and(|to| {
                 *i = to;

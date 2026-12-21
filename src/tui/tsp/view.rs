@@ -1361,7 +1361,7 @@ impl App {
         // and a click runs it; in Tern it takes the Keys seg's place, and the
         // browser's rail has room for both
         let restart = self.restart_label();
-        if let Some((r, _)) = &restart {
+        if let Some(r) = &restart {
             let mut seg =
                 ui::seg(r.trim_start_matches("⟳ ").to_owned()).key("restart").side(Side::Right).tone(Tone::Success).prop("icon", "repeat").prop("priority", 2);
             if !self.building && !self.waiting {

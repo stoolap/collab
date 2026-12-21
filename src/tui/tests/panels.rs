@@ -50,13 +50,15 @@ fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
     let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
     // a question: its hint has no review, Ctrl+R is the stream's search
     app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
-    app.read(Some(at(&app, 1)));
+    let first = at(&app, 1);
+    app.read(Some(first));
     assert!(!draw(&mut app).contains("Ctrl+R review"));
     app.key(ctrl_r);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.searching.is_some());
     app.searching = None;
     // a plan: its hint says Ctrl+R, which opens its Plan panel
-    app.read(Some(at(&app, 2)));
+    let second = at(&app, 2);
+    app.read(Some(second));
     assert!(draw(&mut app).contains("Ctrl+R review the plan"));
     app.key(ctrl_r);
     assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == at(&app, 2)));
@@ -64,7 +66,8 @@ fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
     assert!(s.contains("Enter notes a line") && !s.contains("Approve") && !s.contains("Send back"), "{s}");
     // at 80 columns the hint drops whole parts, Ctrl+R kept
     app.panel = Some((Panel::Inbox, 0));
-    app.read(Some(at(&app, 2)));
+    let second = at(&app, 2);
+    app.read(Some(second));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
@@ -469,7 +472,7 @@ fn an_ordinary_wake_cut_before_its_write_is_unread_after_restart() {
 
 #[test]
 fn stop_all_remains_clickable_beside_a_pending_question() {
-    let mut app = staged("question").unwrap();
+    let mut app = TerminalApp::new(staged("question").unwrap());
     let id = app.questions[0].id;
     app.agents[0].run_on(Box::new(Suggests(Default::default())));
     app.agents[0].status = Status::Working;

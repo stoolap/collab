@@ -1,3 +1,4 @@
+use super::TerminalApp as App;
 use super::startup::StatusMsg;
 use super::*;
 use member_types::TurnRetry::{Never, PlanLimit, ProviderText};
@@ -20,15 +21,37 @@ mod task_edit;
 mod terminal_hint;
 mod tern;
 
-pub(super) fn app() -> App {
+pub(super) fn app() -> TerminalApp {
     App::offline(&["alice"])
+}
+
+pub(super) fn core_app() -> super::App {
+    super::App::offline(&["alice"])
 }
 
 fn mouse_input(event: MouseEvent) -> Ev {
     Ev::Mouse(Pointer::from_terminal(event).unwrap())
 }
 
-fn measure_terminal_frame(app: &App) {
+#[test]
+fn trimming_history_cancels_a_held_terminal_hit() {
+    use crossterm::event::MouseButton::Left;
+    let mut app = app();
+    app.tern = false;
+    app.filter = Filter::Group;
+    app.entry("alice", Some(0), Kind::Text, "An old entry".into(), String::new());
+    app.layout.hits.borrow_mut().push((Rect::new(3, 4, 1, 1), tsp::Msg::ShowAll));
+    let mouse = |kind| mouse_input(MouseEvent { kind, column: 3, row: 4, modifiers: event::KeyModifiers::NONE });
+    app.handle_drawn(mouse(MouseEventKind::Down(Left)));
+    app.drop_oldest(1);
+    app.handle_drawn(mouse(MouseEventKind::Up(Left)));
+    assert!(matches!(app.filter, Filter::Group));
+    app.handle_drawn(mouse(MouseEventKind::Down(Left)));
+    app.handle_drawn(mouse(MouseEventKind::Up(Left)));
+    assert!(matches!(app.filter, Filter::All));
+}
+
+fn measure_terminal_frame(app: &TerminalApp) {
     use std::sync::atomic::Ordering::Relaxed;
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();

@@ -2,6 +2,36 @@
 
 use super::*;
 
+pub(super) struct TerminalApp {
+    pub(super) app: App,
+    pub(super) layout: layout::State,
+}
+
+impl TerminalApp {
+    pub(super) fn new(app: App) -> Self {
+        Self { app, layout: Default::default() }
+    }
+
+    #[cfg(test)]
+    pub(super) fn offline(names: &[&str]) -> Self {
+        Self::new(App::offline(names))
+    }
+}
+
+impl std::ops::Deref for TerminalApp {
+    type Target = App;
+
+    fn deref(&self) -> &App {
+        &self.app
+    }
+}
+
+impl std::ops::DerefMut for TerminalApp {
+    fn deref_mut(&mut self) -> &mut App {
+        &mut self.app
+    }
+}
+
 pub(super) const DRIVER: session::TerminalDriver = session::TerminalDriver {
     setup: setup::terminal::run,
     first_commit: nocommit::terminal::ask,
@@ -16,7 +46,8 @@ pub(super) const DRIVER: session::TerminalDriver = session::TerminalDriver {
     run,
 };
 
-fn run(app: &mut App, rx: Receiver<Ev>, server: &mut Option<server::Server>, forced: &mut bool) -> io::Result<()> {
+fn run(app: App, rx: Receiver<Ev>, server: &mut Option<server::Server>, forced: &mut bool) -> (App, io::Result<()>) {
+    let mut app = TerminalApp::new(app);
     let mut term = ratatui::init();
     // a paste arrives whole, not as keys that would send each line; a
     // click reaches the buttons, as tern's do (Shift+drag still
@@ -54,10 +85,10 @@ fn run(app: &mut App, rx: Receiver<Ev>, server: &mut Option<server::Server>, for
             }
         }
     }
-    result
+    (app.app, result)
 }
 
-impl App {
+impl TerminalApp {
     pub(super) fn close_term(
         &mut self,
         term: &mut ratatui::DefaultTerminal,

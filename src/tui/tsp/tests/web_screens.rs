@@ -1,6 +1,7 @@
 //! Capture the actual Tern views of a group with no running members.
 
 use super::*;
+use crate::tui::TerminalApp;
 use crate::tui::preview::staged;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -417,7 +418,7 @@ fn record_browser_work_permission(path: &Path) -> String {
 #[test]
 fn restored_citation_markers_do_not_show_in_tern_web_or_terminal() {
     let dir = tempfile::tempdir().unwrap();
-    let mut app = App::offline(&["astra"]);
+    let mut app = TerminalApp::offline(&["astra"]);
     let raw = concat!(
         "#35750’deki kaynak işaretlerini düzeltiyorum: çoklu görsel dönüşü ve paralel çağrılar **Function calling** belgesinde. ",
         "Yerleşik araçlar aynı paralel gruba giremiyor. \u{e200}cite\u{e202}turn250998search3\u{e201} ",
@@ -516,6 +517,7 @@ fn open_questions_use_existing_inbox_rows_in_all_three_frontends() {
     }
     app.panel = Some((Panel::Inbox, 0));
     app.tern = false;
+    let mut app = TerminalApp::new(app);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let terminal = crate::tui::preview::buffer_text(term.backend().buffer(), false);

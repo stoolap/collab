@@ -20,7 +20,7 @@ use crate::text::LineBreak;
 
 type Drawn = (Vec<Line<'static>>, Vec<term::Button>, bool);
 
-impl App {
+impl TerminalApp {
     pub(super) fn draw_stream(&self, f: &mut Frame, area: Rect) {
         let mut ranges = self.layout.stream_ranges.borrow_mut();
         let (lines, buttons, _) = self.stream_rows(area.height as usize, area.width as usize, &mut ranges);
@@ -38,7 +38,9 @@ impl App {
             self.hit(Rect { x: area.x + x, y: area.y + row as u16, width: w.min(area.width - x), height: 1 }, m);
         }
     }
+}
 
+impl App {
     /// Nothing said yet: the stream holds only collab's intro, so both
     /// screens show the welcome in its place; any other line, as /help's
     /// answer, ends it. A release's notes or an installed update do not:
@@ -73,7 +75,9 @@ impl App {
             "a message wakes everyone, @name only that member"
         }
     }
+}
 
+impl TerminalApp {
     /// The welcome as tern draws it, in the middle of the stream: Collab,
     /// the version, the members, a tip.
     fn welcome_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {

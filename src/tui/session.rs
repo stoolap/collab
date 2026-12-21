@@ -13,13 +13,15 @@ pub struct BrowserOptions {
     pub port: Option<u16>,
 }
 
+type RunTerminal = fn(App, Receiver<Ev>, &mut Option<server::Server>, &mut bool) -> (App, io::Result<()>);
+
 pub(super) struct TerminalDriver {
     pub setup: fn() -> io::Result<SetupDecision>,
     pub first_commit: fn(&Paths, FirstCommitMissing) -> io::Result<bool>,
     pub trust: fn(&Paths, TrustReview) -> io::Result<bool>,
     pub input: fn(Sender<Ev>) -> io::Result<bool>,
     pub title: fn(&str),
-    pub run: fn(&mut App, Receiver<Ev>, &mut Option<server::Server>, &mut bool) -> io::Result<()>,
+    pub run: RunTerminal,
 }
 
 enum Screen {
@@ -263,7 +265,8 @@ fn begin(
         tape: false,
         peek: None,
         panel_end: std::cell::Cell::new(0),
-        layout: Default::default(),
+        entry_revision: 0,
+        navigation: Default::default(),
         lift: std::cell::Cell::new(0),
         pick: 0,
         filter: Filter::All,
@@ -438,7 +441,9 @@ impl Started {
             app.surface.wire = wire.unwrap_or_default();
             app.run_tsp(session, rx, server, &mut forced, resume)
         } else if let Some(terminal) = terminal {
-            (terminal.run)(&mut app, rx, server, &mut forced)
+            let (returned, result) = (terminal.run)(app, rx, server, &mut forced);
+            app = returned;
+            result
         } else {
             Err(io::Error::other("No screen for the started session."))
         };

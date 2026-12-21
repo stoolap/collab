@@ -248,7 +248,7 @@ fn box_shows_a_long_edit_line_whole_and_scrolls_to_its_end() {
     app.sel = Some(app.entries.len() - 1);
     key(&mut app, KeyCode::Enter);
     term.draw(|f| app.draw(f)).unwrap();
-    let end = app.layout.detail_end.get();
+    let end = app.navigation.detail_end.get();
     assert!(end > 0 && end < 80, "{end}");
     for _ in 0..5 {
         key(&mut app, KeyCode::PageDown);

@@ -78,6 +78,7 @@ fn paper_kite_command_use_scene() {
     native.close().unwrap();
 
     app.tern = false;
+    let app = crate::tui::TerminalApp::new(app);
     let options = TerminalOptions { viewport: Viewport::Fixed(Rect::new(0, 0, 110, 38)) };
     let mut ansi = Vec::new();
     let mut term = ratatui::Terminal::with_options(CrosstermBackend::new(&mut ansi), options).unwrap();

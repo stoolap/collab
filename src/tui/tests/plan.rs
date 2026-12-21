@@ -792,7 +792,7 @@ fn a_replaced_poll_or_plan_does_not_take_the_previous_cards_keys() {
     app.key_at(back, second + Duration::from_millis(299));
     assert!(app.noting.is_none());
     app.key_at(back, second + Duration::from_millis(300));
-    assert!(app.noting.as_ref().is_some_and(|note| note.0 == App::PLAN_BACK));
+    assert!(app.noting.as_ref().is_some_and(|note| note.0 == super::super::App::PLAN_BACK));
 }
 
 #[test]

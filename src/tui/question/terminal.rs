@@ -1,6 +1,6 @@
 use super::*;
 
-impl App {
+impl TerminalApp {
     pub(in crate::tui) fn draw_question(&self, f: &mut Frame) {
         let Some(card) = self.terminal_question() else { return };
         let area = f.area();

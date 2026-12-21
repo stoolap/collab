@@ -65,7 +65,7 @@ impl App {
         }
         self.poll_at = (id, n - 1);
         if options[n - 1] == crate::runtime::hub::NONE {
-            return self.layout.poll_why = Some((id, String::new()));
+            return self.navigation.poll_why = Some((id, String::new()));
         }
         self.vote_now(id, n, "");
     }
@@ -88,7 +88,7 @@ impl App {
             Ok(voted) => {
                 // voted, the cards put off come back
                 if voted {
-                    self.layout.poll_why = None;
+                    self.navigation.poll_why = None;
                     self.put_off.clear();
                 }
                 self.info(out);
@@ -121,7 +121,7 @@ impl App {
                 head.push(Span::styled(format!(" {voted} voted  "), dim));
             }
         }
-        let why = self.layout.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
+        let why = self.navigation.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
         if let Some(why) = why {
             options[at] = format!("{} · why? {why}", options[at]);
         }
@@ -151,7 +151,7 @@ impl App {
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
-        let at = if self.layout.ask_at.0 == e.serial { self.layout.ask_at.1 } else { 0 };
+        let at = if self.navigation.ask_at.0 == e.serial { self.navigation.ask_at.1 } else { 0 };
         let answers = self.answers();
         let once_only = answers.len() < ANSWERS.len();
         // a panel or a search over it has the keys till Esc closes it
@@ -195,7 +195,9 @@ impl App {
             &ANSWERS
         }
     }
+}
 
+impl TerminalApp {
     /// The poll card (ballot_lines), each option's rows a click voting it
     /// (a Mac's Option is no Alt in most terminals), each tab
     /// a click going to its poll; the cursor after a why being written.
@@ -211,7 +213,7 @@ impl App {
             }
             x += s.width() as u16;
         }
-        let why = self.layout.poll_why.as_ref().is_some_and(|(w, _)| *w == id);
+        let why = self.navigation.poll_why.as_ref().is_some_and(|(w, _)| *w == id);
         let mut rows = Vec::new();
         let mut shown = None;
         for (y, (line, n)) in lines.into_iter().enumerate() {
@@ -440,7 +442,7 @@ impl App {
             let indent = &l[..l.len() - l.trim_start().len()];
             wrap(l.trim_start(), width.saturating_sub(indent.chars().count()).max(1)).into_iter().map(|r| format!("{indent}{r}")).collect()
         };
-        let back = self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK);
+        let back = self.noting.as_ref().is_some_and(|n| n.0 == App::PLAN_BACK);
         let mut lines = Vec::new();
         let (mut at, mut end) = (0, 0);
         for (n, text) in tsp::plan_rows(&e.detail).into_iter().enumerate() {
@@ -477,7 +479,7 @@ impl App {
         let foot_lines = match self.noting {
             Some((noted, _)) => {
                 let (before, after) = self.input.text().split_at(self.input.cursor());
-                let (label, keys) = match noted == Self::PLAN_BACK {
+                let (label, keys) = match noted == App::PLAN_BACK {
                     true => ("✎ why it goes back: ".to_owned(), "Enter sends it back · Esc cancels"),
                     false => (format!("✎ line {}: ", noted + 1), "Enter adds the note · Esc drops it"),
                 };
@@ -521,7 +523,9 @@ impl App {
         };
         self.paint_panel(f, foot_area, foot_lines, None, 0, false);
     }
+}
 
+impl App {
     /// The Branch panel's rows, as tern's picker lists them: the members'
     /// branches (what each works on, ahead and behind, edited, ready), the
     /// main checkout's last commits (whose, which task, how long ago; "N
@@ -617,7 +621,9 @@ impl App {
         }
         rows
     }
+}
 
+impl TerminalApp {
     /// The Branch panel, as tern's picker: the rows at the left, the picked
     /// one's change file by file (or a pull request's summary) at the
     /// right, `scroll` lines down; m merges a branch that waits.
@@ -700,7 +706,9 @@ impl App {
         self.panel_end.set(end);
         self.paint_panel(f, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), lines, None, scroll.min(end), false);
     }
+}
 
+impl App {
     /// Where the terminal's Members window opens: on the model the member
     /// picked in it runs on; tern's keeps 0. Each opening reads the kept
     /// sign-in once, for its rows; a frame reads none.
@@ -713,7 +721,9 @@ impl App {
         let on = a.and_then(|a| a.model.as_deref()).unwrap_or("default");
         self.picker_at(on)
     }
+}
 
+impl TerminalApp {
     /// Member `a` in full: what it does and for how long, its context,
     /// spend and branch, and the tasks it holds or reviews on `board`;
     /// the facts a line each when one line of `width` holds them not.

@@ -1,5 +1,5 @@
 use super::*;
-use crate::tui::tests::app;
+use crate::tui::tests::core_app as app;
 use std::cell::RefCell;
 use std::rc::Rc;
 use tern_sdk::term::Terminal;

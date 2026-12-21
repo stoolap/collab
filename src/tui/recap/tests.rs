@@ -29,7 +29,7 @@ fn recaps(app: &App) -> Vec<String> {
 /// A group with news for the person: task 5 merged, task 1 claimed by
 /// alice, a plan waiting for the person's verdict.
 fn news() -> App {
-    let mut app = super::super::tests::app();
+    let mut app = super::super::tests::core_app();
     say(&mut app, "robin", "@alice go on");
     app.titles.insert(5, "Fix the lexer".into());
     merged(&mut app, 5);
@@ -181,7 +181,7 @@ fn a_restart_s_replayed_news_arms_no_recap() {
 /// other input after it.
 #[test]
 fn the_terminal_loop_draws_the_recap_when_its_wait_ends() {
-    let mut app = news();
+    let mut app = TerminalApp::new(news());
     end(&mut app);
     app.recap.idle = Duration::from_millis(50);
     let (tx, rx) = mpsc::channel();

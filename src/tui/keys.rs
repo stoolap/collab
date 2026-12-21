@@ -128,7 +128,7 @@ impl App {
         // message begun "1." as the ask comes allows nothing
         if let Some(&ix) = self.asks.front() {
             let serial = self.entries[ix].serial;
-            let at = if self.layout.ask_at.0 == serial { self.layout.ask_at.1 } else { 0 };
+            let at = if self.navigation.ask_at.0 == serial { self.navigation.ask_at.1 } else { 0 };
             let answers = self.answers();
             let n = answers.len();
             let decision = Decision::Ask(serial);
@@ -140,9 +140,9 @@ impl App {
                 return true;
             }
             match k.code {
-                KeyCode::Up => self.layout.ask_at = (serial, (at + n - 1) % n),
-                KeyCode::Down => self.layout.ask_at = (serial, (at + 1) % n),
-                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => self.layout.ask_at = (serial, (c as u8 - b'1') as usize),
+                KeyCode::Up => self.navigation.ask_at = (serial, (at + n - 1) % n),
+                KeyCode::Down => self.navigation.ask_at = (serial, (at + 1) % n),
+                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => self.navigation.ask_at = (serial, (c as u8 - b'1') as usize),
                 KeyCode::Enter => self.answer(answers[at].1, answers[at].2),
                 KeyCode::Esc => self.answer(false, false),
                 _ => return false,
@@ -171,7 +171,7 @@ impl App {
             } {
                 return true;
             }
-            if let Some((w, mut why)) = self.layout.poll_why.take()
+            if let Some((w, mut why)) = self.navigation.poll_why.take()
                 && w == id
             {
                 match k.code {
@@ -184,7 +184,7 @@ impl App {
                     KeyCode::Esc | KeyCode::Up | KeyCode::Down => return true,
                     _ => {}
                 }
-                self.layout.poll_why = Some((w, why));
+                self.navigation.poll_why = Some((w, why));
                 return true;
             }
             match k.code {
@@ -624,7 +624,9 @@ impl App {
         })
         .collect()
     }
+}
 
+impl TerminalApp {
     /// A click on the terminal screen: the button drawn last under it
     /// does what tern's click on it does.
     #[cfg(test)]
@@ -636,6 +638,10 @@ impl App {
 
     pub(super) fn terminal_pointer(&mut self, pointer: Pointer) -> bool {
         let event = pointer.to_terminal();
+        if self.layout.mouse_revision != self.entry_revision {
+            self.layout.mouse.clear();
+            self.layout.mouse_revision = self.entry_revision;
+        }
         if self.tern {
             self.layout.mouse.clear();
             return false;
@@ -699,7 +705,9 @@ impl App {
             self.sel = Some(i);
         }
     }
+}
 
+impl App {
     /// Who the message being written goes to, as the rule above it says:
     /// none for a command.
     pub(super) fn recipients(&self) -> Option<String> {

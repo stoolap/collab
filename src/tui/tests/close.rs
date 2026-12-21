@@ -476,7 +476,7 @@ fn terminal_takes_stop_at_once_before_and_amid_quiet_progress_ticks() {
         app.agents[0].since = Some(Instant::now());
         app.agents[0].request_state = Some((Instant::now(), RequestState::Progress));
         let flag = Arc::new(AtomicBool::new(false));
-        app.commands.side_runs.push(SideWork { name: app.agents[0].name.clone(), stop: flag.clone(), thread: thread::spawn(|| ()) });
+        app.app.commands.side_runs.push(SideWork { name: app.app.agents[0].name.clone(), stop: flag.clone(), thread: thread::spawn(|| ()) });
         let (tx, rx) = mpsc::channel();
         let (ready, first_frame) = mpsc::channel();
         let stopped = flag.clone();

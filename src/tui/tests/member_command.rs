@@ -97,7 +97,7 @@ fn stop_picker_keeps_enter_away_from_a_pending_permission() {
 
 #[test]
 fn stop_picker_keeps_enter_away_from_a_pending_question() {
-    let mut app = preview::staged("question").unwrap();
+    let mut app = TerminalApp::new(preview::staged("question").unwrap());
     app.agents[0].run_on(Box::new(Suggests(Default::default())));
     app.agents[0].status = Status::Working;
     app.submit("/stop");

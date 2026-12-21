@@ -136,7 +136,9 @@ impl App {
         };
         self.submit_text(&format!("{command} @{name}"), false);
     }
+}
 
+impl TerminalApp {
     pub(super) fn draw_member_command(&self, frame: &mut Frame, room: Rect, at: usize) {
         let Some(pick) = &self.member_command else { return };
         let (title, keys) = match pick.action {

@@ -86,6 +86,7 @@ fn both_lists_say_what_a_row_waits_for_in_place_of_new() {
     // the one ordinary row unread, as before
     assert_eq!(list.matches(r#"{"t":"new","s":"warning"}"#).count(), 1, "{list}");
     app.tern = false;
+    let app = TerminalApp::new(app);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let text = super::super::super::buffer_text(term.backend().buffer(), false);
@@ -112,6 +113,7 @@ fn waiting_inbox_fixture() {
     app.panel = Some((Panel::Inbox, 0));
     if std::env::var_os("COLLAB_INBOX_TERM").is_some() {
         app.tern = false;
+        let app = TerminalApp::new(app);
         crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
         let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
         term.clear().unwrap();
@@ -278,7 +280,7 @@ fn ask(app: &mut App, task: i64) -> usize {
 
 /// The row the screen shows picked: Tern's selected key, or the line
 /// under the terminal's ›.
-fn picked(app: &App) -> usize {
+fn picked(app: &TerminalApp) -> usize {
     let rows = app.inbox();
     assert!(matches!(app.panel, Some((Panel::Inbox, _))), "no list");
     if app.tern {
@@ -298,7 +300,8 @@ fn picked(app: &App) -> usize {
 fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
     use crate::tui::key::{KeyCode, KeyEvent, KeyModifiers};
     for tern in [true, false] {
-        let (mut app, [plan, review, _]) = waiting_scene(2);
+        let (app, [plan, review, _]) = waiting_scene(2);
+        let mut app = TerminalApp::new(app);
         app.tern = tern;
         let key = |app: &mut App, code: KeyCode| app.key(KeyEvent::from(code));
         app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
@@ -320,7 +323,8 @@ fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
         assert_eq!(app.reading, Some(shown), "tern {tern}");
         key(&mut app, KeyCode::Esc);
         // a click opens its row; Back picks it where it is now
-        app.on_msg(Msg::Entry(app.entries[plan].serial, EntryAction::Read));
+        let serial = app.entries[plan].serial;
+        app.on_msg(Msg::Entry(serial, EntryAction::Read));
         assert_eq!(app.reading, Some(plan), "tern {tern}");
         ask(&mut app, 11);
         app.on_msg(Msg::Read(None));
@@ -332,7 +336,8 @@ fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
 fn the_pick_and_enter_stay_on_the_last_row_when_the_list_shrinks_under_it() {
     use crate::tui::key::{KeyCode, KeyEvent, KeyModifiers};
     for (tern, then) in [(true, KeyCode::Enter), (true, KeyCode::Up), (false, KeyCode::Enter), (false, KeyCode::Up)] {
-        let (mut app, [plan, ..]) = waiting_scene(2);
+        let (app, [plan, ..]) = waiting_scene(2);
+        let mut app = TerminalApp::new(app);
         app.tern = tern;
         app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         for _ in 0..4 {
@@ -342,7 +347,8 @@ fn the_pick_and_enter_stay_on_the_last_row_when_the_list_shrinks_under_it() {
         assert_eq!(picked(&app), last, "tern {tern}");
         // the plan cancelled in another window: its row goes, the list is
         // one shorter than the pick
-        app.show_closed_plan(app.entries[plan].post, crate::store::PlanStep::Cancelled);
+        let post = app.entries[plan].post;
+        app.show_closed_plan(post, crate::store::PlanStep::Cancelled);
         assert_eq!(app.inbox().len(), 4, "tern {tern}");
         assert_eq!(picked(&app), last, "tern {tern}");
         app.key(KeyEvent::from(then));
@@ -526,6 +532,7 @@ fn only_a_member_s_latest_plan_waits_after_a_restart() {
         resumed.tern = false;
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         resumed.panel = Some((Panel::Inbox, 0));
+        let resumed = TerminalApp::new(resumed);
         term.draw(|f| resumed.draw(f)).unwrap();
         let text = super::super::super::buffer_text(term.backend().buffer(), false);
         let heads: Vec<&str> = text.lines().filter(|l| l.contains("  needs ")).map(str::trim).collect();

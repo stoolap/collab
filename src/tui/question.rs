@@ -323,6 +323,8 @@ mod tests {
     use super::*;
     use crate::runtime::hub::Ask;
 
+    use super::TerminalApp as App;
+
     fn card(app: &mut App) -> (i64, std::sync::mpsc::Receiver<crate::runtime::hub::Posted>) {
         let questions = serde_json::from_str::<Vec<_>>(include_str!("question-example.json")).unwrap();
         open(app, questions)

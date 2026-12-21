@@ -327,7 +327,7 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     app.submit("/spend");
     assert_eq!(app.spend.codex_read, None);
     let week = member_types::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
-    app.take_codex_limits(app.picker.sign_who.clone(), Some(vec![week]));
+    app.app.take_codex_limits(app.app.picker.sign_who.clone(), Some(vec![week]));
     assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
     // Spend shows it alone; with a OpenAI answer's, that one only
     assert_eq!(shown_limits(&app.limits).count(), 1);
@@ -1634,23 +1634,23 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     app.sign_stamp.2 = true;
     app.crew = Some("ann".into());
     app.agents[0].carry(&[(90.29, 10_000)], None);
-    let ledger = &app.hub.api_spend;
+    let ledger = &app.app.hub.api_spend;
     ledger.record("ann", Total { api: Estimate::count("gpt-5.4", 1, [300_000, 290_000, 1000], 300_000), plan_requests: 1, tokens: [300_000, 290_000, 1000] });
     ledger.record("bob", Total { api: Estimate::count("unknown", 1, [100, 0, 10], 100), plan_requests: 0, tokens: [100, 0, 10] });
     let epoch = ledger.select_api(true);
     let mut report = ApiLimits::default();
     report.requests.remaining = Some(17);
     ledger.report(ledger.capture(epoch, "ann").unwrap(), "ann", "gpt-5.4", report);
-    app.limits.push(member_types::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.91, resets: 0, status: "allowed".into() });
+    app.app.limits.push(member_types::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.91, resets: 0, status: "allowed".into() });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 40)).unwrap();
     let mut draw = |app: &App| {
         term.draw(|f| app.draw(f)).unwrap();
         buffer_text(term.backend().buffer(), false)
     };
-    app.panel = Some((Panel::Members, 0));
+    app.app.panel = Some((Panel::Members, 0));
     let members = draw(&app);
     assert!(members.contains("· API") && !members.contains("ChatGPT usage"), "{members}");
-    app.panel = Some((Panel::Spend, 0));
+    app.app.panel = Some((Panel::Spend, 0));
     let text = draw(&app);
     for want in ["│OpenAI   ", "OpenAI API · at least $0.11", " $0.11 API", "API · price unknown", "17 left", "long-context surcharge"] {
         assert!(text.contains(want), "{want}: {text}");

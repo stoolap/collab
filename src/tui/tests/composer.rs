@@ -609,9 +609,9 @@ fn suggestions_expire_for_paused_recipients_and_new_turns() {
     app.pause(true);
     suggest(&mut app, 0, "old");
     suggest(&mut app, 1, "other member");
-    app.posted(Posted {
+    app.app.posted(Posted {
         id: 1,
-        author: app.opts.human.clone(),
+        author: app.app.opts.human.clone(),
         kind: "say".into(),
         body: "@alice wait".into(),
         mentions: vec!["alice".into()],
@@ -637,7 +637,14 @@ fn suggestions_expire_for_paused_recipients_and_new_turns() {
     suggest(&mut app, 0, "during context read");
     assert_eq!(suggestion_texts(&app), ["@bob other member", "@alice during context read"]);
     app.pause(true);
-    app.posted(Posted { id: 2, author: app.opts.human.clone(), kind: "say".into(), body: "Everyone wait".into(), mentions: vec![], about: Default::default() });
+    app.app.posted(Posted {
+        id: 2,
+        author: app.app.opts.human.clone(),
+        kind: "say".into(),
+        body: "Everyone wait".into(),
+        mentions: vec![],
+        about: Default::default(),
+    });
     assert!(app.ghosts.is_empty());
 }
 

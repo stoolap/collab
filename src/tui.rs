@@ -90,6 +90,7 @@ mod spend;
 mod startup;
 mod stream;
 mod term;
+mod terminal_events;
 mod terminal_input;
 mod terminal_session;
 mod testrun;
@@ -113,6 +114,7 @@ use startup::*;
 use terminal_input::read_keys;
 #[cfg(test)]
 use terminal_input::read_keys_using;
+use terminal_session::TerminalApp;
 pub use tsp::WebScreenInbox;
 
 /// Run the CLI session. Use the terminal when Tern or headless Web is not active.
@@ -830,7 +832,9 @@ struct App {
     /// How far the open panel scrolls, as last drawn: its wrapped lines
     /// past its height.
     panel_end: std::cell::Cell<u16>,
-    layout: layout::State,
+    /// Changes when history moves entry indexes.
+    entry_revision: u64,
+    navigation: Navigation,
     /// How many rows the wheel has lifted the stream above that entry's
     /// end; kept under the stream's top where drawn.
     lift: std::cell::Cell<usize>,
@@ -997,6 +1001,18 @@ struct App {
     project_control: Option<Control>,
     /// What the embedding app's status keeps between event batches.
     status_feed: session::StatusFeed,
+}
+
+#[derive(Default)]
+struct Navigation {
+    /// How far an entry's open box scrolls.
+    detail_end: std::cell::Cell<u16>,
+    /// First visible Work Tape lane and number of lanes that fit.
+    tape_top: std::cell::Cell<(usize, usize)>,
+    /// Poll and draft reason for its None of these row.
+    poll_why: Option<(i64, String)>,
+    /// Permission request serial and selected answer.
+    ask_at: (u64, usize),
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -1391,7 +1407,7 @@ fn first_line(text: &str) -> String {
 /// members running: a review sees a change to the screen without starting
 /// the group. `color` keeps the styles as ANSI escapes.
 pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<String> {
-    let mut app = staged(scene)?;
+    let mut app = TerminalApp::new(staged(scene)?);
     // a still picture shows the welcome's logo bloomed
     for e in &mut app.entries {
         e.since -= Duration::from_secs(2);
@@ -1417,6 +1433,7 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
         let _keep = tx;
         return app.run_tsp(session, rx, &mut None, &mut false, None);
     }
+    let mut app = TerminalApp::new(app);
     let mut term = ratatui::init();
     let capture = mouse::capture();
     let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);

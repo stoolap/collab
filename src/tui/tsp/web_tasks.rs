@@ -718,7 +718,7 @@ mod tests {
     #[test]
     fn web_tasks_review_and_export_run_the_existing_commands() {
         for (approve, expected) in [(true, "done"), (false, "claimed")] {
-            let mut app = crate::tui::tests::app();
+            let mut app = crate::tui::tests::core_app();
             app.surface.browser = true;
             app.tern = true;
             let human = app.opts.human.clone();

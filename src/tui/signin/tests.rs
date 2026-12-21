@@ -1,7 +1,8 @@
 use super::*;
+use crate::tui::TerminalApp as App;
 use crate::{
     runtime::member::AgentEvent,
-    tui::{App, Ev, tsp::Msg},
+    tui::{Ev, tsp::Msg},
 };
 
 #[test]

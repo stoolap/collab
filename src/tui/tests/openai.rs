@@ -373,8 +373,8 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
         (app.paths, app.hub) = (paths(), hub.clone());
         app.opts.model = Some("codex/gpt-6.2-sol".into());
         (app.agents[0].session, app.agents[1].session) = (Some("t1".into()), Some("t2".into()));
-        for a in &mut app.agents {
-            super::kept_pick(a, &app.paths, app.opts.model.as_deref());
+        for a in &mut app.app.agents {
+            super::kept_pick(a, &app.app.paths, app.app.opts.model.as_deref());
         }
         app
     };
@@ -539,8 +539,8 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     let start = || {
         let mut app = App::offline(&["ann", "bob"]);
         app.paths = paths();
-        for a in &mut app.agents {
-            super::kept_pick(a, &app.paths, None);
+        for a in &mut app.app.agents {
+            super::kept_pick(a, &app.app.paths, None);
         }
         app.move_to_openai();
         app

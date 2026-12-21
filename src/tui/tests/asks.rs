@@ -12,7 +12,8 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     }
     let mut child = reader.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_state(child, stdin, "mover", moves.clone(), app.hub.personal_mcp.clone()).unwrap()));
+    app.app.agents[0]
+        .run_on(Box::new(crate::harness::claude::Claude::with_state(child, stdin, "mover", moves.clone(), app.app.hub.personal_mcp.clone()).unwrap()));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
     // Claude Code 2.1.340's request, as a probe got it
     // the hook's mode comes in decision_reason (rules::MOVE_ASK)
@@ -68,7 +69,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     assert!(!allowed("toolu_tui_6", &input));
     // so does a mode change
     ask(&mut app, "q7", "toolu_tui_7", "auto");
-    app.agents[0].leave_plan(&app.opts).unwrap();
+    app.app.agents[0].leave_plan(&app.app.opts).unwrap();
     assert!(!allowed("toolu_tui_7", &input));
     // an answer that comes after a /stop allows nothing
     app.opts.permission_mode = Some("default".into());
@@ -102,7 +103,8 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
         Err(e) => panic!("writing to the exited process: {e}"),
     });
     assert!(closed, "the exited process's pipe still had a reader after 100 ms");
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_state(gone, stdin, "mover", moves.clone(), app.hub.personal_mcp.clone()).unwrap()));
+    app.app.agents[0]
+        .run_on(Box::new(crate::harness::claude::Claude::with_state(gone, stdin, "mover", moves.clone(), app.app.hub.personal_mcp.clone()).unwrap()));
     ask(&mut app, "q10", "toolu_tui_10", "auto");
     // the answer goes on Claude's stdin thread: its failed write withdraws
     // the allowance there, after ask returns

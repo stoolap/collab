@@ -1,9 +1,9 @@
-use super::super::tests::app;
+use super::super::tests::core_app as app;
 use super::review::in_review;
 use super::tape::task_lanes;
 use super::*;
 use crate::runtime::member::TurnRetry::{Never, ProviderText};
-use crate::tui::{AgentEvent, Value};
+use crate::tui::{AgentEvent, TerminalApp, Value};
 
 pub(super) mod targets;
 mod waiting;
@@ -548,7 +548,7 @@ fn only_the_empty_composer_shows_the_tab_suggestion() {
 
 #[test]
 fn suggestions_show_the_newest_three_with_full_activation_text() {
-    let mut app = App::offline(&["ann", "bob", "carol", "dave", "erin", "fern", "gail"]);
+    let mut app = TerminalApp::offline(&["ann", "bob", "carol", "dave", "erin", "fern", "gail"]);
     app.surface.cols = 52;
     let text = "再🙂".repeat(30) + " ending";
     for i in 0..5 {
@@ -601,7 +601,7 @@ fn suggestion_scene_cost() {
     use std::sync::atomic::Ordering::Relaxed;
 
     let names = ["ann", "bob", "carol"];
-    let mut app = App::offline(&names);
+    let mut app = TerminalApp::offline(&names);
     app.tern = std::env::var_os("SUGGEST_TERMINAL").is_none();
     app.entry("robin", None, Kind::Mine, "Review the example".into(), String::new());
     let count: usize = std::env::var("SUGGEST_COUNT").map_or(3, |n| n.parse().unwrap());
@@ -901,7 +901,8 @@ fn hidden_key_edit_fixture() {
 }
 
 /// Shows `app` in Tern, or in the terminal for 12 s with COLLAB_EDIT_TERM.
-fn show_edit(mut app: App) {
+fn show_edit(app: App) {
+    let mut app = TerminalApp::new(app);
     if std::env::var_os("COLLAB_EDIT_TERM").is_some() {
         crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
         let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
@@ -1166,7 +1167,7 @@ fn a_request_state_draws_only_when_it_changes_the_wait_label() {
 #[test]
 fn waiting_member_fake_retry_is_screen_only_and_omits_response_secrets() {
     use crate::harness::openai::turn::tests::{RETRY_FIXTURE_SECRETS, fake_busy_retry};
-    let mut app = waiting_member_app();
+    let mut app = TerminalApp::new(waiting_member_app());
     let event = fake_busy_retry();
     let entries = app.entries.len();
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1195,7 +1196,7 @@ fn waiting_member_fake_retry_is_screen_only_and_omits_response_secrets() {
 #[ignore = "run in a Tern pane or a terminal pane"]
 fn waiting_member_fixture() {
     use crate::runtime::member::RequestState;
-    let mut app = waiting_member_app();
+    let mut app = TerminalApp::new(waiting_member_app());
     app.tern = std::env::var_os("WAIT_TERMINAL").is_none();
     let now = Instant::now();
     match std::env::var("WAIT_SCENE").as_deref() {
@@ -1229,7 +1230,7 @@ fn waiting_member_fixture() {
 fn waiting_member_cost() {
     use std::sync::atomic::Ordering::Relaxed;
 
-    let mut app = App::offline(&["alice", "bob"]);
+    let mut app = TerminalApp::offline(&["alice", "bob"]);
     let mode = std::env::var("WAIT_COST").unwrap_or_default();
     app.tern = mode == "tern";
     app.agents[0].status = Status::Working;
@@ -1266,7 +1267,7 @@ fn permission_frame_cost() {
     use crate::tui::{AgentEvent, Value};
     use std::sync::atomic::Ordering::Relaxed;
 
-    let mut app = App::offline(&["alice"]);
+    let mut app = TerminalApp::offline(&["alice"]);
     app.tern = std::env::var_os("APPROVAL_TERN").is_some();
     app.agent_event(
         0,
@@ -1598,7 +1599,7 @@ fn approval_card_shot_fixture() {
     use std::io::Write as _;
 
     let n = std::env::var("APPROVAL_CASE").unwrap().parse::<usize>().unwrap();
-    let mut app = App::offline(&["alice"]);
+    let mut app = TerminalApp::offline(&["alice"]);
     app.tern = std::env::var_os("APPROVAL_TERN").is_some();
     show_approval(&mut app, &approval_cases()[n]);
     let _surface = if app.tern {
@@ -1725,7 +1726,7 @@ fn a_members_notice_after_a_failed_call_is_a_reply_in_the_tern_stream() {
 fn retry_and_mcp_notices_between_tools_stay_visible_in_both_streams() {
     use crate::runtime::member::AgentEvent;
 
-    let mut app = App::offline(&["alice"]);
+    let mut app = TerminalApp::offline(&["alice"]);
     let call = |app: &mut App, id: &str, file: &str| {
         let input = serde_json::json!({"file_path": file, "old_string": "a", "new_string": "b"});
         app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Edit".into(), input });
@@ -1763,7 +1764,7 @@ fn retry_and_mcp_notices_between_tools_stay_visible_in_both_streams() {
 #[test]
 fn retry_and_warning_follow_the_member_filter_in_both_frontends() {
     use crate::runtime::member::AgentEvent;
-    let mut app = App::offline(&["alice", "bob"]);
+    let mut app = TerminalApp::offline(&["alice", "bob"]);
     for (member, marker) in [(0, "FIRST"), (1, "OTHER")] {
         app.agent_event(member, AgentEvent::RequestRetry(format!("{marker}: Retry after attempt 1")));
         app.agent_event(member, AgentEvent::Notice(format!("{marker}: service warning")));
@@ -2296,7 +2297,7 @@ fn view_cost() {
 #[ignore]
 fn tray_cost() {
     use std::sync::atomic::Ordering::Relaxed;
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     // DB=file:///copy: a copy of a group's database, its metrics and turns
     // read as collab reads them
     if let Ok(dsn) = std::env::var("DB") {
@@ -2394,7 +2395,7 @@ fn tray_cost() {
 #[ignore]
 fn context_panel_cost() {
     use std::sync::atomic::Ordering::Relaxed;
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     for name in ["bob", "carol"] {
         app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
     }
@@ -2561,7 +2562,7 @@ fn model_pickers_cost() {
     unsafe { std::env::set_var("COLLAB_HOME", home.path()) };
     // a test's list is read from its own home, not the environment's
     crate::harness::openai::models::HOME.set(Some(home.path().to_owned()));
-    let app = app();
+    let app = TerminalApp::new(app());
     let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
     let part: Option<usize> = std::env::var("PART").ok().and_then(|p| p.parse().ok());
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
@@ -2598,16 +2599,17 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     use crate::harness::openai::oauth::{sign_in_fake, sign_out_fake};
     let home = tempfile::tempdir().unwrap();
     models::HOME.set(Some(home.path().to_owned()));
-    let mut app = app();
+    let app = app();
     let area = ratatui::layout::Rect::new(0, 0, 160, 45);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
     // where each shows it: tern's two pickers, the terminal's two, the
     // /spawn usage in tern's stream and in the terminal's; then whether the
     // four pickers list the plan's model
-    let mut offered = |app: &mut App| {
+    let mut app = TerminalApp::new(app);
+    let mut offered = |app: &mut TerminalApp| {
         let button = Provider::Codex.button();
         let row = "openai/gpt-6.2-sol";
-        (app.panel, app.tern) = (None, false);
+        (app.app.panel, app.app.tern) = (None, false);
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
         let (mut shown, mut marks) = (Vec::new(), Vec::new());
         for json in [app.model_picker(0).to_json().to_string(), app.members_picker().to_json().to_string()] {
@@ -2912,7 +2914,7 @@ fn a_receipt_comes_back_the_same_after_a_restart() {
     for (ix, _) in resumed.entries.iter().enumerate().filter(|(_, e)| e.topic == "receipt") {
         assert!(resumed.node(ix, false, false).to_json().to_string().contains(crate::tui::TURN_ENDED));
     }
-    let lines = resumed.stream_lines(12, 100);
+    let lines = TerminalApp::new(resumed).stream_lines(12, 100);
     assert_eq!(lines.iter().filter(|row| row.spans.iter().any(|s| s.content == crate::tui::TURN_ENDED)).count(), 2);
 }
 
@@ -2958,6 +2960,7 @@ fn turn_receipt_cost() {
         return;
     }
     turn(&mut app, 0);
+    let app = TerminalApp::new(app);
     let ix = app.entries.iter().rposition(|e| e.topic.starts_with("receipt")).unwrap();
     let (t, before) = (Instant::now(), counts());
     for _ in 0..n {
@@ -2995,7 +2998,7 @@ fn the_board_lists_the_last_tasks_done_under_finished() {
 
 #[test]
 fn task_groups_show_open_parts_before_closed_parts() {
-    let mut app = App::offline(&["alice", "bob"]);
+    let mut app = TerminalApp::offline(&["alice", "bob"]);
     app.hub.write(|s| {
         let mut text = String::new();
         s.add_task(1, "Parser", "robin", None, None).unwrap();
@@ -3112,7 +3115,7 @@ const PR_WAIT_LABELS: [&str; 3] = ["waits for PR #71 to merge", "PR #72 closed w
 
 #[test]
 fn pr_wait_states_are_projected_on_all_boards_and_refresh_on_reopen() {
-    let mut app = pr_wait_scene(true);
+    let mut app = TerminalApp::new(pr_wait_scene(true));
     let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 32)).unwrap();
     terminal.draw(|f| app.draw(f)).unwrap();
     let terminal = super::super::buffer_text(terminal.backend().buffer(), false);
@@ -3161,7 +3164,7 @@ fn pr_wait_states_are_projected_on_all_boards_and_refresh_on_reopen() {
 #[test]
 #[ignore = "capture PR waits in a terminal or Tern pane"]
 fn pr_wait_fixture() {
-    let mut app = pr_wait_scene(true);
+    let mut app = TerminalApp::new(pr_wait_scene(true));
     if std::env::var_os("COLLAB_PR_WAIT_TERMINAL").is_some() {
         let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
         term.clear().unwrap();
@@ -3176,7 +3179,8 @@ fn pr_wait_fixture() {
 
 #[test]
 fn answered_task_waits_show_the_reply_and_author_on_all_boards() {
-    let (mut app, reply) = held_task_wait_scene();
+    let (app, reply) = held_task_wait_scene();
+    let mut app = TerminalApp::new(app);
     let note = format!("Reply #{reply} received; waits for @alice to release");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 32)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -3210,7 +3214,8 @@ fn answered_task_waits_show_the_reply_and_author_on_all_boards() {
 #[test]
 #[ignore = "capture the answered wait in a Tern pane"]
 fn held_task_wait_fixture() {
-    let (mut app, _) = held_task_wait_scene();
+    let (app, _) = held_task_wait_scene();
+    let mut app = TerminalApp::new(app);
     if std::env::var_os("COLLAB_TASK_WAIT_TERMINAL").is_some() {
         let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
         term.clear().unwrap();
@@ -3225,7 +3230,8 @@ fn held_task_wait_fixture() {
 
 #[test]
 fn task_waits_show_on_both_boards_and_disappear_only_for_the_right_reply() {
-    let (mut app, question) = task_wait_scene();
+    let (app, question) = task_wait_scene();
+    let mut app = TerminalApp::new(app);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let text = super::super::buffer_text(term.backend().buffer(), false);
@@ -3272,7 +3278,8 @@ fn task_waits_answer_the_old_question_from_both_inboxes() {
 #[test]
 #[ignore = "capture in Tern or a terminal"]
 fn task_wait_fixture() {
-    let (mut app, question) = task_wait_scene();
+    let (app, question) = task_wait_scene();
+    let mut app = TerminalApp::new(app);
     if std::env::var_os("COLLAB_WAIT_TERM").is_some() {
         crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
         let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
@@ -3396,7 +3403,7 @@ fn help_arrows_choose_a_section_without_recalling_history() {
 
 #[test]
 fn spend_thresholds_include_antigravity_context_history() {
-    let mut app = App::offline(&["alice", "olga", "gemini"]);
+    let mut app = TerminalApp::offline(&["alice", "olga", "gemini"]);
     app.agents[0].contexts.extend([100_000, 30_000]);
     app.agents[1].harness = crate::harness::Kind::OpenAi;
     app.agents[1].contexts.extend([60_000, 120_000, 80_000]);
@@ -3522,17 +3529,17 @@ fn spend_context_menu_keeps_colors_and_picks_only_charted_members() {
 
 #[test]
 fn clicking_the_terminal_context_legend_filters_the_plot_and_its_scale() {
-    let mut app = App::offline(&["alice", "bob", "gemini", "carol"]);
+    let mut app = TerminalApp::offline(&["alice", "bob", "gemini", "carol"]);
     for (a, c) in app.agents.iter_mut().zip([50_000, 300_000, 20_000, 240_000]) {
         a.contexts.push(c);
     }
     app.panel = Some((Panel::Spend, 0));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(42, 25)).unwrap();
-    let draw = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &App| {
+    let draw = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &TerminalApp| {
         term.draw(|f| app.draw(f)).unwrap();
         super::super::buffer_text(term.backend().buffer(), false)
     };
-    let click = |screen: &str, name: &str, app: &mut App| {
+    let click = |screen: &str, name: &str, app: &mut TerminalApp| {
         let (y, x) = screen.lines().enumerate().find_map(|(y, s)| s.find(name).map(|x| (y, s[..x].chars().count()))).expect("visible legend name");
         app.click(ratatui::layout::Position::new(x as u16, y as u16));
     };
@@ -3564,7 +3571,7 @@ fn the_terminal_context_chart_draws_one_sample_once_and_keeps_every_key() {
     assert_eq!(dots, 1);
 
     // a narrow terminal wraps the legend: the last member's key stays
-    let mut app = App::offline(&["alice", "olga", "gemini"]);
+    let mut app = TerminalApp::offline(&["alice", "olga", "gemini"]);
     for (a, c) in app.agents.iter_mut().zip([30_000, 80_000, 20_000]) {
         a.contexts.push(c);
     }
@@ -3585,7 +3592,7 @@ fn the_terminal_context_chart_draws_one_sample_once_and_keeps_every_key() {
 fn spend_contexts_frame() {
     use std::sync::atomic::Ordering::Relaxed;
 
-    let mut app = App::offline(&["alice", "olga", "gemini"]);
+    let mut app = TerminalApp::offline(&["alice", "olga", "gemini"]);
     app.agents[1].harness = crate::harness::Kind::OpenAi;
     app.agents[2].harness = crate::harness::Kind::Antigravity;
     for (i, a) in app.agents.iter_mut().enumerate() {
@@ -5970,7 +5977,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
 #[test]
 fn a_limit_past_its_reset_is_said_to_be_old_and_faded() {
     use crate::runtime::member::{AgentEvent, Limit};
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     let past = chrono::Local::now().timestamp() - 60;
@@ -6202,7 +6209,7 @@ fn native_tool_cards_and_folded_words_show_on_the_screen() {
 
 #[test]
 fn closing_notes_only_fold_when_long_in_both_front_ends() {
-    let mut app = App::offline(&["ann", "bob"]);
+    let mut app = TerminalApp::offline(&["ann", "bob"]);
     let add = |app: &mut App, who, agent, kind, text: &str, fold| {
         let i = app.entry(who, Some(agent), kind, text.into(), String::new());
         app.entries[i].fold = fold;
@@ -6296,7 +6303,7 @@ fn browser_closing_notes_head_their_own_messages() {
 
 #[test]
 fn closing_note_task_reference_is_not_a_markdown_heading() {
-    let mut app = App::offline(&["ann"]);
+    let mut app = TerminalApp::offline(&["ann"]);
     let text = "#1497 tamamlandı.";
     let i = app.entry("ann", Some(0), Kind::Text, text.into(), String::new());
     app.entries[i].fold = true;
@@ -6316,7 +6323,7 @@ fn closing_note_task_reference_is_not_a_markdown_heading() {
 
 #[test]
 fn the_closing_note_cutoff_counts_visible_columns_not_pane_width() {
-    let mut app = App::offline(&["ann"]);
+    let mut app = TerminalApp::offline(&["ann"]);
     let i = app.entry("ann", Some(0), Kind::Text, "漢".repeat(32), String::new());
     app.entries[i].fold = true;
     for cols in [42, 100] {
@@ -7795,6 +7802,7 @@ fn tern_member_priority_fixture() {
         mixed_tray()
     };
     if std::env::var_os("TRAY_TERMINAL_FIXTURE").is_some() {
+        let app = TerminalApp::new(app);
         crossterm::terminal::enable_raw_mode().unwrap();
         let mut terminal = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
         terminal.draw(|f| app.draw(f)).unwrap();
@@ -8153,6 +8161,7 @@ fn only_a_waiting_plan_offers_a_verdict_in_the_stream_and_inbox() {
     app.reading = None;
     // the terminal's Review under each, the same
     app.tern = false;
+    let app = TerminalApp::new(app);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = crate::tui::buffer_text(term.backend().buffer(), false);
@@ -8163,14 +8172,15 @@ fn only_a_waiting_plan_offers_a_verdict_in_the_stream_and_inbox() {
 
 #[test]
 fn a_plan_not_waiting_for_the_person_accepts_notes_but_not_a_verdict() {
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     app.tern = true;
     let about = crate::store::About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
     let id = app.hub.post_about("alice", "plan", "Test the lexer.", &about).unwrap();
     let plan = app.entry("alice", None, Kind::Post { to_me: true }, "[plan] @robin Test the lexer.".into(), "Test the lexer.".into());
     app.entries[plan].post = id;
-    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
-    app.on_msg(Msg::PlanBack(app.entries[plan].serial));
+    let serial = app.entries[plan].serial;
+    app.on_msg(Msg::PlanApprove(serial));
+    app.on_msg(Msg::PlanBack(serial));
     assert!(app.panel.is_none());
 
     app.open_plan(plan);
@@ -8409,10 +8419,11 @@ fn a_reviewed_plan_still_offers_approval_after_restart_without_a_reply() {
     assert!(resumed.replay());
     let after = plan_inbox_view(&mut resumed, id);
     assert!(after.contains(r#""allow":"Approve""#), "after restart: {after}");
-    assert_terminal_plan_review(&mut resumed, id);
+    assert_terminal_plan_review(resumed, id);
 }
 
-fn assert_terminal_plan_review(app: &mut App, id: i64) {
+fn assert_terminal_plan_review(app: App, id: i64) {
+    let mut app = TerminalApp::new(app);
     let i = app.entries.iter().position(|e| e.post == id).unwrap();
     assert!(app.plan_waiting(i));
     app.tern = false;
@@ -8432,7 +8443,7 @@ fn a_chat_reply_does_not_answer_the_plan() {
     draw_plan_posts(&mut app, 1);
     let view = plan_inbox_view(&mut app, id);
     assert!(view.contains("Başla kankam") && view.contains(r#""allow":"Approve""#), "{view}");
-    assert_terminal_plan_review(&mut app, id);
+    assert_terminal_plan_review(app, id);
 }
 
 #[test]
@@ -8633,7 +8644,7 @@ fn tern_address_key_cost() {
 #[test]
 #[ignore = "capture in a Tern pane"]
 fn tern_address_fixture() {
-    let mut app = App::offline(&["alice", "bob"]);
+    let mut app = TerminalApp::offline(&["alice", "bob"]);
     app.tern = std::env::var_os("ADDRESS_TERMINAL").is_none();
     app.agents[0].status = if std::env::var_os("ADDRESS_WORKING").is_some() { Status::Working } else { Status::Idle };
     app.entry("alice", Some(0), Kind::Text, "The draft stays here until you send it.".into(), String::new());
@@ -8728,7 +8739,7 @@ fn the_spend_sheet_keeps_totals_off_both_footers() {
     use crate::harness::openai::pricing::Total;
     use ratatui::layout::Rect;
     use unicode_width::UnicodeWidthStr;
-    let mut app = App::offline(&["alice", "bob", "carol"]);
+    let mut app = TerminalApp::offline(&["alice", "bob", "carol"]);
     app.agents[0].on_turn_end(Some(0.0), 0);
     app.agents[1].carry(&[(90.29, 0)], Some(90.29));
     app.agents[1].harness = crate::harness::Kind::OpenAi;
@@ -9375,6 +9386,7 @@ fn a_restarted_openai_member_s_saved_share_renders_in_both_cards() {
         let card = tray_card(a, None, "").to_json().to_string();
         assert!(card.contains(r#""k":"meter""#) && card.contains(&format!(r#""label":"{share}""#)), "{card}");
         after.peek = Some("test".into());
+        let after = TerminalApp::new(after);
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         term.draw(|f| after.draw(f)).unwrap();
         let text = super::super::buffer_text(term.backend().buffer(), false);
@@ -9390,7 +9402,7 @@ fn a_restarted_openai_member_s_saved_share_renders_in_both_cards() {
 #[test]
 #[ignore]
 fn tray_model_names_shot() {
-    let mut app = App::offline(&["astra", "claude", "openai"]);
+    let mut app = TerminalApp::offline(&["astra", "claude", "openai"]);
     app.tern = true;
     // A pane with few reported columns can still have wide tray cards.
     app.surface.cols = 72;
@@ -9439,7 +9451,7 @@ fn tray_billing_shot() {
     let plan = std::env::var_os("PLAN").is_some();
     let narrow = std::env::var_os("NARROW").is_some();
     let waiting = std::env::var_os("API_WAIT").is_some();
-    let mut app = App::offline(&["astra", "bob"]);
+    let mut app = TerminalApp::offline(&["astra", "bob"]);
     app.tern = true;
     app.entry("robin", None, Kind::Mine, "Check the member card.".into(), String::new());
     let a = &mut app.agents[0];
@@ -9687,6 +9699,7 @@ fn background_fifo_does_not_block_cards_or_peeks() {
         app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text });
         assert!(app.job_reader.is_some());
         app.peek = Some("alice/b1".into());
+        let app = TerminalApp::new(app);
         let dock = app.view().regions()[1].unwrap().to_json().to_string();
         assert!(dock.contains("Watch tests") && dock.contains("no output yet"), "{dock}");
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
@@ -9778,7 +9791,7 @@ fn background_progress_before_counts(command: &str, log: &str) {
     use crate::runtime::member::AgentEvent;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shell.output");
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     let (tx, rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
@@ -9786,7 +9799,7 @@ fn background_progress_before_counts(command: &str, log: &str) {
     start_background_job(&mut app, "run", command, &path);
     start_background_job(&mut app, "serve", "serve-docs", &dir.path().join("serve.output"));
 
-    let check_row = |app: &App| {
+    let check_row = |app: &TerminalApp| {
         let view = app.view();
         let jobs = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role") == Some(&serde_json::json!("omp.hud.jobs")));
         let rows = jobs.expect(command).to_json();
@@ -9821,7 +9834,7 @@ fn background_progress_before_counts(command: &str, log: &str) {
 fn background_progress_rows_share_counters_and_open_the_job_in_both_views() {
     use crate::tui::job_output::Readout;
 
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let jobs = [("first", "Earlier test"), ("ci", "Watch release CI"), ("test", "Run tests"), ("plain", "Serve")];
     app.agent_event(0, AgentEvent::Jobs(jobs.into_iter().map(|(id, name)| (id.into(), name.into())).collect()));
@@ -10225,7 +10238,7 @@ fn completed_tools_without_a_duration_do_not_keep_counting() {
 #[test]
 fn an_observed_search_wait_is_shared_by_both_front_ends_but_not_saved() {
     use crate::runtime::member::ApiAttempt;
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
     let i = app.entries.len();
     let end = Instant::now();
@@ -11353,7 +11366,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     // "console" is "none" with a Console (API) login
     let draw = |sources: [&str; 2]| {
         use crate::store::Paid;
-        let mut app = staged("spend").unwrap();
+        let mut app = TerminalApp::new(staged("spend").unwrap());
         for (i, source) in [0, 2].into_iter().zip(sources) {
             let (source, login) = match source {
                 "console" => ("none", Paid::Api),
@@ -11423,7 +11436,7 @@ fn spend_puts_each_provider_under_its_heading() {
     use crate::harness::openai::pricing::{Estimate, Total};
     // claude and bob are Claude Code members, alice an OpenAI one
     let draw = |api: bool, claude_key: bool, alice: crate::harness::Kind| {
-        let mut app = staged("spend").unwrap();
+        let mut app = TerminalApp::new(staged("spend").unwrap());
         app.agents[1].harness = alice;
         let source = if claude_key { "ANTHROPIC_API_KEY" } else { "none" };
         for i in [0, 2] {
@@ -11463,7 +11476,7 @@ fn spend_puts_each_provider_under_its_heading() {
 #[test]
 fn claude_names_its_fable_weekly_limit_in_both_views_and_the_warning() {
     use crate::runtime::member::{AgentEvent, Init};
-    let mut app = App::offline(&["ann"]);
+    let mut app = TerminalApp::offline(&["ann"]);
     app.agents[0].init = Some(Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     let events = crate::harness::claude::events(serde_json::json!({
@@ -11520,7 +11533,7 @@ fn fake_agy(app: &mut App, dir: &std::path::Path, body: &str) {
 #[cfg(unix)]
 #[test]
 fn antigravity_spend_reuses_recent_quota_and_shares_quota_and_tokens() {
-    let mut app = App::offline(&["gemini"]);
+    let mut app = TerminalApp::offline(&["gemini"]);
     let dir = tempfile::tempdir().unwrap();
     fake_agy(&mut app, dir.path(), "cat quota.json");
     std::fs::write(dir.path().join("quota.json"), include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
@@ -11741,7 +11754,7 @@ fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
     use crate::harness::Kind;
     use crate::runtime::member::AgentEvent;
 
-    let mut app = App::offline(&["alex", "idle"]);
+    let mut app = TerminalApp::offline(&["alex", "idle"]);
     let dir = tempfile::tempdir().unwrap();
     fake_agy(&mut app, dir.path(), "cat quota.json");
     std::fs::write(dir.path().join("quota.json"), include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
@@ -11781,7 +11794,7 @@ fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
     app.submit("/spend");
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
     let line = "12K in, 7K cached, 900 out in all recorded turns";
-    let views = |app: &App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
+    let views = |app: &TerminalApp, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
         term.draw(|f| app.draw(f)).unwrap();
         let text = super::super::buffer_text(term.backend().buffer(), false);
         let tern = serde_json::Value::Array(app.spend().into_iter().map(|n| n.to_json()).collect()).to_string();
@@ -11809,7 +11822,7 @@ fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
 #[test]
 #[ignore]
 fn spend_token_rows_shot() {
-    let mut app = App::offline(&["carbon", "astra"]);
+    let mut app = TerminalApp::offline(&["carbon", "astra"]);
     app.tern = true;
     let [carbon, astra] = &mut app.agents[..] else { unreachable!() };
     carbon.harness = crate::harness::Kind::Antigravity;
@@ -11992,7 +12005,7 @@ fn mixed_spend_frame() {
 fn antigravity_spend_frame() {
     use std::sync::atomic::Ordering::Relaxed;
 
-    let mut app = App::offline(&["alice", "gemini"]);
+    let mut app = TerminalApp::offline(&["alice", "gemini"]);
     app.agents[0].init = Some(crate::runtime::member::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     app.limits = vec![crate::runtime::member::Limit { name: "five_hour".into(), used: 0.42, resets: 1_893_574_800, status: String::new() }];
@@ -12160,7 +12173,7 @@ fn tern_pickers_show_preloaded_antigravity_models_on_first_frame_and_send_zero_b
 #[ignore]
 fn mcp_card_frame_cost() {
     use std::sync::atomic::Ordering::Relaxed;
-    let mut app = crate::tui::staged("mcp-ask").unwrap();
+    let mut app = TerminalApp::new(crate::tui::staged("mcp-ask").unwrap());
     app.tern = std::env::var_os("TERN_UI").is_some();
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut draw = || {
@@ -12273,13 +12286,13 @@ fn keys_for_a_withdrawn_approval_do_not_answer_the_next_card() {
         (true, KeyCode::Char('a'), KeyModifiers::CONTROL, Approval::Always),
         (true, KeyCode::Char('n'), KeyModifiers::CONTROL, Approval::Deny),
     ] {
-        let mut app = app();
+        let mut app = TerminalApp::new(app());
         app.tern = tern;
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         let first = decision_ask(&mut app, "first");
         let second = decision_ask(&mut app, "second");
         let now = Instant::now();
-        let mut draw = |app: &App, now| {
+        let mut draw = |app: &TerminalApp, now| {
             if tern {
                 drop(app.view_at(now));
             } else {
@@ -12315,7 +12328,7 @@ fn keys_for_a_withdrawn_approval_do_not_answer_the_next_card() {
 
 #[test]
 fn choosing_deny_on_a_new_terminal_card_is_not_lost_before_enter() {
-    let mut app = app();
+    let mut app = TerminalApp::new(app());
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     let answer = decision_ask(&mut app, "first");
     let now = Instant::now();

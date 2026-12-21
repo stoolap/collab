@@ -23,33 +23,25 @@ mod panels;
 /// What the terminal's frame keeps of its last draw.
 #[derive(Default)]
 pub(super) struct State {
-    /// The Work Tape's first lane shown and how many fit, as it was last
-    /// drawn: ↑↓, PgUp/PgDn and the wheel move the first.
-    tape_top: std::cell::Cell<(usize, usize)>,
     /// The terminal screen's buttons as last drawn: where each is and the
     /// message its click sends, as tern's do; the last drawn is on top.
     pub(super) hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
     pub(super) mouse: mouse::Mouse<tsp::Msg>,
+    pub(super) mouse_revision: u64,
     pub(super) input_selection: std::cell::RefCell<selection::Region>,
     pub(super) stream_selection: std::cell::RefCell<selection::Region>,
     pub(super) stream_ranges: std::cell::RefCell<Vec<selection::Range>>,
     pub(super) overlay_selection: std::cell::RefCell<selection::Regions>,
     pub(super) selection_clipboard: selection::Clipboard,
     input_breaks: std::cell::RefCell<Vec<crate::text::LineBreak>>,
-    /// How far an entry's open box scrolls, as last drawn.
-    pub(super) detail_end: std::cell::Cell<u16>,
     /// The / or @ list's first row shown, as last drawn: it moves only when
     /// the pick leaves the window.
     list_top: std::cell::Cell<usize>,
     /// The entry at the stream's end when last drawn. A click selects in place.
     pub(super) view: std::cell::Cell<Option<usize>>,
-    /// The poll and the reason being written for its None of these row.
-    pub(super) poll_why: Option<(i64, String)>,
-    /// The permission ask's serial and the answer marked with ❯.
-    pub(super) ask_at: (u64, usize),
 }
 
-impl App {
+impl TerminalApp {
     pub(super) fn draw(&self, f: &mut Frame) {
         self.draw_at(f, Instant::now());
     }
@@ -338,7 +330,7 @@ impl App {
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
             let area = Rect { height: area.height.min(need), ..area };
             let end = need.saturating_sub(area.height);
-            self.layout.detail_end.set(end);
+            self.navigation.detail_end.set(end);
             f.render_widget(Clear, area);
             f.render_widget(p.scroll((scroll.min(end), 0)), area);
             let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
@@ -389,10 +381,12 @@ impl App {
             }
         }
     }
+}
 
+impl App {
     /// The open box scrolled `by` rows, never past its last line.
     pub(super) fn scroll_detail(&mut self, by: isize) {
-        let end = self.layout.detail_end.get();
+        let end = self.navigation.detail_end.get();
         if let Some((_, scroll)) = &mut self.detail {
             *scroll = (*scroll).min(end).saturating_add_signed(by as i16).min(end);
         }
@@ -401,15 +395,17 @@ impl App {
     /// The Work Tape's lanes moved `by` lanes, up for less than 0; its
     /// draw keeps the last lane at the bottom.
     pub(super) fn scroll_tape(&self, by: isize) {
-        let (top, fit) = self.layout.tape_top.get();
-        self.layout.tape_top.set((top.saturating_add_signed(by), fit));
+        let (top, fit) = self.navigation.tape_top.get();
+        self.navigation.tape_top.set((top.saturating_add_signed(by), fit));
     }
 
     /// The Work Tape's page for PgUp/PgDn: the lanes that fit, as drawn.
     pub(super) fn tape_page(&self) -> isize {
-        self.layout.tape_top.get().1.max(1) as isize
+        self.navigation.tape_top.get().1.max(1) as isize
     }
+}
 
+impl TerminalApp {
     /// tern's Work Tape over the screen: a lane per member, its calls as
     /// cells in time (yellow while one runs, red where one failed), then a
     /// lane per task with its stages; under each its state, what it says
@@ -423,8 +419,8 @@ impl App {
         // the lanes that fit under the borders and the time row, two rows
         // each, from the first scrolled to; the last stays at the bottom
         let fit = (area.height.saturating_sub(3) / 2).max(1) as usize;
-        let top = self.layout.tape_top.get().0.min(lanes.len().saturating_sub(fit));
-        self.layout.tape_top.set((top, fit));
+        let top = self.navigation.tape_top.get().0.min(lanes.len().saturating_sub(fit));
+        self.navigation.tape_top.set((top, fit));
         let dim = Style::default().fg(Color::DarkGray);
         let name_w = lanes.iter().map(|l| l.name.chars().count()).max().unwrap_or(0) + 2;
         let w = (area.width as usize).saturating_sub(name_w + 2).max(4);
@@ -475,7 +471,9 @@ impl App {
         f.render_widget(Clear, area);
         self.paint_panel(f, area, lines, Some(Block::default().borders(Borders::ALL).title(hint(&title, area.width))), 0, false);
     }
+}
 
+impl App {
     /// Tells the hub what each member is doing, for the others' `read`.
     pub(super) fn publish(&self) {
         for a in self.agents.iter().filter(|a| !a.removed) {
@@ -485,7 +483,9 @@ impl App {
         let unread: Vec<i64> = self.unread.iter().map(|&i| self.entries[i].post).collect();
         self.hub.set_unread(&unread);
     }
+}
 
+impl TerminalApp {
     /// Each member, its dot and name ("⠋ alice"; its context only once it
     /// is 70% full; what it does is the dock's), then the group's spend and
     /// the key to the members panel, which has the rest.
@@ -889,7 +889,9 @@ impl App {
             };
             right.push((Span::styled(label, Style::default().fg(Color::Yellow)), Some(tsp::Msg::Resume)));
         }
-        if let Some((label, style)) = self.restart_label() {
+        if let Some(label) = self.restart_label() {
+            let style =
+                if self.building || self.waiting { Style::default().fg(Color::Yellow) } else { Style::default().fg(Color::Green).add_modifier(Modifier::BOLD) };
             let click = (!self.building && !self.waiting).then_some(tsp::Msg::Restart);
             right.push((Span::styled(label, style), click));
         } else if !fresh {
@@ -979,17 +981,19 @@ impl App {
             f.set_cursor_position(Position::new(area.x + 2 + cursor.0 as u16, area.y + (cursor.1 - top) as u16));
         }
     }
+}
 
+impl App {
     /// What a restart is at, if one is building, waiting or to be run.
-    pub(super) fn restart_label(&self) -> Option<(String, Style)> {
+    pub(super) fn restart_label(&self) -> Option<String> {
         if self.building {
-            return Some(("⟳ Building".into(), Style::default().fg(Color::Yellow)));
+            return Some("⟳ Building".into());
         }
         if self.waiting {
             let busy: Vec<String> =
                 self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).map(|a| format!("@{}", a.name)).collect();
-            return Some((format!("⟳ Restart waits for {}", busy.join(" ")), Style::default().fg(Color::Yellow)));
+            return Some(format!("⟳ Restart waits for {}", busy.join(" ")));
         }
-        self.review.stale.map(|s| (format!("⟳ {s}"), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
+        self.review.stale.map(|s| format!("⟳ {s}"))
     }
 }

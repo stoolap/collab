@@ -16,7 +16,7 @@
 
 use super::*;
 
-impl App {
+impl TerminalApp {
     pub(super) fn draw_dock_panel(&self, f: &mut Frame, room: Rect) {
         if let Some((open, mut scroll)) = self.panel {
             let mut area = room;

@@ -644,15 +644,15 @@ fn an_openai_member_s_context_rows_split_its_kept_prompt() {
     const TOOLS: &str = r#"[{"type":"web_search"}]"#;
     let mut app = App::offline(&["ann"]);
     app.hub.write(|s| s.prompt_set("s1", &"word ".repeat(860), Some(TOOLS))).unwrap();
-    let a = &mut app.agents[0];
+    let a = &mut app.app.agents[0];
     (a.harness, a.model, a.session, a.window) = (harness::Kind::OpenAi, Some("openai/gpt-6-sol".into()), Some("s1".into()), 272_000);
-    kept_prompt(a, &app.hub, "s1");
+    kept_prompt(a, &app.app.hub, "s1");
     let kept = harness::openai::member::prompt_tokens(&"word ".repeat(860), Some(TOOLS.into()));
     assert_eq!(a.prompt_tokens, Some(("s1".into(), kept)));
     assert!(kept[0] == 1000 && kept[1..3] == [0, 0] && kept[3] > 0, "{kept:?}");
     // read once a session: a changed prompt is not read again before a compaction
     app.hub.write(|s| s.prompt_set("s1", "other", Some(TOOLS))).unwrap();
-    kept_prompt(&mut app.agents[0], &app.hub, "s1");
+    kept_prompt(&mut app.app.agents[0], &app.app.hub, "s1");
     assert_eq!(app.agents[0].prompt_tokens.as_ref().unwrap().1, kept);
     let rows = |app: &App| requested(&app.agents[0], app.route(&app.agents[0])).unwrap().rows.into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
     let sum = |rows: &[(String, u64)], upto: &str| rows.iter().take_while(|r| r.0 != upto).map(|r| r.1).sum::<u64>();
@@ -676,7 +676,7 @@ fn an_openai_member_s_context_rows_split_its_kept_prompt() {
     app.agents[0].window = 272_000;
     // compacted: read again
     app.agents[0].last_compact = true;
-    kept_prompt(&mut app.agents[0], &app.hub, "s1");
+    kept_prompt(&mut app.app.agents[0], &app.app.hub, "s1");
     assert_ne!(app.agents[0].prompt_tokens.as_ref().unwrap().1, kept);
 }
 

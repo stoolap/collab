@@ -136,7 +136,7 @@ fn live_write_masks_json_decoded_credentials_at_every_cut() {
             assert!(code["p"]["text"].as_str().unwrap().contains("[secret]"), "{code}");
             app.agent_event(0, AgentEvent::Preview(Preview::Reset));
             assert!(app.entries[ix].live_code.is_none());
-            app.drop_oldest(app.entries.len());
+            app.app.drop_oldest(app.app.entries.len());
         }
     }
     let mut call = member_types::PartialCall::new("Write");
@@ -522,7 +522,7 @@ fn live_write_restarts_its_mask_and_drops_code_on_stop_denial_and_trim() {
     let mut app = super::app();
     let mut call = member_types::PartialCall::new("Write");
     write_piece(&mut app, &mut call, r#"{"content":"ghp_0123"#, true);
-    app.drop_oldest(app.entries.len());
+    app.app.drop_oldest(app.app.entries.len());
     write_piece(&mut app, &mut call, r#"4567abcdef"}"#, false);
     assert!(!app.tools.contains_key("live"));
 }
