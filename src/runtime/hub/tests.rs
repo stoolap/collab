@@ -251,15 +251,15 @@ fn a_rename_ends_the_members_mcp_processes() {
     let schema = serde_json::json!({"type": "object"});
     let pinned = crate::mcp_tools::pin(&f.dir, "ann", crate::mcp_tools::OPENAI, full, "Look", &schema, &serde_json::json!({})).unwrap();
     let stop = std::sync::atomic::AtomicBool::new(false);
-    crate::mcp_tools::run(&f.dir, full, &pinned, &stop, || Ok(()), &|| false);
-    assert_eq!(crate::mcp::procs::running("ann"), 1);
-
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+    let pool = &hub.personal_mcp.pool;
+    crate::mcp_tools::run(pool, &f.dir, full, &pinned, &stop, || Ok(()), &|| false);
+    assert_eq!(pool.running("ann"), 1);
     hub.join("ann").unwrap();
     hub.rename_member("ann", "bea").unwrap();
-    assert_eq!(crate::mcp::procs::running("ann"), 0);
+    assert_eq!(pool.running("ann"), 0);
     assert!(gone(&f.pids()[0]));
 }
 

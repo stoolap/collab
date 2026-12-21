@@ -626,6 +626,7 @@ impl App {
         self.withdraw_asks(i);
         self.member_jobs_exited(i);
         self.agents[i].remove();
+        crate::runtime::forward::end_member(&self.hub.personal_mcp, name);
         self.held.retain(|(member, id, text)| member != name || !agents::is_question_reply(*id, text));
         if let Err(e) = self.hub.close_member_question(name, &self.opts.human) {
             self.error(format!("could not close @{name}'s question: {e}"));
@@ -730,7 +731,7 @@ impl App {
                 if !all {
                     self.cancel_model_choice(Some(i));
                 }
-                crate::runtime::grant::revoke(&self.hub.moves, &self.agents[i].name);
+                crate::runtime::grant::revoke(&self.hub.moves, &self.hub.personal_mcp, &self.agents[i].name);
                 self.hub.held_calls.clear(&self.agents[i].name);
                 if !all && self.agents[i].harness.features().billing == harness::Billing::Quota {
                     self.stop_antigravity_quota();

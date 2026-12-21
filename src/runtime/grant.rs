@@ -155,14 +155,14 @@ impl<A, G> Grants<A, G> {
 
 /// Member `name`'s one-call permissions of every tool end: see
 /// `Grants::revoke`.
-pub(crate) fn revoke(moves: &super::move_lines::State, name: &str) {
+pub(crate) fn revoke(moves: &super::move_lines::State, forward: &super::forward::State, name: &str) {
     moves.revoke(name);
-    crate::runtime::forward::revoke(name);
+    super::forward::revoke(forward, name);
 }
 
 /// Member `name`'s program withdrew request `request_id`: see
 /// `Grants::unask`.
-pub(crate) fn unask(moves: &super::move_lines::State, name: &str, request_id: &str) {
+pub(crate) fn unask(moves: &super::move_lines::State, forward: &super::forward::State, name: &str, request_id: &str) {
     moves.unask(name, request_id);
-    crate::runtime::forward::unask(name, request_id);
+    super::forward::unask(forward, name, request_id);
 }

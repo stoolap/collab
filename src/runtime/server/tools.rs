@@ -74,12 +74,15 @@ impl Conn {
                 if self.managed && !self.codex {
                     use crate::runtime::forward;
                     let project = crate::platform::paths::project_id(&self.root);
-                    let forwarded = forward::list(&self.session, self.mcp.as_deref(), project, &self.name, self.hub.stop_flag(), |notice| match notice {
-                        forward::DiscoveryNotice::Withdrawal(note) => {
-                            self.hub.forwarded(&self.name, forward::Card::Notice(note));
-                        }
-                        forward::DiscoveryNotice::Change(change) => self.hub.mcp_change(change),
-                    });
+                    let forwarded =
+                        forward::list(&self.hub.personal_mcp, &self.session, self.mcp.as_deref(), project, &self.name, self.hub.stop_flag(), |notice| {
+                            match notice {
+                                forward::DiscoveryNotice::Withdrawal(note) => {
+                                    self.hub.forwarded(&self.name, forward::Card::Notice(note));
+                                }
+                                forward::DiscoveryNotice::Change(change) => self.hub.mcp_change(change),
+                            }
+                        });
                     list = mcp::append_tools(list, forwarded);
                 }
                 mcp::result(&mut b.out, id, &list)
@@ -314,7 +317,8 @@ impl Conn {
         let full = format!("{}{}", crate::mcp_tools::COLLAB, call.name);
         let stop = Arc::new(AtomicBool::new(false));
         let (tool_use, caller) = (call.meta.as_ref().and_then(|m| m.tool_use_id), call.meta.as_ref().map(CallMeta::caller));
-        let route = match Route::begin(&self.session, &self.name, self.acp, tool_use, caller.as_ref(), &full, &input, stop.clone(), now) {
+        let route = match Route::begin(&self.hub.personal_mcp, &self.session, &self.name, self.acp, tool_use, caller.as_ref(), &full, &input, stop.clone(), now)
+        {
             Ok(route) => route,
             Err(why) => return mcp::tool_text(&mut b.out, id, why, true),
         };

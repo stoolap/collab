@@ -12,7 +12,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     }
     let mut child = reader.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_moves(child, stdin, "mover", moves.clone()).unwrap()));
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_state(child, stdin, "mover", moves.clone(), app.hub.personal_mcp.clone()).unwrap()));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
     // Claude Code 2.1.340's request, as a probe got it
     // the hook's mode comes in decision_reason (rules::MOVE_ASK)
@@ -22,7 +22,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
             "display_name": "Move Lines", "input": input, "decision_reason": format!("{}{hook}", crate::rules::MOVE_ASK),
             "decision_reason_type": "hook", "decision_reason_hook_event": "PreToolUse", "tool_use_id": call}});
         let name = app.agents[0].name.clone();
-        for e in crate::harness::claude::member_events(&app.hub.moves, &name, None, m) {
+        for e in crate::harness::claude::member_events(&app.hub.moves, &app.hub.personal_mcp, &name, None, m) {
             app.agent_event(0, e);
         }
     };
@@ -102,7 +102,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
         Err(e) => panic!("writing to the exited process: {e}"),
     });
     assert!(closed, "the exited process's pipe still had a reader after 100 ms");
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_moves(gone, stdin, "mover", moves.clone()).unwrap()));
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::with_state(gone, stdin, "mover", moves.clone(), app.hub.personal_mcp.clone()).unwrap()));
     ask(&mut app, "q10", "toolu_tui_10", "auto");
     // the answer goes on Claude's stdin thread: its failed write withdraws
     // the allowance there, after ask returns
@@ -166,7 +166,7 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
         for (k, v) in reason.as_object().unwrap() {
             m["request"][k] = v.clone();
         }
-        for e in crate::harness::claude::member_events(&app.hub.moves, "planner", None, m) {
+        for e in crate::harness::claude::member_events(&app.hub.moves, &app.hub.personal_mcp, "planner", None, m) {
             app.agent_event(0, e);
         }
     };
@@ -232,7 +232,7 @@ fn a_claude_member_adds_no_task_before_its_plan_s_approval() {
                 "subtype": "can_use_tool", "tool_name": "mcp__collab__task", "mcp_server": {"name": "collab", "source": "dynamic"},
                 "display_name": "Task", "input": {"title": "Split the parser", "claim": true}, "tool_use_id": format!("toolu_{request}"),
                 "decision_reason_type": "mode"}});
-            for e in crate::harness::claude::member_events(&app.hub.moves, "planner", None, m) {
+            for e in crate::harness::claude::member_events(&app.hub.moves, &app.hub.personal_mcp, "planner", None, m) {
                 app.agent_event(0, e);
             }
             assert!(app.asks.is_empty(), "{started_in_plan}: no card");
@@ -766,11 +766,11 @@ fn an_mcp_card_and_its_line_name_the_server_and_the_tool() {
     crate::mcp_config::save(&dir, "fixture", &url, None, &[crate::mcp::fake::echo()]).unwrap();
     let db = stoolap::Database::open("memory://").unwrap();
     crate::store::init_schema(&db).unwrap();
-    crate::runtime::forward::list(&crate::store::Session::new(db).unwrap(), Some(&dir), 0, "alice", &AtomicBool::new(false), drop);
     let mut app = App::offline(&["alice"]);
+    crate::runtime::forward::list(&app.hub.personal_mcp, &crate::store::Session::new(db).unwrap(), Some(&dir), 0, "alice", &AtomicBool::new(false), drop);
     app.agents[0].harness = harness::Kind::Antigravity;
     let input = serde_json::json!({"ServerName": "collab", "ToolName": "fixture__fixture_echo", "Arguments": {"text": "hi"}});
-    let (name, input) = crate::runtime::forward::acp_line("alice", "call_mcp_tool".into(), input);
+    let (name, input) = crate::runtime::forward::acp_line(&app.hub.personal_mcp, "alice", "call_mcp_tool".into(), input);
     app.agent_event(0, AgentEvent::ToolUse { id: "step-7".into(), name, input });
     app.agent_event(0, ask("acp-1", "mcp__collab__fixture__fixture_echo", "fixture", "fixture_echo"));
     assert_eq!(app.entries[*app.asks.front().unwrap()].text, "fixture · fixture_echo");

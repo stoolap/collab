@@ -453,10 +453,11 @@ fn tool_call_cost() {
     crate::mcp_config::save(&dir, "fixture", &url, None, &[crate::mcp::fake::echo()]).unwrap();
     let db = stoolap::Database::open("memory://").unwrap();
     crate::store::init_schema(&db).unwrap();
-    crate::runtime::forward::list(&crate::store::Session::new(db).unwrap(), Some(&dir), 0, "ann", &std::sync::atomic::AtomicBool::new(false), drop);
+    let state = forward::State::default();
+    forward::list(&state, &crate::store::Session::new(db).unwrap(), Some(&dir), 0, "ann", &std::sync::atomic::AtomicBool::new(false), drop);
     let update = json!({"sessionUpdate": "tool_call", "toolCallId": "c1", "name": "call_mcp_tool",
         "rawInput": {"ServerName": "collab", "ToolName": "fixture__fixture_echo", "Arguments": {"text": "hi"}}});
-    let shown: Shown = Box::new(|tool, input| crate::runtime::forward::acp_line("ann", tool, input));
+    let shown: Shown = Box::new(move |tool, input| forward::acp_line(&state, "ann", tool, input));
     let (rounds, mut named) = (20_000u32, 0);
     let (allocs, bytes, at) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), std::time::Instant::now());
     for _ in 0..rounds {
@@ -630,7 +631,7 @@ fn acp_recovery_notice_survives_a_failed_prompt_write() {
     let store = Session::new(db.clone()).unwrap();
     let session = mcp_calls("member");
     store.call_started(&session, "agy:fixture", "docs__search").unwrap();
-    let mut notices = AcpNotices::new(Session::new(db.clone()).unwrap(), "member");
+    let mut notices = AcpNotices::new(Default::default(), Session::new(db.clone()).unwrap(), "member");
     let prompt = |user_prompt| Outgoing { value: json!({"params":{"prompt":[{"text":"next wake"}]}}), user_prompt, wake: Carried::default() };
     let mut display = Vec::new();
     let mut report = |note| display.push(note);
@@ -640,7 +641,7 @@ fn acp_recovery_notice_survives_a_failed_prompt_write() {
     let mut broken = Pipe(Vec::new());
     assert_eq!(write_frame(&mut broken, prompt(true), Some(&mut notices), &mut report).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     assert_eq!(store.mcp_unknown_pending(&session).unwrap().len(), 1);
-    let mut notices = AcpNotices::new(Session::new(db).unwrap(), "member");
+    let mut notices = AcpNotices::new(Default::default(), Session::new(db).unwrap(), "member");
     buffer.clear();
     write_frame(&mut buffer, prompt(true), Some(&mut notices), &mut report).unwrap();
     assert_eq!(buffer, broken.0, "an unconfirmed flush may repeat a notice; it must not lose it");

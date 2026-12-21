@@ -28,6 +28,7 @@ use crate::store::Session;
 /// Call `id` of `full` in conversation `session`; its warning is kept
 /// under `scope`, the tool's name or an ACP call's fingerprint.
 pub(crate) struct Record<'a> {
+    pub pool: &'a crate::mcp::procs::Pool,
     pub store: &'a Session,
     pub session: &'a str,
     pub id: &'a str,
@@ -83,6 +84,7 @@ impl Record<'_> {
         let (mut kept, mut warned) = (false, false);
         let earlier = || self.store.mcp_called(self.session, pinned.prefix(self.full), self.id);
         let (text, is_error, uncertain, notice) = run_until(
+            self.pool,
             dir,
             self.full,
             pinned,

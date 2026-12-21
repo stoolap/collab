@@ -64,28 +64,42 @@ struct Live {
     next: u64,
 }
 
-static SLOTS: Mutex<Vec<Arc<Slot>>> = Mutex::new(Vec::new());
+#[derive(Default)]
+pub(crate) struct Pool {
+    slots: Mutex<Slots>,
+}
+
+#[derive(Default)]
+struct Slots {
+    closed: bool,
+    live: Vec<Arc<Slot>>,
+}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// `key`'s slot, made if there is none.
-fn slot(key: Key) -> Arc<Slot> {
-    let mut slots = lock(&SLOTS);
-    if let Some(slot) = slots.iter().find(|s| s.key == key) {
-        return slot.clone();
+impl Pool {
+    /// `key`'s slot, made if there is none and the project is open.
+    fn slot(&self, key: Key) -> Result<Arc<Slot>, Why> {
+        let mut slots = lock(&self.slots);
+        if slots.closed {
+            return Err(gone());
+        }
+        if let Some(slot) = slots.live.iter().find(|s| s.key == key) {
+            return Ok(slot.clone());
+        }
+        let slot = Arc::new(Slot {
+            key,
+            busy: AtomicBool::new(false),
+            live: Mutex::new(None),
+            killer: Mutex::new(None),
+            started: AtomicBool::new(false),
+            gone: AtomicBool::new(false),
+        });
+        slots.live.push(slot.clone());
+        Ok(slot)
     }
-    let slot = Arc::new(Slot {
-        key,
-        busy: AtomicBool::new(false),
-        live: Mutex::new(None),
-        killer: Mutex::new(None),
-        started: AtomicBool::new(false),
-        gone: AtomicBool::new(false),
-    });
-    slots.push(slot.clone());
-    slot
 }
 
 /// A slot held for one call, until dropped.
@@ -101,10 +115,13 @@ impl Drop for Turn {
 /// nothing.
 fn turn(slot: Arc<Slot>, limits: &Limits) -> Result<Turn, Why> {
     loop {
+        stdio::live(limits)?;
+        if slot.gone.load(Ordering::SeqCst) {
+            return Err(gone());
+        }
         if slot.busy.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
             return Ok(Turn(slot));
         }
-        stdio::live(limits)?;
         thread::sleep(POLL);
     }
 }
@@ -128,6 +145,7 @@ fn gone() -> Why {
 /// the server's own error ends the process.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn call(
+    pool: &Pool,
     key: Key,
     launch: &Launch,
     server: &str,
@@ -138,10 +156,16 @@ pub(crate) fn call(
     limits: &Limits,
     earlier: &dyn Fn() -> bool,
 ) -> (Result<CallResult, Why>, bool) {
-    let turn = match turn(slot(key), limits) {
+    let turn = match pool.slot(key).and_then(|slot| turn(slot, limits)) {
         Ok(turn) => turn,
-        Err(_) => return (Err(Why::Refused("collab stopped the call while it waited for an earlier call to the server; it was not sent".into())), false),
+        Err(Why::Stopped | Why::TooLong) => {
+            return (Err(Why::Refused("collab stopped the call while it waited for an earlier call to the server; it was not sent".into())), false);
+        }
+        Err(why) => return (Err(why), false),
     };
+    if turn.0.gone.load(Ordering::SeqCst) {
+        return (Err(gone()), false);
+    }
     let mut restarted = false;
     let kept = lock(&turn.0.live).take();
     let mut live = match kept {
@@ -252,41 +276,47 @@ fn discard(process: Process) {
     thread::spawn(move || drop(process));
 }
 
-/// Ends the processes of the slots `end` names, now, also those a call is
-/// waiting on: the call then reads that its process ended.
-fn end_where(end: impl Fn(&Key) -> bool) {
-    let ended: Vec<Arc<Slot>> = {
-        let mut slots = lock(&SLOTS);
-        let (ended, kept) = slots.drain(..).partition(|s| end(&s.key));
-        *slots = kept;
-        ended
-    };
-    for slot in ended {
-        slot.gone.store(true, Ordering::SeqCst);
-        let killer = lock(&slot.killer).clone();
-        if let Some(killer) = killer {
-            killer.kill();
+impl Pool {
+    /// End the selected slots, including those a call waits on.
+    fn end_where(&self, close: bool, end: impl Fn(&Key) -> bool) {
+        let ended: Vec<Arc<Slot>> = {
+            let mut slots = lock(&self.slots);
+            slots.closed |= close;
+            let (ended, kept) = slots.live.drain(..).partition(|s| {
+                let gone = end(&s.key);
+                if gone {
+                    s.gone.store(true, Ordering::SeqCst);
+                }
+                gone
+            });
+            slots.live = kept;
+            ended
+        };
+        for slot in ended {
+            let killer = lock(&slot.killer).clone();
+            if let Some(killer) = killer {
+                killer.kill();
+            }
         }
     }
-}
 
-/// Member `member` begins a new conversation, is removed or renamed.
-pub(crate) fn end_member(member: &str) {
-    end_where(|k| k.member == member);
-}
+    /// Member `member` begins a new conversation, is removed or renamed.
+    pub(crate) fn end_member(&self, member: &str) {
+        self.end_where(false, |k| k.member == member);
+    }
 
-/// The processes of the servers in `dir` that are not one of
-/// `registrations` now: removed, or added again.
-pub(crate) fn sweep(dir: &Path, registrations: &[&str]) {
-    end_where(|k| k.dir == dir && !registrations.contains(&k.registration.as_str()));
-}
+    /// The processes of the servers in `dir` that are not one of
+    /// `registrations` now: removed, or added again.
+    pub(crate) fn sweep(&self, dir: &Path, registrations: &[&str]) {
+        self.end_where(false, |k| k.dir == dir && !registrations.contains(&k.registration.as_str()));
+    }
 
-/// Collab closes.
-pub(crate) fn end_all() {
-    end_where(|_| true);
-}
+    pub(crate) fn close(&self) {
+        self.end_where(true, |_| true);
+    }
 
-#[cfg(all(test, unix))]
-pub(crate) fn running(member: &str) -> usize {
-    lock(&SLOTS).iter().filter(|s| s.key.member == member && lock(&s.live).is_some()).count()
+    #[cfg(all(test, unix))]
+    pub(crate) fn running(&self, member: &str) -> usize {
+        lock(&self.slots).live.iter().filter(|s| s.key.member == member && lock(&s.live).is_some()).count()
+    }
 }

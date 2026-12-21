@@ -132,7 +132,7 @@ impl ToolChange {
 /// A tool whose schema is not of type object is not offered: the model's
 /// service may refuse it. Nor is one whose full name is longer than
 /// `mcp::NAME_MAX`, nor either of two tools with one full name.
-pub(crate) fn offer(dir: &Path, project: u64, ns: &str, stop: &AtomicBool) -> Offer {
+pub(crate) fn offer(pool: &mcp::procs::Pool, dir: &Path, project: u64, ns: &str, stop: &AtomicBool) -> Offer {
     let mut offer = Offer::default();
     let servers = match mcp_config::list(dir) {
         Ok(servers) => servers,
@@ -142,8 +142,7 @@ pub(crate) fn offer(dir: &Path, project: u64, ns: &str, stop: &AtomicBool) -> Of
             return offer;
         }
     };
-    // A project switch is not a global removal: keep running processes.
-    mcp::procs::sweep(dir, &servers.iter().map(|(_, s)| s.registration()).collect::<Vec<_>>());
+    pool.sweep(dir, &servers.iter().map(|(_, s)| s.registration()).collect::<Vec<_>>());
     for (name, server) in servers {
         match mcp_config::project_disabled(dir, &name, project) {
             Ok(false) => {}
@@ -347,8 +346,8 @@ pub struct Reach {
 /// approves the tool, and a local server's program is still there; else
 /// why the call is not sent. The processes of servers removed or added
 /// again end here.
-pub fn check(dir: &Path, pinned: &Pinned) -> Result<Reach, String> {
-    sweep(dir);
+pub(crate) fn check(pool: &mcp::procs::Pool, dir: &Path, pinned: &Pinned) -> Result<Reach, String> {
+    sweep(pool, dir);
     let server = match mcp_config::read(dir, &pinned.server) {
         Ok(Some(server)) => server,
         Ok(None) => return Err(format!("MCP server {} was removed", pinned.server)),
@@ -372,10 +371,10 @@ pub fn check(dir: &Path, pinned: &Pinned) -> Result<Reach, String> {
 
 /// Ends the processes of the servers in `dir` with no record now, or
 /// another registration. A record that does not read ends its server's.
-fn sweep(dir: &Path) {
+fn sweep(pool: &mcp::procs::Pool, dir: &Path) {
     let names = mcp_config::names(dir).unwrap_or_default();
     let servers: Vec<_> = names.iter().filter_map(|name| mcp_config::read(dir, name).ok().flatten()).collect();
-    mcp::procs::sweep(dir, &servers.iter().map(|s| s.registration()).collect::<Vec<_>>());
+    pool.sweep(dir, &servers.iter().map(|s| s.registration()).collect::<Vec<_>>());
 }
 
 /// Sends `pinned`'s body as it is, with `reach`, within `total`. Just
@@ -384,11 +383,22 @@ fn sweep(dir: &Path) {
 /// the conversation called the server before; a local server's process
 /// asks it as it starts, and checks the server again before it starts:
 /// a call waits its turn after its check.
-pub fn send(dir: &Path, pinned: &Pinned, reach: &Reach, last: &mcp::Last, stop: &AtomicBool, total: Duration, earlier: &dyn Fn() -> bool) -> mcp::Called {
-    let fresh = || check(dir, pinned).map(drop);
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn send(
+    pool: &mcp::procs::Pool,
+    dir: &Path,
+    pinned: &Pinned,
+    reach: &Reach,
+    last: &mcp::Last,
+    stop: &AtomicBool,
+    total: Duration,
+    earlier: &dyn Fn() -> bool,
+) -> mcp::Called {
+    let fresh = || check(pool, dir, pinned).map(drop);
     let work = mcp_config::work_dir(dir, &pinned.server);
     let target = match reach.server.command() {
         Some((program, args)) => mcp::Target::Command {
+            pool,
             launch: stdio::Launch { program, args, env: &reach.env, dir: &work, stderr: false },
             settings: dir,
             member: &pinned.member,
@@ -406,7 +416,9 @@ pub fn send(dir: &Path, pinned: &Pinned, reach: &Reach, last: &mcp::Last, stop: 
 pub const RESTARTED: &str = "The MCP server's process started again: what it kept in memory is gone.\n";
 
 /// Send a one-time approved call within the MCP deadline.
-pub fn run(
+#[cfg(all(test, unix))]
+pub(crate) fn run(
+    pool: &mcp::procs::Pool,
     dir: &Path,
     full: &str,
     pinned: &Pinned,
@@ -414,7 +426,7 @@ pub fn run(
     started: impl FnOnce() -> Result<(), String>,
     earlier: &dyn Fn() -> bool,
 ) -> (String, bool) {
-    let (text, is_error, _, _) = run_until(dir, full, pinned, stop, Instant::now() + mcp::TOTAL, false, started, earlier);
+    let (text, is_error, _, _) = run_until(pool, dir, full, pinned, stop, Instant::now() + mcp::TOTAL, false, started, earlier);
     (text, is_error)
 }
 
@@ -422,6 +434,7 @@ pub fn run(
 /// call body, not before discovery. Report whether its effect is unknown.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_until(
+    pool: &mcp::procs::Pool,
     dir: &Path,
     full: &str,
     pinned: &Pinned,
@@ -431,7 +444,7 @@ pub(crate) fn run_until(
     started: impl FnOnce() -> Result<(), String>,
     earlier: &dyn Fn() -> bool,
 ) -> (String, bool, bool, Option<String>) {
-    let reach = match check(dir, pinned) {
+    let reach = match check(pool, dir, pinned) {
         Ok(reach) => reach,
         Err(why) => return (format!("{full} not run: {why}."), true, false, None),
     };
@@ -441,7 +454,7 @@ pub(crate) fn run_until(
     let sent = std::cell::Cell::new(false);
     let started = std::cell::Cell::new(Some(started));
     let last = || {
-        let reach = check(dir, pinned)?;
+        let reach = check(pool, dir, pinned)?;
         if stop.load(Ordering::SeqCst) || Instant::now() >= deadline {
             return Err("Collab stopped the call before sending it".into());
         }
@@ -452,7 +465,7 @@ pub(crate) fn run_until(
         sent.set(true);
         Ok(())
     };
-    let called = send(dir, pinned, &reach, &last, stop, deadline.saturating_duration_since(Instant::now()), earlier);
+    let called = send(pool, dir, pinned, &reach, &last, stop, deadline.saturating_duration_since(Instant::now()), earlier);
     let changed = matches!(&called.result, Err(e) if matches!(e.why, mcp::Why::Changed))
         && (reach.server.always_allows(&pinned.tool.name, &pinned.fingerprint)
             || mcp_config::read(dir, &pinned.server)

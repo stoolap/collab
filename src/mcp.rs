@@ -266,7 +266,7 @@ pub(crate) fn call_within(
 }
 
 /// Where a call goes.
-pub enum Target<'a> {
+pub(crate) enum Target<'a> {
     Http {
         url: &'a str,
         token: Option<&'a str>,
@@ -277,6 +277,7 @@ pub enum Target<'a> {
     /// tells whether the server is still the one the call is for: asked
     /// after the call's turn comes, before a process starts.
     Command {
+        pool: &'a procs::Pool,
         launch: stdio::Launch<'a>,
         /// Collab's MCP settings directory, which holds the record.
         settings: &'a std::path::Path,
@@ -297,13 +298,13 @@ pub struct Called {
 /// `call_within` to `target`. A local server's call takes the process
 /// kept for it, one call at a time, and lists the tools on it first.
 #[allow(clippy::too_many_arguments)]
-pub fn call_to(server: &str, target: &Target, tool: &Tool, body: &[u8], last: &Last, stop: &AtomicBool, total: Duration) -> Called {
+pub(crate) fn call_to(server: &str, target: &Target, tool: &Tool, body: &[u8], last: &Last, stop: &AtomicBool, total: Duration) -> Called {
     match target {
         Target::Http { url, token } => Called { result: call_within(server, url, *token, tool, body, last, stop, total), restarted: false },
-        Target::Command { launch, settings, member, registration, earlier, fresh } => {
+        Target::Command { pool, launch, settings, member, registration, earlier, fresh } => {
             let limits = stdio::Limits { stop, idle: IDLE, until: Instant::now() + total };
             let key = procs::Key { dir: settings.to_path_buf(), member: (*member).to_owned(), registration: (*registration).to_owned() };
-            let (result, restarted) = procs::call(key, launch, server, tool, body, last, *fresh, &limits, *earlier);
+            let (result, restarted) = procs::call(pool, key, launch, server, tool, body, last, *fresh, &limits, *earlier);
             Called { result: result.map_err(|why| Error { server: server.to_owned(), why }), restarted }
         }
     }

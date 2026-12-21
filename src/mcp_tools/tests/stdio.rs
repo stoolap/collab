@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 
 use super::*;
 use crate::mcp::fake::{ANSWER, Local, gone, local as fake, peek, script};
-use crate::mcp::procs;
 
 const FULL: &str = "mcp__local__peek";
 
@@ -36,7 +35,7 @@ impl Local {
     /// Member `member`'s call, its conversation having called the server
     /// before if `earlier`.
     fn call(&self, member: &str, stop: &AtomicBool, earlier: bool) -> (String, bool) {
-        run(&self.dir, FULL, &self.pin(member, &json!({})), stop, || Ok(()), &|| earlier)
+        run(&self.pool, &self.dir, FULL, &self.pin(member, &json!({})), stop, || Ok(()), &|| earlier)
     }
 }
 
@@ -56,7 +55,15 @@ fn a_local_servers_tools_are_offered_from_its_record_with_no_process() {
     assert_eq!(offer.tools, [(FULL.to_owned(), peek())]);
     assert!(offer.notes.is_empty(), "{:?}", offer.notes);
     assert!(f.pids().is_empty());
-    assert_eq!(procs::running("ann"), 0);
+    assert_eq!(f.pool.running("ann"), 0);
+}
+
+#[test]
+fn a_call_stopped_before_its_turn_does_not_start_a_process() {
+    let f = fake("", ANSWER);
+    let (text, is_error) = f.call("ann", &AtomicBool::new(true), false);
+    assert!(is_error && text.contains("not sent"), "{text}");
+    assert!(f.pids().is_empty());
 }
 
 #[test]
@@ -64,17 +71,17 @@ fn a_project_disabled_local_server_starts_no_process_and_does_not_stop_other_off
     let f = fake("", ANSWER);
     let stop = no_stop();
     mcp_config::set_project_disabled(&f.dir, "local", 1, true).unwrap();
-    assert!(crate::mcp_tools::offer(&f.dir, 1, OPENAI, &stop).tools.is_empty());
+    assert!(crate::mcp_tools::offer(&f.pool, &f.dir, 1, OPENAI, &stop).tools.is_empty());
     assert!(f.pids().is_empty());
 
     let member = "mcp-project-other-stdio";
-    assert_eq!(crate::mcp_tools::offer(&f.dir, 2, OPENAI, &stop).tools, [(FULL.to_owned(), peek())]);
+    assert_eq!(crate::mcp_tools::offer(&f.pool, &f.dir, 2, OPENAI, &stop).tools, [(FULL.to_owned(), peek())]);
     assert!(!f.call(member, &stop, false).1);
     let pid = f.pids()[0].clone();
-    assert!(crate::mcp_tools::offer(&f.dir, 1, OPENAI, &stop).tools.is_empty());
+    assert!(crate::mcp_tools::offer(&f.pool, &f.dir, 1, OPENAI, &stop).tools.is_empty());
     assert_eq!(f.call(member, &stop, true), answer(2, &pid));
     assert_eq!(f.pids().len(), 1);
-    procs::end_member(member);
+    f.pool.end_member(member);
 }
 
 /// Two calls of one member go to one process: one handshake, a list
@@ -88,12 +95,12 @@ fn a_members_calls_share_one_process_with_one_handshake_and_new_ids() {
     let (program, args) = mcp_config::read(&f.dir, "local").unwrap().unwrap().command().map(|(p, a)| (p.to_owned(), a.to_vec())).unwrap();
     assert_eq!(pinned.target(), ("local", sent_by("local", &crate::mcp::stdio::shown(&program, &args), "peek").as_str(), "peek"));
 
-    let first = run(&f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| false);
-    let second = run(&f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| true);
+    let first = run(&f.pool, &f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| false);
+    let second = run(&f.pool, &f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| true);
     let pid = f.pids()[0].clone();
     assert_eq!((first, second), (answer(1, &pid), answer(2, &pid)));
     assert_eq!(f.pids().len(), 1);
-    assert_eq!(procs::running("ann"), 1);
+    assert_eq!(f.pool.running("ann"), 1);
 
     let read = f.read();
     let methods: Vec<&str> = read.iter().map(|m| m["method"].as_str().unwrap()).collect();
@@ -120,7 +127,7 @@ fn a_local_server_whose_tool_changed_gets_no_call() {
     mcp_config::remove(&f.dir, "local").unwrap();
     mcp_config::save_stdio(&f.dir, "local", program, &args, &[], std::slice::from_ref(&old)).unwrap();
     let pinned = pin(&f.dir, "ann", OPENAI, FULL, "Old", &old.input_schema, &json!({})).unwrap();
-    let (text, is_error) = run(&f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| false);
+    let (text, is_error) = run(&f.pool, &f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| false);
     assert_eq!(
         (text.as_str(), is_error),
         (
@@ -149,14 +156,14 @@ fn a_tool_that_names_its_working_directory_stays_as_approved() {
 
     for member in ["ann", "bob"] {
         let pinned = pin(&f.dir, member, OPENAI, FULL, &tools[0].description, &tools[0].input_schema, &json!({})).unwrap();
-        let (text, is_error) = run(&f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| false);
+        let (text, is_error) = run(&f.pool, &f.dir, FULL, &pinned, &no_stop(), || Ok(()), &|| false);
         assert!(!is_error, "{member}: {text}");
     }
     assert_eq!(f.sent("tools/call").len(), 2);
 
     // removed while its processes run and keep a file: the file stays
     fs::write(work.join("data"), "kept").unwrap();
-    assert_eq!(procs::running("ann") + procs::running("bob"), 2);
+    assert_eq!(f.pool.running("ann") + f.pool.running("bob"), 2);
     assert!(mcp_config::remove(&f.dir, "local").unwrap());
     assert_eq!(fs::read_to_string(work.join("data")).unwrap(), "kept");
 }
@@ -181,14 +188,14 @@ fn a_crash_in_a_call_is_not_retried_and_the_next_call_says_the_process_started_a
 fn clear_ends_the_process_and_a_restart_tells_a_conversation_that_called_before() {
     let f = fake("", ANSWER);
     f.call("ann", &no_stop(), false);
-    procs::end_member("ann");
+    f.pool.end_member("ann");
     assert!(gone(&f.pids()[0]));
-    assert_eq!(procs::running("ann"), 0);
+    assert_eq!(f.pool.running("ann"), 0);
     assert_eq!(f.call("ann", &no_stop(), false), answer(1, &f.pids()[1]));
 
-    procs::end_all();
+    f.pool.close();
     assert!(gone(&f.pids()[1]));
-    let (text, _) = f.call("ann", &no_stop(), true);
+    let (text, _) = run(&Default::default(), &f.dir, FULL, &f.pin("ann", &json!({})), &no_stop(), || Ok(()), &|| true);
     assert_eq!(text, format!("{RESTARTED}{OUTPUT_HEAD}call 1 of {}", f.pids()[2]));
 }
 
@@ -328,7 +335,7 @@ fn a_server_that_reads_no_stdin_ends_a_stopped_or_late_call_in_bounded_time() {
                 });
             }
             let end_by = Instant::now() + Duration::from_millis(if deadline { 500 } else { 60_000 });
-            run_until(&f.dir, FULL, &pinned, &stop, end_by, false, || Ok(()), &|| false).0
+            run_until(&f.pool, &f.dir, FULL, &pinned, &stop, end_by, false, || Ok(()), &|| false).0
         });
         assert!(started.elapsed() < Duration::from_secs(1), "{text}");
         assert!(text.starts_with(UNKNOWN), "{text}");
@@ -351,7 +358,8 @@ fn a_call_whose_deadline_passes_while_it_waits_its_turn_is_not_sent() {
             kept.store(true, Ordering::SeqCst);
             Ok(())
         };
-        let (text, _, uncertain, _) = run_until(&f.dir, FULL, &pinned, &no_stop(), Instant::now() + Duration::from_millis(300), false, mark, &|| false);
+        let (text, _, uncertain, _) =
+            run_until(&f.pool, &f.dir, FULL, &pinned, &no_stop(), Instant::now() + Duration::from_millis(300), false, mark, &|| false);
         assert!(started.elapsed() < Duration::from_millis(800));
         assert!(text.contains("it was not sent") && !uncertain && !kept.load(Ordering::SeqCst), "{text}");
         running.join().unwrap();
@@ -369,12 +377,12 @@ fn ending_a_member_or_collab_ends_its_process_while_a_call_runs() {
         let bob = s.spawn(|| f.call("bob", &no_stop(), false));
         f.wait_for("tools/call", 2);
         let started = Instant::now();
-        procs::end_member("ann");
+        f.pool.end_member("ann");
         let (text, is_error) = ann.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(is_error && text.starts_with(UNKNOWN), "{text}");
         assert!(!bob.is_finished());
-        procs::end_all();
+        f.pool.close();
         bob.join().unwrap();
         assert!(started.elapsed() < Duration::from_secs(2));
     });
@@ -394,7 +402,7 @@ fn a_server_removed_or_added_again_loses_its_processes_at_the_next_check() {
     mcp_config::save_stdio(&f.dir, "local", "/bin/sh", &args, &[], &[peek()]).unwrap();
     f.call("bob", &no_stop(), false);
     assert!(gone(&f.pids()[0]));
-    assert_eq!(procs::running("ann"), 0);
+    assert_eq!(f.pool.running("ann"), 0);
 }
 
 /// The saved program is run, never one found again in PATH; once it is
@@ -409,7 +417,7 @@ fn a_call_runs_the_saved_program_and_is_refused_once_it_is_gone() {
     mcp_config::remove(&f.dir, "local").unwrap();
     mcp_config::save_stdio(&f.dir, "local", program.to_str().unwrap(), &args, &[], &[peek()]).unwrap();
     assert_eq!(f.call("ann", &no_stop(), false), answer(1, &f.pids()[0]));
-    procs::end_all();
+    f.pool.end_member("ann");
     fs::remove_file(&program).unwrap();
     let (text, _) = f.call("ann", &no_stop(), false);
     assert_eq!(text, "mcp__local__peek not run: the program of MCP server local is gone or cannot run; remove the server and add it again.");
@@ -425,12 +433,13 @@ fn a_real_stoolap_mcp_keeps_its_memory_database_between_calls() {
     let (node, args) = server.command().unwrap();
     let work = mcp_config::work_dir(&dir, "stoolap");
     let launch = crate::mcp::stdio::Launch { program: node, args, env: &[], dir: &work, stderr: false };
+    let pool = Default::default();
     let call = |tool: &str, sql: &str| {
         let t = tools.iter().find(|t| t.name == tool).unwrap();
         let full = format!("mcp__stoolap__{tool}");
         let pinned = pin(&dir, "ann", OPENAI, &full, &t.description, &t.input_schema, &json!({"sql": sql})).unwrap();
         let started = Instant::now();
-        let out = run(&dir, &full, &pinned, &no_stop(), || Ok(()), &|| false);
+        let out = run(&pool, &dir, &full, &pinned, &no_stop(), || Ok(()), &|| false);
         (out, started.elapsed())
     };
     let ((made, is_error), first) = call("execute", "CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)");
@@ -439,7 +448,7 @@ fn a_real_stoolap_mcp_keeps_its_memory_database_between_calls() {
     assert!(!is_error);
     let ((rows, is_error), kept) = call("query", "SELECT v FROM t");
     assert!(!is_error && rows.contains("kept"), "{rows}");
-    assert_eq!(procs::running("ann"), 1);
+    assert_eq!(pool.running("ann"), 1);
 
     // the cost of the list before each call, on a process of its own
     let stop = no_stop();

@@ -200,6 +200,7 @@ done"#
 /// the directory it writes what it saw to.
 #[cfg(unix)]
 pub(crate) struct Local {
+    pub pool: super::procs::Pool,
     _disk: tempfile::TempDir,
     pub dir: PathBuf,
     pub seen: tempfile::TempDir,
@@ -211,7 +212,7 @@ pub(crate) fn local(on_list: &str, on_call: &str) -> Local {
     let dir = disk.path().join("mcp");
     let seen = tempfile::tempdir().unwrap();
     crate::mcp_config::save_stdio(&dir, "local", "/bin/sh", &script(seen.path(), on_list, on_call), &[], &[peek()]).unwrap();
-    Local { _disk: disk, dir, seen }
+    Local { pool: super::procs::Pool::default(), _disk: disk, dir, seen }
 }
 
 #[cfg(unix)]

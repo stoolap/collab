@@ -155,6 +155,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let edits = l.edits;
     let usage = events.clone();
     let member = l.name.to_owned();
+    let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
     cmd.current_dir(&cwd).env("COLLAB_MEMBER", l.name).stderr(Stdio::null());
     own_env(&mut cmd, l.paths, l.name);
     let opts = acp::Options {
@@ -170,14 +171,14 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
         })),
         // a call of a person's MCP tool names its server and tool as the
         // card does
-        shown: Some(Box::new(move |tool, input| crate::runtime::forward::acp_line(&member, tool, input))),
+        shown: Some(Box::new(move |tool, input| crate::runtime::forward::acp_line(&forward, &member, tool, input))),
     };
     let notices = l
         .hub
         .map(|hub| {
             hub.try_read(crate::store::Session::database)
                 .ok_or_else(|| io::Error::other("The session record is busy. Send the member another message to try again."))
-                .map(|db| (db, l.name.to_owned()))
+                .map(|db| (hub.personal_mcp.clone(), db, l.name.to_owned()))
         })
         .transpose()?;
     let mut client = acp::start_with_probe(cmd, opts, Some(probe), notices, ix, events.clone())?;

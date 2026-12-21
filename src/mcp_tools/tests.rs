@@ -21,14 +21,15 @@ fn no_stop() -> AtomicBool {
 }
 
 fn offer(dir: &Path, ns: &str, stop: &AtomicBool) -> Offer {
-    super::offer(dir, 0, ns, stop)
+    super::offer(&Default::default(), dir, 0, ns, stop)
 }
 
 /// `pinned` checked and sent, as `run` sends it, in a new conversation.
 fn sent(dir: &Path, pinned: &Pinned) -> Result<mcp::CallResult, mcp::Error> {
-    let reach = check(dir, pinned).unwrap();
-    let last = || check(dir, pinned).map(drop);
-    send(dir, pinned, &reach, &last, &no_stop(), mcp::TOTAL, &|| false).result
+    let pool = Default::default();
+    let reach = check(&pool, dir, pinned).unwrap();
+    let last = || check(&pool, dir, pinned).map(drop);
+    send(&pool, dir, pinned, &reach, &last, &no_stop(), mcp::TOTAL, &|| false).result
 }
 
 /// A fake server whose `tools/list` gives `tools`; the rest as recorded.
@@ -95,10 +96,11 @@ fn mcp_http_call_cost() {
     if saved {
         pin().save_approval(&dir).unwrap();
     }
+    let pool = Default::default();
     let call = |i: u32| {
         let id = i.to_string();
         let pinned = pin();
-        let record = Record { store: &s, session: "s", id: &id, full, scope: full };
+        let record = Record { pool: &pool, store: &s, session: "s", id: &id, full, scope: full };
         let (permitted, _) = record.approval(&pinned).unwrap();
         assert_eq!(permitted, saved);
         let ran = record.run(&dir, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, permitted, || Ok(()), || {});
@@ -138,7 +140,8 @@ fn a_record_keeps_a_call_and_warns_of_an_unknown_one() {
     let pinned = pin(&dir, "ann", OPENAI, full, &tool.description, &tool.input_schema, &args).unwrap();
     pinned.save_approval(&dir).unwrap();
     let pinned = pin(&dir, "ann", OPENAI, full, &tool.description, &tool.input_schema, &args).unwrap();
-    let record = |id| Record { store: &s, session: "s", id, full, scope: full };
+    let pool = Default::default();
+    let record = |id| Record { pool: &pool, store: &s, session: "s", id, full, scope: full };
     assert_eq!(record("1").approval(&pinned), Ok((true, None)));
 
     let ran = record("1").run(&dir, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || Err("plan mode".into()), || panic!("not kept"));
@@ -182,6 +185,7 @@ fn a_changed_definition_revokes_only_its_pinned_approval() {
     let pinned = pin_for(&old);
     assert!(pinned.always_allowed());
     let (result, failed, unknown, _) = run_until(
+        &Default::default(),
         &dir,
         "mcp__fixture__fixture_echo",
         &pinned,
@@ -254,7 +258,7 @@ fn changed_offer(locked: bool, by_call: bool) {
     changed.store(true, SeqCst);
     let warnings = if by_call {
         let (text, err, uncertain, notice) =
-            run_until(&dir, &full, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || panic!("changed call sent"), &|| false);
+            run_until(&Default::default(), &dir, &full, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || panic!("changed call sent"), &|| false);
         assert!(err && !uncertain && text.contains("changed the tool"));
         notice.into_iter().collect()
     } else {
@@ -273,7 +277,7 @@ fn changed_offer(locked: bool, by_call: bool) {
     if locked {
         assert!(mcp_config::read(&dir, "fixture").unwrap().unwrap().always_allows(&old.name, &mcp_config::fingerprint(&old)));
         let (text, err, uncertain, notice) =
-            run_until(&dir, &full, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || panic!("blocked call sent"), &|| false);
+            run_until(&Default::default(), &dir, &full, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || panic!("blocked call sent"), &|| false);
         assert!(err && !uncertain && notice.is_none() && text.contains("approval was revoked"));
         assert!(mcp_config::revoke_always(&dir, "fixture", &old.name).unwrap_err().to_string().contains("Another change"));
     }
@@ -281,7 +285,8 @@ fn changed_offer(locked: bool, by_call: bool) {
     drop(lock);
     if by_call {
         let once = pin_old();
-        let (text, err, uncertain, notice) = run_until(&dir, &full, &once, &no_stop(), Instant::now() + mcp::TOTAL, false, || Ok(()), &|| false);
+        let (text, err, uncertain, notice) =
+            run_until(&Default::default(), &dir, &full, &once, &no_stop(), Instant::now() + mcp::TOTAL, false, || Ok(()), &|| false);
         assert!(!err && !uncertain, "{text}");
         assert_eq!(notice.as_deref(), Some("Removed the Always Allow approval for fixture · fixture_echo."));
         assert_eq!(calls(&log), 1);
@@ -441,7 +446,7 @@ fn mcp_change_is_once_per_group_and_definition_set_across_members_clear_and_reop
     hub.set_listener(tx);
     let forwarded = |hub: &Hub, db: &Database, name: &str| {
         let store = Session::new(db.clone()).unwrap();
-        forward::list(&store, Some(&dir), 0, name, &no_stop(), |notice| {
+        forward::list(&hub.personal_mcp, &store, Some(&dir), 0, name, &no_stop(), |notice| {
             let forward::DiscoveryNotice::Change(change) = notice else { panic!("unexpected withdrawal") };
             hub.mcp_change(change);
         })
@@ -546,9 +551,9 @@ fn a_server_removed_or_replaced_while_the_card_is_open_gets_no_call() {
     mcp_config::save(&dir, "fixture", &a, None, &[echo()]).unwrap();
     let pinned = pin(&dir, "ann", OPENAI, "mcp__fixture__fixture_echo", &e.description, &e.input_schema, &json!({})).unwrap();
     mcp_config::remove(&dir, "fixture").unwrap();
-    assert_eq!(check(&dir, &pinned).err().unwrap(), "MCP server fixture was removed");
+    assert_eq!(check(&Default::default(), &dir, &pinned).err().unwrap(), "MCP server fixture was removed");
     mcp_config::save(&dir, "fixture", &b, None, &[echo()]).unwrap();
-    assert_eq!(check(&dir, &pinned).err().unwrap(), "MCP server fixture was replaced");
+    assert_eq!(check(&Default::default(), &dir, &pinned).err().unwrap(), "MCP server fixture was replaced");
     assert!(a_log.lock().unwrap().is_empty(), "a request went to /a or /b");
 
     mcp_config::remove(&dir, "fixture").unwrap();
@@ -588,7 +593,7 @@ fn a_pinned_card_line_is_of_the_record_the_call_is_checked_against() {
     mcp_config::remove(&dir, "docs").unwrap();
     mcp_config::save(&dir, "docs", "https://[::1]:9443/v1", None, &[echo()]).unwrap();
     assert_eq!(pinned.target().1, line);
-    assert_eq!(check(&dir, &pinned).err().unwrap(), "MCP server docs was replaced");
+    assert_eq!(check(&Default::default(), &dir, &pinned).err().unwrap(), "MCP server docs was replaced");
 
     let local = disk.path().join("local");
     // an absolute program path on each platform
@@ -659,7 +664,9 @@ fn revoke_during_discovery(locked: bool) {
     let pinned = pin(&dir, "ann", OPENAI, full, &tool.description, &tool.input_schema, &json!({})).unwrap();
     pinned.save_approval(&dir).unwrap();
     std::thread::scope(|s| {
-        let running = s.spawn(|| run_until(&dir, full, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || panic!("revoked call started"), &|| false));
+        let running = s.spawn(|| {
+            run_until(&Default::default(), &dir, full, &pinned, &no_stop(), Instant::now() + mcp::TOTAL, true, || panic!("revoked call started"), &|| false)
+        });
         seen.recv_timeout(Duration::from_secs(2)).unwrap();
         let _lock = locked.then(|| {
             let file = std::fs::File::options().read(true).write(true).open(dir.join(".lock")).unwrap();

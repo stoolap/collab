@@ -492,10 +492,11 @@ fn an_openai_members_calls_to_a_local_server_keep_one_process() {
     mcp_turn(&url, &store, "plan", &f.dir, &mut offered(), &AtomicBool::new(false), |_| panic!("a card in plan mode"));
     assert!(f.pids().is_empty(), "a process started for a refused call");
 
+    let live = Live::default();
     for (n, call) in [(1, "c3"), (2, "c4")] {
         let (url, got) = server(vec![Some(calls(call, LOCAL, serde_json::json!({}))), Some(answer("ok"))]);
         let mut target = String::new();
-        mcp_turn(&url, &store, "auto", &f.dir, &mut offered(), &AtomicBool::new(false), |e| {
+        mcp_turn_answer(&url, &store, "auto", &f.dir, &mut offered(), &AtomicBool::new(false), &live, false, |e| {
             let AgentEvent::McpAsk { target: line, .. } = e else { unreachable!() };
             target.clone_from(line);
             Some(None)
@@ -518,13 +519,14 @@ fn an_openai_member_reads_what_its_earlier_call_wrote_to_a_real_local_server() {
     let offered = || specs(&tools.iter().map(|t| mcp_spec(&full(&t.name), t)).collect::<Vec<_>>(), true, false);
     let store = db();
     let mut out = String::new();
+    let live = Live::default();
     for (n, (tool, sql)) in STOOLAP_CALLS.into_iter().enumerate() {
         let id = format!("c{n}");
         let (url, got) = server(vec![Some(calls(&id, &full(tool), serde_json::json!({"sql": sql}))), Some(answer("ok"))]);
-        mcp_turn(&url, &store, "auto", &dir, &mut offered(), &AtomicBool::new(false), |_| Some(None));
+        mcp_turn_answer(&url, &store, "auto", &dir, &mut offered(), &AtomicBool::new(false), &live, false, |_| Some(None));
         out = output(&got.lock().unwrap()[1], &id);
         assert!(out.starts_with(mcp_tools::OUTPUT_HEAD), "{out}");
     }
     assert!(out.contains("kept"), "{out}");
-    assert_eq!(crate::mcp::procs::running("ann"), 1);
+    assert_eq!(live.forward.pool.running("ann"), 1);
 }

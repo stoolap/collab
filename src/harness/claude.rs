@@ -30,6 +30,7 @@ use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, McpAsk, Started, Turn, hook_command, own_env, read};
 use crate::runtime::agents::{AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry, allowed, with_rule, workdir_for};
+use crate::runtime::forward;
 use crate::runtime::hub::Hub;
 use crate::runtime::move_lines;
 use crate::store::Paid;
@@ -380,7 +381,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
     let _ = tx.send((ix, AgentEvent::ProjectSettings(blocked)));
     let moves = l.hub.map(|hub| hub.moves.clone()).unwrap_or_default();
-    let mut proc = Claude::with_moves(child, stdin, l.name, moves.clone())?;
+    let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
+    let mut proc = Claude::with_state(child, stdin, l.name, moves.clone(), forward.clone())?;
     let mut status = Command::new(crate::platform::paths::claude());
     if blocked.is_some() {
         // Do not report an auth source from project settings the member is
@@ -393,7 +395,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    proc.listen(stdout, ix, tx, events_for(moves, name, mcp, env))?;
+    proc.listen(stdout, ix, tx, events_for(moves, forward, name, mcp, env))?;
     proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), resuming: l.session.is_some() })
 }
@@ -426,11 +428,12 @@ fn finish_output(child: &Mutex<Child>, gone: &AtomicBool, grace: Duration) -> bo
 /// hears it once a process, with `env`, its session's env files.
 #[cfg(test)]
 fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std::path::PathBuf>) -> impl FnMut(Value) -> Vec<AgentEvent> {
-    events_for(Arc::default(), name, mcp, env)
+    events_for(Arc::default(), Arc::default(), name, mcp, env)
 }
 
 fn events_for(
     moves: Arc<move_lines::State>,
+    forward: Arc<forward::State>,
     name: String,
     mcp: Option<std::path::PathBuf>,
     env: Option<std::path::PathBuf>,
@@ -473,7 +476,7 @@ fn events_for(
                 }),
                 _ => None,
             };
-            let mut out = member_events(&moves, &name, mcp.as_deref(), m);
+            let mut out = member_events(&moves, &forward, &name, mcp.as_deref(), m);
             // a piece's one event takes one event's room
             match first {
                 Some(e) if out.is_empty() => out = vec![e],
@@ -793,6 +796,7 @@ pub struct Claude {
     /// The member's name: its Move Lines answers are kept as its own.
     name: String,
     moves: Arc<move_lines::State>,
+    forward: Arc<forward::State>,
     /// Set as the process is stopped, killed or dropped: its login check
     /// ends, and an answer of it still queued changes nothing.
     ended: Arc<AtomicBool>,
@@ -915,16 +919,23 @@ fn spawn_io(name: String, work: impl FnOnce() + Send + 'static) -> io::Result<()
 
 impl Claude {
     pub fn new(child: Child, stdin: ChildStdin, name: &str) -> io::Result<Claude> {
-        Self::with_moves(child, stdin, name, Arc::default())
+        Self::with_state(child, stdin, name, Arc::default(), Arc::default())
     }
 
-    pub(crate) fn with_moves(mut child: Child, stdin: ChildStdin, name: &str, moves: Arc<move_lines::State>) -> io::Result<Claude> {
+    pub(crate) fn with_state(
+        mut child: Child,
+        stdin: ChildStdin,
+        name: &str,
+        moves: Arc<move_lines::State>,
+        forward: Arc<forward::State>,
+    ) -> io::Result<Claude> {
         let writer = Writer::new(stdin).inspect_err(|_| crate::platform::proc::kill_tree(&mut child))?;
         Ok(Claude {
             child: Arc::new(Mutex::new(child)),
             stdin: Some(Arc::new(writer)),
             name: name.to_owned(),
             moves,
+            forward,
             ended: Arc::default(),
             gone: Arc::default(),
             stop: Arc::default(),
@@ -1071,7 +1082,7 @@ impl Claude {
         }
         let cancel_queued = steer_fallback.is_none() && stop.steer.stop();
         self.ended.store(true, Ordering::Relaxed);
-        crate::runtime::grant::revoke(&self.moves, &self.name);
+        crate::runtime::grant::revoke(&self.moves, &self.forward, &self.name);
         if !stop.active || stop.waiter.is_some() {
             return Ok(false);
         }
@@ -1178,10 +1189,10 @@ fn answer(request_id: &str, answer: &Answer) -> Value {
 /// that cannot be pinned, or has no call id, is refused. A Move Lines
 /// request's answer is kept for that one call, which the server checks;
 /// a request withdrawn allows nothing.
-pub(crate) fn member_events(moves: &move_lines::State, name: &str, mcp: Option<&std::path::Path>, m: Value) -> Vec<AgentEvent> {
+pub(crate) fn member_events(moves: &move_lines::State, forward: &forward::State, name: &str, mcp: Option<&std::path::Path>, m: Value) -> Vec<AgentEvent> {
     let request_id = m["request_id"].as_str().unwrap_or_default().to_owned();
     if m["type"] == "control_cancel_request" {
-        crate::runtime::grant::unask(moves, name, &request_id);
+        crate::runtime::grant::unask(moves, forward, name, &request_id);
     }
     let r = &m["request"];
     let (Some("control_request"), Some("can_use_tool"), Some(tool)) = (m["type"].as_str(), r["subtype"].as_str(), r["tool_name"].as_str()) else {
@@ -1215,7 +1226,7 @@ pub(crate) fn member_events(moves: &move_lines::State, name: &str, mcp: Option<&
         return events(m);
     }
     let (tool, input) = (tool.to_owned(), r["input"].clone());
-    vec![match crate::runtime::forward::asked(name, mcp, &request_id, call, &tool, &input) {
+    vec![match forward::asked(forward, name, mcp, &request_id, call, &tool, &input) {
         Ok((server, target, name)) => AgentEvent::McpAsk { request_id, tool, input, server, target, name, warning: false },
         Err(why) => AgentEvent::Refused { request_id, why: format!("{tool} refused: {why}.") },
     }]
@@ -1233,7 +1244,7 @@ pub(crate) fn mcp_ask(hub: &Hub, name: &str, request_id: &str, tool: &str, input
     let session = crate::store::mcp_calls(name);
     match hub.read(|s| s.mcp_warning(&session, tool)) {
         Ok(Some(call)) => McpAsk::Card(Some(call)),
-        Ok(None) if crate::runtime::forward::use_saved(name, request_id, input) => McpAsk::Saved,
+        Ok(None) if forward::use_saved(&hub.personal_mcp, name, request_id, input) => McpAsk::Saved,
         Ok(None) => McpAsk::Card(None),
         Err(e) => McpAsk::Refuse(format!("Collab cannot read its calls: {e}")),
     }
@@ -1484,7 +1495,7 @@ impl Harness for Claude {
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
-        crate::runtime::grant::revoke(&self.moves, &self.name);
+        crate::runtime::grant::revoke(&self.moves, &self.forward, &self.name);
         self.write(&set_mode(mode))
     }
 
@@ -1495,7 +1506,7 @@ impl Harness for Claude {
         };
         // kept before the answer goes: Claude Code calls as soon as it reads it
         let moved = self.moves.answered(&self.name, request_id, input);
-        let forwarded = crate::runtime::forward::answer_with_pin(&self.name, request_id, input);
+        let forwarded = forward::answer_with_pin(&self.forward, &self.name, request_id, input);
         let always = matches!(a, Answer::Allow { always: true, .. });
         let wire = match (&forwarded, &a) {
             (Some(_), Answer::Allow { input, .. }) => answer(request_id, &Answer::Allow { input, suggestions: &Value::Null, always: false }),
@@ -1506,18 +1517,19 @@ impl Harness for Claude {
         let notice = note.zip(self.mcp.as_ref()).map(|(note, mcp)| (mcp.tx.clone(), mcp.ix, note));
         let (name, forwarded) = (self.name.clone(), forwarded.map(|(call, _)| call));
         // an answer that did not reach Claude Code allows nothing
-        let withdraw = |moves: &move_lines::State, name: &str, moved: Option<String>, forwarded: Option<String>| {
+        let withdraw = |moves: &move_lines::State, forward: &forward::State, name: &str, moved: Option<String>, forwarded: Option<String>| {
             if let Some(call) = moved {
                 moves.withdraw(name, &call);
             }
             if let Some(call) = forwarded {
-                crate::runtime::forward::withdraw(name, &call);
+                forward::withdraw(forward, name, &call);
             }
         };
         let (kept_moved, kept_forwarded) = (moved.clone(), forwarded.clone());
         let moves = self.moves.clone();
+        let forward = self.forward.clone();
         let after: After = Box::new(move |wrote| match wrote {
-            false => withdraw(&moves, &name, moved, forwarded),
+            false => withdraw(&moves, &forward, &name, moved, forwarded),
             true => {
                 if let Some((tx, ix, note)) = notice {
                     let _ = tx.send((ix, AgentEvent::McpNotice(note)));
@@ -1531,7 +1543,7 @@ impl Harness for Claude {
         }
         drop(stop);
         if queued.is_err() {
-            withdraw(&self.moves, &self.name, kept_moved, kept_forwarded);
+            withdraw(&self.moves, &self.forward, &self.name, kept_moved, kept_forwarded);
         }
         queued
     }
@@ -1559,7 +1571,7 @@ impl Harness for Claude {
 
     fn kill(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
-        crate::runtime::grant::revoke(&self.moves, &self.name);
+        crate::runtime::grant::revoke(&self.moves, &self.forward, &self.name);
         self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
         self.stdin = None;
         let mut child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1578,7 +1590,7 @@ mod tests {
     use super::*;
 
     fn member_events(name: &str, mcp: Option<&std::path::Path>, m: Value) -> Vec<AgentEvent> {
-        super::member_events(&move_lines::State::default(), name, mcp, m)
+        super::member_events(&move_lines::State::default(), &forward::State::default(), name, mcp, m)
     }
 
     /// Claude Code's partial lines of a message with a thought and two
@@ -1992,21 +2004,23 @@ mod tests {
     /// with no card. Any other request reads as before.
     #[test]
     fn a_forwarded_mcp_request_is_pinned_or_refused() {
+        let forward = forward::State::default();
+        let events_for = |m| super::member_events(&move_lines::State::default(), &forward, "ann", None, m);
         let request = |tool: &str| {
             json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": tool,
                 "input": {"text": "hi"}, "decision_reason": "collab asks the person of each MCP call; mode auto", "tool_use_id": "toolu_1"}})
         };
-        let events = member_events("ann", None, request("mcp__collab__fixture__echo"));
+        let events = events_for(request("mcp__collab__fixture__echo"));
         let [AgentEvent::Refused { request_id, why }] = &events[..] else { panic!("not refused") };
         assert_eq!((request_id.as_str(), why.as_str()), ("r1", "mcp__collab__fixture__echo refused: this member has no MCP server settings."));
-        assert_eq!(crate::runtime::forward::refusal("ann", "r1").as_deref(), Some("this member has no MCP server settings."));
-        assert_eq!(crate::runtime::forward::refusal("bob", "r1"), None, "another member's request");
-        let events = member_events("ann", None, request("mcp__collab__post"));
+        assert_eq!(forward::refusal(&forward, "ann", "r1").as_deref(), Some("this member has no MCP server settings."));
+        assert_eq!(forward::refusal(&forward, "bob", "r1"), None, "another member's request");
+        let events = events_for(request("mcp__collab__post"));
         assert!(matches!(&events[..], [AgentEvent::Ask { tool, .. }] if tool == "mcp__collab__post"));
-        assert_eq!(crate::runtime::forward::refusal("ann", "r1").as_deref(), Some("this member has no MCP server settings."), "unchanged");
+        assert_eq!(forward::refusal(&forward, "ann", "r1").as_deref(), Some("this member has no MCP server settings."), "unchanged");
         // Claude Code withdrew it: its answer allows nothing
-        member_events("ann", None, json!({"type": "control_cancel_request", "request_id": "r1"}));
-        assert_eq!(crate::runtime::forward::refusal("ann", "r1"), None);
+        events_for(json!({"type": "control_cancel_request", "request_id": "r1"}));
+        assert_eq!(forward::refusal(&forward, "ann", "r1"), None);
     }
 
     /// A request for a person's MCP tool with no call id, or one that is
@@ -2406,12 +2420,12 @@ mod tests {
         let db = stoolap::Database::open("memory://").unwrap();
         crate::store::init_schema(&db).unwrap();
         let s = crate::store::Session::new(db).unwrap();
-        crate::runtime::forward::list(&s, Some(&dir), 0, member, &AtomicBool::new(false), drop);
-        crate::runtime::forward::asked(member, Some(&dir), "r1", "c1", full, &args).unwrap();
         let mut child = Command::new("true").stdin(std::process::Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         child.wait().unwrap();
         let mut claude = Claude::new(child, stdin, member).unwrap();
+        forward::list(&claude.forward, &s, Some(&dir), 0, member, &AtomicBool::new(false), drop);
+        forward::asked(&claude.forward, member, Some(&dir), "r1", "c1", full, &args).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         claude.mcp = Some(McpNotice { dir: dir.clone(), ix: 0, tx });
         let _ = claude.answer("r1", Answer::Allow { input: &args, suggestions: &Value::Null, always: true });
@@ -2566,11 +2580,11 @@ mod tests {
 
         // Recovery keeps an uncertain result, not a request to run again.
         // The saved result is what the forwarder returns for this call ID.
-        let open = forward::cut(&store, NAME).unwrap();
+        let open = forward::cut(&claude.forward, &store, NAME).unwrap();
         assert_eq!(open, [("call".into(), TOOL.into())]);
         forward::told(&store, NAME, &open).unwrap();
         assert_eq!(store.call_of(&session, "call").unwrap(), Some(Call::Done { text: forward::unknown(TOOL), is_error: true }));
-        assert!(forward::cut(&store, NAME).unwrap().is_empty());
+        assert!(forward::cut(&claude.forward, &store, NAME).unwrap().is_empty());
     }
 
     /// A process that reads no input: lines queue without a wait, a /stop

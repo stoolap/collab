@@ -1242,8 +1242,6 @@ impl Agent {
         // else its next message does, on a new conversation
         let ending = self.proc.is_some();
         self.kill();
-        // its MCP servers' processes hold the old conversation's state
-        crate::mcp::procs::end_member(&self.name);
         self.status = if ending { Status::Working } else { Status::Exited };
         self.session = None;
         (self.tokens, self.tokens_to) = ([0; 4], None);
@@ -1501,7 +1499,6 @@ impl Agent {
     /// it back.
     pub fn remove(&mut self) {
         self.kill();
-        crate::mcp::procs::end_member(&self.name);
         self.removed = true;
         self.queue.clear();
         self.status = Status::Exited;

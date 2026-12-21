@@ -490,7 +490,7 @@ impl App {
         // starts its next turn
         let api = self.turn_paid_api(i);
         // a Move Lines or MCP call allowance is its turn's only
-        crate::runtime::grant::revoke(&self.hub.moves, &name);
+        crate::runtime::grant::revoke(&self.hub.moves, &self.hub.personal_mcp, &name);
         // what it was told meanwhile goes now: after this turn's
         // last reply, and what it read in it
         let a = &mut self.agents[i];

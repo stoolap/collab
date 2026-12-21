@@ -53,6 +53,7 @@ pub struct Live {
     pub planning: AtomicBool,
     pub mode: std::sync::Mutex<Option<String>>,
     pub(crate) moves: std::sync::Arc<crate::runtime::move_lines::State>,
+    pub(crate) forward: std::sync::Arc<crate::runtime::forward::State>,
     /// The id of the card a call waits on now (`Runner::card`): its answer
     /// goes to the call even when the provider's id looks like a plan's
     /// (`PLAN_ASK`). One at most: only the thread that owns the answers'
@@ -486,7 +487,8 @@ impl Runner<'_> {
             Ok(pinned) => pinned,
             Err(why) => return refused(&why),
         };
-        let record = crate::mcp_tools::Record { store: self.store, session: self.session, id: &p.id, full: &p.name, scope: &p.name };
+        let record =
+            crate::mcp_tools::Record { pool: &self.live.forward.pool, store: self.store, session: self.session, id: &p.id, full: &p.name, scope: &p.name };
         let (saved_approval, warning) = match record.approval(&pinned) {
             Ok(approval) => approval,
             Err(why) => return refused(&why),

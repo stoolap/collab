@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use crate::mcp::Tool;
+use crate::mcp::{self, Tool};
 use crate::mcp_tools::{self, Approval, COLLAB, Pinned};
 use crate::runtime::agents::AgentEvent;
 use crate::runtime::grant::Grants;
@@ -54,7 +54,9 @@ pub(crate) struct Asked {
 /// An ask, pinned, or why its call cannot be pinned; an allowance.
 type Ask = Result<Arc<Asked>, String>;
 
-static GRANTS: Mutex<Grants<Ask, Arc<Asked>>> = Mutex::new(Grants::new());
+type Allows = Grants<Ask, Arc<Asked>>;
+type Offers = Vec<(String, Arc<Listed>)>;
+type Listing = Vec<(String, Arc<AtomicBool>)>;
 
 /// A member's offer as its server listed it: the tools by full name, and
 /// how the screens name each whose server is known, by full name.
@@ -63,23 +65,32 @@ struct Listed {
     titles: Vec<(String, String)>,
 }
 
-/// Each member's offer.
-static OFFERS: Mutex<Vec<(String, Arc<Listed>)>> = Mutex::new(Vec::new());
-
-fn grants() -> MutexGuard<'static, Grants<Ask, Arc<Asked>>> {
-    GRANTS.lock().unwrap_or_else(PoisonError::into_inner)
+/// One project's offers, temporary approvals, and local server processes.
+pub(crate) struct State {
+    grants: Mutex<Allows>,
+    offers: Mutex<Offers>,
+    listing: Mutex<Listing>,
+    pub(crate) pool: mcp::procs::Pool,
 }
 
-/// The stops of the lists being asked of the servers, by member: a
-/// revoke or collab's close sets them.
-static LISTING: Mutex<Vec<(String, Arc<AtomicBool>)>> = Mutex::new(Vec::new());
-
-fn offers() -> MutexGuard<'static, Vec<(String, Arc<Listed>)>> {
-    OFFERS.lock().unwrap_or_else(PoisonError::into_inner)
+impl Default for State {
+    fn default() -> Self {
+        Self { grants: Mutex::new(Grants::new()), offers: Mutex::default(), listing: Mutex::default(), pool: mcp::procs::Pool::default() }
+    }
 }
 
-fn listing() -> MutexGuard<'static, Vec<(String, Arc<AtomicBool>)>> {
-    LISTING.lock().unwrap_or_else(PoisonError::into_inner)
+impl State {
+    fn grants(&self) -> MutexGuard<'_, Allows> {
+        self.grants.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn offers(&self) -> MutexGuard<'_, Offers> {
+        self.offers.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn listing(&self) -> MutexGuard<'_, Listing> {
+        self.listing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 pub(crate) enum DiscoveryNotice {
@@ -93,7 +104,15 @@ pub(crate) enum DiscoveryNotice {
 /// those kept; one from before collab kept offers gets none. With no
 /// `dir` nothing is asked. The member's revoke, `closing` set or
 /// `stop_all` end the servers' answers.
-pub(crate) fn list(store: &Session, dir: Option<&Path>, project: u64, name: &str, closing: &AtomicBool, mut notice: impl FnMut(DiscoveryNotice)) -> Vec<Value> {
+pub(crate) fn list(
+    state: &State,
+    store: &Session,
+    dir: Option<&Path>,
+    project: u64,
+    name: &str,
+    closing: &AtomicBool,
+    mut notice: impl FnMut(DiscoveryNotice),
+) -> Vec<Value> {
     // a new offer's titles come with it; a kept one's are read below
     let mut titles = None;
     let tools: Vec<Tool> = match store.mcp_offered(name) {
@@ -104,13 +123,13 @@ pub(crate) fn list(store: &Session, dir: Option<&Path>, project: u64, name: &str
         Ok(Offered::Due) => match dir {
             Some(dir) => {
                 let stop = Arc::new(AtomicBool::new(false));
-                listing().push((name.to_owned(), stop.clone()));
+                state.listing().push((name.to_owned(), stop.clone()));
                 // after the push: a close from here on sets it in stop_all
                 if closing.load(Ordering::SeqCst) {
                     stop.store(true, Ordering::SeqCst);
                 }
-                let offer = mcp_tools::offer(dir, project, COLLAB, &stop);
-                listing().retain(|(_, s)| !Arc::ptr_eq(s, &stop));
+                let offer = mcp_tools::offer(&state.pool, dir, project, COLLAB, &stop);
+                state.listing().retain(|(_, s)| !Arc::ptr_eq(s, &stop));
                 for note in offer.notices {
                     notice(DiscoveryNotice::Withdrawal(note));
                 }
@@ -153,7 +172,7 @@ pub(crate) fn list(store: &Session, dir: Option<&Path>, project: u64, name: &str
         (None, Some(dir)) if !tools.is_empty() => kept_titles(dir, &tools),
         _ => Vec::new(),
     };
-    let mut o = offers();
+    let mut o = state.offers();
     o.retain(|(n, _)| n != name);
     o.push((name.to_owned(), Arc::new(Listed { tools, titles })));
     listed
@@ -202,14 +221,22 @@ fn kept_titles(dir: &Path, tools: &[Tool]) -> Vec<(String, String)> {
 /// `args`, as permission request `request_id`: pinned for the card, its
 /// server, the line of where the call goes and the tool name; or why it
 /// cannot be (the card then refuses it, `refusal`).
-pub(crate) fn asked(name: &str, dir: Option<&Path>, request_id: &str, call: &str, full: &str, args: &Value) -> Result<(String, String, String), String> {
-    let pinned = pin(name, dir, full, args);
+pub(crate) fn asked(
+    state: &State,
+    name: &str,
+    dir: Option<&Path>,
+    request_id: &str,
+    call: &str,
+    full: &str,
+    args: &Value,
+) -> Result<(String, String, String), String> {
+    let pinned = pin(state, name, dir, full, args);
     let ask = pinned.map(|pinned| Arc::new(Asked { full: full.to_owned(), args: args.clone(), pinned, saved: AtomicBool::new(false) }));
     let target = ask.as_ref().map_err(Clone::clone).map(|a| {
         let (server, target, tool) = a.pinned.target();
         (server.to_owned(), target.to_owned(), tool.to_owned())
     });
-    grants().ask(name, request_id, call, ask);
+    state.grants().ask(name, request_id, call, ask);
     target
 }
 
@@ -217,12 +244,12 @@ pub(crate) fn asked(name: &str, dir: Option<&Path>, request_id: &str, call: &str
 /// it, when it calls a person's MCP tool through collab's server: the
 /// server and the tool as its card names them, from the conversation's
 /// offer, and the arguments. Any other call comes back as it is.
-pub(crate) fn acp_line(name: &str, tool: String, mut input: Value) -> (String, Value) {
+pub(crate) fn acp_line(state: &State, name: &str, tool: String, mut input: Value) -> (String, Value) {
     if tool != "call_mcp_tool" || input["ServerName"] != "collab" {
         return (tool, input);
     }
     let title = input["ToolName"].as_str().and_then(|called| {
-        let o = offers();
+        let o = state.offers();
         let listed = &o.iter().find(|(n, _)| n == name)?.1;
         listed.titles.iter().find(|(full, _)| full.strip_prefix(COLLAB) == Some(called)).map(|(_, title)| title.clone())
     });
@@ -232,9 +259,9 @@ pub(crate) fn acp_line(name: &str, tool: String, mut input: Value) -> (String, V
     }
 }
 
-fn pin(name: &str, dir: Option<&Path>, full: &str, args: &Value) -> Result<Pinned, String> {
+fn pin(state: &State, name: &str, dir: Option<&Path>, full: &str, args: &Value) -> Result<Pinned, String> {
     let dir = dir.ok_or("this member has no MCP server settings")?;
-    let offer = offers().iter().find(|(n, _)| n == name).map(|(_, o)| o.clone());
+    let offer = state.offers().iter().find(|(n, _)| n == name).map(|(_, o)| o.clone());
     let tool = offer.as_ref().and_then(|o| o.tools.iter().find(|t| t.name == full)).ok_or("this conversation does not offer it")?;
     mcp_tools::pin(dir, name, COLLAB, full, &tool.description, &tool.input_schema, args)
 }
@@ -242,8 +269,8 @@ fn pin(name: &str, dir: Option<&Path>, full: &str, args: &Value) -> Result<Pinne
 /// Why member `name`'s request `request_id` is refused without a card:
 /// its call could not be pinned.
 #[cfg(test)]
-pub(crate) fn refusal(name: &str, request_id: &str) -> Option<String> {
-    match grants().asked(name, request_id)? {
+pub(crate) fn refusal(state: &State, name: &str, request_id: &str) -> Option<String> {
+    match state.grants().asked(name, request_id)? {
         Err(why) => Some(format!("{why}.")),
         Ok(_) => None,
     }
@@ -252,9 +279,9 @@ pub(crate) fn refusal(name: &str, request_id: &str) -> Option<String> {
 /// Member `name`'s answer to request `request_id`: allowed with `input`,
 /// the call may run once if `input` is the one pinned. The call's id when
 /// it may.
-pub(crate) fn answer_with_pin(name: &str, request_id: &str, input: Option<&Value>) -> Option<(String, Arc<Asked>)> {
+pub(crate) fn answer_with_pin(state: &State, name: &str, request_id: &str, input: Option<&Value>) -> Option<(String, Arc<Asked>)> {
     let mut pinned = None;
-    let id = grants().answer(name, request_id, |ask| {
+    let id = state.grants().answer(name, request_id, |ask| {
         let ask = ask.ok().filter(|a| input.is_some_and(|i| *i == a.args))?;
         pinned = Some(ask.clone());
         Some(ask)
@@ -263,14 +290,14 @@ pub(crate) fn answer_with_pin(name: &str, request_id: &str, input: Option<&Value
 }
 
 #[cfg(test)]
-pub(crate) fn answered(name: &str, request_id: &str, input: Option<&Value>) -> Option<String> {
-    answer_with_pin(name, request_id, input).map(|(id, _)| id)
+pub(crate) fn answered(state: &State, name: &str, request_id: &str, input: Option<&Value>) -> Option<String> {
+    answer_with_pin(state, name, request_id, input).map(|(id, _)| id)
 }
 
 /// Mark this pending Claude request for one send under its saved approval.
 /// The worker checks the approval again before it sends the call.
-pub(crate) fn use_saved(name: &str, request_id: &str, input: &Value) -> bool {
-    let grants = grants();
+pub(crate) fn use_saved(state: &State, name: &str, request_id: &str, input: &Value) -> bool {
+    let grants = state.grants();
     let Some(Ok(ask)) = grants.asked(name, request_id) else { return false };
     if ask.args != *input || !ask.pinned.always_allowed() {
         return false;
@@ -292,30 +319,37 @@ impl Asked {
 }
 
 /// Member `name`'s allowance for `call` ends unused.
-pub(crate) fn withdraw(name: &str, call: &str) {
-    grants().withdraw(name, call);
+pub(crate) fn withdraw(state: &State, name: &str, call: &str) {
+    state.grants().withdraw(name, call);
 }
 
 /// Member `name`'s program withdrew request `request_id`.
-pub(crate) fn unask(name: &str, request_id: &str) {
-    grants().unask(name, request_id);
+pub(crate) fn unask(state: &State, name: &str, request_id: &str) {
+    state.grants().unask(name, request_id);
 }
 
 /// Member `name`'s allowances end; a call running and a list being asked
 /// of the servers stop.
-pub(crate) fn revoke(name: &str) {
-    grants().revoke(name);
-    for (_, stop) in listing().iter().filter(|(n, _)| n == name) {
+pub(crate) fn revoke(state: &State, name: &str) {
+    state.grants().revoke(name);
+    for (_, stop) in state.listing().iter().filter(|(n, _)| n == name) {
         stop.store(true, Ordering::SeqCst);
     }
 }
 
 /// collab closes: every call running and every list being asked stop.
-pub(crate) fn stop_all() {
-    grants().stop_all();
-    for (_, stop) in listing().iter() {
+pub(crate) fn stop_all(state: &State) {
+    state.grants().stop_all();
+    for (_, stop) in state.listing().iter() {
         stop.store(true, Ordering::SeqCst);
     }
+    state.pool.close();
+}
+
+pub(crate) fn end_member(state: &State, name: &str) {
+    revoke(state, name);
+    state.offers().retain(|(n, _)| n != name);
+    state.pool.end_member(name);
 }
 
 /// The output of call `full` that was running when collab stopped.
@@ -335,6 +369,7 @@ pub(crate) fn unknown(full: &str) -> String {
 /// `stop_all`.
 #[allow(clippy::too_many_arguments)]
 fn call(
+    state: &State,
     store: &Session,
     dir: Option<&Path>,
     name: &str,
@@ -345,20 +380,21 @@ fn call(
     closing: &AtomicBool,
     notice: impl FnMut(String),
 ) -> (String, bool) {
-    let Some(given) = grants().begin(name, call, stop.clone()) else {
+    let Some(given) = state.grants().begin(name, call, stop.clone()) else {
         return (format!("{full} not run: this call is running already."), true);
     };
     // after begin: a close from here on sets it in stop_all
     if closing.load(Ordering::SeqCst) {
         stop.store(true, Ordering::SeqCst);
     }
-    let out = run(store, dir, name, call, full, args, given, &stop, notice);
-    grants().end(name, call);
+    let out = run(state, store, dir, name, call, full, args, given, &stop, notice);
+    state.grants().end(name, call);
     out
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run(
+    state: &State,
     store: &Session,
     dir: Option<&Path>,
     name: &str,
@@ -382,7 +418,7 @@ fn run(
     if given.full != full || given.args != *args {
         return (format!("{full} not run: the person allowed another call."), true);
     }
-    let record = mcp_tools::Record { store, session: &session, id: call, full, scope: full };
+    let record = mcp_tools::Record { pool: &state.pool, store, session: &session, id: call, full, scope: full };
     let saved = given.saved.load(Ordering::SeqCst);
     let mut ran = record.run(dir, &given.pinned, stop, Instant::now() + crate::mcp::TOTAL, saved, || Ok(()), || {});
     if let Some(note) = ran.notice.take() {
@@ -396,9 +432,9 @@ fn run(
 
 /// The calls of member `name` that were running when collab stopped, each
 /// (call, full name), read as it starts: kept as started until `told`.
-pub(crate) fn cut(store: &Session, name: &str) -> stoolap::Result<Vec<(String, String)>> {
+pub(crate) fn cut(state: &State, store: &Session, name: &str) -> stoolap::Result<Vec<(String, String)>> {
     let mut calls = store.calls_started_in(&mcp_calls(name))?;
-    calls.retain(|(id, _)| !AcpKey::is_acp(id) && !grants().is_running(name, id));
+    calls.retain(|(id, _)| !AcpKey::is_acp(id) && !state.grants().is_running(name, id));
     Ok(calls)
 }
 
@@ -415,6 +451,7 @@ pub(crate) fn told(store: &Session, name: &str, cut: &[(String, String)]) -> sto
 
 /// Notices on the actual ACP prompt, not on the UI's queue of wakes.
 pub(crate) struct AcpNotices {
+    state: Arc<State>,
     store: Session,
     name: String,
     session: String,
@@ -422,12 +459,12 @@ pub(crate) struct AcpNotices {
 }
 
 impl AcpNotices {
-    pub(crate) fn new(store: Session, name: &str) -> Self {
-        Self { store, name: name.into(), session: mcp_calls(name), recovered: false }
+    pub(crate) fn new(state: Arc<State>, store: Session, name: &str) -> Self {
+        Self { state, store, name: name.into(), session: mcp_calls(name), recovered: false }
     }
 
     pub(crate) fn pending(&mut self) -> stoolap::Result<Vec<(String, String)>> {
-        let running = |id: &str| grants().is_running(&self.name, id);
+        let running = |id: &str| self.state.grants().is_running(&self.name, id);
         if !self.recovered {
             for (id, full) in self.store.calls_started_in(&self.session)? {
                 if AcpKey::is_acp(&id) && !running(&id) {
@@ -509,16 +546,17 @@ impl AcpKey {
 /// A live approval and send belong to this worker, not to the ACP permission
 /// notification. A stop after admission also stops a queued approval.
 pub(crate) struct AcpCall {
+    state: Arc<State>,
     name: String,
     key: AcpKey,
     stop: Arc<AtomicBool>,
 }
 
 impl AcpCall {
-    fn begin(name: &str, full: &str, args: &Value, stop: Arc<AtomicBool>) -> Result<Self, &'static str> {
+    fn begin(state: &Arc<State>, name: &str, full: &str, args: &Value, stop: Arc<AtomicBool>) -> Result<Self, &'static str> {
         let key = AcpKey::new(full, args)?;
-        grants().begin(name, &key.id, stop.clone()).ok_or("This call is already running.")?;
-        Ok(Self { name: name.to_owned(), key, stop })
+        state.grants().begin(name, &key.id, stop.clone()).ok_or("This call is already running.")?;
+        Ok(Self { state: state.clone(), name: name.to_owned(), key, stop })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -540,7 +578,7 @@ impl AcpCall {
         if plan() {
             return refuse("A personal MCP tool cannot run in plan mode.");
         }
-        let pinned = match pin(&self.name, dir, full, &args) {
+        let pinned = match pin(&self.state, &self.name, dir, full, &args) {
             Ok(pinned) => pinned,
             Err(why) => return (format!("{full} not run: {why}."), true, false),
         };
@@ -548,7 +586,7 @@ impl AcpCall {
             return refuse("This member has no MCP server settings.");
         };
         let session = mcp_calls(&self.name);
-        let record = mcp_tools::Record { store, session: &session, id: &self.key.id, full, scope: self.key.prefix() };
+        let record = mcp_tools::Record { pool: &self.state.pool, store, session: &session, id: &self.key.id, full, scope: self.key.prefix() };
         let (saved_approval, warning) = match record.approval(&pinned) {
             Ok(approval) => approval,
             Err(why) => return (format!("{full} not run: {why}"), true, false),
@@ -661,7 +699,7 @@ impl AcpCall {
 
 impl Drop for AcpCall {
     fn drop(&mut self) {
-        grants().end(&self.name, &self.key.id);
+        self.state.grants().end(&self.name, &self.key.id);
     }
 }
 
@@ -710,6 +748,7 @@ impl Route {
     /// counted as running.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn begin(
+        state: &Arc<State>,
         store: &Session,
         name: &str,
         acp: bool,
@@ -725,7 +764,7 @@ impl Route {
         }
         let session = store.saved_session(name).ok().flatten().map(|(id, _)| id);
         acp_caller(caller, session.as_deref())?;
-        Ok(Self::Acp(AcpCall::begin(name, full, args, stop)?, at))
+        Ok(Self::Acp(AcpCall::begin(state, name, full, args, stop)?, at))
     }
 
     /// Runs the call: its text, whether it is an error, and whether its
@@ -748,7 +787,7 @@ impl Route {
                 hub.fixed_acp_plan() || crate::platform::paths::planning_file(data, name).is_file()
             }),
             Self::Claude(tool_use) => {
-                let (text, error) = call(store, dir, name, tool_use, full, &args, stop.clone(), hub.stop_flag(), |note| {
+                let (text, error) = call(&hub.personal_mcp, store, dir, name, tool_use, full, &args, stop.clone(), hub.stop_flag(), |note| {
                     hub.forwarded(name, Card::Notice(note));
                 });
                 (text, error, false)

@@ -647,8 +647,8 @@ fn a_claude_member_s_mcp_call_is_cancelled_alone_while_another_runs() {
     assert!(list["result"]["tools"].as_array().unwrap().iter().any(|t| t["name"] == "fixture__fixture_echo"), "{list}");
     let send = |w: &mut Stream, id: u64, call: &str, text: &str| {
         let args = serde_json::json!({"text": text});
-        crate::runtime::forward::asked("carl", Some(&mcp), &format!("rq_{call}"), call, FULL, &args).unwrap();
-        crate::runtime::forward::answered("carl", &format!("rq_{call}"), Some(&args)).unwrap();
+        crate::runtime::forward::asked(&hub.personal_mcp, "carl", Some(&mcp), &format!("rq_{call}"), call, FULL, &args).unwrap();
+        crate::runtime::forward::answered(&hub.personal_mcp, "carl", &format!("rq_{call}"), Some(&args)).unwrap();
         let msg = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": "fixture__fixture_echo", "arguments": args, "_meta": {"claudecode/toolUseId": call}}});
         writeln!(w, "{msg}").unwrap();
@@ -710,8 +710,8 @@ fn a_client_that_reads_no_answer_does_not_hold_shutdown() {
     r.read_line(&mut line).unwrap();
     let call = |w: &mut Stream, id: u64, call: &str| {
         let args = serde_json::json!({"text": "big"});
-        crate::runtime::forward::asked("carl", Some(&mcp), &format!("rq_{call}"), call, FULL, &args).unwrap();
-        crate::runtime::forward::answered("carl", &format!("rq_{call}"), Some(&args)).unwrap();
+        crate::runtime::forward::asked(&hub.personal_mcp, "carl", Some(&mcp), &format!("rq_{call}"), call, FULL, &args).unwrap();
+        crate::runtime::forward::answered(&hub.personal_mcp, "carl", &format!("rq_{call}"), Some(&args)).unwrap();
         let msg = serde_json::json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
             "params": {"name": "fixture__fixture_echo", "arguments": args, "_meta": {"claudecode/toolUseId": call}}});
         writeln!(w, "{msg}").unwrap();

@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 use super::{Answer, Harness, Turn};
 use crate::platform::proc;
 use crate::runtime::agents::{AgentEvent, Preview, TurnRetry};
-use crate::runtime::forward::AcpNotices;
+use crate::runtime::forward::{self, AcpNotices};
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -120,7 +120,7 @@ pub(crate) fn start_with_probe(
     mut cmd: Command,
     mut opts: Options,
     probe: Option<StartupProbe>,
-    notices: Option<(stoolap::Database, String)>,
+    notices: Option<(std::sync::Arc<forward::State>, stoolap::Database, String)>,
     ix: usize,
     events: Sender<(usize, AgentEvent)>,
 ) -> io::Result<Client> {
@@ -132,7 +132,7 @@ pub(crate) fn start_with_probe(
     }
     let model_config = opts.model_config.take();
     let effort_config = opts.effort_config.take();
-    let notices = notices.map(|(db, name)| NoticeSource { db, name, ix, events: events.clone() });
+    let notices = notices.map(|(state, db, name)| NoticeSource { state, db, name, ix, events: events.clone() });
     let (tx, rx) = mpsc::channel();
     let incoming = tx.clone();
     let worker = thread::Builder::new().name("acp".into()).spawn(move || {
@@ -235,6 +235,7 @@ impl Drop for Client {
 }
 
 struct NoticeSource {
+    state: std::sync::Arc<forward::State>,
     db: stoolap::Database,
     name: String,
     ix: usize,
@@ -262,8 +263,8 @@ fn run_child(
         let tx = incoming.clone();
         thread::Builder::new().name("acp-write".into()).spawn(move || {
             let mut stdin = BufWriter::new(stdin);
-            let mut notices = source.and_then(|NoticeSource { db, name, ix, events }| match crate::store::Session::new(db) {
-                Ok(store) => Some((AcpNotices::new(store, &name), ix, events)),
+            let mut notices = source.and_then(|NoticeSource { state, db, name, ix, events }| match crate::store::Session::new(db) {
+                Ok(store) => Some((AcpNotices::new(state, store, &name), ix, events)),
                 Err(e) => {
                     crate::log!("collab: could not open @{name}'s MCP notices: {e}");
                     None

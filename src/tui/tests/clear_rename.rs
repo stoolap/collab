@@ -446,9 +446,10 @@ fn an_always_allow_notice_hides_the_keys_in_its_arguments() {
     let pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA\n-----END RSA PRIVATE KEY-----\n";
     let args = serde_json::json!({"text": pem, "auth": "Bearer eyJhbGciOi.J9eyJzdWIiOi.0xMjM0NTY3OD", "token": "ghp_0123456789abcdefABCDEF0123456789abcd"});
     let pinned = pin(&dir, "alice", OPENAI, "mcp__fixture__fixture_echo", &e.description, &e.input_schema, &args).unwrap();
-    let reach = check(&dir, &pinned).unwrap();
-    let last = || check(&dir, &pinned).map(drop);
-    send(&dir, &pinned, &reach, &last, &AtomicBool::new(false), crate::mcp::TOTAL, &|| false).result.unwrap();
+    let pool = crate::mcp::procs::Pool::default();
+    let reach = check(&pool, &dir, &pinned).unwrap();
+    let last = || check(&pool, &dir, &pinned).map(drop);
+    send(&pool, &dir, &pinned, &reach, &last, &AtomicBool::new(false), crate::mcp::TOTAL, &|| false).result.unwrap();
     // the server gets the keys as the member wrote them
     let body = log.lock().unwrap().last().unwrap().body.clone();
     assert_eq!(body, crate::mcp::call_body("fixture_echo", &args));

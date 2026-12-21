@@ -123,6 +123,7 @@ impl App {
         if !self.agents[i].clear() {
             return self.command_reply(format!("@{name} starts a new conversation once its turn ends"));
         }
+        forward::end_member(&self.hub.personal_mcp, &name);
         if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
             self.error(format!("could not forget @{name}'s session: {e}"));
         }
@@ -140,7 +141,7 @@ impl App {
     pub(super) fn forwarded_news(&mut self, i: usize) {
         self.forwarded_notes(i);
         let name = self.agents[i].name.clone();
-        match self.hub.write(|s| forward::cut(s, &name)) {
+        match self.hub.write(|s| forward::cut(&self.hub.personal_mcp, s, &name)) {
             Ok(open) if open.is_empty() => {}
             Ok(open) => drop(self.mcp_cut.insert(name, open)),
             Err(e) => self.error(format!("could not read @{name}'s MCP calls: {e}")),
