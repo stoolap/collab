@@ -295,6 +295,14 @@ fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
     window.navigate(url).map_err(io::Error::other)
 }
 
+fn packaged_cli(bin: &Path, windows: bool) -> Option<PathBuf> {
+    if windows {
+        let cli = bin.join("collab.exe");
+        return cli.is_file().then_some(cli);
+    }
+    [bin.join("../lib/collab-desktop/collab"), bin.join("collab")].into_iter().find(|path| path.is_file())
+}
+
 pub fn project_argument() -> io::Result<Option<PathBuf>> {
     let mut args = std::env::args_os().skip(1);
     let project = args.next().map(PathBuf::from);
@@ -303,7 +311,7 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
     }
     let exe = collab::platform::paths::exe()?;
     let bin = exe.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?;
-    let cli = [bin.join("../lib/collab-desktop/collab"), bin.join("collab")].into_iter().find(|path| path.is_file());
+    let cli = packaged_cli(bin, cfg!(windows));
     let cli = cli.ok_or_else(|| io::Error::other("Collab CLI is missing from the desktop package or build directory"))?.canonicalize()?;
     if !Run::embedded(cli).state() {
         return Err(io::Error::other("Collab runtime mode was already set"));

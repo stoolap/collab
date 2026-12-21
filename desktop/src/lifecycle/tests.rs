@@ -10,6 +10,32 @@ use super::*;
 mod file_cases;
 
 #[test]
+fn packaged_cli_uses_platform_specific_candidates() {
+    let dir = tempfile::tempdir().unwrap();
+    let bin = dir.path().join("bin");
+    let private = dir.path().join("lib/collab-desktop");
+    fs::create_dir(&bin).unwrap();
+    fs::create_dir_all(&private).unwrap();
+    fs::write(bin.join("collab"), []).unwrap();
+    fs::write(private.join("collab"), []).unwrap();
+
+    assert_eq!(packaged_cli(&bin, true), None);
+    assert_eq!(packaged_cli(&bin, false), Some(bin.join("../lib/collab-desktop/collab")));
+
+    let cli = bin.join("collab.exe");
+    fs::create_dir(&cli).unwrap();
+    assert_eq!(packaged_cli(&bin, true), None);
+    fs::remove_dir(&cli).unwrap();
+    fs::write(&cli, []).unwrap();
+    assert_eq!(packaged_cli(&bin, true), Some(cli));
+
+    fs::remove_file(private.join("collab")).unwrap();
+    assert_eq!(packaged_cli(&bin, false), Some(bin.join("collab")));
+    fs::remove_file(bin.join("collab")).unwrap();
+    assert_eq!(packaged_cli(&bin, false), None);
+}
+
+#[test]
 fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_question() {
     let lifecycle = Lifecycle::default();
     lifecycle.lock().phase = Phase::Starting;
