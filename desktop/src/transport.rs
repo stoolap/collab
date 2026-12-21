@@ -7,6 +7,8 @@ use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, Wry};
 use tern_sdk::term::Terminal;
 
+use crate::lifecycle::Lifecycle;
+use crate::startup::View;
 use crate::terminal::{ChannelTerminal, Peer, Wake};
 
 const CLOSED: &str = "Desktop terminal is closed";
@@ -48,10 +50,14 @@ fn is_app(url: &Url) -> bool {
 }
 
 fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
-    if window.label() == "main" && window.url().is_ok_and(|url| is_app(&url) && url.path() == "/live.html") {
+    page(window, "/live.html")
+}
+
+fn page(window: &WebviewWindow, path: &str) -> Result<(), &'static str> {
+    if window.label() == "main" && window.url().is_ok_and(|url| is_app(&url) && url.path() == path) {
         Ok(())
     } else {
-        Err("Desktop terminal requires the local live page")
+        Err("Command requires its local Collab page")
     }
 }
 
@@ -111,22 +117,39 @@ fn terminal_disconnect(window: WebviewWindow, transport: tauri::State<'_, Transp
     Ok(())
 }
 
-pub fn builder(builder: tauri::Builder<Wry>, attach: Option<Attach>) -> tauri::Builder<Wry> {
-    builder
-        .manage(Transport { attach, current: Mutex::default() })
-        .invoke_handler(tauri::generate_handler![terminal_connect, terminal_input, terminal_ack, terminal_disconnect])
-        .setup(|app| {
-            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                .on_navigation(is_app)
-                .on_new_window(|_, _| NewWindowResponse::Deny)
-                .on_page_load(|window, payload| {
-                    if payload.event() == PageLoadEvent::Started {
-                        window.state::<Transport>().lock().retire();
-                    }
-                })
-                .build()?;
-            Ok(())
+#[tauri::command]
+fn startup_view(window: WebviewWindow, lifecycle: tauri::State<'_, Lifecycle>) -> Result<Option<View>, &'static str> {
+    page(&window, "/shell.html")?;
+    Ok(lifecycle.view())
+}
+
+#[tauri::command]
+fn startup_answer(window: WebviewWindow, lifecycle: tauri::State<'_, Lifecycle>, id: u64, code: &str) -> Result<(), &'static str> {
+    page(&window, "/shell.html")?;
+    lifecycle.answer(id, code)
+}
+
+pub fn builder(builder: tauri::Builder<Wry>, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Builder<Wry> {
+    builder.manage(lifecycle).manage(Transport { attach, current: Mutex::default() }).invoke_handler(tauri::generate_handler![
+        terminal_connect,
+        terminal_input,
+        terminal_ack,
+        terminal_disconnect,
+        startup_view,
+        startup_answer
+    ])
+}
+
+pub fn main_window(app: &tauri::App<Wry>) -> tauri::Result<WebviewWindow> {
+    WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+        .on_navigation(is_app)
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        .on_page_load(|window, payload| {
+            if payload.event() == PageLoadEvent::Started {
+                window.state::<Transport>().lock().retire();
+            }
         })
+        .build()
 }
 
 #[cfg(test)]
@@ -171,7 +194,10 @@ mod tests {
         let (term, receiver) = std::sync::mpsc::channel();
         let mut context: tauri::Context<Wry> = tauri::tauri_build_context!();
         context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("live.html".into());
-        let app = builder(tauri::Builder::default().any_thread(), Some(Box::new(move |terminal, _| term.send(terminal).is_ok()))).build(context).unwrap();
+        let app = builder(tauri::Builder::default().any_thread(), Lifecycle::default(), Some(Box::new(move |terminal, _| term.send(terminal).is_ok())))
+            .setup(|app| main_window(app).map(|_| ()).map_err(Into::into))
+            .build(context)
+            .unwrap();
         let mut receiver = Some(receiver);
         let (completed, result) = std::sync::mpsc::channel();
         app.run_return(move |app, event| {
@@ -264,7 +290,8 @@ mod tests {
             .unwrap();
         until(terminal, "paused RAF");
         // ASCII outside an escape packet does not change the TSP scene.
-        for _ in 0..=64 {
+        // A callback already scheduled before the pause can confirm one more window.
+        for _ in 0..=128 {
             match terminal.write(&[b' '; 124]) {
                 Ok(()) => continue,
                 Err(err) => {

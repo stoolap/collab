@@ -7,6 +7,7 @@ use super::{Paths, nocommit, setup, trust, tsp};
 use tern_sdk::Session;
 
 pub use nocommit::Decision as FirstCommitDecision;
+pub use nocommit::Missing as FirstCommitMissing;
 pub use setup::Start as SetupDecision;
 pub use trust::{Decision as TrustDecision, Review as TrustReview, Row as TrustRow, What as TrustItem};
 

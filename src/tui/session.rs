@@ -2,7 +2,7 @@ use super::*;
 
 mod decisions;
 mod instance;
-pub use decisions::{Decisions, FirstCommitDecision, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
+pub use decisions::{Decisions, FirstCommitDecision, FirstCommitMissing, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
 pub use instance::{Control, Instance, Outcome, Prepared, Screen as InstanceScreen};
 
 pub struct BrowserOptions {

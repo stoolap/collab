@@ -100,8 +100,8 @@ use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
 pub use session::{
-    BrowserOptions, Control, Decisions, FirstCommitDecision, Instance, InstanceScreen, NeedsDecision, Outcome, Prepared, SetupDecision, TrustDecision,
-    TrustItem, TrustReview, TrustRow,
+    BrowserOptions, Control, Decisions, FirstCommitDecision, FirstCommitMissing, Instance, InstanceScreen, NeedsDecision, Outcome, Prepared, SetupDecision,
+    TrustDecision, TrustItem, TrustReview, TrustRow,
 };
 use spend::*;
 use startup::*;

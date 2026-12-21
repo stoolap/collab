@@ -259,6 +259,10 @@ impl Review {
         self.issue.as_deref()
     }
 
+    pub fn outside_paths(&self) -> impl Iterator<Item = &str> {
+        self.outside.iter().map(String::as_str)
+    }
+
     pub(super) fn matches(&self, approved: &Self) -> bool {
         self.root == approved.root
             && self.keys == approved.keys

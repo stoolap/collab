@@ -17,7 +17,7 @@ use std::process::ExitCode;
 
 use collab::cli::{locks, mcp_server, shim};
 use collab::harness::provider::Provider;
-use collab::platform::paths::Paths;
+use collab::platform::paths::{Paths, person};
 use collab::runtime::agents::Options;
 use collab::runtime::hub::valid_name;
 use collab::runtime::server;
@@ -839,11 +839,6 @@ fn screen(args: &[String]) -> std::io::Result<()> {
     }
     print!("{}", tui::screen(scene, width, height, std::io::stdout().is_terminal())?);
     Ok(())
-}
-
-/// The person's name in the group: the login name.
-fn person() -> String {
-    std::env::var("USER").map(|u| u.to_lowercase()).ok().filter(|u| valid_name(u)).unwrap_or_else(|| "you".into())
 }
 
 /// `collab say`, `read`, `tasks`: one command to the group running for this

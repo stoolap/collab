@@ -1,10 +1,19 @@
-use collab as _;
-
+mod lifecycle;
+mod startup;
 mod terminal;
 mod transport;
 
 fn main() -> tauri::Result<()> {
-    transport::builder(tauri::Builder::default(), None).run(tauri::tauri_build_context!())
+    let project = lifecycle::project_argument();
+    let lifecycle = lifecycle::Lifecycle::default();
+    let attach = lifecycle.clone();
+    transport::builder(tauri::Builder::default(), lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))
+        .setup(move |app| {
+            let window = transport::main_window(app)?;
+            lifecycle.open(&window, project);
+            Ok(())
+        })
+        .run(tauri::tauri_build_context!())
 }
 
 #[cfg(test)]

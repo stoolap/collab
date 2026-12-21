@@ -24,6 +24,11 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const MAIN_FLOW_FILE: &str = "main-flow";
 
+/// The person's name in the group: the login name.
+pub fn person() -> String {
+    std::env::var("USER").map(|u| u.to_lowercase()).ok().filter(|u| crate::runtime::hub::valid_name(u)).unwrap_or_else(|| "you".into())
+}
+
 #[derive(Clone)]
 pub struct Paths {
     pub root: PathBuf,

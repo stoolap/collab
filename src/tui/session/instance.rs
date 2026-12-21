@@ -37,6 +37,11 @@ impl Control {
         }
     }
 
+    /// End this single-project process without waiting for a stalled close.
+    pub fn force_stop(&self) -> ! {
+        crate::platform::proc::exit_without_waiting()
+    }
+
     /// The screen loop's events: a stop before this call still reaches it.
     pub(super) fn listen(&self, events: Sender<Ev>) {
         let mut slot = self.0.events.lock().unwrap_or_else(PoisonError::into_inner);

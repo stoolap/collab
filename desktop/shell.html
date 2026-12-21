@@ -3,8 +3,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Collab</title>
-<main>
-  <h1>Collab</h1>
-  <p>This build has no project attached.</p>
+<script src="/assets/theme-preference.js"></script>
+<!-- live-styles -->
+<link rel="stylesheet" href="/shell.css">
+<script defer src="/shell.js"></script>
+<main id="connection">
+  <div class="connection-brand">
+    <div class="connection-logo" role="img" aria-label="Collab"><!-- collab-logo --></div>
+    <p class="connection-name" aria-hidden="true">collab</p>
+  </div>
+  <div class="connection-details">
+    <div id="status" role="status">
+      <h1 id="connection-title" hidden></h1>
+      <p id="connection-message">Opening project…</p>
+      <p id="project" hidden></p>
+    </div>
+    <ul id="details" hidden></ul>
+    <div id="choices" aria-label="Startup choices" hidden></div>
+  </div>
 </main>
 </html>

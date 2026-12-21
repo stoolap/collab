@@ -1,0 +1,315 @@
+use std::collections::HashSet;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+
+use super::*;
+
+#[test]
+fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_question() {
+    let lifecycle = Lifecycle::default();
+    lifecycle.lock().phase = Phase::Starting;
+    let wait = || {
+        let lifecycle = lifecycle.clone();
+        thread::spawn(move || lifecycle.ask(Question::new(NeedsDecision::Setup, Path::new("/project")).view))
+    };
+    let first = wait();
+    until(|| lifecycle.view().is_some());
+    assert!(lifecycle.answer(1, "bad").is_err());
+    assert!(lifecycle.answer(1, "claude").is_ok());
+    assert_eq!(first.join().unwrap(), Some("claude"));
+    assert!(lifecycle.answer(1, "claude").is_err());
+    let second = wait();
+    until(|| lifecycle.view().is_some_and(|view| view.id == 2));
+    assert!(lifecycle.answer(1, "claude").is_err());
+    assert!(matches!(lifecycle.close(), Close::Wait(None)));
+    assert_eq!(second.join().unwrap(), None);
+    assert!(lifecycle.answer(2, "claude").is_err());
+}
+
+#[test]
+fn runtime_worker_errors_and_panics_keep_their_text() {
+    let error = guarded(|| Err(io::Error::other("runtime error"))).err().unwrap();
+    assert_eq!(error.to_string(), "runtime error");
+    let panic = guarded(|| panic!("runtime panic")).err().unwrap();
+    assert_eq!(panic.to_string(), "Collab runtime panicked: runtime panic");
+}
+
+fn until(mut ready: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready() {
+        assert!(Instant::now() < deadline, "desktop test did not reach the expected state");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn opens_the_three_choices_and_starts_one_local_group() {
+    if let Some(path) = std::env::var_os("COLLAB_DESKTOP_TEST_PROJECT") {
+        project_process(path.into());
+        return;
+    }
+    for case in ["normal", "force", "restart", "decision-close", "error"] {
+        run_case(case);
+    }
+}
+
+fn run_case(case: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    let case_dir = dir.path();
+    let project = case_dir.join("project <not-html>");
+    fs::create_dir_all(project.join(".claude")).unwrap();
+    fs::write(
+        project.join(".claude/settings.json"),
+        r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"printf fixture"}]}]}}"#,
+    )
+    .unwrap();
+    let home = case_dir.join("home");
+    fs::create_dir(&home).unwrap();
+    let tools = case_dir.join("tools");
+    fs::create_dir(&tools).unwrap();
+    let claude = tools.join("claude");
+    fs::write(
+        &claude,
+        r#"#!/bin/sh
+case "$*" in
+  'auth status'|*' auth status') printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'; exit 0;;
+  '--version') printf '%s\n' '2.2.0 (Claude Code)'; exit 0;;
+  '--mcp-config '*) ;;
+  *) exit 2;;
+esac
+printf '%s\n' "$@" > "$COLLAB_DESKTOP_TEST_DIR/argv"
+printf '%s\n' "$$" > "$COLLAB_DESKTOP_TEST_DIR/member"
+exec sleep 60
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o700)).unwrap();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let cli = target.join("debug/collab").canonicalize().expect("build the CLI with cargo build --bin collab");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "lifecycle::tests::opens_the_three_choices_and_starts_one_local_group", "--nocapture"])
+        .env("COLLAB_DESKTOP_TEST_PROJECT", if case == "error" { project.join("missing") } else { project })
+        .env("COLLAB_DESKTOP_TEST_CLI", &cli)
+        .env("COLLAB_DESKTOP_TEST_CASE", case)
+        .env("COLLAB_DESKTOP_TEST_DIR", case_dir)
+        .env("COLLAB_HOME", &home)
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_STATE_HOME", home.join("state"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("USER", "robin")
+        .env("PATH", std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap())
+        .env_remove("COLLAB_OPENAI_TOKEN")
+        .env_remove("COLLAB_OPENAI_URL")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("ANTHROPIC_AUTH_TOKEN")
+        .env_remove("OPENAI_API_KEY")
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break Some(status);
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    if let Ok(pid) = fs::read_to_string(case_dir.join("member")) {
+        let pid = pid.trim().parse::<u32>().unwrap();
+        until(|| !member_is_alive(pid));
+    } else {
+        assert!(!matches!(case, "normal" | "force"), "no fake member started: {case}");
+    }
+    assert!(status.is_some_and(|status| status.success()), "{case}: {status:?}");
+    assert_eq!(case_dir.join("returned").is_file(), case != "force", "{case}");
+}
+
+fn project_process(project: PathBuf) {
+    let cli = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_CLI").unwrap());
+    let case_dir = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap());
+    let case = std::env::var("COLLAB_DESKTOP_TEST_CASE").unwrap();
+    assert!(!Command::new("sh").args(["-c", "command -v collab"]).status().unwrap().success());
+    assert!(Run::embedded(cli.clone()).state());
+    assert!(!collab::platform::run::get().update);
+    let lifecycle = Lifecycle::default();
+    let attach = lifecycle.clone();
+    let state = lifecycle.clone();
+    let app = crate::transport::builder(
+        tauri::Builder::default().any_thread(),
+        lifecycle.clone(),
+        Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))),
+    )
+    .setup({
+        let project = project.clone();
+        move |app| {
+            let window = crate::transport::main_window(app)?;
+            if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
+                window.gtk_window()?.settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+            }
+            state.open(&window, Ok(Some(project)));
+            Ok(())
+        }
+    })
+    .build(tauri::tauri_build_context!())
+    .unwrap();
+    let (send, result) = channel();
+    app.run_return(move |app, event| {
+        if !matches!(event, tauri::RunEvent::Ready) {
+            return;
+        }
+        let window = app.get_webview_window("main").unwrap();
+        let lifecycle = lifecycle.clone();
+        let app = app.clone();
+        let project = project.clone();
+        let cli = cli.clone();
+        let case = case.clone();
+        let case_dir = case_dir.clone();
+        let send = send.clone();
+        thread::spawn(move || {
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if case == "error" {
+                    let error = Paths::near(&project).err().unwrap().to_string();
+                    let text = serde_json::to_string(&error).unwrap();
+                    page_shows(&window, "error-shown", &format!("document.getElementById('connection-message')?.textContent === {text}"));
+                    return;
+                }
+                if case == "decision-close" {
+                    until(|| lifecycle.view().is_some_and(|view| view.id == 1));
+                    assert!(!Paths::near(&project).unwrap().sock.exists());
+                    return;
+                }
+                for (id, code) in [(1, "claude"), (2, "shared"), (3, "skip")] {
+                    until(|| lifecycle.view().is_some_and(|view| view.id == id));
+                    if case == "normal" {
+                        let scene = match id {
+                            1 => "setup",
+                            2 => "first-commit",
+                            _ => "trust",
+                        };
+                        screenshot(&window, scene, &format!("document.querySelector('[data-code={code}]')"));
+                    }
+                    let click = format!(
+                        "{{ const click = () => {{ const button = document.querySelector('[data-code={code}]');
+                           if (button && document.getElementById('project').textContent.includes('<not-html>')) button.click();
+                           else setTimeout(click, 50); }}; click(); }}"
+                    );
+                    window.eval(click).unwrap();
+                }
+                let paths = Paths::near(&project).unwrap();
+                until(|| paths.sock.exists() && lifecycle.lock().phase == Phase::Running && window.url().is_ok_and(|url| url.path() == "/live.html"));
+                let status = Command::new(&cli).arg("status").current_dir(&project).stdin(Stdio::null()).output().unwrap();
+                assert!(status.status.success(), "{:?}", status);
+                assert!(String::from_utf8_lossy(&status.stdout).starts_with("collab runs for "), "{status:?}");
+                assert!(tcp_listeners().is_empty());
+                if case == "restart" {
+                    submit(&window, "/restart");
+                    until(|| lifecycle.view().is_some_and(|view| view.id == 0) && window.url().is_ok_and(|url| url.path() == "/shell.html"));
+                    assert_eq!(serde_json::to_value(lifecycle.view().unwrap()).unwrap()["message"], RESTART);
+                    assert!(UnixStream::connect(&paths.sock).is_err(), "the member socket still accepts connections");
+                    screenshot(&window, "stopped", "document.getElementById('connection-title')?.textContent === 'Collab stopped'");
+                    return;
+                }
+                submit(&window, "@alice fixture message");
+                until(|| case_dir.join("member").is_file());
+                let args = fs::read_to_string(case_dir.join("argv")).unwrap();
+                let argument = |name| args.lines().skip_while(|arg| *arg != name).nth(1).unwrap();
+                let mcp: serde_json::Value = serde_json::from_str(argument("--mcp-config")).unwrap();
+                let settings: serde_json::Value = serde_json::from_str(argument("--settings")).unwrap();
+                assert_eq!(mcp["mcpServers"]["collab"]["command"], cli.to_str().unwrap());
+                assert!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().starts_with(&format!("'{}' hook ", cli.display())));
+                if case == "force" {
+                    window.eval("for (;;) {};").unwrap();
+                    window.close().unwrap();
+                    window.close().unwrap();
+                    thread::sleep(Duration::from_secs(8));
+                    panic!("second close did not exit promptly");
+                }
+            }));
+            if checked.is_ok() {
+                send.send(checked).unwrap();
+                window.close().unwrap();
+            } else {
+                send.send(checked).unwrap();
+                app.exit(1);
+            }
+        });
+    });
+    if let Err(panic) = result.try_recv().unwrap() {
+        std::panic::resume_unwind(panic);
+    }
+    fs::write(PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("returned"), b"").unwrap();
+}
+
+fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
+    let script = format!("if ({condition}) location.hash = '{marker}';");
+    until(|| {
+        if window.url().is_ok_and(|url| url.fragment() == Some(marker)) {
+            return true;
+        }
+        window.eval(&script).unwrap();
+        false
+    });
+}
+
+fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
+    let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") else { return };
+    page_shows(window, scene, condition);
+    let theme = std::env::var("COLLAB_DESKTOP_SHOT_THEME").unwrap_or_else(|_| "light".into());
+    let path = PathBuf::from(directory).join(format!("{scene}-{theme}.png"));
+    thread::sleep(Duration::from_millis(350));
+    let status = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "1000x700", "-i"])
+        .arg(std::env::var_os("DISPLAY").unwrap())
+        .args(["-frames:v", "1"])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+fn submit(window: &WebviewWindow, text: &str) {
+    let body = serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text});
+    let packet = serde_json::to_string(&format!("\x1b_tsp;e;{body}\x1b\\")).unwrap();
+    window
+        .eval(format!(
+            "{{ const send = () => {{ const dock = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line.ed\"]');
+                if (dock) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '1' }} }});
+                else setTimeout(send, 50); }}; send(); }}"
+        ))
+        .unwrap();
+}
+
+fn member_is_alive(pid: u32) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.rsplit_once(") ").is_some_and(|(_, status)| status.starts_with('Z')))
+}
+
+fn tcp_listeners() -> Vec<String> {
+    let sockets: HashSet<_> = fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter_map(|entry| fs::read_link(entry.path()).ok())
+        .filter_map(|target| target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']').map(str::to_owned))
+        .collect();
+    ["/proc/net/tcp", "/proc/net/tcp6"]
+        .into_iter()
+        .filter_map(|file| fs::read_to_string(file).ok())
+        .flat_map(|table| {
+            table
+                .lines()
+                .skip(1)
+                .filter_map(|row| {
+                    let fields: Vec<_> = row.split_whitespace().collect();
+                    (fields.get(3) == Some(&"0A") && fields.get(9).is_some_and(|inode| sockets.contains(*inode))).then(|| fields[1].to_owned())
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
