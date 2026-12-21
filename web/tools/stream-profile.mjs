@@ -2,7 +2,7 @@
 // Compare without offscreen containment: node tools/stream-profile.mjs --no-contain
 // Check distant reveals and reader anchoring: node tools/stream-profile.mjs --check-reveals [--webkit]
 // Compare the same 1414 × 742 stream with --inbox-open and --inbox-closed; add --work-history for dense tool history.
-// Isolate updates with --text-only, --checks-only or --work-only. On Linux add --instructions for renderer perf counts.
+// Isolate updates with --text-only, --checks-only, --work-only or --thought-only. Add --instructions on Linux.
 // Refresh live clocks with each frame: node tools/stream-profile.mjs --clocks
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -22,7 +22,8 @@ const label = i => `Update ${i}. `;
 const author = i => ["Reader", "Editor", "Reviewer"][i % 3];
 const noContainCss = ".cb-main > .cb-message { content-visibility: visible; contain-intrinsic-size: none; }";
 const clocks = process.argv.includes("--clocks");
-const workOnly = process.argv.includes("--work-only");
+const thoughtOnly = process.argv.includes("--thought-only");
+const workOnly = thoughtOnly || process.argv.includes("--work-only");
 const workHistory = process.argv.includes("--work-history");
 const clockNodes = Array.from({ length: 5 }, (_, i) => ({ id: `profile.clock.${i}`, k: "tool",
   p: { name: "Read", title: `Run ${i + 1}`, status: "running", age: 1000 } }));
@@ -82,7 +83,13 @@ async function fixture(count, panel) {
       return ["add", id, "main", null, { ...tool, id, p: { ...tool.p, ...target, name, title: name, actor },
         c: tool.c.map(child => ({ ...child, id: `${id}.out` })) }];
     });
-    ops.push(["add", "profile.work.reply", "main", null, { id: "profile.work.reply", k: "message", p: { chatPart: "reply" },
+    if (thoughtOnly) ops.push(["add", "profile.work.thought", "main", null, { id: "profile.work.thought", k: "col", p: { chatPart: "reply" }, c: [
+      { id: "profile.work.thought.section", k: "section", p: { chatPart: "thought", collapsible: true, live: true,
+        actor: { text: "Reader", seed: "Reader", variant: "pixel", palette: 0 } }, c: [
+        { id: "profile.work.thought.body", k: "md", p: { text: `**Checking the report**\n\n${paragraph}` } },
+      ] },
+    ] }]);
+    else ops.push(["add", "profile.work.reply", "main", null, { id: "profile.work.reply", k: "message", p: { chatPart: "reply" },
       c: [{ id: "profile.work.reply.body", k: "md", p: { text: "The report is ready for review." } }] }]);
     parts.push(frame(parts.length, ops));
   }
@@ -299,7 +306,7 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
     return;
   }
   const client = await page.context().newCDPSession(page);
-  const toolId = "profile.work.6";
+  const toolId = thoughtOnly ? "profile.work.thought.body" : "profile.work.6";
   const toolRow = page.locator(`[data-id="${toolId}"]`);
   if (workOnly) {
     await toolRow.evaluate(row => {
@@ -374,7 +381,10 @@ async function profile(page, base, count, seconds, { placement, heap, contain, c
     const start = performance.now();
     for (let i = 0; i < frames; i++) {
       let op;
-      if (workOnly) {
+      if (thoughtOnly) {
+        latestTool = `Thought update ${i}.`;
+        op = ["set", toolId, { text: `**Checking the report**\n\n${latestTool} ${paragraph.repeat(2 + i % 4)}` }];
+      } else if (workOnly) {
         latestTool = `reports/report-${i}${"-details".repeat(i % 5)}.txt`;
         op = ["set", toolId, { target: latestTool }];
       } else if (update === "checks" || update === "mixed" && i % 2 === 1) {
@@ -426,7 +436,7 @@ const contain = !process.argv.includes("--no-contain");
 const checkReveals = process.argv.includes("--check-reveals");
 const safari = process.argv.includes("--webkit");
 const panel = process.argv.includes("--inbox-open") ? "open" : process.argv.includes("--inbox-closed") ? "closed" : undefined;
-const update = workOnly ? "work" : process.argv.includes("--text-only") ? "text" : process.argv.includes("--checks-only") ? "checks" : "mixed";
+const update = thoughtOnly ? "thought" : workOnly ? "work" : process.argv.includes("--text-only") ? "text" : process.argv.includes("--checks-only") ? "checks" : "mixed";
 const [seconds = 60, messages = 600] = process.argv.slice(2).filter(arg => !arg.startsWith("--")).map(Number);
 assert.ok(Number.isFinite(seconds) && seconds >= 1 && Number.isSafeInteger(messages) && messages > 0);
 assert.ok(!safari || checkReveals, "the timeline profiler requires Chromium");

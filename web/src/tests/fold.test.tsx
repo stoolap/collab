@@ -156,10 +156,10 @@ test("thought headings come from top-level bold paragraphs; legacy labels and pl
   await user.keyboard("{Enter}");
   expect(title().getAttribute("aria-expanded")).toBe("false");
   frame(3, [["set", "thought-body", { text: "**@cedar · Compar" }]]);
-  expect(title().textContent).toBe("");
-  expect(node("thought-body").textContent).toBe("");
+  expect(title().textContent).toBe("Thought");
+  expect(node("thought-body").querySelector(".cb-section-body")?.textContent).toBe("");
   frame(4, [["set", "thought-body", { text: "**@cedar · Compare headers**\n\nKeep this paragraph.\n\n**Then check the parser**" }]]);
-  expect(title().textContent).toBe("@cedar · Compare headers");
+  expect(title().querySelector(".cb-head")?.textContent).toBe("@cedar · Compare headers");
   expect(title().getAttribute("aria-expanded")).toBe("false");
   await user.keyboard("{Enter}");
   expect(title().getAttribute("aria-expanded")).toBe("true");

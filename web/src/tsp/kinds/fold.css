@@ -190,10 +190,8 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   color: var(--theme-muted);
   font-size: var(--theme-ui-size);
   line-height: var(--theme-ui-line);
-  font-style: italic;
 }
 .cb-reader .cb-section[data-chat-part="thought"] .cb-md { font: inherit; }
-.cb-section[data-chat-part="thought"] .cb-md :not(pre) > code { font-style: normal; }
 .cb-md:has(> .cb-thought-step) { gap: 0; }
 .cb-thought-step {
   position: relative;
@@ -208,6 +206,21 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 .cb-thought-step > .cb-section-head[role="button"] { cursor: pointer; }
 .cb-thought-step.titled > .cb-section-head { grid-column: 1 / -1; }
 .cb-thought-step > .cb-section-body { grid-column: 2; padding: 0; }
+.cb-thought-step[data-work-head] {
+  --cb-step-gutter: calc(26px - var(--theme-space-4));
+  grid-template-columns: calc(var(--cb-step-gutter) - var(--theme-space-6)) minmax(0, 1fr);
+}
+.cb-thought-step[data-solo] { --cb-step-name-space: 80px; }
+.cb-thought-step[data-work-head] > .cb-section-body { margin-inline-start: var(--cb-step-name-space, 0px); min-inline-size: 0; }
+.cb-thought-step > .cb-step-head > .cb-step-name { padding-block-start: 0; }
+.cb-thought-step > .cb-step-head > .cb-step-face { inset-inline-start: 0; inset-block-start: var(--theme-space-2); }
+.cb-thought-step > .cb-step-head[data-trail]:not([data-lead])::before { inset-inline-start: var(--theme-space-4); inset-block-start: var(--theme-space-5); }
+.cb-thought-label, .cb-thinking-head { color: var(--theme-muted); }
+.cb-thought-step > .cb-section-head > svg:last-child { flex: none; margin-inline-start: auto; }
+@media (width <= 540px) {
+  .cb-thought-step[data-solo] { --cb-step-name-space: 0px; }
+  .cb-thought-step > .cb-step-head[data-lead] { grid-column: 1 / -1; }
+}
 .cb-thought-marker {
   display: grid;
   place-items: center;
@@ -216,7 +229,8 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   block-size: var(--theme-ui-line);
 }
 .cb-thought-marker > i { inline-size: var(--theme-fold-dot); aspect-ratio: 1; border-radius: 50%; background: currentColor; }
-.cb-thought-step.links-before::before, .cb-thought-step.links-after::after {
+.cb-thought-step:not([data-work-head]).links-before::before,
+.cb-thought-step:not([data-work-head]).links-after::after {
   content: "";
   position: absolute;
   inline-size: var(--theme-space-1);
@@ -237,5 +251,23 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 }
 .cb-thought-step .cb-head, .cb-thought-step .cb-head strong,
 .cb-section[data-chat-part="thought"] > .cb-section-head > .cb-head {
-  font-weight: var(--theme-regular);
+  color: var(--t1);
+  font-weight: var(--theme-semibold);
 }
+.cb-thought-label + .cb-head, .cb-thought-label + .cb-head strong { color: inherit; font-weight: var(--theme-regular); }
+.cb-step-head[data-notice][data-trail]:not([data-lead])::before { content: none; }
+.cb-step-notice {
+  position: absolute; inset-inline-start: var(--theme-space-6); inset-block-start: var(--theme-space-6);
+  display: flex; color: var(--theme-muted); background: var(--page);
+}
+.cb-tool-head[data-notice] :is(.cb-tool-title, .cb-fold-label) { color: var(--theme-muted); font-weight: var(--theme-regular); }
+.cb-step-tool > .cb-tool-body > .cb-button[data-id$=".steps"] {
+  color: var(--cb-c-accent); background: none; box-shadow: none; padding-inline: 0 var(--theme-space-6);
+}
+.cb-step-tool > .cb-tool-body > .cb-button[data-id$=".steps"]::before {
+  content: ""; inline-size: var(--theme-space-7); block-size: var(--theme-space-7);
+  border-inline-start: 1px solid var(--theme-line); border-block-end: 1px solid var(--theme-line);
+}
+.cb-step-tool > .cb-tool-body > .cb-button[data-id$=".steps"]:hover { text-decoration: underline; }
+.cb-step-tool.cb-work-open:has(> .cb-tool-body > .cb-button[data-id$=".steps"]) > .cb-tool-head > .cb-tool-note,
+.cb-step-tool:has(> .cb-tool-body > :is(.cb-button[data-id$=".steps"], .cb-checklist.full)) > .cb-tool-head > .cb-tool-sp { display: none; }

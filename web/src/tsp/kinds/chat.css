@@ -310,5 +310,5 @@
 .cb-reader [data-composer-part="extras"] :is(.cb-seg:not([data-tone]), .cb-seg[data-id$=".restart"]) { --tc: var(--theme-muted); }
 .cb-reader [data-composer-part="extras"] .cb-seg-ic { color: var(--theme-muted); }
 [data-composer-folded="true"] > :is([data-composer-part="fold-row"], [data-composer-part="attachments"]) { display: none; }
-[data-chat-part="notice"]:not(.cb-msg-act) { color: var(--work-dim); }
+[data-chat-part="notice"]:not(.cb-msg-act, .cb-tool) { color: var(--work-dim); }
 [data-chat-part="thought"]:not(.cb-section) { border-inline-start: 1px solid var(--theme-line); padding-inline-start: var(--theme-space-8); }

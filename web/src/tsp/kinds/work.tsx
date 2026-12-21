@@ -177,6 +177,7 @@ function Tool(view: NodeView) {
   const p = node.props;
   const actor = workActor(p.actor);
   const waiting = waitingForPermission(node);
+  const notice = p.chatPart === "notice";
   const step = trail !== undefined || actor !== undefined;
   const lead = trail ?? true;
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled", "ask"]) ?? "pending";
@@ -236,7 +237,7 @@ function Tool(view: NodeView) {
   const counts = work && !preparing && (work.added !== 0 || work.removed !== 0) &&
     <span className="cb-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>;
   const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")} data-access={step ? access : undefined}>{spans(heading)}</span>;
-  const detail = !intent && <span className={classes("cb-tool-target", target, repeatsCommand && "in-ask", !!work && "cb-fold-detail")}
+  const detail = !notice && !intent && <span className={classes("cb-tool-target", target, repeatsCommand && "in-ask", !!work && "cb-fold-detail")}
     title={text(p.href) ?? (step ? command : undefined)}><Target kind={target} value={targetValue} /></span>;
   const label = actor && [text(actor.text), plain(heading), text(targetValue), waiting && "Needs your permission"].filter(Boolean).join(" · ");
   const pending = preparing || status === "pending";
@@ -255,15 +256,15 @@ function Tool(view: NodeView) {
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`,
       step && "cb-step-tool")}
     style={{ ...attrs.style, ...(clamped && (!clip || clip.height) && { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${Math.floor(limit)} * var(--cb-lh))` }) } as CSSProperties}>
-    <div className={classes("cb-tool-head", step && "cb-step-head")} data-state={step ? chipTone : undefined}
+    <div className={classes("cb-tool-head", step && "cb-step-head")} data-state={step ? chipTone : undefined} data-notice={notice ? "" : undefined}
       data-lead={step && lead && actor ? "" : undefined} data-trail={trail !== undefined ? "" : undefined}
       data-solo={step && trail === undefined ? "" : undefined} role={label && !fold.enabled ? "group" : undefined}
       {...!work && fold.head} aria-label={work ? undefined : label}>
-      {step && <WorkActor actor={actor} lead={lead} />}
+      {step && (notice && (!actor || !lead) ? <span className="cb-step-notice" aria-hidden="true"><Icon name="note" /></span> : <WorkActor actor={actor} lead={lead} />)}
       {work ? <button type="button" className="cb-work-line" aria-expanded={work.open} aria-label={label} {...fold.local}>
-        {!step && <span className="cb-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>}
+        {!step && <span className="cb-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={notice ? "note" : toolIcon(p.name)} /></span>}
         {title}{target !== "path" && <>{detail}{counts}</>}
-      </button> : <><span className="cb-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>{title}{detail}</>}
+      </button> : <><span className="cb-tool-ic" aria-hidden="true"><Icon name={notice ? "note" : toolIcon(p.name)} /></span>{title}{detail}</>}
       {work && target === "path" && <>{detail}{counts}</>}
       {Array.isArray(p.meta) && p.meta.map((item, i) => {
         if (step && item === "Preparing") return null;
@@ -273,7 +274,7 @@ function Tool(view: NodeView) {
       })}
       <Badges value={p.badges} />
       {!step && status === "ask" && confirm === "card" && <span className="cb-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
-      <span className="cb-tool-sp" />
+      {!notice && <span className="cb-tool-sp" />}
       {p.note !== undefined && <span className="cb-tool-note">{spans(p.note)}</span>}
       {step ? <>
         {chip && <span className={classes("cb-step-state", exit !== undefined && "cb-tool-exit")} data-tone={chipTone}>{chip}</span>}

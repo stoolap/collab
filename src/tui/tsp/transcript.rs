@@ -212,6 +212,9 @@ impl App {
         };
         let step = |i: usize, title: String, body: &str, actor: Option<&str>| -> Node<Msg> {
             let mut t = ui::node("tool").key(self.entries[i].serial).prop("name", "collab").prop("title", title).prop("status", "done");
+            if self.surface.browser {
+                t = t.prop("chatPart", "notice");
+            }
             if let Some(who) = actor {
                 t = t.prop("actor", self.member_mark_fields(who));
             }

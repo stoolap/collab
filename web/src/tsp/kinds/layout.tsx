@@ -102,15 +102,17 @@ const ThoughtLine = memo(function ThoughtLine({ step, index, links, windowHidden
   };
   const before = !!(links & thoughtBefore), after = !!(links & thoughtAfter);
   const stepHead = actor !== undefined || lead !== undefined;
-  return <div className={classes("cb-thought-step", !!step.title && "titled", before && "links-before", after && "links-after")}
-    data-thought-step={index} hidden={windowHidden}>
+  return <div className={classes("cb-thought-step", (!!step.title || hidden) && "titled", before && "links-before", after && "links-after")}
+    data-thought-step={index} data-work-head={stepHead ? "" : undefined} data-solo={actor && lead === undefined ? "" : undefined} hidden={windowHidden}>
     <div className={classes("cb-section-head", stepHead && "cb-step-head")} role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
       data-trail={lead !== undefined ? "" : undefined} data-lead={actor && (lead ?? true) ? "" : undefined} data-solo={actor && lead === undefined ? "" : undefined}
-      aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible ? (actor ? `${text(actor.text)} · ${step.title || "Thought details"}` : !step.title ? "Thought details" : undefined) : undefined}
+      aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible ? (actor ? `${text(actor.text)} · Thought${step.title ? ` · ${step.title}` : ""}` : !step.title ? "Thought" : undefined) : undefined}
       {...(collapsible ? press(current => current.props.collapsible === true ? "toggle" : undefined, toggle) : {})}>
       {stepHead ? <WorkActor actor={actor} lead={lead ?? true} /> :
         <span className="cb-thought-marker" aria-hidden="true">{before ? <i /> : <Icon name="brain" />}</span>}
+      {hidden && <span className="cb-thought-label">Thought</span>}
       {step.title && <div className="cb-head">{author && `${author} · `}<MarkdownTitle title={step.title} /></div>}
+      {hidden && <Icon name="chevron-right" />}
     </div>
     <div className="cb-section-body cb-stack" hidden={hidden}>
       {!step.pending && markdownBlocks(step.parts, streaming, showHead, !step.title && author ? `${author} · ` : undefined)}

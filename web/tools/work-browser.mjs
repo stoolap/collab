@@ -115,10 +115,10 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     assert.equal(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"), 0);
   }
 
-  const statuses = [tool("old-edit", { name: "edit" }), tool("old-bash", { name: "bash" }), edit, read,
+  const statuses = [tool("old-collab", { name: "collab", title: "Legacy collab row" }), tool("old-bash", { name: "bash" }), edit, read,
     tool("long", { actor: long }), tool("preparing", { status: "pending" }), tool("denied", { status: "error", approved: "denied", took: 0,
       name: "bash", title: "Bash", target: "git push", targetKind: "command" }),
-    tool("joint", { title: "cedar and pebble joined", name: "collab", actor: undefined }), tool("unknown-error", { status: "error" }),
+    tool("joint", { title: "cedar and pebble joined", name: "collab", chatPart: "notice", actor: undefined }), tool("unknown-error", { status: "error" }),
     tool("error", { status: "error", exit: 1 }), tool("cancelled", { status: "cancelled" }), tool("allowed", { approved: "once" }),
     tool("wait", { status: "ask" }), command];
   for (const [width, dark] of [[1100, false], [1100, true], [390, true]]) {
@@ -137,6 +137,10 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     const labels = await evaluate(`[...${root}.querySelectorAll('.cb-step-state')].map(node => node.textContent)`);
     assert.deepEqual(labels.slice(0, -1), ["Preparing", "Denied", "Error", "exit 1", "Cancelled", "Allowed once", "Needs your permission"]);
     assert.equal(await query('[data-id="wait"] .cb-tool-ask', "tagName"), undefined);
+    assert.ok(await query('[data-id="joint"] .cb-step-notice svg', "tagName"));
+    assert.equal(await query('[data-id="joint"] .cb-step-name', "tagName"), undefined);
+    assert.equal(await query('[data-id="old-collab"] .cb-tool-title', "textContent"), "Legacy collab row");
+    assert.equal(await query('[data-id="old-collab"] .cb-step-notice', "tagName"), undefined, "legacy records and tools named collab do not get notice styling");
     assert.equal(await query('[data-id="unknown-error"] .cb-step-name', "textContent"), "cedar", "a joint notice clears the actor");
     const tip = await query('[data-id="long"] .cb-step-name', "title");
     assert.equal(tip.length, 32);
@@ -191,6 +195,60 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   }
   await dimensions(1000);
   console.log("Chromium: A2 states, actor names, reduced motion and a sixth step preserve selection, focus, open output and scroll");
+}
+
+export async function verifyWorkThoughts({ evaluate, send, corpus, shots, capture }, { clickKind, harness }) {
+  const records = readJsonl(join(corpus, "browser-work-thoughts.jsonl")).filter(record => record.dir === "out");
+  const open = records.find(record => record.verb === "o");
+  const [stream, sheet] = records.filter(record => record.verb === "f");
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const find = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+  const press = selector => evaluate(`${find(selector)}.click()`);
+  const steps = '.cb-tool-body button[data-id$=".steps"]';
+  const row = selector => `.cb-main .cb-tool:has(${selector}) .cb-work-line`;
+  const todo = '.cb-tool-body .cb-checklist';
+  const settle = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`;
+  for (const [width, dark] of [[1440, false], [1440, true], [390, true]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify([open, stream])}, ${dark}, 0, { reader: true, height: 760, liveMemberBar: true })`);
+    const thought = '.cb-main .cb-thought-step .cb-section-head';
+    const notice = '.cb-main .cb-tool[data-chat-part="notice"]';
+    assert.equal(await evaluate(`${find(notice + " .cb-tool-title")}.textContent`), "claimed task 43: Preview the saved report");
+    assert.ok(await evaluate(`${find(notice + " .cb-step-notice svg")}.checkVisibility()`));
+    await evaluate(`${find(thought)}.focus()`);
+    await harness("key", "Enter");
+    await evaluate(settle);
+    assert.match(await evaluate(`${find(thought)}.innerText`), /Thought.*Checking the export/s);
+    assert.equal(await evaluate(`${find(thought)}.getAttribute('aria-expanded')`), "false");
+    assert.equal(await evaluate(`${root}.activeElement === ${find(thought)}`), true);
+    if (shots && width === 390) await capture("a2-thought-folded-390-dark");
+    await press(thought);
+    await evaluate(`${find(thought)}.blur()`);
+    await press(row(steps));
+    await press(row(todo));
+    await evaluate(settle);
+    assert.equal(await evaluate(`${find(todo)}.getAttribute('aria-label')`), "Todos, 1 of 3 done");
+    assert.equal(await evaluate(`${find(todo)}.querySelectorAll('.cb-ck-item:not(button)').length`), 3, "TodoWrite rows are read-only");
+    assert.equal(await evaluate(`${find(steps)}.textContent`), "1 step");
+    assert.ok(await evaluate(`(() => {
+      const title = ${find(row(steps))}.querySelector('.cb-tool-title');
+      return title.scrollWidth <= title.clientWidth;
+    })()`), "the subagent name fits beside its type and duration");
+    if (shots) await capture(`a2-thought-notice-report-${width}-${dark ? "dark" : "light"}`);
+    await clickKind(steps);
+    const event = await evaluate("window.kindEvents.at(-1)");
+    assert.equal(event?.ev, "action");
+    assert.match(event?.id, /\.steps$/);
+    assert.equal(await evaluate(`${find(row(steps))}.getAttribute('aria-expanded')`), "true", "the steps action does not close the report");
+    await evaluate(`(async () => { window.kind.accept(${JSON.stringify(sheet)}); await ${settle}; })()`);
+    assert.match(await evaluate(`${root}.querySelector('.cb-overlay').textContent`), /The child checked the saved report/);
+    if (shots && width === 390) {
+      await evaluate(`Promise.allSettled(${find(".cb-overlay .cb-ov-card")}.getAnimations().map(a => a.finished))`);
+      await capture("a2-subagent-steps-390-dark");
+    }
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: thoughts fold in place, notices keep their own node, and the report, steps sheet and read-only checklist stay separate");
 }
 
 export async function verifyWorkPermission({ evaluate, send, corpus, shots, capture }, { clickKind }) {

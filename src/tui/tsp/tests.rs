@@ -1482,6 +1482,7 @@ fn stream_actor_marks_use_the_browser_palette_even_without_named_rows() {
         let notice = app.notice_steps(&[note]);
         assert_eq!(notice[0].props()["title"], "@alice · claimed task 1: Check");
         assert!(notice[0].props().get("actor").is_none());
+        assert!(notice[0].props().get("chatPart").is_none());
 
         app.surface.browser = true;
         let mark = json!({"text":"alice", "seed":"alice", "variant":"pixel", "palette":3});
@@ -1502,8 +1503,10 @@ fn stream_actor_marks_use_the_browser_palette_even_without_named_rows() {
         let notice = app.notice_steps(&[note]);
         assert_eq!(notice[0].props()["title"], "claimed task 1: Check");
         assert_eq!(notice[0].props()["actor"], mark);
+        assert_eq!(notice[0].props()["chatPart"], "notice");
         let joint = app.notice_steps(&joins);
         assert_eq!(joint[0].props()["title"], "@alice, @bob joined");
+        assert_eq!(joint[0].props()["chatPart"], "notice");
         assert!(joint[0].props().get("actor").is_none());
     }
 }

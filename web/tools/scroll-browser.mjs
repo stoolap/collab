@@ -601,7 +601,7 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         const item = id => root.querySelector('[data-id="' + id + '"]');
         const heads = () => [...item('titled').querySelectorAll('.cb-section-head .cb-head')].map(n => n.textContent);
         const titles = heads();
-        const copies = item('plain').innerText.split(plain).length - 1;
+        const copies = item('plain').textContent.split(plain).length - 1;
         frame(2, Array.from({ length: 4 }, (_, i) => {
           const node = tool(i + 1);
           return ['add', node.id, 'main', 'answer', node];
@@ -611,8 +611,12 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         root.querySelector('.cb-work-toggle').click();
         await draw();
         const oldHead = item('titled').querySelector('.cb-section-head');
+        const heading = getComputedStyle(oldHead.querySelector('.cb-head'));
+        const body = getComputedStyle(item('titled').querySelector('.cb-section-body'));
+        const typography = [heading.fontWeight, body.fontStyle, heading.color !== body.color];
         oldHead.click();
         await draw();
+        const closed = oldHead.getAttribute('aria-expanded') === 'false' && oldHead.textContent.includes('Thought');
         oldHead.click();
         await draw();
         root.querySelector('.cb-work-toggle').click();
@@ -620,10 +624,11 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         frame(3, [['add', 'tool.5', 'main', 'answer', tool(5)]]);
         await draw();
         const pinned = oldHead.checkVisibility() && oldHead.getAttribute('aria-expanded') === 'true';
-        return { titles, copies, older, pinned };
+        return { titles, copies, older, pinned, typography, closed };
       } finally { tsp.dispose(); host.remove(); }
     })()`);
-    assert.deepEqual(result, { titles: ["First", "Second", "Third"], copies: 1, older: "4 earlier steps", pinned: true },
+    assert.deepEqual(result, { titles: ["First", "Second", "Third"], copies: 1, older: "4 earlier steps", pinned: true,
+      typography: ["600", "normal", true], closed: true },
       `${width}px: each thought heading takes one work slot and an opened step stays visible`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });

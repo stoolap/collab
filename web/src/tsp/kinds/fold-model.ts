@@ -69,7 +69,7 @@ function toolStep(node: Node, lookup: Lookup): Step {
   return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
     actor: text(workActor(p.actor)?.text),
     command: p.targetKind === "command" || typeof p.command === "string",
-    icon: toolIcon(name), access: text(p.access),
+    icon: p.chatPart === "notice" ? "note" : toolIcon(name), access: text(p.access),
     at: number(p.at), took: number(p.took) ?? 0, ...counts, status: text(p.status) };
 }
 

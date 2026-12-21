@@ -31,8 +31,10 @@ function typeErrors(root) {
     if (within('.cb-inbox-item-count, .cb-member-sheet [data-role="collab.view.tray.role"]')) return [11, 16, 400];
     if (within('.cb-member-detail-heading')) return weight(badge, 600);
     if (within('.cb-member-sheet .cb-member-detail-foot')) return weight(badge, 400);
-    // Thought step titles stay muted and regular; bold body spans are separate.
-    if (within('[data-chat-part="thought"] .cb-section-head .cb-head')) return ui;
+    if (within('.cb-step-name, .cb-work-head-line > strong')) return weight(ui, 600);
+    // A folded thought shows a quiet label. Opening it restores the heading weight.
+    if (within('.cb-thought-label, .cb-thought-label + .cb-head, .cb-thinking-head')) return ui;
+    if (within('[data-chat-part="thought"] .cb-section-head .cb-head')) return weight(ui, 600);
     if (within('.kbd, .cb-badge, .cb-tool-askchip, .cb-tool-exit, .cb-tray-counts, .cb-tray-main-label, .cb-tray-tape, .cb-picker-gc, .cb-tape-live, .cb-tape-badge, .cb-tape-cat, .cb-tape-lg, .cb-tape-sl, .cb-tape-tick')) {
       return within('.cb-tape-tick.now') ? weight(badge, 600) : badge;
     }
@@ -65,7 +67,9 @@ function typeErrors(root) {
     if (within('.cb-picker-pv .cb-agent-name')) return [13, 20, 600];
     if (within('.cb-picker-pv .cb-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .cb-button')) return [12, 18, 500];
     // The approval card's question is medium, as in Tern's chat.
-    if (within('.st-ask .cb-tool-title')) return weight(ui, 500);
+    if (within('.st-ask:not(.cb-step-tool) .cb-tool-title')) return weight(ui, 500);
+    if (within('.cb-step-state')) return [12, 20, 600];
+    if (within('.cb-step-head :is(.cb-tool-title, .cb-fold-label)')) return within('[data-notice]') ? ui : weight(ui, 600);
     if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title')) return [16, 20, 600];
     if (within('.cb-member-name')) return weight(detail, 600);
     if (within('.cb-member-task')) return within('button') ? weight(detail, 500) : detail;

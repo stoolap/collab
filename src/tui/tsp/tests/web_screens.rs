@@ -118,6 +118,48 @@ fn stream_redesign_scene() -> (App, Instant) {
     (app, now)
 }
 
+fn record_browser_work_thoughts(path: &Path) -> String {
+    use crate::runtime::agents::AgentEvent;
+    use crate::store::About;
+
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.tern = true;
+    app.surface.browser = true;
+    let now = Instant::now();
+    app.agent_event(
+        0,
+        AgentEvent::Thinking("**Checking the export**\n\nThe saved report uses the same columns. Check the preview before changing the export.".into()),
+    );
+    let note = app.entry("collab", None, Kind::Notice, "@cedar claimed task 43: Preview the saved report".into(), String::new());
+    app.entries[note].about = About::of("cedar", Some(43), None);
+    app.agent_event(
+        0,
+        AgentEvent::ToolUse { id: "audit".into(), name: "Agent".into(), input: json!({"description":"Fix the preview test", "subagent_type":"Explore"}) },
+    );
+    app.agent_event(0, AgentEvent::Step { parent: "audit".into(), event: Box::new(AgentEvent::Text("The child checked the saved report.".into())) });
+    app.agent_event(0, AgentEvent::SubAgentDone { id: "audit".into(), is_error: false, report: "Preview verified.\n\nThe saved report was unchanged.".into() });
+    app.agent_event(
+        0,
+        AgentEvent::ToolUse {
+            id: "todo".into(),
+            name: "TodoWrite".into(),
+            input: json!({"todos":[{"content":"Read the saved columns","status":"completed"},
+            {"content":"Check the preview fixture","status":"in_progress"},{"content":"Record the comparison","status":"pending"}]}),
+        },
+    );
+    app.agent_event(0, AgentEvent::ToolResult { id: "todo".into(), text: "Checklist updated.".into(), is_error: false });
+    app.agent_event(0, AgentEvent::Text("The saved report did not change.".into()));
+
+    let mut session = session(path, peer());
+    let surface = session.open(SurfaceOptions::inline()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    session.render(surface, app.view_for_web(None, now, &[])).unwrap();
+    app.open("cedar/audit");
+    session.render(surface, app.view_for_web(None, now, &[])).unwrap();
+    session.close().unwrap();
+    normalized(path)
+}
+
 fn record_browser_work_permission(path: &Path) -> String {
     use crate::mcp_tools::Approval;
     use crate::runtime::agents::AgentEvent;
@@ -960,6 +1002,7 @@ fn sdk_web_screen_corpus() {
         "fleet.receipt",
     );
     save("browser-work-permission", record_browser_work_permission(&temp.path().join("browser-work-permission")), "cargo fmt --check");
+    save("browser-work-thoughts", record_browser_work_thoughts(&temp.path().join("browser-work-thoughts")), "The child checked the saved report.");
     let mut task = App::offline(&[]);
     task.surface.browser = true;
     task.submit("/task Read the summary");
