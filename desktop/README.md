@@ -33,6 +33,16 @@ cargo build --release --locked --manifest-path desktop/Cargo.toml
 
 Cargo builds the same production Web package and embeds a Windows icon made from the Collab logo. It does not require GNU sh, Perl, or the Tauri CLI. npm installs from `web/package-lock.json` in a temporary copy under Cargo's build output directory. Its download cache is `npm-cache` in that output directory and is removed by `cargo clean --manifest-path desktop/Cargo.toml`. No files are written to `web/`. This command builds a native executable, not an installer.
 
+For an unsigned local installer, run these commands in PowerShell from the repository root:
+
+```powershell
+npm.cmd install --prefix desktop/target/bundler --no-save --package-lock=false @tauri-apps/cli@2.12.6
+$env:PATH = "$PWD\desktop\target\bundler\node_modules\.bin;$env:PATH"
+.\desktop\package-windows.ps1
+```
+
+The script places the NSIS installer under `desktop/target/windows/<host>/release/bundle/nsis/`. It packages `collab.exe` beside `collab-desktop.exe`, uses the Collab icon, and leaves WebView2 installation to the user. It does not run the installer, sign it, or build an updater.
+
 The desktop build reuses generated Web files only if the inputs and generated files still match. After changing Node versions, run `cargo clean --manifest-path desktop/Cargo.toml` to make Cargo run the build script again.
 
 To compare build cost, use the same toolchain, pinned build CPUs and an empty `CARGO_TARGET_DIR` for each `time cargo build --release --locked` run. Repeat with `--manifest-path desktop/Cargo.toml` and a separate empty target for the desktop. Measure the warm CLI project check separately. Use `stat -c %s` for each release binary and the `.deb`.
