@@ -3,7 +3,7 @@ import { answerProof, nonce, proofHex, protocol } from "./proof";
 export type AttachmentAccess = { token: string; max_bytes: number };
 export type LiveStatus = "connecting" | "retrying" | "code" | "wrong" | "expired" | "ended" | "other-tab";
 
-type Events = {
+export type LiveEvents = {
   status(state: LiveStatus, message: string): void;
   open(attachment?: AttachmentAccess, preview?: AttachmentAccess, projectFiles?: AttachmentAccess): void;
   bytes(bytes: Uint8Array): void;
@@ -14,6 +14,31 @@ type Events = {
 };
 type Stage = "hello" | "code" | "pairing" | "proof" | "checking" | "answer" | "open";
 const encoder = new TextEncoder();
+
+type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose">;
+
+export function liveLink(url: URL, key: string | null, events: LiveEvents): Transport {
+  if (!("__TAURI_INTERNALS__" in window)) return new LiveLink(url, key, events);
+  let wanted = false;
+  let desktop: Omit<Transport, "pair"> | undefined;
+  let loading: Promise<void> | undefined;
+  return {
+    connect() {
+      wanted = true;
+      if (desktop) desktop.connect();
+      else loading ??= import("./desktop").then(({ DesktopLink }) => {
+        desktop = new DesktopLink(events);
+        if (wanted) desktop.connect();
+      }).catch(() => {
+        loading = undefined;
+        if (wanted) events.status("ended", "The desktop connection could not load");
+      });
+    },
+    send(bytes) { desktop?.send(bytes); },
+    pair() {},
+    dispose() { wanted = false; desktop?.dispose(); },
+  };
+}
 
 /** Only an authenticated connection can drive a terminal or request a page update. */
 export class LiveLink {
@@ -26,7 +51,7 @@ export class LiveLink {
   #retry = 250;
   #timer?: ReturnType<typeof setTimeout>;
 
-  constructor(private readonly url: URL, key: string | null, private readonly events: Events) {
+  constructor(private readonly url: URL, key: string | null, private readonly events: LiveEvents) {
     this.#key = proofHex(key) ? key : undefined;
   }
 

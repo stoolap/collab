@@ -25,6 +25,7 @@ function canImport(layer: Layer, file: string, name: string) {
     return layers[layer].includes(path.split(sep)[0]);
   }
   if (isAbsolute(name) || name.startsWith("#")) return false;
+  if (name.startsWith("@tauri-apps/")) return relative(root, file) === "link/desktop.ts" && name === "@tauri-apps/api/core";
   return layer === "tsp" && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name);
 }
 
@@ -435,7 +436,7 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
 }
 
 function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
-  const allowed = ["@hugeicons/core-free-icons", "marked", "parse5", "react", "react-dom", "refractor"];
+  const allowed = ["@hugeicons/core-free-icons", "@tauri-apps/api", "marked", "parse5", "react", "react-dom", "refractor"];
   return [
     ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
     ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),

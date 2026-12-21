@@ -1,7 +1,10 @@
 use collab as _;
 
+mod terminal;
+mod transport;
+
 fn main() -> tauri::Result<()> {
-    tauri::Builder::default().run(tauri::tauri_build_context!())
+    transport::builder(tauri::Builder::default(), None).run(tauri::tauri_build_context!())
 }
 
 #[cfg(test)]

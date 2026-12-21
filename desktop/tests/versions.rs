@@ -19,3 +19,14 @@ fn the_desktop_and_cli_use_the_same_collab_and_shared_dependency_versions() {
         );
     }
 }
+
+#[test]
+fn tauri_javascript_and_rust_use_the_same_minor_version() {
+    let js: serde_json::Value = serde_json::from_str(include_str!("../../web/package-lock.json")).unwrap();
+    let js_version = js["packages"]["node_modules/@tauri-apps/api"]["version"].as_str().unwrap();
+    assert_eq!(js["packages"][""]["dependencies"]["@tauri-apps/api"], js_version);
+    let desktop: Value = toml::from_str(include_str!("../Cargo.lock")).unwrap();
+    let rust_version =
+        desktop["package"].as_array().unwrap().iter().find(|package| package["name"].as_str() == Some("tauri")).unwrap()["version"].as_str().unwrap();
+    assert_eq!(js_version.split('.').take(2).collect::<Vec<_>>(), rust_version.split('.').take(2).collect::<Vec<_>>());
+}

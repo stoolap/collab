@@ -9,10 +9,12 @@ publish = false
 [dependencies]
 collab = { path = ".." }
 tauri = { version = "=2.12.7", features = ["custom-protocol"] }
+tern-sdk = "0.2.0"
 
 [build-dependencies]
 serde_json = "1.0.154"
 tauri-build = { version = "=2.7.6", features = ["codegen"] }
 
 [dev-dependencies]
+serde_json = "1.0.154"
 toml = "1.2.3"

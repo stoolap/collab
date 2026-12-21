@@ -68,8 +68,9 @@ on a Mac.
    dependencies. ([Boundary tests][boundaries].)
 7. Each runtime source file must be reachable from the live page or the framework
    page. Keep unfinished source files off `main`. ([Boundary tests][boundaries].)
-8. The only runtime packages are `@hugeicons/core-free-icons`, `marked`, `parse5`,
-   `react`, `react-dom` and `refractor`.
+8. The only runtime packages are `@hugeicons/core-free-icons`, `@tauri-apps/api`,
+   `marked`, `parse5`, `react`, `react-dom` and `refractor`.
+   Import Tauri's `core` only in `link/desktop.ts`.
    Import only named Hugeicons. Do not import the catalog or load icons at runtime.
    Post a design note before adding a package. (Package list:
    [boundary tests][boundaries]; design note is checked in review.)

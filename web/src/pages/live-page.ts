@@ -1,5 +1,5 @@
 import { createElement, useEffect } from "react";
-import { LiveLink } from "../link/live";
+import { liveLink } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, rendererFamilies, type Position, type Renderer } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
@@ -228,7 +228,7 @@ let saved: string | null = null;
 try { saved = sessionStorage.getItem(storage); } catch { /* The active link can still use an in-memory key. */ }
 
 const connection = connectionPanel(panel, value => link.pair(value), () => location.reload());
-const link = new LiveLink(endpoint, saved, {
+const link = liveLink(endpoint, saved, {
   status(state, text) {
     if (displayed && state === "retrying") { lockSurface(); return; }
     if (displayed && state === "connecting") return;

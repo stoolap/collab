@@ -1,0 +1,302 @@
+//! Commands for the packaged live page. The shell has no terminal to attach.
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use tauri::ipc::{Channel, InvokeBody, Request};
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
+use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, Wry};
+use tern_sdk::term::Terminal;
+
+use crate::terminal::{ChannelTerminal, Peer, Wake};
+
+const CLOSED: &str = "Desktop terminal is closed";
+pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sync>;
+
+struct Transport {
+    attach: Option<Attach>,
+    current: Mutex<Current>,
+}
+
+#[derive(Default)]
+struct Current {
+    id: u64,
+    connection: Option<Connection>,
+    abandoned_bytes: usize,
+}
+
+impl Current {
+    fn retire(&mut self) {
+        if let Some(connection) = self.connection.take() {
+            self.abandoned_bytes = self.abandoned_bytes.saturating_add(connection.peer.close());
+        }
+    }
+}
+
+struct Connection {
+    peer: Arc<Peer>,
+    pending: Option<(ChannelTerminal, Wake)>,
+}
+
+impl Transport {
+    fn lock(&self) -> MutexGuard<'_, Current> {
+        self.current.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn is_app(url: &Url) -> bool {
+    url.scheme() == "tauri" && url.host_str() == Some("localhost") && url.port().is_none() && url.username().is_empty() && url.password().is_none()
+}
+
+fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
+    if window.label() == "main" && window.url().is_ok_and(|url| is_app(&url) && url.path() == "/live.html") {
+        Ok(())
+    } else {
+        Err("Desktop terminal requires the local live page")
+    }
+}
+
+#[tauri::command]
+fn terminal_connect(window: WebviewWindow, transport: tauri::State<'_, Transport>, channel: Channel) -> Result<u64, String> {
+    authorize(&window)?;
+    if transport.attach.is_none() {
+        return Err(CLOSED.into());
+    }
+    let mut state = transport.lock();
+    let (peer, terminal, wake) = Peer::new(channel).map_err(|err| err.to_string())?;
+    state.retire();
+    state.connection = Some(Connection { peer, pending: Some((terminal, wake)) });
+    state.id += 1;
+    Ok(state.id)
+}
+
+#[tauri::command]
+fn terminal_input(window: WebviewWindow, transport: tauri::State<'_, Transport>, request: Request<'_>) -> Result<(), &'static str> {
+    authorize(&window)?;
+    let id = request.headers().get("collab-terminal").and_then(|value| value.to_str().ok()).and_then(|id| id.parse::<u64>().ok());
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("Desktop terminal input must be binary") };
+    let mut state = transport.lock();
+    if id != Some(state.id) {
+        return Err(CLOSED);
+    }
+    let connection = state.connection.as_mut().ok_or(CLOSED)?;
+    if !connection.peer.receive(bytes) {
+        state.retire();
+        return Err(CLOSED);
+    }
+    // As with the WebSocket, the page sends its hello before the terminal attaches.
+    if !bytes.is_empty()
+        && let Some((terminal, wake)) = connection.pending.take()
+        && !transport.attach.as_ref().is_some_and(|attach| attach(Box::new(terminal), wake))
+    {
+        state.retire();
+        return Err(CLOSED);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn terminal_ack(window: WebviewWindow, transport: tauri::State<'_, Transport>, id: u64, count: u64) -> Result<(), &'static str> {
+    authorize(&window)?;
+    let state = transport.lock();
+    if id == state.id && state.connection.as_ref().is_some_and(|connection| connection.peer.acknowledge(count)) { Ok(()) } else { Err(CLOSED) }
+}
+
+#[tauri::command]
+fn terminal_disconnect(window: WebviewWindow, transport: tauri::State<'_, Transport>, id: u64) -> Result<(), &'static str> {
+    authorize(&window)?;
+    let mut state = transport.lock();
+    if id == state.id {
+        state.retire();
+    }
+    Ok(())
+}
+
+pub fn builder(builder: tauri::Builder<Wry>, attach: Option<Attach>) -> tauri::Builder<Wry> {
+    builder
+        .manage(Transport { attach, current: Mutex::default() })
+        .invoke_handler(tauri::generate_handler![terminal_connect, terminal_input, terminal_ack, terminal_disconnect])
+        .setup(|app| {
+            WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                .on_navigation(is_app)
+                .on_new_window(|_, _| NewWindowResponse::Deny)
+                .on_page_load(|window, payload| {
+                    if payload.event() == PageLoadEvent::Started {
+                        window.state::<Transport>().lock().retire();
+                    }
+                })
+                .build()?;
+            Ok(())
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::*;
+    use tauri::ipc::{CallbackFn, InvokeResponse};
+    use tauri::webview::InvokeRequest;
+
+    fn recording() -> impl Iterator<Item = Vec<u8>> {
+        include_str!("../../web/fixtures/recorded-changes.jsonl").lines().filter_map(|line| {
+            let (header, body) = line.split_once(",\"body\":")?;
+            if !header.contains(r#""dir":"out""#) {
+                return None;
+            }
+            let verb = header.split_once(r#""verb":""#)?.1.split_once('"')?.0;
+            Some(format!("\x1b_tsp;{verb};{}\x1b\\", body.strip_suffix('}')?).into_bytes())
+        })
+    }
+
+    fn until(terminal: &mut dyn Terminal, needle: &str) -> String {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut input = Vec::new();
+        let mut buffer = [0; 1024];
+        while Instant::now() < deadline {
+            match terminal.read(&mut buffer, Some(deadline.saturating_duration_since(Instant::now()))).unwrap() {
+                None => continue,
+                Some(0) => break,
+                Some(n) => input.extend_from_slice(&buffer[..n]),
+            }
+            if String::from_utf8_lossy(&input).contains(needle) {
+                return String::from_utf8(input).unwrap();
+            }
+        }
+        panic!("no {needle}: {:?}", String::from_utf8_lossy(&input));
+    }
+
+    #[test]
+    fn the_main_webview_replays_and_reattaches_when_reloaded() {
+        let (term, receiver) = std::sync::mpsc::channel();
+        let mut context: tauri::Context<Wry> = tauri::tauri_build_context!();
+        context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("live.html".into());
+        let app = builder(tauri::Builder::default().any_thread(), Some(Box::new(move |terminal, _| term.send(terminal).is_ok()))).build(context).unwrap();
+        let mut receiver = Some(receiver);
+        let (completed, result) = std::sync::mpsc::channel();
+        app.run_return(move |app, event| {
+            if !matches!(event, tauri::RunEvent::Ready) {
+                return;
+            }
+            let receiver = receiver.take().unwrap();
+            let window = app.get_webview_window("main").unwrap();
+            let app = app.clone();
+            let completed = completed.clone();
+            thread::spawn(move || {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    for id in 1..=3 {
+                        let mut terminal = receiver.recv_timeout(Duration::from_secs(8)).expect("packaged live page connects");
+                        assert!(until(&mut *terminal, "\"term\":\"collab-web\"").starts_with("\x1b_tsp;r;"));
+                        for frame in recording() {
+                            terminal.write(&frame).unwrap();
+                        }
+                        assert!(until(&mut *terminal, "\"ev\":\"ack\"").contains("\"sf\":\"s1\""));
+                        assert_eq!(window.state::<Transport>().lock().id, id);
+                        if id == 1 {
+                            leave_pending_channel_payload(&window, &mut *terminal);
+                            window.reload().unwrap();
+                            // `on_page_load` closes the old input even when pagehide does not arrive.
+                            until_closed(&mut *terminal);
+                        } else if id == 2 {
+                            assert!(window.state::<Transport>().lock().abandoned_bytes >= 8000);
+                            assert!(matches!(input(&window, "tauri://localhost/live.html", 1), InvokeResponse::Err(_)));
+                            assert!(matches!(input(&window, "https://outside.invalid/", 2), InvokeResponse::Err(_)));
+                            assert!(matches!(input(&window, "tauri://localhost/live.html", 2), InvokeResponse::Ok(_)));
+                            assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
+                            withhold_delivery_ack(&window, &mut *terminal);
+                        }
+                    }
+                    window.eval("location.assign('https://outside.invalid/')").unwrap();
+                    thread::sleep(Duration::from_millis(100));
+                    assert!(is_app(&window.url().unwrap()));
+                }));
+                completed.send(result).unwrap();
+                app.exit(0);
+            });
+        });
+        if let Err(panic) = result.try_recv().unwrap() {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    fn leave_pending_channel_payload(window: &WebviewWindow, terminal: &mut dyn Terminal) {
+        window
+            .eval(
+                "const fetchChannel = window.fetch.bind(window);
+                 const note = text => window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode(text),
+                    { headers: { 'collab-terminal': '1' } });
+                 window.fetch = (url, options) => {
+                   if (!String(url).includes('__TAURI_CHANNEL__')) return fetchChannel(url, options);
+                   note('pending fetch');
+                   return new Promise(() => {});
+                 };
+                 note('holding fetch');",
+            )
+            .unwrap();
+        until(terminal, "holding fetch");
+        terminal.write(&[b' '; 8000]).unwrap();
+        until(terminal, "pending fetch");
+    }
+
+    fn withhold_delivery_ack(window: &WebviewWindow, terminal: &mut dyn Terminal) {
+        window
+            .eval(
+                "const raf = window.requestAnimationFrame, held = [];
+                 window.requestAnimationFrame = callback => held.push(callback);
+                 window.resumeFrames = () => {
+                   window.requestAnimationFrame = raf;
+                   for (const callback of held) raf(callback);
+                 };
+                 window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode('paused RAF'),
+                    { headers: { 'collab-terminal': '2' } });",
+            )
+            .unwrap();
+        until(terminal, "paused RAF");
+        // ASCII outside an escape packet does not change the TSP scene.
+        for _ in 0..=64 {
+            match terminal.write(&[b' '; 124]) {
+                Ok(()) => continue,
+                Err(err) => {
+                    assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+                    window.eval("window.resumeFrames()").unwrap();
+                    return;
+                }
+            }
+        }
+        panic!("the terminal outlived its credit window without an acknowledgement");
+    }
+
+    fn input(window: &WebviewWindow, origin: &str, id: u64) -> InvokeResponse {
+        let (result, response) = std::sync::mpsc::channel();
+        let webview = window.as_ref().clone();
+        let request = InvokeRequest {
+            cmd: "terminal_input".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: origin.parse().unwrap(),
+            body: InvokeBody::Raw(b"key marker".to_vec()),
+            headers: [("collab-terminal".parse().unwrap(), id.to_string().parse().unwrap())].into_iter().collect(),
+            invoke_key: window.app_handle().invoke_key().to_owned(),
+        };
+        window.run_on_main_thread(move || webview.on_message(request, Box::new(move |_, _, reply, _, _| result.send(reply).unwrap()))).unwrap();
+        response.recv_timeout(Duration::from_secs(2)).unwrap()
+    }
+
+    fn until_closed(terminal: &mut dyn Terminal) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline {
+            if terminal.read(&mut [0; 1024], Some(Duration::from_millis(50))).unwrap() == Some(0) {
+                return;
+            }
+        }
+        panic!("old terminal did not close after reload");
+    }
+
+    #[test]
+    fn only_the_packaged_origin_is_local() {
+        assert!(is_app(&"tauri://localhost/live.html".parse().unwrap()));
+        for other in ["https://localhost/live.html", "tauri://localhost.outside.invalid/live.html", "tauri://localhost:2/live.html"] {
+            assert!(!is_app(&other.parse().unwrap()), "{other}");
+        }
+    }
+}
