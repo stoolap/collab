@@ -530,7 +530,7 @@ function DoneRow({ attrs, ...view }: NodeView) {
 /** The tray's roles and the props each takes on top of its kind's; the tray reads its cards, dots and peek as data. */
 export const trayRoles = {
   "collab.view.tray": { View: Tray, props: ["main", "quiet", "focus", "peek", "readonly"] },
-  "collab.view.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting", "watched"] },
+  "collab.view.tray.card": { props: ["item", "ref", "status", "acted", "look", "count", "waiting", "watched", "compacting"] },
   "collab.view.tray.dot": { props: ["status"] },
   "collab.view.tray.peek": { props: ["ref", "detail"] },
   "collab.view.tray.time": { View: TrayElapsed, props: [] },

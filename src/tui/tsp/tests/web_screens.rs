@@ -1172,6 +1172,12 @@ fn sdk_web_screen_corpus() {
         record_view(&temp.path().join("browser-work-actors"), SurfaceOptions::inline(), work.view_for_web(None, now, &[])),
         "fleet.receipt",
     );
+    work.agent_event(0, AgentEvent::Compacting(true));
+    save(
+        "browser-compaction",
+        record_view(&temp.path().join("browser-compaction"), SurfaceOptions::inline(), work.view_for_web(None, now, &[])),
+        r#""compacting":true"#,
+    );
     save("browser-work-permission", record_browser_work_permission(&temp.path().join("browser-work-permission")), "cargo fmt --check");
     save("browser-work-thoughts", record_browser_work_thoughts(&temp.path().join("browser-work-thoughts")), "The child checked the saved report.");
     let mut task = App::offline(&[]);

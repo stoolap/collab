@@ -16,7 +16,7 @@
 //! the model, effort, members and rewind pickers.
 
 use super::*;
-use crate::runtime::agents::JobOutcome;
+use crate::runtime::agents::{COMPACTING, JobOutcome};
 use crate::tui::job_output::{Completed, Readout};
 
 #[derive(Default)]
@@ -362,6 +362,7 @@ impl App {
             .prop("peek", chosen.and_then(|(_, a, show)| show.then_some(&a.name)))
             .children(members.map(|(i, a)| {
                 let card = tray_card(a, self.hub.role(&a.name), board, self.member_failure(i, a), true);
+                let card = if a.doing.as_deref() == Some(COMPACTING) && a.doing_since.is_some() { card.prop("compacting", true) } else { card };
                 let card = if waits.contains(&a.name.as_str()) { card.prop("waiting", true) } else { card };
                 let card = if self.filter == Filter::Agent(i) { card.prop("watched", true) } else { card };
                 card.child(self.member_avatar(&a.name).key("avatar"))

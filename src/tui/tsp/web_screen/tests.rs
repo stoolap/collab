@@ -1006,6 +1006,59 @@ fn paper_kite_dir() -> Option<std::path::PathBuf> {
     })
 }
 
+#[test]
+fn live_compaction_scenes() {
+    use crate::runtime::agents::{AgentEvent, Status};
+    use crate::tui::{Filter, Kind};
+
+    fn find<'a>(node: &'a Value, id: &str) -> Option<&'a Value> {
+        if node["id"] == id {
+            return Some(node);
+        }
+        node["c"].as_array()?.iter().find_map(|child| find(child, id))
+    }
+
+    let mut app = App::offline(&["alice", "bob"]);
+    app.head = "main".into();
+    let now = Instant::now();
+    for agent in &mut app.agents {
+        (agent.status, agent.since) = (Status::Working, Some(now - Duration::from_secs(75)));
+    }
+    app.entry("robin", None, Kind::Mine, "Check the saved export".into(), String::new());
+    app.agent_event(1, AgentEvent::ToolUse { id: "bob-check".into(), name: "Bash".into(), input: json!({"command":"ls fixtures"}) });
+    app.agent_event(1, AgentEvent::ToolResult { id: "bob-check".into(), is_error: false, text: "report.csv".into() });
+    app.agent_event(0, AgentEvent::ToolUse { id: "alice-check".into(), name: "Bash".into(), input: json!({"command":"wc -l fixtures/report.csv"}) });
+
+    let capture = |app: &mut App, phase: &str, compacting: bool| {
+        for (filter, name) in [(Filter::All, "all"), (Filter::Group, "group"), (Filter::Agent(0), "member")] {
+            app.filter = filter;
+            let stream = record_paper_kite(app, Instant::now(), Path::new(PROJECT));
+            let (_, frame) = std::str::from_utf8(&stream).unwrap().rsplit_once("\x1b_tsp;f;").unwrap();
+            let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+            let cards = |id| frame["ops"].as_array().unwrap().iter().filter(|op| op[0] == "add").find_map(|op| find(&op[4], id)).unwrap();
+            let alice = cards("layer.member-bar.alice");
+            assert_eq!(alice["p"].get("compacting"), compacting.then_some(&Value::Bool(true)));
+            assert!(cards("layer.member-bar.bob")["p"].get("compacting").is_none());
+            let age = find(alice, "layer.member-bar.alice.head.time").unwrap()["p"]["age"].as_u64().unwrap();
+            assert!(if compacting { (11_000..75_000).contains(&age) } else { age >= 75_000 }, "{age}");
+            save_paper_kite(&format!("compact-{name}-{phase}"), &stream);
+        }
+    };
+    app.agent_event(0, AgentEvent::Compacting(true));
+    app.agents[0].doing_since = Some(now - Duration::from_secs(11));
+    capture(&mut app, "mid", true);
+
+    app.agent_event(0, AgentEvent::ToolResult { id: "alice-check".into(), is_error: false, text: "26".into() });
+    app.agent_event(0, AgentEvent::Resending(true));
+    capture(&mut app, "after-step", true);
+    let tern = app.view_for_tern(None, now);
+    assert!(!tern.regions().into_iter().flatten().any(|node| node.to_json().to_string().contains(r#""compacting":true"#)));
+
+    app.agent_event(0, AgentEvent::Compacting(false));
+    app.agent_event(0, AgentEvent::ToolUse { id: "alice-next".into(), name: "Bash".into(), input: json!({"command":"head -n 1 fixtures/report.csv"}) });
+    capture(&mut app, "resume", false);
+}
+
 fn save_paper_kite(name: &str, stream: &[u8]) {
     fn check_role(name: &str, props: &Value) {
         if let Some(role) = props["role"].as_str() {
