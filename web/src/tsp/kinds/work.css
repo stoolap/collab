@@ -1,6 +1,7 @@
 /* Layout and hooks adapted from Tern 0.9.59 (121fc3e).
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt. */
 .cb-surface {
+  --cb-node-center: 13px;
   --work-good: var(--theme-success);
   --work-bad: var(--theme-error);
   --work-warn: var(--theme-warning);
@@ -21,18 +22,22 @@
 
 [data-role="collab.view.fleet.receipt"] {
   --receipt-ink: var(--work-dim);
-  --receipt-icon: var(--theme-space-12);
-  --receipt-face: var(--theme-space-14);
+  --receipt-mark: var(--theme-space-14);
   --receipt-gap: var(--theme-space-8);
+  --receipt-mark-gap: var(--theme-space-3);
+  --receipt-name-gap: var(--theme-space-5);
   --receipt-indent: 0px;
   display: flex;
   flex-flow: row wrap;
   align-items: center;
   gap: 0 var(--receipt-gap);
 }
-[data-role="collab.view.fleet.receipt"][data-status] { --receipt-indent: calc(var(--receipt-icon) + var(--receipt-gap)); }
+[data-role="collab.view.fleet.receipt"][data-status] {
+  --receipt-indent: calc(var(--receipt-mark) + var(--receipt-name-gap));
+  padding-inline-start: calc(var(--cb-node-center) - var(--receipt-mark) / 2);
+}
 [data-role="collab.view.fleet.receipt"]:has(> .cb-receipt-summary > .cb-receipt-marks > .cb-receipt-face) {
-  --receipt-indent: calc(var(--receipt-icon) + var(--receipt-face) + 2 * var(--receipt-gap));
+  --receipt-indent: calc(2 * var(--receipt-mark) + var(--receipt-mark-gap) + var(--receipt-name-gap));
 }
 [data-role="collab.view.fleet.receipt"][data-status="done"] { --receipt-ink: var(--work-good); }
 [data-role="collab.view.fleet.receipt"][data-status="failed"] { --receipt-ink: var(--work-bad); }
@@ -41,17 +46,15 @@
   display: flex; min-width: 0; align-items: center; gap: var(--receipt-gap);
 }
 /* The summary cancels the indent only for details on its own flex line. */
-.cb-receipt-summary { max-width: 100%; margin-inline-end: calc(-1 * var(--receipt-indent)); }
+.cb-receipt-summary { max-width: 100%; margin-inline-end: calc(-1 * var(--receipt-indent)); gap: var(--receipt-name-gap); }
 .cb-receipt-details { flex: 1 1 auto; padding-inline-start: var(--receipt-indent); }
 .cb-receipt-marks {
   display: flex; flex: none; align-self: start; align-items: center;
-  gap: var(--receipt-gap); min-height: var(--theme-ui-line); color: var(--receipt-ink);
+  gap: var(--receipt-mark-gap); min-height: var(--theme-ui-line); color: var(--receipt-ink);
 }
-.cb-receipt-marks > .ico { width: var(--receipt-icon); height: var(--receipt-icon); }
-[data-role="collab.view.fleet.receipt"][data-status="done"] .cb-receipt-marks > .ico {
-  border: 1px solid; border-radius: 50%;
+.cb-receipt-marks > :is(.ico, .cb-receipt-face) {
+  width: var(--receipt-mark); height: var(--receipt-mark);
 }
-.cb-receipt-face { width: var(--receipt-face); height: var(--receipt-face); }
 [data-role="collab.view.fleet.receipt.head"] {
   flex-wrap: wrap;
   align-items: baseline;

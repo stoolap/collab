@@ -582,7 +582,7 @@ function Receipt({ node, attrs, children: [head, ...details] }: NodeView) {
   return <div {...attrs} data-status={status}>
     <div className="cb-receipt-summary">
       {status && <span className="cb-receipt-marks" aria-hidden="true">
-        <Icon name={status === "done" ? "check" : status === "failed" ? "x" : "square"} />
+        <Icon name={status === "done" ? "check-circle" : status === "failed" ? "x" : "square"} />
         {actor && pixelMark(actor, "cb-receipt-face")}
       </span>}
       {head}

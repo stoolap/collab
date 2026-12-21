@@ -800,6 +800,25 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   }
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const cards = `${root}.querySelectorAll('[data-role="collab.view.fleet.receipt"]')`;
+  const main = receipt.find(record => record.verb === "f").body.ops[0][4];
+  const trailLayout = () => evaluate(`(() => {
+    const r = ${root};
+    const rect = element => element.getBoundingClientRect();
+    const center = element => { const box = rect(element); return box.left + box.width / 2; };
+    return [...${cards}].map((card, i) => {
+      const run = card.parentElement.nextElementSibling;
+      const lead = run.querySelector('.cb-step-head[data-lead]');
+      const step = run.querySelector('.cb-step-head[data-trail]:not([data-lead])');
+      const dot = getComputedStyle(step, '::before');
+      const [face, name] = ['.cb-step-face', '.cb-step-name'].map(selector => rect(lead.querySelector(selector)));
+      const receiptFace = rect(card.querySelector('.cb-receipt-face'));
+      const receiptName = rect(card.querySelector('[data-role="collab.view.fleet.receipt.name"]'));
+      return { mark: center(card.querySelector('.cb-receipt-marks > .ico')), run: center(run.querySelector('.cb-work-head-line > .cb-work-ring')),
+        dot: rect(step).left + parseFloat(dot.insetInlineStart) + parseFloat(dot.inlineSize) / 2,
+        face: face.left, name: name.left, message: rect(r.querySelector('[data-id="receipt-reply-' + i + '"]')).left,
+        receiptGap: receiptName.left - receiptFace.right, stepGap: name.left - face.right };
+    });
+  })()`);
   const shown = () => evaluate(`[...${cards}].map(card =>
     card.querySelector('button').checkVisibility({ opacityProperty: true }))`);
   const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
@@ -846,8 +865,12 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
           verbColor: getComputedStyle(verb).color === color[i],
           muted: [meta, line].every(el => getComputedStyle(el).color === color[2]),
           bold: Number(getComputedStyle(name).fontWeight) > Number(getComputedStyle(verb).fontWeight),
-          mark: getComputedStyle(icon).color === color[i] && !!parseFloat(getComputedStyle(icon).borderTopWidth) === (i === 0),
+          mark: g.width === 14 && g.height === 14 && Math.abs(g.top + g.bottom - a.top - a.bottom) <= 1 &&
+            Math.abs(g.top + g.bottom - 2 * h.top - parseFloat(getComputedStyle(verb).lineHeight)) <= 1 &&
+            getComputedStyle(icon).color === color[i] && getComputedStyle(icon).borderTopWidth === '0px' &&
+            icon.getAttribute('stroke-width') === '1.75' && (i !== 0 || icon.querySelectorAll('path').length === 2),
           glyph: icon.innerHTML,
+          nameX: n.left,
           face: face.getAttribute('aria-hidden') === 'true' && a.width === 14,
           text: [name.textContent, verb.textContent, meta.textContent, line.textContent],
           show: show.textContent === 'Show' && show.tabIndex === 0 && b.width >= 24,
@@ -862,6 +885,7 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     if (shots) await capture(scene);
     assert.equal(layout.length, 3);
     assert.equal(new Set(layout.map(row => row.glyph)).size, 3, "status icons differ without color");
+    assert.equal(new Set(layout.map(row => row.nameX)).size, 1, "all receipt names start in the same column");
     for (const [i, row] of layout.entries()) {
       assert.deepEqual(row.text, [member, ["turn ended", "failed", "stopped"][i], "45s · 18k tok · $0.76 · 3 tool calls",
         ["changed parser.rs and tests.rs", "API Error: 529 Overloaded", ""][i]]);
@@ -911,8 +935,37 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   } finally {
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
+  const stream = turns.flatMap((turn, i) => [turn, ...["cedar", "quinn", "quinn"].map((name, j) => ({
+    id: `receipt-step-${i}-${j}`, k: "tool", p: { name: "read", title: "Read", target: `src/report-${j}.rs`, targetKind: "path",
+      status: j === 2 ? "running" : "done", actor: { text: name, seed: name, variant: "pixel" } },
+  })), { id: `receipt-message-${i}`, k: "message", p: { author: "@cedar", side: "start" },
+    c: [{ id: `receipt-reply-${i}`, k: "md", p: { text: "The report is ready for review." } }] }]);
+  for (const [width, height, dark] of [[1440, 900, false], [1440, 900, true], [390, 844, true]]) {
+    main.c = width === 390 ? stream.slice(0, 5) : stream;
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify(receipt)}, ${dark}, 0, { reader: true, height: ${height} })`);
+    const rows = await trailLayout();
+    assert.equal(rows.length, width === 390 ? 1 : 3);
+    for (const row of rows) {
+      assert.ok(Math.abs(row.mark - row.run) <= 0.5 && Math.abs(row.mark - row.dot) <= 0.5 &&
+        Math.abs(row.receiptGap - row.stepGap) <= 0.5, `${width}px: ${JSON.stringify(row)}`);
+    }
+    if (shots) {
+      const scene = `receipt-trail-${width}-${dark ? "dark" : "light"}`;
+      await capture(scene);
+      if (width === 1440) {
+        const crop = await evaluate(`(() => {
+          const card = ${cards}[0];
+          const icon = card.querySelector('.cb-receipt-marks > .ico').getBoundingClientRect();
+          const head = card.parentElement.nextElementSibling.querySelector('.cb-work-head-line').getBoundingClientRect();
+          return { x: Math.floor(icon.left - 4), y: Math.floor(icon.top - 4), width: 140, height: Math.ceil(head.bottom - icon.top + 8), scale: 4 };
+        })()`);
+        await capture(`${scene}-4x`, crop);
+      }
+    }
+  }
   // Use a native button with no TSP role. An unavailable control must not take the program's Tab.
-  turns.length = 0;
+  main.c = [];
   await evaluate(`window.drawKind(${JSON.stringify(receipt)}, false, 0, { reader: true })`);
   await evaluate(`(() => {
     const button = ${viewport}.appendChild(document.createElement('button'));

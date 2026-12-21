@@ -42,7 +42,7 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   box-shadow: 0 0 0 var(--theme-space-3) var(--page);
 }
 .cb-work-ring { display: inline-block; flex: none; inline-size: 14px; block-size: 14px; border: 2px dotted currentColor; border-radius: 50%; }
-.cb-work-head-line > .cb-work-ring { margin-inline-start: var(--theme-space-2); }
+.cb-work-head-line > .cb-work-ring { margin-inline-start: calc(var(--cb-node-center) - var(--theme-space-4) - var(--theme-space-7)); }
 .cb-work-ring[data-running] { color: var(--cb-c-accent); border-block-start-color: transparent; }
 @media (prefers-reduced-motion: no-preference) {
   .cb-work-ring[data-running] { animation: cb-trail-ring var(--theme-motion-indeterminate) steps(12) infinite; }
@@ -51,10 +51,9 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 .cb-work-run {
   --cb-step-gutter: 26px;
   --cb-step-name-space: 0px;
-  --cb-trail-x: 12px;
+  --cb-trail-x: calc(var(--cb-node-center) - 1px);
   /* Start the dots below the head ring. */
   --cb-trail-top: var(--theme-space-20);
-  --cb-node-center: 13px;
   position: relative;
   display: flex;
   flex-direction: column;
