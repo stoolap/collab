@@ -779,12 +779,13 @@ pub(crate) fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
 /// grows at each compaction.
 const COMPACT: &str = "/compact List the tasks you own or review with their IDs, titles, and states. \
 Name your branch and its unmerged work. List review findings that are not fixed. \
-Give each group decision one line with its message ID. \
+Give each group decision, each standing decision and each limit that the user set one line with its message ID. \
 List the files and line ranges you worked on. List the scratch directories and result or measurement files you created and still need. \
 Give each absolute path with one line on what it holds. List the questions that you asked and that have no answer, by message ID. \
 Drop tool output you already used. \
-In the user messages section, list only the messages that came after the previous summary. \
-Collab's messages table keeps each earlier message, and read with before shows it.";
+In the user messages section, list only the messages that came after the previous summary, if there is one. \
+Collab's messages table keeps each earlier message, and read with before shows it. \
+Do not copy a message from collab: name only what it asked of you.";
 
 /// Local approval notices for a Claude Code process.
 struct McpNotice {
@@ -2255,9 +2256,10 @@ mod tests {
         assert!(wire.contains("List the scratch directories and result or measurement files you created and still need."));
         assert!(wire.contains("Give each absolute path with one line on what it holds."));
         assert!(wire.contains("List the questions that you asked and that have no answer, by message ID."));
-        assert!(wire.contains("Give each group decision one line with its message ID."));
-        assert!(wire.contains("In the user messages section, list only the messages that came after the previous summary."));
+        assert!(wire.contains("Give each group decision, each standing decision and each limit that the user set one line with its message ID."));
+        assert!(wire.contains("In the user messages section, list only the messages that came after the previous summary, if there is one."));
         assert!(wire.contains("Collab's messages table keeps each earlier message, and read with before shows it."));
+        assert!(wire.contains("Do not copy a message from collab: name only what it asked of you."));
     }
 
     /// What collab wrote to Claude Code before the harness split, byte for
