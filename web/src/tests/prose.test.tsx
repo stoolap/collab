@@ -70,6 +70,31 @@ test("prose renders only safe links and never loads an image or inserts supplied
   act(() => tsp.dispose());
 });
 
+test("an attachment mention opens its whole path when the project path has spaces, `<`, `>` and `_`", () => {
+  // jsdom has no modal dialogs; the preview opens one.
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+  const host = document.createElement("main");
+  document.body.append(host);
+  const imagePath = vi.fn(() => new Promise<Uint8Array<ArrayBuffer>>(() => {}));
+  const tsp = mountTsp(host, { send() {}, imagePath });
+  const path = "/home/u/project <not-html>/my_shots/115a/attachments/c0de/image.png";
+  act(() => {
+    tsp.accept({ dir: "out", verb: "o", body: { id: "s" } });
+    tsp.accept({ dir: "out", verb: "f", body: { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", c: [
+      { id: "msg", k: "md", p: { text: `See [image: ${path} (open it with Read)] and <b>bold</b>` } },
+    ] }]] } });
+  });
+  const shadow = host.firstElementChild!.shadowRoot!;
+  const links = shadow.querySelectorAll<HTMLElement>(".cb-path-image");
+  expect([...links].map(link => link.title)).toEqual([path]);
+  expect(shadow.querySelector('[data-id="msg"]')?.textContent).toContain("<b>bold</b>");
+  act(() => links[0].click());
+  expect(imagePath).toHaveBeenCalledWith(path, expect.any(AbortSignal));
+  act(() => tsp.dispose());
+  host.remove();
+});
+
 test("a code block's Copy puts the raw code on the clipboard, says so, and sends the program nothing", async () => {
   const host = document.createElement("main");
   document.body.append(host);

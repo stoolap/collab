@@ -33,7 +33,8 @@ const ready = `(async (selector, count) => {
 
 export const imagesReady = (evaluate, selector, count) => evaluate(`${ready}(${JSON.stringify(selector)}, ${count})`);
 
-const attachedPath = "/home/member/.cache/attachments/Screenshot at 01.15.08.png";
+// A project path may hold `<…>` and `_`: the mention still links its whole path.
+const attachedPath = "/home/member/project <not-html>/my_shots/attachments/Screenshot at 01.15.08.png";
 const notePath = "~/shots/changes.webp";
 const missingPath = "/tmp/missing.png";
 const waitPath = "/tmp/wait.png";

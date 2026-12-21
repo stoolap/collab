@@ -1,6 +1,17 @@
 import { Lexer, walkTokens, type Links, type MarkedOptions, type Token, type Tokens } from "marked";
 
-const OPTIONS: MarkedOptions = { gfm: true };
+// An attachment mention is one text token: a path with `<…>` or `_` in it must not split into HTML or emphasis.
+const mention = String.raw`\[image: ([^\r\n]+?) \(open it with [^\r\n)]+\)\]`;
+const mentionAtStart = new RegExp(`^${mention}`, "i");
+function imageMention(src: string): Tokens.Text | undefined {
+  const found = mentionAtStart.exec(src);
+  if (found && isImagePath(found[1])) return { type: "text", raw: found[0], text: found[0] };
+}
+
+const OPTIONS: MarkedOptions = {
+  gfm: true,
+  extensions: { renderers: {}, childTokens: {}, inline: [imageMention], startInline: [src => src.search(/\[image: /i)] },
+};
 
 export interface Split {
   source: string;
@@ -107,7 +118,7 @@ export function linkKind(href: string): "web" | "path" | "none" {
 const imageStart = /^(?:\/(?!\/)|~\/|[a-z]:[/\\])/i;
 const imageEnd = /\.(?:png|jpe?g|gif|webp)$/i;
 const nearbyImage = /\.(?:png|jpe?g|gif|webp)/i;
-const pathInText = /\[image: ([^\r\n]+?) \(open it with [^\r\n)]+\)\]|(^|[\s([{"'])(\/(?!\/)[^\s<>"'()[\]]+?|~\/[^\s<>"'()[\]]+?|[a-z]:[/\\][^\s<>"'()[\]]+?)\.(png|jpe?g|gif|webp)(?=$|[\s),!?;:\]}"']|\.(?!\w))/gi;
+const pathInText = new RegExp(String.raw`${mention}|(^|[\s([{"'])(\/(?!\/)[^\s<>"'()[\]]+?|~\/[^\s<>"'()[\]]+?|[a-z]:[/\\][^\s<>"'()[\]]+?)\.(png|jpe?g|gif|webp)(?=$|[\s),!?;:\]}"']|\.(?!\w))`, "gi");
 
 export const isImagePath = (value: string) => imageStart.test(value) && imageEnd.test(value) && !/[\r\n\t]/.test(value);
 
