@@ -500,7 +500,15 @@ fn each_card_shown_leaves_one_asks_row_with_its_answer() {
 /// A row collab cannot write neither hides the card nor holds its answer.
 #[test]
 fn a_card_shows_and_answers_when_its_row_cannot_be_written() {
+    use crate::platform::log::Target;
+
     let mut app = app();
+    let other = app.paths.data.join("other.log");
+    let other_log = Target::open(&other).unwrap();
+    let _other = other_log.enter();
+    let path = app.paths.data.join("collab.log");
+    let project_log = Target::open(&path).unwrap();
+    let scope = project_log.enter();
     app.hub.write(|s| s.exec("DROP TABLE asks")).unwrap();
     app.agent_event(
         0,
@@ -516,7 +524,10 @@ fn a_card_shows_and_answers_when_its_row_cannot_be_written() {
     app.answer(true, false);
     assert!(app.asks.is_empty() && matches!(app.entries[ix].kind, Kind::Ask(AskState::Allowed)));
     // the writer goes on after the failed row
+    drop(scope);
     app.ask_log.flush();
+    assert!(std::fs::read_to_string(path).unwrap().contains("could not keep @alice's ask:"));
+    assert_eq!(std::fs::read_to_string(other).unwrap(), "");
 }
 
 /// While another holds the group's lock, a card opens and its answer goes

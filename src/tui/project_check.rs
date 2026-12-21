@@ -85,7 +85,7 @@ impl App {
         check.answering = false;
         let hub = self.hub.clone();
         let paths = self.paths.clone();
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::platform::log::inherit(move || {
             let _work = hub.admit();
             let limit = Instant::now() + Duration::from_secs(5);
             let stop = || hub.is_stopping() || work.load(Ordering::Acquire) || Instant::now() >= limit;
@@ -108,7 +108,7 @@ impl App {
             };
             let got = load();
             let _ = tx.send(Ev::ProjectCheck(Reply::Load(work, manual, got)));
-        });
+        }));
     }
 
     pub(super) fn poll_project_check(&mut self) {
@@ -121,13 +121,13 @@ impl App {
         let data = self.paths.data.clone();
         let hub = self.hub.clone();
         let id = check.id;
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::platform::log::inherit(move || {
             let file = service::inspect(&data);
             if matches!(file, Ok(CheckFile::Configured(_))) {
                 service::settle_configured(&hub, &data, || false);
             }
             let _ = tx.send(Ev::ProjectCheck(Reply::Probe(id, file)));
-        });
+        }));
     }
 
     pub(super) fn project_check_reply(&mut self, reply: Reply) -> bool {
@@ -281,11 +281,11 @@ impl App {
         check.error = None;
         let data = self.paths.data.clone();
         let hub = self.hub.clone();
-        std::thread::spawn(move || {
+        std::thread::spawn(crate::platform::log::inherit(move || {
             let _work = hub.admit();
             let result = service::answer(&hub, &data, offer.as_ref(), answer.as_deref(), || work.load(Ordering::Acquire));
             let _ = tx.send(Ev::ProjectCheck(Reply::Answer(work, answer.is_some(), result)));
-        });
+        }));
     }
 
     fn check_intro(&self) -> String {

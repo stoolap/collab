@@ -74,7 +74,7 @@ impl Log {
     fn send(&mut self, kept: Kept) {
         let tx = self.tx.get_or_insert_with(|| {
             let (tx, rx) = mpsc::channel();
-            self.writer = Some(thread::spawn(move || write(rx)));
+            self.writer = Some(thread::spawn(crate::platform::log::inherit(move || write(rx))));
             tx
         });
         if tx.send(kept).is_err() {
