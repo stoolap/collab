@@ -6,7 +6,7 @@ case $1 in /*) dest=$1 ;; *) dest=$PWD/$1 ;; esac
 cd "$(dirname "$0")"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 CARGO_TARGET_DIR=$(realpath -m "$CARGO_TARGET_DIR")
-cargo build --release --locked --manifest-path ../Cargo.toml --bin collab
+cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli
 cargo build --release --locked --bin collab-desktop
 
 stage=$(mktemp -d)

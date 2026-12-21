@@ -63,8 +63,10 @@ impl Run {
     fn from_vars(exe: std::io::Result<PathBuf>, var: impl Fn(&str) -> Option<OsString>) -> Self {
         let set = |key: &str| var(key).is_some_and(|v| !v.is_empty());
         let cli = exe.ok();
-        // a build in a target directory, or no file to replace, updates nothing
-        let update = var("COLLAB_NO_UPDATE").is_none() && cli.as_ref().is_some_and(|cli| !cli.components().any(|c| c.as_os_str() == "target"));
+        // A packaged CLI, checkout build, or missing program file updates nothing.
+        let update = !cfg!(feature = "packaged-cli")
+            && var("COLLAB_NO_UPDATE").is_none()
+            && cli.as_ref().is_some_and(|cli| !cli.components().any(|c| c.as_os_str() == "target"));
         Self {
             mode: Mode::Cli,
             display: cfg!(any(target_os = "macos", windows)) || var("DISPLAY").is_some() || var("WAYLAND_DISPLAY").is_some(),
@@ -199,7 +201,8 @@ mod tests {
         assert_eq!(lost.cli().unwrap_err().to_string(), "collab cannot find its own program file, so it cannot start a member");
         let found = Run::from_vars(Ok("/usr/local/bin/collab".into()), none);
         assert_eq!(found.cli().unwrap(), Path::new("/usr/local/bin/collab"));
-        assert!(found.update && found.tsp && found.mouse && !found.sdk_connect);
+        assert_eq!(found.update, !cfg!(feature = "packaged-cli"));
+        assert!(found.tsp && found.mouse && !found.sdk_connect);
         let built = Run::from_vars(Ok("/src/collab/target/debug/collab".into()), none);
         assert!(!built.update);
     }

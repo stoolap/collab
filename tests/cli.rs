@@ -22,6 +22,29 @@ fn collab(args: &[&str]) -> (i32, String, String) {
     (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
 }
 
+#[cfg(feature = "packaged-cli")]
+#[test]
+fn the_packaged_cli_refuses_to_update_even_outside_the_package() {
+    fn check(exe: &std::path::Path) {
+        let out = Command::new(exe).arg("update").output().unwrap();
+        assert!(!out.status.success());
+        assert!(String::from_utf8(out.stderr).unwrap().contains("Update the Collab Desktop installation instead."));
+    }
+
+    let original = std::path::Path::new(env!("CARGO_BIN_EXE_collab"));
+    check(original);
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join(original.file_name().unwrap());
+    std::fs::copy(original, &copy).unwrap();
+    check(&copy);
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("terminal-collab");
+        std::os::unix::fs::symlink(&copy, &link).unwrap();
+        check(&link);
+    }
+}
+
 #[test]
 fn help_lists_the_commands_and_shows_each() {
     let (code, out, _) = collab(&["help"]);

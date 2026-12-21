@@ -14,7 +14,7 @@ try {
         throw 'Run this script with a native Windows MSVC Rust toolchain.'
     }
     $env:CARGO_TARGET_DIR = Join-Path $PSScriptRoot 'target/windows'
-    & cargo build --release --locked --target $target --manifest-path ../Cargo.toml --bin collab
+    & cargo build --release --locked --target $target --manifest-path ../Cargo.toml --bin collab --features packaged-cli
     if ($LASTEXITCODE -ne 0) { throw 'Could not build the Collab CLI.' }
     $messages = & cargo build --release --locked --target $target --bin collab-desktop --message-format=json-render-diagnostics |
         ConvertFrom-Json

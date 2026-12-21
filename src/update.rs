@@ -208,8 +208,8 @@ fn put(new: &std::path::Path, exe: &std::path::Path) -> std::io::Result<()> {
     std::fs::rename(new, exe)
 }
 
-/// Whether collab updates itself in the background: COLLAB_NO_UPDATE is not
-/// set and it is installed, not a build in a checkout's `target`.
+/// Whether a standalone installation updates itself in the background:
+/// COLLAB_NO_UPDATE is not set and it is not a build in a checkout's `target`.
 pub fn automatic() -> bool {
     crate::platform::run::get().update
 }
@@ -257,6 +257,9 @@ impl Drop for Background {
 /// Installs a newer release than this one, if there is one: the release
 /// installed, or None.
 pub fn once(stopped: &dyn Fn() -> bool) -> Result<Option<Version>, String> {
+    if cfg!(feature = "packaged-cli") {
+        return Err("This CLI is part of Collab Desktop. Update the Collab Desktop installation instead.".into());
+    }
     // Fail locally in source builds that cannot verify a release.
     check_active(stopped)?;
     let keys = update_keys(UPDATE_KEYS)?;

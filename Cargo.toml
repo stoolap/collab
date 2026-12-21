@@ -75,6 +75,8 @@ harness = false
 [features]
 examples = []
 embedded-web = []
+# The desktop installer owns updates to this CLI, even outside the bundle.
+packaged-cli = []
 
 [[example]]
 name = "bench"

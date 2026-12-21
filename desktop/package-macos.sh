@@ -7,7 +7,7 @@ set -eu
 cd "$(dirname "$0")"
 export CARGO_TARGET_DIR="$PWD/target/macos"
 target=$(rustc --print host-tuple)
-cargo build --release --locked --manifest-path ../Cargo.toml --bin collab
+cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli
 messages="$CARGO_TARGET_DIR/collab-desktop-build.json"
 cargo build --release --locked --bin collab-desktop --message-format=json-render-diagnostics > "$messages"
 mkdir -p "$CARGO_TARGET_DIR/sidecars"

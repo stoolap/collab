@@ -238,9 +238,10 @@ example:
         "\
 usage: collab update
 
-Downloads the newest release's build and puts it in place of this one. A
+Downloads the newest release's build and replaces a standalone collab. A
 running collab does it on its own, hourly, unless it was built in a checkout
-or COLLAB_NO_UPDATE is set.",
+or COLLAB_NO_UPDATE is set. For a CLI bundled with Collab Desktop, update
+the desktop installation instead.",
     ),
     (
         "Tools",
