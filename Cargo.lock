@@ -196,6 +196,7 @@ dependencies = [
  "sha2 0.10.9",
  "stoolap",
  "stoolap-jemalloc",
+ "syn 2.0.119",
  "tempfile",
  "tern-sdk",
  "unicode-segmentation",

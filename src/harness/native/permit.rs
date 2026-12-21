@@ -49,7 +49,20 @@ pub enum Decision {
 /// An MCP tool (`mcp__<server>__<tool>`) is Deny in plan and Asks in
 /// every other mode.
 pub fn decide(data: &Path, (name, provider): (&str, &str), cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
+    decide_with(data, (name, provider), cwd, mode, tool, input, None)
+}
+
+pub(super) fn decide_with(
+    data: &Path,
+    (name, provider): (&str, &str),
+    cwd: &Path,
+    mode: &str,
+    tool: &str,
+    input: &Value,
+    env: Option<super::shell::Env<'_>>,
+) -> Decision {
     let refused = match tool {
+        "shell" if env.is_some() => crate::rules::shell_denied(data, name, input, cwd, Some(&|key| env.and_then(|env| env.var(key)))),
         "shell" => crate::rules::denied(data, Some(name), "Bash", input, cwd, true, false),
         "apply_patch" => crate::rules::denied(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
         "move_lines" => crate::rules::denied(data, Some(name), tool, input, cwd, true, false),
@@ -101,6 +114,35 @@ mod tests {
     use super::*;
 
     const ANN: (&str, &str) = ("ann", "openai");
+
+    #[cfg(unix)]
+    #[test]
+    fn same_named_members_use_their_own_shell_environment_for_rules_and_spawn() {
+        use std::sync::atomic::AtomicBool;
+        use std::time::Duration;
+
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let inside = a.path().join("inside");
+        let output = outside.path().join("outside");
+        let command = r#"printf '%s' "$COLLAB_MEMBER" > "$COLLAB_TEST_DEST""#;
+        let input = json!({"command": command});
+        for (project, destination, allowed) in [(a.path(), &inside, false), (b.path(), &output, true)] {
+            let vars = [("COLLAB_TEST_DEST".into(), destination.to_str().unwrap().into())];
+            let env = super::super::shell::Env { member: Some(ANN.0), vars: &vars, ..Default::default() };
+            let verdict = decide_with(project, ANN, project, "auto", "shell", &input, Some(env));
+            if allowed {
+                assert_eq!(verdict, Decision::Allow);
+                let ran = super::super::shell::run_moving(command, project, env, Duration::from_secs(5), &AtomicBool::new(false), None, |_| Ok(())).unwrap();
+                assert!(matches!(ran.end, super::super::shell::End::Exited(Some(0))));
+            } else {
+                assert!(matches!(verdict, Decision::Deny(why) if why.contains("shell redirect or tee")));
+            }
+        }
+        assert!(!inside.exists());
+        assert_eq!(std::fs::read_to_string(output).unwrap(), ANN.0);
+    }
 
     #[test]
     fn a_rule_s_refusal_is_kept_once_and_an_allowed_call_keeps_none() {

@@ -185,7 +185,7 @@ impl Lifecycle {
     }
 
     fn run(&self, window: &WebviewWindow, path: &Path) -> io::Result<End> {
-        let paths = Paths::near(path)?;
+        let paths = Paths::near(&collab::platform::run::absolute(path)?)?;
         let names = paths.members();
         if let Some(name) = names.iter().find(|name| !valid_name(name)) {
             return Err(io::Error::other(format!("Invalid member name: {name}")));
@@ -308,6 +308,8 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
     if !Run::embedded(cli).state() {
         return Err(io::Error::other("Collab runtime mode was already set"));
     }
+    collab::platform::proc::own_ui_children()?;
+    collab::platform::proc::raise_file_limit();
     Ok(project)
 }
 

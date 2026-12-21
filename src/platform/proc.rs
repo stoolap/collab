@@ -110,9 +110,10 @@ pub fn is_own_descendant(pid: u32) -> bool {
 
 /// Hold a Windows job for the UI's lifetime. Windows puts new children in
 /// this job at creation, before a worker can put one in a command-specific job.
-#[cfg(windows)]
-pub(crate) fn own_ui_children() -> std::io::Result<()> {
-    job::own_ui_children()
+pub fn own_ui_children() -> std::io::Result<()> {
+    #[cfg(windows)]
+    job::own_ui_children().map_err(|e| std::io::Error::other(format!("could not set up Collab's child process cleanup: {e}")))?;
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]

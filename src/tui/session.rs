@@ -104,8 +104,6 @@ fn begin(
         Screen::Plain(_) => None,
     };
     let use_setup = setup::needed(&paths, setup);
-    #[cfg(windows)]
-    crate::platform::proc::own_ui_children().map_err(|e| io::Error::other(format!("could not set up Collab's child process cleanup: {e}")))?;
     // before workdir places the first member
     if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
         return exit(tsp);

@@ -343,9 +343,11 @@ fn a_background_job_s_end_wakes_the_member_once() {
     use super::super::turn::tests::{answer, calls, server};
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
-    let job = serde_json::json!({"command": "sleep 0.3; echo built", "run_in_background": true});
+    let job = serde_json::json!({"command": "sleep 0.3; echo \"$COLLAB_TEST_BUILD_RESULT\"", "run_in_background": true});
     let (url, got) = server(vec![Some(calls("c1", "shell", job)), Some(answer("waiting")), Some(answer("seen"))]);
     let (mut n, events, dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    std::fs::create_dir_all(dir.path().join("data/env")).unwrap();
+    std::fs::write(dir.path().join("data/env/ann"), "COLLAB_TEST_BUILD_RESULT=built\n").unwrap();
     drop(go);
     let begun = Instant::now();
     n.send("build it", &NO_MODEL).unwrap();

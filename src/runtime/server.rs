@@ -228,7 +228,6 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
 
     let log = log::Target::open(&paths.data.join("collab.log"))?;
     let _scope = log.enter();
-    crate::platform::proc::raise_file_limit();
     let db = open_stoppable(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;

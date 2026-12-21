@@ -73,15 +73,33 @@ pub struct Move<'a> {
 pub struct Env<'a> {
     pub member: Option<&'a str>,
     pub target: Option<&'a Path>,
+    pub vars: &'a [(String, String)],
 }
 
 impl Env<'_> {
     pub(super) fn apply(self, cmd: &mut Command) {
+        crate::platform::run::inherit(cmd);
+        cmd.envs(self.vars.iter().map(|(k, v)| (k, v)));
         if let Some(member) = self.member {
             cmd.env("COLLAB_MEMBER", member);
         }
         if let Some(target) = self.target {
             cmd.env(crate::harness::TARGET_VAR, target);
+        }
+    }
+
+    pub(super) fn var(self, name: &str) -> Option<String> {
+        use crate::platform::run::{env_key, var_os};
+        let named = |key: &str| env_key(key.as_ref(), name);
+        if let Some(member) = self.member.filter(|_| named("COLLAB_MEMBER")) {
+            return Some(member.into());
+        }
+        if let Some(target) = self.target.filter(|_| named(crate::harness::TARGET_VAR)) {
+            return target.to_str().map(str::to_owned);
+        }
+        match self.vars.iter().rev().find(|(key, _)| named(key)) {
+            Some((_, value)) => Some(value.clone()),
+            None => var_os(name).and_then(|v| v.into_string().ok()),
         }
     }
 }

@@ -789,14 +789,17 @@ fn stash_popped(args: &[&str]) -> bool {
 /// What `bash -c` or `eval` runs is read too, and a `cp` or `mv` into
 /// collab's data, past the member's own tree, is refused as an Edit there
 /// is (`closed`).
-fn shell_write(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str) -> Option<(String, Option<String>)> {
+type ShellVar<'a> = Option<&'a dyn Fn(&str) -> Option<String>>;
+
+fn shell_write(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str, env: ShellVar<'_>) -> Option<(String, Option<String>)> {
     let own = own_tree(data, name, cwd);
-    writes(data, own.as_deref(), cwd, home, Some(cwd.to_path_buf()), command, 0)
+    let shell_home = env.and_then(|var| var("HOME").or_else(|| cfg!(windows).then(|| var("USERPROFILE")).flatten())).map(PathBuf::from);
+    writes(data, own.as_deref(), cwd, shell_home.as_deref().or(home), Some(cwd.to_path_buf()), command, 0, env)
 }
 
 #[cfg(test)]
 fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str) -> Option<String> {
-    shell_write(data, name, cwd, home, command).map(|(reason, _)| reason)
+    shell_write(data, name, cwd, home, command, None).map(|(reason, _)| reason)
 }
 
 /// Word `t` with a leading `~`, `$HOME`, `${HOME}` or `$NAME` put in, as
@@ -805,7 +808,7 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, 
 /// before one, `$PWD` is `pwd`), else the one in this process's
 /// environment. None when it starts with a variable this cannot tell. On
 /// Windows `$USERPROFILE` is the home too, and Git Bash's /c/ is C:/.
-fn expand(t: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>) -> Option<String> {
+fn expand(t: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: Option<&Path>, env: ShellVar<'_>) -> Option<String> {
     let home = || home.map(|h| h.to_string_lossy().into_owned());
     let t = if t == "~" || t.starts_with("~/") {
         format!("{}{}", home()?, &t[1..])
@@ -817,9 +820,10 @@ fn expand(t: &str, vars: &[(String, Option<String>)], home: Option<&Path>, pwd: 
         let homes = |var: &str| var == "HOME" || cfg!(windows) && var == "USERPROFILE";
         let value = match vars.iter().rev().find(|(n, _)| n == var) {
             Some((_, v)) => v.clone(),
-            None if homes(var) => home(),
             None if var == "PWD" => pwd.map(|p| p.to_string_lossy().into_owned()),
             None if var.is_empty() => None,
+            None if env.is_some() => env.and_then(|get| get(var)),
+            None if homes(var) => home(),
             None => std::env::var(var).ok(),
         }?;
         value + rest
@@ -851,6 +855,7 @@ fn writes(
     mut here: Option<PathBuf>,
     command: &str,
     depth: u32,
+    env: ShellVar<'_>,
 ) -> Option<(String, Option<String>)> {
     // the variables the command set so far (A=../../rules; rm $A), and
     // where its cd took $PWD and $OLDPWD; before one, $PWD is `here`
@@ -869,7 +874,7 @@ fn writes(
     };
     // where `t` from `here` is, when it is a file this can tell
     let at = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| {
-        let t = expand(t, vars, home, here.as_deref())?;
+        let t = expand(t, vars, home, here.as_deref(), env)?;
         if t.starts_with("/dev/") || t.starts_with(['~', '$', '`']) {
             return None;
         }
@@ -900,7 +905,7 @@ fn writes(
     let blind = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| {
         let unknown = match t.chars().next() {
             Some('`') => true,
-            Some('$') => expand(t, vars, home, here.as_deref()).is_none(),
+            Some('$') => expand(t, vars, home, here.as_deref(), env).is_none(),
             _ => here.is_none() && !t.starts_with('~') && !Path::new(t).is_absolute(),
         };
         unknown && t.split(['/', '\\']).any(|part| part == ".." || collab_name(part))
@@ -990,7 +995,7 @@ fn writes(
                         step + 1
                     ));
                 }
-                if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), body, depth + 1) {
+                if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), body, depth + 1, env) {
                     return Some((reason, focus.or_else(|| Some(body.trim().to_owned()))));
                 }
             }
@@ -1018,7 +1023,7 @@ fn writes(
         let args = texts(cmd);
         // what env -S runs is held as a shell's -c is
         if let Some(inner) = split_env(&args).filter(|_| depth < 3) {
-            if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1) {
+            if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1, env) {
                 return Some((reason, focus.or_else(source)));
             }
             continue;
@@ -1028,7 +1033,7 @@ fn writes(
         if start == args.len() {
             for (n, v) in args.iter().filter_map(|a| a.split_once('=')) {
                 // D=~/.collab/p: what ~ or $HOME is, as the shell puts it in
-                let v = expand(v, &vars, home, here.as_deref()).unwrap_or_else(|| v.to_owned());
+                let v = expand(v, &vars, home, here.as_deref(), env).unwrap_or_else(|| v.to_owned());
                 vars.push((n.to_owned(), Some(v)));
             }
             continue;
@@ -1201,12 +1206,12 @@ fn writes(
                 if mkdir_dirs(rest).is_some_and(|dirs| {
                     dirs.iter().all(|d| {
                         (!d.contains('$') || !command.contains(['\'', '\\']))
-                            && expand(d, &vars, home, here.as_deref())
+                            && expand(d, &vars, home, here.as_deref(), env)
                                 .is_some_and(|d| !d.contains(char::is_whitespace) && scratch_path(&d) && !ours(Path::new(&d)) && !shut(Path::new(&d)))
                     })
                 }) => {}
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
-                if let Some((reason, focus)) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1)) {
+                if let Some((reason, focus)) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1, env)) {
                     return Some((reason, focus.or_else(source)));
                 }
             }
@@ -2269,6 +2274,27 @@ pub(crate) fn verdict_at(
     codex: bool,
     ps: bool,
 ) -> Option<Verdict> {
+    verdict_in(data, name, original_tool, input, cwd, codex, ps, None)
+}
+
+pub(crate) fn shell_denied(data: &Path, name: &str, input: &serde_json::Value, cwd: &Path, env: ShellVar<'_>) -> Option<Denial> {
+    match verdict_in(data, Some(name), "Bash", input, cwd, true, false, env)? {
+        Verdict::Deny(denial) => Some(denial),
+        Verdict::Ask(_) => None,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verdict_in(
+    data: &Path,
+    name: Option<&str>,
+    original_tool: &str,
+    input: &serde_json::Value,
+    cwd: &Path,
+    codex: bool,
+    ps: bool,
+    env: ShellVar<'_>,
+) -> Option<Verdict> {
     let tool_input = input;
     let shell_input;
     let (tool, input) = match original_tool {
@@ -2339,7 +2365,7 @@ pub(crate) fn verdict_at(
             .flatten()
             .or_else(|| {
                 let c = command.filter(|_| !cwd.as_os_str().is_empty())?;
-                let (reason, focus) = shell_write(data, name, cwd, crate::platform::paths::account_home().as_deref(), c)?;
+                let (reason, focus) = shell_write(data, name, cwd, crate::platform::paths::account_home().as_deref(), c, env)?;
                 Some(Denial { focus, ..by("shell-write")(reason) })
             })
             .or_else(|| runs(command?, 0).map(by("in-place")))

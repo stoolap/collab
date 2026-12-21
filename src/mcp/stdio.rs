@@ -195,15 +195,17 @@ pub(crate) struct Process {
 impl Process {
     pub(crate) fn start(launch: &Launch, limits: &Limits) -> Result<Self, Why> {
         live(limits)?;
-        crate::mcp_config::work_dir_ready(launch.dir).map_err(|e| Why::Refused(format!("cannot use its working directory: {e}")))?;
+        let refused = |e| Why::Refused(format!("cannot use its working directory: {e}"));
+        let dir = crate::platform::run::absolute(launch.dir).map_err(refused)?;
+        crate::mcp_config::work_dir_ready(&dir).map_err(refused)?;
         let mut cmd = Command::new(launch.program);
-        cmd.args(launch.args).current_dir(launch.dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(if launch.stderr {
+        cmd.args(launch.args).current_dir(dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(if launch.stderr {
             Stdio::inherit()
         } else {
             Stdio::null()
         });
         for name in INHERITED {
-            if let Some(value) = std::env::var_os(name) {
+            if let Some(value) = crate::platform::run::var_os(name) {
                 cmd.env(name, value);
             }
         }

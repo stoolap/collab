@@ -42,12 +42,12 @@ pub fn root(data: &Path) -> Result<PathBuf, String> {
         if !data.starts_with(&home) {
             return Err(format!("{} is not in collab's home", data.display()));
         }
-        let base = match std::env::var_os("COLLAB_HOME") {
+        let base = match super::run::var_os("COLLAB_HOME") {
             Some(_) => home,
             #[cfg(unix)]
             None => PathBuf::from("/tmp"),
             #[cfg(not(unix))]
-            None => std::env::temp_dir(),
+            None => super::run::temp_dir(),
         };
         root_in(&base, data)
     }

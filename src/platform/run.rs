@@ -4,7 +4,9 @@
 //! never guesses from DISPLAY, SSH or terminal variables.
 
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,7 +17,7 @@ pub enum Mode {
     Embedded,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Run {
     pub mode: Mode,
     /// The `collab` command that hooks and member tools start; none when
@@ -38,6 +40,16 @@ pub struct Run {
     pub mouse: bool,
     /// collab installs its own updates in the background.
     pub update: bool,
+    pub(crate) host: Option<Host>,
+}
+
+/// Defaults from the app that starts the runtime, not from a project.
+#[derive(Clone)]
+pub(crate) struct Host {
+    vars: Vec<(OsString, OsString)>,
+    cwd: PathBuf,
+    temp: PathBuf,
+    home: Option<PathBuf>,
 }
 
 static RUN: OnceLock<Run> = OnceLock::new();
@@ -64,6 +76,7 @@ impl Run {
             mouse: var("COLLAB_MOUSE").is_none_or(|v| v != "0"),
             update,
             cli,
+            host: None,
         }
     }
 
@@ -80,12 +93,22 @@ impl Run {
             recording: false,
             mouse: false,
             update: false,
+            host: None,
         }
     }
 
     /// State this process's run. Call once, before the runtime starts.
     /// A second call keeps the first value and returns false.
-    pub fn state(self) -> bool {
+    pub fn state(mut self) -> bool {
+        if self.mode == Mode::Embedded {
+            let Ok(cwd) = std::env::current_dir() else { return false };
+            self.host = Some(Host {
+                vars: std::env::vars_os().collect(),
+                temp: cwd.join(std::env::temp_dir()),
+                home: super::paths::account_home_from_env().map(|home| cwd.join(home)),
+                cwd,
+            });
+        }
         RUN.set(self).is_ok()
     }
 
@@ -100,6 +123,60 @@ impl Run {
 /// environment or opens a page.
 pub fn get() -> &'static Run {
     RUN.get_or_init(|| Run { display: false, cli: super::paths::exe().ok(), ..Run::embedded(PathBuf::new()) })
+}
+
+fn host() -> Option<&'static Host> {
+    RUN.get().and_then(|run| run.host.as_ref())
+}
+
+pub(crate) fn var_os(name: &str) -> Option<OsString> {
+    match host() {
+        Some(host) => host.vars.iter().find(|(key, _)| env_key(key, name)).map(|(_, v)| v.clone()),
+        None => std::env::var_os(name),
+    }
+}
+
+pub(crate) fn env_key(key: &std::ffi::OsStr, name: &str) -> bool {
+    key == name || cfg!(windows) && key.to_str().is_some_and(|key| key.eq_ignore_ascii_case(name))
+}
+
+pub(crate) fn inherit(cmd: &mut Command) {
+    if let Some(host) = host() {
+        cmd.env_clear().envs(host.vars.iter().map(|(k, v)| (k, v)));
+    }
+}
+
+pub fn absolute(path: &Path) -> io::Result<PathBuf> {
+    if host().is_none() {
+        return std::path::absolute(path);
+    }
+    app_path(path.to_owned())
+}
+
+/// Resolve app defaults without changing how a standalone CLI uses its
+/// own working directory.
+pub(crate) fn app_path(path: PathBuf) -> io::Result<PathBuf> {
+    match host() {
+        Some(host) => {
+            let path = host.cwd.join(path);
+            if !path.is_absolute() {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "use an absolute path or a path relative to the app directory"));
+            }
+            Ok(path)
+        }
+        None => Ok(path),
+    }
+}
+
+pub(crate) fn temp_dir() -> PathBuf {
+    host().map_or_else(std::env::temp_dir, |host| host.temp.clone())
+}
+
+pub(crate) fn account_home() -> Option<PathBuf> {
+    match host() {
+        Some(host) => host.home.clone(),
+        None => super::paths::account_home_from_env(),
+    }
 }
 
 #[cfg(test)]

@@ -422,6 +422,13 @@ impl Runner<'_> {
         if collab && unkept(&p.name, args["before"].as_i64()) {
             return self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop);
         }
+        // Use the same member values at approval and spawn, even if the
+        // person's configuration changes while the approval card is open.
+        let shell_vars = (p.name == "shell").then(|| crate::harness::vars_in(self.data, self.name));
+        let target = shell_vars
+            .as_ref()
+            .and_then(|vars| crate::harness::member_target(self.data, self.name, vars, crate::platform::run::var_os(crate::harness::TARGET_VAR).is_some()));
+        let shell_env = shell_vars.as_deref().map(|vars| shell::Env { member: Some(self.name), target: target.as_deref(), vars });
         let mut approved = false;
         if !collab || p.name == "move_lines" {
             let refuse = |why, emit: &mut dyn FnMut(AgentEvent)| {
@@ -430,7 +437,7 @@ impl Runner<'_> {
                 }
                 error(format!("{} refused: {why}", p.name))
             };
-            match permit::decide(self.data, (self.name, self.provider), self.dir, mode, &p.name, args) {
+            match permit::decide_with(self.data, (self.name, self.provider), self.dir, mode, &p.name, args, shell_env) {
                 Decision::Allow => {}
                 Decision::Deny(why) => return refuse(why, emit),
                 Decision::Ask => {
@@ -457,7 +464,7 @@ impl Runner<'_> {
         uncertain_patch(emit);
         let mut record = None;
         let out = match &*p.name {
-            "shell" => self.shell(p, args),
+            "shell" => self.shell(p, args, shell_env.unwrap_or_default()),
             "apply_patch" => self.patch(args, &mut record),
             _ => self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop),
         };
@@ -597,10 +604,8 @@ impl Runner<'_> {
         answered
     }
 
-    fn shell(&self, p: &Pending, args: &Value) -> Output {
+    fn shell(&self, p: &Pending, args: &Value, env: shell::Env<'_>) -> Output {
         let Some(cmd) = args["command"].as_str() else { return error("shell refused: the call has no command.".into()) };
-        let target = crate::harness::shell_target(self.data, self.name);
-        let env = shell::Env { member: Some(self.name), target: target.as_deref() };
         if let Some(jobs) = self.jobs.filter(|_| args["run_in_background"] == true) {
             let ms = args["timeout_ms"].as_u64().unwrap_or(super::jobs::TIME).min(super::jobs::TIME_MAX);
             return match jobs.start(cmd, self.dir, env, Duration::from_millis(ms), self.stop) {

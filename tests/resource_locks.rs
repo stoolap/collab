@@ -170,7 +170,7 @@ fn a_native_foreground_shell_keeps_member_cli_authority() {
     let home = tempfile::tempdir().unwrap();
     let work = tempfile::tempdir().unwrap();
     let cli = native_cli(home.path());
-    let env = shell::Env { member: Some("native"), target: None };
+    let env = shell::Env { member: Some("native"), ..Default::default() };
     for (args, code, expected) in [
         ("lock cargo -- sh -c 'echo \"$COLLAB_MEMBER\"'", 0, "native\n"),
         ("say do-not-send", 1, "a member cannot say as the person"),
@@ -196,8 +196,14 @@ fn native_background_jobs_keep_the_member_lock_until_stopped() {
     let cli = native_cli(home.path());
     let stop = AtomicBool::new(false);
     let start = |tail, member| {
-        jobs.start(&format!("{cli} lock cargo -- {tail}"), work.path(), shell::Env { member: Some(member), target: None }, Duration::from_secs(12), &stop)
-            .unwrap()
+        jobs.start(
+            &format!("{cli} lock cargo -- {tail}"),
+            work.path(),
+            shell::Env { member: Some(member), ..Default::default() },
+            Duration::from_secs(12),
+            &stop,
+        )
+        .unwrap()
     };
     let (holder, _) = start("sleep 12", "native");
     let held = || list(home.path(), work.path());

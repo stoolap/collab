@@ -752,6 +752,8 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     let expected = windows_restarts(resume, browser_only)?;
     #[cfg(not(windows))]
     let expected = true; // The inherited listener and same PID prove an exec on Unix.
+    collab::platform::proc::own_ui_children()?;
+    collab::platform::proc::raise_file_limit();
     let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
     let screen = tui::InstanceScreen::Terminal { resume, browser };
     let tui::Outcome { restart, web } = tui::Instance::prepare(paths, names, opts, setup).start(screen)?.wait()?;
@@ -963,6 +965,7 @@ fn serve(dir: Option<&str>) -> std::io::Result<()> {
         Some(dir) => Paths::for_dir(Path::new(dir))?,
         None => Paths::near(Path::new("."))?,
     };
+    collab::platform::proc::raise_file_limit();
     let (hub, accept) = server::start(&paths)?;
     // no screen to ask on: tui::nocommit asks where there is one. One line:
     // a reader of the first line may close the pipe after it.

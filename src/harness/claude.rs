@@ -287,10 +287,11 @@ pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Resul
 /// Where and with what environment Claude Code runs as member `l`: its
 /// own process and the `claude auth status` beside it alike.
 fn place(cmd: &mut Command, l: &Launch) {
+    crate::platform::run::inherit(cmd);
     cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
     // no claude.ai connectors: they reconnect on most wakes, each time a
     // notice in its context (GitHub #2); the person's own setting wins
-    if std::env::var_os(NO_CONNECTORS.0).is_none() {
+    if crate::platform::run::var_os(NO_CONNECTORS.0).is_none() {
         cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
     }
     own_env(cmd, l.paths, l.name);
@@ -680,7 +681,8 @@ fn recap_command(l: &Launch, system: &str, records: &str) -> Command {
         cmd.args(["--model", m]);
     }
     cmd.arg("--system-prompt").arg(system).arg(records);
-    cmd.current_dir(std::env::temp_dir());
+    crate::platform::run::inherit(&mut cmd);
+    cmd.current_dir(crate::platform::run::temp_dir());
     own_env(&mut cmd, l.paths, l.name);
     cmd.env("CLAUDE_CODE_MAX_RETRIES", "0");
     cmd

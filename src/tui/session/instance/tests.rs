@@ -174,8 +174,14 @@ fn plain_run<T: Send + 'static>(paths: &Paths, during: impl FnOnce() -> T + Send
 
 #[test]
 fn a_plain_instance_starts_shows_its_first_frame_and_stops_without_a_terminal() {
+    let before: std::collections::BTreeMap<_, _> = std::env::vars_os().collect();
+    let cwd = std::env::current_dir().unwrap();
+    let cli = crate::platform::paths::exe().unwrap();
+    assert!(crate::platform::run::Run::embedded(cli).state());
     let (_tmp, paths) = paths();
     plain_run(&paths, || ());
+    assert!(std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>() == before, "the app's environment changed");
+    assert_eq!(std::env::current_dir().unwrap(), cwd);
 }
 
 #[test]

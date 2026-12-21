@@ -1,0 +1,64 @@
+# app: one CLI or desktop application owner, not a project
+app src/cli/update.rs:INSTALLED
+app src/cli/update.rs:SAID
+app src/main.rs:GLOBAL
+app src/mcp/stdio.rs:INTERRUPTED
+app src/platform/proc.rs:EXITING
+app src/platform/proc.rs:GROUPS
+app src/platform/proc.rs:JOBS
+app src/platform/proc.rs:OWNER_JOB
+app src/platform/run.rs:RUN
+app src/web/restart.rs:ARMED_HERE
+
+# resource: shared by connection budget, account, or settings directory
+resource src/harness/http.rs:CONFIG
+resource src/harness/http.rs:CONNECTING
+resource src/harness/openai.rs:QUOTAS
+resource src/harness/openai/failures.rs:LOCK
+resource src/harness/openai/models.rs:KEPT
+resource src/mcp_tools/revocations.rs:BLOCKED
+
+# thread: weak destination scoped to a project's work on that thread
+thread src/platform/log.rs:TARGET
+
+# shared: immutable, clock, or unique counter, with no mutable project state
+shared src/harness/native/group.rs:BOOT
+shared src/platform/capture.rs:NO_TAIL
+shared src/runtime/hub/held_calls.rs:NEXT
+shared src/tui/other_endpoints.rs:PAGES
+shared src/tui/render.rs:AGY_COMMAND_ANSWERS
+shared src/tui/render.rs:ALWAYS
+shared src/tui/render.rs:DASHES
+shared src/tui/render.rs:DOTS
+shared src/tui/render.rs:FIRST
+shared src/tui/render.rs:RELEASE
+shared src/tui/render.rs:SPACES
+shared src/tui/tsp/cards.rs:START
+
+# test: allocator instrumentation, fixtures, and fault injection
+test desktop/src/files.rs:BARRIER
+test src/harness/claude.rs:FAIL_IO_SPAWN
+test src/harness/http.rs:LIVE
+test src/harness/openai/api_key.rs:TEST_ENV
+test src/harness/openai/models.rs:HOME
+test src/harness/openai/turn/request.rs:IDLE_FOR
+test src/lib.rs:ALLOC_BYTES
+test src/lib.rs:ALLOCS
+test src/lib.rs:GLOBAL
+test src/runtime/agents/launch.rs:STARTS
+test src/runtime/server/checks.rs:MOVING
+test src/runtime/server/project_check.rs:BEFORE_ANSWER_WRITE
+test src/runtime/server/review.rs:AFTER_WRITE
+test src/runtime/server/task_waits.rs:BEFORE_WAIT_SAVE
+test src/runtime/server/tools/task_delivery.rs:BEFORE_DONE_WRITE
+test src/runtime/server/tools/task_delivery.rs:CUT_AFTER_DONE_WRITE
+test src/tui/nocommit/tests.rs:ENV
+test src/tui/question.rs:SECONDS
+test src/tui/tsp/tests/web_registry.rs:REGISTRY
+
+# example: allocator instrumentation in a separate binary
+example examples/bench.rs:ALLOCS
+example examples/bench.rs:BYTES
+example examples/bench.rs:GLOBAL
+example examples/sql.rs:ALLOCS
+example examples/sql.rs:GLOBAL
