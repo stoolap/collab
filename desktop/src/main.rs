@@ -4,6 +4,7 @@ mod files;
 mod launch;
 mod lifecycle;
 mod projects;
+mod recent;
 mod startup;
 mod terminal;
 mod transport;

@@ -13,7 +13,7 @@ const windows = process.env.CARGO_CFG_TARGET_OS === 'windows';
 const macos = process.env.CARGO_CFG_TARGET_OS === 'macos';
 const dest = join(out, 'web');
 const stamp = join(out, 'web-build-key');
-const shellFiles = new Set(['shell.html', 'shell.css', 'shell.js']);
+const desktopFiles = new Set(['shell.html', 'shell.css', 'shell.js', 'projects.html', 'projects.css', 'projects.js']);
 
 function webFiles() {
   return ['package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts',
@@ -44,7 +44,7 @@ function inputKey(files) {
 }
 
 function record(key) {
-  const files = readdirSync(dest).filter(name => !shellFiles.has(name)).map(name => join('web', name));
+  const files = readdirSync(dest).filter(name => !desktopFiles.has(name)).map(name => join('web', name));
   if (windows) files.push('icon.ico');
   if (macos) files.push('icon-macos.png');
   return `${key}\n${fingerprint(out, files)}\n`;

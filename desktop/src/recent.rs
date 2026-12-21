@@ -1,0 +1,216 @@
+//! Desktop recency belongs beside each project's existing root record.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use collab::platform::paths::{Paths, write_secret};
+use serde::{Deserialize, Serialize};
+
+const FILE: &str = "desktop-recent.json";
+
+#[derive(Debug, Default, Deserialize, Serialize)]
+struct Recent {
+    last_opened: Option<u64>,
+    removed: bool,
+}
+
+impl Recent {
+    fn read(data: &Path) -> Self {
+        fs::read(data.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+}
+
+pub(super) struct Project {
+    pub root: PathBuf,
+    data: PathBuf,
+    last_opened: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Status {
+    Running,
+    Idle,
+    Missing,
+}
+
+#[derive(Serialize)]
+pub(super) struct Row {
+    id: String,
+    name: String,
+    path: String,
+    state: Status,
+}
+
+#[derive(Default)]
+pub(super) struct Snapshot {
+    generation: u64,
+    projects: Vec<(String, Project)>,
+}
+
+impl Snapshot {
+    pub fn refresh(&mut self, projects: Vec<Project>, is_running: impl Fn(&Path) -> bool) -> io::Result<Vec<Row>> {
+        let generation = self.generation.checked_add(1).ok_or_else(|| io::Error::other("No Collab project list IDs remain"))?;
+        let mut projects: Vec<_> = projects
+            .into_iter()
+            .map(|project| {
+                let status = if project.missing() {
+                    Status::Missing
+                } else if is_running(&project.root) {
+                    Status::Running
+                } else {
+                    Status::Idle
+                };
+                (project, status)
+            })
+            .collect();
+        projects.sort_by_key(|(_, status)| *status != Status::Running);
+        let mut rows = Vec::with_capacity(projects.len());
+        self.projects.clear();
+        for (index, (project, state)) in projects.into_iter().enumerate() {
+            let path = project.root.to_string_lossy().into_owned();
+            let name = project.root.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+            let id = format!("{generation}:{index}");
+            rows.push(Row { id: id.clone(), path, name, state });
+            self.projects.push((id, project));
+        }
+        self.generation = generation;
+        Ok(rows)
+    }
+
+    pub fn get(&self, id: &str) -> io::Result<&Project> {
+        self.projects
+            .iter()
+            .find(|(current, _)| current == id)
+            .map(|(_, project)| project)
+            .ok_or_else(|| io::Error::other("This project row is no longer in the list"))
+    }
+}
+
+impl Project {
+    pub fn missing(&self) -> bool {
+        match self.root.metadata() {
+            Ok(metadata) => !metadata.is_dir(),
+            Err(error) => matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory),
+        }
+    }
+
+    pub fn remove(&self) -> io::Result<()> {
+        if !self.missing() {
+            return Err(io::Error::other("Only missing folders can be removed from the list"));
+        }
+        let recent = Recent { removed: true, ..Recent::read(&self.data) };
+        write_secret(&self.data, FILE, &recent)
+    }
+}
+
+pub(super) fn opened(paths: &Paths) -> io::Result<()> {
+    let last_opened = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|elapsed| elapsed.as_secs());
+    write_secret(&paths.data, FILE, &Recent { last_opened, removed: false })
+}
+
+pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
+    let names = match home.read_dir() {
+        Ok(names) => names,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut projects = Vec::new();
+    for name in names.filter_map(directory) {
+        let Ok(entries) = name.read_dir() else { continue };
+        for data in entries.filter_map(directory) {
+            let Ok(root) = fs::read_to_string(data.join("root")) else { continue };
+            let Some(root) = root.strip_suffix('\n').map(PathBuf::from).filter(|root| root.is_absolute()) else { continue };
+            let Recent { last_opened, removed } = Recent::read(&data);
+            if !removed {
+                projects.push(Project { root, data, last_opened });
+            }
+        }
+    }
+    projects.sort_unstable_by(|a, b| b.last_opened.cmp(&a.last_opened).then_with(|| a.root.cmp(&b.root)));
+    Ok(projects)
+}
+
+fn directory(entry: io::Result<fs::DirEntry>) -> Option<PathBuf> {
+    let entry = entry.ok()?;
+    entry.file_type().ok()?.is_dir().then(|| entry.path())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(home: &Path, root: &Path, last_opened: Option<u64>) -> PathBuf {
+        let data = home.join(root.file_name().unwrap()).join("12345678");
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("root"), format!("{}\n", root.display())).unwrap();
+        if let Some(last_opened) = last_opened {
+            write_secret(&data, FILE, &Recent { last_opened: Some(last_opened), removed: false }).unwrap();
+        }
+        data
+    }
+
+    #[test]
+    fn only_root_records_count_and_bad_recency_sorts_as_unknown() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path();
+        let home = dir.join("home");
+        assert!(list(&home).unwrap().is_empty());
+        let roots = [dir.join("a"), dir.join("b"), dir.join("c")];
+        record(&home, &roots[0], None);
+        let bad = record(&home, &roots[1], None);
+        fs::write(bad.join(FILE), b"invalid json").unwrap();
+        record(&home, &roots[2], Some(7));
+        fs::create_dir_all(home.join("ignored/abcdef01")).unwrap();
+        fs::write(home.join("ignored/abcdef01/root"), "not absolute\n").unwrap();
+        let projects: Vec<_> = list(&home).unwrap().into_iter().map(|p| p.root).collect();
+        assert_eq!(projects, [2, 0, 1].map(|index| roots[index].clone()));
+    }
+
+    #[test]
+    fn removal_keeps_project_data_and_a_new_open_clears_the_mark() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let root = dir.path().join("project");
+        let data = record(&home, &root, Some(7));
+        fs::write(data.join("db"), b"saved messages").unwrap();
+        let project = list(&home).unwrap().pop().unwrap();
+        fs::create_dir(&root).unwrap();
+        assert!(project.remove().is_err());
+        assert!(!Recent::read(&data).removed);
+        fs::remove_dir(&root).unwrap();
+        project.remove().unwrap();
+        assert!(list(&home).unwrap().is_empty());
+        assert_eq!(Recent::read(&data).last_opened, Some(7));
+        assert_eq!(fs::read(data.join("root")).unwrap(), format!("{}\n", root.display()).as_bytes());
+        assert_eq!(fs::read(data.join("db")).unwrap(), b"saved messages");
+        fs::create_dir(&root).unwrap();
+        let paths = Paths { data: data.clone(), ..Paths::new(root, dir.path().join("sock")) };
+        opened(&paths).unwrap();
+        assert!(Recent::read(&data).last_opened.unwrap() > 7);
+        assert_eq!(list(&home).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn current_rows_put_running_projects_first_and_reject_stale_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let [running, idle, missing] = ["running", "idle", "missing"].map(|name| dir.path().join(name));
+        fs::create_dir(&running).unwrap();
+        fs::create_dir(&idle).unwrap();
+        record(&home, &running, None);
+        record(&home, &idle, Some(2));
+        record(&home, &missing, Some(1));
+        let mut snapshot = Snapshot::default();
+        let rows = snapshot.refresh(list(&home).unwrap(), |path| path == running).unwrap();
+        assert_eq!(rows.iter().map(|row| &*row.name).collect::<Vec<_>>(), ["running", "idle", "missing"]);
+        assert!(rows[0].state == Status::Running && rows[1].state == Status::Idle && rows[2].state == Status::Missing);
+        let id = &rows[0].id;
+        assert_eq!(snapshot.get(id).unwrap().root, running);
+        assert!(snapshot.get(&running.to_string_lossy()).is_err());
+        snapshot.refresh(list(&home).unwrap(), |_| false).unwrap();
+        assert!(snapshot.get(id).is_err());
+    }
+}

@@ -121,15 +121,20 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
         let before = history(cli);
         let launch = starts(dir);
         rejected(&paths);
+        let recency = paths.data.join("desktop-recent.json");
+        let old = br#"{"last_opened":7,"removed":false}"#;
+        fs::write(&recency, old).unwrap();
         let desktop = Process(test_command("window-retry").spawn().unwrap());
         until(|| dir.join("desktop-denied").is_file());
         assert_eq!(history(cli), before, "the rejected desktop changed the running group's messages");
         assert_eq!(starts(dir), launch, "the rejected desktop started a member");
+        assert_eq!(fs::read(&recency).unwrap(), old, "the rejected desktop changed the last opened time");
         quit(&mut terminal, dir);
         check_saved(dir, &paths, &[CLI_POST]);
         fs::write(dir.join("retry-desktop"), []).unwrap();
         desktop.success("window-retry", Duration::from_secs(30));
         check_web_processes("window-retry");
+        assert_ne!(fs::read(recency).unwrap(), old, "the successful retry did not update the last opened time");
     }
     check_saved(dir, &paths, &[DESKTOP_POST, CLI_POST]);
     assert_eq!(starts(dir).lines().collect::<Vec<_>>(), ["fresh", SESSION]);
@@ -200,10 +205,12 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
                     return;
                 }
                 until(|| lifecycle.lock().phase == Phase::Running);
+                page_shows(&window, "round-trip-ready", r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')"#);
                 submit(&window, DESKTOP_POST);
                 until(|| starts(&dir).lines().count() == 1);
                 assert!(history(&cli).contains(DESKTOP_POST));
                 if stage == "window-first" {
+                    check_start_screen(&app, &window, &dir);
                     let before = history(&cli);
                     let launch = starts(&dir);
                     rejected(&paths);
@@ -235,6 +242,65 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     if let Err(panic) = result.try_recv().unwrap() {
         std::panic::resume_unwind(panic);
     }
+}
+
+fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Path) {
+    let idle = dir.join("Storage performance and cross-platform benchmark fixtures");
+    fs::create_dir(&idle).unwrap();
+    let known = |root: &Path| {
+        let paths = Paths::for_dir(root).unwrap();
+        paths.make_data().unwrap();
+        fs::write(paths.data.join("root"), format!("{}\n", paths.root.display())).unwrap();
+        paths
+    };
+    known(&idle);
+    let missing = dir.join("Archive prototype");
+    let paths = {
+        fs::create_dir(&missing).unwrap();
+        let paths = known(&missing);
+        fs::remove_dir(&missing).unwrap();
+        paths
+    };
+    fs::write(paths.data.join("saved"), b"keep this").unwrap();
+
+    running.hide().unwrap();
+    let ui = app.clone();
+    app.run_on_main_thread(move || {
+        ui.state::<Projects>().open(&ui, Ok(None)).unwrap();
+        let start = ui.get_webview_window("project-1").unwrap();
+        if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
+            start.gtk_window().unwrap().settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+        }
+        if let Ok(size) = std::env::var("COLLAB_DESKTOP_SHOT_SIZE") {
+            let (width, height) = size.split_once('x').unwrap();
+            start.set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap())).unwrap();
+        }
+    })
+    .unwrap();
+    until(|| app.get_webview_window("project-1").is_some_and(|start| start.url().is_ok_and(|url| url.path() == "/projects.html")));
+    let start = app.get_webview_window("project-1").unwrap();
+    let drawn = r#"document.querySelectorAll('#project-rows li').length === 3 && document.querySelector('.project-status')?.dataset.state === 'running' && document.querySelector('.remove-project')"#;
+    page_shows(&start, "start-list", drawn);
+    screenshot(&start, "start-projects", drawn);
+    start.eval("window.__TAURI_INTERNALS__.invoke('recent_open', {id:'unknown'}).catch(error => { document.body.dataset.badRow = String(error); })").unwrap();
+    page_shows(&start, "invalid-row", "document.body.dataset.badRow === 'This project row is no longer in the list'");
+    start.eval("document.querySelector('.remove-project').click()").unwrap();
+    page_shows(&start, "removed-row", "document.querySelectorAll('#project-rows li').length === 2 && !document.querySelector('.remove-project')");
+    assert!(paths.data.join("root").is_file());
+    assert_eq!(fs::read(paths.data.join("saved")).unwrap(), b"keep this");
+
+    start.eval("document.querySelector('button.project-row').click()").unwrap();
+    until(|| running.is_visible().unwrap());
+    assert!(app.get_webview_window("project-2").is_none(), "the running row opened a duplicate window");
+
+    start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=idle]')).click()").unwrap();
+    until(|| app.get_webview_window("project-2").is_some());
+    let new = app.get_webview_window("project-2").unwrap();
+    page_shows(&new, "startup-from-list", "document.getElementById('project')?.textContent.includes('benchmark fixtures')");
+    new.close().unwrap();
+    until(|| app.get_webview_window("project-2").is_none());
+    start.close().unwrap();
+    until(|| app.get_webview_window("project-1").is_none());
 }
 
 fn rejected(paths: &Paths) {

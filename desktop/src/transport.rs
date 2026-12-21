@@ -1,6 +1,7 @@
 //! Commands for the packaged live page. The shell has no terminal to attach.
 
 use std::collections::{HashMap, hash_map::Entry};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use tauri::ipc::{Channel, InvokeBody, Request};
@@ -10,7 +11,7 @@ use tern_sdk::term::Terminal;
 
 use crate::startup::View;
 use crate::terminal::{ChannelTerminal, Peer, Wake};
-use crate::{files, lifecycle::Lifecycle};
+use crate::{files, lifecycle::Lifecycle, projects, recent};
 
 const CLOSED: &str = "Desktop terminal is closed";
 pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sync>;
@@ -21,6 +22,13 @@ struct Windows(RwLock<HashMap<String, Arc<Workspace>>>);
 pub(crate) struct Workspace {
     lifecycle: Lifecycle,
     pub(crate) transport: Arc<Transport>,
+    recent: Option<Arc<RecentPage>>,
+}
+
+#[derive(Default)]
+struct RecentPage {
+    rows: Mutex<recent::Snapshot>,
+    picking: AtomicBool,
 }
 
 pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
@@ -82,7 +90,7 @@ fn is_app(url: &Url, origin: &str) -> bool {
 }
 
 fn can_navigate(url: &Url, origin: &str, windows: bool) -> bool {
-    is_app(url, origin) && (!windows || matches!(url.path(), "/shell.html" | "/live.html"))
+    is_app(url, origin) && (!windows || matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
 }
 
 pub(crate) fn authorize(window: &WebviewWindow) -> Result<Arc<Workspace>, &'static str> {
@@ -193,6 +201,104 @@ fn startup_answer(window: WebviewWindow, id: u64, code: &str) -> Result<(), &'st
     page(&window, "/shell.html")?.lifecycle.answer(id, code)
 }
 
+fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> {
+    page(window, "/projects.html")?.recent.clone().ok_or("Command requires the Collab start window")
+}
+
+impl RecentPage {
+    fn rows(&self) -> MutexGuard<'_, recent::Snapshot> {
+        self.rows.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[tauri::command]
+fn recent_list(window: WebviewWindow) -> Result<Vec<recent::Row>, String> {
+    let recent = recent_page(&window)?;
+    let projects = window.state::<projects::Projects>();
+    let known = collab::platform::paths::collab_home().and_then(|home| recent::list(&home)).map_err(|error| error.to_string())?;
+    recent.rows().refresh(known, |root| projects.running_window(window.app_handle(), root).is_some()).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+async fn recent_open(window: WebviewWindow, id: String) -> Result<(), String> {
+    // WebView2 cannot create a new window inside synchronous IPC dispatch.
+    let (reply, mut result) = tauri::async_runtime::channel(1);
+    let start = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let _ = reply.try_send(open_row(&start, &id));
+        })
+        .map_err(|error| error.to_string())?;
+    result.recv().await.ok_or_else(|| "The Collab start window closed".to_owned())?
+}
+
+fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
+    let recent = recent_page(window)?;
+    let root = recent.rows().get(id).map_err(|error| error.to_string())?.root.clone();
+    let app = window.app_handle();
+    let projects = app.state::<projects::Projects>();
+    if let Some(window) = projects.running_window(app, &root) {
+        return projects::focus(&window).map_err(|error| error.to_string());
+    }
+    projects.open(app, Ok(Some(root))).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn recent_remove(window: WebviewWindow, id: String) -> Result<(), String> {
+    let recent = recent_page(&window)?;
+    let rows = recent.rows();
+    let project = rows.get(&id).map_err(|error| error.to_string())?;
+    project.remove().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn recent_pick(window: WebviewWindow) -> Result<(), String> {
+    let recent = recent_page(&window)?;
+    if !recent.picking.swap(true, Ordering::Relaxed) {
+        pick_folder(&window, move |window, choice| {
+            recent.picking.store(false, Ordering::Relaxed);
+            if !matches!(choice, Ok(None)) {
+                let app = window.app_handle();
+                if let Err(error) = app.state::<projects::Projects>().open(app, choice) {
+                    eprintln!("Could not open a Collab window: {error}");
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+type FolderChoice = std::io::Result<Option<std::path::PathBuf>>;
+
+#[cfg(target_os = "linux")]
+fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, FolderChoice)) {
+    use gtk::prelude::*;
+
+    let result = window.gtk_window().map_err(std::io::Error::other).map(|parent| {
+        let chooser = gtk::FileChooserNative::new(Some("Open a project"), Some(&parent), gtk::FileChooserAction::SelectFolder, Some("Open"), Some("Cancel"));
+        chooser.set_local_only(true);
+        if chooser.run() == gtk::ResponseType::Accept { chooser.filename() } else { None }
+    });
+    chosen(window, result);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, FolderChoice) + Send + 'static) {
+    use tauri_plugin_dialog::DialogExt;
+
+    let app = window.app_handle().clone();
+    let label = window.label().to_owned();
+    window.dialog().file().set_title("Open a project").set_parent(window).pick_folder(move |choice| {
+        let ui = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            if let Some(window) = ui.get_webview_window(&label) {
+                let path = choice.map(|path| path.into_path()).transpose().map_err(std::io::Error::other);
+                chosen(&window, path);
+            }
+        });
+    });
+}
+
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder
         .manage(Windows::default())
@@ -213,17 +319,36 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             files::file_cancel,
             files::open_external,
             startup_view,
-            startup_answer
+            startup_answer,
+            recent_list,
+            recent_open,
+            recent_remove,
+            recent_pick
         ])
 }
 
 pub fn project_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Result<WebviewWindow> {
+    window_for(app, label, lifecycle, attach, None)
+}
+
+pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<WebviewWindow> {
+    window_for(app, label, Lifecycle::default(), None, Some(RecentPage::default()))
+}
+
+pub fn is_running(window: &WebviewWindow) -> bool {
+    workspace(window).is_some_and(|workspace| workspace.lifecycle.is_running())
+}
+
+fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>, recent: Option<RecentPage>) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
+    if recent.is_some() {
+        config.url = tauri::WebviewUrl::App("projects.html".into());
+    }
     #[cfg(target_os = "macos")]
     let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
-    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::new(Transport { attach, current: Mutex::default() }) });
+    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::new(Transport { attach, current: Mutex::default() }), recent: recent.map(Arc::new) });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
     {
@@ -242,7 +367,7 @@ pub fn project_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle
             if payload.event() == PageLoadEvent::Started {
                 workspace.transport.lock().retire();
                 #[cfg(target_os = "macos")]
-                if matches!(payload.url().path(), "/shell.html" | "/live.html") {
+                if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
                     crate::caption::page_started(&_window);
                 }
             }
@@ -457,7 +582,7 @@ mod tests {
         }
 
         let windows = app_origin(true, false);
-        for page in ["shell.html", "live.html"] {
+        for page in ["shell.html", "live.html", "projects.html"] {
             let url = format!("http://tauri.localhost/{page}").parse().unwrap();
             assert!(can_navigate(&url, windows, true));
             assert!(!can_navigate(&url, app_origin(true, true), true));

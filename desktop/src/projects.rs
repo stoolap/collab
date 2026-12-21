@@ -56,14 +56,22 @@ impl Projects {
             state.next = state.next.checked_add(1).ok_or_else(|| io::Error::other("No Collab project window labels remain"))?;
             format!("project-{}", state.next)
         };
+        if matches!(paths, Ok(None)) {
+            let window = transport::start_window(app, &label)?;
+            self.state().chooser = Some(label);
+            return window.set_focus();
+        }
         let lifecycle = Lifecycle::default();
         let attach = lifecycle.clone();
         let window = transport::project_window(app, &label, lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
-        if matches!(paths, Ok(None)) {
-            self.state().chooser = Some(label);
-        }
         lifecycle.open_paths(&window, paths);
         Ok(())
+    }
+
+    pub fn running_window(&self, app: &AppHandle, root: &Path) -> Option<WebviewWindow> {
+        let label = self.state().windows.iter().find(|(path, _)| path == root)?.1.clone();
+        let window = app.get_webview_window(&label)?;
+        transport::is_running(&window).then_some(window)
     }
 
     /// Return false after raising the existing project instead of claiming it.
@@ -113,7 +121,7 @@ pub fn resolve(path: &Path) -> io::Result<Paths> {
     Paths::near(&path)
 }
 
-fn focus(window: &WebviewWindow) -> tauri::Result<()> {
+pub fn focus(window: &WebviewWindow) -> tauri::Result<()> {
     window.show()?;
     window.unminimize()?;
     window.set_focus()

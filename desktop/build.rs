@@ -15,6 +15,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=shell.html");
     println!("cargo:rerun-if-changed=shell.css");
     println!("cargo:rerun-if-changed=shell.js");
+    println!("cargo:rerun-if-changed=projects.html");
+    println!("cargo:rerun-if-changed=projects.css");
+    println!("cargo:rerun-if-changed=projects.js");
     for name in ["NODE_ENV", "NODE_OPTIONS", "BROWSERSLIST", "BROWSERSLIST_ENV", "BROWSERSLIST_CONFIG"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -34,6 +37,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     write_changed(&web.join("shell.html"), shell.as_bytes())?;
     write_changed(&web.join("shell.css"), include_bytes!("shell.css"))?;
     write_changed(&web.join("shell.js"), include_bytes!("shell.js"))?;
+    let projects = include_str!("projects.html").replace("<!-- live-styles -->", stylesheet);
+    write_changed(&web.join("projects.html"), projects.as_bytes())?;
+    write_changed(&web.join("projects.css"), include_bytes!("projects.css"))?;
+    write_changed(&web.join("projects.js"), include_bytes!("projects.js"))?;
 
     let mut config: serde_json::Value = serde_json::from_str(include_str!("tauri.conf.json"))?;
     config["build"] = serde_json::json!({"frontendDist": "web"});

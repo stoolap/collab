@@ -14,12 +14,14 @@ use collab::platform::{
 };
 use collab::runtime::hub::valid_name;
 use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
 
-use crate::projects::{Projects, resolve};
+use crate::projects::Projects;
+#[cfg(test)]
+use crate::projects::resolve;
 use crate::startup::{Answers, Question, View};
 use crate::terminal::Wake;
 use crate::transport;
@@ -88,6 +90,10 @@ impl Lifecycle {
         matches!(state.phase, Phase::Running | Phase::Stopping) && state.control.as_ref().is_some_and(|control| control.attach(terminal, wake))
     }
 
+    pub fn is_running(&self) -> bool {
+        self.lock().phase == Phase::Running
+    }
+
     fn close(&self) -> Close {
         let mut state = self.lock();
         match state.phase {
@@ -130,14 +136,7 @@ impl Lifecycle {
             }
         });
 
-        match project {
-            Ok(None) => self.choose_folder(window),
-            result => self.open_project(window, result),
-        }
-    }
-
-    fn open_choice(&self, window: &WebviewWindow, choice: io::Result<Option<PathBuf>>) {
-        self.open_project(window, choice.and_then(|project| project.as_deref().map(resolve).transpose()));
+        self.open_project(window, project);
     }
 
     fn open_project(&self, window: &WebviewWindow, choice: io::Result<Option<Paths>>) {
@@ -152,35 +151,6 @@ impl Lifecycle {
             Ok(None) => close_window(window),
             Err(error) => self.start_failed(window, error),
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn choose_folder(&self, window: &WebviewWindow) {
-        let result = window.gtk_window().map_err(io::Error::other).map(|parent| {
-            let chooser =
-                gtk::FileChooserNative::new(Some("Open a project"), Some(&parent), gtk::FileChooserAction::SelectFolder, Some("Open"), Some("Cancel"));
-            chooser.set_local_only(true);
-            if chooser.run() == gtk::ResponseType::Accept { chooser.filename() } else { None }
-        });
-        self.open_choice(window, result);
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn choose_folder(&self, window: &WebviewWindow) {
-        use tauri_plugin_dialog::DialogExt;
-
-        let lifecycle = self.clone();
-        let app = window.app_handle().clone();
-        let label = window.label().to_owned();
-        window.dialog().file().set_title("Open a project").set_parent(window).pick_folder(move |choice| {
-            let ui = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(window) = ui.get_webview_window(&label) {
-                    let path = choice.map(|path| path.into_path()).transpose().map_err(io::Error::other);
-                    lifecycle.open_choice(&window, path);
-                }
-            });
-        });
     }
 
     fn start(&self, window: &WebviewWindow, paths: Paths) {
@@ -231,6 +201,9 @@ impl Lifecycle {
             }
             match prepared.start(InstanceScreen::Plain(answers.decisions())) {
                 Ok(instance) => {
+                    if let Err(error) = crate::recent::opened(&paths) {
+                        eprintln!("Could not save the recent Collab project: {error}");
+                    }
                     let control = instance.control();
                     transport::install_files(window, control.project_files());
                     let running = {
