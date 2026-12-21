@@ -1,4 +1,4 @@
-import { Fragment, createContext, useContext, useMemo, type CSSProperties, type HTMLAttributes } from "react";
+import { Fragment, createContext, useContext, useMemo, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
 import { object, type Props } from "../../engine";
 import { excerpt } from "./code";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
@@ -80,14 +80,24 @@ function change(value: string, other: string) {
   return [a.slice(0, head).join(""), a.slice(head, a.length - tail).join(""), a.slice(a.length - tail).join("")];
 }
 
+export function DiffCells({ at, mark, children }: { at: string | number; mark: string; children: ReactNode }) {
+  return <><span className="cb-dg" aria-hidden="true">{at}</span><span className="cb-dm">{mark}</span><span className="cb-dt">{children}</span></>;
+}
+
+export function DiffCounts({ value }: { value: string }) {
+  return <>{value.split(/([+−]\d+)/).map((part, i) => i % 2
+    ? <span key={i} className={part.startsWith("+") ? "cb-count-add" : "cb-count-del"}>{part}</span> : part)}</>;
+}
+
 function Line({ row, other, side, lang }: { row?: Row; other?: Row; side?: "old" | "next"; lang: string }) {
   if (!row) return <div className="cb-dl half nil" />;
   const { line, extra } = excerpt(row.value);
   const words = other && row.kind !== "ctx" ? change(row.value, other.value) : undefined;
   return <div className={classes("cb-dl", row.kind, !!side && "half")}>
-    <span className="cb-dg" aria-hidden="true">{row[side ?? (row.kind === "del" ? "old" : "next")]}</span><span className="cb-dm">{row.mark}</span>
-    <span className="cb-dt">{words ? <>{highlight(words[0], lang)}<span className="cb-em">{highlight(words[1], lang)}</span>{highlight(words[2], lang)}</> : highlight(line, lang)}
-      {extra > 0 && <span className="cb-elided">… {extra} more characters</span>}</span>
+    <DiffCells at={row[side ?? (row.kind === "del" ? "old" : "next")]} mark={row.mark}>
+      {words ? <>{highlight(words[0], lang)}<span className="cb-em">{highlight(words[1], lang)}</span>{highlight(words[2], lang)}</> : highlight(line, lang)}
+      {extra > 0 && <span className="cb-elided">… {extra} more characters</span>}
+    </DiffCells>
   </div>;
 }
 

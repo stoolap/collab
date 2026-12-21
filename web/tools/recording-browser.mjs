@@ -627,6 +627,25 @@ export async function installRecordingPage(evaluate) {
         if (element?.matches('[data-role="collab.view.fleet.receipt.verb"]')) label = label.replace(/^· /, '');
         // A search row draws the name and the kind as separate spans, without Tern's separator.
         if (element?.querySelector('.cb-inbox-item-author .cb-inbox-item-kind')) label = label.replace(' · ', '');
+        // A diff row draws the sign and the source in different columns. Read both.
+        const code = element?.matches('[data-diff-row="line"]') && element.querySelector('.cb-dt');
+        if (code) {
+          const sign = element.querySelector('.cb-dm');
+          if (label[0].trim() !== drawnText(sign)) errors.push({ id, kind: node.kind, label, rendered: drawnText(sign) });
+          if (label.slice(2).trim()) inspectLabel(code, id, node.kind, label.slice(2));
+          return index;
+        }
+        // Plan rows draw formatted Markdown, not its notation. Check the body without its gutter.
+        const planLine = element?.matches('[data-plan-row="line"]') && element.querySelector('.cb-review-line');
+        if (planLine) {
+          label = label.trimStart();
+          if (planLine.querySelector('pre')) label = label.split('\\n').slice(1, -1).join(' ');
+          else if (planLine.querySelector('hr')) return index;
+          else if (planLine.querySelector('.cb-review-table')) label = label.split('|').map(cell => cell.trim()).join('');
+          else label = label.replace(/^(?:#{1,6}|>|[-+*]|\\d+[.)])\\s+/, '').replace(/\\[([^\\]]+)\\]\\([^)]+\\)/g, '$1').replaceAll('**', '').replaceAll(String.fromCharCode(96), '');
+          inspectLabel(planLine, id, node.kind, label);
+          return index;
+        }
         // Usage design B draws a limit row's text as its own caption. Check each part: provider, window, percent and reset.
         const limit = surface.node(node.parent ?? '')?.props.usageLimit;
         const caption = limit && !element && node.kind === 'text' ? dom.get(node.parent)?.element.querySelector('.cb-usage-limit-caption') : null;

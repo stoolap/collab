@@ -14,6 +14,8 @@ mod addressed;
 mod approval;
 #[path = "web_screens/command_replies.rs"]
 mod command_replies;
+#[path = "web_screens/diff.rs"]
+mod diff;
 #[path = "web_screens/filter.rs"]
 mod filter;
 #[path = "web_screens/member_sheet.rs"]
@@ -1267,6 +1269,14 @@ fn sdk_web_screen_corpus() {
         app.panel = Some((panel, 0));
         save(name, record(&temp.path().join(name), &mut app), marker);
     }
+    let mut task_diff = diff::scene();
+    task_diff.surface.browser = true;
+    task_diff.note_on(5);
+    save(
+        "browser-task-diff",
+        record_view(&temp.path().join("browser-task-diff"), SurfaceOptions::inline(), task_diff.view_for_web(None, Instant::now(), &[])),
+        "collab.view.review.task",
+    );
     let plan = app.entry("bob", Some(2), Kind::Post { to_me: true }, "[plan] Compare the queue".into(), "Compare the queue".into());
     app.entries[plan].post = 7;
     app.review.formal_plans.insert(7, true);

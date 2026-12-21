@@ -1,7 +1,8 @@
 import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { object, type Node } from "../../engine";
 import { classes, extent, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
-import { PlanLine } from "./review";
+import { DiffCells, DiffCounts } from "./diff";
+import { PlanLine, TaskReviewLayout } from "./review";
 import { spans } from "./text";
 import { Icon, Keys, pixelMark } from "./symbols";
 import { useStore } from "../view";
@@ -65,7 +66,7 @@ function Buttons({ node: { props: p }, attrs, children }: NodeView) {
 
 // A virtual list's rows only select and activate (Tern elements/lists): their own actions are not wired.
 // Rows are not virtualized here: every row stays mounted, as no program sends a list long enough to need it yet.
-const ListMode = createContext({ virtual: false, selectable: false, inbox: false, plan: false });
+const ListMode = createContext({ virtual: false, selectable: false, inbox: false, plan: false, diff: false, files: false });
 
 const matchScroll = new WeakMap<ViewStore, { id: string; top: number }>();
 
@@ -74,6 +75,10 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   const store = useStore();
   const inbox = p.role === "collab.view.inbox.matches";
   const plan = p.role === "collab.view.review.plan.lines";
+  const diff = p.role === "collab.view.review.diff";
+  const files = useContext(TaskReviewLayout) && p.key === "files";
+  const fileKey = useNodeValue(diff ? `${node.parent}.files` : "", list => text(list?.props.selected));
+  const file = useNodeValue(fileKey ?? "", row => row?.props);
   const virtual = useNodeValue(node.id, (self, lookup) => self?.props.virtual === true ||
     (self ? self.children.length > 200 && self.children.every(id => lookup(id)?.kind === "item") : false));
   const scroller = useRef<HTMLDivElement>(null);
@@ -85,7 +90,8 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   // SDK handlers are not on the wire. A list that reports a selection looks interactive;
   // a plain list can just display data, as the usage breakdown does.
   const selectable = selected !== undefined;
-  const mode = useMemo(() => ({ virtual, selectable, inbox, plan }), [virtual, selectable, inbox, plan]);
+  // The review has a distinct action on each line, even for a long patch.
+  const mode = useMemo(() => ({ virtual: virtual && !diff, selectable, inbox, plan, diff, files }), [virtual, selectable, inbox, plan, diff, files]);
   useLayoutEffect(() => {
     const view = scroller.current;
     const rows = selected && viewport ? view?.firstElementChild?.children ?? [] : [];
@@ -102,8 +108,12 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
     if (saved?.id === node.id) view.scrollTop = saved.top;
   }, [inbox, node.id, store]);
   const empty = !node.children.length;
-  return <div {...attrs} role="listbox" tabIndex={inbox ? -1 : undefined} aria-label={inbox ? "Message search results" : undefined}
-    aria-activedescendant={inbox && selected || undefined} className={classes(attrs.className, viewport && "cb-viewport")}>
+  return <div {...attrs} role="listbox" tabIndex={inbox ? -1 : undefined}
+    aria-label={inbox ? "Message search results" : files ? "Files" : diff ? "Changed lines" : undefined}
+    aria-activedescendant={inbox && selected || undefined} className={classes(attrs.className, viewport && "cb-viewport", files && "cb-review-files")}>
+    {files && <div className="cb-review-files-head"><strong>Files</strong> {node.children.length}</div>}
+    {file && <div className="cb-review-file-head">{plain(file.detail) && <span>{plain(file.detail)}/</span>}
+      <strong>{plain(file.label)}</strong> <span className="cb-review-counts"><DiffCounts value={plain(file.value)} /></span></div>}
     <div ref={scroller} className={classes("cb-list-scroll", empty && "cb-hidden")} style={{ maxHeight: max }}
       onScroll={inbox ? e => { matchScroll.set(store, { id: node.id, top: e.currentTarget.scrollTop }); } : undefined}>
       <div className="cb-list-slot"><ListMode.Provider value={mode}>{children}</ListMode.Provider></div>
@@ -182,9 +192,13 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
   const inbox = object(p.inboxRow) ? p.inboxRow : undefined;
   const planRow = mode.plan && !disabled;
+  const diffRow = mode.diff ? disabled ? icon === "pen" ? "note" : "hunk" : "line" : undefined;
+  const sign = diffRow === "line" ? label[0] : undefined;
   return <div {...attrs} {...click} id={mode.inbox ? node.id : undefined} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
     data-plan-row={mode.plan ? planRow ? "line" : "note" : undefined}
+    data-diff-row={diffRow}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", inbox && "cb-inbox-item",
+      diffRow === "hunk" && "cb-dsep", diffRow === "line" && "cb-dl", sign === "+" && "add", sign === "-" && "del",
       inbox?.unread === true && "cb-inbox-item-new", inbox?.state === "failed" && "cb-inbox-item-failed",
       !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "cb-act")}
     // As Tern does: each click of a double click selects, but an item's own action runs once.
@@ -200,6 +214,14 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
       <span className="cb-review-gutter">{plain(p.value)}</span>
       <div className="cb-review-line"><PlanLine source={label} /></div>
       <span className="cb-review-hover-pen" aria-hidden="true"><Icon name="pen" /></span>
+    </> : diffRow === "line" ? <>
+      <DiffCells at={plain(p.value)} mark={sign === " " ? "\u00a0" : sign ?? ""}>{label.slice(2)}</DiffCells>
+      <span className="cb-review-hover-pen" aria-hidden="true"><Icon name="pen" /></span>
+    </> : diffRow === "hunk" ? label : mode.files ? <>
+      <span className="cb-item-label" title={label}>{label}</span>
+      <span className="cb-item-detail" title={plain(p.detail)}>{plain(p.detail)}</span>
+      <span className="cb-item-value">{icon === "pen" && <span className="cb-review-file-dot" role="img" aria-label="Has notes" />}
+        <DiffCounts value={plain(p.value)} /></span>
     </> : <>
       <span className={classes("cb-item-ic", !icon && !mark && "cb-hidden")}>{mark ?? <Icon name={icon} />}</span>
       {children.length ? <span className="cb-item-field">{children}</span>

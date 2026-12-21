@@ -1,8 +1,10 @@
-import { memo, type CSSProperties, type ReactNode } from "react";
+import { createContext, memo, type CSSProperties, type ReactNode } from "react";
 import { object } from "../../engine";
 import { text } from "../common";
 import { MarkdownInline } from "./markdown";
 import { Icon, pixelMark } from "./symbols";
+
+export const TaskReviewLayout = createContext(false);
 
 export function ReviewCapsule({ state, reviewer, plan }: { state?: string; reviewer?: string; plan?: boolean }) {
   const label = state === "yours" ? (plan ? "Needs your approval" : "Needs your review")
@@ -46,6 +48,7 @@ export const PlanLine = memo(function PlanLine({ source }: { source: string }) {
   if (/^\|.*\|\s*$/.test(raw)) {
     // A table's source rows remain separate note targets, including its divider.
     const cells = raw.trim().slice(1, -1).split(/(?<!\\)\|/).map(cell => cell.trim());
+    if (cells.every(cell => /^:?-{3,}:?$/.test(cell))) return <hr className="cb-review-table-divider" />;
     return <div className="cb-review-table" style={{ "--cells": cells.length } as CSSProperties}>
       {cells.map((cell, i) => <span key={i}><MarkdownInline source={cell} /></span>)}
     </div>;

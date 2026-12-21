@@ -2,9 +2,10 @@ import { useContext, useLayoutEffect, useRef, type CSSProperties, type RefObject
 import { object, type Node } from "../../engine";
 import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { useStore } from "../view";
+import { DiffCounts } from "./diff";
 import { useNoticeCover } from "./notices";
 import { NarrowNotificationSwitch, railPanelIcon } from "./rail";
-import { ReviewHead } from "./review";
+import { ReviewHead, TaskReviewLayout } from "./review";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -174,6 +175,8 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const end = endId && <div className="cb-ov-end">{child(endId)}</div>;
   const usage = p.usageLayout === true;
   const reviewTitle = text(p.reviewTitle);
+  const subject = text(p.reviewSubject);
+  const reviewMeta = reviewTitle ? plain(p.meta) : "";
   // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
   const takes = !!away && !through;
   const inCard = (target: EventTarget) => target instanceof globalThis.Node && !!card.current?.contains(target);
@@ -190,7 +193,9 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
       {usage ? <Usage node={node} child={child} useNodeValue={useNodeValue} title={title} close={end}
         onClose={() => emit({ ev: "action", act: "close" })} /> : <>
       {reviewTitle ? <div className="cb-ov-head cb-review-head">
-        <ReviewHead actor={p.actor} title={reviewTitle} state={text(p.reviewState)} plan={p.role === "collab.view.review.plan"} close={end} />
+        <ReviewHead actor={p.actor} title={reviewTitle} state={text(p.reviewState)} reviewer={text(p.reviewer)} plan={p.role === "collab.view.review.plan"} close={end}
+          details={<>{subject && <span className="cb-review-subject">{subject}</span>}
+            {reviewMeta && <span className="cb-review-counts"><DiffCounts value={reviewMeta} /></span>}</>} />
       </div> : headed && <div className="cb-ov-head">
         {startId && <div className="cb-ov-start">{child(startId)}</div>}
         {title}
@@ -198,7 +203,12 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
         {Switch && help && <Switch compact />}
         {end}
       </div>}
-      <div className="cb-ov-body">{node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}</div>
+      <div className="cb-ov-body">
+        {subject && <strong className="cb-review-subject-body">{subject}</strong>}
+        <TaskReviewLayout.Provider value={p.role === "collab.view.review.task"}>
+          {node.children.filter(id => id !== endId && id !== footId && id !== startId).map(child)}
+        </TaskReviewLayout.Provider>
+      </div>
       {footId && <div className="cb-ov-foot">{child(footId)}</div>}
       </>}
     </div>
@@ -207,5 +217,5 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
 
 export const overlay = {
   overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "headStart", "icon", "meta", "end", "foot", "usageLayout", "initialTab",
-    "actor", "reviewTitle", "reviewState"], View: Overlay },
+    "actor", "reviewTitle", "reviewSubject", "reviewState", "reviewer"], View: Overlay },
 } satisfies Renderers;

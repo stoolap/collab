@@ -81,6 +81,7 @@ pub(in crate::tui) const IN_ROOT: &str = "Its change is already in this director
 #[derive(Default)]
 pub(in crate::tui) struct TaskReview {
     pub(in crate::tui) id: i64,
+    pub(in crate::tui) owner: String,
     pub(in crate::tui) title: String,
     pub(in crate::tui) commit: String,
     pub(in crate::tui) stat: String,
@@ -100,16 +101,17 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
     let mut out = Vec::new();
     for (id, state, title) in board.lines().filter_map(board_item) {
         let (Ok(id), Some((owner, rest))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
+        let owner = owner.trim_start_matches('@');
         let reviewer = rest.strip_prefix(" by @").filter(|name| !name.is_empty()).map(str::to_owned);
         let title = title.to_owned();
         // done with no commit: in review, with no change to show
         if hub.write(|s| s.no_commit(id)).unwrap_or(false) {
-            out.push(TaskReview { id, title, commit: "HEAD".into(), reviewer, ..TaskReview::default() });
+            out.push(TaskReview { id, owner: owner.into(), title, commit: "HEAD".into(), reviewer, ..TaskReview::default() });
             continue;
         }
-        let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
+        let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{owner}"));
         let (stat, summary) = crate::runtime::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
-        out.push(TaskReview { id, title, commit, stat, summary, reviewer });
+        out.push(TaskReview { id, owner: owner.into(), title, commit, stat, summary, reviewer });
     }
     out
 }
@@ -595,6 +597,7 @@ impl App {
             let post = e.post;
             let placeholder = match back {
                 true => "Why it goes back: Enter sends it back, Esc cancels".to_owned(),
+                false if web => format!("A note on line {}", row + 1),
                 false => format!("A note on line {}: Enter adds it, Esc drops it", row + 1),
             };
             let mut field = ui::editor()
@@ -1191,10 +1194,13 @@ impl App {
         let (id, head, files, pick) = self.diff.as_ref()?;
         let paths: Vec<_> = files.iter().map(|(path, ..)| path.clone()).collect();
         let task = *id;
+        let web_task = task.filter(|_| self.surface.browser);
+        let notes = self.notes.iter().filter(|note| Some(note.task) == task);
         let caption = head.clone();
         let items = files.iter().enumerate().map(|(n, (path, _, lines))| {
             let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
-            ui::item(name.to_owned()).key(n).detail(dir.to_owned()).value(lines.clone())
+            let item = ui::item(name.to_owned()).key(n).detail(dir.to_owned()).value(lines.clone());
+            if web_task.is_some() && notes.clone().any(|note| note.path == *path) { item.prop("icon", "pen") } else { item }
         });
         let list = ui::list().key("files").selected(format!("layer.diff.body.split.files.{pick}")).children(items).on_select(move |s| {
             s.rsplit('.')
@@ -1203,12 +1209,14 @@ impl App {
                 .and_then(|n| paths.get(n))
                 .map_or(Msg::Ignore, |path| Msg::DiffPath(task, caption.clone(), path.clone()))
         });
-        let shown: Node<Msg> = match (files.get(*pick), *id) {
+        let mut note_line = None;
+        let shown: Node<Msg> = match (files.get(*pick), task) {
             // a task in review's lines, as omp's code review: a click on
             // one writes a note on it, shown under it
             (Some((path, patch, _)), Some(task)) => {
                 let target = std::sync::Arc::new(DiffTarget { task, path: path.clone(), patch: patch.clone() });
                 let mut items: Vec<Node<Msg>> = Vec::new();
+                let file_notes = notes.clone().filter(|x| x.path == *path);
                 for (n, (mark, num, text)) in patch_rows(patch).into_iter().enumerate() {
                     let Some(num) = num else {
                         items.push(ui::item(vec![Span::new(text).style("mono")]).key(format!("r{n}")).disabled(true).prop("tone", "info").into());
@@ -1220,6 +1228,9 @@ impl App {
                         _ => "toolDiffContext mono",
                     };
                     let label = vec![Span::new(format!("{mark} ")).style(tone), Span::new(text).style("mono")];
+                    if self.noting.as_ref().is_some_and(|(row, _)| *row == n) {
+                        note_line = Some(num);
+                    }
                     // its own click: the list's select reaches collab only with the next key
                     items.push(
                         ui::item(label)
@@ -1228,7 +1239,7 @@ impl App {
                             .on_click(Msg::DiffLine(target.clone(), n))
                             .into(),
                     );
-                    for note in self.notes.iter().filter(|x| x.task == task && x.path == *path && x.row == n) {
+                    for note in file_notes.clone().filter(|x| x.row == n) {
                         items.push(
                             ui::item(note.text.clone()).key(format!("n{n}.{}", items.len())).disabled(true).prop("icon", "pen").prop("tone", "warning").into(),
                         );
@@ -1243,7 +1254,10 @@ impl App {
             (Some((path, patch, _)), None) => {
                 ui::scroll().key("patch").prop("grow", true).child(ui::diff().key("d").text(patch.clone()).path(path.clone())).into()
             }
-            (None, _) => ui::empty("No change against the main checkout").key("none").into(),
+            (None, _) => {
+                let empty = ui::empty("No change against the main checkout").key("none");
+                if web_task.is_some() { empty.prop("icon", "diff").into() } else { empty.into() }
+            }
         };
         // As in Branch: in a narrow window the files go over the diff, not beside it.
         let dir = if self.surface.cols != 0 && self.surface.cols < 110 { ui::SplitDir::Col } else { ui::SplitDir::Row };
@@ -1251,8 +1265,9 @@ impl App {
         let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(split);
         // the note on the line picked, Enter adds it
         if let (Some((row, _)), Some((path, patch, _))) = (&self.noting, files.get(*pick)) {
-            let at = patch_rows(patch).get(*row).and_then(|r| r.1).map_or(String::new(), |n| format!("{path}:{n}"));
-            let field = ui::editor()
+            let num = if task.is_some() { note_line } else { patch_rows(patch).get(*row).and_then(|r| r.1) };
+            let at = num.map_or(String::new(), |n| format!("{path}:{n}"));
+            let mut field = ui::editor()
                 .key("note")
                 .text(self.input.text().to_owned())
                 .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
@@ -1263,35 +1278,59 @@ impl App {
                 .on_send(|t| Msg::Send(t.to_owned()))
                 .on_focus(Msg::FocusField(NOTE))
                 .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+            if web_task.is_some() {
+                field = field.placeholder(format!("A note on {at}")).prop("reviewTarget", at);
+            }
             body = body.child(field);
         }
         // a task in review's verdict; a commit has none. Its notes go with
         // the note the composer then asks for
-        if let Some(id) = *id {
-            let noted = self.notes.iter().filter(|x| x.task == id).count();
+        let review = web_task.and_then(|id| self.task_review(id));
+        if let Some(id) = task {
+            let noted = notes.count();
             let with = match noted {
                 0 => String::new(),
                 1 => " · 1 note".to_owned(),
                 n => format!(" · {n} notes"),
             };
-            let acts = buttons_row("acts")
-                .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::Review(id, "ok".into())))
-                .child(ui::button(format!("Send back{with}")).key("back").on_click(Msg::Review(id, "back".into())));
+            let approve = ui::button(format!("Approve{with}")).key("ok").on_click(Msg::Review(id, "ok".into()));
+            let back = ui::button(format!("Send back{with}")).key("back").on_click(Msg::Review(id, "back".into()));
+            let acts = if web_task.is_some() {
+                let mut acts = buttons_row("acts");
+                if !files.is_empty() {
+                    let step = if self.noting.is_some() { "Enter adds the note · Esc drops it" } else { "Click a line to add a note" };
+                    acts = acts.child(ui::text(step).key("step"));
+                }
+                acts.child(back).child(approve)
+            } else {
+                buttons_row("acts").child(approve).child(back)
+            };
             body = body.child(acts);
         }
-        Some(
-            ui::overlay()
-                .key("diff")
-                .head(format!("{head} · {} file{}", files.len(), if files.len() == 1 { "" } else { "s" }))
-                .size(ui::OverlaySize::Full)
-                .modal(true)
-                .prop("actions", serde_json::json!({"outside": "close"}))
-                .on_action("close", Msg::ClosePanel)
-                // the buttons apart from the diff's box, not on its edge
-                .child(body)
-                .end(close_x(self.noting.is_none()))
-                .into(),
-        )
+        let mut panel = ui::overlay()
+            .key("diff")
+            .head(format!("{head} · {} file{}", files.len(), if files.len() == 1 { "" } else { "s" }))
+            .size(ui::OverlaySize::Full)
+            .modal(true)
+            .prop("actions", serde_json::json!({"outside": "close"}))
+            .on_action("close", Msg::ClosePanel)
+            // the buttons apart from the diff's box, not on its edge
+            .child(body)
+            .end(close_x(self.noting.is_none()));
+        if let Some(id) = web_task {
+            panel = panel.role("collab.view.review.task").prop("reviewTitle", format!("Task {id}"));
+            if let Some(review) = review {
+                panel = panel
+                    .prop("actor", self.member_mark(&review.owner))
+                    .prop("reviewSubject", review.title.clone())
+                    .prop("reviewState", review.web_state(&self.opts.human))
+                    .prop("meta", if files.is_empty() { "0 files +0 −0" } else { &review.summary });
+                if let Some(reviewer) = &review.reviewer {
+                    panel = panel.prop("reviewer", reviewer.clone());
+                }
+            }
+        }
+        Some(panel.into())
     }
 
     /// Whether `e` is the done notice of a task that waits for the person's

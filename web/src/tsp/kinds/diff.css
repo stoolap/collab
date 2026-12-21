@@ -4,8 +4,10 @@
 .cb-dl.nil { background: color-mix(in srgb, currentColor 5%, transparent); }
 .cb-dl.add { --change: var(--ok, var(--cb-c-success, var(--theme-success))); }
 .cb-dl.del { --change: var(--bad, var(--cb-c-error, var(--theme-error))); }
-.cb-dl:is(.add, .del) { background: color-mix(in srgb, var(--change) 12%, transparent); }
+.cb-dl:is(.add, .del) { background: color-mix(in srgb, var(--change) 12%, transparent); box-shadow: inset var(--theme-space-3) 0 var(--change); }
 .cb-dl:is(.add, .del) .cb-dm { color: var(--change); }
+.cb-count-add { color: var(--ok, var(--cb-c-success, var(--theme-success))); }
+.cb-count-del { color: var(--bad, var(--cb-c-error, var(--theme-error))); }
 .cb-dm, .cb-dsep, .cb-diff-empty { color: var(--t3, var(--out-muted)); }
 .cb-dm { user-select: none; }
 .cb-dsep, .cb-diff-empty { padding: var(--theme-space-2) var(--theme-space-8); }
@@ -16,7 +18,6 @@
   /* Round the corners without making the diff a second scroll box inside the tail preview. */
   border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small); overflow: clip;
 }
-.cb-main .cb-step-tool .cb-tool-body .cb-dl:is(.add, .del) { box-shadow: inset var(--theme-space-2) 0 var(--change); }
 @media (width <= 540px) {
   .cb-main .cb-step-tool .cb-tool-body .cb-diff.nowrap .cb-diff-lines { width: auto; }
   .cb-main .cb-step-tool .cb-tool-body .cb-diff.nowrap .cb-dt { white-space: pre-wrap; overflow-wrap: anywhere; }

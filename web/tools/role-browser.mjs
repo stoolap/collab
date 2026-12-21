@@ -4,11 +4,11 @@ import { join } from "node:path";
 
 // Draw the same SDK scenes in both themes, then inspect the role layout, not its CSS text.
 export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
-  const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "spend"];
+  const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "browser-task-diff", "spend"];
   for (const scene of scenes) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
     const help = scene.startsWith("help");
-    for (const width of help ? [1440, 820, 390] : [1100, 360]) for (const dark of [false, true]) {
+    for (const width of help ? [1440, 820, 390] : scene === "browser-task-diff" ? [1440, 390] : [1100, 360]) for (const dark of [false, true]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: width === 1440 ? 900 : 700, deviceScaleFactor: 1, mobile: false });
       const checks = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
@@ -66,6 +66,21 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           checked.recap = visible(role('recap'));
         } else if (${JSON.stringify(scene)} === 'diff') {
           checked.diff = visible(role('review.diff'));
+        } else if (${JSON.stringify(scene)} === 'browser-task-diff') {
+          const panel = role('review.task');
+          const find = selector => panel.querySelector(selector);
+          const subject = find(${width} === 390 ? '.cb-review-subject-body' : '.cb-review-subject');
+          const capsule = find('.cb-review-state'), close = find('.cb-review-head button');
+          const noted = find('[data-diff-row="note"]');
+          const added = find('[data-diff-row="line"].add'), code = added.querySelector('.cb-dt');
+          const target = find('.cb-review-target');
+          const approve = find('[data-id="layer.diff.body.acts.ok"]'), back = find('[data-id="layer.diff.body.acts.back"]');
+          checked.reviewHead = visible(subject) && capsule.textContent === 'In review · finch' && box(capsule).right <= box(close).left;
+          checked.reviewFiles = find('.cb-review-files-head').textContent === 'Files 3' && visible(find('.cb-review-file-dot'));
+          checked.reviewNote = noted.previousElementSibling === added && find('.cb-dl.sel').getAttribute('aria-selected') === 'true' &&
+            target.textContent === 'src/preview.ts:4';
+          checked.reviewWrap = code.scrollWidth <= code.clientWidth + 1 && box(code).height > box(added.querySelector('.cb-review-hover-pen')).height;
+          checked.reviewVerdict = visible(approve) && visible(back) && box(approve).left > box(back).left;
         } else {
           const title = role('usage.section.title'), meta = role('usage.section.meta'), legend = role('usage.legend');
           legend.scrollIntoView({ block: 'end' });
