@@ -2288,6 +2288,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   await verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords);
   const clockRecords = structuredClone(dockRecords);
   dockRecords.forEach(aged);
+  await verifyRunningCheckEdge({ evaluate, send, shots, capture }, dockRecords);
   dockRecords.find(record => record.verb === "f").body.ops.push(["focus", "dock.line.ed"]);
   const suggestionRecords = structuredClone(dockRecords);
   const dockNode = suggestionRecords.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === "dock")[4];
@@ -2777,6 +2778,75 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
   await evaluate(`window.recording.dispose()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: the composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
+}
+
+export async function verifyRunningCheckEdge({ evaluate, send, shots, capture }, dockRecords) {
+  const results = [];
+  for (const [width, height, count, dark, panel] of [
+    [1440, 900, 1, false, false], [1440, 900, 1, true, false],
+    [1440, 900, 3, false, false], [1440, 900, 3, true, false],
+    [1440, 900, 3, true, true], [390, 844, 1, true, false],
+  ]) {
+    const records = structuredClone(dockRecords);
+    const ops = records.find(record => record.verb === "f").body.ops;
+    const main = ops.find(op => op[1] === "main")[4];
+    const dock = ops.find(op => op[1] === "dock")[4];
+    const checks = dock.c.splice(dock.c.findIndex(node => node.id === "dock.checks"), 1)[0];
+    const activity = dock.c.find(node => node.id === "dock.activity");
+    const working = activity.c.shift();
+    checks.c.length = count;
+    checks.c.forEach((row, i) => { row.c[2].p.stopped = [51_700, 80_000, 620_000][i]; });
+    main.c.push(
+      { id: "main.rule", k: "rule", p: { label: "Earlier", time: "09:05", chatPart: "notice" } },
+      { id: "main.prompt", k: "message", p: { author: "@robin", side: "end", chatPart: "prompt" }, c: [
+        { id: "main.prompt.text", k: "md", p: { text: "Please run the checks." } },
+      ] },
+      { id: "main.stream-activity", k: "row", p: { role: "collab.view.stream.activity" }, c: [working, checks] },
+    );
+    if (panel) ops.push(["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+      { id: "layer.checks", k: "overlay", p: { head: "Conversation", side: "right" } },
+    ] }]);
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+    const geometry = await evaluate(`(async () => {
+      await document.fonts.ready;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const box = el => el.getBoundingClientRect();
+      const get = selector => root.querySelector(selector);
+      const bubble = box(get('[data-id="main.prompt"] > .cb-msg-body'));
+      const rule = box(get('[data-id="main.rule"]'));
+      const composer = box(get('[data-composer-part="composer"]'));
+      const rows = [...root.querySelectorAll('[data-role="collab.view.hud.progress"]')];
+      const time = rows.map(row => {
+        const range = document.createRange();
+        range.selectNodeContents(row.lastElementChild);
+        return range.getBoundingClientRect().right;
+      });
+      const bars = rows.map(row => box(row.children[1])).map(bar => [bar.left, bar.right]);
+      const clip = { x: Math.floor(bubble.right) - 80, y: Math.floor(bubble.top) - 2, width: 86,
+        height: Math.ceil(box(rows.at(-1)).bottom - bubble.top) + 4, scale: 4 };
+      return { bubble: bubble.right, rule: rule.right, composer: composer.right, time, bars, clip,
+        working: box(get('[data-role="collab.view.working"]').firstElementChild).left,
+        message: box(get('[data-id="main.0.t"]')).left,
+        clear: box(get('[data-role="collab.view.working"]')).right <= bars[0][0],
+        beside: get('.cb-surface').dataset.sheet === 'beside' };
+    })()`);
+    const name = `running-check-edge-${width}-${count}-${dark ? "dark" : "light"}${panel ? "-panel" : ""}`;
+    const { clip, ...edges } = geometry;
+    results.push([name, count, panel, edges]);
+    if (shots) {
+      await capture(name);
+      if (width === 1440 && count === 3 && !panel) await capture(`${name}-4x`, clip);
+    }
+  }
+  for (const [name, count, panel, edges] of results) {
+    const { bubble, rule, time, bars, clear, beside } = edges;
+    assert.ok(time.length === count && time.every(right => Math.abs(right - bubble) <= 0.5) &&
+      Math.abs(rule - bubble) <= 0.5 && bars.every(bar => bar.every((edge, i) => Math.abs(edge - bars[0][i]) <= 0.5)) &&
+      beside === panel && clear, `${name}: ${JSON.stringify(edges)}`);
+    console.log(`Chromium: ${name}: ${JSON.stringify(edges)}`);
+  }
 }
 
 async function verifyComposerShadowPixels({ evaluate, send }, scene, dark, folded = false) {

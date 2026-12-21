@@ -49,20 +49,24 @@ export async function verifyActivity(base, browser, corpus, shots) {
           const row = trail ? [box.left + inset, box.right - inset]
             : [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
           const spin = el.querySelector('[data-role="collab.view.working.mark"] svg').getBoundingClientRect();
-          const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="collab.view.working"]');
+          const time = document.createRange();
+          time.selectNodeContents(el.querySelector('[data-role="collab.checks"] .cb-elapsed'));
+          const type = el.querySelector('[data-role="collab.view.working"]');
           const label = type.querySelector('[data-role="collab.view.working.label"]');
           const sizes = selectors => selectors.map(selector => {
             const { fontSize, lineHeight } = getComputedStyle(el.querySelector(selector));
             return `${fontSize}/${lineHeight}`;
           });
+          const spans = [...el.children].map(child => [child.dataset.role, child.getBoundingClientRect().width, child.scrollWidth]);
           return { row, spin: spin.left, spinSize: spin.width,
-            end: last.right, fits: label.clientWidth === label.scrollWidth,
+            end: time.getBoundingClientRect().right, streamRight: el.getBoundingClientRect().right, fits: label.clientWidth === label.scrollWidth,
+            label: [label.clientWidth, label.scrollWidth], spans,
             labels: sizes(['[data-role="collab.view.working.label"]', '[data-role="collab.checks"] .cb-text', '.cb-background-mark > span:last-child']),
             times: sizes(['[data-role="collab.view.working"] .cb-elapsed', '[data-role="collab.checks"] .cb-elapsed']) };
         });
-        assert.ok(edges.fits, `the full working count fits ${where}`);
+        assert.ok(edges.fits, `the full working count fits ${where}: ${JSON.stringify(edges)}`);
         assert.ok(Math.abs(edges.spin - edges.row[0]) <= 0.5, `the spinner aligns with the work row inset ${where}: ${edges.spin} vs ${edges.row[0]}`);
-        assert.ok(Math.abs(edges.end - edges.row[1]) <= 0.5, `the footer ends at the stream rows' right edge ${where}: ${edges.end} vs ${edges.row[1]}`);
+        assert.ok(Math.abs(edges.end - edges.streamRight) <= 0.5, `the check timer ends at the transcript's right edge ${where}: ${edges.end} vs ${edges.streamRight}`);
         assert.equal(edges.spinSize, width === 390 ? 20 : 22, `the working mark keeps its size ${where}`);
         assert.deepEqual(edges.labels, Array(3).fill(width === 390 ? "14px/20px" : "15px/22px"), `activity label type ${where}`);
         assert.deepEqual(edges.times, Array(2).fill(width === 390 ? "13px/18px" : "14px/22px"), `activity elapsed type ${where}`);
