@@ -100,6 +100,7 @@ export async function verifyThemeSwitch({ root, send, dom, click, key, until, sh
   await shot("theme-help-390-dark");
   await click(theme);
   await waitTheme("System", "Light", "dark");
+  await shot("theme-help-390-system");
   await click(theme);
   await waitTheme("Light", "Dark", "light");
   await shot("theme-help-390-light");

@@ -3,7 +3,7 @@ import { classes, localButton } from "../tsp/common";
 import { Icon } from "../tsp/kinds/symbols";
 
 const choices = {
-  system: { label: "System", icon: "computer" },
+  system: { label: "System", icon: "dark-mode" },
   light: { label: "Light", icon: "sun-03" },
   dark: { label: "Dark", icon: "moon-02" },
 };
