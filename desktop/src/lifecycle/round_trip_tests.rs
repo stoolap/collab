@@ -229,11 +229,8 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             fs::write(dir.join(&stage), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
             send.send(checked).unwrap();
             if ok {
-                if stage == "window-retry" {
-                    app.get_webview_window("project-1").unwrap().close().unwrap();
-                } else {
-                    window.close().unwrap();
-                }
+                let window = if stage == "window-retry" { app.get_webview_window("project-1").unwrap() } else { window };
+                assert!(transport::workspace(&window).unwrap().lifecycle.stop(&window));
             } else {
                 app.exit(1);
             }
@@ -263,7 +260,9 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     };
     fs::write(paths.data.join("saved"), b"keep this").unwrap();
 
-    running.hide().unwrap();
+    running.close().unwrap();
+    until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
+    until(|| !running.is_visible().unwrap());
     let ui = app.clone();
     app.run_on_main_thread(move || {
         ui.state::<Projects>().open(&ui, Ok(None)).unwrap();
@@ -281,6 +280,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     let start = app.get_webview_window("project-1").unwrap();
     let drawn = r#"document.querySelectorAll('#project-rows li').length === 3 && document.querySelector('.project-status')?.dataset.state === 'running' && document.querySelector('.remove-project')"#;
     page_shows(&start, "start-list", drawn);
+    assert!(!running.is_visible().unwrap(), "opening the list showed the hidden project");
     screenshot(&start, "start-projects", drawn);
     start.eval("window.__TAURI_INTERNALS__.invoke('recent_open', {id:'unknown'}).catch(error => { document.body.dataset.badRow = String(error); })").unwrap();
     page_shows(&start, "invalid-row", "document.body.dataset.badRow === 'This project row is no longer in the list'");
@@ -297,7 +297,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     until(|| app.get_webview_window("project-2").is_some());
     let new = app.get_webview_window("project-2").unwrap();
     page_shows(&new, "startup-from-list", "document.getElementById('project')?.textContent.includes('benchmark fixtures')");
-    new.close().unwrap();
+    assert!(transport::workspace(&new).unwrap().lifecycle.stop(&new));
     until(|| app.get_webview_window("project-2").is_none());
     start.close().unwrap();
     until(|| app.get_webview_window("project-1").is_none());

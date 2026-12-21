@@ -135,6 +135,13 @@ if [ "$COLLAB_DESKTOP_TEST_CASE" = normal ]; then
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Reviewing the project notes."}}}'
 fi
+if [ "$COLLAB_DESKTOP_TEST_CASE" = pair ]; then
+  printf '%s\n' "$$" >> "$COLLAB_DESKTOP_TEST_DIR/starts"
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
+  while [ ! -e "$COLLAB_DESKTOP_TEST_DIR/emit" ]; do sleep .05; done
+  printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"member wrote while hidden"}]}}'
+  printf '%s\n' "$$" >> "$COLLAB_DESKTOP_TEST_DIR/emitted"
+fi
 exec sleep 60
 "#,
     )
@@ -191,9 +198,13 @@ exec sleep 60
         }
     }
     assert!(case_dir.join("returned").is_file(), "{case} did not return from the app loop");
-    if case == "force" {
-        let socket = fs::read_to_string(case_dir.join("socket")).unwrap();
-        assert!(!Path::new(&socket).exists(), "force returned before the project socket was removed");
+    for name in match case {
+        "force" => &["socket"][..],
+        "pair" => &["socket", "other-socket"][..],
+        _ => &[],
+    } {
+        let socket = fs::read_to_string(case_dir.join(name)).unwrap();
+        assert!(!Path::new(&socket).exists(), "{case} returned before the project socket was removed");
     }
 }
 
@@ -209,6 +220,7 @@ fn project_process(project: PathBuf) {
     let state = lifecycle.clone();
     let pair = (case == "pair").then(Lifecycle::default);
     let app = crate::transport::builder(tauri::Builder::default().any_thread())
+        .manage(Projects::default())
         .setup({
             let project = project.clone();
             let pair = pair.clone();
@@ -236,6 +248,11 @@ fn project_process(project: PathBuf) {
         .unwrap();
     let (send, result) = channel();
     app.run_return(move |app, event| {
+        match &event {
+            tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(label),
+            tauri::RunEvent::ExitRequested { code: Some(0), api, .. } if case == "pair" => app.state::<Projects>().exit_requested(app, api),
+            _ => {}
+        }
         if !matches!(event, tauri::RunEvent::Ready) {
             return;
         }
@@ -307,11 +324,14 @@ fn project_process(project: PathBuf) {
             }));
             if checked.is_ok() {
                 send.send(checked).unwrap();
-                window.close().unwrap();
-                if case == "force" {
-                    // Either the second request forces the project close or
-                    // the first one has already finished it.
-                    let _ = window.close();
+                if case == "pair" {
+                    app.exit(0);
+                } else if lifecycle.stop(&window) {
+                    if case == "force" {
+                        lifecycle.stop(&window);
+                    }
+                } else {
+                    window.close().unwrap();
                 }
             } else {
                 send.send(checked).unwrap();
@@ -360,15 +380,87 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     page_shows(second, "second-message", &format!("{} && !{}", visible("message from second window"), visible("message from first window")));
     page_shows(first, "first-only", &format!("!{}", visible("message from second window")));
 
+    let starts = case_dir.join("starts");
+    let projects = [Paths::near(project).unwrap(), Paths::near(&project.with_file_name("other project")).unwrap()];
+    let members: usize = projects.iter().map(|paths| paths.members().len()).sum();
+    until(|| fs::read_to_string(&starts).is_ok_and(|log| log.lines().count() == members));
+    let running = fs::read_to_string(&starts).unwrap();
+    let size = tauri::PhysicalSize::new(870, 630);
+    first.set_size(size).unwrap();
+    until(|| first.inner_size().unwrap() == size);
+    let position = first.outer_position().unwrap();
+    first.close().unwrap();
+    let app = first.app_handle();
+    until(|| warning_dialog(app, None));
+    screenshot(first, "keep-running-warning", "true");
+    assert!(warning_dialog(app, Some(gtk::ResponseType::Cancel)));
+    assert!(first.is_visible().unwrap());
+    first.close().unwrap();
+    until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
+    until(|| !first.is_visible().unwrap());
+    second.close().unwrap();
+    until(|| !second.is_visible().unwrap());
+    assert!(one.lock().phase == Phase::Running);
+    assert!(two.lock().phase == Phase::Running);
+    fs::write(case_dir.join("emit"), []).unwrap();
+    until(|| fs::read_to_string(case_dir.join("emitted")).is_ok_and(|log| log.lines().count() == members));
+
+    reopen(app, project);
+    until(|| first.is_visible().unwrap());
+    page_shows(first, "fresh-after-hide", &visible("member wrote while hidden"));
+    let id = transport::workspace(first).unwrap().transport.lock().id;
+    file_cases::check_own_file(first, "first window", id);
+    assert_eq!(first.inner_size().unwrap(), size);
+    assert_eq!(first.outer_position().unwrap(), position);
+    assert_eq!(fs::read_to_string(starts).unwrap(), running, "hiding or reopening started another member");
+    assert!(running.lines().all(|pid| process_is_alive(pid.parse().unwrap())), "the original members did not stay alive");
+    assert_eq!(app.webview_windows().len(), 2);
+
+    reopen(app, &projects[1].root);
+    until(|| second.is_visible().unwrap());
+    first.close().unwrap();
+    until(|| !first.is_visible().unwrap());
+    let stop = one.lock().control.clone().unwrap();
+    stop.stop();
+    until(|| first.is_visible().unwrap() && one.lock().phase == Phase::Stopped);
+    page_shows(first, "stopped-after-hide", "document.getElementById('connection-message')?.textContent === 'The project is no longer running.'");
+    assert!(two.lock().phase == Phase::Running);
+    let id = transport::workspace(second).unwrap().transport.lock().id;
+    file_cases::check_own_file(second, "second window", id);
+    page_shows(second, "second-after-first-stop", &visible("message from second window"));
+    let sockets = projects.map(|paths| paths.sock);
+    assert!(!sockets[0].exists());
+    assert!(sockets[1].exists());
+    first.close().unwrap();
+    until(|| app.get_webview_window(first.label()).is_none());
+    second.close().unwrap();
+    until(|| !second.is_visible().unwrap());
     // WebKit's children close their inherited test pipes after the app returns.
     fs::write(case_dir.join("web-processes"), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
-    two.lock().control.clone().unwrap().stop();
-    until(|| two.lock().phase == Phase::Stopped);
-    second.close().unwrap();
-    until(|| crate::transport::workspace(second).is_none());
-    file_cases::check_own_file(first, "first window", 2);
-    one.lock().control.clone().unwrap().stop();
-    until(|| one.lock().phase == Phase::Stopped);
+    fs::write(case_dir.join("socket"), sockets[0].as_os_str().as_encoded_bytes()).unwrap();
+    fs::write(case_dir.join("other-socket"), sockets[1].as_os_str().as_encoded_bytes()).unwrap();
+}
+
+fn reopen(app: &tauri::AppHandle, root: &Path) {
+    let ui = app.clone();
+    let root = root.to_owned();
+    app.run_on_main_thread(move || ui.state::<Projects>().open(&ui, Ok(Some(root))).unwrap()).unwrap();
+}
+
+fn warning_dialog(app: &tauri::AppHandle, response: Option<gtk::ResponseType>) -> bool {
+    let (send, receive) = channel();
+    app.run_on_main_thread(move || {
+        let dialog = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
+            .find(|window| window.is_visible() && window.title().as_deref() == Some(KEEP_RUNNING_TITLE));
+        if let (Some(dialog), Some(response)) = (&dialog, response) {
+            dialog.response(response);
+        }
+        send.send(dialog.is_some()).unwrap();
+    })
+    .unwrap();
+    receive.recv_timeout(Duration::from_secs(3)).unwrap()
 }
 
 fn web_processes() -> Vec<u32> {

@@ -35,6 +35,12 @@ fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(projects::mac_menu).on_menu_event(|app, event| {
+        if event.id() == projects::QUIT_MENU {
+            app.exit(0);
+        }
+    });
     let app = transport::builder(builder)
         .manage(projects::Projects::default())
         .setup(move |app| {
@@ -56,6 +62,7 @@ fn main() -> tauri::Result<()> {
             }
         }
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<projects::Projects>().destroyed(&label),
+        RunEvent::ExitRequested { code: Some(_), api, .. } => app.state::<projects::Projects>().exit_requested(app, &api),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for path in urls.into_iter().filter_map(|url| url.to_file_path().ok()) {

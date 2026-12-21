@@ -1,4 +1,4 @@
-//! The window owns one group. Only the runtime thread starts or waits for it.
+//! One project can keep running while its window is hidden.
 
 use std::any::Any;
 use std::io;
@@ -14,14 +14,14 @@ use collab::platform::{
 };
 use collab::runtime::hub::valid_name;
 use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
 
-use crate::projects::Projects;
 #[cfg(test)]
 use crate::projects::resolve;
+use crate::projects::{HideWarning, Projects};
 use crate::startup::{Answers, Question, View};
 use crate::terminal::Wake;
 use crate::transport;
@@ -46,7 +46,7 @@ struct Pending {
     reply: Sender<&'static str>,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Phase {
     #[default]
     Idle,
@@ -107,6 +107,43 @@ impl Lifecycle {
         }
     }
 
+    /// Request the same stop as the old close handler. Do not wait on the app thread.
+    pub fn stop(&self, window: &WebviewWindow) -> bool {
+        match self.close() {
+            Close::Allow => false,
+            Close::Wait(control) => {
+                transport::file_event(window, FileEvent::Close);
+                if let Some(control) = control {
+                    control.stop();
+                }
+                true
+            }
+            Close::Force(control) => {
+                if let Some(control) = control {
+                    control.force_stop();
+                }
+                true
+            }
+        }
+    }
+
+    fn request_hide(&self, window: &WebviewWindow, projects: &Projects) {
+        match projects.begin_hide(window.label()) {
+            HideWarning::Accepted => hide(window, projects),
+            HideWarning::Open => {}
+            HideWarning::Needed => {
+                let target = window.clone();
+                let lifecycle = self.clone();
+                keep_running(window, move |accepted| {
+                    let projects = target.state::<Projects>();
+                    if projects.finish_warning(target.label(), accepted) && matches!(lifecycle.lock().phase, Phase::Starting | Phase::Running) {
+                        hide(&target, &projects);
+                    }
+                });
+            }
+        }
+    }
+
     #[cfg(test)]
     pub fn open(&self, window: &WebviewWindow, project: io::Result<Option<PathBuf>>) {
         self.open_paths(window, project.and_then(|project| project.as_deref().map(resolve).transpose()));
@@ -117,21 +154,16 @@ impl Lifecycle {
         let closing_window = window.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                match lifecycle.close() {
-                    Close::Allow => transport::retire(&closing_window),
-                    Close::Wait(control) => {
+                let phase = lifecycle.lock().phase;
+                match phase {
+                    Phase::Idle | Phase::Stopped => transport::retire(&closing_window),
+                    Phase::Starting | Phase::Running => {
                         api.prevent_close();
-                        transport::file_event(&closing_window, FileEvent::Close);
-                        if let Some(control) = control {
-                            control.stop();
+                        if let Some(projects) = closing_window.try_state::<Projects>() {
+                            lifecycle.request_hide(&closing_window, &projects);
                         }
                     }
-                    Close::Force(control) => {
-                        api.prevent_close();
-                        if let Some(control) = control {
-                            control.force_stop();
-                        }
-                    }
+                    Phase::Stopping => api.prevent_close(),
                 }
             }
         });
@@ -269,10 +301,17 @@ impl Lifecycle {
         release_project(window);
         let close = {
             let mut state = self.lock();
+            let quitting = window.try_state::<Projects>().is_some_and(|projects| projects.quitting());
             state.control = None;
             state.pending = None;
             let timed_out = result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
-            let close = !timed_out && (state.phase == Phase::Stopping || matches!(result, Ok(End::Exit)));
+            let close = quitting || (!timed_out && (state.phase == Phase::Stopping || matches!(result, Ok(End::Exit))));
+            if quitting
+                && timed_out
+                && let Err(error) = &result
+            {
+                eprintln!("{error}");
+            }
             state.phase = Phase::Stopped;
             state.stopped = Some(View::stopped(match result {
                 Ok(End::Stopped(true)) => RESTART.into(),
@@ -283,10 +322,8 @@ impl Lifecycle {
         };
         if close {
             close_window(window);
-        } else if window.url().is_ok_and(|url| url.path() != "/shell.html")
-            && let Err(error) = navigate(window, "shell.html")
-        {
-            eprintln!("Could not show the stopped Collab window: {error}");
+        } else {
+            show_stopped(window);
         }
     }
 }
@@ -297,11 +334,84 @@ fn release_project(window: &WebviewWindow) {
     }
 }
 
-fn close_window(window: &WebviewWindow) {
+pub(crate) fn close_window(window: &WebviewWindow) {
     transport::retire(window);
     if let Err(error) = window.destroy() {
         eprintln!("Could not close the Collab project window: {error}");
     }
+}
+
+fn show_stopped(window: &WebviewWindow) {
+    let target = window.clone();
+    if let Err(error) = window.run_on_main_thread(move || {
+        let projects = target.try_state::<Projects>();
+        if projects.as_ref().is_some_and(|projects| projects.quitting()) {
+            return;
+        }
+        if target.url().is_ok_and(|url| url.path() != "/shell.html")
+            && let Err(error) = navigate(&target, "shell.html")
+        {
+            eprintln!("Could not show the stopped Collab window: {error}");
+        }
+        if let Some(projects) = projects
+            && let Err(error) = projects.show_if_hidden(&target)
+        {
+            eprintln!("Could not show the stopped Collab window: {error}");
+            close_window(&target);
+        }
+    }) {
+        eprintln!("Could not show the stopped Collab window: {error}");
+    }
+}
+
+fn hide(window: &WebviewWindow, projects: &Projects) {
+    if let Err(error) = projects.hide(window) {
+        eprintln!("Could not hide the Collab project window: {error}");
+    }
+}
+
+const KEEP_RUNNING_TITLE: &str = "Keep project running?";
+const KEEP_RUNNING: &str = "Keep running";
+const WINDOW_CLOSED: &str =
+    "Closing the window keeps this project running. Members can keep working and using your plan or API credits. Open Collab again to return.";
+
+#[cfg(target_os = "linux")]
+fn keep_running(window: &WebviewWindow, complete: impl FnOnce(bool) + 'static) {
+    let Ok(parent) = window.gtk_window() else {
+        complete(false);
+        return;
+    };
+    let flags = gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT;
+    let dialog = gtk::MessageDialog::new(Some(&parent), flags, gtk::MessageType::Question, gtk::ButtonsType::None, WINDOW_CLOSED);
+    dialog.set_title(KEEP_RUNNING_TITLE);
+    dialog.add_button("Cancel", gtk::ResponseType::Cancel);
+    dialog.add_button(KEEP_RUNNING, gtk::ResponseType::Accept);
+    dialog.set_default_response(gtk::ResponseType::Cancel);
+    let complete = std::cell::RefCell::new(Some(complete));
+    dialog.connect_response(move |dialog, response| {
+        let complete = complete.borrow_mut().take();
+        if let Some(complete) = complete {
+            dialog.close();
+            complete(response == gtk::ResponseType::Accept);
+        }
+    });
+    dialog.show();
+}
+
+#[cfg(not(target_os = "linux"))]
+fn keep_running(window: &WebviewWindow, complete: impl FnOnce(bool) + Send + 'static) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+
+    let app = window.app_handle().clone();
+    window
+        .dialog()
+        .message(WINDOW_CLOSED)
+        .title(KEEP_RUNNING_TITLE)
+        .parent(window)
+        .buttons(MessageDialogButtons::OkCancelCustom(KEEP_RUNNING.into(), "Cancel".into()))
+        .show(move |accepted| {
+            let _ = app.run_on_main_thread(move || complete(accepted));
+        });
 }
 
 fn guarded(run: impl FnOnce() -> io::Result<End>) -> io::Result<End> {

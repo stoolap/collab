@@ -20,7 +20,7 @@ pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sy
 struct Windows(RwLock<HashMap<String, Arc<Workspace>>>);
 
 pub(crate) struct Workspace {
-    lifecycle: Lifecycle,
+    pub(crate) lifecycle: Lifecycle,
     pub(crate) transport: Arc<Transport>,
     recent: Option<Arc<RecentPage>>,
 }
@@ -238,7 +238,7 @@ fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
     let app = window.app_handle();
     let projects = app.state::<projects::Projects>();
     if let Some(window) = projects.running_window(app, &root) {
-        return projects::focus(&window).map_err(|error| error.to_string());
+        return projects.focus(&window).map_err(|error| error.to_string());
     }
     projects.open(app, Ok(Some(root))).map_err(|error| error.to_string())
 }

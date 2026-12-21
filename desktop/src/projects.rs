@@ -1,5 +1,6 @@
 //! Route each project to one window on the app thread.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -7,7 +8,10 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use collab::platform::paths::Paths;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{lifecycle::Lifecycle, transport};
+use crate::{
+    lifecycle::{Lifecycle, close_window},
+    transport,
+};
 
 #[derive(Default)]
 pub struct Projects(Mutex<State>);
@@ -17,6 +21,16 @@ struct State {
     next: u64,
     chooser: Option<String>,
     windows: Vec<(PathBuf, String)>,
+    hidden: HashSet<String>,
+    warning: Option<String>,
+    warned: bool,
+    quitting: bool,
+}
+
+pub enum HideWarning {
+    Needed,
+    Open,
+    Accepted,
 }
 
 impl Projects {
@@ -40,6 +54,9 @@ impl Projects {
     }
 
     pub fn open(&self, app: &AppHandle, project: io::Result<Option<PathBuf>>) -> tauri::Result<()> {
+        if self.quitting() {
+            return Ok(());
+        }
         let paths = project.and_then(|project| project.as_deref().map(resolve).transpose());
         let existing = match &paths {
             Ok(None) => self.state().chooser.clone(),
@@ -49,7 +66,7 @@ impl Projects {
         if let Some(label) = existing
             && let Some(window) = app.get_webview_window(&label)
         {
-            return focus(&window);
+            return self.focus(&window);
         }
         let label = {
             let mut state = self.state();
@@ -76,12 +93,15 @@ impl Projects {
 
     /// Return false after raising the existing project instead of claiming it.
     pub fn claim(&self, window: &WebviewWindow, paths: &Paths) -> bool {
+        if self.quitting() {
+            return false;
+        }
         let current = window.label();
         if let Some(label) = self.existing(paths)
             && label != current
             && let Some(existing) = window.app_handle().get_webview_window(&label)
         {
-            if let Err(error) = focus(&existing) {
+            if let Err(error) = self.focus(&existing) {
                 eprintln!("Could not raise the Collab project window: {error}");
             }
             return false;
@@ -106,10 +126,79 @@ impl Projects {
             state.chooser = None;
         }
         state.windows.retain(|(_, window)| window != label);
+        state.hidden.remove(label);
+        if state.warning.as_deref() == Some(label) {
+            state.warning = None;
+        }
     }
 
     pub fn release(&self, label: &str) {
         self.state().windows.retain(|(_, window)| window != label);
+    }
+
+    pub fn begin_hide(&self, label: &str) -> HideWarning {
+        let mut state = self.state();
+        if state.warned {
+            return HideWarning::Accepted;
+        }
+        if state.warning.is_some() {
+            return HideWarning::Open;
+        }
+        state.warning = Some(label.to_owned());
+        HideWarning::Needed
+    }
+
+    pub fn finish_warning(&self, label: &str, accepted: bool) -> bool {
+        let mut state = self.state();
+        if state.warning.as_deref() != Some(label) {
+            return false;
+        }
+        state.warning = None;
+        state.warned = accepted;
+        accepted && !state.quitting
+    }
+
+    pub fn hide(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        window.hide()?;
+        self.state().hidden.insert(window.label().to_owned());
+        Ok(())
+    }
+
+    pub fn show_if_hidden(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        if self.state().hidden.remove(window.label()) {
+            window.show()?;
+        }
+        Ok(())
+    }
+
+    pub fn focus(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        window.show()?;
+        self.state().hidden.remove(window.label());
+        window.unminimize()?;
+        window.set_focus()
+    }
+
+    pub fn quitting(&self) -> bool {
+        self.state().quitting
+    }
+
+    pub fn exit_requested(&self, app: &AppHandle, api: &tauri::ExitRequestApi) {
+        self.state().quitting = true;
+        let mut wait = false;
+        let mut idle = Vec::new();
+        for window in app.webview_windows().into_values() {
+            if transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.stop(&window)) {
+                wait = true;
+            } else {
+                idle.push(window);
+            }
+        }
+        if wait {
+            api.prevent_exit();
+            for window in idle {
+                close_window(&window);
+            }
+        }
     }
 }
 
@@ -121,10 +210,23 @@ pub fn resolve(path: &Path) -> io::Result<Paths> {
     Paths::near(&path)
 }
 
-pub fn focus(window: &WebviewWindow) -> tauri::Result<()> {
-    window.show()?;
-    window.unminimize()?;
-    window.set_focus()
+#[cfg(target_os = "macos")]
+pub const QUIT_MENU: &str = "quit-collab";
+
+#[cfg(target_os = "macos")]
+pub fn mac_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+
+    let menu = Menu::default(app)?;
+    // Native terminate: bypasses Tauri's ExitRequested event. Keep the other default items.
+    let items = menu.items()?;
+    let Some(MenuItemKind::Submenu(app_menu)) = items.first() else {
+        return Err(io::Error::other("Collab application menu is missing").into());
+    };
+    let position = app_menu.items()?.len().checked_sub(1).ok_or_else(|| io::Error::other("Collab application menu is empty"))?;
+    app_menu.remove_at(position)?;
+    app_menu.append(&MenuItem::with_id(app, QUIT_MENU, "Quit Collab", true, Some("Cmd+Q"))?)?;
+    Ok(menu)
 }
 
 #[cfg(test)]
