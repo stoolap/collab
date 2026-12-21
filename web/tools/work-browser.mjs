@@ -142,7 +142,7 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   assert.deepEqual(failures, [], "work step times share the right edge");
   const trailTail = async id => {
     assert.equal(await query(`[data-id="${id}"].cb-work-tail`, "dataset.id"), id);
-    assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-work-run')).backgroundSize`), "2px 16px, 2px 7px");
+    assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-work-run')).backgroundSize`), "2px 20px, 2px 7px");
     assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[data-id="${id}"]')).backgroundRepeat`), "no-repeat");
   };
   for (const width of [390, 1440]) {
@@ -216,6 +216,47 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     await draw([read, command]);
     assert.equal(await query('.cb-work-ring[data-running]', "getAnimations().length"), 0);
   } finally { await send("Emulation.setEmulatedMedia", { features: [] }); }
+
+  if (shots) {
+    const trail = [tool("hidden"), tool("face"), tool("first-dot"), tool("second-dot"), tool("third-dot"),
+      tool("fourth-dot"), tool("failed", { status: "error", exit: 1 }), tool("live", { status: "running" })];
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 4, mobile: false });
+    for (const dark of [false, true]) {
+      await draw(trail, dark);
+      const click = selector => evaluate(`(async () => {
+        ${root}.querySelector(${JSON.stringify(selector)}).click();
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      })()`);
+      await click(".cb-work-toggle");
+      for (const id of ["face", "first-dot"]) await click(`[data-id="${id}"] .cb-work-line`);
+      await click(".cb-work-toggle");
+      const nodes = await evaluate(`(() => {
+        const run = ${root}.querySelector('.cb-work-run');
+        const runX = run.getBoundingClientRect().left;
+        const face = [...run.querySelectorAll('.cb-step-face')].find(face => face.checkVisibility()).getBoundingClientRect();
+        const older = run.querySelector('.cb-fold-older');
+        const hollow = getComputedStyle(older, '::before');
+        const rows = [...run.querySelectorAll('.cb-step-head[data-trail]:not([data-lead])')].filter(row => row.checkVisibility()).map(row => {
+          const dot = getComputedStyle(row, '::before');
+          const x = row.getBoundingClientRect().left + parseFloat(dot.left) + parseFloat(dot.width) / 2;
+          return [row.dataset.state, dot.width, dot.height, parseFloat(dot.top) + parseFloat(dot.height) / 2,
+            x - runX, dot.boxShadow.endsWith(' 3px')];
+        });
+        return { rows, face: [face.width, face.left + face.width / 2 - runX],
+          hollow: [hollow.width, hollow.boxSizing, hollow.borderTopWidth, hollow.boxShadow.endsWith(' 3px'),
+            older.getBoundingClientRect().left + parseFloat(hollow.left) + parseFloat(hollow.width) / 2 - runX,
+            parseFloat(hollow.top) + parseFloat(hollow.height) / 2] };
+      })()`);
+      const rows = ["idle", "idle", "idle", "idle", "error", "live"].map(state => [state, "8px", "8px", 13, 13, true]);
+      assert.deepEqual(nodes, { rows, face: [16, 13], hollow: ["10px", "border-box", "1px", true, 13, 10] },
+        "the four neutral, failed, running and hollow nodes share the trail and face axis");
+      const clip = await evaluate(`(() => {
+        const root = ${root}, run = root.querySelector('.cb-work-run').getBoundingClientRect();
+        return { x: Math.floor(run.x), y: Math.floor(run.y), width: 240, height: Math.ceil(run.height) + 2, scale: 1 };
+      })()`);
+      await capture(`a2-step-nodes-${dark ? "dark" : "light"}`, clip);
+    }
+  }
 
   await dimensions(1000);
   const filler = prefix => Array.from({ length: 44 }, (_, i) => text(`${prefix}-${i}`, `Report note ${i}`));

@@ -624,11 +624,15 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         frame(3, [['add', 'tool.5', 'main', 'answer', tool(5)]]);
         await draw();
         const pinned = oldHead.checkVisibility() && oldHead.getAttribute('aria-expanded') === 'true';
-        return { titles, copies, older, pinned, typography, closed };
+        const dot = getComputedStyle(oldHead, '::before');
+        const thoughtX = oldHead.getBoundingClientRect().left - oldHead.closest('.cb-work-run').getBoundingClientRect().left;
+        const marker = [dot.width, dot.height, thoughtX + parseFloat(dot.left) + parseFloat(dot.width) / 2,
+          parseFloat(dot.top) + parseFloat(dot.height) / 2];
+        return { titles, copies, older, pinned, typography, closed, marker };
       } finally { tsp.dispose(); host.remove(); }
     })()`);
     assert.deepEqual(result, { titles: ["First", "Second", "Third"], copies: 1, older: "4 earlier steps", pinned: true,
-      typography: ["600", "normal", true], closed: true },
+      typography: ["600", "normal", true], closed: true, marker: ["8px", "8px", 13, 10] },
       `${width}px: each thought heading takes one work slot and an opened step stays visible`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
