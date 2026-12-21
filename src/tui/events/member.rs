@@ -550,7 +550,7 @@ impl App {
             && !is_error
             && !self.waiting
             && !self.paused
-            && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || stale)
+            && ((compacts(self.agents[i].context, w, TURN_COMPACT_AT) && above_floor(self.agents[i].context, self.agents[i].floor)) || stale)
             && !self.works_on(&name)
             && let Err(e) = self.agents[i].compact_automatically()
         {
@@ -569,6 +569,7 @@ impl App {
             && self.agents[i].harness.features().idle_compaction
             && ttl > IDLE_MARGIN * 2
             && self.agents[i].context >= IDLE_COMPACT_AT
+            && above_floor(self.agents[i].context, self.agents[i].floor)
         {
             let who = name.clone();
             let _ = thread::Builder::new().name("idle".into()).spawn(move || {
@@ -710,6 +711,8 @@ impl App {
         // With no count of it (Claude Code's own), unknown until
         // that reply: the old size would compact it again
         self.agents[i].context = after;
+        // its next reply gives its floor
+        self.agents[i].floor_due = true;
         if self.agents[i].harness.features().records_requests {
             // The compacted conversation does not reuse the old prefix.
             self.agents[i].cache = None;

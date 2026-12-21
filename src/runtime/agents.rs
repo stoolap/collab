@@ -579,6 +579,12 @@ pub struct Agent {
     /// none did: Claude Code compacts by it, where a turn's end gives the
     /// model's largest.
     pub told_window: u64,
+    /// Its floor: the context of its first reply after its last compaction,
+    /// the summary and the fixed part (system prompt, tools), which a
+    /// compaction does not make smaller. None until one is seen; due from
+    /// a compaction until its next reply gives it.
+    pub floor: Option<u64>,
+    pub floor_due: bool,
     /// Its context at each turn's end since collab started, the last
     /// CONTEXTS of them: a compaction is a drop.
     pub contexts: Vec<u64>,
@@ -809,6 +815,8 @@ impl Agent {
             context: 0,
             window: 0,
             told_window: 0,
+            floor: None,
+            floor_due: false,
             contexts: Vec::new(),
             cache: None,
             jobs: Vec::new(),
@@ -1251,6 +1259,7 @@ impl Agent {
         self.cache = None;
         // the new conversation's size is unknown until it reports one
         self.context = 0;
+        (self.floor, self.floor_due) = (None, false);
         self.compact_due = false;
         self.context_due = false;
         self.turns.clear();

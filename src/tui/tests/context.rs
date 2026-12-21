@@ -451,6 +451,49 @@ fn an_idle_member_is_compacted_before_its_cache_ends_and_a_stale_prompt_at_its_t
 }
 
 #[test]
+fn collab_compacts_on_its_own_only_a_context_well_above_its_floor() {
+    let mut app = App::offline(&["alice"]);
+    // here no process takes the /compact: trying it is the error
+    let tried = |app: &App| app.entries.iter().filter(|e| e.text.contains("could not reach @alice")).count();
+    let at = Instant::now();
+    app.agents[0].status = Status::Idle;
+    app.agents[0].cache = Some((at, Duration::from_secs(3600)));
+    // its first reply after a compaction gives its floor; later ones do not
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 160_000, after: 30_000, summary: None });
+    app.agent_event(0, AgentEvent::Context(90_000, Some(Duration::from_secs(3600))));
+    app.agent_event(0, AgentEvent::Context(95_000, None));
+    assert_eq!(app.agents[0].floor, Some(90_000));
+    // idle near its cache's end at 95k: a summary would save 5k, so none
+    app.agents[0].status = Status::Idle;
+    let at = app.agents[0].cache.unwrap().0;
+    app.handle(Ev::Idle("alice".into(), at));
+    assert_eq!(tried(&app), 0);
+    // at a turn's end with no task: none at 95k, one at 160k
+    let end = |app: &mut App, context| {
+        app.agents[0].status = Status::Working;
+        app.agents[0].context = context;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 1_000_000, error: String::new(), retry: Never });
+    };
+    end(&mut app, 95_000);
+    assert_eq!(tried(&app), 0);
+    end(&mut app, 160_000);
+    assert_eq!(tried(&app), 1);
+    // with no floor known, as before: idle at 50k compacts
+    app.agents[0].floor = None;
+    app.agents[0].context = IDLE_COMPACT_AT;
+    let at = app.agents[0].cache.unwrap().0;
+    app.handle(Ev::Idle("alice".into(), at));
+    assert_eq!(tried(&app), 2);
+    // the person's /compact compacts whatever the floor
+    app.agents[0].floor = Some(90_000);
+    app.agents[0].context = 91_000;
+    app.agents[0].status = Status::Idle;
+    app.submit("/compact @alice");
+    assert_eq!(tried(&app), 3);
+    assert!(above_floor(110_000, Some(90_000)) && !above_floor(109_999, Some(90_000)) && above_floor(1, None));
+}
+
+#[test]
 fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
     // a 1M window: 100k, not 500k
     assert!(!compacts(99_999, 1_000_000, COMPACT_AT));

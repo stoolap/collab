@@ -333,6 +333,7 @@ impl App {
                     && self.agents[i].status == Status::Idle
                     && self.agents[i].cache.is_some_and(|(t, _)| t == at)
                     && self.agents[i].context >= IDLE_COMPACT_AT
+                    && above_floor(self.agents[i].context, self.agents[i].floor)
                     && !self.waiting
                     && !self.paused
                     && !self.works_on(&name)
@@ -837,6 +838,9 @@ impl App {
             AgentEvent::Context(tokens, ttl) => {
                 let a = &mut self.agents[i];
                 a.context = tokens;
+                if a.floor_due {
+                    (a.floor, a.floor_due) = (Some(tokens), false);
+                }
                 // a reply that only read the cache keeps it as long again
                 let ttl = if a.harness.features().records_requests { ttl } else { ttl.or(a.cache.map(|c| c.1)) };
                 a.cache = ttl.map(|ttl| (Instant::now(), ttl));

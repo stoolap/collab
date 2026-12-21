@@ -94,6 +94,20 @@ pub(super) fn compacts(context: u64, window: u64, at: u64) -> bool {
     context >= at.min(window / 2)
 }
 
+/// How far above its floor (`Agent::floor`) a member's context must be for
+/// collab to compact it on its own. From `turns` since 2026-12-20 12:00:
+/// a compaction cost $0.11 (claude, opus) to $0.31 (fable, short summary),
+/// with 49 to 77 requests to the next one, and a cached read cost about
+/// $0.5 per million tokens. 20k fewer tokens on each of 49 requests save
+/// $0.49, more than the dearest compaction.
+pub(super) const FLOOR_MARGIN: u64 = 20_000;
+
+/// Whether a compaction collab asks for itself makes `context` smaller by
+/// FLOOR_MARGIN; with no floor known, it is taken to.
+pub(super) fn above_floor(context: u64, floor: Option<u64>) -> bool {
+    floor.is_none_or(|f| context >= f + FLOOR_MARGIN)
+}
+
 /// The context past which a member whose branch just merged is compacted.
 pub(super) const COMPACT_AT: u64 = 100_000;
 
@@ -113,7 +127,12 @@ pub(super) fn contexts_summary(charted: &[&Agent]) -> (String, bool) {
     let marked = manual.len() < charted.len();
     let mut summary = "context at each turn's end".to_owned();
     if marked {
-        summary.push_str(&format!("; a merge compacts past {}K, a turn with no task past {}K", COMPACT_AT / 1000, TURN_COMPACT_AT / 1000));
+        summary.push_str(&format!(
+            "; a merge compacts past {}K, a turn with no task past {}K; each only {}K above the size after a compaction",
+            COMPACT_AT / 1000,
+            TURN_COMPACT_AT / 1000,
+            FLOOR_MARGIN / 1000
+        ));
     }
     if !manual.is_empty() {
         summary.push_str(&format!("; {NO_AUTO_COMPACT} {}", manual.join(", ")));

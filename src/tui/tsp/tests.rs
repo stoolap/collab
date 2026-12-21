@@ -3419,7 +3419,10 @@ fn spend_thresholds_include_antigravity_context_history() {
         ])
     );
     assert_eq!(all["marks"][0]["value"], 100.0);
-    assert_eq!(all["summary"], "context at each turn's end; a merge compacts past 100K, a turn with no task past 150K");
+    assert_eq!(
+        all["summary"],
+        "context at each turn's end; a merge compacts past 100K, a turn with no task past 150K; each only 20K above the size after a compaction"
+    );
     assert_eq!(nodes.iter().filter(|n| n["p"]["key"].as_str().is_some_and(|k| k.starts_with("contexts"))).count(), 1);
 
     // the terminal: the same words once, a legend, and one plot with a dot color a member
@@ -3427,7 +3430,7 @@ fn spend_thresholds_include_antigravity_context_history() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = super::super::buffer_text(term.backend().buffer(), false);
     assert_eq!(s.matches("context at each turn's end").count(), 1, "{s}");
-    assert!(s.contains("a merge compacts past 100K, a turn with no task past 150K") && !s.contains("collab does not auto-compact"), "{s}");
+    assert!(s.contains("each only 20K above the size after a compaction") && !s.contains("collab does not auto-compact"), "{s}");
     assert!(s.contains("● @alice 30K  ● @olga 80K  ● @gemini 20K"), "{s}");
     assert!(s.contains("120K ") && s.contains("100K ") && s.contains("┄") && s.contains("  0K "), "{s}");
     let dots: std::collections::HashSet<_> = term.backend().buffer().content.iter().filter(|c| c.symbol() == "•").map(|c| c.fg).collect();
