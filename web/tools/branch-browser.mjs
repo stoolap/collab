@@ -107,6 +107,39 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   console.log("Chromium: screen picker containment, Branch split, drag, reset, row selection and keyboard scrolling passed");
 }
 
+function narrowBranchRecording(recording) {
+  // The producer uses these split properties when the surface reports fewer than 110 columns.
+  return Buffer.from(recording.toString().replace(/(\x1b_tsp;f;)([^\x1b]+)(\x1b\\)/, (_, start, json, end) => {
+    const frame = JSON.parse(json);
+    const layer = frame.ops.find(([op, id]) => op === "add" && id === "layer")[4];
+    const branch = layer.c.find(node => node.id === "layer.branch-screen");
+    const split = branch.c.find(node => node.id.endsWith(".branch-split"));
+    Object.assign(split.p, { dir: "col", min: ["5lines", "3lines"] });
+    return start + JSON.stringify(frame) + end;
+  }));
+}
+
+async function verifyNarrowCommitFacts(row) {
+  const facts = await row.evaluate(el => {
+    const list = el.closest(".cb-picker-scroll").getBoundingClientRect();
+    return [...el.querySelectorAll(".cb-picker-fact")].map(fact => {
+      const text = fact.textContent;
+      const range = document.createRange();
+      range.setStart(fact.firstChild, 0);
+      // A long task suffix may be ellipsized; the member must fit.
+      range.setEnd(fact.firstChild, text.split(" · ")[0].length);
+      const box = fact.getBoundingClientRect();
+      return { text, fits: box.width > 0 && range.getBoundingClientRect().right <= box.right + 0.5
+        && box.left >= Math.max(0, list.left) && box.right <= Math.min(innerWidth, list.right)
+        && box.top >= Math.max(0, list.top) && box.bottom <= Math.min(innerHeight, list.bottom) };
+    });
+  });
+  assert.equal(facts.length, 3);
+  assert.match(facts[1].text, /^@alice\b/);
+  assert.ok(facts[2].text);
+  assert.ok(facts.every(fact => fact.fits), `short SHA, member and age fit on screen: ${JSON.stringify(facts)}`);
+}
+
 export async function verifyCommitIds(base, browser, corpus, shots) {
   const { withScene } = await import("./today-browser.mjs");
   await mkdir(shots, { recursive: true });
@@ -123,7 +156,7 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
       Object.defineProperty(navigator, "clipboard", { value: { async writeText(text) { window.clipboardWrites.push(text); } } });
     });
     try {
-      await withScene(browser, base, recording, async (_, reader) => {
+      await withScene(browser, base, narrow ? narrowBranchRecording(recording) : recording, async (_, reader) => {
         const list = reader.locator('[data-role="collab.branch"]');
         const row = list.getByRole("option").filter({ hasText: short });
         const chip = reader.getByRole("button", { name: "Copy commit id" });
@@ -131,25 +164,8 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
         assert.equal(await chip.getAttribute("title"), "Copy commit id");
         assert.equal(await row.getAttribute("title"), short);
         assert.equal(await row.locator(".cb-picker-fact.c0").textContent(), short);
+        if (narrow) await verifyNarrowCommitFacts(row);
         await page.screenshot({ path: join(shots, `branch-commit-${variant}.png`) });
-        if (narrow) {
-          const facts = await row.evaluate(el => {
-            const { right } = el.getBoundingClientRect();
-            return [...el.querySelectorAll(".cb-picker-fact")].map(fact => {
-              const text = fact.textContent;
-              const range = document.createRange();
-              range.setStart(fact.firstChild, 0);
-              // A long task suffix may be ellipsized; the member must fit.
-              range.setEnd(fact.firstChild, text.split(" · ")[0].length);
-              const box = fact.getBoundingClientRect();
-              return { text, fits: box.width > 0 && range.getBoundingClientRect().right <= box.right + 0.5 && box.right <= right };
-            });
-          });
-          assert.equal(facts.length, 3);
-          assert.match(facts[1].text, /^@alice\b/);
-          assert.ok(facts[2].text);
-          assert.ok(facts.every(fact => fact.fits), `short SHA, member and age fit: ${JSON.stringify(facts)}`);
-        }
         if (narrow) {
           await list.getByRole("option").filter({ hasText: "bc13de45" }).click();
           assert.deepEqual(selections, ["c:bc13de45"], "a narrow commit row sends the same selection");
@@ -170,7 +186,13 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
           await page.keyboard.press("Tab");
           assert.ok(await chip.evaluate(el => el === el.getRootNode().activeElement));
           await page.keyboard.press("Enter");
-        } else await chip.click();
+        } else {
+          if (narrow) assert.ok(await chip.evaluate(el => {
+            const { left, right, top, bottom } = el.getBoundingClientRect();
+            return left >= 0 && right <= innerWidth && top >= 0 && bottom <= innerHeight && right > left && bottom > top;
+          }), "the copy button is already inside the narrow viewport");
+          await chip.click();
+        }
         const notice = reader.locator(".cb-notice-copy");
         await notice.waitFor();
         assert.deepEqual(await page.evaluate(() => window.clipboardWrites), [full]);
@@ -179,6 +201,7 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
           const { x, y, width, height } = el.getBoundingClientRect();
           return el.contains(el.getRootNode().elementFromPoint(x + width / 2, y + height / 2));
         }), "the copy card is above the open Branch screen");
+        if (narrow) await verifyNarrowCommitFacts(row);
         await page.screenshot({ path: join(shots, `branch-commit-copied-${variant}.png`) });
         await ime.evaluate(el => el.focus());
         await page.keyboard.type("BC13");
