@@ -54,6 +54,7 @@ pub(super) enum Input<'a> {
     Page {
         inbox: &'a WebScreenInbox,
         stop: &'a AtomicBool,
+        pending: Option<&'a dyn Fn() -> io::Result<()>>,
     },
 }
 
@@ -83,7 +84,10 @@ impl Input<'_> {
                 None => (terminal.setup)(),
             },
             Self::Values { decisions, .. } => decisions.setup.take().ok_or_else(|| NeedsDecision::Setup.error()),
-            Self::Page { inbox, stop } => setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup").with_project(&paths.root)),
+            Self::Page { inbox, stop, pending } => {
+                pending.map_or(Ok(()), |notify| notify())?;
+                setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup").with_project(&paths.root))
+            }
         }
     }
 
@@ -102,7 +106,10 @@ impl Input<'_> {
                 let choice = decisions.first_commit.ok_or_else(|| NeedsDecision::FirstCommit(missing).error())?;
                 nocommit::apply(paths, missing, choice, stop)
             }
-            Self::Page { inbox, stop } => nocommit::show(paths, missing, StartScreen::page(inbox, stop, "collab", "start.first-commit")),
+            Self::Page { inbox, stop, pending } => {
+                pending.map_or(Ok(()), |notify| notify())?;
+                nocommit::show(paths, missing, StartScreen::page(inbox, stop, "collab", "start.first-commit"))
+            }
         }
     }
 
@@ -121,7 +128,10 @@ impl Input<'_> {
                 Some(choice) => trust::apply(paths, choice),
                 None => Err(NeedsDecision::Trust(Box::new(review)).error()),
             },
-            Self::Page { inbox, stop } => trust::show(paths, review, StartScreen::page(inbox, stop, "collab", "start.trust").with_project(&paths.root)),
+            Self::Page { inbox, stop, pending } => {
+                pending.map_or(Ok(()), |notify| notify())?;
+                trust::show(paths, review, StartScreen::page(inbox, stop, "collab", "start.trust").with_project(&paths.root))
+            }
         }
     }
 

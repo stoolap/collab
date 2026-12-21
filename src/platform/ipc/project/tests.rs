@@ -40,7 +40,7 @@ fn file(request: u64, body: Vec<u8>) -> Message {
 fn every_kind_and_body_comes_back_and_each_cut_is_an_error() {
     let queue = Queue::default();
     let sent: Vec<_> = (0..=255).filter_map(Kind::read).filter(|kind| !matches!(kind, Kind::Request | Kind::Reply)).collect();
-    assert_eq!(sent.len(), 13);
+    assert_eq!(sent.len(), 15);
     for &kind in &sent {
         if matches!(kind, Kind::Frame | Kind::Input) {
             queue.send_screen(kind, 7, vec![0, 255, 10], Duration::ZERO).unwrap();
@@ -67,6 +67,20 @@ fn every_kind_and_body_comes_back_and_each_cut_is_an_error() {
             Err(e) => assert!(!whole && e.kind() == io::ErrorKind::UnexpectedEof, "{cut}: {e}"),
         }
     }
+}
+
+#[test]
+fn a_full_control_queue_keeps_the_newest_page_closure() {
+    let queue = Queue::default();
+    for _ in 0..CONTROLS {
+        queue.send(Record::new(Kind::FilesEnded, 0, vec![0])).unwrap();
+    }
+    for page in [1, 3, 2] {
+        queue.send(Record::new(Kind::PageEnded, page, Vec::new())).unwrap();
+    }
+    let got = records(&written(&queue));
+    assert_eq!(got[0], Record::new(Kind::PageEnded, 3, Vec::new()));
+    assert_eq!(got.len(), CONTROLS + 1);
 }
 
 #[cfg(unix)]

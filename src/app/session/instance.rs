@@ -392,6 +392,8 @@ pub enum Screen<'a> {
     /// decision. Attach through `Prepared::control` from another thread;
     /// `Control::stop` cancels a decision that waits.
     Page,
+    /// A local page whose owner must reveal it when a decision is needed.
+    LocalPage(&'a dyn Fn() -> io::Result<()>),
 }
 
 /// The group's inputs, before its start.
@@ -492,7 +494,8 @@ impl Prepared {
         let stop = &control.0.stop;
         let input = match screen {
             Screen::Plain(decisions) => decisions::Input::Values { decisions, stop },
-            Screen::Page => decisions::Input::Page { inbox: &control.0.inbox, stop },
+            Screen::Page => decisions::Input::Page { inbox: &control.0.inbox, stop, pending: None },
+            Screen::LocalPage(pending) => decisions::Input::Page { inbox: &control.0.inbox, stop, pending: Some(pending) },
         };
         let started =
             control.runtime(|| begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control)).map_err(|error| {

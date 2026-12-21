@@ -56,14 +56,36 @@ pub enum Kind {
     /// Intent after cleanup: one byte (0 = stop, 1 = restart). The owner
     /// must also see a successful process exit before it acts on this record.
     Outcome,
+    /// Empty. The first local startup decision needs the project window.
+    StartupPending,
+    /// Empty. The child ended this page, not the project.
+    PageEnded,
 }
 
 impl Kind {
     fn read(byte: u8) -> Option<Self> {
         use Kind::*;
-        [Attach, Detach, Input, Credit, Request, CancelRequest, Stop, ForceStop, Running, Frame, Reply, FilesEnded, Status, TaskFinished, Outcome]
-            .into_iter()
-            .find(|kind| *kind as u8 == byte)
+        [
+            Attach,
+            Detach,
+            Input,
+            Credit,
+            Request,
+            CancelRequest,
+            Stop,
+            ForceStop,
+            Running,
+            Frame,
+            Reply,
+            FilesEnded,
+            Status,
+            TaskFinished,
+            Outcome,
+            StartupPending,
+            PageEnded,
+        ]
+        .into_iter()
+        .find(|kind| *kind as u8 == byte)
     }
 
     fn limit(self) -> usize {
@@ -217,6 +239,7 @@ struct State {
     control: VecDeque<Record>,
     status: Option<Record>,
     credit: Option<Record>,
+    page_ended: Option<Record>,
     screen: VecDeque<Record>,
     screen_bytes: usize,
     /// Pages up to this one send no more frames or input.
@@ -250,6 +273,12 @@ impl Queue {
         match record.kind {
             Kind::Status => state.status = Some(record),
             Kind::Credit => state.credit = Some(record),
+            Kind::PageEnded => {
+                // The newest page has the only closure the desktop can still need.
+                if state.page_ended.as_ref().is_none_or(|old| old.page < record.page) {
+                    state.page_ended = Some(record);
+                }
+            }
             Kind::TaskFinished if state.control.len() >= NOTICES => return Err(io::ErrorKind::WouldBlock.into()),
             _ if state.control.len() == CONTROLS => {
                 drop(state);
@@ -369,7 +398,7 @@ impl Queue {
                 return None;
             }
             let s = &mut *state;
-            let record = s.control.pop_front().or_else(|| s.status.take()).or_else(|| s.credit.take()).or_else(|| {
+            let record = s.page_ended.take().or_else(|| s.control.pop_front()).or_else(|| s.status.take()).or_else(|| s.credit.take()).or_else(|| {
                 let record = s.screen.pop_front()?;
                 s.screen_bytes -= record.body.len();
                 Some(record)

@@ -6,12 +6,16 @@ use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 
+use collab::platform::ipc::project::Queue;
 use collab::web::{FileOperation, FileReply, ProjectFiles};
 use serde::Serialize;
 use tauri::http::{HeaderMap, Method, Request, Response};
 use tauri::{Manager, UriSchemeContext, UriSchemeResponder, Url, WebviewWindow, Wry};
 
 use crate::transport::{APP_ORIGIN, Transport, authorize};
+
+mod pipe;
+pub(crate) use pipe::{child_reply, connected_child};
 
 const VERSION: &str = "x-collab-version";
 
@@ -47,6 +51,7 @@ pub(crate) struct State {
     pub(crate) service: Option<Arc<ProjectFiles>>,
     slots: [Slot; 4],
     pub(crate) canceled: Canceled,
+    pipe: pipe::Slots,
 }
 
 impl State {
@@ -56,6 +61,8 @@ impl State {
 
     pub(crate) fn retire(&mut self) {
         self.cancel_all();
+        self.pipe.cancel_all(None, &mut self.canceled);
+        self.pipe = pipe::Slots::default();
         for slot in &mut self.slots {
             slot.last = 0;
         }
@@ -65,6 +72,10 @@ impl State {
         for slot in &mut self.slots {
             slot.cancel(&mut self.canceled);
         }
+    }
+
+    pub(crate) fn cancel_child(&mut self, out: &Queue) {
+        self.pipe.cancel_all(Some(out), &mut self.canceled);
     }
 }
 
@@ -138,6 +149,9 @@ pub(crate) fn receive(context: UriSchemeContext<'_, Wry>, request: Request<Vec<u
         return fail(responder, 403, "forbidden");
     };
     let transport = &workspace.transport;
+    if workspace.process {
+        return pipe::send(transport, index, Stamp { page, request: sequence }, op, request.into_body(), responder);
+    }
     let mut current = transport.lock();
     let Some(service) = current.files.service.as_ref().filter(|_| current.live(page)).cloned() else { return fail(responder, 403, "forbidden") };
     if request.body().is_empty() || request.body().len() > op.request_limit() {
@@ -237,7 +251,7 @@ fn fail(responder: Responder, status: u16, reason: &'static str) {
     respond(responder, status, "application/json", None, format!(r#"{{"error":"{reason}"}}"#).into_bytes());
 }
 
-fn respond(responder: Responder, status: u16, mime: &'static str, version: Option<String>, body: Vec<u8>) {
+fn respond(responder: Responder, status: u16, mime: &str, version: Option<String>, body: Vec<u8>) {
     let mut response = Response::builder()
         .status(status)
         .header("Access-Control-Allow-Origin", APP_ORIGIN)
@@ -260,6 +274,10 @@ fn respond(responder: Responder, status: u16, mime: &'static str, version: Optio
 pub(crate) fn file_cancel(window: WebviewWindow, id: u64, sequence: u64, path: &str) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
     let (index, _) = route(path, false).ok_or("Unknown file operation")?;
+    if workspace.process {
+        pipe::cancel(&workspace.transport, index, Stamp { page: id, request: sequence });
+        return Ok(());
+    }
     let mut current = workspace.transport.lock();
     if current.live(id) {
         let files = &mut current.files;

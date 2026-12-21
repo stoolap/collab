@@ -4,8 +4,10 @@ use std::collections::{HashMap, hash_map::Entry};
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::{Duration, Instant};
 
-use tauri::ipc::{Channel, InvokeBody, Request};
+use collab::platform::ipc::project::{Kind, Queue, Record};
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tern_sdk::term::Terminal;
@@ -15,6 +17,7 @@ use crate::terminal::{ChannelTerminal, Peer, Wake};
 use crate::{files, lifecycle::Lifecycle, projects, recent};
 
 const CLOSED: &str = "Desktop terminal is closed";
+const RELOAD: &str = "Reload project page";
 pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sync>;
 
 #[derive(Default)]
@@ -24,6 +27,7 @@ pub(crate) struct Workspace {
     pub(crate) lifecycle: Lifecycle,
     pub(crate) transport: Arc<Transport>,
     recent: Option<Arc<RecentPage>>,
+    pub(crate) process: bool,
 }
 
 #[derive(Default)]
@@ -57,10 +61,21 @@ pub(crate) struct Current {
     connection: Option<Connection>,
     abandoned_bytes: usize,
     pub(crate) files: files::State,
+    pub(crate) child: Option<Queue>,
+    pub(crate) running: bool,
+    remote: Option<RemotePage>,
+    suspended: bool,
+    page_ends: PageEnds,
 }
 
 impl Current {
     fn retire(&mut self) {
+        if self.remote.take().is_some()
+            && let Some(out) = &self.child
+        {
+            out.retire(self.id);
+            let _ = out.send(Record::new(Kind::Detach, self.id, Vec::new()));
+        }
         self.files.retire();
         if let Some(connection) = self.connection.take() {
             self.abandoned_bytes = self.abandoned_bytes.saturating_add(connection.peer.close());
@@ -68,9 +83,66 @@ impl Current {
     }
 
     pub(crate) fn live(&self, id: u64) -> bool {
-        self.id == id && self.connection.as_ref().is_some_and(|connection| connection.pending.is_none() && connection.peer.is_open())
+        self.id == id
+            && (self.remote.as_ref().is_some_and(|page| page.attached)
+                || self.connection.as_ref().is_some_and(|connection| connection.pending.is_none() && connection.peer.is_open()))
+    }
+
+    fn frame_channel(&mut self, id: u64) -> Option<Channel> {
+        if !self.live(id) {
+            return None;
+        }
+        let page = self.remote.as_mut()?;
+        if page.deadline.is_some_and(|end| Instant::now() >= end) {
+            self.retire();
+            return None;
+        }
+        page.deadline.get_or_insert_with(|| Instant::now() + DELIVERY);
+        page.sent += 1;
+        Some(page.channel.clone())
+    }
+
+    fn page_ended(&mut self, id: u64) -> Option<Channel> {
+        if self.id != id || self.suspended {
+            return None;
+        }
+        self.page_ends.record(id, Instant::now());
+        let channel = self.remote.as_ref()?.channel.clone();
+        self.retire();
+        Some(channel)
     }
 }
+
+#[derive(Default)]
+struct PageEnds {
+    last: Option<(u64, Instant)>,
+    consecutive: u8,
+}
+
+impl PageEnds {
+    fn record(&mut self, id: u64, now: Instant) {
+        if self.last.is_some_and(|(last, _)| last >= id) {
+            return;
+        }
+        self.consecutive = if self.last.is_some_and(|(_, at)| now.duration_since(at) < 2 * DELIVERY) { self.consecutive + 1 } else { 1 };
+        self.last = Some((id, now));
+    }
+
+    fn needs_reload(&self) -> bool {
+        self.consecutive >= 3
+    }
+}
+
+struct RemotePage {
+    channel: Channel,
+    stopped: Channel<()>,
+    attached: bool,
+    credited: u64,
+    sent: u64,
+    deadline: Option<Instant>,
+}
+
+const DELIVERY: Duration = Duration::from_secs(5);
 
 struct Connection {
     peer: Arc<Peer>,
@@ -147,13 +219,25 @@ fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static s
 fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
     let workspace = authorize(&window)?;
     let transport = &workspace.transport;
-    if transport.attach.is_none() {
+    if transport.attach.is_none() && !workspace.process {
         return Err(CLOSED.into());
     }
     let mut state = transport.lock();
     // A late connect from the old page must not retire the new connection.
     if generation.unwrap_or("0").parse() != Ok(state.generation) {
         return Err(CLOSED.into());
+    }
+    if workspace.process {
+        if state.page_ends.needs_reload() {
+            return Err(RELOAD.into());
+        }
+        if state.suspended || state.child.is_none() {
+            return Err(CLOSED.into());
+        }
+        state.retire();
+        state.id += 1;
+        state.remote = Some(RemotePage { channel, stopped: attachment_stopped, attached: false, credited: 0, sent: 0, deadline: None });
+        return Ok(files::connected_child(state.id));
     }
     let (peer, terminal, wake) = Peer::new(channel).map_err(|err| err.to_string())?;
     state.retire();
@@ -171,6 +255,24 @@ fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'s
     let mut state = transport.lock();
     if id != Some(state.id) {
         return Err(CLOSED);
+    }
+    if workspace.process {
+        let out = state.child.clone().ok_or(CLOSED)?;
+        let id = state.id;
+        let page = state.remote.as_mut().ok_or(CLOSED)?;
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        if !page.attached {
+            out.send(Record::new(Kind::Attach, id, Vec::new())).map_err(|_| CLOSED)?;
+            page.attached = true;
+        }
+        // The WebView has a bounded input queue. Never wait on the app thread.
+        if out.send_screen(Kind::Input, id, bytes.to_vec(), Duration::ZERO).is_err() {
+            state.retire();
+            return Err(CLOSED);
+        }
+        return Ok(());
     }
     let connection = state.connection.as_mut().ok_or(CLOSED)?;
     if !connection.peer.receive(bytes) {
@@ -191,7 +293,24 @@ fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'s
 #[tauri::command]
 fn terminal_ack(window: WebviewWindow, id: u64, count: u64) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
-    let state = workspace.transport.lock();
+    let mut state = workspace.transport.lock();
+    if workspace.process {
+        if id != state.id {
+            return Err(CLOSED);
+        }
+        let out = state.child.clone().ok_or(CLOSED)?;
+        let page = state.remote.as_mut().ok_or(CLOSED)?;
+        if count < page.credited || count > page.sent || page.deadline.is_some_and(|end| Instant::now() >= end) {
+            state.retire();
+            return Err(CLOSED);
+        }
+        if count != page.credited {
+            page.credited = count;
+            page.deadline = (page.sent != count).then(|| Instant::now() + DELIVERY);
+            out.send(Record::new(Kind::Credit, id, count.to_le_bytes().to_vec())).map_err(|_| CLOSED)?;
+        }
+        return Ok(());
+    }
     if id == state.id && state.connection.as_ref().is_some_and(|connection| connection.peer.acknowledge(count)) { Ok(()) } else { Err(CLOSED) }
 }
 
@@ -209,14 +328,64 @@ pub(crate) fn file_event(window: &WebviewWindow, event: collab::app::FileEvent) 
     let Some(workspace) = workspace(window) else { return };
     let channel = {
         let mut current = workspace.transport.lock();
-        current.files.cancel_all();
+        if let Some(out) = current.child.clone() {
+            current.files.cancel_child(&out);
+        } else {
+            current.files.cancel_all();
+        }
         if matches!(event, collab::app::FileEvent::Close) {
             current.files.service = None;
+            current.running = false;
         }
-        current.connection.as_ref().map(|connection| connection.attachment_stopped.clone())
+        current.remote.as_ref().map(|page| page.stopped.clone()).or_else(|| current.connection.as_ref().map(|connection| connection.attachment_stopped.clone()))
     };
     if let Some(channel) = channel {
         let _ = channel.send(());
+    }
+}
+
+pub(crate) fn install_child(window: &WebviewWindow, child: Option<Queue>) {
+    if let Some(workspace) = workspace(window) {
+        let mut current = workspace.transport.lock();
+        current.retire();
+        current.running = false;
+        current.child = child;
+    }
+}
+
+pub(crate) fn child_ready(window: &WebviewWindow) {
+    if let Some(workspace) = workspace(window) {
+        workspace.transport.lock().running = true;
+    }
+}
+
+pub(crate) fn suspend(window: &WebviewWindow, suspended: bool) {
+    if let Some(workspace) = workspace(window).filter(|workspace| workspace.process) {
+        let mut current = workspace.transport.lock();
+        current.suspended = suspended;
+        if suspended {
+            current.retire();
+        }
+    }
+}
+
+pub(crate) fn frame(window: &WebviewWindow, record: Record) {
+    let Some(workspace) = workspace(window) else { return };
+    let channel = workspace.transport.lock().frame_channel(record.page);
+    let Some(channel) = channel else { return };
+    if channel.send(InvokeResponseBody::Raw(record.body)).is_err() {
+        let mut current = workspace.transport.lock();
+        if current.id == record.page {
+            current.retire();
+        }
+    }
+}
+
+pub(crate) fn page_ended(window: &WebviewWindow, id: u64) {
+    let Some(workspace) = workspace(window) else { return };
+    let channel = workspace.transport.lock().page_ended(id);
+    if let Some(channel) = channel {
+        let _ = channel.send(InvokeResponseBody::Raw(Vec::new()));
     }
 }
 
@@ -463,15 +632,27 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         ])
 }
 
+#[cfg(all(test, target_os = "linux"))]
 pub fn project_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, lifecycle, attach, None)
+    window_for(app, label, lifecycle, attach, None, false)
+}
+
+pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle) -> tauri::Result<WebviewWindow> {
+    window_for(app, label, lifecycle, None, None, true)
 }
 
 pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, Lifecycle::default(), None, Some(RecentPage::default()))
+    window_for(app, label, Lifecycle::default(), None, Some(RecentPage::default()), false)
 }
 
-fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>, recent: Option<RecentPage>) -> tauri::Result<WebviewWindow> {
+fn window_for(
+    app: &impl Manager<Wry>,
+    label: &str,
+    lifecycle: Lifecycle,
+    attach: Option<Attach>,
+    recent: Option<RecentPage>,
+    process: bool,
+) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
     if recent.is_some() {
@@ -480,7 +661,8 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach
     #[cfg(target_os = "macos")]
     let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
-    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::new(Transport { attach, current: Mutex::default() }), recent: recent.map(Arc::new) });
+    let workspace =
+        Arc::new(Workspace { lifecycle, transport: Arc::new(Transport { attach, current: Mutex::default() }), recent: recent.map(Arc::new), process });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
     {
@@ -497,7 +679,11 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_page_load(move |_window, payload| {
             if payload.event() == PageLoadEvent::Started {
-                workspace.transport.lock().retire();
+                {
+                    let mut current = workspace.transport.lock();
+                    current.retire();
+                    current.page_ends = PageEnds::default();
+                }
                 if let Some(recent) = &workspace.recent {
                     *recent.updates() = RecentUpdates::default();
                 }
@@ -526,6 +712,37 @@ mod webview_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_child_page_closure_cannot_end_its_replacement_or_deliver_more_frames() {
+        let page = || RemotePage { channel: Channel::new(|_| Ok(())), stopped: Channel::new(|_| Ok(())), attached: true, credited: 0, sent: 0, deadline: None };
+        let mut current = Current { id: 1, remote: Some(page()), ..Current::default() };
+        assert!(current.frame_channel(1).is_some());
+        assert!(current.page_ended(1).is_some());
+        assert!(current.frame_channel(1).is_none());
+
+        current.id = 2;
+        current.remote = Some(page());
+        assert!(current.page_ended(1).is_none());
+        assert!(current.frame_channel(1).is_none());
+        assert!(current.frame_channel(2).is_some());
+    }
+
+    #[test]
+    fn only_three_distinct_consecutive_page_closures_require_a_reload() {
+        let at = Instant::now();
+        let mut pages = PageEnds::default();
+        pages.record(1, at);
+        pages.record(2, at + DELIVERY);
+        pages.record(1, at + DELIVERY);
+        pages.record(2, at + DELIVERY);
+        assert!(!pages.needs_reload());
+        pages.record(3, at + 3 * DELIVERY);
+        pages.record(4, at + 3 * DELIVERY);
+        assert!(!pages.needs_reload());
+        pages.record(5, at + 3 * DELIVERY);
+        assert!(pages.needs_reload());
+    }
 
     #[test]
     fn only_the_packaged_origin_is_local() {

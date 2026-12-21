@@ -145,16 +145,15 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
 }
 
 fn desktop(dir: &Path, cli: &Path, stage: &str) {
-    assert!(Run::embedded(cli.to_owned()).state());
     let project = dir.join("project");
     let lifecycle = Lifecycle::default();
     let view = lifecycle.clone();
     let app = crate::transport::builder(tauri::Builder::default().any_thread())
         .manage(Projects::default())
         .manage(Notifications::default())
+        .manage(TestCli(cli.to_owned()))
         .setup(move |app| {
-            let attach = view.clone();
-            let window = crate::transport::project_window(app, "main", view.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
+            let window = crate::transport::worker_window(app, "main", view.clone())?;
             view.open(&window, Ok(Some(project.clone())));
             Ok(())
         })
@@ -182,8 +181,8 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
                 if stage == "window-retry" {
                     until(|| lifecycle.lock().phase == Phase::Stopped);
                     let text = serde_json::to_string(&conflict_message(&paths)).unwrap();
-                    page_shows(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent === {text}"));
-                    screenshot(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent === {text}"));
+                    page_shows(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent.includes({text})"));
+                    screenshot(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent.includes({text})"));
                     fs::write(dir.join("desktop-denied"), []).unwrap();
                     until(|| dir.join("retry-desktop").is_file());
                     let ui = app.clone();
@@ -214,6 +213,13 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
                 submit(&window, DESKTOP_POST);
                 until(|| starts(&dir).lines().count() == 1);
                 assert!(history(&cli).contains(DESKTOP_POST));
+                let post = serde_json::to_string(DESKTOP_POST).unwrap();
+                window.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
+                page_shows(
+                    &window,
+                    "worker-reloaded",
+                    &format!("!document.body.dataset.oldPage && document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"),
+                );
                 if stage == "window-first" {
                     check_start_screen(&app, &window, &dir);
                     let before = history(&cli);
@@ -319,11 +325,13 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     start.eval("document.querySelector('button.project-row').click()").unwrap();
     until(|| running.is_visible().unwrap());
     assert!(app.get_webview_window("project-2").is_none(), "the running row opened a duplicate window");
+    let post = serde_json::to_string(DESKTOP_POST).unwrap();
+    page_shows(running, "worker-shown-again", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
 
     start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=stopped]')).click()").unwrap();
     until(|| app.get_webview_window("project-2").is_some());
     let new = app.get_webview_window("project-2").unwrap();
-    page_shows(&new, "startup-from-list", "document.getElementById('project')?.textContent.includes('benchmark fixtures')");
+    page_shows(&new, "startup-from-list", "document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('benchmark fixtures')");
     let new_row =
         "[...document.querySelectorAll('#project-rows li')].find(row => row.querySelector('.project-name')?.textContent.includes('benchmark fixtures'))";
     page_shows(&start, "starting-row", &format!("({new_row})?.querySelector('[data-state=starting]')"));

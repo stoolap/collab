@@ -6,27 +6,29 @@ use super::*;
 #[test]
 fn packaged_cli_uses_platform_specific_candidates() {
     let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("bin");
-    let private = dir.path().join("lib/collab-desktop");
+    let root = dir.path().canonicalize().unwrap();
+    let bin = root.join("bin");
+    let private = root.join("lib/collab-desktop");
     fs::create_dir(&bin).unwrap();
     fs::create_dir_all(&private).unwrap();
     fs::write(bin.join("collab"), []).unwrap();
     fs::write(private.join("collab"), []).unwrap();
 
-    assert_eq!(packaged_cli(&bin, true), None);
-    assert_eq!(packaged_cli(&bin, false), Some(bin.join("../lib/collab-desktop/collab")));
+    assert!(packaged_cli(&bin, "windows").is_err());
+    assert_eq!(packaged_cli(&bin, "linux").unwrap(), private.join("collab"));
 
     let cli = bin.join("collab.exe");
     fs::create_dir(&cli).unwrap();
-    assert_eq!(packaged_cli(&bin, true), None);
+    assert!(packaged_cli(&bin, "windows").is_err());
     fs::remove_dir(&cli).unwrap();
     fs::write(&cli, []).unwrap();
-    assert_eq!(packaged_cli(&bin, true), Some(cli));
+    assert_eq!(packaged_cli(&bin, "windows").unwrap(), cli);
 
     fs::remove_file(private.join("collab")).unwrap();
-    assert_eq!(packaged_cli(&bin, false), Some(bin.join("collab")));
+    assert!(packaged_cli(&bin, "linux").is_err());
+    assert_eq!(packaged_cli(&bin, "macos").unwrap(), bin.join("collab"));
     fs::remove_file(bin.join("collab")).unwrap();
-    assert_eq!(packaged_cli(&bin, false), None);
+    assert!(packaged_cli(&bin, "macos").is_err());
 }
 
 #[test]

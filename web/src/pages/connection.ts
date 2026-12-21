@@ -46,13 +46,14 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
 
   function drawStatus(state: LiveStatus | "checking", text: string) {
     panel.dataset.state = state;
-    const heading = state === "ended" || state === "other-tab";
+    const heading = state === "ended" || state === "other-tab" || state === "reload-page";
     title.hidden = !heading;
     title.textContent = heading ? text : "";
     message.hidden = heading || !text;
     message.textContent = heading ? "" : text;
     hint.hidden = state !== "code" && state !== "expired" && state !== "ended";
-    useHere.hidden = state !== "other-tab";
+    useHere.hidden = state !== "other-tab" && state !== "reload-page";
+    useHere.textContent = state === "reload-page" ? "Reload project page" : "Use it here";
     logo.toggleAttribute("data-loop", state === "connecting" || state === "retrying");
     logo.toggleAttribute("data-turn", state === "checking");
   }

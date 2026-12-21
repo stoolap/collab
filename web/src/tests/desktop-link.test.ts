@@ -79,6 +79,21 @@ test("input stays raw and ordered; an expired channel reconnects without reloadi
   link.dispose();
 });
 
+test("a desktop request to reload the page ends automatic reconnects", async () => {
+  const { link, events, channels } = fixture();
+  await vi.dynamicImportSettled();
+  await vi.advanceTimersByTimeAsync(0);
+  channels[0].onmessage(new ArrayBuffer(0));
+  ipc.invoke.mockRejectedValueOnce("Reload project page");
+  await vi.advanceTimersByTimeAsync(250);
+  expect(events.status).toHaveBeenLastCalledWith("reload-page", "Could not reconnect to the project.");
+  link.connect();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(channels).toHaveLength(1);
+  expect(ipc.invoke.mock.calls.filter(([name]) => name === "terminal_connect")).toHaveLength(2);
+  link.dispose();
+});
+
 test.each(["collab-files://localhost", "http://collab-files.localhost"])("desktop file grants use %s and cancel only the current request", async origin => {
   ipc.convertFileSrc.mockReturnValue(origin + "/");
   const { link, events } = fixture({ text: 1024, image: 2048 });

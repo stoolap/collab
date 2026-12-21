@@ -194,9 +194,13 @@ fn version_mismatch_exits_before_opening_the_project() {
 fn startup_page_reloads_and_stop_cancels_it() {
     let fixture = Fixture::new(false);
     let mut child = Project::start(&fixture);
+    assert!(child.until(|record| record.kind == Kind::StartupPending).body.is_empty());
     for page in [1, 2] {
         child.attach(page);
-        child.until(|record| record.kind == Kind::Frame && record.page == page && contains(&record.body, "collab.setup.title"));
+        child.until(|record| {
+            assert_ne!(record.kind, Kind::StartupPending);
+            record.kind == Kind::Frame && record.page == page && contains(&record.body, "collab.setup.title")
+        });
     }
     child.stop();
     assert_eq!(child.outcome(), 0);

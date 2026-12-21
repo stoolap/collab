@@ -77,8 +77,7 @@ impl Projects {
             return window.set_focus();
         }
         let lifecycle = Lifecycle::default();
-        let attach = lifecycle.clone();
-        let window = transport::project_window(app, &label, lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
+        let window = transport::worker_window(app, &label, lifecycle.clone())?;
         lifecycle.open_paths(&window, paths);
         Ok(())
     }
@@ -181,17 +180,20 @@ impl Projects {
     pub fn hide(&self, window: &WebviewWindow) -> tauri::Result<()> {
         window.hide()?;
         self.state().hidden.insert(window.label().to_owned());
+        transport::suspend(window, true);
         Ok(())
     }
 
     pub fn show_if_hidden(&self, window: &WebviewWindow) -> tauri::Result<()> {
         if self.state().hidden.remove(window.label()) {
+            transport::suspend(window, false);
             window.show()?;
         }
         Ok(())
     }
 
     pub fn focus(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        transport::suspend(window, false);
         window.show()?;
         self.state().hidden.remove(window.label());
         window.unminimize()?;
@@ -228,6 +230,19 @@ impl Projects {
                 if let Some(workspace) = transport::workspace(&window) {
                     workspace.lifecycle.stop(&window);
                 }
+            }
+            let app = app.clone();
+            if let Err(error) = std::thread::Builder::new().name("quit-grace".into()).spawn(move || {
+                std::thread::sleep(collab::platform::proc::PROJECT_FORCE_GRACE);
+                let target = app.clone();
+                let _ = app.run_on_main_thread(move || {
+                    target
+                        .webview_windows()
+                        .into_values()
+                        .any(|window| transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.request_force(&window)));
+                });
+            }) {
+                eprintln!("Could not schedule the Collab force stop prompt: {error}");
             }
         }
     }

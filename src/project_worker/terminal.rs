@@ -3,7 +3,7 @@ use std::io::{self, Read};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use collab::platform::ipc::project::{Kind, Queue};
+use collab::platform::ipc::project::{Kind, Queue, Record};
 use tern_sdk::term::{Terminal, Waker};
 
 const FRAMES: usize = 64;
@@ -39,11 +39,24 @@ impl Page {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    pub(super) fn close(&self) {
-        *self.lock() = State { closed: true, ..State::default() };
+    pub(super) fn close(&self, notify_owner: bool) {
+        {
+            let mut state = self.lock();
+            if state.closed {
+                return;
+            }
+            *state = State { closed: true, ..State::default() };
+        }
         self.out.retire(self.id);
+        if notify_owner {
+            let _ = self.out.send(Record::new(Kind::PageEnded, self.id, Vec::new()));
+        }
         self.ready.notify_all();
         self.waker.wake();
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        !self.lock().closed
     }
 
     pub(super) fn wake(&self) {
@@ -90,7 +103,7 @@ pub(super) struct PipeTerminal(pub(super) Arc<Page>);
 
 impl Drop for PipeTerminal {
     fn drop(&mut self) {
-        self.0.close();
+        self.0.close(true);
     }
 }
 
@@ -146,5 +159,32 @@ impl Terminal for PipeTerminal {
 
     fn waker(&self) -> Option<Waker> {
         Some(self.0.waker.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use collab::platform::ipc::project::Reader;
+
+    use super::*;
+
+    #[test]
+    fn only_a_child_owned_terminal_close_reports_the_page_once() {
+        let out = Queue::default();
+        let detached = Page::new(1, out.clone()).unwrap();
+        detached.close(false);
+        drop(PipeTerminal(detached));
+
+        let ended = Page::new(2, out.clone()).unwrap();
+        drop(PipeTerminal(ended.clone()));
+        ended.close(true);
+        assert!(!ended.is_open());
+
+        out.finish();
+        let mut bytes = Vec::new();
+        out.write_to(&mut bytes).unwrap();
+        let mut reader = Reader::open(bytes.as_slice()).unwrap();
+        assert_eq!(reader.record().unwrap(), Some(Record::new(Kind::PageEnded, 2, Vec::new())));
+        assert!(reader.record().unwrap().is_none());
     }
 }

@@ -7,8 +7,11 @@ use std::time::{Duration, Instant};
 
 use super::unit_tests::until;
 use super::*;
+use collab::platform::run::Run;
 
 mod file_cases;
+#[path = "process_cases.rs"]
+mod process_cases;
 #[path = "round_trip_tests.rs"]
 mod round_trip_tests;
 
@@ -115,11 +118,11 @@ fn opens_the_three_choices_and_starts_one_local_group() {
         "error",
         "pair",
     ] {
-        run_case(case, &cli);
+        run_case(case, &cli, "lifecycle::tests::opens_the_three_choices_and_starts_one_local_group");
     }
 }
 
-fn run_case(case: &str, cli: &Path) {
+fn run_case(case: &str, cli: &Path, test: &str) {
     let dir = tempfile::tempdir().unwrap();
     let case_dir = dir.path();
     let project = case_dir.join("project <not-html>");
@@ -129,7 +132,7 @@ fn run_case(case: &str, cli: &Path) {
         r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"printf fixture"}]}]}}"#,
     )
     .unwrap();
-    if case == "pair" {
+    if matches!(case, "pair" | "process-pair") {
         let other = case_dir.join("other project");
         fs::create_dir_all(other.join(".claude")).unwrap();
         fs::copy(project.join(".claude/settings.json"), other.join(".claude/settings.json")).unwrap();
@@ -156,7 +159,7 @@ if [ "$COLLAB_DESKTOP_TEST_CASE" = normal ]; then
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
   printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Reviewing the project notes."}}}'
 fi
-if [ "$COLLAB_DESKTOP_TEST_CASE" = pair ]; then
+if [ "$COLLAB_DESKTOP_TEST_CASE" = pair ] || [ "$COLLAB_DESKTOP_TEST_CASE" = process-pair ]; then
   printf '%s\n' "$$" >> "$COLLAB_DESKTOP_TEST_DIR/starts"
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
   while [ ! -e "$COLLAB_DESKTOP_TEST_DIR/emit" ]; do sleep .05; done
@@ -173,7 +176,7 @@ exec sleep 60
         file_cases::fake_browser(&tools, &home);
     }
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "lifecycle::tests::opens_the_three_choices_and_starts_one_local_group", "--nocapture"])
+        .args(["--exact", test, "--nocapture"])
         .env("COLLAB_DESKTOP_TEST_PROJECT", if case == "error" { project.join("missing") } else { project })
         .env("COLLAB_DESKTOP_TEST_CLI", cli)
         .env("COLLAB_DESKTOP_TEST_CASE", case)
@@ -242,6 +245,7 @@ fn project_process(project: PathBuf) {
     let pair = (case == "pair").then(Lifecycle::default);
     let app = crate::transport::builder(tauri::Builder::default().any_thread())
         .manage(Projects::default())
+        .manage(TestCli(cli.clone()))
         .setup({
             let project = project.clone();
             let pair = pair.clone();
@@ -697,13 +701,18 @@ fn warning_dialog(app: &tauri::AppHandle, response: Option<gtk::ResponseType>) -
 }
 
 fn project_dialog(app: &tauri::AppHandle, title: &str, response: Option<gtk::ResponseType>) -> bool {
+    project_dialog_text(app, title, None, response)
+}
+
+fn project_dialog_text(app: &tauri::AppHandle, title: &str, text: Option<String>, response: Option<gtk::ResponseType>) -> bool {
     let (send, receive) = channel();
     let title = title.to_owned();
     app.run_on_main_thread(move || {
-        let dialog = gtk::Window::list_toplevels()
-            .into_iter()
-            .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-            .find(|window| window.is_visible() && window.title().as_deref() == Some(title.as_str()));
+        let dialog = gtk::Window::list_toplevels().into_iter().filter_map(|window| window.downcast::<gtk::MessageDialog>().ok()).find(|window| {
+            window.is_visible()
+                && window.title().as_deref() == Some(title.as_str())
+                && text.as_ref().is_none_or(|text| window.text().is_some_and(|body| body.starts_with(text)))
+        });
         if let (Some(dialog), Some(response)) = (&dialog, response) {
             dialog.response(response);
         }

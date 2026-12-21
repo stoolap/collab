@@ -254,7 +254,8 @@ const link = liveLink(endpoint, saved, {
     host.toggleAttribute("data-staging", replacing);
     surface.append(host);
     let forward = link.send.bind(link);
-    let greeted = false;
+    let hellos = 0;
+    const desktop = "__TAURI_INTERNALS__" in window;
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
     const roles: Record<string, Renderers[string]> = {
@@ -291,8 +292,10 @@ const link = liveLink(endpoint, saved, {
       },
       send(message) {
         if (message.verb === "r" && message.body.r === "hello") {
-          if (greeted) return;
-          greeted = true;
+          // The first reply lets the link attach. Skip the repeated query
+          // from that session, not the queries from later startup screens.
+          const n = hellos++;
+          if (n === 1 || (n > 1 && !desktop)) return;
           forward(terminalInput({ verb: "r", body: { ...message.body, term: "collab-web" } }));
         } else {
           if (message.verb === "e" && "id" in message.body && typeof message.body.id === "string") {

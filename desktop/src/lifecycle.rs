@@ -8,15 +8,14 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use collab::agents::Options;
-use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision, StatusEvent};
-use collab::platform::{
-    paths::{Paths, person},
-    run::Run,
-};
+use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision, ProjectStatus, StatusEvent};
+use collab::platform::ipc::project::{Kind, Parts};
+use collab::platform::paths::{Paths, person};
 use collab::runtime::hub::valid_name;
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
+#[cfg(all(test, target_os = "linux"))]
 use tern_sdk::term::Terminal;
 
 use crate::notices::Notifications;
@@ -25,10 +24,16 @@ use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
 use crate::recent::{Active, Status};
 use crate::startup::{Answers, Question, View};
+#[cfg(all(test, target_os = "linux"))]
 use crate::terminal::Wake;
 use crate::transport;
 
+mod child;
+
 const STACK: usize = 8 << 20;
+
+#[cfg(all(test, target_os = "linux"))]
+struct TestCli(PathBuf);
 
 #[derive(Clone, Default)]
 pub struct Lifecycle(Arc<Mutex<State>>);
@@ -38,6 +43,7 @@ struct State {
     phase: Phase,
     generation: u64,
     control: Option<Control>,
+    worker: Option<Arc<child::Signal>>,
     pending: Option<Pending>,
     stopped: Option<View>,
     last_id: u64,
@@ -65,14 +71,39 @@ impl State {
         Some(Active { label: window.label().to_owned(), generation: self.generation, state, waiting })
     }
 
-    fn begin_stop(&mut self) -> Result<Option<Control>, Phase> {
+    fn target(&self) -> Option<Target> {
+        self.worker.clone().map(Target::Worker).or_else(|| self.control.clone().map(Target::Embedded))
+    }
+
+    fn begin_stop(&mut self) -> Result<Option<Target>, Phase> {
         match self.phase {
             Phase::Starting | Phase::Running => {
                 self.phase = Phase::Stopping;
                 self.pending = None;
-                Ok(self.control.clone())
+                Ok(self.target())
             }
             phase => Err(phase),
+        }
+    }
+}
+
+enum Target {
+    Embedded(Control),
+    Worker(Arc<child::Signal>),
+}
+
+impl Target {
+    fn stop(self) {
+        match self {
+            Self::Embedded(control) => control.stop(),
+            Self::Worker(signal) => signal.stop(),
+        }
+    }
+
+    fn force_stop(self) {
+        match self {
+            Self::Embedded(control) => control.force_stop(),
+            Self::Worker(signal) => signal.force(),
         }
     }
 }
@@ -115,6 +146,7 @@ impl Lifecycle {
         pending.reply.send(choice).map_err(|_| "Collab stopped asking for a startup choice")
     }
 
+    #[cfg(all(test, target_os = "linux"))]
     pub fn attach(&self, terminal: Box<dyn Terminal + Send>, wake: Wake) -> bool {
         let state = self.lock();
         matches!(state.phase, Phase::Running | Phase::Stopping) && state.control.as_ref().is_some_and(|control| control.attach(terminal, wake))
@@ -177,6 +209,7 @@ impl Lifecycle {
         let mut state = self.lock();
         let active = state.generation == generation && matches!(state.phase, Phase::Starting | Phase::Running);
         if projects.finish_warning(window.label(), active && choice == DialogChoice::KeepRunning) {
+            drop(state);
             hide(window, &projects);
         } else if active && choice == DialogChoice::Stop && !projects.quitting() {
             let stop = state.begin_stop();
@@ -190,7 +223,7 @@ impl Lifecycle {
     pub(crate) fn request_force(&self, window: &WebviewWindow) -> bool {
         {
             let mut state = self.lock();
-            if state.phase != Phase::Stopping || state.stopped.is_some() || state.control.is_none() {
+            if state.phase != Phase::Stopping || state.stopped.is_some() || state.target().is_none() {
                 return false;
             }
             if state.force_dialog {
@@ -204,11 +237,12 @@ impl Lifecycle {
             eprintln!("Could not show the Collab project window: {error}");
         }
         let lifecycle = self.clone();
-        let title = window
-            .try_state::<Projects>()
-            .and_then(|projects| projects.project_name(window.label()))
-            .map_or_else(|| FORCE_TITLE.to_owned(), |name| format!("Force stop {name}?"));
-        close_dialog(window, &title, FORCE_MESSAGE, &[DialogChoice::Force], move |choice| {
+        let project = window.try_state::<Projects>().and_then(|projects| projects.project_name(window.label()));
+        let (title, message) = project.map_or_else(
+            || (FORCE_TITLE.to_owned(), FORCE_MESSAGE.to_owned()),
+            |name| (format!("Force stop {name}?"), format!("Project: {name}\n\n{FORCE_MESSAGE}")),
+        );
+        close_dialog(window, &title, &message, &[DialogChoice::Force], move |choice| {
             if let Some(control) = lifecycle.finish_force_dialog(choice) {
                 control.force_stop();
             }
@@ -216,10 +250,10 @@ impl Lifecycle {
         true
     }
 
-    fn finish_force_dialog(&self, choice: DialogChoice) -> Option<Control> {
+    fn finish_force_dialog(&self, choice: DialogChoice) -> Option<Target> {
         let mut state = self.lock();
         let open = std::mem::take(&mut state.force_dialog);
-        if open && choice == DialogChoice::Force && state.phase == Phase::Stopping && state.stopped.is_none() { state.control.clone() } else { None }
+        if open && choice == DialogChoice::Force && state.phase == Phase::Stopping && state.stopped.is_none() { state.target() } else { None }
     }
 
     #[cfg(all(test, target_os = "linux"))]
@@ -231,10 +265,15 @@ impl Lifecycle {
         let lifecycle = self.clone();
         let closing_window = window.clone();
         window.on_window_event(move |event| {
+            let process = transport::workspace(&closing_window).is_some_and(|workspace| workspace.process);
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let phase = lifecycle.lock().phase;
                 match phase {
                     Phase::Idle | Phase::Stopped => transport::retire(&closing_window),
+                    Phase::Starting if process => {
+                        api.prevent_close();
+                        lifecycle.stop(&closing_window);
+                    }
                     Phase::Starting | Phase::Running => {
                         api.prevent_close();
                         if let Some(projects) = closing_window.try_state::<Projects>() {
@@ -245,6 +284,19 @@ impl Lifecycle {
                         api.prevent_close();
                         lifecycle.request_force(&closing_window);
                     }
+                }
+            }
+            if matches!(event, WindowEvent::Destroyed) {
+                let target = {
+                    let mut state = lifecycle.lock();
+                    match state.begin_stop() {
+                        Ok(target) => target,
+                        Err(Phase::Stopping) => state.target(),
+                        Err(_) => None,
+                    }
+                };
+                if let Some(target) = target {
+                    target.force_stop();
                 }
             }
         });
@@ -292,10 +344,18 @@ impl Lifecycle {
     }
 
     fn run(&self, window: &WebviewWindow, paths: Paths) -> io::Result<()> {
+        let process = transport::workspace(window).is_some_and(|workspace| workspace.process);
         let mut generation = 0;
         let mut page = "live.html".to_owned();
         loop {
-            if matches!(self.run_once(window, &paths, &page, generation)?, End::Close) {
+            let end = if process {
+                self.run_worker(window, &paths, &bundled_cli(window)?, &page, generation)?
+            } else if cfg!(test) {
+                self.run_once(window, &paths, &page, generation)?
+            } else {
+                return Err(io::Error::other("The project has no desktop process connection"));
+            };
+            if matches!(end, End::Close) {
                 return Ok(());
             }
             generation = {
@@ -305,13 +365,16 @@ impl Lifecycle {
                 }
                 state.phase = Phase::Starting;
                 state.control = None;
+                state.worker = None;
                 state.generation = state.generation.checked_add(1).ok_or_else(|| io::Error::other("No Collab page generations remain"))?;
                 state.generation
             };
             retire_notices(window);
             transport::recent_changed(window.app_handle());
             transport::restart_page(window, generation)?;
-            navigate(window, "shell.html")?;
+            if !process {
+                navigate(window, "shell.html")?;
+            }
             #[cfg(test)]
             {
                 let before_restart = self.lock().before_restart.take();
@@ -320,6 +383,91 @@ impl Lifecycle {
                 }
             }
             page = format!("live.html?generation={generation}");
+        }
+    }
+
+    fn run_worker(&self, window: &WebviewWindow, paths: &Paths, cli: &Path, page: &str, generation: u64) -> io::Result<End> {
+        if self.lock().phase == Phase::Stopping {
+            return Ok(End::Close);
+        }
+        let mut worker = child::Worker::start(cli, &paths.root)?;
+        transport::install_child(window, Some(worker.signal.out.clone()));
+        {
+            let mut state = self.lock();
+            if state.phase == Phase::Stopping {
+                worker.signal.stop();
+            }
+            state.worker = Some(worker.signal.clone());
+        }
+        if let Err(error) = navigate(window, page) {
+            transport::install_child(window, None);
+            return Err(error);
+        }
+        let mut parts = Parts::default();
+        let name = paths.root.file_name().unwrap_or(paths.root.as_os_str()).to_string_lossy();
+        let result = worker.wait(|record| {
+            match record.kind {
+                Kind::StartupPending => {
+                    let target = window.clone();
+                    let lifecycle = self.clone();
+                    window
+                        .run_on_main_thread(move || {
+                            if lifecycle.accepts_notice(generation)
+                                && let Some(projects) = target.try_state::<Projects>()
+                                && let Err(error) = projects.show_if_hidden(&target)
+                            {
+                                eprintln!("Could not show the Collab startup page: {error}");
+                                lifecycle.stop(&target);
+                            }
+                        })
+                        .map_err(io::Error::other)?;
+                }
+                Kind::Running => {
+                    if let Err(error) = crate::recent::opened(paths) {
+                        eprintln!("Could not save the recent Collab project: {error}");
+                    }
+                    let mut state = self.lock();
+                    if state.phase != Phase::Stopping {
+                        state.phase = Phase::Running;
+                        transport::child_ready(window);
+                    }
+                    drop(state);
+                    transport::recent_changed(window.app_handle());
+                }
+                Kind::Frame => {
+                    let target = window.clone();
+                    window.run_on_main_thread(move || transport::frame(&target, record)).map_err(io::Error::other)?;
+                }
+                Kind::PageEnded => transport::page_ended(window, record.page),
+                Kind::Reply => crate::files::child_reply(window, &mut parts, record)?,
+                Kind::FilesEnded => transport::file_event(window, if record.body == [1] { FileEvent::Close } else { FileEvent::Cancel }),
+                Kind::Status => {
+                    let status: ProjectStatus = serde_json::from_slice(&record.body)?;
+                    self.worker_notice(window, generation, &name, StatusEvent::Changed, status);
+                }
+                Kind::TaskFinished => {
+                    let (id, title) = serde_json::from_slice(&record.body)?;
+                    self.worker_notice(window, generation, &name, StatusEvent::TaskFinished { id, title }, ProjectStatus::default());
+                }
+                Kind::Outcome => {}
+                _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unexpected project record")),
+            }
+            Ok(())
+        });
+        transport::install_child(window, None);
+        result.map(|restart| if restart { End::Restart } else { End::Close })
+    }
+
+    fn worker_notice(&self, window: &WebviewWindow, generation: u64, name: &str, event: StatusEvent, status: ProjectStatus) {
+        if window.try_state::<Notifications>().is_some() {
+            let lifecycle = self.clone();
+            let target = window.clone();
+            let name = name.to_owned();
+            let _ = window.run_on_main_thread(move || {
+                if lifecycle.accepts_notice(generation) {
+                    Notifications::change(&target, generation, &name, event, &status.waiting);
+                }
+            });
         }
     }
 
@@ -464,6 +612,7 @@ impl Lifecycle {
             let mut state = self.lock();
             let quitting = window.try_state::<Projects>().is_some_and(|projects| projects.quitting());
             state.control = None;
+            state.worker = None;
             state.pending = None;
             state.force_dialog = false;
             let timed_out = result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
@@ -502,7 +651,7 @@ fn release_project(window: &WebviewWindow) {
     }
 }
 
-fn signal_stop(window: &WebviewWindow, control: Option<Control>) {
+fn signal_stop(window: &WebviewWindow, control: Option<Target>) {
     retire_notices(window);
     transport::recent_changed(window.app_handle());
     transport::file_event(window, FileEvent::Close);
@@ -568,7 +717,7 @@ fn hide(window: &WebviewWindow, projects: &Projects) {
 const CLOSE_TITLE: &str = "Close project window?";
 const WINDOW_CLOSED: &str = "If you choose Keep running, members can keep working and using your plan or API credits. Open Collab again to return.";
 const FORCE_TITLE: &str = "Force stop this project?";
-const FORCE_MESSAGE: &str = "Collab will wait up to five seconds. If cleanup takes longer, it continues in the background.";
+const FORCE_MESSAGE: &str = "Collab will give this project up to five seconds to stop. It will then end the project and its child processes.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DialogChoice {
@@ -657,12 +806,37 @@ fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
     window.navigate(url).map_err(io::Error::other)
 }
 
-fn packaged_cli(bin: &Path, windows: bool) -> Option<PathBuf> {
-    if windows {
-        let cli = bin.join("collab.exe");
-        return cli.is_file().then_some(cli);
+fn packaged_cli(bin: &Path, os: &str) -> io::Result<PathBuf> {
+    let (dir, name) = match os {
+        "linux" => (bin.join("../lib/collab-desktop"), "collab"),
+        "windows" => (bin.to_owned(), "collab.exe"),
+        _ => (bin.to_owned(), "collab"),
+    };
+    let missing = || {
+        io::Error::new(
+            io::ErrorKind::NotFound,
+            "The Collab CLI is missing from this desktop package. Restart Collab; reinstall the app if the problem persists.",
+        )
+    };
+    let package = dir.canonicalize().map_err(|_| missing())?;
+    if os == "linux" && package != bin.parent().ok_or_else(missing)?.join("lib/collab-desktop") {
+        return Err(missing());
     }
-    [bin.join("../lib/collab-desktop/collab"), bin.join("collab")].into_iter().find(|path| path.is_file())
+    let cli = package.join(name);
+    if !cli.is_file() || cli.canonicalize().map_err(|_| missing())? != cli {
+        return Err(missing());
+    }
+    Ok(cli)
+}
+
+fn bundled_cli(_window: &WebviewWindow) -> io::Result<PathBuf> {
+    #[cfg(all(test, target_os = "linux"))]
+    if let Some(cli) = _window.try_state::<TestCli>() {
+        return Ok(cli.0.clone());
+    }
+    let exe = collab::platform::paths::exe()?.canonicalize()?;
+    let bin = exe.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?;
+    packaged_cli(bin, std::env::consts::OS)
 }
 
 pub fn project_argument() -> io::Result<Option<PathBuf>> {
@@ -675,13 +849,6 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
 }
 
 pub fn prepare_runtime() -> io::Result<()> {
-    let exe = collab::platform::paths::exe()?;
-    let bin = exe.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?;
-    let cli = packaged_cli(bin, cfg!(windows));
-    let cli = cli.ok_or_else(|| io::Error::other("Collab CLI is missing from the desktop package or build directory"))?.canonicalize()?;
-    if !Run::embedded(cli).state() {
-        return Err(io::Error::other("Collab runtime mode was already set"));
-    }
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
     Ok(())

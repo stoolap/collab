@@ -1,5 +1,6 @@
 //! The packaged CLI's one-project mode. It has no terminal or listener.
 
+use std::cell::Cell;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read, Write};
@@ -127,7 +128,7 @@ fn serve(input: File, output: File) -> io::Result<()> {
         let (out, active, control) = (queue.clone(), active.clone(), control.clone());
         move || {
             let result = receive(input, &control, &out, &active, &files, &stopped);
-            close_page(&active);
+            close_page(&active, false);
             files.retire();
             if let Err(error) = result {
                 eprintln!("Collab project link: {error}");
@@ -137,7 +138,14 @@ fn serve(input: File, output: File) -> io::Result<()> {
         }
     })?;
 
-    let restart = match prepared.start(InstanceScreen::Page) {
+    let pending = Cell::new(false);
+    let startup = || {
+        if !pending.replace(true) {
+            queue.send(Record::new(Kind::StartupPending, 0, Vec::new()))?;
+        }
+        Ok(())
+    };
+    let restart = match prepared.start(InstanceScreen::LocalPage(&startup)) {
         Ok(instance) => {
             if control.project_files().is_some()
                 && let Err(error) = queue.send(Record::new(Kind::Running, 0, Vec::new())).and_then(|()| publish(&queue, Kind::Status, &control.status()))
@@ -150,7 +158,7 @@ fn serve(input: File, output: File) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::Interrupted && stopping.try_recv().is_ok() => false,
         Err(error) => return Err(error),
     };
-    close_page(&active);
+    close_page(&active, false);
     queue.send(Record::new(Kind::Outcome, 0, vec![u8::from(restart)]))?;
     queue.finish();
     writing.recv_timeout(HELLO_TIMEOUT).map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "The project could not report its outcome"))?
@@ -158,9 +166,9 @@ fn serve(input: File, output: File) -> io::Result<()> {
 
 type ActivePage = Mutex<Option<Arc<Page>>>;
 
-fn close_page(active: &ActivePage) {
+fn close_page(active: &ActivePage, notify_owner: bool) {
     if let Some(page) = active.lock().unwrap_or_else(PoisonError::into_inner).take() {
-        page.close();
+        page.close(notify_owner);
     }
 }
 
@@ -171,12 +179,12 @@ fn receive(mut input: Reader<File>, control: &Control, out: &Queue, active: &Act
         match record.kind {
             Kind::Stop | Kind::ForceStop => {
                 let _ = stopped.try_send(());
-                close_page(active);
+                close_page(active, false);
                 files.retire();
                 if record.kind == Kind::ForceStop { control.force_stop() } else { control.stop() }
             }
             Kind::Attach if record.page > latest => {
-                close_page(active);
+                close_page(active, false);
                 files.retire();
                 parts = Parts::default();
                 latest = record.page;
@@ -189,13 +197,16 @@ fn receive(mut input: Reader<File>, control: &Control, out: &Queue, active: &Act
             Kind::Detach | Kind::Input | Kind::Credit | Kind::Request | Kind::CancelRequest if record.page == latest => {
                 let page = active.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 let Some(page) = page else { continue };
-                let keep = match record.kind {
+                let kind = record.kind;
+                let keep = match kind {
                     Kind::Detach => false,
                     Kind::Input => page.input(record.body),
                     Kind::Credit => page.credit(u64::from_le_bytes(record.body.try_into().map_err(|_| io::ErrorKind::InvalidData)?)),
                     Kind::Request => {
                         let slot = record.slot;
-                        if let Some(request) = parts.push(record, Files::limit(slot))? {
+                        if page.is_open()
+                            && let Some(request) = parts.push(record, Files::limit(slot))?
+                        {
                             files.request(slot, request, control, out)?;
                         }
                         true
@@ -208,7 +219,7 @@ fn receive(mut input: Reader<File>, control: &Control, out: &Queue, active: &Act
                     _ => unreachable!("matched a page record"),
                 };
                 if !keep {
-                    close_page(active);
+                    close_page(active, kind != Kind::Detach);
                     files.retire();
                     parts = Parts::default();
                 }

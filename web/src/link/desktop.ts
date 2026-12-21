@@ -23,11 +23,12 @@ type Connected = { id: number; files?: { text: number; image: number } };
 export class DesktopLink {
   #session?: Session;
   #retry?: ReturnType<typeof setTimeout>;
+  #needsReload = false;
 
   constructor(private readonly events: LiveEvents) {}
 
   connect() {
-    if (this.#session) return;
+    if (this.#session || this.#needsReload) return;
     clearTimeout(this.#retry);
     const session: Session = {
       channel: new Channel(), input: [], inputBytes: 0, sending: false, received: 0, confirmed: 0, acking: false,
@@ -82,7 +83,7 @@ export class DesktopLink {
         const images = grant(files.image);
         this.events.open(images, images, grant(files.text));
       } else this.events.open();
-    }).catch(() => this.#lost(session));
+    }).catch(error => this.#lost(session, error === "Reload project page"));
   }
 
   send(message: Uint8Array<ArrayBuffer>) {
@@ -121,10 +122,14 @@ export class DesktopLink {
     });
   }
 
-  #lost(session: Session) {
+  #lost(session: Session, needsReload = false) {
     if (this.#session !== session) return;
     this.dispose();
     if (session.id !== undefined) this.events.closed();
+    if (needsReload) {
+      this.#needsReload = true;
+      return this.events.status("reload-page", "Could not reconnect to the project.");
+    }
     this.events.status("retrying", "Connection lost. Reconnecting…");
     this.#retry = setTimeout(() => this.connect(), 250);
   }
