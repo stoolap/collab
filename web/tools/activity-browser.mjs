@@ -39,25 +39,29 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const live = await geometry();
       assert.deepEqual(live, rest, "one job leaves the dock and composer in place");
       console.log(`Chromium: ${width}px dock, idle → working + one job: ${rest.dock}px → ${live.dock}px`);
-      // The footer lines up with the `Worked` tool row above it.
+      // The footer keeps the work run's inset when a step uses a smaller trail glyph.
       const linesUp = async where => {
         const edges = await footer.evaluate(el => {
-          const head = el.previousElementSibling.querySelector(".cb-tool-head"), box = head.getBoundingClientRect();
-          const row = [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
-          const spin = el.querySelector('[data-role="collab.view.working.mark"] svg');
+          const head = el.previousElementSibling.querySelector(".cb-tool-head");
+          const trail = head.matches('.cb-step-head[data-trail]') && head.closest('.cb-work-run');
+          const box = (trail || head).getBoundingClientRect();
+          const inset = parseFloat(getComputedStyle(head).getPropertyValue('--theme-space-4'));
+          const row = trail ? [box.left + inset, box.right - inset]
+            : [head.querySelector("svg").getBoundingClientRect().left, box.right - parseFloat(getComputedStyle(head).paddingRight)];
+          const spin = el.querySelector('[data-role="collab.view.working.mark"] svg').getBoundingClientRect();
           const last = el.lastElementChild.getBoundingClientRect(), type = el.querySelector('[data-role="collab.view.working"]');
           const label = type.querySelector('[data-role="collab.view.working.label"]');
           const sizes = selectors => selectors.map(selector => {
             const { fontSize, lineHeight } = getComputedStyle(el.querySelector(selector));
             return `${fontSize}/${lineHeight}`;
           });
-          return { row, spin: spin.getBoundingClientRect().left, spinSize: spin.getBoundingClientRect().width,
+          return { row, spin: spin.left, spinSize: spin.width,
             end: last.right, fits: label.clientWidth === label.scrollWidth,
             labels: sizes(['[data-role="collab.view.working.label"]', '[data-role="collab.checks"] .cb-text', '.cb-background-mark > span:last-child']),
             times: sizes(['[data-role="collab.view.working"] .cb-elapsed', '[data-role="collab.checks"] .cb-elapsed']) };
         });
         assert.ok(edges.fits, `the full working count fits ${where}`);
-        assert.ok(Math.abs(edges.spin - edges.row[0]) <= 0.5, `the spinner starts at the stream rows' left edge ${where}: ${edges.spin} vs ${edges.row[0]}`);
+        assert.ok(Math.abs(edges.spin - edges.row[0]) <= 0.5, `the spinner aligns with the work row inset ${where}: ${edges.spin} vs ${edges.row[0]}`);
         assert.ok(Math.abs(edges.end - edges.row[1]) <= 0.5, `the footer ends at the stream rows' right edge ${where}: ${edges.end} vs ${edges.row[1]}`);
         assert.equal(edges.spinSize, width === 390 ? 20 : 22, `the working mark keeps its size ${where}`);
         assert.deepEqual(edges.labels, Array(3).fill(width === 390 ? "14px/20px" : "15px/22px"), `activity label type ${where}`);

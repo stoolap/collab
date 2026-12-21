@@ -42,6 +42,9 @@ test("Native, Raw and output Copy keep their tool open", async () => {
   await user.click(line);
   const button = (name: string) => within(node("output")).getByRole("button", { name });
   expect(node("output").dataset.view).toBe("native");
+  await user.click(button("Copy output"));
+  expect(await navigator.clipboard.readText()).toBe("25 passed");
+  await navigator.clipboard.writeText("");
   await user.click(button("Raw"));
   expect(node("output").dataset.view).toBe("raw");
   await user.click(button("Copy output"));

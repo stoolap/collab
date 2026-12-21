@@ -456,6 +456,10 @@ export async function verifyContent(evaluate) {
           { id: "probe", k: "button", p: { text: "Visible button" } },
           { id: "hidden", k: "button", p: { text: "Intentionally hidden", hidden: true } },
           { id: "receipt", k: "row", p: { role: "collab.view.fleet.receipt", status: "done" }, c: [
+            { id: "head", k: "row", c: [
+              { id: "receipt-name", k: "text", p: { role: "collab.view.fleet.receipt.name", text: "@cedar" } },
+              { id: "receipt-verb", k: "text", p: { role: "collab.view.fleet.receipt.verb", text: "· turn ended" } },
+            ] },
             { id: "acts", k: "row", p: { role: "collab.view.fleet.receipt.acts" }, c: [
               { id: "show", k: "button", p: { text: "Show", actions: { click: "click" } } },
             ] },
@@ -482,6 +486,10 @@ export async function verifyContent(evaluate) {
   ]);
   assert.deepEqual(await contentProbe('[data-id="show"] .cb-btn-label { display: none }'), [
     { id: "show", kind: "button", label: "Show", rendered: "" },
+  ]);
+  assert.deepEqual(await contentProbe('[data-id="receipt-name"], [data-id="receipt-verb"] { display: none }'), [
+    { id: "receipt-name", kind: "text", hidden: true, label: "cedar" },
+    { id: "receipt-verb", kind: "text", hidden: true, label: "turn ended" },
   ]);
   const hideSizing = '[data-role="collab.close.sizing"] { visibility: hidden }';
   assert.deepEqual(await contentProbe(hideSizing), []);
@@ -576,7 +584,10 @@ export async function installRecordingPage(evaluate) {
         if (element?.closest('.cb-tray.tier-dots .cb-tray-peek, .cb-tray.tier-row :is(.cb-tray-card:not(.line), [data-role="collab.view.tray.meta"])')) return;
         // The composer shows its viewing label only when the tray cannot show it.
         if (element?.closest('[data-role="collab.view.composer.focus"]') && root.querySelector('.cb-tray.viewing:not(.crumb, .tier-dots) .cb-tray-card.viewed')) return;
-        const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
+        let label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
+        // The Web receipt replaces the name and status punctuation with its face and status icon.
+        if (element?.matches('[data-role="collab.view.fleet.receipt.name"]')) label = label.replace(/^@/, '');
+        if (element?.matches('[data-role="collab.view.fleet.receipt.verb"]')) label = label.replace(/^· /, '');
         // The closing log uses this hidden text to size its column. Keep checking its child order.
         const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
           && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
