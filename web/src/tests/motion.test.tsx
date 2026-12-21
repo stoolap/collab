@@ -37,6 +37,33 @@ function mount(roles?: Renderers) {
 let view: { done(): void } | undefined;
 afterEach(() => { view?.done(); view = undefined; vi.restoreAllMocks(); vi.useRealTimers(); });
 
+test("the handover folds the note but keeps the facts and review actions available", () => {
+  const v = mount();
+  const id = "main.done";
+  v.draw([{ id, k: "card", p: { role: "collab.view.review.handover", head: "finished task 3", actor: { text: "cedar" },
+    reviewState: "yours", collapsible: true, collapsed: true, preview: { lines: 3 }, end: `${id}.end` }, c: [
+    node(`${id}.title`, "text", { text: "Keep the fallback label" }),
+    node(`${id}.note`, "md", { text: "Keep the saved format." }),
+    node(`${id}.facts`, "text", { text: "3 files +2 −1 · 2m · $0.42 · abc1234" }),
+    { id: `${id}.end`, k: "row", p: {}, c: [node(`${id}.end.ok`, "button", { text: "Approve", variant: "primary", actions: { click: "click" } })] },
+  ] }]);
+  const card = v.node(id);
+  const head = card.querySelector<HTMLElement>(".cb-step-head")!;
+  const note = card.querySelector<HTMLElement>(".cb-review-note")!;
+  expect(card.querySelector(".cb-handover-title")?.textContent).toBe("Keep the fallback label");
+  expect(card.querySelector(".cb-review-state")?.textContent).toBe("Needs your review");
+  expect(note.hasAttribute("data-folded")).toBe(true);
+  expect(note.contains(v.node(`${id}.facts`))).toBe(false);
+  fireEvent.click(v.node(`${id}.end.ok`));
+  expect(v.sent.at(-1)).toMatchObject({ id: `${id}.end.ok`, ev: "action", act: "click" });
+  expect(head.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(head);
+  expect(note.hasAttribute("data-folded")).toBe(false);
+  expect(v.sent.at(-1)).toMatchObject({ id, ev: "toggle", collapsed: false });
+  v.set(id, { reviewState: "review", reviewer: "finch" }, 2, "s");
+  expect(card.querySelector(".cb-review-state")?.textContent).toBe("In review · finch");
+});
+
 test("the working mark centres the drawn logo dots in its viewBox", () => {
   const logo = new DOMParser().parseFromString(readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/tui/logo.svg", "utf8"), "image/svg+xml");
   const role = "collab.view.working.mark";

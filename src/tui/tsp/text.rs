@@ -305,8 +305,9 @@ pub(in crate::tui) fn patch_rows(patch: &str) -> Vec<(char, Option<u64>, String)
 }
 
 /// git's --numstat as one line, file by file: "tsp.rs +80 −10 · DESIGN.md +3 −1".
-pub(super) fn numstat(out: &str) -> String {
+pub(super) fn numstat(out: &str) -> (String, String) {
     let mut line = String::new();
+    let (mut files, mut added, mut removed) = (0, 0, 0);
     for l in out.lines() {
         let mut f = l.splitn(3, '\t');
         let (Some(add), Some(del), Some(path)) = (f.next(), f.next(), f.next()) else { continue };
@@ -318,8 +319,12 @@ pub(super) fn numstat(out: &str) -> String {
         line.push_str(add);
         line.push_str(" −");
         line.push_str(del);
+        files += 1;
+        added += add.parse::<u64>().unwrap_or_default();
+        removed += del.parse::<u64>().unwrap_or_default();
     }
-    line
+    let summary = if files == 0 { String::new() } else { format!("{files} {} +{added} −{removed}", if files == 1 { "file" } else { "files" }) };
+    (line, summary)
 }
 
 /// How long ago, short: "now", "5m", "2h", "3d", "4w".

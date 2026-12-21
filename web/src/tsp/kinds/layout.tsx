@@ -7,6 +7,7 @@ import { markdownBlocks, MarkdownTitle } from "./markdown";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 import { WorkActor, workActor } from "./work-meta";
+import { ReviewCapsule } from "./review";
 
 const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
 
@@ -142,6 +143,7 @@ function ThoughtSection(view: NodeView) {
 function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyThought = false }: NodeView & { legacyThought?: boolean }) {
   const { kind, props: p } = node;
   const card = kind === "card";
+  const review = p.role === "collab.view.review.handover" || p.role === "collab.view.review.sent-back";
   const initial = !legacyThought && p.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
@@ -174,13 +176,40 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
     emit({ ev: "toggle", collapsed: !closed, ...(typeof p.key === "string" ? { key: p.key } : {}) });
   };
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
+  const more = closed && lines > 0 && !!clip?.hidden && <button type="button" className="cb-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>;
+  const clamp = lines && (!clip || clip.height) ? { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--cb-lh))` } : {};
+  if (review) {
+    const actor = workActor(p.actor);
+    const title = node.children.find(id => id.endsWith(".title"));
+    const note = node.children.find(id => id.endsWith(".note"));
+    const shot = node.children.find(id => id.endsWith(".shot"));
+    const ordered = node.children.filter(id => id !== headId && id !== endId && id !== title && id !== note && id !== shot);
+    return <div {...attrs} style={{ ...attrs.style, ...clamp } as CSSProperties} className={classes(attrs.className, "cb-review-card")} data-review-state={text(p.reviewState)}>
+      <div className="cb-step-head" data-solo="" data-lead={actor ? "" : undefined}
+        role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
+        aria-expanded={collapsible ? !closed : undefined} aria-label={collapsible && actor ? `${text(actor.text)} · ${text(p.head)}` : undefined}
+        {...(collapsible ? handlers : {})}>
+        <WorkActor actor={actor} lead />
+        <strong>{spans(p.head)}</strong>
+      </div>
+      {title && <div className="cb-handover-title">{child(title)}</div>}
+      {p.reviewState !== undefined && <div className="cb-review-capsule"><ReviewCapsule state={text(p.reviewState)} reviewer={text(p.reviewer)} /></div>}
+      <div className="cb-review-detail cb-stack">
+        {note && <div className="cb-review-note" data-folded={closed ? "" : undefined} ref={body}>{child(note)}</div>}
+        {more}
+        {shot && child(shot)}
+        {ordered.map(child)}
+        {endId && child(endId)}
+      </div>
+    </div>;
+  }
   const head = headId ? child(headId) : spans(p.head);
   const icon = card && text(p.icon);
   const hasHead = head != null || collapsible || !!(card && (status || p.meta || endId));
   const bodyAction = ({ props }: typeof node) => props.collapsible === true && object(props.actions) && props.actions.click === "toggle" ? "toggle" : undefined;
   const bodyPress = card && bodyAction(node) ? press(bodyAction, toggle) : undefined;
   const isControl = (target: EventTarget) => target instanceof Element && target.closest("button, a, input, select, textarea, [role=button], [contenteditable]");
-  return <div {...attrs} style={{ ...attrs.style, ...(lines && (!clip || clip.height) ? { "--cb-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--cb-lh))` } : {}) } as CSSProperties}
+  return <div {...attrs} style={{ ...attrs.style, ...clamp } as CSSProperties}
     className={classes(attrs.className, collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
       card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected",
       card && !hasHead && "nohead", card && !icon && "noic")}>
@@ -208,7 +237,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
         e.stopPropagation();
         bodyPress.onClick(e);
       })}>{node.children.filter(id => id !== headId && id !== endId).map(child)}</div>
-    {closed && lines > 0 && !!clip?.hidden && <button type="button" className="cb-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>}
+    {more}
   </div>;
 }
 
@@ -247,7 +276,7 @@ export const layout = {
   // A reply's `at` is taken and not drawn: the web draws no live clock on it.
   col: { props: [...stackProps, "at", "memberOfDay", "usageLimit", "performance"], View: Stack }, row: { props: stackProps, View: Stack },
   section: { props: [...foldProps, "took", "author", "actor"], View: Section },
-  card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant"], View: Disclosure },
+  card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant", "actor", "reviewState", "reviewer"], View: Disclosure },
   rule: { props: ["variant", "label", "time", "icon", "end"], View: Rule },
   spacer: { props: ["size"], View: Spacer },
   empty: { props: ["variant", "icon", "text", "frame", "over"], View: Empty },

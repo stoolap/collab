@@ -337,7 +337,7 @@ impl App {
         let mut names: Vec<&str> = self.review.formal_plans.iter().filter(|&(_, &waits)| waits).filter_map(|(&post, _)| author(post, true)).collect();
         for (id, state, title) in board.lines().filter_map(board_item) {
             let mine = state.strip_suffix(self.opts.human.as_str()).is_some_and(|s| s.ends_with("in review by @"));
-            if mine && id.parse::<i64>().is_ok_and(|id| self.reviews.iter().any(|r| r.0 == id)) {
+            if mine && id.parse::<i64>().is_ok_and(|id| self.task_review(id).is_some()) {
                 names.extend(state.split([' ', ',']).next().and_then(|owner| owner.strip_prefix('@')));
             }
             names.extend(super::super::task_wait_question(title).and_then(|post| author(post, false)));

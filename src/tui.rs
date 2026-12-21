@@ -218,7 +218,7 @@ enum Ev {
     Joined(usize, Instant),
     /// What the 15 s git read found: `stale`, the members' branches, the
     /// tasks in review.
-    Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<(i64, String, String)>),
+    Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<tsp::TaskReview>),
     /// What the merge worker tells: a merge runs long, or one ended.
     Merge(server::MergeNews),
 }
@@ -827,7 +827,7 @@ struct App {
     surface: tsp::State,
     /// The tasks in review, for Approve and Send back on tern's done
     /// notices: the task, its commit, what it changes. Refreshed with `stale`.
-    reviews: Vec<(i64, String, String)>,
+    reviews: Vec<tsp::TaskReview>,
     /// The change the Diff panel shows: the task in review (none for a
     /// commit), its head, each file's path, patch and "+3 −1", the file
     /// picked. Read from git once, when it opens.

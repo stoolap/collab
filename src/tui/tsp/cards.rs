@@ -216,7 +216,37 @@ pub(in crate::tui) fn notice_note(text: &str) -> String {
 /// its original blob and preview size; a click opens it whole.
 pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String, f64, f64))>) -> ui::Card<Msg> {
     let (head, title, _) = notice_parts(&e.text);
-    let note = notice_note(&e.text);
+    notice_card(head, title, &notice_note(&e.text), tone, shot, "", "")
+}
+
+/// The delivery's note, without the routing sentence after its closing paren.
+pub(super) fn handover_note(text: &str) -> String {
+    let (first, tail) = text.split_once('\n').unwrap_or((text, ""));
+    let note = first.find(" (").and_then(|at| {
+        let body = &text[at + 1..];
+        let end = closing(body)?;
+        Some((&body[1..end], body[end + 1..].split_once('\n').map_or("", |(_, tail)| tail)))
+    });
+    let (note, tail) = note.unwrap_or(("", tail));
+    let mut out = note.to_owned();
+    for line in tail.lines().filter(|line| !line.starts_with("shot: ") && !FOR_MEMBERS[1..].contains(&line.trim())) {
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+pub(super) fn notice_card(
+    head: &str,
+    title: &str,
+    note: &str,
+    tone: ui::Token,
+    shot: Option<(&str, &(String, f64, f64))>,
+    summary: &str,
+    sha: &str,
+) -> ui::Card<Msg> {
     let tone = match tone {
         ui::Token::Success => Tone::Success,
         ui::Token::Warning => Tone::Warning,
@@ -242,8 +272,12 @@ pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String
             card = card.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "lines": 3 }));
         }
     }
-    if !facts.is_empty() {
-        let facts: Vec<&str> = facts.iter().map(|f| f.strip_prefix("· ").unwrap_or(f)).collect();
+    if !facts.is_empty() || !summary.is_empty() || !sha.is_empty() {
+        let facts: Vec<&str> = std::iter::once(summary)
+            .chain(facts.iter().map(|f| f.strip_prefix("· ").unwrap_or(f)))
+            .chain(std::iter::once(sha))
+            .filter(|f| !f.is_empty())
+            .collect();
         card = card.child(ui::text(ui::span(facts.join(" · ")).style(ui::Token::Dim)).key("facts"));
     }
     if let Some((path, (blob, w, h))) = shot {

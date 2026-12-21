@@ -68,6 +68,7 @@ pub use web_screen::WebScreenInbox;
 // the terminal's done card says it too
 pub(super) use review::IN_ROOT;
 pub(super) use review::State as Review;
+pub(super) use review::TaskReview;
 use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, prepared, tool_line};

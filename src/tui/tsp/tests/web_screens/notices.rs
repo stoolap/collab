@@ -30,6 +30,7 @@ pub(super) fn scene() -> App {
         "@finch sent back task 2651 by @pebble (Align the export filters): Fix the heading.",
     );
     task(&mut app, "done", "finch", None, 2650, "done.review", "@finch finished task 2650 (Keep the saved column order); @pebble reviews it.");
+    app.reviews.push(crate::tui::tsp::TaskReview { id: 2650, reviewer: Some("pebble".into()), ..Default::default() });
     message(&mut app, "pebble", "[answer] @robin re #10: Saved the export headers with the original names and column order.");
     app
 }

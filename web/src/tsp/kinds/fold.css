@@ -57,7 +57,7 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
     linear-gradient(var(--page), var(--page)) left var(--cb-trail-x) top / 2px var(--cb-trail-top) no-repeat,
     radial-gradient(circle, var(--theme-muted) 1px, transparent 1px) var(--cb-trail-x) 0 / 2px 7px repeat-y;
 }
-.cb-work-run[data-actors], .cb-step-head[data-solo] { --cb-step-name-space: 80px; }
+.cb-work-run[data-actors], .cb-step-head[data-solo] { --cb-step-name-space: var(--theme-work-name-space); }
 .cb-step-tool { --cb-step-gutter: 26px; }
 .cb-step-head {
   position: relative;

@@ -78,20 +78,38 @@ impl Drop for State {
 /// Said on the done card of a member that works in the root.
 pub(in crate::tui) const IN_ROOT: &str = "Its change is already in this directory: Approve closes the task, nothing merges.";
 
-pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) -> Vec<(i64, String, String)> {
+#[derive(Default)]
+pub(in crate::tui) struct TaskReview {
+    pub(in crate::tui) id: i64,
+    pub(in crate::tui) title: String,
+    pub(in crate::tui) commit: String,
+    pub(in crate::tui) stat: String,
+    pub(in crate::tui) summary: String,
+    pub(in crate::tui) reviewer: Option<String>,
+}
+
+impl TaskReview {
+    pub(super) fn web_state(&self, human: &str) -> &'static str {
+        if self.reviewer.as_deref() == Some(human) { "yours" } else { "review" }
+    }
+}
+
+pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) -> Vec<TaskReview> {
     let mut board = String::new();
     let _ = hub.board(&mut board);
     let mut out = Vec::new();
-    for (id, state, _) in board.lines().filter_map(board_item) {
-        let (Ok(id), Some((owner, _))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
+    for (id, state, title) in board.lines().filter_map(board_item) {
+        let (Ok(id), Some((owner, rest))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
+        let reviewer = rest.strip_prefix(" by @").filter(|name| !name.is_empty()).map(str::to_owned);
+        let title = title.to_owned();
         // done with no commit: in review, with no change to show
         if hub.write(|s| s.no_commit(id)).unwrap_or(false) {
-            out.push((id, "HEAD".into(), String::new()));
+            out.push(TaskReview { id, title, commit: "HEAD".into(), reviewer, ..TaskReview::default() });
             continue;
         }
         let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
-        let stat = crate::runtime::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
-        out.push((id, commit, stat));
+        let (stat, summary) = crate::runtime::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
+        out.push(TaskReview { id, title, commit, stat, summary, reviewer });
     }
     out
 }
@@ -232,7 +250,7 @@ impl App {
     /// Task `id`'s change for the Diff panel, a file at a time: read from
     /// git once, as it opens.
     pub(in crate::tui) fn open_diff(&mut self, id: i64) {
-        let Some((_, commit, _)) = self.reviews.iter().find(|r| r.0 == id) else { return };
+        let Some(TaskReview { commit, .. }) = self.reviews.iter().find(|review| review.id == id) else { return };
         let out = crate::runtime::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
         // notes on an earlier done of it: its lines are others now
         self.notes.retain(|x| x.task != id || x.commit == *commit);
@@ -291,7 +309,7 @@ impl App {
             && let Some((mark, Some(n), _)) = patch_rows(patch).get(*row).cloned()
             && !text.is_empty()
             // a task no longer in review takes no note: its /review would drop it
-            && let Some(commit) = self.reviews.iter().find(|r| r.0 == *task).map(|r| r.1.clone())
+            && let Some(commit) = self.task_review(*task).map(|r| r.commit.clone())
         {
             let at = if mark == '-' { format!("{path}:{n} (a line taken out)") } else { format!("{path}:{n}") };
             self.notes.push(super::super::DiffNote { task: *task, commit, path: path.clone(), row: *row, at, text });
@@ -1284,15 +1302,18 @@ impl App {
     }
 
     /// The review of the task a done notice is of, while it waits for one.
-    pub(in crate::tui) fn review_of(&self, e: &super::super::Entry) -> Option<&(i64, String, String)> {
+    pub(in crate::tui) fn review_of(&self, e: &super::super::Entry) -> Option<&TaskReview> {
         let task = done_task(e)?;
-        let review = self.reviews.iter().find(|(id, ..)| *id == task)?;
+        let review = self.task_review(task)?;
         // a task sent back and done again: only its latest notice
-        let at = format!(" finished task {} ", review.0);
-        if self.entries.iter().rev().find(|x| x.topic == "done" && x.text.contains(&at)).is_some_and(|x| !std::ptr::eq(x, e)) {
+        if self.entries.iter().rev().find(|x| x.topic == "done" && done_task(x) == Some(task)).is_some_and(|x| !std::ptr::eq(x, e)) {
             return None;
         }
         Some(review)
+    }
+
+    pub(super) fn task_review(&self, id: i64) -> Option<&TaskReview> {
+        self.reviews.iter().find(|r| r.id == id)
     }
 
     /// Whether the owner of done notice `e` works in the root, with no
@@ -1308,7 +1329,7 @@ impl App {
     /// /review in the composer for the note. In the stream, where the
     /// notice is, so nothing over the composer comes and goes.
     pub(super) fn with_review(&self, e: &super::super::Entry, card: ui::Card<Msg>) -> ui::Card<Msg> {
-        let Some((id, _, stat)) = self.review_of(e) else { return card };
+        let Some(TaskReview { id, stat, .. }) = self.review_of(e) else { return card };
         let card = if stat.is_empty() { card } else { card.meta(stat.clone()) };
         // A static note, as the shared directory's question shows it: `collab.tip` is the welcome line and rises in late.
         let card = if self.in_root(e) { card.child(ui::text(IN_ROOT).key("in-root").role("collab.setup.note")) } else { card };
@@ -1317,6 +1338,14 @@ impl App {
 
     /// Diff, Approve and Send back for task `id` in review.
     pub(super) fn review_buttons(&self, id: i64) -> ui::Row<Msg> {
+        self.task_review_buttons(id, None)
+    }
+
+    pub(super) fn handover_buttons(&self, id: i64, yours: bool) -> ui::Row<Msg> {
+        self.task_review_buttons(id, Some(yours))
+    }
+
+    fn task_review_buttons(&self, id: i64, handover: Option<bool>) -> ui::Row<Msg> {
         let picked = self.picked_task_verdict(id);
         let button = |label: &str, verdict: &str| {
             let b = ui::button(label.to_owned()).key(verdict.to_owned()).on_click(Msg::Review(id, verdict.to_owned()));
@@ -1324,6 +1353,14 @@ impl App {
         };
         // the change itself, file by file, before a verdict
         let diff = ui::button("Diff").key("diff").size(ui::ButtonSize::Sm).on_click(Msg::Diff(id));
-        buttons_row("review").child(diff).child(button("Approve", "ok")).child(button("Send back", "back"))
+        let approve = button("Approve", "ok");
+        let back = button("Send back", "back");
+        let row = buttons_row("review").child(diff);
+        if let Some(yours) = handover {
+            let approve = if yours { approve.variant(ui::ButtonVariant::Primary) } else { approve };
+            row.child(back).child(approve)
+        } else {
+            row.child(approve).child(back)
+        }
     }
 }

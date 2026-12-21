@@ -136,7 +136,7 @@ impl App {
         let mut row = None;
         for (id, ..) in board.lines().filter_map(board_item).filter(|(_, state, _)| mine(state)) {
             let Ok(id) = id.parse::<i64>() else { continue };
-            if self.reviews.iter().any(|r| r.0 == id) {
+            if self.task_review(id).is_some() {
                 let review = ui::button(format!("Review task {id}")).key(format!("review{id}")).size(ui::ButtonSize::Sm).variant(ui::ButtonVariant::Primary);
                 let reviews = row.take().unwrap_or_else(|| buttons_row("reviews").role("collab.reviews").prop("justify", "end"));
                 row = Some(reviews.child(review.title(format!("Task {id} waits for your review: open its Diff")).on_click(Msg::Diff(id))));

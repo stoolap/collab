@@ -105,6 +105,7 @@
   --theme-fold-mark-bottom: -1px;
   --theme-fold-icon: var(--theme-space-14);
   --theme-fold-dot: var(--theme-space-6);
+  --theme-work-name-space: 80px;
   --theme-connection-gutter: 1rem;
   --theme-connection-name-size: 32px;
   --theme-connection-name-size-short: 24px;

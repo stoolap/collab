@@ -1,7 +1,6 @@
 {
   "agent.agent": "The member panel uses a plain agent row, not the optional assigned subagent label.",
   "agent.tool": "The member panel has no simultaneous tool in flight.",
-  "card.end": "The closing-note card has no attached review controls; the corpus records review controls in the separate Diff panel.",
   "col.finished": "The Tasks browser fixture covers the Web task list.",
   "col.finishedToday": "The Tasks browser fixture covers the Web task list.",
   "col.look": "The corpus does not open a background job as a separate tray card.",

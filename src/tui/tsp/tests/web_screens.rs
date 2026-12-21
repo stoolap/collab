@@ -82,6 +82,115 @@ fn stream_redesign_comparison_recording() {
     record_view(&dir.join("web-stream-work.jsonl"), SurfaceOptions::inline(), app.view_for_web(None, now, &[]));
 }
 
+#[test]
+#[ignore = "export the delivery and review verdict scenes for screenshot comparisons"]
+fn handover_comparison_recording() {
+    use crate::runtime::hub::{About, SYSTEM};
+
+    let dir = Path::new(&std::env::var_os("COLLAB_REVIEW_REFERENCE").unwrap()).canonicalize().unwrap();
+    assert!(dir.starts_with(std::env::temp_dir()) && dir != std::env::temp_dir());
+    let shot = std::fs::read(dir.join("fixture-shot.png")).unwrap();
+    let (w, h) = png_size(&shot).unwrap();
+    let (w, h) = shot_preview_size(w, h);
+    let (mut app, now) = stream_redesign_scene();
+    if app.entries.last().is_some_and(|entry| entry.text == "could not reach @cedar: not running") {
+        app.entries.pop();
+    }
+    app.agents[0].dir = app.paths.data.join("worktrees/cedar");
+    let human = app.opts.human.clone();
+    let save = |app: &mut App, name: &str| {
+        for (profile, cols, browser) in [("wide", 168, true), ("narrow", 46, true), ("tern", 168, false)] {
+            app.surface.cols = cols;
+            app.surface.browser = browser;
+            let path = dir.join(format!("{name}-{profile}.jsonl"));
+            let mut session = session(&path, peer());
+            let surface = session.open(if browser { SurfaceOptions::inline() } else { SurfaceOptions::screen() }).unwrap();
+            session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+            let id = session.blob(shot.clone(), Some("image/png")).unwrap();
+            app.surface.shots.insert("fixture-shot.png".into(), Some((id, w, h)));
+            let view = if browser { app.view_for_web(None, now, &[]) } else { app.view_at(now) };
+            session.render(surface, view).unwrap();
+            session.close_surface(surface, false).unwrap();
+            session.close().unwrap();
+        }
+    };
+    let post = |app: &mut App, task, kind: &str, actor, step, body: &str, whom| {
+        let about = About { whom, ..About::of(actor, Some(task), Some(step)) };
+        let id = app.hub.post_about(SYSTEM, kind, body, &about).unwrap();
+        app.posted(crate::tui::Posted { id, author: SYSTEM.into(), kind: kind.into(), body: body.into(), mentions: vec![human.clone()], about });
+        app.entries.len() - 1
+    };
+    app.reviews.push(TaskReview {
+        id: 31,
+        title: "Show the preview heading".into(),
+        commit: "ab12cd3".into(),
+        summary: "3 files +3 −3".into(),
+        reviewer: Some("finch".into()),
+        ..TaskReview::default()
+    });
+    post(
+        &mut app,
+        31,
+        "done",
+        "cedar",
+        "done.check",
+        "@cedar finished task 31 at ab12cd3 (Added the heading without changing the saved report.); @finch reviews it once its check passes\nshot: fixture-shot.png\n· 2m 18s · $0.42",
+        Some("finch".into()),
+    );
+    save(&mut app, "card-waiting-with-trail");
+    app.reviews.push(TaskReview {
+        id: 32,
+        title: "Keep the fallback label when the report has no date".into(),
+        commit: "bc13de4".into(),
+        summary: "5 files +41 −12".into(),
+        reviewer: Some(human.clone()),
+        ..TaskReview::default()
+    });
+    let folded = post(
+        &mut app,
+        32,
+        "done",
+        "cedar",
+        "done.check",
+        &format!(
+            "@cedar finished task 32 at bc13de4 (The label falls back to Unknown when the saved report has no date.\n\n- Kept the original report in place.\n- Compared the preview output.\n- Checked the empty report.\n- Ran the saved fixture again.); @{human} reviews it once its check passes\n· 4m 10s · $0.64"
+        ),
+        Some(human.clone()),
+    );
+    save(&mut app, "card-folded-facts");
+    post(
+        &mut app,
+        33,
+        "review",
+        "finch",
+        "review.approve",
+        "@finch approved task 33 by @cedar (Preview heading): Checked the empty preview.",
+        Some("cedar".into()),
+    );
+    post(
+        &mut app,
+        35,
+        "merge",
+        "cedar",
+        "merge.ok",
+        "merged collab/cedar into main (ab12cd3..bc13de4): 3 files changed, 3 insertions(+), 3 deletions(-)",
+        None,
+    );
+    post(
+        &mut app,
+        34,
+        "review",
+        "finch",
+        "review.back",
+        "@finch sent back task 34 by @cedar (Fallback label): Keep the label when the date is absent.",
+        Some("cedar".into()),
+    );
+    save(&mut app, "card-verdicts");
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(folded));
+    save(&mut app, "inbox-handover");
+}
+
 fn stream_redesign_scene() -> (App, Instant) {
     use crate::runtime::agents::{AgentEvent, TurnRetry::Never};
 

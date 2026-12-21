@@ -309,7 +309,7 @@ fn add_paper_kite_inbox_rows(app: &mut App) {
     app.review.formal_plans.insert(910, true);
     let review = app.entries.iter_mut().find(|e| e.about.task == Some(41)).unwrap();
     review.about.whom = Some("robin".into());
-    app.reviews.push((41, "cedar".into(), "The export headers are unchanged.".into()));
+    app.reviews.push(crate::tui::tsp::TaskReview { id: 41, commit: "cedar".into(), stat: "The export headers are unchanged.".into(), ..Default::default() });
     app.hub
         .write(|s| {
             s.add_task(42, "Compare the totals", "finch", None, None)?;

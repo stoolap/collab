@@ -319,8 +319,8 @@ impl App {
                 }
                 // a done still in review: what it changes, then its Diff,
                 // Approve and Send back, as tern's card
-                if let Some((id, _, stat)) = self.review_of(e) {
-                    let id = *id;
+                if let Some(review) = self.review_of(e) {
+                    let (id, stat) = (review.id, &review.stat);
                     let stat = if stat.is_empty() { String::new() } else { format!("{stat} ·") };
                     let mut line = Line::from(vec![pad(), Span::styled(stat, dim)]);
                     for (label, m) in [("Diff", Msg::Diff(id)), ("Approve", Msg::Review(id, "ok".into())), ("Send back", Msg::Review(id, "back".into()))] {

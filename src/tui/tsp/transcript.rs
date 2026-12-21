@@ -340,6 +340,63 @@ impl App {
         card
     }
 
+    fn notice_card(&self, e: &super::super::Entry, tone: ui::Token) -> Node<Msg> {
+        let shot = shot_of(e).and_then(|p| Some((p, self.surface.shots.get(p)?.as_ref()?)));
+        if self.surface.browser {
+            let (head, title, _) = notice_parts(&e.text);
+            let (named, verb) = head.split_once(' ').filter(|(name, _)| name.starts_with('@')).map_or((None, head), |(name, verb)| (Some(&name[1..]), verb));
+            if e.topic == "done"
+                && let Some(id) = done_task(e)
+            {
+                let review = self.review_of(e);
+                let title = review.filter(|r| !r.title.is_empty()).map(|r| &r.title).or_else(|| self.titles.get(&id)).map_or("", String::as_str);
+                let sha = e
+                    .about
+                    .sha
+                    .as_deref()
+                    .or_else(|| verb.split_once(" at ")?.1.split_whitespace().next())
+                    .map_or("", |s| s.get(..s.len().min(7)).unwrap_or(s));
+                let summary = review.map_or("", |review| review.summary.as_str());
+                let label = verb.split_once(" as PR ").map_or_else(|| format!("finished task {id}"), |(_, pr)| format!("finished task {id} as PR {pr}"));
+                let mut card = notice_card(&label, title, &handover_note(&e.text), tone, shot, summary, sha).role("collab.view.review.handover");
+                if let Some(actor) = e.about.actor.as_deref().or(named) {
+                    card = card.prop("actor", self.member_mark_fields(actor));
+                }
+                card = self.with_metrics(e, card);
+                if let Some(review) = review {
+                    let state = review.web_state(&self.opts.human);
+                    card = card.prop("reviewState", state);
+                    if state == "review"
+                        && let Some(name) = &review.reviewer
+                    {
+                        card = card.prop("reviewer", name.clone());
+                    }
+                    if self.in_root(e) {
+                        card = card.child(ui::text(super::IN_ROOT).key("in-root").role("collab.setup.note"));
+                    }
+                    card = card.end(self.handover_buttons(id, state == "yours"));
+                }
+                return card.key(e.serial).into();
+            }
+            if e.topic == "review" && tone == ui::Token::Warning {
+                let (verb, title) = verb.split_once(" by ").map_or((verb, std::borrow::Cow::Borrowed(title)), |(verb, owner)| {
+                    let title = if title.is_empty() { format!("by {owner}") } else { format!("by {owner} · {title}") };
+                    (verb, title.into())
+                });
+                let mut card = notice_card(verb, &title, &notice_note(&e.text), tone, shot, "", "")
+                    .role("collab.view.review.sent-back")
+                    .prop("reviewState", "back")
+                    .prop("collapsible", false)
+                    .prop("collapsed", false);
+                if let Some(actor) = e.about.actor.as_deref().or(named) {
+                    card = card.prop("actor", self.member_mark_fields(actor));
+                }
+                return card.key(e.serial).into();
+            }
+        }
+        self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(e.serial).into()
+    }
+
     /// Entry `i` as a node: a message, a tool card or a notice line.
     pub(super) fn node(&self, i: usize, continued: bool, latest: bool) -> Node<Msg> {
         self.transcript_node(i, continued, latest, false)
@@ -619,10 +676,7 @@ impl App {
                 card
             }
             Kind::Notice => match loud(e) {
-                Some(tone) => {
-                    let shot = shot_of(e).and_then(|p| Some((p, self.surface.shots.get(p)?.as_ref()?)));
-                    self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(e.serial).into()
-                }
+                Some(tone) => self.notice_card(e, tone),
                 None => {
                     let note = ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice");
                     if e.topic == crate::mcp_tools::CHANGE_NOTICE { note.prop("wrap", "word").into() } else { note.into() }

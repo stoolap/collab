@@ -1845,7 +1845,7 @@ fn actionable_notices_after_a_tool_stay_outside_the_tern_fold() {
         app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Bash ls".into(), String::new());
         let notice = app.entry("alice", None, kind, text.into(), detail.into());
         app.entries[notice].topic = topic.into();
-        app.reviews = vec![(1, "c1".into(), String::new())];
+        app.reviews = vec![TaskReview { id: 1, commit: "c1".into(), ..TaskReview::default() }];
         let main = app.view().regions()[0].unwrap().to_json();
         let nodes = main["c"].as_array().unwrap();
         assert_eq!(nodes[0]["k"], "tool", "{topic}");
@@ -6736,12 +6736,62 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     assert!(!card(&app).contains("Approve"));
     // a card while it waits for the person; reviewed, a work step
     assert!(!app.boxed(&app.entries[ix]));
-    assert_eq!(numstat("80\t10\tsrc/tui/tsp.rs\n3\t1\tDESIGN.md\n"), "tsp.rs +80 −10 · DESIGN.md +3 −1");
+    assert_eq!(numstat("80\t10\tsrc/tui/tsp.rs\n3\t1\tDESIGN.md\n"), ("tsp.rs +80 −10 · DESIGN.md +3 −1".into(), "2 files +83 −11".into()));
     // the Branch panel's head
     let st = "# branch.oid abc\n# branch.head master\n# branch.upstream origin/master\n# branch.ab +2 -1\n1 .M N... a\n? b\n";
     assert_eq!(checkout_state("master", st), "master · 2 ahead of origin/master, 1 behind · 2 files not committed");
     assert_eq!(checkout_state("master", "# branch.upstream origin/master\n# branch.ab +0 -0\n"), "master · even with origin/master");
     assert_eq!(checkout_state("master", "# branch.head master\n"), "master");
+}
+
+#[test]
+fn web_handover_uses_the_current_board_assignment() {
+    let mut app = app();
+    let human = app.opts.human.clone();
+    app.submit("/task Preserve the fallback");
+    let mut scratch = String::new();
+    app.hub.write(|s| s.claim(1, "alice", &mut scratch)).unwrap();
+    app.hub.write(|s| s.done(1, "alice", Some("c1"), Some(&human), &mut scratch)).unwrap();
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    let body = "@alice finished task 1 at ab12cd3 (Kept the fallback (without changing the saved export).\n\n- Tested empty rows.); @bob reviews it once its check passes\n- accept: preserve the saved export\n· 2m 18s · $0.42";
+    app.posted(super::super::Posted {
+        id: 9,
+        author: crate::runtime::hub::SYSTEM.into(),
+        kind: "done".into(),
+        body: body.into(),
+        mentions: Vec::new(),
+        about: crate::runtime::hub::About { whom: Some("bob".into()), ..crate::runtime::hub::About::of("alice", Some(1), Some("done.check")) },
+    });
+    let ix = app.entries.len() - 1;
+    let card = |app: &App| app.node(ix, false, false).to_json().to_string();
+    let tern = card(&app);
+    assert!(!tern.contains("reviewState") && tern.contains("@alice finished task"));
+    app.surface.browser = true;
+    let yours = card(&app);
+    for value in [
+        "collab.view.review.handover",
+        "Preserve the fallback",
+        "Kept the fallback (without changing the saved export).",
+        "Tested empty rows.",
+        "2m 18s · $0.42 · ab12cd3",
+        r#""reviewState":"yours""#,
+    ] {
+        assert!(yours.contains(value), "Missing {value}: {yours}");
+    }
+    assert!(!yours.contains("reviews it once"));
+    assert!(!yours.contains(r#""reviewer":"bob""#));
+    app.reviews[0].reviewer = Some("finch".into());
+    let member = card(&app);
+    assert!(member.contains(r#""reviewState":"review","reviewer":"finch""#), "{member}");
+    app.reviews[0].reviewer = None;
+    assert!(card(&app).contains(r#""reviewState":"review""#));
+    assert!(!card(&app).contains("reviewer"));
+    app.surface.browser = false;
+    assert_eq!(tern, card(&app));
+    app.surface.browser = true;
+    app.reviews.clear();
+    let old = card(&app);
+    assert!(!old.contains("reviewState") && !old.contains("Approve") && old.contains("Kept the fallback"));
 }
 
 #[test]
@@ -7145,7 +7195,7 @@ fn notes_on_a_tasks_lines_go_with_its_review() {
     // done again at another commit: the notes on the old one's lines go
     let note = |commit: &str| super::super::DiffNote { task: 1, commit: commit.into(), path: "a".into(), row: 1, at: "a:1".into(), text: "x".into() };
     app.notes = vec![note("c1"), note("c2")];
-    app.reviews = vec![(1, "c2".into(), String::new())];
+    app.reviews = vec![TaskReview { id: 1, commit: "c2".into(), ..TaskReview::default() }];
     app.open_diff(1);
     assert_eq!(app.notes, [note("c2")]);
 }
@@ -7932,7 +7982,7 @@ fn tern_review_keeps_the_reply_out_of_the_dock_and_esc_returns_to_it() {
         let mut app = app();
         app.tern = true;
         let message = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] Read empty input".into(), "Read empty input".into());
-        app.reviews.push((1, "HEAD".into(), String::new()));
+        app.reviews.push(TaskReview { id: 1, commit: "HEAD".into(), ..TaskReview::default() });
         app.input.set("group draft".into());
         app.on_msg(Msg::Inbox);
         app.read(Some(message));

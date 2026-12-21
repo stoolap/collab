@@ -310,7 +310,7 @@ impl App {
                 // a done notice waiting on a review opens its change
                 // and a plan post, its rows to note
                 if let Some(s) = self.sel {
-                    match self.review_of(&self.entries[s]).map(|r| r.0).filter(|_| !self.tern) {
+                    match self.review_of(&self.entries[s]).map(|r| r.id).filter(|_| !self.tern) {
                         Some(id) => {
                             self.open_diff(id);
                             self.sel = None;

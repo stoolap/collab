@@ -880,7 +880,7 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
         about: Default::default(),
     });
     let ix = app.entries.len() - 1;
-    app.reviews = vec![(1, "c1".into(), "lex.rs +2 −1".into())];
+    app.reviews = vec![crate::tui::tsp::TaskReview { id: 1, commit: "c1".into(), stat: "lex.rs +2 −1".into(), ..Default::default() }];
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut draw = |app: &mut App| {
         term.draw(|f| app.draw(f)).unwrap();
