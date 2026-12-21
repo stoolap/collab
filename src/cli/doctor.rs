@@ -435,9 +435,7 @@ fn openai_key(configured: Result<bool, String>) -> Line {
 
 fn agy_on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
     let name = format!("{}{}", antigravity::PROGRAM, std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(path)
-        .filter_map(|dir| std::path::absolute(dir.join(&name)).ok())
-        .find(|exe| exe.metadata().is_ok_and(|m| crate::platform::files::is_executable_file(&m)))
+    std::env::split_paths(path).filter_map(|dir| std::path::absolute(dir.join(&name)).ok()).find(|exe| crate::platform::files::runnable(exe))
 }
 
 fn agy_checks(exe: Option<&Path>, limit: Duration) -> (Vec<Line>, Start) {

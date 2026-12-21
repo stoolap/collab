@@ -526,7 +526,7 @@ fn exit(result: std::io::Result<()>) -> ExitCode {
 /// `collab update`: the newest release installed, or this one said to be it.
 fn update() -> std::io::Result<()> {
     let (a, b, c) = collab::update::current();
-    let interrupt = collab::mcp::stdio::Interrupt::catch();
+    let interrupt = collab::platform::proc::Interrupt::catch();
     match collab::update::once(&|| interrupt.flag().load(std::sync::atomic::Ordering::Relaxed)).map_err(bad)? {
         Some((x, y, z)) => println!("collab {x}.{y}.{z} is installed; a running collab offers its restart"),
         None => println!("collab {a}.{b}.{c} is the newest release"),
@@ -794,22 +794,13 @@ const RESTART: i32 = 75;
 /// asking for that; it ends as the child ends otherwise. The child goes on.
 #[cfg(windows)]
 fn windows_restarts(resume: Option<&tui::ResumeToken>, browser_only: bool) -> std::io::Result<bool> {
-    use windows_sys::Win32::System::Console::{CTRL_C_EVENT, SetConsoleCtrlHandler};
-
-    unsafe extern "system" fn wait_for_child_on_ctrl_c(event: u32) -> i32 {
-        i32::from(event == CTRL_C_EVENT)
-    }
-
     const CHILD: &str = "COLLAB_GROUP_CHILD";
     if let Some(mode) = std::env::var_os(CHILD) {
         return Ok(mode == "restart");
     }
     // Keep the supervisor alive while the child handles Ctrl+C. Windows
     // delivers it to both processes, and the child does not inherit handlers.
-    // SAFETY: the static handler only compares the event code.
-    if browser_only && unsafe { SetConsoleCtrlHandler(Some(wait_for_child_on_ctrl_c), 1) } == 0 {
-        return Err(std::io::Error::last_os_error());
-    }
+    let _interrupt = browser_only.then(collab::platform::proc::Interrupt::try_catch).transpose()?;
     let mut mode = "start";
     loop {
         let mut cmd = std::process::Command::new(collab::platform::paths::exe()?);

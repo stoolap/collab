@@ -238,6 +238,11 @@ pub(crate) fn remove_empty_dir_at(parent: &File, name: &std::ffi::CStr) {
     unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
 }
 
+/// Whether `path` refers to an executable file on disk. This does not check suffixes or ACLs.
+pub fn runnable(path: &Path) -> bool {
+    std::fs::metadata(path).is_ok_and(|meta| is_executable_file(&meta))
+}
+
 /// Whether the file is a program on disk. This does not check command suffixes or ACLs.
 pub(crate) fn is_executable_file(meta: &Metadata) -> bool {
     #[cfg(unix)]

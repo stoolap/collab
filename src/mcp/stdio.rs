@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 
 use super::{BODY_MAX, EVENTS_MAX, Why};
 use crate::platform::proc;
+pub use crate::platform::{files::runnable, proc::Interrupt};
 
 /// The variables a server inherits from collab, as the MCP SDKs have
 /// them; no key of collab's or of a provider's.
@@ -106,11 +107,6 @@ pub fn resolve(command: &str, path: Option<&OsStr>) -> Result<String, String> {
     };
     shellless(&found)?;
     found.into_os_string().into_string().map_err(|_| "Use a program path that is UTF-8.".into())
-}
-
-/// Whether `path` is a file this user may run.
-pub fn runnable(path: &Path) -> bool {
-    std::fs::metadata(path).is_ok_and(|meta| crate::platform::files::is_executable_file(&meta))
 }
 
 /// Windows runs a `.cmd` or `.bat` file only through its shell.
@@ -437,62 +433,6 @@ fn read_lines(mut out: impl BufRead, line: &SyncSender<Result<Vec<u8>, Why>>) {
             return;
         }
     }
-}
-
-/// While held, Ctrl+C sets `flag()` instead of ending collab, so the
-/// server's group, which the terminal's signal misses, is ended too.
-pub struct Interrupt(());
-
-static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-
-impl Interrupt {
-    pub fn catch() -> Self {
-        INTERRUPTED.store(false, Ordering::Relaxed);
-        #[cfg(unix)]
-        // SAFETY: the handler only stores to an atomic.
-        unsafe {
-            libc::signal(libc::SIGINT, interrupted as *const () as libc::sighandler_t);
-        }
-        #[cfg(windows)]
-        // SAFETY: the static handler only sets an atomic on Ctrl+C.
-        unsafe {
-            windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(console_interrupt), 1);
-        }
-        Self(())
-    }
-
-    pub fn flag(&self) -> &'static AtomicBool {
-        &INTERRUPTED
-    }
-}
-
-impl Drop for Interrupt {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        // SAFETY: restores the default action.
-        unsafe {
-            libc::signal(libc::SIGINT, libc::SIG_DFL);
-        }
-        #[cfg(windows)]
-        // SAFETY: removes the same static handler installed by catch.
-        unsafe {
-            windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(console_interrupt), 0);
-        }
-    }
-}
-
-#[cfg(unix)]
-extern "C" fn interrupted(_: libc::c_int) {
-    INTERRUPTED.store(true, Ordering::Relaxed);
-}
-
-#[cfg(windows)]
-unsafe extern "system" fn console_interrupt(event: u32) -> i32 {
-    if event != windows_sys::Win32::System::Console::CTRL_C_EVENT {
-        return 0;
-    }
-    INTERRUPTED.store(true, Ordering::Relaxed);
-    1
 }
 
 #[cfg(all(test, unix))]

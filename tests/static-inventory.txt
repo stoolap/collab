@@ -2,11 +2,12 @@
 app src/update.rs:INSTALLED
 app src/update.rs:SAID
 app src/main.rs:GLOBAL
-app src/mcp/stdio.rs:INTERRUPTED
 app src/platform/proc.rs:EXITING
 app src/platform/proc.rs:GROUPS
 app src/platform/proc.rs:JOBS
 app src/platform/proc.rs:OWNER_JOB
+app src/platform/proc/interrupt.rs:HELD
+app src/platform/proc/interrupt.rs:INTERRUPTED
 app src/platform/run.rs:RUN
 app src/web/restart.rs:ARMED_HERE
 

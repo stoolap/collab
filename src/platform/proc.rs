@@ -12,6 +12,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+mod interrupt;
+pub use interrupt::Interrupt;
+
 // Keep the group until its owner calls ended, even if its leader exits first.
 #[cfg(unix)]
 static GROUPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
