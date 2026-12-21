@@ -96,7 +96,9 @@ impl App {
             Err(e) => self.error(format!("database error: {e}")),
         }
     }
+}
 
+impl TerminalApp {
     /// The poll card as Claude Code's question: a rule, the open polls as
     /// tabs, its question, each option numbered and written whole, ❯ on
     /// the one ↑↓ moved to, and its keys; each row with the option it is
@@ -180,7 +182,9 @@ impl App {
         }
         picker(head, text, &labels, at, keys.into(), width)
     }
+}
 
+impl App {
     /// The oldest ask's answers, with the scope of any saved approval.
     pub(super) fn answers(&self) -> &'static [(&'static str, bool, bool)] {
         let Some(e) = self.asks.front().map(|&ix| &self.entries[ix]) else { return &ANSWERS };
@@ -525,7 +529,7 @@ impl TerminalApp {
     }
 }
 
-impl App {
+impl TerminalApp {
     /// The Branch panel's rows, as tern's picker lists them: the members'
     /// branches (what each works on, ahead and behind, edited, ready), the
     /// main checkout's last commits (whose, which task, how long ago; "N
@@ -621,9 +625,6 @@ impl App {
         }
         rows
     }
-}
-
-impl TerminalApp {
     /// The Branch panel, as tern's picker: the rows at the left, the picked
     /// one's change file by file (or a pull request's summary) at the
     /// right, `scroll` lines down; m merges a branch that waits.

@@ -397,6 +397,22 @@ impl App {
         false
     }
 
+    fn branch_ids(&self) -> Vec<String> {
+        let commits = self.log.as_ref().map_or(&[][..], |(commits, _, _)| commits.as_slice());
+        if !self.review.branch_query.is_empty() {
+            return commits.iter().filter(|commit| self.branch_commit_matches(commit)).map(|commit| format!("c:{}", commit.short)).collect();
+        }
+        let shown = self.commits_shown(commits.len());
+        self.agents
+            .iter()
+            .filter(|member| !member.removed)
+            .map(|member| format!("m:{}", member.name))
+            .chain(commits[..shown].iter().map(|commit| format!("c:{}", commit.short)))
+            .chain((shown < commits.len()).then(|| "c:more".into()))
+            .chain(self.prs().iter().map(|[number, ..]| format!("p:{number}")))
+            .collect()
+    }
+
     fn branch_panel_key(&mut self, k: KeyEvent, ctrl: bool) -> bool {
         // Ctrl+B: the Branch panel, as the branch seg's click in tern
         if !self.tern && ctrl && k.code == KeyCode::Char('b') {
@@ -435,16 +451,12 @@ impl App {
         if (!self.tern || navigation)
             && let Some((Panel::Branch, scroll)) = self.panel
         {
-            let ids: Vec<String> = if self.review.branch_query.is_empty() {
-                self.branch_rows().into_iter().filter_map(|(id, _)| id).collect()
-            } else {
-                self.log.iter().flat_map(|log| &log.0).filter(|commit| self.branch_commit_matches(commit)).map(|commit| format!("c:{}", commit.short)).collect()
-            };
-            let at = ids.iter().position(|id| *id == self.branch_pick);
-            let to = |by: isize| at.map_or(0, |a| a.saturating_add_signed(by).min(ids.len().saturating_sub(1)));
             match k.code {
-                KeyCode::Up | KeyCode::Down if !ids.is_empty() => {
-                    let id = ids[to(if k.code == KeyCode::Up { -1 } else { 1 })].clone();
+                KeyCode::Up | KeyCode::Down => {
+                    let ids = self.branch_ids();
+                    let by = if k.code == KeyCode::Up { -1 } else { 1 };
+                    let next = ids.iter().position(|id| *id == self.branch_pick).map_or(0, |at| at.saturating_add_signed(by).min(ids.len() - 1));
+                    let Some(id) = ids.into_iter().nth(next) else { return true };
                     // "N more" opens on Enter, not as it is passed
                     if id == "c:more" {
                         self.stop_branch_preview(false);
@@ -457,8 +469,8 @@ impl App {
                 KeyCode::Enter if self.branch_pick == "c:more" => {
                     self.pick_branch_row("c:more");
                     // on the first commit it did not list
-                    if let Some(id) = self.branch_rows().into_iter().filter_map(|(id, _)| id).filter(|id| id.starts_with("c:")).nth(tsp::COMMITS_SHOWN) {
-                        self.pick_branch_row(&id);
+                    if let Some(commit) = self.log.as_ref().and_then(|(commits, _, _)| commits.get(tsp::COMMITS_SHOWN)) {
+                        self.pick_branch_row(&format!("c:{}", commit.short));
                     }
                 }
                 KeyCode::PageUp => self.panel = Some((Panel::Branch, scroll.saturating_sub(20))),

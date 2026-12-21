@@ -1392,7 +1392,7 @@ fn show_approval(app: &mut App, (harness, tool, _, _, input): &ApprovalCase) {
 
 #[test]
 fn approval_titles_and_targets_match_across_both_front_ends() {
-    let mut app = App::offline(&["alice"]);
+    let mut app = TerminalApp::offline(&["alice"]);
     for case in approval_cases() {
         let (harness, tool, title, target, input) = &case;
         show_approval(&mut app, &case);
@@ -9138,6 +9138,7 @@ fn branch_badge_requires_a_clean_member_status() {
     assert_eq!(dirty.get("alice"), Some(&0));
     assert_eq!(dirty.get("bob"), None);
 
+    let app = TerminalApp::new(app);
     let rows = app.branch_rows();
     let picker = app.branch_picker().to_json();
     let items = picker["c"][0]["c"][0]["p"]["items"].as_array().unwrap();

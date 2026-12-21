@@ -899,6 +899,10 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
     // picks the first of them
     app.key(KeyEvent::from(KeyCode::Down));
     assert_eq!(app.branch_pick, "c:h6");
+    app.key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(app.branch_pick, "m:alice");
+    app.key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(app.branch_pick, "c:h6");
     for _ in 0..5 {
         app.key(KeyEvent::from(KeyCode::Down));
     }
@@ -920,6 +924,8 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
     app.key(KeyEvent::from(KeyCode::Down));
     assert_eq!(app.branch_pick, "p:12");
     assert!(draw(&mut app).contains("https://github.com/o/r/pull/12"));
+    app.key(KeyEvent::from(KeyCode::Up));
+    assert_eq!(app.branch_pick, "c:h1");
     // m merges only a branch that waits; Ctrl+B closes it, as Esc does
     app.key(KeyEvent::from(KeyCode::Char('m')));
     assert!(app.panel.is_some());
