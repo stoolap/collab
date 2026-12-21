@@ -388,24 +388,38 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
     }
     if (kinds.includes("diff")) {
       const scroll = await evaluate(`(async () => {
-        const lines = ['-' + 'old'.repeat(70), '+' + 'new'.repeat(70)];
+        const lines = [' context', '-' + 'old'.repeat(70), '+' + 'new'.repeat(70)];
         await window.drawRecording([
           { dir: 'out', verb: 'o', body: { id: 'patch' } },
           { dir: 'out', verb: 'f', body: { sf: 'patch', s: 1, ops: [['add', 'main', 'patch', null, { id: 'main', k: 'col', c:
-            ['unified', 'split'].map(mode => ({ id: mode, k: 'diff', p: { mode, wrap: false, hunks: [{ lines }] } })),
+            ['unified', 'split'].flatMap(mode => [1, 1000].map(start => ({ id: mode + start, k: 'diff',
+              p: { mode, wrap: false, hunks: [{ oldStart: start, newStart: start, lines }] } }))),
           }]] } },
         ]);
         const host = document.querySelector('.tsp-surface');
         host.style.width = '300px';
         const root = host.shadowRoot;
         const panel = root.querySelector('.cb-main-viewport');
+        const left = el => el.getBoundingClientRect().left;
+        const offset = el => left(el) - left(el.closest('.cb-dl'));
+        const aligned = (a, b) => Math.abs(offset(a) - offset(b)) < 0.5;
         return { panel: panel.scrollWidth === panel.clientWidth,
+          gutters: [...root.querySelectorAll('.cb-diff')].flatMap(diff => [...diff.querySelectorAll('.cb-dl:is(.add, .del)')].map((row, i) => {
+            const number = row.querySelector('.cb-dg'), context = diff.querySelectorAll('.cb-dl.ctx')[diff.classList.contains('split') ? i : 0];
+            const range = document.createRange();
+            range.selectNodeContents(number);
+            const gap = range.getBoundingClientRect().left - left(row) - 3;
+            return { gap, number: aligned(number, context.querySelector('.cb-dg')), code: aligned(row.querySelector('.cb-dt'), context.querySelector('.cb-dt')) };
+          })),
           scrolls: Array.from(root.querySelectorAll('.cb-diff-body'), body => {
             body.scrollLeft = 100;
             return body.scrollLeft === 100 && body.scrollWidth > body.clientWidth && body.clientWidth <= 300;
           }) };
       })()`);
-      assert.deepEqual(scroll, { panel: true, scrolls: [true, true] });
+      const { gutters, ...geometry } = scroll;
+      assert.deepEqual(geometry, { panel: true, scrolls: Array(4).fill(true) });
+      assert.equal(gutters.length, 8);
+      assert.ok(gutters.every(({ gap, number, code }) => gap >= 4 && number && code), JSON.stringify(gutters));
       console.log("Chromium: unified and split diffs scroll inside a 300px panel");
     }
     if (kinds.includes("text") && kinds.includes("md")) {

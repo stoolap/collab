@@ -128,7 +128,6 @@
 }
 [data-role="collab.view.review.diff"] .cb-item.cb-dl { padding: 0; }
 [data-role="collab.view.review.diff"] .cb-dg { color: var(--theme-muted); }
-[data-role="collab.view.review.diff"] .cb-dm { flex: none; width: 1ch; }
 [data-role="collab.view.review.diff"] .cb-dt { padding-inline: var(--theme-space-8); }
 [data-role="collab.view.review.diff"] .cb-item.cb-dsep {
   display: block; opacity: 1; overflow: hidden; text-overflow: ellipsis;
