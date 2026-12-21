@@ -811,12 +811,10 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
       const step = run.querySelector('.cb-step-head[data-trail]:not([data-lead])');
       const dot = getComputedStyle(step, '::before');
       const [face, name] = ['.cb-step-face', '.cb-step-name'].map(selector => rect(lead.querySelector(selector)));
-      const receiptFace = rect(card.querySelector('.cb-receipt-face'));
-      const receiptName = rect(card.querySelector('[data-role="collab.view.fleet.receipt.name"]'));
       return { mark: center(card.querySelector('.cb-receipt-marks > .ico')), run: center(run.querySelector('.cb-work-head-line > .cb-work-ring')),
         dot: rect(step).left + parseFloat(dot.insetInlineStart) + parseFloat(dot.inlineSize) / 2,
         face: face.left, name: name.left, message: rect(r.querySelector('[data-id="receipt-reply-' + i + '"]')).left,
-        receiptGap: receiptName.left - receiptFace.right, stepGap: name.left - face.right };
+        stepGap: name.left - face.right };
     });
   })()`);
   const shown = () => evaluate(`[...${cards}].map(card =>
@@ -857,7 +855,8 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
         const after = (a, b) => b.top >= a.bottom || b.left > a.right;
         const edge = rect(card).right;
         return {
-          spaced: g.right < a.left && a.right < n.left && after(n, v) && after(v, m) && (!l.height || after(m, l)),
+          gaps: [a.left - g.right, n.left - a.right],
+          spaced: after(n, v) && after(v, m) && (!l.height || after(m, l)),
           fits: [h, n, v, m, l, b].every(box => !box.height || box.right <= edge + 1) && Math.abs(b.right - edge) <= 1,
           sameLine: inLine(n, v) && inLine(n, m) && (!l.height || inLine(n, l)) && inLine(n, b),
           changesBelow: !l.height || b.top >= h.bottom && l.top >= h.bottom && inLine(l, b) && Math.abs(l.left - n.left) <= 1,
@@ -886,7 +885,9 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     assert.equal(layout.length, 3);
     assert.equal(new Set(layout.map(row => row.glyph)).size, 3, "status icons differ without color");
     assert.equal(new Set(layout.map(row => row.nameX)).size, 1, "all receipt names start in the same column");
+    if (width === 1440 || width === 390) console.log(`Chromium: ${scene} icon/face/name gaps in px`, layout[0].gaps);
     for (const [i, row] of layout.entries()) {
+      assert.deepEqual(row.gaps, [6, 6], `${scene}: equal gaps around the face`);
       assert.deepEqual(row.text, [member, ["turn ended", "failed", "stopped"][i], "45s · 18k tok · $0.76 · 3 tool calls",
         ["changed parser.rs and tests.rs", "API Error: 529 Overloaded", ""][i]]);
       assert.ok(row.spaced && row.fits && row.readable && row.verbColor && row.muted && row.bold && row.mark && row.face && row.show && row.compact &&
@@ -948,7 +949,7 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     assert.equal(rows.length, width === 390 ? 1 : 3);
     for (const row of rows) {
       assert.ok(Math.abs(row.mark - row.run) <= 0.5 && Math.abs(row.mark - row.dot) <= 0.5 &&
-        Math.abs(row.receiptGap - row.stepGap) <= 0.5, `${width}px: ${JSON.stringify(row)}`);
+        Math.abs(row.stepGap - 5) <= 0.5, `${width}px: ${JSON.stringify(row)}`);
     }
     if (shots) {
       const scene = `receipt-trail-${width}-${dark ? "dark" : "light"}`;
