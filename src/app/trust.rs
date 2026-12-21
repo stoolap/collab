@@ -173,7 +173,12 @@ pub struct Review {
 }
 
 impl Review {
+    #[cfg(test)]
     pub(super) fn needed(paths: &Paths) -> Option<Self> {
+        Self::needed_stoppable(paths, &|| Ok(())).unwrap()
+    }
+
+    pub(super) fn needed_stoppable(paths: &Paths, check_stop: &dyn Fn() -> io::Result<()>) -> io::Result<Option<Self>> {
         let mut review = Self { root: paths.root.clone(), ..Self::default() };
         let trees = match worktrees(paths) {
             Ok(trees) => trees,
@@ -184,7 +189,10 @@ impl Review {
         };
         let mut sources = Vec::new();
         for dir in std::iter::once(&paths.root).chain(trees.keys()) {
-            for (provider, scan) in [(CLAUDE, claude::trust_sources(&paths.root, dir, None)), (ANTIGRAVITY, antigravity::trust_sources(dir, &[]))] {
+            check_stop()?;
+            let claude = claude::trust_sources_stoppable(&paths.root, dir, None, &|| check_stop().is_err());
+            check_stop()?;
+            for (provider, scan) in [(CLAUDE, claude), (ANTIGRAVITY, antigravity::trust_sources(dir, &[]))] {
                 match scan {
                     Ok(items) => sources.extend(items.into_iter().map(|item| (provider, item))),
                     Err(e) if review.issue.is_none() => {
@@ -207,7 +215,7 @@ impl Review {
                 review.add(paths, &trees, provider, source);
             }
         }
-        (review.issue.is_some() || !review.keys.is_empty()).then_some(review)
+        Ok((review.issue.is_some() || !review.keys.is_empty()).then_some(review))
     }
 
     fn add(&mut self, paths: &Paths, trees: &BTreeMap<PathBuf, String>, provider: &'static str, source: Snapshot) {

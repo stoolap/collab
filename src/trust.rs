@@ -279,10 +279,14 @@ const GIT_OUTPUT: usize = 1 << 20;
 /// repository there are none. A Git error, no answer in 5 seconds or more
 /// than 1 MiB of paths fails.
 pub fn nested(dir: &Path, tree: &str) -> io::Result<Vec<PathBuf>> {
-    nested_within(dir, tree, Path::new("git"), GIT_WAIT)
+    nested_stoppable(dir, tree, &|| false)
 }
 
-fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration) -> io::Result<Vec<PathBuf>> {
+pub(crate) fn nested_stoppable(dir: &Path, tree: &str, stopped: &dyn Fn() -> bool) -> io::Result<Vec<PathBuf>> {
+    nested_within(dir, tree, Path::new("git"), GIT_WAIT, stopped)
+}
+
+fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration, stopped: &dyn Fn() -> bool) -> io::Result<Vec<PathBuf>> {
     if !dir.ancestors().any(|d| d.join(".git").symlink_metadata().is_ok()) {
         return Ok(Vec::new());
     }
@@ -296,7 +300,10 @@ fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration) -> io::Resu
     cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]);
     cmd.arg(format!(":(glob)**/{tree}/**")).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
     let end = Instant::now() + wait;
-    let ran = crate::platform::proc::run_command_capped(&mut cmd, &|| Instant::now() >= end, Duration::from_millis(2), GIT_OUTPUT)?;
+    let ran = crate::platform::proc::run_command_capped(&mut cmd, &|| stopped() || Instant::now() >= end, Duration::from_millis(2), GIT_OUTPUT)?;
+    if stopped() {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped."));
+    }
     let Some((out, status)) = ran else { return Err(failed_as(io::ErrorKind::TimedOut, format!("no answer in {wait:?}"))) };
     if !status.success() {
         stderr.seek(SeekFrom::Start(0))?;
@@ -576,17 +583,39 @@ mod tests {
         };
         let hung = fake("hung", "sleep 30");
         let start = Instant::now();
-        let e = nested_within(&repo, ".claude/skills", &hung, Duration::from_millis(300)).unwrap_err();
+        let e = nested_within(&repo, ".claude/skills", &hung, Duration::from_millis(300), &|| false).unwrap_err();
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
         assert_eq!((e.kind(), e.to_string()), (io::ErrorKind::TimedOut, "git ls-files failed: no answer in 300ms".to_owned()));
         let long = "x".repeat(300);
         let failing = fake("failing", &format!("printf '\\n  fatal: bad\\033[31m \\342\\200\\256 {long}\\nsecond line\\n' >&2; exit 128"));
-        let e = nested_within(&repo, ".claude/skills", &failing, GIT_WAIT).unwrap_err().to_string();
+        let e = nested_within(&repo, ".claude/skills", &failing, GIT_WAIT, &|| false).unwrap_err().to_string();
         let shown = e.strip_prefix("git ls-files failed: fatal: bad\\u{1b}[31m \\u{202e} xxx").unwrap();
         assert!(shown.ends_with('…') && !shown.contains("second") && e.len() < 240, "{e}");
         let big = fake("big", "head -c 1100000 /dev/zero | tr '\\0' a");
-        let e = nested_within(&repo, ".claude/skills", &big, GIT_WAIT).unwrap_err();
+        let e = nested_within(&repo, ".claude/skills", &big, GIT_WAIT, &|| false).unwrap_err();
         assert_eq!((e.kind(), e.to_string()), (io::ErrorKind::FileTooLarge, "git ls-files failed: more than 1 MiB of paths".to_owned()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stop_prevents_or_ends_the_nested_git_scan() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let git = tmp.path().join("git");
+        fs::write(&git, "#!/bin/sh\nprintf '%s\\n' \"$$\" > \"$2/started\"\nexec sleep 30\n").unwrap();
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+        let started = repo.join("started");
+        let scan = |stopped| nested_within(&repo, ".claude/skills", &git, GIT_WAIT, stopped);
+        assert_eq!(scan(&|| true).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(!started.exists());
+
+        let pid = || fs::read_to_string(&started).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        let start = Instant::now();
+        assert_eq!(scan(&|| pid().is_some()).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(start.elapsed() < GIT_WAIT);
+        assert!(!crate::platform::proc::group_left(pid().unwrap()));
     }
 
     #[test]

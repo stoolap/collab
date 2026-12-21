@@ -89,6 +89,18 @@ fn plain_needs_a_new_trust_choice_when_the_review_changes() {
 }
 
 #[test]
+fn a_stopped_project_does_not_save_an_approved_review() {
+    let (_tmp, paths) = paths();
+    launch_file(&paths, "first");
+    let review = TrustReview::needed(&paths).unwrap();
+    let decisions = Decisions { trust: Some(TrustDecision::Trust(&review)), ..Decisions::default() };
+    let stop = AtomicBool::new(true);
+    let input = Input::Values { decisions, stop: &stop };
+    assert_eq!(input.trust(&paths, None).unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert!(!paths.data.join(crate::trust::FILE).exists());
+}
+
+#[test]
 fn plain_refuses_trust_when_the_review_cannot_offer_it() {
     let (_tmp, paths) = paths();
     paths.make_data().unwrap();

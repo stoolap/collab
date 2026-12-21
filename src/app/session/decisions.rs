@@ -108,7 +108,7 @@ impl Input<'_> {
 
     pub(super) fn trust(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
         self.check_stop()?;
-        let review = TrustReview::needed(paths);
+        let review = TrustReview::needed_stoppable(paths, &|| self.check_stop())?;
         self.check_stop()?;
         let Some(review) = review else { return Ok(true) };
         match self {

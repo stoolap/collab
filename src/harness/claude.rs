@@ -285,6 +285,10 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
 /// A linked worktree can load its main checkout's local settings. Claude
 /// Code does not stop its `.mcp.json` search at the Git root.
 pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Result<Vec<Snapshot>> {
+    trust_sources_stoppable(root, cwd, extra, &|| false)
+}
+
+pub(crate) fn trust_sources_stoppable(root: &Path, cwd: &Path, extra: Option<&Path>, stopped: &dyn Fn() -> bool) -> io::Result<Vec<Snapshot>> {
     use crate::platform::paths::canonical;
     const SETTINGS: &[&str] = &[".mcp.json", ".claude/settings.json", ".claude/settings.local.json"];
     // skills, subagents and commands run the hooks of their front matter
@@ -299,7 +303,7 @@ pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Resul
             names.extend(trust::definitions(dir, Path::new(tree), layout, "hooks")?);
         }
         if own {
-            for tree in trust::nested(dir, ".claude/skills")? {
+            for tree in trust::nested_stoppable(dir, ".claude/skills", stopped)? {
                 names.extend(trust::definitions(dir, &tree, trust::Layout::Named("SKILL.md"), "hooks")?);
             }
         }
