@@ -58,37 +58,6 @@
 
 .cb-elapsed { flex: none; font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); font-variant-numeric: var(--theme-numbers); color: var(--cb-t3); white-space: nowrap; }
 
-@media (prefers-reduced-motion: no-preference) {
-  /* The moving glyphs must not give the activity row a scrollbar. */
-  .cb-elapsed-rolling { overflow: clip; }
-  .cb-elapsed-roll { display: inline-block; position: relative; }
-  /* Alternate names to restart the same motion without replacing a digit's element. */
-  .cb-elapsed-roll[data-phase="0"] { --cb-roll-name: cb-elapsed-roll; }
-  .cb-elapsed-roll[data-phase="1"] { --cb-roll-name: cb-elapsed-roll-alt; }
-  .cb-elapsed-roll > span, .cb-elapsed-roll::before {
-    display: inline-block;
-    animation: var(--cb-roll-name, none) var(--theme-motion-standard) ease-in-out backwards;
-  }
-  /* Keep the incoming glyph transformed after the roll to avoid an extra layout. */
-  .cb-elapsed-roll > span { transform: translateY(0); }
-  .cb-elapsed-roll[data-phase]::before {
-    content: attr(data-from);
-    position: absolute;
-    inset: 0;
-    opacity: 0;
-    --cb-roll-shift: calc(-1 * var(--theme-motion-elapsed-shift));
-    animation-direction: reverse;
-  }
-}
-@keyframes cb-elapsed-roll {
-  from { opacity: 0; transform: translateY(var(--cb-roll-shift, var(--theme-motion-elapsed-shift))); }
-  to { opacity: 1; transform: translateY(0); }
-}
-@keyframes cb-elapsed-roll-alt {
-  from { opacity: 0; transform: translateY(var(--cb-roll-shift, var(--theme-motion-elapsed-shift))); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
 .cb-progress { display: flex; align-items: center; gap: var(--theme-space-10); min-width: 0; }
 .cb-progress .track { position: relative; flex: 1; min-width: 40px; height: 4px; border-radius: var(--theme-radius-round); overflow: hidden; background: var(--cb-track); }
 .cb-progress .fill { position: absolute; inset: 0; border-radius: inherit; background: var(--tc);

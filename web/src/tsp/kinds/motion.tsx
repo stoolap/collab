@@ -84,28 +84,8 @@ export function useNow(next: (now: number) => number | undefined, schedule: (now
   return now;
 }
 
-type DigitRoll = { from: string; alternate: boolean };
-
-function WorkingDigits({ value }: { value: string }) {
-  const [tick, setTick] = useState(() => ({ value, rolls: [] as (DigitRoll | undefined)[] }));
-  if (tick.value !== value) {
-    const rolls = value.length === tick.value.length ? Array.from(value, (digit, index) => {
-      const from = tick.value.charAt(index);
-      const prev = tick.rolls[index];
-      return digit !== from && /\d/.test(digit) && /\d/.test(from) ? { from, alternate: !prev?.alternate } : prev;
-    }) : [];
-    setTick({ value, rolls });
-  }
-  // Keep digit nodes in place. Replacing them on a tick can restyle the long transcript.
-  return Array.from(value, (digit, index) => {
-    const roll = tick.rolls[index];
-    return /\d/.test(digit) ? <span key={index} className="cb-elapsed-roll" data-from={roll?.from}
-      data-phase={roll ? Number(roll.alternate) : undefined} aria-hidden="true"><span>{digit}</span></span> : digit;
-  });
-}
-
-function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { compact?: boolean; roll?: boolean }) {
-  const format = p.format === "clock" ? "clock" : compact ? "compact" : roll ? "seconds" : "short";
+function Elapsed({ node: { props: p }, attrs, compact, wholeSeconds }: NodeView & { compact?: boolean; wholeSeconds?: boolean }) {
+  const format = p.format === "clock" ? "clock" : compact ? "compact" : wholeSeconds ? "seconds" : "short";
   const stopped = finite(p.stopped);
   const age = finite(p.age) ?? 0;
   // A new age value starts the count again; a set of other props leaves it running.
@@ -122,19 +102,12 @@ function Elapsed({ node: { props: p }, attrs, compact, roll }: NodeView & { comp
     const step = precision(ms);
     return age < 0 ? (ms % step || step) : step - (ms % step);
   }, at => precision(shown(clock(at)))));
-  const ms = shown(now);
-  const value = formatElapsed(ms, format);
-  // Tern rolls the whole-second clock in the working row after its first minute, not the card clocks.
-  const rolling = format === "seconds" && stopped === undefined && age >= 0 && ms >= 60000;
-  return <span {...attrs} className={classes(attrs.className, rolling && "cb-elapsed-rolling")}
-    role="timer" aria-label={attrs["aria-label"] ?? (rolling ? value : undefined)}>
-    {rolling ? <WorkingDigits value={value} /> : value}
-  </span>;
+  return <span {...attrs} role="timer">{formatElapsed(shown(now), format)}</span>;
 }
 
 function SurfaceElapsed(view: NodeView) {
-  const roll = view.useNodeValue(view.node.parent, parent => parent?.props.role === "collab.view.working");
-  return <Elapsed {...view} roll={roll} />;
+  const wholeSeconds = view.useNodeValue(view.node.parent, parent => parent?.props.role === "collab.view.working");
+  return <Elapsed {...view} wholeSeconds={wholeSeconds} />;
 }
 
 export function TrayElapsed(view: NodeView) {

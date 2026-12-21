@@ -141,29 +141,25 @@ test("the working row's first minute changes once a second, other clocks keep te
   expect(texts()).toEqual(["1s", "1.9s"]);
   tick(100);
   expect(texts()).toEqual(["2s", "2.0s"]);
-  expect(v.$$(".cb-elapsed-roll")).toHaveLength(0);
 });
 
-test("only changed whole-second digits roll in the working row", () => {
+test("the working timer keeps a single text node across the minute boundary and later ticks", () => {
   vi.useFakeTimers();
   const v = mount();
   v.draw([{ ...node("working", "row", { role: "collab.view.working" }), c: [
-    node("time", "elapsed", { age: 839_000 }), node("first", "elapsed", { age: 1000 }),
-    node("stopped", "elapsed", { stopped: 839_000 }),
-  ] }, node("other", "elapsed", { age: 839_000 })]);
-  const slots = v.$$(".cb-elapsed-roll");
-  const rolls = () => v.$$(".cb-elapsed-roll[data-phase]").map(digit => [digit.dataset.from, digit.textContent, digit.dataset.phase]);
-  expect(slots).toHaveLength(4);
-  expect(rolls()).toEqual([]);
+    node("time", "elapsed", { age: 59_000 }), node("stopped", "elapsed", { stopped: 839_000 }),
+  ] }]);
+  const timer = v.node("time"), value = timer.firstChild;
+  expect(timer.getAttribute("role")).toBe("timer");
+  expect(value?.nodeType).toBe(Node.TEXT_NODE);
+  expect(value?.textContent).toBe("59s");
   tick(1000);
-  expect(rolls()).toEqual([["3", "4", "1"], ["5", "0", "1"], ["9", "0", "1"]]);
-  expect(v.node("time").textContent).toBe("14m 00s");
-  expect(v.node("time").getAttribute("aria-label")).toBe("14m 00s");
-  expect(v.node("other").textContent).toBe("14m 00s");
-  expect(v.node("first").textContent).toBe("2s");
+  expect(value?.textContent).toBe("1m 00s");
   tick(1000);
-  expect(rolls()).toEqual([["3", "4", "1"], ["5", "0", "1"], ["0", "1", "0"]]);
-  v.$$(".cb-elapsed-roll").forEach((digit, index) => expect(digit).toBe(slots[index]));
+  expect(value?.textContent).toBe("1m 01s");
+  expect(timer.childNodes).toHaveLength(1);
+  expect(timer.firstChild).toBe(value);
+  expect(v.node("stopped").textContent).toBe("13m 59s");
 });
 
 test("only the member card timer drops seconds at the minute boundary", () => {
