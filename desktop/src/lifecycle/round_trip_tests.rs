@@ -150,6 +150,7 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
 }
 
 fn desktop(dir: &Path, cli: &Path, stage: &str) {
+    let _search = child::find_search_path().unwrap();
     let project = dir.join("project");
     let lifecycle = Lifecycle::default();
     let view = lifecycle.clone();

@@ -1,15 +1,17 @@
 //! Own the process separately from the page and its pipe.
 
+use std::ffi::{OsStr, OsString};
 use std::io::{self, Read};
 use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use collab::platform::ipc::project::{self, Kind, Queue, Reader, Record};
 use collab::platform::proc::PROJECT_FORCE_GRACE;
+use collab::platform::search_path::{Search, SearchPath};
 
 #[cfg(unix)]
 type Owner = std::process::ChildStdin;
@@ -19,6 +21,27 @@ type Owner = u32;
 const POLL: Duration = Duration::from_millis(20);
 const DRAIN: Duration = Duration::from_secs(1);
 const ERROR_BYTES: usize = 4096;
+
+/// The PATH of every project process, found once per app run.
+static SEARCH_PATH: OnceLock<OsString> = OnceLock::new();
+
+/// Start to find it. The app stops the search when it ends.
+pub(super) fn find_search_path() -> io::Result<Search> {
+    SearchPath::from_env().find(|path| drop(SEARCH_PATH.set(path)))
+}
+
+/// Wait for it; none once `stopped`.
+pub(super) fn search_path(stopped: impl Fn() -> bool) -> Option<&'static OsStr> {
+    loop {
+        if stopped() {
+            return None;
+        }
+        if let Some(path) = SEARCH_PATH.get() {
+            return Some(path);
+        }
+        thread::sleep(POLL);
+    }
+}
 
 pub(super) struct Signal {
     pub(super) out: Queue,
@@ -93,9 +116,9 @@ pub(super) struct Worker {
 }
 
 impl Worker {
-    pub(super) fn start(cli: &Path, root: &Path) -> io::Result<Self> {
+    pub(super) fn start(cli: &Path, root: &Path, path: &OsStr) -> io::Result<Self> {
         let mut command = Command::new(cli);
-        command.current_dir(root).stderr(Stdio::piped());
+        command.current_dir(root).env("PATH", path).stderr(Stdio::piped());
         #[cfg(unix)]
         let spawn = {
             command.arg(project::SUPERVISOR_ARG).stdin(Stdio::piped());

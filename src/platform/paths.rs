@@ -484,10 +484,25 @@ fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account: impl FnOnc
 /// where its native installer puts it, ~/.local/bin, which a shell (as
 /// Windows' by default) may not have on PATH.
 pub fn claude() -> PathBuf {
-    let name = format!("claude{}", std::env::consts::EXE_SUFFIX);
-    let on_path = super::run::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(&name).is_file()));
-    let local = user_home().map(|h| h.join(".local").join("bin").join(&name)).filter(|p| !on_path && p.is_file());
-    local.unwrap_or_else(|| "claude".into())
+    claude_in(&super::run::var_os("PATH").unwrap_or_default(), user_home(), cfg!(windows))
+}
+
+/// npm on Windows puts a claude.cmd on PATH. A batch file takes no argument
+/// with a line break, as a member's prompt has: its program is started.
+fn claude_in(path: &std::ffi::OsStr, home: Option<PathBuf>, windows: bool) -> PathBuf {
+    let name = if windows { "claude.exe" } else { "claude" };
+    for dir in std::env::split_paths(path) {
+        if dir.join(name).is_file() {
+            return "claude".into();
+        }
+        if windows && dir.join("claude.cmd").is_file() {
+            let program = dir.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+            if program.is_file() {
+                return program;
+            }
+        }
+    }
+    home.map(|h| h.join(".local").join("bin").join(name)).filter(|p| p.is_file()).unwrap_or_else(|| "claude".into())
 }
 
 /// `dir`'s absolute path with its links resolved, as `canonicalize`; on
@@ -519,6 +534,23 @@ pub fn exe() -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_is_found_on_path_then_as_npm_s_program_then_at_home() {
+        let dir = tempfile::tempdir().unwrap();
+        let [npm, bin, home] = ["npm", "bin", "home"].map(|d| dir.path().join(d));
+        let program = npm.join("node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+        let local = home.join(".local").join("bin").join("claude.exe");
+        for file in [&npm.join("claude.cmd"), &program, &bin.join("claude.exe"), &local] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        let find = |dirs: &[&PathBuf], windows| claude_in(&std::env::join_paths(dirs).unwrap(), Some(home.clone()), windows);
+        assert_eq!(find(&[&npm, &bin], true), program);
+        assert_eq!(find(&[&bin, &npm], true), Path::new("claude"));
+        assert_eq!(find(&[], true), local);
+        assert_eq!(find(&[&npm], false), Path::new("claude"));
+    }
 
     #[cfg(windows)]
     #[test]

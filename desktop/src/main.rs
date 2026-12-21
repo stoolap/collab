@@ -33,9 +33,11 @@ fn main() -> tauri::Result<()> {
         }
         Err(error) => return show_launch_error(&error),
     };
-    if let Err(error) = lifecycle::prepare_runtime() {
-        return show_launch_error(&error);
-    }
+    let search = match lifecycle::prepare_runtime() {
+        Ok(search) => Arc::new(search),
+        Err(error) => return show_launch_error(&error),
+    };
+    let setup_search = search.clone();
     let mut initial = Some(project);
     let server = Arc::new(Mutex::new(None));
     let setup_server = server.clone();
@@ -46,12 +48,8 @@ fn main() -> tauri::Result<()> {
         .manage(projects::Projects::default())
         .manage(notices::Notifications::default())
         .setup(move |app| {
-            let handle = app.handle().clone();
-            #[cfg(target_os = "windows")]
-            notices::Notifications::setup(&handle);
-            #[cfg(target_os = "macos")]
-            terminate::install(&handle)?;
-            let listener = launch::Server::start(owner, move |project| queue_project(&handle, project))?;
+            // Tauri panics on this error: RunEvent::Exit does not come
+            let listener = set_up(app.handle(), owner).inspect_err(|_| setup_search.stop())?;
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())
         })
@@ -74,7 +72,10 @@ fn main() -> tauri::Result<()> {
             }
             app.state::<projects::Projects>().exit_requested(app, code, &api);
         }
-        RunEvent::Exit => notices::Notifications::stop(app),
+        RunEvent::Exit => {
+            search.stop();
+            notices::Notifications::stop(app);
+        }
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             for path in urls.into_iter().filter_map(|url| url.to_file_path().ok()) {
@@ -94,6 +95,15 @@ fn main() -> tauri::Result<()> {
         std::process::exit(code);
     }
     Ok(())
+}
+
+fn set_up(app: &AppHandle, owner: collab::platform::ipc::desktop::Owner) -> io::Result<launch::Server> {
+    #[cfg(target_os = "windows")]
+    notices::Notifications::setup(app);
+    #[cfg(target_os = "macos")]
+    terminate::install(app)?;
+    let handle = app.clone();
+    launch::Server::start(owner, move |project| queue_project(&handle, project))
 }
 
 fn queue_project(handle: &AppHandle, project: Option<PathBuf>) -> bool {

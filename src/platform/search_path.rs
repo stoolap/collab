@@ -1,0 +1,234 @@
+//! The PATH a desktop app gives its project processes. The Dock, Finder and
+//! an app menu start an app without the PATH of the person's shell, so git,
+//! gh, claude and what members run would not be found. Stoolap Desktop looks
+//! up one tool at a time; members, hooks and MCP servers run any tool, so
+//! collab builds the whole PATH.
+
+use std::ffi::{OsStr, OsString};
+use std::io;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+#[cfg(unix)]
+use std::{
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+/// Installers' folders under the home directory.
+const HOME_DIRS: [&str; 5] = [".local/bin", ".claude/local", ".npm-global/bin", ".bun/bin", ".volta/bin"];
+#[cfg(unix)]
+const SHELL_WAIT: Duration = Duration::from_secs(3);
+#[cfg(unix)]
+const MARK: &str = "__collab_path__";
+
+/// What the PATH is built from, read from this process's environment.
+pub struct SearchPath {
+    app: OsString,
+    home: Option<PathBuf>,
+    #[cfg(unix)]
+    shell: Option<PathBuf>,
+}
+
+impl SearchPath {
+    /// Read the environment only: no process starts.
+    pub fn from_env() -> Self {
+        Self {
+            app: super::run::var_os("PATH").unwrap_or_default(),
+            home: super::paths::user_home(),
+            #[cfg(unix)]
+            shell: super::run::var_os("SHELL").map(PathBuf::from).filter(|shell| shell.is_absolute()),
+        }
+    }
+
+    /// Build it on a thread of its own, as it can wait for the login shell.
+    pub fn find(self, found: impl FnOnce(OsString) + Send + 'static) -> io::Result<Search> {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
+        let thread = thread::Builder::new().name("search-path".into()).spawn(move || found(self.full(&stop)))?;
+        Ok(Search { stopped, thread: Mutex::new(Some(thread)) })
+    }
+
+    /// The login shell's PATH, then the app's own, then the install folders.
+    #[cfg_attr(windows, expect(unused_variables, reason = "no shell to stop"))]
+    fn full(&self, stopped: &AtomicBool) -> OsString {
+        #[cfg(unix)]
+        let shell = self.shell.as_deref().and_then(|shell| login_path(shell, self.home.as_deref(), SHELL_WAIT, stopped)).unwrap_or_default();
+        #[cfg(windows)]
+        let shell = OsString::new();
+        join(&[&shell, &self.app], self.install_dirs())
+    }
+
+    /// Folders that need not exist yet: a tool installed while the app runs
+    /// is found with no restart.
+    fn install_dirs(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = self.home.iter().flat_map(|home| HOME_DIRS.map(|dir| home.join(dir))).collect();
+        #[cfg(unix)]
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
+        #[cfg(windows)]
+        {
+            dirs.extend(super::run::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm")));
+            dirs.extend(super::run::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join("Git").join("cmd")));
+            // installed with no administrator
+            dirs.extend(super::run::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Programs").join("Git").join("cmd")));
+        }
+        dirs
+    }
+}
+
+/// A running search. Its thread ends a shell that hangs, so the app stops it
+/// before the app itself ends.
+pub struct Search {
+    stopped: Arc<AtomicBool>,
+    thread: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Search {
+    /// End the shell with what it started, and wait for that.
+    pub fn stop(&self) {
+        self.stopped.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Search {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Each absolute folder once, in order. An empty or relative entry names the
+/// working directory, which is the project: a `git` file there must not run.
+fn join(paths: &[&OsStr], more: Vec<PathBuf>) -> OsString {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    for dir in paths.iter().flat_map(std::env::split_paths).chain(more) {
+        if dir.is_absolute() && !dirs.contains(&dir) && std::env::join_paths([&dir]).is_ok() {
+            dirs.push(dir);
+        }
+    }
+    std::env::join_paths(dirs).unwrap_or_default()
+}
+
+/// PATH as `shell` has it after its login files. None when it fails, does not
+/// answer in `wait` or is stopped: its process group is killed then.
+#[cfg(unix)]
+fn login_path(shell: &Path, home: Option<&Path>, wait: Duration, stopped: &AtomicBool) -> Option<OsString> {
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut cmd = Command::new(shell);
+    // a login file can print text of its own
+    cmd.args(["-lc", &format!("printf '%s' '{MARK}' \"$PATH\" '{MARK}'")]).stderr(Stdio::null());
+    if let Some(home) = home.filter(|home| home.is_dir()) {
+        cmd.current_dir(home);
+    }
+    let end = Instant::now() + wait;
+    let cancelled = || stopped.load(Ordering::Relaxed) || Instant::now() >= end;
+    let (out, status) = super::proc::run_command_polling(&mut cmd, &cancelled, Duration::from_millis(5)).ok()??;
+    if !status.success() {
+        return None;
+    }
+    let find = |text: &[u8]| text.windows(MARK.len()).position(|part| part == MARK.as_bytes());
+    let path = &out[find(&out)? + MARK.len()..];
+    Some(OsString::from_vec(path[..find(path)?].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_comes_once_and_never_from_the_working_directory() {
+        let root = std::env::temp_dir();
+        let [one, two, three] = ["one", "two", "three"].map(|dir| root.join(dir));
+        let first = std::env::join_paths([&one, &"".into(), &".".into(), &"bin".into(), &two]).unwrap();
+        let second = std::env::join_paths([&two, &one]).unwrap();
+        let path = join(&[&first, &second, OsStr::new("")], vec![three.clone(), one.clone()]);
+        assert_eq!(std::env::split_paths(&path).collect::<Vec<_>>(), [one, two, three]);
+        assert_eq!(join(&[OsStr::new("")], Vec::new()), "");
+    }
+
+    #[cfg(unix)]
+    mod shell {
+        use super::*;
+        use std::os::unix::fs::PermissionsExt;
+
+        fn script(dir: &Path, body: &str) -> PathBuf {
+            let file = dir.join("shell");
+            std::fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file
+        }
+
+        #[test]
+        fn text_a_login_file_prints_stays_out_of_the_path() {
+            let dir = tempfile::tempdir().unwrap();
+            let shell = script(dir.path(), "echo 'Welcome: /not/a/folder'\nPATH=/from/shell:/usr/bin\neval \"$2\"\necho bye");
+            assert_eq!(login_path(&shell, Some(dir.path()), SHELL_WAIT, &AtomicBool::new(false)).unwrap(), "/from/shell:/usr/bin");
+        }
+
+        #[test]
+        fn a_shell_that_fails_leaves_the_app_path_and_the_folders() {
+            let dir = tempfile::tempdir().unwrap();
+            let search = |shell| SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) };
+            let fails = script(dir.path(), "PATH=/from/shell:/usr/bin\neval \"$2\"\nexit 1");
+            for shell in [fails, dir.path().join("none")] {
+                let path = search(shell).full(&AtomicBool::new(false));
+                let dirs: Vec<_> = std::env::split_paths(&path).collect();
+                assert_eq!(dirs[..2], [PathBuf::from("/usr/bin"), dir.path().join(".local/bin")]);
+                assert!(dirs.contains(&"/opt/homebrew/bin".into()));
+            }
+        }
+
+        const HANGS: &str = "sleep 300 &\necho $! > new && mv new child\nwait";
+
+        fn until(what: &str, done: impl Fn() -> bool) {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < end, "{what}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        }
+
+        fn child_is_gone(dir: &Path) {
+            let child = std::fs::read_to_string(dir.join("child")).unwrap();
+            let gone = || !Command::new("kill").args(["-0", child.trim()]).stderr(Stdio::null()).status().unwrap().success();
+            until("the shell's child still runs", gone);
+        }
+
+        #[test]
+        fn a_shell_that_hangs_ends_with_what_it_started() {
+            let dir = tempfile::tempdir().unwrap();
+            let shell = script(dir.path(), HANGS);
+            let start = Instant::now();
+            assert_eq!(login_path(&shell, Some(dir.path()), Duration::from_millis(500), &AtomicBool::new(false)), None);
+            assert!(start.elapsed() < Duration::from_secs(5));
+            child_is_gone(dir.path());
+        }
+
+        #[test]
+        fn an_app_that_ends_early_leaves_no_shell() {
+            let dir = tempfile::tempdir().unwrap();
+            let shell = script(dir.path(), HANGS);
+            let search = SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) }.find(|_| ()).unwrap();
+            until("the shell did not start", || dir.path().join("child").exists());
+            let stop = Instant::now();
+            drop(search);
+            assert!(stop.elapsed() < SHELL_WAIT / 2, "the stop waited for the shell's limit");
+            child_is_gone(dir.path());
+        }
+
+        /// `-l` reads no .zshrc: a folder named only there comes from the list.
+        #[test]
+        fn the_install_folders_cover_a_path_line_only_in_zshrc() {
+            let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].map(PathBuf::from).into_iter().find(|zsh| zsh.exists()) else { return };
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(".zshrc"), "PATH=$HOME/.local/bin:$PATH\n").unwrap();
+            let path = SearchPath { app: "/usr/bin:/bin".into(), home: Some(dir.path().into()), shell: Some(zsh) }.full(&AtomicBool::new(false));
+            assert!(std::env::split_paths(&path).any(|entry| entry == dir.path().join(".local/bin")));
+        }
+    }
+}

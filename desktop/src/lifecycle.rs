@@ -11,6 +11,7 @@ use collab::agents::Options;
 use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision, ProjectStatus, StatusEvent};
 use collab::platform::ipc::project::{Kind, Parts};
 use collab::platform::paths::{Paths, person};
+use collab::platform::search_path::Search;
 use collab::runtime::hub::valid_name;
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
@@ -387,10 +388,8 @@ impl Lifecycle {
     }
 
     fn run_worker(&self, window: &WebviewWindow, paths: &Paths, cli: &Path, page: &str, generation: u64) -> io::Result<End> {
-        if self.lock().phase == Phase::Stopping {
-            return Ok(End::Close);
-        }
-        let mut worker = child::Worker::start(cli, &paths.root)?;
+        let Some(path) = child::search_path(|| self.lock().phase == Phase::Stopping) else { return Ok(End::Close) };
+        let mut worker = child::Worker::start(cli, &paths.root, path)?;
         transport::install_child(window, Some(worker.signal.out.clone()));
         {
             let mut state = self.lock();
@@ -848,10 +847,11 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
     project.map(std::path::absolute).transpose()
 }
 
-pub fn prepare_runtime() -> io::Result<()> {
+pub fn prepare_runtime() -> io::Result<Search> {
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
-    Ok(())
+    // ready before the first project opens, in most starts
+    child::find_search_path()
 }
 
 #[cfg(all(test, target_os = "linux"))]

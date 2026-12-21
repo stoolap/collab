@@ -26,3 +26,4 @@ pub mod paths;
 pub mod proc;
 pub mod run;
 pub mod scratch;
+pub mod search_path;
