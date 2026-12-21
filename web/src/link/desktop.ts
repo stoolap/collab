@@ -61,6 +61,9 @@ export class DesktopLink {
         let sequence = 0;
         const post = async (path: string, options: RequestInit) => {
           options.signal?.throwIfAborted();
+          // WebKitGTK can crash when a custom scheme reads a Blob request body.
+          const body = options.body instanceof Blob ? await options.body.arrayBuffer() : options.body;
+          options.signal?.throwIfAborted();
           const request = ++sequence;
           const headers = new Headers(options.headers);
           headers.set("collab-terminal", String(id));
@@ -68,7 +71,7 @@ export class DesktopLink {
           const cancel = () => { void invoke("file_cancel", { id, path, sequence: request }).catch(() => {}); };
           options.signal?.addEventListener("abort", cancel, { once: true });
           try {
-            return await fetch(`collab-files://localhost${path}`, { ...options, headers, mode: "cors", credentials: "omit" });
+            return await fetch(`collab-files://localhost${path}`, { ...options, body, headers, mode: "cors", credentials: "omit" });
           } finally {
             options.signal?.removeEventListener("abort", cancel);
           }

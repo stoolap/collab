@@ -105,17 +105,6 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     fs::set_permissions(&attachments, fs::Permissions::from_mode(0o755)).unwrap();
     js(window, "upload-private", "check((await upload()).status === 500, 'private directory');");
     fs::set_permissions(&attachments, fs::Permissions::from_mode(0o700)).unwrap();
-    js(window, "upload-saved", "check((await upload()).status === 201, 'stored image');");
-    let image = fs::read_dir(&attachments).unwrap().next().unwrap().unwrap().path().join("image.png");
-    assert_eq!(fs::read(&image).unwrap(), PNG);
-    let image = image.to_str().unwrap();
-    send_editor(window, json!({"ev":"edit","sf":"s1","id":"dock.line.ed","from":0,"to":0,"text":image,"cursor":image.encode_utf16().count(),"len":0}));
-    page_shows(
-        window,
-        "image-marked",
-        r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')?.textContent.includes('[image image.png]')"#,
-    );
-
     // Hold the old window's save immediately before rename. Reload, then give the save its last check.
     let (waiting, resume) = fixture::hold(FileOperation::Save);
     eval(
@@ -133,6 +122,37 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     until(|| fixture::idle(window, "/file-save"));
     assert_eq!(fs::read_to_string(&text).unwrap(), "after");
     assert!(!fs::read_dir(root).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".collab-save-")));
+    let draft = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')"#;
+    page_shows(window, "draft-ready", draft);
+    window
+        .eval(format!(
+            r#"{{
+        const clipboardData = new DataTransfer();
+        clipboardData.items.add(new File([Uint8Array.from({})], 'pasted.png', {{type: 'image/png'}}));
+        ({draft}).dispatchEvent(new ClipboardEvent('paste', {{clipboardData, bubbles: true, cancelable: true, composed: true}}));
+    }}"#,
+            json!(picture.as_ref())
+        ))
+        .unwrap();
+    page_shows(
+        window,
+        "image-marked",
+        r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')?.textContent.includes('[image image.png]')"#,
+    );
+    let image = fs::read_dir(&attachments).unwrap().next().unwrap().unwrap().path().join("image.png");
+    assert_eq!(fs::read(&image).unwrap(), picture.as_ref());
+    submit(window, "@alice Preview [image image.png]");
+    let image_link = format!(
+        "Array.from(document.querySelector('.tsp-surface')?.shadowRoot?.querySelectorAll('.cb-path-image') ?? []).find(link => link.title === {})",
+        json!(image),
+    );
+    page_shows(window, "attachment-link", &image_link);
+    window.eval(format!("({image_link}).click()")).unwrap();
+    let image_visible = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('dialog[open] img[src^="blob:"]')?.naturalWidth === 192"#;
+    page_shows(window, "attachment-visible", image_visible);
+    screenshot(window, "attachment-preview", image_visible);
+    window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[aria-label="Close image"]').click()"#).unwrap();
+
     let folder = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.bar.extras.folder"][aria-expanded]')"#;
     page_shows(window, "folder-ready", folder);
     window.eval(format!("({folder}).click()")).unwrap();
@@ -147,7 +167,6 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[aria-label="Close file"]').click()"#).unwrap();
     page_shows(window, "file-closed", r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[role="treeitem"][title="picture.png"]')"#);
     window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[role="treeitem"][title="picture.png"]').click()"#).unwrap();
-    let image_visible = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('dialog[open] img[src^="blob:"]')?.naturalWidth === 192"#;
     page_shows(window, "preview-visible", image_visible);
     screenshot(window, "image-preview", image_visible);
     js(

@@ -62,7 +62,7 @@ fn opens_the_three_choices_and_starts_one_local_group() {
 fn run_case(case: &str) {
     let dir = tempfile::tempdir().unwrap();
     let case_dir = dir.path();
-    let project = case_dir.join("project <not-html>");
+    let project = case_dir.join(if case == "normal" { "project" } else { "project <not-html>" });
     fs::create_dir_all(project.join(".claude")).unwrap();
     fs::write(
         project.join(".claude/settings.json"),
@@ -85,6 +85,10 @@ case "$*" in
 esac
 printf '%s\n' "$@" > "$COLLAB_DESKTOP_TEST_DIR/argv"
 printf '%s\n' "$$" > "$COLLAB_DESKTOP_TEST_DIR/member"
+if [ "$COLLAB_DESKTOP_TEST_CASE" = normal ]; then
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
+  printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"Reviewing the project notes."}}}'
+fi
 exec sleep 60
 "#,
     )
@@ -129,13 +133,13 @@ exec sleep 60
         }
         thread::sleep(Duration::from_millis(50));
     };
+    assert!(status.is_some_and(|status| status.success()), "{case}: {status:?}");
     if let Ok(pid) = fs::read_to_string(case_dir.join("member")) {
         let pid = pid.trim().parse::<u32>().unwrap();
         until(|| !member_is_alive(pid));
     } else {
         assert!(!matches!(case, "normal" | "force"), "no fake member started: {case}");
     }
-    assert!(status.is_some_and(|status| status.success()), "{case}: {status:?}");
     assert_eq!(case_dir.join("returned").is_file(), case != "force", "{case}");
 }
 
@@ -160,6 +164,10 @@ fn project_process(project: PathBuf) {
             let window = crate::transport::main_window(app)?;
             if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
                 window.gtk_window()?.settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+            }
+            if let Ok(size) = std::env::var("COLLAB_DESKTOP_SHOT_SIZE") {
+                let (width, height) = size.split_once('x').unwrap();
+                window.set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap()))?;
             }
             state.open(&window, Ok(Some(project)));
             Ok(())
@@ -203,9 +211,10 @@ fn project_process(project: PathBuf) {
                         };
                         screenshot(&window, scene, &format!("document.querySelector('[data-code={code}]')"));
                     }
+                    let project_label = serde_json::json!(project);
                     let click = format!(
                         "{{ const click = () => {{ const button = document.querySelector('[data-code={code}]');
-                           if (button && document.getElementById('project').textContent.includes('<not-html>')) button.click();
+                           if (button && document.getElementById('project').textContent === {project_label}) button.click();
                            else setTimeout(click, 50); }}; click(); }}"
                     );
                     window.eval(click).unwrap();
@@ -224,6 +233,9 @@ fn project_process(project: PathBuf) {
                     screenshot(&window, "stopped", "document.getElementById('connection-title')?.textContent === 'Collab stopped'");
                     return;
                 }
+                if case == "normal" {
+                    screenshot(&window, "first-screen", r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')"#);
+                }
                 submit(&window, "@alice fixture message");
                 until(|| case_dir.join("member").is_file());
                 let args = fs::read_to_string(case_dir.join("argv")).unwrap();
@@ -233,6 +245,11 @@ fn project_process(project: PathBuf) {
                 assert_eq!(mcp["mcpServers"]["collab"]["command"], cli.to_str().unwrap());
                 assert!(settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().starts_with(&format!("'{}' hook ", cli.display())));
                 if case == "normal" {
+                    screenshot(
+                        &window,
+                        "working-stream",
+                        r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('.cb-work-ring[data-running=true]')"#,
+                    );
                     file_cases::exercise(&window, &paths, &case_dir);
                 }
                 if case == "force" {
@@ -275,9 +292,10 @@ fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
     page_shows(window, scene, condition);
     let theme = std::env::var("COLLAB_DESKTOP_SHOT_THEME").unwrap_or_else(|_| "light".into());
     let path = PathBuf::from(directory).join(format!("{scene}-{theme}.png"));
+    let size = std::env::var("COLLAB_DESKTOP_SHOT_SIZE").unwrap_or_else(|_| "1000x700".into());
     thread::sleep(Duration::from_millis(350));
     let status = Command::new("ffmpeg")
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-video_size", "1000x700", "-i"])
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "x11grab", "-draw_mouse", "0", "-video_size", &size, "-i"])
         .arg(std::env::var_os("DISPLAY").unwrap())
         .args(["-frames:v", "1"])
         .arg(path)
@@ -287,16 +305,14 @@ fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
 }
 
 fn submit(window: &WebviewWindow, text: &str) {
-    send_editor(window, serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text}));
-}
-
-fn send_editor(window: &WebviewWindow, body: serde_json::Value) {
+    let body = serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text});
     let packet = serde_json::to_string(&format!("\x1b_tsp;e;{body}\x1b\\")).unwrap();
     window
         .eval(format!(
             "{{ const send = () => {{ const dock = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line.ed\"]');
-                if (dock) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '1' }} }});
-                else setTimeout(send, 50); }}; send(); }}"
+                if (dock) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '{id}' }} }});
+                else setTimeout(send, 50); }}; send(); }}",
+            id = window.state::<Arc<crate::transport::Transport>>().lock().id.max(1),
         ))
         .unwrap();
 }
