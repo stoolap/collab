@@ -87,6 +87,7 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 @keyframes cb-trail-ring { to { transform: rotate(1turn); } }
 .cb-work-run {
   --cb-run-pitch: 28px;
+  --cb-trail-pitch: 7px;
   --cb-run-row-center: calc(var(--cb-run-pitch) / 2);
   --cb-run-row-padding: calc((var(--cb-run-pitch) - var(--theme-ui-line)) / 2);
   --cb-step-gutter: 26px;
@@ -100,7 +101,13 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   min-inline-size: 0;
   background:
     linear-gradient(var(--page), var(--page)) left var(--cb-trail-x) top / 2px var(--cb-trail-top) no-repeat,
-    radial-gradient(circle, var(--theme-muted) 1px, transparent 1px) var(--cb-trail-x) 0 / 2px 7px repeat-y;
+    radial-gradient(circle, var(--theme-muted) 1px, transparent 1px) var(--cb-trail-x) 0 / 2px var(--cb-trail-pitch) repeat-y;
+}
+/* Leave one more trail dot before a face. Move the row without moving its contents relative to each other. */
+.cb-work-run > .cb-step-head[data-trail]:has(> .cb-step-face),
+.cb-work-run > .cb-step-tool:has(> .cb-step-head[data-trail] > .cb-step-face),
+.cb-work-run .cb-thought-step:has(> .cb-step-head[data-trail] > .cb-step-face) {
+  margin-block-start: var(--cb-trail-pitch);
 }
 .cb-work-run[data-actors], .cb-step-head[data-solo] { --cb-step-name-space: var(--theme-work-name-space); }
 .cb-step-tool { --cb-step-gutter: 26px; }
@@ -127,7 +134,7 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
 .cb-step-head[data-trail] > .cb-step-face {
   inset-inline-start: calc(var(--cb-node-center) - var(--theme-space-8));
   inset-block-start: calc(var(--cb-run-row-center) - var(--theme-space-8));
-  box-shadow: 0 0 0 var(--theme-space-3) var(--page);
+  box-shadow: 0 0 0 var(--theme-space-1) var(--page);
 }
 .cb-step-head > .cb-step-name {
   position: absolute; inset-inline-start: var(--cb-step-gutter); inset-block-start: 0;

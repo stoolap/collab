@@ -87,7 +87,7 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
   const boundary = text("boundary", "The report is ready for review.");
   const reply = { id: "pitch-reply", k: "message", p: { author: "@cedar", side: "start", chatPart: "reply" }, c: [text("pitch-text", "The report is ready for review.")] };
-  const pitchTools = Array.from({ length: 18 }, (_, i) => tool(`pitch-${i}`, { target: "report.ts" }));
+  const pitchTools = Array.from({ length: 18 }, (_, i) => tool(`pitch-${i}`, { target: "report.ts", actor: i < 14 ? cedar : pebble }));
   const pitchFailures = [];
   for (const [width, height, dark] of [[1440, 900, false], [1440, 900, true], [390, 844, false]]) {
     await dimensions(width, height);
@@ -98,10 +98,21 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
       const visible = selector => [...run.querySelectorAll(selector)].filter(el => el.checkVisibility());
       const box = el => el.getBoundingClientRect(), y = el => box(el).y + box(el).height / 2;
       const label = run.querySelector('.cb-work-head-line strong');
+      const ring = run.querySelector('.cb-work-head-line .cb-work-ring');
+      const older = visible('.cb-work-toggle > .cb-fold-older');
       const steps = visible('.cb-step-head[data-trail] .cb-tool-title');
-      const rows = [label, ...visible('.cb-work-toggle > .cb-fold-older'), ...steps];
+      const rows = [label, ...older, ...steps];
       const next = root.querySelector('[data-id="pitch-text"]');
-      return { title: label.textContent, steps: steps.length, pitch: rows.slice(1).map((row, i) => y(row) - y(rows[i])),
+      const heads = steps.map(step => step.closest('.cb-step-head'));
+      const face = head => head.querySelector('.cb-step-face');
+      const pseudoY = el => {
+        const style = getComputedStyle(el, '::before');
+        return box(el).top + parseFloat(style.insetBlockStart) + parseFloat(style.blockSize) / 2;
+      };
+      const nodes = [y(ring), ...older.map(pseudoY), ...heads.map(head => face(head) ? y(face(head)) : pseudoY(head))];
+      const faces = [...older.map(() => false), ...heads.map(head => Boolean(face(head)))];
+      return { title: label.textContent, steps: steps.length, faces, pitch: rows.slice(1).map((row, i) => y(row) - y(rows[i])),
+        nodePitch: nodes.slice(1).map((center, i) => center - nodes[i]),
         next: next ? y(next) - y(rows.at(-1)) : null, x: [box(label).x, box(steps[0]).x],
         clip: { x: Math.floor(box(run).x), y: Math.floor(box(run).y) - 6,
           width: Math.min(430, Math.floor(box(run).width)), height: Math.ceil((next ? box(next).bottom : box(run).bottom) - box(run).y) + 14, scale: 1 } };
@@ -113,10 +124,14 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     const take = async scene => {
       const info = await geometry();
       const name = `work-pitch-${width}-${dark ? "dark" : "light"}-${scene}`;
-      if (shots) await capture(name, info.clip);
+      if (shots) {
+        await capture(name, info.clip);
+        if (scene.startsWith("worked-folded") || scene === "one-step-worked") await capture(`${name}-rail`, { ...info.clip, width: 25, scale: 4 });
+      }
       const { clip: _, ...measurements } = info;
       console.log(`Chromium: ${name} ${JSON.stringify(measurements)}`);
-      if (!info.pitch.every(px => Math.abs(px - 28) <= 0.5) || (info.next !== null && info.next < 27.5)) pitchFailures.push(name);
+      if (!info.pitch.every((px, i) => Math.abs(px - (info.faces[i] ? 35 : 28)) <= 0.5) ||
+        (info.next !== null && info.next < 27.5)) pitchFailures.push(name);
       return info;
     };
     const working = await take("working");
@@ -124,13 +139,23 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     await apply(frame(2, [["set", active.id, { status: "done" }], ["add", reply.id, "main", null, reply]]));
     const closed = await take("worked-folded-and-reply");
     assert.equal(closed.title, "Worked");
-    if (working.pitch.some((px, i) => Math.abs(px - closed.pitch[i]) > 0.5)) pitchFailures.push(`finish changes pitch at ${width}`);
+    assert.deepEqual(closed.faces, [false, true, true, false, false, false]);
+    assert.deepEqual(working.faces, closed.faces);
+    assert.deepEqual(working.x, closed.x);
+    if (working.steps !== closed.steps || working.pitch.some((px, i) => Math.abs(px - closed.pitch[i]) > 0.5)) pitchFailures.push(`finish changes pitch at ${width}`);
     await click();
     assert.equal((await take("worked-unfolded")).steps, 18);
     await draw([pitchTools[0]], dark, height);
-    assert.equal((await take("one-step")).steps, 1);
+    const one = await take("one-step");
+    assert.equal(one.steps, 1);
+    assert.deepEqual(one.faces, [true]);
+    await apply(frame(2, [["add", reply.id, "main", null, reply]]));
+    const oneWorked = await take("one-step-worked");
+    assert.equal(oneWorked.title, "Worked");
+    assert.deepEqual(oneWorked.pitch, one.pitch);
+    assert.deepEqual(oneWorked.nodePitch, one.nodePitch);
   }
-  assert.deepEqual(pitchFailures, [], "run rows have equal 28 px pitch and leave at least that pitch before the next text");
+  assert.deepEqual(pitchFailures, [], "run rows have 35 px pitch before a face and 28 px before other rows or following text");
 
   const timedCommand = tool("timed-command", { ...command.p, status: "done", took: 3600, actor: cedar,
     target: `cargo nextest run --workspace --exclude ${"preview-and-export-checks ".repeat(6)}` }, command.c);
