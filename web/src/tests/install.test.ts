@@ -46,6 +46,12 @@ test("the macOS app icon puts an 824 px tile in the middle of a clear 1024 px ca
   // The tile's own 0.12% inset adds at most one pixel to Apple's 100 px margin.
   for (const margin of [top, left, 1023 - bottom, 1023 - right]) expect(margin === 100 || margin === 101).toBe(true);
   expect([alpha(0, 0), alpha(150, 150), alpha(512, 512)]).toEqual([0, 0, 255]);
+  // The dots (bright green channel) span about 78% of the tile, as the marks beside it in the Dock do.
+  const green = (x: number, y: number) => pixels[y * (1 + 1024 * 4) + 1 + x * 4 + 1];
+  let first = 1024, last = -1;
+  for (let y = 0; y < 1024; y++) for (let x = 0; x < 1024; x++) if (green(x, y) > 100) { first = Math.min(first, x); last = Math.max(last, x); }
+  expect((last - first + 1) / 824).toBeGreaterThan(.74);
+  expect((last - first + 1) / 824).toBeLessThan(.82);
 });
 
 test("the title matches the overlay bar or the docked panel, with a standalone fallback", () => {
