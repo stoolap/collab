@@ -10,10 +10,7 @@ if ! command -v perl >/dev/null; then
     echo 'Web checks need Perl to lock the dependency cache.' >&2
     exit 1
 fi
-if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number); process.exit((major === 22 && minor >= 12) || major === 24 || major >= 26 ? 0 : 1)'; then
-    echo 'Web checks need Node.js 22.12+, 24.x, or 26 and later.' >&2
-    exit 1
-fi
+node tools/check-node.mjs
 
 # Keep this separate from older clients that prune under a single exclusive lock.
 cache=/tmp/collab-web-deps-$(id -u)

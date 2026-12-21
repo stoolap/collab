@@ -23,4 +23,16 @@ PATH="$PWD/desktop/target/bundler/node_modules/.bin:$PATH" sh desktop/package-ma
 
 The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an ad hoc signature for local use, not a distribution signature or notarization ticket. The bundle contains `Contents/MacOS/collab-desktop` and its private `Contents/MacOS/collab` CLI. To open a specific project and see startup errors, run `Collab.app/Contents/MacOS/collab-desktop PROJECT` from the bundle's parent directory.
 
+## Windows native build
+
+Use the native Rust MSVC toolchain, the Windows SDK, Node.js 22.12+, 24.x, or 26 and later, and npm on `PATH`. `ring` also needs LLVM's `clang` on `PATH` when building for Windows ARM64.
+
+```powershell
+cargo build --release --locked --manifest-path desktop/Cargo.toml
+```
+
+Cargo builds the same production Web package and embeds a Windows icon made from the Collab logo. It does not require GNU sh, Perl, or the Tauri CLI. npm installs from `web/package-lock.json` in a temporary copy under Cargo's build output directory. Its download cache is `npm-cache` in that output directory and is removed by `cargo clean --manifest-path desktop/Cargo.toml`. No files are written to `web/`. This command builds a native executable, not an installer.
+
+The desktop build reuses generated Web files only if the inputs and generated files still match. After changing Node versions, run `cargo clean --manifest-path desktop/Cargo.toml` to make Cargo run the build script again.
+
 To compare build cost, use the same toolchain, pinned build CPUs and an empty `CARGO_TARGET_DIR` for each `time cargo build --release --locked` run. Repeat with `--manifest-path desktop/Cargo.toml` and a separate empty target for the desktop. Measure the warm CLI project check separately. Use `stat -c %s` for each release binary and the `.deb`.

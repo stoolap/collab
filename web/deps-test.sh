@@ -66,8 +66,10 @@ check() {
     jobs=${jobs% *}
 }
 
+tools=${source%/*}/tools
 for manifest in a b c d; do
     mkdir -p "$tmp/$manifest/src" "$tmp/$manifest/tools"
+    cp "$tools/check-node.mjs" "$tools/prune-runs.pl" "$tmp/$manifest/tools/"
     touch "$tmp/$manifest/index.html" "$tmp/$manifest/tsconfig.json" "$tmp/$manifest/vite.config.ts"
     printf '{}\n' > "$tmp/$manifest/package.json"
     printf '%s\n' "$manifest" > "$tmp/$manifest/package-lock.json"
