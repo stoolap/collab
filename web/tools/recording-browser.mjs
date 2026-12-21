@@ -498,13 +498,13 @@ export async function verifyContent(evaluate) {
   ]);
   console.log("Chromium: hidden closing measurements do not hide ordinary text or buttons from the content check");
 
-  const usageProbe = async ({ line = "5-hour limit · 80% · resets at 05:05", reset = "resets at 05:05", swapNotes = false } = {}) => {
+  const usageProbe = async ({ line = "5-hour limit · 80% · resets at 05:05", reset = "resets at 05:05", value = 0.8, swapNotes = false } = {}) => {
     const limits = { id: "usage.limits-Claude", k: "col", c: [
       { id: "usage.limits-Claude.heading", k: "text", p: { text: "Claude", role: "collab.view.usage.stat.label" } },
       { id: "usage.limits-Claude.plan", k: "text", p: { text: "Claude plan · subscription" } },
       { id: "usage.limits-Claude.five_hour", k: "col", p: { usageLimit: { provider: "Claude", window: "5-hour", reset } }, c: [
         { id: "usage.limits-Claude.five_hour.0", k: "text", p: { text: line } },
-        { id: "usage.limits-Claude.five_hour.1", k: "meter", p: { value: 0.8, style: "bar" } },
+        { id: "usage.limits-Claude.five_hour.1", k: "meter", p: { value, style: "bar" } },
       ] },
     ] };
     const records = [
@@ -524,6 +524,8 @@ export async function verifyContent(evaluate) {
   assert.deepEqual(await usageProbe(), []);
   const wrong = await usageProbe({ line: "5-hour limit · 1% · resets at 05:05" });
   assert.deepEqual(wrong.map(({ id, label }) => [id, label]), [["usage.limits-Claude.five_hour.0", "5-hour limit · 1% · resets at 05:05"]]);
+  const suffix = await usageProbe({ line: "5-hour limit · 1% · resets at 05:05", value: 0.81 });
+  assert.deepEqual(suffix.map(({ id, rendered }) => [id, rendered]), [["usage.limits-Claude.five_hour.0", "Claude · 5-hour81% · resets at 05:05"]]);
   const noReset = await usageProbe({ reset: "" });
   assert.deepEqual(noReset.map(({ id, label }) => [id, label]), [["usage.limits-Claude.five_hour.0", "5-hour limit · 80% · resets at 05:05"]]);
   assert.deepEqual(await usageProbe({ swapNotes: true }), [{ id: "usage.limits-Claude", outOfOrder: "usage.limits-Claude.plan" }]);
@@ -627,7 +629,10 @@ export async function installRecordingPage(evaluate) {
         if (caption?.checkVisibility(visibility)) {
           const rendered = drawnText(caption);
           const parts = [limit.provider, ...label.split(' · ').map((part, i) => i ? part : part.replace(/ limit$/, ''))];
-          if (parts.some(part => !rendered.includes(tidy(String(part))))) errors.push({ id, kind: node.kind, label, rendered });
+          // The percent is the caption's whole strong text, so 1% does not match 81%.
+          const percent = tidy(caption.querySelector('strong')?.textContent ?? '');
+          const drawn = part => /^\\d+%$/.test(part) ? part === percent : rendered.includes(part);
+          if (parts.some(part => !drawn(tidy(String(part))))) errors.push({ id, kind: node.kind, label, rendered });
           return;
         }
         // The closing log uses this hidden text to size its column. Keep checking its child order.
