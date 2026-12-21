@@ -93,7 +93,7 @@ fn protect_for(path: &Path, directory: bool, sid: PSID) -> io::Result<()> {
     if result == 0 { Ok(()) } else { Err(error()) }
 }
 
-/// Verify the one-user DACL that protect() writes, through the file's own handle.
+/// Verify the one-user DACL that `protect` writes, through the file's own handle.
 pub(crate) fn protected_file(file: &std::fs::File) -> io::Result<()> {
     with_user(|sid| {
         let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());

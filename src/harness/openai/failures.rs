@@ -88,9 +88,7 @@ fn append(path: &Path, text: &[u8], max: u64) -> io::Result<()> {
         } else {
             o.truncate(true);
         }
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        o.open(path)
+        crate::platform::files::private_mode(&mut o).open(path)
     };
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     if size + text.len() as u64 > max {

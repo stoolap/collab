@@ -2,11 +2,11 @@
 
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
+use crate::platform::files::private_temp_dir;
 use crate::web::{Assets, check_private_dir};
 
 #[path = "web_inputs.rs"]
@@ -128,11 +128,11 @@ impl Revision {
         let page = scratch.path().join("page");
         // deps.sh publishes dependencies by rename into its cache in /tmp.
         // Own the working copy there so it is removed even if the shell dies.
-        let work = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in("/tmp")?;
+        let work = private_temp_dir().tempdir_in("/tmp")?;
         run(Command::new("sh").arg("web/build.sh").arg(&page).env("COLLAB_WEB_BUILD_WORK", work.path()).current_dir(scratch.path()), &cancelled)?;
         // Stage the finished package on the cache filesystem for atomic install.
         // Validate the copy that will actually be loaded, not just its source.
-        let stage = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&cache)?;
+        let stage = private_temp_dir().tempdir_in(&cache)?;
         let install = stage.path().join("page");
         run(Command::new("cp").arg("-RP").arg(&page).arg(&install), &cancelled)?;
         let assets = Assets::from_disk(&install)?;
@@ -160,8 +160,7 @@ fn oid(output: &str) -> io::Result<String> {
 }
 
 fn work_dir(data: &Path) -> io::Result<tempfile::TempDir> {
-    let mut builder = tempfile::Builder::new();
-    builder.permissions(fs::Permissions::from_mode(0o700));
+    let builder = private_temp_dir();
     if let Some(root) = crate::platform::scratch::build_root(data).and_then(Result::ok) {
         return builder.tempdir_in(root);
     }
@@ -291,7 +290,7 @@ mod tests {
     #[test]
     fn use_main_and_refuse_a_damaged_cache() {
         let repo = tempfile::tempdir().unwrap();
-        let data = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir().unwrap();
+        let data = private_temp_dir().tempdir().unwrap();
         let root = repo.path();
         let git = |args: &[&str]| run(git(root).args(args), &|| false).unwrap();
         let main = || Revision::at(root, main_commit(root, &|| false).unwrap(), &|| false).unwrap();

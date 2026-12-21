@@ -29,14 +29,7 @@ pub(super) fn verified(
 }
 
 fn verify_copy(db: &Database, data: &Path, backup: &Path, check_data: impl FnOnce(&Database, &Database) -> Result<()>) -> io::Result<()> {
-    let mut builder = tempfile::Builder::new();
-    builder.prefix(".retention-verify-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    let verify = builder.tempdir_in(data)?;
+    let verify = crate::platform::files::private_temp_dir().prefix(".retention-verify-").tempdir_in(data)?;
     copy_tree(&backup.join("snapshots"), &verify.path().join("snapshots"))?;
     let restored = Database::open(&format!("file://{}?query_timeout=120000", verify.path().display())).map_err(io::Error::other)?;
     restored.restore_snapshot(None).map_err(io::Error::other)?;

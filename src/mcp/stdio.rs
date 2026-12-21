@@ -110,14 +110,7 @@ pub fn resolve(command: &str, path: Option<&OsStr>) -> Result<String, String> {
 
 /// Whether `path` is a file this user may run.
 pub fn runnable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else { return false };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.is_file() && meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    meta.is_file()
+    std::fs::metadata(path).is_ok_and(|meta| crate::platform::files::is_executable_file(&meta))
 }
 
 /// Windows runs a `.cmd` or `.bat` file only through its shell.
@@ -202,7 +195,7 @@ impl Process {
         live(limits)?;
         let refused = |e| Why::Refused(format!("cannot use its working directory: {e}"));
         let dir = crate::platform::run::absolute(launch.dir).map_err(refused)?;
-        crate::mcp_config::work_dir_ready(&dir).map_err(refused)?;
+        crate::platform::files::work_dir_ready(&dir).map_err(refused)?;
         let mut cmd = Command::new(launch.program);
         cmd.args(launch.args).current_dir(dir).env_clear().stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(if launch.stderr {
             Stdio::inherit()

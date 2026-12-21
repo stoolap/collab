@@ -493,7 +493,7 @@ mod tests {
 
         // files an earlier server left: kept at remove, and no new add takes them
         let work = mcp_config::work_dir(&dir, "local");
-        mcp_config::work_dir_ready(&work).unwrap();
+        crate::platform::files::work_dir_ready(&work).unwrap();
         std::fs::write(work.join("data"), "kept").unwrap();
         assert!(mcp_config::remove(&dir, "local").unwrap());
         assert_eq!(std::fs::read_to_string(work.join("data")).unwrap(), "kept");

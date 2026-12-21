@@ -73,13 +73,8 @@ impl Server {
         let listener_fd = None;
         let file = dir.join(FILE);
         let mut pending = tempfile::NamedTempFile::new_in(dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            pending.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
-        #[cfg(windows)]
-        crate::mcp_config::protect(pending.path())?;
+        crate::platform::files::set_private_mode(pending.as_file())?;
+        crate::platform::files::protect_on_windows(pending.path(), false)?;
         let saved = Saved { version: VERSION, pid: std::process::id(), port, listener_fd, host, key };
         serde_json::to_writer(&mut pending, &saved)?;
         pending.flush()?;
@@ -156,14 +151,14 @@ pub fn take_restart(dir: &Path, expected: bool) -> io::Result<Option<RestartStat
     #[cfg(windows)]
     let file = {
         use std::fs::OpenOptions;
-        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
-        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT};
+        use std::os::windows::fs::OpenOptionsExt as _;
+        use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
         OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&path).and_then(|file| {
             let meta = file.metadata()?;
-            if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            if !meta.is_file() || crate::platform::files::is_reparse_point(&meta) {
                 return Err(io::ErrorKind::PermissionDenied.into());
             }
-            crate::mcp_config::protected_file(&file)?;
+            crate::platform::files::protected_file(&file)?;
             Ok(file)
         })
     };

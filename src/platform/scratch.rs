@@ -64,12 +64,12 @@ fn root_in(base: &Path, data: &Path) -> Result<PathBuf, String> {
 /// directory of this user's that no one else can open.
 #[cfg(unix)]
 fn own(base: &Path) -> Result<PathBuf, String> {
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    use std::os::unix::fs::MetadataExt;
 
     // SAFETY: getuid has no preconditions and cannot fail.
     let uid = unsafe { libc::getuid() };
     let top = base.join(format!("collab-{uid}"));
-    match fs::DirBuilder::new().mode(0o700).create(&top) {
+    match super::paths::make_private_dir(&top, false) {
         Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(format!("cannot make {}: {e}", top.display())),
         _ => {}
     }
@@ -101,14 +101,7 @@ fn make_in(top: &Path, parts: &[&str]) -> io::Result<PathBuf> {
             return Err(io::Error::other(format!("{part:?} is not a directory name")));
         }
         dir.push(part);
-        #[cfg(unix)]
-        let made = {
-            use std::os::unix::fs::DirBuilderExt;
-            fs::DirBuilder::new().mode(0o700).create(&dir)
-        };
-        #[cfg(not(unix))]
-        let made = fs::create_dir(&dir);
-        match made {
+        match super::paths::make_private_dir(&dir, false) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(io::Error::other(format!("cannot make {}: {e}", dir.display()))),
             _ => {}
         }

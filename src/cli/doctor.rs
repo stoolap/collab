@@ -434,17 +434,9 @@ fn openai_key(configured: Result<bool, String>) -> Line {
 
 fn agy_on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
     let name = format!("{}{}", antigravity::PROGRAM, std::env::consts::EXE_SUFFIX);
-    std::env::split_paths(path).filter_map(|dir| std::path::absolute(dir.join(&name)).ok()).find(|exe| {
-        exe.metadata().is_ok_and(|m| {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                m.is_file() && m.permissions().mode() & 0o111 != 0
-            }
-            #[cfg(not(unix))]
-            m.is_file()
-        })
-    })
+    std::env::split_paths(path)
+        .filter_map(|dir| std::path::absolute(dir.join(&name)).ok())
+        .find(|exe| exe.metadata().is_ok_and(|m| crate::platform::files::is_executable_file(&m)))
 }
 
 fn agy_checks(exe: Option<&Path>, limit: Duration) -> (Vec<Line>, Start) {
@@ -514,17 +506,10 @@ fn version(latest: Result<Option<update::Version>, String>, automatic: bool) -> 
 
 /// The project's data: only the user's to open.
 fn data(dir: &Path) -> Line {
-    #[cfg(unix)]
-    let open = |m: &std::fs::Metadata| {
-        use std::os::unix::fs::PermissionsExt;
-        m.permissions().mode() & 0o077 != 0
-    };
-    // on Windows a directory under the user's profile is the user's alone
-    #[cfg(windows)]
-    let open = |_: &std::fs::Metadata| false;
     match std::fs::metadata(dir) {
         Err(_) => line(Mark::Ok, format!("data: {} (made on the first run)", dir.display()), ""),
-        Ok(m) if open(&m) => line(
+        // On Windows a directory under the user's profile is the user's alone.
+        Ok(m) if crate::platform::files::has_mode_bits(&m, 0o077) => line(
             Mark::Warn,
             format!("data: {} is open to other users (collab closes it on its next run)", dir.display()),
             format!("chmod 700 {}", dir.display()),

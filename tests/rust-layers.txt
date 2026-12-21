@@ -31,7 +31,6 @@ import src/store/refusals.rs rules # Refusal record type and location.
 
 # Conditions in production src/ modules outside the platform module.
 # Count one per cfg attribute, cfg_attr attribute or cfg! call with an OS predicate.
-cfg src/cli/doctor.rs 4 # Installation and shell checks.
 cfg src/cli/locks.rs 2 # Local advisory file locks.
 cfg src/cli/shim.rs 3 # Socket activation and process start.
 cfg src/harness/antigravity/hooks.rs 17 # Hook launch, paths and executable permissions.
@@ -40,10 +39,8 @@ cfg src/harness/native/group.rs 11 # Process age, group membership and shutdown.
 cfg src/harness/native/image.rs 4 # File identity for image reads.
 cfg src/harness/native/jobs/status.rs 2 # Safe job log open and link check.
 cfg src/harness/native/patch.rs 1 # Preserve Unix executable permissions.
-cfg src/harness/openai/failures.rs 1 # Restrict failure log permissions.
 cfg src/main.rs 6 # Process restart and entry point handling.
-cfg src/mcp/stdio.rs 22 # Child stdin, shell, exit and cancellation.
-cfg src/mcp_config.rs 13 # Configuration files, path search and launch commands.
+cfg src/mcp/stdio.rs 20 # Child stdin, shell, exit and cancellation.
 cfg src/rules.rs 4 # Shell comparison and path normalization.
 cfg src/rules/paths.rs 3 # Windows path case and containment.
 cfg src/runtime/move_lines.rs 11 # File permissions for tool-side changes.
@@ -52,8 +49,7 @@ cfg src/runtime/server/builds.rs 2 # Reclaim idle benchmark builds under disk pr
 cfg src/runtime/server/checks.rs 2 # Build cancellation and status.
 cfg src/runtime/server/project_check.rs 1 # Project check file creation mode.
 cfg src/store/openai_migration.rs 1 # Open the directory for migration sync.
-cfg src/store/openai_migration/backup.rs 1 # Restrict backup permissions.
-cfg src/store/openai_retention/backup.rs 3 # Protect accounting backups.
+cfg src/store/openai_retention/backup.rs 2 # Check available space for accounting backups.
 cfg src/trust.rs 7 # Local file identity, permissions and path handling.
 cfg src/tui.rs 1 # Enable the local Web package build.
 cfg src/tui/browser_link.rs 9 # Browser helper startup and process cleanup.
@@ -63,8 +59,8 @@ cfg src/tui/web_package.rs 1 # Use shared memory for temporary Web packages.
 cfg src/update.rs 7 # Release target, archive and extraction commands.
 cfg src/web.rs 2 # Unix private file and directory access.
 cfg src/web/assets.rs 1 # Local asset build on supported hosts.
-cfg src/web/attachment.rs 3 # Attachment file opening and path checks.
+cfg src/web/attachment.rs 2 # Attachment file opening and path checks.
 cfg src/web/preview.rs 5 # Preview path validation and metadata.
-cfg src/web/restart.rs 23 # Browser helper restart and signal handling.
-cfg src/web/save.rs 4 # Save path validation and file permissions.
+cfg src/web/restart.rs 21 # Browser helper restart and signal handling.
+cfg src/web/save.rs 2 # Save path validation and file permissions.
 cfg src/web/tree.rs 1 # Reject Windows path separators in tree names.

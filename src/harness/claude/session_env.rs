@@ -141,7 +141,7 @@ pub(crate) fn after(dir: &Path) -> Option<u64> {
 #[cfg(unix)]
 fn replace(path: &Path, mut at: impl FnMut(At)) -> Option<u64> {
     use std::io::{Read as _, Write as _};
-    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    use std::os::unix::fs::MetadataExt as _;
     let (mut old, text) = crate::platform::files::file_text(path)?;
     let short = shorten(&text)?;
     let before = old.metadata().ok()?;
@@ -151,7 +151,8 @@ fn replace(path: &Path, mut at: impl FnMut(At)) -> Option<u64> {
     // create_new follows no link and opens no other's file; only the user
     // reads it until it has the old file's permissions. Each write goes to
     // its end, after any line another program added to it.
-    let mut f = fs::OpenOptions::new().append(true).create_new(true).mode(0o600).open(&tmp).ok()?;
+    let mut options = fs::OpenOptions::new();
+    let mut f = crate::platform::files::private_mode(options.append(true).create_new(true)).open(&tmp).ok()?;
     at(At::Created(&tmp));
     let written = f.write_all(&short).and_then(|()| f.set_permissions(before.permissions())).and_then(|()| f.sync_all());
     let same = fs::symlink_metadata(path)

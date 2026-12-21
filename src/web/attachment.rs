@@ -234,8 +234,7 @@ fn store(dir: &Path, bytes: &[u8], kind: &str, active: impl Fn() -> bool, finish
     #[cfg(unix)]
     super::check_private_dir(dir)?;
     let mut pending = tempfile::Builder::new().prefix(PREFIX).suffix(SUFFIX).tempfile_in(dir)?;
-    #[cfg(windows)]
-    crate::mcp_config::protect(pending.path())?;
+    crate::platform::files::protect_on_windows(pending.path(), false)?;
     for chunk in bytes.chunks(64 << 10) {
         if !active() {
             return Err(io::ErrorKind::ConnectionAborted.into());

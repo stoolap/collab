@@ -301,6 +301,18 @@ pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+#[test]
+fn directory_sync_only_opens_a_directory_on_unix() {
+    let dir = tempfile::tempdir().unwrap();
+    sync_dir(dir.path()).unwrap();
+    let missing = dir.path().join("missing");
+    #[cfg(unix)]
+    assert_eq!(sync_dir(&missing).unwrap_err().kind(), io::ErrorKind::NotFound);
+    #[cfg(not(unix))]
+    sync_dir(&missing).unwrap();
+}
+
 /// The file in a project's data that holds a rename under way: "old new".
 const RENAME: &str = "rename";
 
@@ -360,11 +372,7 @@ fn secret_file(dir: &Path, file: &str, value: &impl serde::Serialize, replace: b
     use std::io::Write;
     make_dir(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
+    super::files::set_private_mode(tmp.as_file())?;
     serde_json::to_writer_pretty(&mut tmp, value).map_err(io::Error::from)?;
     tmp.flush()?;
     tmp.as_file().sync_all()?;
@@ -422,8 +430,12 @@ fn retry_replace(mut replace: impl FnMut() -> io::Result<()>) -> io::Result<()> 
 
 /// A directory of collab's home, made its owner's alone when it is new.
 pub fn make_dir(dir: &Path) -> io::Result<()> {
+    make_private_dir(dir, true)
+}
+
+pub(super) fn make_private_dir(dir: &Path, recursive: bool) -> io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
+    b.recursive(recursive);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(dir)

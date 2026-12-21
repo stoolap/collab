@@ -144,8 +144,7 @@ fn write(path: &Path, base: &str, bytes: &[u8], active: impl Fn() -> bool, commi
     }
     temporary.0.take();
     // The rename is on disk once its folder is.
-    #[cfg(unix)]
-    let _ = File::open(folder).and_then(|folder| folder.sync_all());
+    let _ = crate::platform::paths::sync_dir(folder);
     Ok(version(bytes))
 }
 
@@ -154,12 +153,7 @@ fn create(folder: &Path) -> io::Result<(File, Temporary)> {
     let path = folder.join(format!("{PREFIX}{}{SUFFIX}", auth::hex(&auth::random::<8>()?)));
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(&path)?;
+    let file = crate::platform::files::private_mode(&mut options).open(&path)?;
     Ok((file, Temporary(Some(path))))
 }
 

@@ -24,11 +24,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::mcp::{self, Tool};
-
-#[cfg(windows)]
-mod windows;
-#[cfg(windows)]
-pub(crate) use windows::protected_file;
+use crate::platform::{files, paths};
 
 /// A remote server's record; its bytes are as before stdio came.
 const FORMAT: u32 = 1;
@@ -374,15 +370,9 @@ pub fn save_stdio(dir: &Path, name: &str, program: &str, args: &[String], env: &
 
 /// Makes collab's private settings directory, if it is not there.
 pub fn private_dir(dir: &Path) -> io::Result<()> {
-    let mut builder = fs::DirBuilder::new();
-    builder.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)?;
+    paths::make_dir(dir)?;
     settings_dir(dir)?;
-    #[cfg(windows)]
-    windows::protect(dir, true)?;
-    Ok(())
+    files::protect_on_windows(dir, true)
 }
 
 /// Writes `server`, given a new registration id, and its secret file
@@ -411,7 +401,7 @@ fn publish(dir: &Path, name: &str, mut server: Server, secret: Option<(&str, imp
     pending.as_file().sync_all()?;
     if let Some((path, contents)) = &secret {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        protect(file.path())?;
+        files::protect_mcp_credential(file.path())?;
         file.write_all(contents.as_bytes())?;
         file.as_file().sync_all()?;
         file.persist(path).map_err(|_| io::Error::other(format!("Cannot save the MCP credential for {name}.")))?;
@@ -469,7 +459,7 @@ fn rewrite(dir: &Path, name: &str, server: &Server) -> io::Result<()> {
         return Err(io::Error::other(format!("The settings of MCP server {name} are too large to save.")));
     }
     let mut pending = tempfile::NamedTempFile::new_in(dir)?;
-    protect(pending.path())?;
+    files::protect_mcp_credential(pending.path())?;
     pending.write_all(&bytes)?;
     pending.as_file().sync_all()?;
     crate::platform::paths::replace_kept(pending, &dir.join(format!("{name}.json")))
@@ -526,41 +516,6 @@ pub fn work_dir_used(work: &Path) -> io::Result<bool> {
     }
 }
 
-/// Makes `work`, a server's working directory, if it is missing. Refuses
-/// a link and, on Unix, a directory of another user or one others can
-/// open.
-pub fn work_dir_ready(work: &Path) -> io::Result<()> {
-    #[cfg_attr(not(unix), allow(unused_mut))]
-    let mut builder = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    match builder.create(work) {
-        Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
-        _ => {}
-    }
-    let refused = || io::Error::other(format!("{} must be a directory of this user's with mode 0700, not a link.", work.display()));
-    let meta = work.symlink_metadata()?;
-    if !meta.is_dir() {
-        return Err(refused());
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.uid() != unsafe { libc::geteuid() } || meta.mode() & 0o777 != 0o700 {
-            return Err(refused());
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(refused());
-        }
-        windows::protect(work, true)?;
-    }
-    Ok(())
-}
-
 /// Removes the empty `.run-*` directories that processes of earlier
 /// collab versions left after a crash.
 fn remove_old_runs(dir: &Path) {
@@ -598,37 +553,10 @@ fn settings_dir(dir: &Path) -> io::Result<bool> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         _ => return Err(error()),
     };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o022 != 0 {
-            return Err(error());
-        }
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        if meta.file_attributes() & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(error());
-        }
+    if files::has_mode_bits(&meta, 0o022) || files::is_reparse_point(&meta) {
+        return Err(error());
     }
     Ok(true)
-}
-
-#[cfg(unix)]
-fn protect(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(windows)]
-pub(crate) fn protect(path: &Path) -> io::Result<()> {
-    windows::protect(path, false)
-}
-
-#[cfg(not(any(unix, windows)))]
-fn protect(_path: &Path) -> io::Result<()> {
-    Err(io::Error::new(io::ErrorKind::Unsupported, "Cannot save a private MCP credential on this platform."))
 }
 
 /// Hash all approved fields, regardless of the server's object key order.
@@ -785,7 +713,7 @@ mod tests {
         save_stdio(&dir, "local", &program(), &[], &[], &[peek()]).unwrap();
         assert!(!dir.join(".run-empty").exists() && dir.join(".run-full/kept").exists());
         let work = work_dir(&dir, "local");
-        work_dir_ready(&work).unwrap();
+        files::work_dir_ready(&work).unwrap();
         fs::write(work.join("data"), "kept").unwrap();
         assert!(remove(&dir, "local").unwrap());
         assert_eq!(fs::read_to_string(work.join("data")).unwrap(), "kept");
@@ -804,11 +732,11 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let work = home.path().join("local.run");
-        work_dir_ready(&work).unwrap();
+        files::work_dir_ready(&work).unwrap();
         assert_eq!(fs::metadata(&work).unwrap().permissions().mode() & 0o777, 0o700);
         for mode in [0o755, 0o300] {
             fs::set_permissions(&work, fs::Permissions::from_mode(mode)).unwrap();
-            assert!(work_dir_ready(&work).unwrap_err().to_string().contains("mode 0700"), "{mode:o}");
+            assert!(files::work_dir_ready(&work).unwrap_err().to_string().contains("mode 0700"), "{mode:o}");
         }
         // one collab cannot list may hold files
         assert!(work_dir_used(&work).is_err());
@@ -816,7 +744,7 @@ mod tests {
         assert!(!work_dir_used(&work).unwrap());
         let link = home.path().join("link.run");
         std::os::unix::fs::symlink(&work, &link).unwrap();
-        assert!(work_dir_ready(&link).is_err());
+        assert!(files::work_dir_ready(&link).is_err());
     }
 
     #[test]

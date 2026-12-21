@@ -45,15 +45,8 @@ pub(crate) fn backup(db: &Database, data: &Path, files: &[&str], prefix: &str) -
         return Err(missing("complete table list"));
     }
 
-    let mut builder = tempfile::Builder::new();
     let staging = format!(".{prefix}");
-    builder.prefix(&staging);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    let stage = builder.tempdir_in(data)?;
+    let stage = crate::platform::files::private_temp_dir().prefix(&staging).tempdir_in(data)?;
     let copied = stage.path().join("snapshots");
     fs::create_dir(&copied)?;
     for table in &tables {
