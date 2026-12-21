@@ -13,7 +13,7 @@
   display: inline-flex; align-items: center; gap: var(--theme-space-4);
   padding: var(--theme-space-1) var(--theme-space-8); border-radius: var(--theme-radius-round);
   color: var(--theme-muted); background: var(--cb-fill);
-  font: var(--theme-semibold) var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans);
+  font: var(--theme-semibold) var(--theme-badge-size) / var(--theme-detail-line) var(--cb-sans);
 }
 .cb-review-state:is([data-state="approved"], [data-state="merged"]) { color: var(--theme-purple-on-tint); background: var(--theme-task-finished-fill); }
 .cb-review-state:is([data-state="yours"], [data-state="back"]), .cb-review-target {
@@ -44,7 +44,7 @@
 .cb-review-gutter { color: var(--theme-muted); text-align: center; font: var(--theme-badge-size) / var(--theme-stream-activity-line) var(--cb-mono); }
 [data-plan-row="line"]:has(+ [data-plan-row="note"]) .cb-review-gutter { color: var(--theme-warning-on-tint); font-weight: var(--theme-semibold); }
 .cb-review-line { min-width: 0; overflow-wrap: anywhere; }
-.cb-review-line code { padding: var(--theme-space-1) var(--theme-space-4); border-radius: var(--theme-radius-small); background: var(--cb-fill); font: var(--theme-inline-code-size) var(--cb-mono); }
+.cb-review-line code { padding: var(--theme-space-1) var(--theme-space-4); border-radius: var(--theme-radius-small); background: var(--cb-fill); font-family: var(--cb-mono); font-size: var(--theme-inline-code-size); }
 .cb-review-heading { font-weight: var(--theme-semibold); font-size: var(--theme-subtitle-size); }
 .cb-review-bullet { display: flex; gap: var(--theme-space-6); padding-inline-start: calc(var(--indent) * var(--theme-space-12)); }
 .cb-review-line blockquote { margin: 0; padding-inline-start: var(--theme-space-10); border-inline-start: 2px solid var(--theme-line); }

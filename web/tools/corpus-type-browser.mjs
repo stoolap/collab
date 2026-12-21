@@ -69,6 +69,8 @@ function typeErrors(root) {
     // The approval card's question is medium, as in Tern's chat.
     if (within('.st-ask:not(.cb-step-tool) .cb-tool-title')) return weight(ui, 500);
     if (within('.cb-step-state')) return [12, 20, 600];
+    // A trail verdict names its step in bold, as the drawing's verb.
+    if (within('.cb-tool[data-verdict] strong')) return weight(ui, 600);
     if (within('.cb-step-head :is(.cb-tool-title, .cb-fold-label)')) return within('[data-notice]') ? ui : weight(ui, 600);
     if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title, .cb-usage-head .cb-ov-title')) return [16, 20, 600];
     // Usage (design B): tabs and plan links are regular in the bold head; data rows use the detail size.
@@ -91,6 +93,26 @@ function typeErrors(root) {
     if (within('.cb-task-crumb > button, .cb-task-head-actions button')) return ui;
     if (within('.cb-tasks h3')) return [12, 20, 600];
     if (within('.cb-task-chip')) return [13, 20, 600];
+    // A2 review capsule: the state and the line target of a review window or a trail verdict.
+    if (within('.cb-review-state, .cb-review-target')) return [12, 18, 600];
+    // A2 review windows: the head, the Plan lines and the Diff rows and notes.
+    if (within('.cb-review-title')) return weight(ui, 500);
+    if (within('.cb-review-subject')) return weight(ui, 600);
+    if (within('.cb-review-counts, .cb-review-file-head :is(.cb-count-add, .cb-count-del)')) return detail;
+    if (within('.cb-review-gutter')) return [12, 22, bold(el) || within('[data-plan-row="line"]:has(+ [data-plan-row="note"])') ? 600 : 400];
+    if (within('.cb-review-heading')) return [19, 22, 600];
+    if (within('.cb-review-code')) return [14, 21, 400];
+    if (within('.cb-review-line code')) return [13.5, 22, 400];
+    const tableHead = '[data-plan-row="line"]:has(+ [data-plan-row="line"] .cb-review-table-divider) .cb-review-table';
+    if (within('.cb-review-line')) return [15, 22, bold(el) || within(tableHead) ? 600 : 400];
+    if (within('.cb-dl, .cb-dsep')) return [14, 21, within('.cb-dg') && within('[data-diff-row="line"]:has(+ [data-diff-row="note"])') ? 600 : 400];
+    if (within(':is([data-plan-row="note"], [data-diff-row="note"]) .cb-item-label')) return [15, 22, 400];
+    if (within('[data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"]')) return [13, 20, 400];
+    // The approval band marks the step the reviewer takes next.
+    const band = '[data-role="collab.view.review.plan"][data-review-state="yours"]:not(:has(.cb-review-target[data-target="Whole plan"])) [data-id^="layer.plan.body.acts.ok"], '
+      + '[data-role="collab.view.review.plan"][data-review-state="yours"]:has(.cb-review-target[data-target="Whole plan"]) [data-id^="layer.plan.body.acts.back"], '
+      + '[data-role="collab.view.review.task"][data-review-state="yours"] [data-id="layer.diff.body.acts.ok"]';
+    if (within(band)) return weight(ui, 600);
     if (within('.cb-task-line, .cb-task-history, .cb-task-stages')) {
       return [13, 20, bold(el) && !within('.cb-task-stages li:not([aria-current], [data-stage="finished"], [data-stage="dropped"]) > strong') ? 600 : 400];
     }
