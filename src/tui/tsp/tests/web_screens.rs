@@ -1339,6 +1339,13 @@ fn sdk_web_screen_corpus() {
         record_view(&temp.path().join("browser-task-diff"), SurfaceOptions::inline(), task_diff.view_for_web(None, Instant::now(), &[])),
         "collab.view.review.task",
     );
+    let mut branch = diff::branch_scene();
+    branch.surface.browser = true;
+    save(
+        "browser-branch-paths",
+        record_view(&temp.path().join("browser-branch-paths"), SurfaceOptions::inline(), branch.view_for_web(None, Instant::now(), &[])),
+        "collab.view.review.path",
+    );
     let plan = app.entry("bob", Some(2), Kind::Post { to_me: true }, "[plan] Compare the queue".into(), "Compare the queue".into());
     app.entries[plan].post = 7;
     app.review.formal_plans.insert(7, true);

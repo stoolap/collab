@@ -1,7 +1,7 @@
 import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { object, type Node } from "../../engine";
 import { classes, extent, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
-import { DiffCells, DiffCounts } from "./diff";
+import { DiffCells, DiffCounts, DiffPathHead } from "./diff";
 import { PlanLine, TaskReviewLayout } from "./review";
 import { spans } from "./text";
 import { Icon, Keys, pixelMark } from "./symbols";
@@ -112,8 +112,7 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
     aria-label={inbox ? "Message search results" : files ? "Files" : diff ? "Changed lines" : undefined}
     aria-activedescendant={inbox && selected || undefined} className={classes(attrs.className, viewport && "cb-viewport", files && "cb-review-files")}>
     {files && <div className="cb-review-files-head"><strong>Files</strong> {node.children.length}</div>}
-    {file && <div className="cb-review-file-head">{plain(file.detail) && <span>{plain(file.detail)}/</span>}
-      <strong>{plain(file.label)}</strong> <span className="cb-review-counts"><DiffCounts value={plain(file.value)} /></span></div>}
+    {file && <DiffPathHead dir={plain(file.detail)} name={plain(file.label)} counts={plain(file.value)} />}
     <div ref={scroller} className={classes("cb-list-scroll", empty && "cb-hidden")} style={{ maxHeight: max }}
       onScroll={inbox ? e => { matchScroll.set(store, { id: node.id, top: e.currentTarget.scrollTop }); } : undefined}>
       <div className="cb-list-slot"><ListMode.Provider value={mode}>{children}</ListMode.Provider></div>

@@ -89,6 +89,12 @@ export function DiffCounts({ value }: { value: string }) {
     ? <span key={i} className={part.startsWith("+") ? "cb-count-add" : "cb-count-del"}>{part}</span> : part)}</>;
 }
 
+export function DiffPathHead({ dir, name, counts, attrs }: { dir: string; name: string; counts: string; attrs?: HTMLAttributes<HTMLElement> }) {
+  return <div {...attrs} className={classes(attrs?.className, "cb-review-file-head")}>
+    {dir && <span>{dir}/</span>}<strong>{name}</strong> <span className="cb-review-counts"><DiffCounts value={counts} /></span>
+  </div>;
+}
+
 function Line({ row, other, side, lang }: { row?: Row; other?: Row; side?: "old" | "next"; lang: string }) {
   if (!row) return <div className="cb-dl half nil" />;
   const { line, extra } = excerpt(row.value);

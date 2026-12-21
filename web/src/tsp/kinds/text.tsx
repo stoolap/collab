@@ -3,6 +3,7 @@ import { object } from "../../engine";
 import { classes, number, pick, text, type NodeView, type Renderers } from "../common";
 import { linkKind } from "../content/markdown-tokens";
 import { revealElement } from "../effects";
+import { DiffPathHead } from "./diff";
 import { FileLink } from "./file-link";
 import { KeyChord } from "./symbols";
 
@@ -140,6 +141,12 @@ function FitText({ runs, mode }: { runs: Run[]; mode: "start" | "middle" }) {
 }
 
 export function TextView({ node: { props: p }, attrs }: NodeView) {
+  if (p.role === "collab.view.review.path") {
+    // The Branch preview's two runs carry the path and its change counts.
+    const [path = "", counts = ""] = readRuns(p.spans).map(run => run.t);
+    const slash = path.lastIndexOf("/");
+    return <DiffPathHead dir={path.slice(0, slash < 0 ? 0 : slash)} name={path.slice(slash + 1)} counts={counts.trimStart()} attrs={attrs} />;
+  }
   const clamp = Math.floor(number(p.lines) ?? 0);
   const cut = pick(p.truncate, ["end", "start", "middle"]);
   const single = p.wrap === "none" || clamp === 1 || (p.wrap == null && p.lines == null && !!cut);

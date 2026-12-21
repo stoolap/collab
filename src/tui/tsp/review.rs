@@ -1183,6 +1183,7 @@ impl App {
         // each file's name over its change
         let diffs = files.iter().enumerate().map(|(i, (path, patch, lines))| {
             let name = ui::text(vec![ui::span(path.clone()).style(ui::Token::Path), ui::span(format!("  {lines}")).style(ui::Token::Dim)]).key("name");
+            let name = if self.surface.browser { name.role("collab.view.review.path") } else { name };
             ui::col().key(i).gap(ui::Gap::Sm).child(name).child(ui::diff().key("d").text(patch.clone()).path(path.clone()))
         });
         content.children(diffs).into()

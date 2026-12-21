@@ -60,8 +60,47 @@ fn web_task_diff_uses_the_open_review_and_marks_its_noted_file() {
     assert!(!commit.contains("reviewTitle") && !commit.contains("Approve") && commit.contains(r#""k":"diff""#));
 }
 
+pub(super) fn branch_scene() -> App {
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.tern = true;
+    app.panel = Some((Panel::Branch, 0));
+    app.branch_pick = "c:ab12cd34".into();
+    app.log = Some((
+        vec![crate::tui::Commit {
+            full: "ab12cd34aabbccddeeff00112233445566778899".into(),
+            short: "ab12cd34".into(),
+            who: "cedar".into(),
+            when: String::new(),
+            subject: TITLE.into(),
+        }],
+        Default::default(),
+        "main".into(),
+    ));
+    app.diff = Some((None, app.branch_pick.clone(), split_diff(PATCH), 0));
+    app
+}
+
 #[test]
-#[ignore = "export the matching task Diff screens for Web and Tern"]
+fn web_branch_path_roles_leave_the_diff_rows_and_tern_names_unchanged() {
+    fn file_rows(view: &Value) -> Vec<Value> {
+        if view["p"]["key"] == "content" {
+            return view["c"].as_array().unwrap().iter().filter(|row| row["c"][1]["k"] == "diff").cloned().collect();
+        }
+        view["c"].as_array().into_iter().flatten().flat_map(file_rows).collect()
+    }
+    let mut app = branch_scene();
+    let tern = file_rows(&app.branch_picker().to_json());
+    app.surface.browser = true;
+    let mut web = file_rows(&app.branch_picker().to_json());
+    assert_eq!(web.len(), 3);
+    for file in &mut web {
+        assert_eq!(file["c"][0]["p"].as_object_mut().unwrap().remove("role"), Some(json!("collab.view.review.path")));
+    }
+    assert_eq!(web, tern);
+}
+
+#[test]
+#[ignore = "export the matching task Diff and Branch screens for Web and Tern"]
 fn task_diff_recordings() {
     let dir = Path::new(&std::env::var_os("COLLAB_DIFF_FRAMES").unwrap()).canonicalize().unwrap();
     let temp = std::env::temp_dir().canonicalize().unwrap();
@@ -72,29 +111,39 @@ fn task_diff_recordings() {
         for (profile, cols, browser) in [("wide", 168, true), ("narrow", 46, true), ("tern", 168, false)] {
             app.surface.browser = browser;
             app.surface.cols = cols;
-            let path = dir.join(format!("diff-task-{name}-{profile}.jsonl"));
+            let path = dir.join(format!("diff-{name}-{profile}.jsonl"));
             let format = if browser { SurfaceOptions::inline() } else { SurfaceOptions::screen() };
             let view = if browser { app.view_for_web(None, now, &[]) } else { app.view_at(now) };
             record_view(&path, format, view);
         }
     };
-    save(&mut app, "note");
+    save(&mut app, "task-note");
     app.reviews[0].reviewer = Some(app.opts.human.clone());
     app.note_on(5);
-    save(&mut app, "editor");
+    save(&mut app, "task-editor");
     app.drop_note();
     app.notes.clear();
     app.reviews[0].summary.clear();
     app.diff.as_mut().unwrap().2.clear();
-    save(&mut app, "empty");
+    save(&mut app, "task-empty");
+    save(&mut branch_scene(), "branch");
 }
 
 #[test]
 #[ignore = "measure the open Web task Diff frame with tests/bench-compare.sh"]
 fn task_diff_frame_cost() {
+    diff_frame_cost(scene());
+}
+
+#[test]
+#[ignore = "measure the open Web Branch frame with tests/bench-compare.sh"]
+fn branch_diff_frame_cost() {
+    diff_frame_cost(branch_scene());
+}
+
+fn diff_frame_cost(mut app: App) {
     use std::sync::atomic::Ordering::Relaxed;
 
-    let mut app = scene();
     app.surface.browser = true;
     app.surface.cols = 168;
     let now = Instant::now();

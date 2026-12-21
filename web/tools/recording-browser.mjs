@@ -327,6 +327,17 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
       }
       assert.deepEqual(result.dropped, [], `${file}: rejected stylesheet rules`);
       assert.deepEqual(result.unsupported, [], `${file}: unsupported nodes`);
+      if (name === "browser-branch-paths") {
+        const paths = await evaluate(`(() => {
+          const root = document.querySelector('.tsp-surface').shadowRoot;
+          return [...root.querySelectorAll('[data-role="collab.view.review.path"]')].map(head => [
+            head.firstElementChild.textContent, head.querySelector('strong').textContent,
+            head.querySelector('.cb-count-add').textContent, head.querySelector('.cb-count-del').textContent,
+            head.nextElementSibling.classList.contains('cb-diff'),
+          ]);
+        })()`);
+        assert.deepEqual(paths, [["src/", "preview.ts", "+1", "−1", true], ["src/", "format.ts", "+1", "−1", true], ["tests/", "preview.test.ts", "+1", "−1", true]]);
+      }
       if (result.content.length) contentErrors.push({ name, width: 1000, content: result.content });
       await capture(name);
       if (!Object.hasOwn(corpusGestures, name)) continue;

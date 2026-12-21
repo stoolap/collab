@@ -108,6 +108,7 @@
 [data-role="collab.view.review.task"] [data-id="layer.diff.body"] { gap: 0; }
 .cb-review-files-head { color: var(--theme-muted); padding: var(--theme-space-4) var(--theme-space-10) var(--theme-space-8); }
 .cb-review-file-head { padding-block-end: var(--theme-space-8); overflow-wrap: anywhere; }
+.cb-col:has(> [data-role="collab.view.review.path"]) { gap: 0; }
 .cb-review-file-head > span:first-child { color: var(--theme-muted); }
 .cb-review-file-head .cb-review-counts { margin-inline-start: var(--theme-space-4); }
 .cb-review-files .cb-item-label { flex: 0 1 auto; }
