@@ -482,7 +482,7 @@ async function verifyProjectFolder() {
     })()`);
     assert.equal(await dom(`${folder}?.textContent`), repo);
     assert.equal(await dom(`${folder}?.title`), "Open project files");
-    assert.deepEqual(layout.order, ["folder", "head", "crew", "spend"], "The welcome bar keeps its segment order");
+    assert.deepEqual(layout.order, ["folder", "unread", "head", "crew", "spend", "tasks", "tape"], "The composer bar keeps its left-side segment order");
     assert(layout.inside && layout.fits, `Segments and the composer button fit at ${width}px: ${JSON.stringify(layout)}`);
     assert(layout.visible.includes("folder") && layout.clipped, `The long folder path uses an ellipsis at ${width}px`);
     if (width === 360) assert(layout.visible.includes("crew"), "Members remain available beside Project files");
@@ -501,7 +501,10 @@ async function verifyProjectFolder() {
   })()`);
   await dom(`${folder}.focus()`);
   const firstTipFits = await tooltipFits(folder);
-  await key("Tab", 9);
+  for (const id of ["unread", "tasks", "crew"]) {
+    await key("Tab", 9);
+    assert.equal(await dom(`${root}.activeElement?.dataset.id`), `dock.line.bar.extras.${id}`);
+  }
   assert.equal(await dom(`${root}.activeElement?.getAttribute('aria-label')`), "Members, 2");
   const member = `${root}.activeElement`;
   for (const scheme of ["light", "dark"]) {
@@ -512,14 +515,14 @@ async function verifyProjectFolder() {
   assert(firstTipFits, "The first rail tooltip floats inside the window when closed");
   assert(await tooltipFits(member));
   assert(await dom(`(() => {
-    const [name, detail] = ${member}.querySelector('[role="tooltip"]').children;
-    return name.textContent === 'Members · 2' && detail.textContent.includes('Ctrl+O') &&
+    const [name, shortcut, detail] = ${member}.querySelector('[role="tooltip"]').children;
+    return name.textContent === 'Members · 2' && shortcut.textContent === 'Ctrl+O' &&
       name.getBoundingClientRect().bottom <= detail.getBoundingClientRect().top &&
       detail.offsetHeight === parseFloat(getComputedStyle(detail).lineHeight);
   })()`));
   const { nodes: accessible } = await send("Accessibility.getFullAXTree");
   const memberButton = accessible.find(node => node.role?.value === "button" && node.name?.value === "Members, 2");
-  assert.match(memberButton?.description?.value ?? "", /^Members, 2 · Each member's model and effort\s+Ctrl\+O$/);
+  assert.match(memberButton?.description?.value ?? "", /^Members · 2\s*Ctrl\+O\s*Each member's model and effort$/);
   const expand = `${rail}.querySelector('button[aria-label="Expand toolbar"]')`;
   const expandTip = `${expand}.querySelector('[role="tooltip"]')`;
   const tipVisible = `${expandTip}?.checkVisibility() && ${expandTip}.textContent === 'Expand toolbar'`;
@@ -531,8 +534,9 @@ async function verifyProjectFolder() {
   assert(await dom(`${tipVisible} && ${root}.activeElement !== ${expand}`), "Hover shows the Expand toolbar hint");
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 100, y: 0 });
   assert(!(await dom(tipVisible)), "The hint hides when the pointer leaves");
-  for (let i = 0; i < 3; i++) await key("Tab", 9); // Spend, branch, then the toggle.
-  assert(await dom(`${tipVisible} && ${root}.activeElement === ${expand}`), "Tab shows the Expand toolbar hint");
+  await dom(`${folder}.focus()`);
+  await key("Tab", 9, 8);
+  assert(await dom(`${tipVisible} && ${root}.activeElement === ${expand}`), "Shift+Tab from Project files shows the Expand toolbar hint");
   assert(await tooltipFits(expand), "The last rail tooltip floats inside the window when closed");
   await shot("web-rail-expand-tooltip");
   await click(expand);
@@ -721,13 +725,14 @@ async function manualUpdates(baseline, live) {
   await until("the browser can type with Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('[data-id="dock.line.ed"]').textContent.includes('web smoke: permission')`));
   await key("Enter", 13);
   await until("the sent message leaves Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.cb-main-viewport').textContent.includes('web smoke: permission')`));
-  // Narrow, Tasks covers the dock from the top of the surface to its bottom, as in Tern.
+  // Narrow, Tasks covers the dock but leaves the member bar visible.
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
   await until("Tasks covers the narrow browser's permission and composer", () => dom(`(() => {
     const card = ${tasks}?.querySelector('.cb-ov-card')?.getBoundingClientRect();
     const layer = ${root}.querySelector('.cb-layer').getBoundingClientRect();
-    return Boolean(card && !${root}.querySelector('.cb-surface').dataset.sheet && ${root}.querySelector('.cb-tool-ask-btn')) &&
-      Math.abs(card.top - layer.top) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1;
+    const bar = ${root}.querySelector('.cb-member-bar')?.getBoundingClientRect();
+    return Boolean(card && bar && !${root}.querySelector('.cb-surface').dataset.sheet && ${root}.querySelector('.cb-tool-ask-btn')) &&
+      Math.abs(card.top - bar.bottom) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1;
   })()`));
   await shot("web-tasks-and-permission");
   await key("Escape", 27);
