@@ -137,7 +137,7 @@ fn record_browser_work_thoughts(path: &Path) -> String {
         AgentEvent::ToolUse { id: "audit".into(), name: "Agent".into(), input: json!({"description":"Fix the preview test", "subagent_type":"Explore"}) },
     );
     app.agent_event(0, AgentEvent::Step { parent: "audit".into(), event: Box::new(AgentEvent::Text("The child checked the saved report.".into())) });
-    app.agent_event(0, AgentEvent::SubAgentDone { id: "audit".into(), is_error: false, report: "Preview verified.\n\nThe saved report was unchanged.".into() });
+    app.agent_event(0, AgentEvent::SubAgent { id: "audit".into(), doing: "Checking the preview".into(), last: "Read".into(), calls: 2 });
     app.agent_event(
         0,
         AgentEvent::ToolUse {
@@ -148,11 +148,13 @@ fn record_browser_work_thoughts(path: &Path) -> String {
         },
     );
     app.agent_event(0, AgentEvent::ToolResult { id: "todo".into(), text: "Checklist updated.".into(), is_error: false });
-    app.agent_event(0, AgentEvent::Text("The saved report did not change.".into()));
 
     let mut session = session(path, peer());
     let surface = session.open(SurfaceOptions::inline()).unwrap();
     session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    session.render(surface, app.view_for_web(None, now, &[])).unwrap();
+    app.agent_event(0, AgentEvent::SubAgentDone { id: "audit".into(), is_error: false, report: "Preview verified.\n\nThe saved report was unchanged.".into() });
+    app.agent_event(0, AgentEvent::Text("The saved report did not change.".into()));
     session.render(surface, app.view_for_web(None, now, &[])).unwrap();
     app.open("cedar/audit");
     session.render(surface, app.view_for_web(None, now, &[])).unwrap();

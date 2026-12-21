@@ -269,5 +269,7 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   border-inline-start: 1px solid var(--theme-line); border-block-end: 1px solid var(--theme-line);
 }
 .cb-step-tool > .cb-tool-body > .cb-button[data-id$=".steps"]:hover { text-decoration: underline; }
-.cb-step-tool.cb-work-open:has(> .cb-tool-body > .cb-button[data-id$=".steps"]) > .cb-tool-head > .cb-tool-note,
+/* Only a settled subagent with its report in the open body repeats the note. */
+.cb-step-tool.cb-work-open:is(.st-done, .st-error, .st-cancelled):has(> .cb-tool-body:not([hidden]) > .cb-button[data-id$=".steps"] ~ .cb-ansi[data-id$=".out"])
+  > .cb-tool-head > .cb-tool-note,
 .cb-step-tool:has(> .cb-tool-body > :is(.cb-button[data-id$=".steps"], .cb-checklist.full)) > .cb-tool-head > .cb-tool-sp { display: none; }

@@ -200,17 +200,44 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
 export async function verifyWorkThoughts({ evaluate, send, corpus, shots, capture }, { clickKind, harness }) {
   const records = readJsonl(join(corpus, "browser-work-thoughts.jsonl")).filter(record => record.dir === "out");
   const open = records.find(record => record.verb === "o");
-  const [stream, sheet] = records.filter(record => record.verb === "f");
+  const [running, report, sheet] = records.filter(record => record.verb === "f");
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const find = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
   const press = selector => evaluate(`${find(selector)}.click()`);
   const steps = '.cb-tool-body button[data-id$=".steps"]';
-  const row = selector => `.cb-main .cb-tool:has(${selector}) .cb-work-line`;
+  const tool = selector => `.cb-main .cb-tool:has(${selector})`;
+  const row = selector => `${tool(selector)} .cb-work-line`;
+  const note = `${tool(steps)} > .cb-tool-head > .cb-tool-note`;
   const todo = '.cb-tool-body .cb-checklist';
   const settle = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`;
+  const apply = frame => evaluate(`(async () => { window.kind.accept(${JSON.stringify(frame)}); await ${settle}; })()`);
+  const openSteps = async () => {
+    await clickKind(steps);
+    const event = await evaluate("window.kindEvents.at(-1)");
+    assert.equal(event?.ev, "action");
+    assert.match(event?.id, /\.steps$/);
+    assert.equal(await evaluate(`${find(row(steps))}.getAttribute('aria-expanded')`), "true", "the steps action does not close the tool");
+  };
   for (const [width, dark] of [[1440, false], [1440, true], [390, true]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
-    await evaluate(`window.drawKind(${JSON.stringify([open, stream])}, ${dark}, 0, { reader: true, height: 760, liveMemberBar: true })`);
+    await evaluate(`window.drawKind(${JSON.stringify([open, running])}, ${dark}, 0, { reader: true, height: 760, liveMemberBar: true })`);
+    assert.equal(await evaluate(`${find(tool(steps))}.dataset.state`), "running");
+    await evaluate(`${find(row(steps))}.focus()`);
+    for (const opened of [true, false, true]) {
+      await harness("key", "Enter");
+      await evaluate(settle);
+      assert.equal(await evaluate(`${find(row(steps))}.getAttribute('aria-expanded')`), String(opened));
+      assert.equal(await evaluate(`${root}.activeElement === ${find(row(steps))}`), true);
+      assert.equal(await evaluate(`${find(steps)}.checkVisibility()`), opened);
+      assert.equal(await evaluate(`${find(note)}.textContent`), "Checking the preview · Read · 2 tool calls");
+      assert.ok(await evaluate(`${find(note)}.checkVisibility() && ${find(note)}.clientWidth > 0`), "opening the running tool does not hide its progress");
+    }
+    if (shots && width === 390) await capture("a2-subagent-progress-390-dark");
+    await openSteps();
+    await apply(report);
+    assert.equal(await evaluate(`${find(tool(steps))}.dataset.state`), "done");
+    assert.equal(await evaluate(`${find(note)}.checkVisibility()`), false, "only the duplicate report note is hidden");
+    assert.match(await evaluate(`${find(`${tool(steps)} .cb-tool-body .cb-ansi`)}.innerText`), /Preview verified/);
     const thought = '.cb-main .cb-thought-step .cb-section-head';
     const notice = '.cb-main .cb-tool[data-chat-part="notice"]';
     assert.equal(await evaluate(`${find(notice + " .cb-tool-title")}.textContent`), "claimed task 43: Preview the saved report");
@@ -224,7 +251,6 @@ export async function verifyWorkThoughts({ evaluate, send, corpus, shots, captur
     if (shots && width === 390) await capture("a2-thought-folded-390-dark");
     await press(thought);
     await evaluate(`${find(thought)}.blur()`);
-    await press(row(steps));
     await press(row(todo));
     await evaluate(settle);
     assert.equal(await evaluate(`${find(todo)}.getAttribute('aria-label')`), "Todos, 1 of 3 done");
@@ -235,12 +261,8 @@ export async function verifyWorkThoughts({ evaluate, send, corpus, shots, captur
       return title.scrollWidth <= title.clientWidth;
     })()`), "the subagent name fits beside its type and duration");
     if (shots) await capture(`a2-thought-notice-report-${width}-${dark ? "dark" : "light"}`);
-    await clickKind(steps);
-    const event = await evaluate("window.kindEvents.at(-1)");
-    assert.equal(event?.ev, "action");
-    assert.match(event?.id, /\.steps$/);
-    assert.equal(await evaluate(`${find(row(steps))}.getAttribute('aria-expanded')`), "true", "the steps action does not close the report");
-    await evaluate(`(async () => { window.kind.accept(${JSON.stringify(sheet)}); await ${settle}; })()`);
+    await openSteps();
+    await apply(sheet);
     assert.match(await evaluate(`${root}.querySelector('.cb-overlay').textContent`), /The child checked the saved report/);
     if (shots && width === 390) {
       await evaluate(`Promise.allSettled(${find(".cb-overlay .cb-ov-card")}.getAnimations().map(a => a.finished))`);
