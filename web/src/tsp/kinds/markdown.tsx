@@ -1,4 +1,4 @@
-import type { Token, Tokens } from "marked";
+import { Lexer, type Token, type Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useLayoutEffect, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { headingSlug, imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView, type Renderers } from "../common";
@@ -76,6 +76,11 @@ function markup(parts: Token[], nodes: ReactNode[], inline: boolean, document?: 
 function inline(tokens?: Token[], paths = false, document?: DocumentMarkdown): ReactNode {
   if (!tokens) return;
   return markup(tokens, tokens.map((part, i) => <Fragment key={i}>{phrase(part, paths, document)}</Fragment>), true, document);
+}
+
+/** An existing interactive row owns the block. Draw only its inline Markdown here. */
+export function MarkdownInline({ source }: { source: string }) {
+  return inline(Lexer.lexInline(source, { gfm: true }));
 }
 
 export const MarkdownTitle = memo(function MarkdownTitle({ title }: { title: Tokens.Strong }) {

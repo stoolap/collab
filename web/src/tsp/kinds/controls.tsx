@@ -1,6 +1,7 @@
 import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useMemo, useRef } from "react";
 import { object, type Node } from "../../engine";
 import { classes, extent, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { PlanLine } from "./review";
 import { spans } from "./text";
 import { Icon, Keys, pixelMark } from "./symbols";
 import { useStore } from "../view";
@@ -8,6 +9,7 @@ import type { ViewStore } from "../store";
 
 const sizes = ["sm", "md"];
 const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
+const reviewLink = (target: EventTarget) => target instanceof Element && !!target.closest('a, [role="link"]');
 
 function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
@@ -63,7 +65,7 @@ function Buttons({ node: { props: p }, attrs, children }: NodeView) {
 
 // A virtual list's rows only select and activate (Tern elements/lists): their own actions are not wired.
 // Rows are not virtualized here: every row stays mounted, as no program sends a list long enough to need it yet.
-const ListMode = createContext({ virtual: false, selectable: false, inbox: false });
+const ListMode = createContext({ virtual: false, selectable: false, inbox: false, plan: false });
 
 const matchScroll = new WeakMap<ViewStore, { id: string; top: number }>();
 
@@ -71,6 +73,7 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   const p = node.props;
   const store = useStore();
   const inbox = p.role === "collab.view.inbox.matches";
+  const plan = p.role === "collab.view.review.plan.lines";
   const virtual = useNodeValue(node.id, (self, lookup) => self?.props.virtual === true ||
     (self ? self.children.length > 200 && self.children.every(id => lookup(id)?.kind === "item") : false));
   const scroller = useRef<HTMLDivElement>(null);
@@ -82,7 +85,7 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   // SDK handlers are not on the wire. A list that reports a selection looks interactive;
   // a plain list can just display data, as the usage breakdown does.
   const selectable = selected !== undefined;
-  const mode = useMemo(() => ({ virtual, selectable, inbox }), [virtual, selectable, inbox]);
+  const mode = useMemo(() => ({ virtual, selectable, inbox, plan }), [virtual, selectable, inbox, plan]);
   useLayoutEffect(() => {
     const view = scroller.current;
     const rows = selected && viewport ? view?.firstElementChild?.children ?? [] : [];
@@ -178,18 +181,26 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const icon = text(p.icon);
   const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
   const inbox = object(p.inboxRow) ? p.inboxRow : undefined;
+  const planRow = mode.plan && !disabled;
   return <div {...attrs} {...click} id={mode.inbox ? node.id : undefined} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
+    data-plan-row={mode.plan ? planRow ? "line" : "note" : undefined}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", inbox && "cb-inbox-item",
       inbox?.unread === true && "cb-inbox-item-new", inbox?.state === "failed" && "cb-inbox-item-failed",
       !disabled && ((list !== undefined && mode.selectable) || !!itemAction(node, "click") || !!itemAction(node, "dblclick")) && "cb-act")}
     // As Tern does: each click of a double click selects, but an item's own action runs once.
+    onPointerDown={planRow ? e => { if (!reviewLink(e.target)) click.onPointerDown(e); } : click.onPointerDown}
     onClick={e => {
+      if (planRow && reviewLink(e.target)) return;
       if (e.detail <= 1) return click.onClick(e);
       e.stopPropagation();
       if (!itemAction(node, "click") && !disabled && canAct()) send(undefined, "select");
     }}
-    onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
-    {inbox ? <InboxItem row={inbox} detail={p.detail} mark={mark} value={mode.inbox ? p.value : undefined} /> : <>
+    onDoubleClick={e => { e.stopPropagation(); if (!disabled && !(planRow && reviewLink(e.target)) && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
+    {inbox ? <InboxItem row={inbox} detail={p.detail} mark={mark} value={mode.inbox ? p.value : undefined} /> : planRow ? <>
+      <span className="cb-review-gutter">{plain(p.value)}</span>
+      <div className="cb-review-line"><PlanLine source={label} /></div>
+      <span className="cb-review-hover-pen" aria-hidden="true"><Icon name="pen" /></span>
+    </> : <>
       <span className={classes("cb-item-ic", !icon && !mark && "cb-hidden")}>{mark ?? <Icon name={icon} />}</span>
       {children.length ? <span className="cb-item-field">{children}</span>
         : <span className="cb-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}

@@ -277,9 +277,10 @@ impl App {
             && p.kind == "say"
             && let Some(plan) = tsp::answers(&p.body)
             && self.review.formal_plans.get(&plan) == Some(&true)
-            && self.hub.read(|s| s.plan_step(plan)).is_ok_and(|p| matches!(p, Some(crate::store::PlanStep::Approved | crate::store::PlanStep::Back)))
+            && let Ok(Some(step @ (crate::store::PlanStep::Approved | crate::store::PlanStep::Back))) = self.hub.read(|s| s.plan_step(plan))
         {
             // The reply may come from another window after it saved the verdict.
+            self.review.plan_verdicts.insert(plan, step == crate::store::PlanStep::Approved);
             self.read_plan_verdict(plan);
         }
         if let Some(i) = self.agents.iter().position(|a| a.name == p.author) {
@@ -1337,6 +1338,7 @@ impl App {
                 return None;
             }
         };
+        self.review.plan_verdicts.insert(post, ok);
         self.read_plan_verdict(post);
         if ok {
             self.review.cancellable_plans.remove(&post);

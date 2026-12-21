@@ -8181,6 +8181,20 @@ fn reviewed_plan() -> (App, i64) {
     (app, id)
 }
 
+#[test]
+fn web_plan_panel_shows_the_verdict_the_person_saved() {
+    for (approve, state) in [(true, "approved"), (false, "back")] {
+        let (mut app, id) = reviewed_plan();
+        let plan = app.entries.iter().position(|e| e.post == id).unwrap();
+        assert_eq!(app.plan_settled(id, approve), Some(approve));
+        app.open_plan(plan);
+        app.surface.browser = true;
+        let panel = app.plan_panel().unwrap().to_json();
+        assert_eq!(panel["p"]["reviewState"], state);
+        assert!(panel.to_string().contains("Send notes"));
+    }
+}
+
 fn draw_plan_posts(app: &mut App, count: i64) {
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(count, &mut recent)).unwrap();

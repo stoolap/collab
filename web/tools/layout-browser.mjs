@@ -230,6 +230,7 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
 export async function verifyComposerLayout({ corpus, evaluate, send, shots, capture }, { clickKind, harness }) {
   await verifyToastLayout({ evaluate, send, shots, capture }, { clickKind });
   await verifyTurnReceipts({ evaluate, send, shots, capture });
+  await verifyPlanPanel({ evaluate, send }, clickKind);
   if (corpus) await verifyComposerSuggestions({ corpus, evaluate, send, shots, capture }, { clickKind, harness });
   for (const width of [360, 1000, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -727,6 +728,62 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
     if (shots) await capture(`composer-suggestions-typed-${theme}`);
   }
   console.log("Chromium: composer suggestions fit, meet contrast, take keyboard and pointer activation, and leave the editor size unchanged");
+}
+
+async function verifyPlanPanel({ evaluate, send }, clickKind) {
+  const node = (id, k, p, c) => ({ id, k, p, ...(c && { c }) });
+  const plan = "layer.plan", body = `${plan}.body`, lines = `${body}.lines`, actions = `${body}.acts`;
+  const button = (id, text) => node(`${actions}.${id}`, "button", { text, actions: { click: "click" } });
+  const sources = ["# The preview", "    - A nested **item**", "```sh\ncheck one\ncheck two\n```",
+    ...Array.from({ length: 57 }, (_, i) => `Review line ${i + 4}.`)];
+  const panel = node(plan, "overlay", { role: "collab.view.review.plan", size: "full", modal: true,
+    head: "Plan · @long-member-name · #7", reviewTitle: "Plan #7", reviewState: "yours",
+    actor: { seed: "long-member-name", text: "long-member-name", variant: "pixel" } }, [
+    node(body, "col", { grow: 1 }, [
+      node(lines, "list", { role: "collab.view.review.plan.lines", grow: 1, selected: `${lines}.l1` }, sources.map((label, i) =>
+        node(`${lines}.l${i}`, "item", { label, value: String(i + 1), actions: { click: "click" } }))),
+      node(`${body}.note7`, "editor", { reviewTarget: "Line 2", variant: "field", placeholder: "Add a note" }),
+      node(`${body}.step`, "text", { text: "Enter adds the note to its line · Esc drops it" }),
+      node(actions, "row", {}, [button("ok7", "Approve"), button("back7", "Send back"), button("cancel7", "Cancel plan…")]),
+    ]),
+  ]);
+  const records = [
+    { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
+    { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "layer", "s1", null, node("layer", "col", {}, [panel])]] } },
+  ];
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, true, 0, { reader: true, height: ${height} })`);
+    const got = await evaluate(`(() => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const pick = id => root.querySelector('[data-id="' + id + '"]');
+      const box = el => el.getBoundingClientRect();
+      const head = root.querySelector('.cb-review-head'), capsule = root.querySelector('.cb-review-state');
+      const field = pick('${body}.note7'), ok = pick('${actions}.ok7'), back = pick('${actions}.back7'), step = pick('${body}.step'), cancel = pick('${actions}.cancel7');
+      const list = pick('${lines}'), scroll = list.querySelector('.cb-list-scroll');
+      const code = pick('${lines}.l2');
+      const before = [head, field, ok].map(el => box(el).top);
+      scroll.scrollTop = scroll.scrollHeight;
+      const result = {
+        fixed: scroll.scrollTop > 0 && [head, field, ok].every((el, i) => box(el).top === before[i]),
+        count: list.querySelectorAll('.cb-review-gutter').length, column: list.querySelector('.cb-list-slot').clientWidth,
+        code: [...code.querySelectorAll('.cb-review-gutter, pre')].map(el => el.textContent),
+        capsule: capsule.textContent, capsuleFits: box(capsule).right <= box(head).right,
+        field: field.querySelector('.cb-review-target').textContent,
+        decisions: box(back).right <= box(ok).left && box(back).top === box(ok).top,
+        cancel: box(step).bottom >= box(cancel).top && box(step).top <= box(cancel).bottom,
+        wrapped: box(ok).top >= box(step).bottom,
+      };
+      scroll.scrollTop = 0;
+      return result;
+    })()`);
+    assert.ok(got.fixed && got.column <= 820 && got.capsuleFits && got.decisions && got.cancel, JSON.stringify(got));
+    assert.deepEqual([got.count, got.code, got.capsule, got.field, got.wrapped],
+      [60, ["3", "check one\ncheck two"], "Needs your approval", "Line 2", width === 390]);
+    await clickKind(`${lines}.l1`);
+    assert.ok((await evaluate("window.kindEvents")).some(e => e.ev === "action" && e.id === `${lines}.l1` && e.act === "click"));
+  }
+  console.log("Chromium: the A2 Plan keeps note targets, the decision buttons, and only the body scrolls");
 }
 
 async function verifyTurnReceipts({ evaluate, send, shots, capture }) {

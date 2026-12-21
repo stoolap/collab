@@ -132,3 +132,95 @@ fn approval_web_frame_cost() {
     let elapsed = start.elapsed().as_nanos();
     println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
 }
+
+const REVIEW_PLAN: &str = "# Preview heading for the saved report\n\n**Scope:** only the preview changes. The saved report and export stay as they are.\n\n1. **Read the saved columns** (`src/report.ts`). The preview takes its heading from the same column list as the export.\n    - Read the [saved fixture](https://example.test/fixture).\n2. **Add the preview heading** (`src/preview.ts`). An empty report shows the heading and no rows.\n3. **Check the empty preview** (`tests/preview.test.ts`). Compare the output with the saved fixture.\n\n```sh\nnpm run check\ncargo nextest run preview\n```\n\n| Report | Result |\n| --- | --- |\n| Saved | Heading shown |\n\nAfter approval, add steps 1–3 to the board as separate tasks.";
+
+pub(super) fn plan_panel_scene() -> App {
+    let (mut app, plan, _) = scene();
+    app.entries[plan].detail = REVIEW_PLAN.into();
+    waiting(&mut app);
+    app.open_plan(plan);
+    app.tern = true;
+    app
+}
+
+#[test]
+fn web_plan_panel_labels_the_existing_note_and_shows_only_a_known_verdict() {
+    let mut app = plan_panel_scene();
+    let panel = |app: &App| app.plan_panel().unwrap().to_json();
+    let tern = panel(&app).to_string();
+    assert!(!tern.contains("reviewState") && !tern.contains("reviewTitle") && !tern.contains("collab.view.review.plan"));
+    app.surface.browser = true;
+    let web = panel(&app);
+    assert_eq!(web["p"]["reviewTitle"], "Plan #7");
+    assert_eq!(web["p"]["reviewState"], "yours");
+    app.note_at(6);
+    let web = panel(&app).to_string();
+    assert!(web.contains(r#""reviewTarget":"Line 7""#) && web.contains(".lines.l6"));
+    app.drop_note();
+    app.read_plan_verdict(7);
+    assert!(panel(&app)["p"].get("reviewState").is_none());
+    app.show_closed_plan(7, crate::store::PlanStep::Cancelled);
+    assert_eq!(panel(&app)["p"]["reviewState"], "cancelled");
+}
+
+#[test]
+#[ignore = "export identical Plan scenarios for Web and Tern comparisons"]
+fn plan_panel_recordings() {
+    let dir = Path::new(&std::env::var_os("COLLAB_PLAN_FRAMES").unwrap()).canonicalize().unwrap();
+    let temp = std::env::temp_dir().canonicalize().unwrap();
+    assert!(dir.starts_with(&temp) && dir != temp);
+    let mut app = plan_panel_scene();
+    let now = Instant::now();
+    let save = |app: &mut App, scene: &str| {
+        for (profile, cols, browser) in [("web", 168, true), ("tern", 168, false)] {
+            app.surface.browser = browser;
+            app.surface.cols = cols;
+            let path = dir.join(format!("{scene}-{profile}.jsonl"));
+            let format = if browser { SurfaceOptions::inline() } else { SurfaceOptions::screen() };
+            let view = if browser { app.view_for_web(None, now, &[]) } else { app.view_at(now) };
+            record_view(&path, format, view);
+        }
+    };
+    save(&mut app, "plan-waiting");
+    app.note_at(2);
+    app.input.set("Include the fixture with a missing date.".into());
+    app.add_note();
+    app.note_at(5);
+    save(&mut app, "plan-note");
+    app.drop_note();
+    app.plan_verdict(false);
+    app.input.set("Keep the change in the preview only.".into());
+    save(&mut app, "plan-send-back");
+    app.drop_note();
+    app.read_plan_verdict(7);
+    save(&mut app, "plan-notes-only");
+    app.review.formal_plans.insert(7, true);
+    app.review.cancellable_plans.insert(7);
+    save(&mut app, "plan-can-cancel");
+    app.plan_cancel_action(7, None);
+    save(&mut app, "plan-confirm-cancel");
+    app.plan_cancel_action(7, Some(false));
+    app.show_closed_plan(7, crate::store::PlanStep::Cancelled);
+    save(&mut app, "plan-closed");
+}
+
+#[test]
+#[ignore = "measure the open Web Plan frame with tests/bench-compare.sh"]
+fn plan_panel_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = plan_panel_scene();
+    app.surface.browser = true;
+    let now = Instant::now();
+    let frame = || Doc::from_view(app.view_for_web(None, now, &[])).unwrap();
+    std::hint::black_box(frame());
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..count {
+        std::hint::black_box(frame());
+    }
+    let elapsed = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}

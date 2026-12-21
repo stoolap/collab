@@ -459,6 +459,9 @@ impl App {
                     }
                     let waiting = step == PlanStep::User;
                     self.review.formal_plans.insert(entry.post, waiting);
+                    if matches!(step, PlanStep::Approved | PlanStep::Back) {
+                        self.review.plan_verdicts.insert(entry.post, step == PlanStep::Approved);
+                    }
                     if waiting {
                         entry.kind = Kind::Post { to_me: true };
                     } else if step == PlanStep::Approved {

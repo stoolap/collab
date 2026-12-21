@@ -1115,6 +1115,11 @@ fn sdk_web_screen_corpus() {
     }
     let name = "browser-approval-multiple";
     save(name, record_as(&temp.path().join(name), &mut approval::browser_multiple(), SurfaceOptions::inline()), "Check the second plan.");
+    let name = "browser-plan-window";
+    let mut browser = approval::plan_panel_scene();
+    browser.surface.browser = true;
+    browser.note_at(2);
+    save(name, record_as(&temp.path().join(name), &mut browser, SurfaceOptions::inline()), "Line 3");
     for (kind, name) in [("command", "browser-permission-command"), ("mcp", "browser-permission-mcp"), ("once", "browser-permission-once")] {
         let mut app = permission::scene(kind);
         app.surface.browser = true;

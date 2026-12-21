@@ -3,6 +3,7 @@ import { object } from "../../engine";
 import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "../common";
 import { clamp, masked, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
 import type { FieldDom, ViewStore } from "../store";
+import { ReviewTarget } from "./review";
 import { Icon, Keys } from "./symbols";
 import { useStore } from "../view";
 
@@ -289,7 +290,8 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     </button>;
   });
 
-  const aria = text(p.aria) ?? (input ? secret ? "Password" : plain(placeholder) || "Search" : "Message");
+  const reviewTarget = input ? undefined : text(p.reviewTarget);
+  const aria = text(p.aria) ?? reviewTarget ?? (input ? secret ? "Password" : plain(placeholder) || "Search" : "Message");
   const hint = plain(placeholder) || undefined;
   // The focused field is read from the key box that holds the keys: the drawn box is then no second field.
   useLayoutEffect(() => {
@@ -306,6 +308,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     data-variant={variant === "field" ? "field" : undefined} data-mode={mode?.toLowerCase()} {...field}>
     {input && text(p.prefix) && <span className="cb-in-pre cb-in-well">{text(p.prefix)}</span>}
     {input && text(p.icon) && <span className="cb-in-ic" aria-hidden="true"><Icon name={p.icon} /></span>}
+    {reviewTarget && <ReviewTarget target={reviewTarget} />}
     <div className="cb-ed-scroll" ref={scroller} style={maxLines ? { ["--cb-ed-lines" as string]: maxLines } : undefined}>
       <div className="cb-ed-text" id={textId}>{body}</div>
     </div>
@@ -333,6 +336,6 @@ const fieldProps = ["text", "cursor", "anchor", "decor", "ghost", "placeholder",
   "typeahead", "hold", "variant", "buttons", "disabled"] as const;
 
 export const editor: Renderers = {
-  editor: { props: [...fieldProps, "maxLines", "nowrap", "topline", "followCursor", "gutter", "virt", "markdown", "ref"], View: Field },
+  editor: { props: [...fieldProps, "maxLines", "nowrap", "topline", "followCursor", "gutter", "virt", "markdown", "ref", "reviewTarget"], View: Field },
   input: { props: [...fieldProps, "icon", "keys", "mono", "clear", "prefix", "suffix", "unit", "stepper", "secret", "reveal"], View: Field },
 };

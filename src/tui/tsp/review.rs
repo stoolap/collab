@@ -57,6 +57,7 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) stale: Option<&'static str>,
     /// Plans from plan mode, and whether each waits for the person.
     pub(in crate::tui) formal_plans: HashMap<i64, bool>,
+    pub(in crate::tui) plan_verdicts: HashMap<i64, bool>,
     pub(in crate::tui) closed_plans: HashMap<i64, crate::store::PlanStep>,
     pub(in crate::tui) cancellable_plans: HashSet<i64>,
     pub(in crate::tui) cancel_plan: Option<i64>,
@@ -538,6 +539,7 @@ impl App {
             );
         }
         let waiting = self.plan_waiting(*i);
+        let web = self.surface.browser;
         let back = self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK);
         let mut items: Vec<Node<Msg>> = Vec::new();
         // the note on the whole plan, kept when a line was clicked meanwhile
@@ -545,17 +547,26 @@ impl App {
             items.push(ui::item(note.clone()).key(format!("back{k}")).disabled(true).prop("icon", "pen").prop("tone", "warning").into());
         }
         for (n, row) in plan_rows(&e.detail).into_iter().enumerate() {
-            let label = match row.trim_start().starts_with("```") {
+            let item = if web {
+                ui::item(row).value((n + 1).to_string())
+            } else {
                 // a code block's lines, not its fences
-                true => vec![Span::new(row.lines().filter(|l| !l.trim_start().starts_with("```")).collect::<Vec<_>>().join("\n")).style(ui::Token::Code)],
-                false => md_spans(&row),
+                let label = if row.trim_start().starts_with("```") {
+                    vec![Span::new(row.lines().filter(|l| !l.trim_start().starts_with("```")).collect::<Vec<_>>().join("\n")).style(ui::Token::Code)]
+                } else {
+                    md_spans(&row)
+                };
+                ui::item(label)
             };
-            items.push(ui::item(label).key(format!("l{n}")).on_click(Msg::PlanLine(n)).into());
+            items.push(item.key(format!("l{n}")).on_click(Msg::PlanLine(n)).into());
             for (k, (_, note)) in notes.iter().filter(|x| x.0 == n).enumerate() {
                 items.push(ui::item(note.clone()).key(format!("n{n}.{k}")).disabled(true).prop("icon", "pen").prop("tone", "warning").into());
             }
         }
         let mut lines = ui::list().key("lines").prop("grow", 1).children(items);
+        if web {
+            lines = lines.role("collab.view.review.plan.lines");
+        }
         if let Some((row, _)) = self.noting
             && !back
         {
@@ -568,7 +579,7 @@ impl App {
                 true => "Why it goes back: Enter sends it back, Esc cancels".to_owned(),
                 false => format!("A note on line {}: Enter adds it, Esc drops it", row + 1),
             };
-            let field = ui::editor()
+            let mut field = ui::editor()
                 .key(format!("note{post}"))
                 .text(self.input.text().to_owned())
                 .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
@@ -579,6 +590,9 @@ impl App {
                 .on_send(move |t| if back { Msg::PlanSendBack(post, t.to_owned()) } else { Msg::Send(t.to_owned()) })
                 .on_focus(Msg::FocusField(PLAN_NOTE))
                 .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+            if web {
+                field = field.prop("reviewTarget", if back { "Whole plan".to_owned() } else { format!("Line {}", row + 1) });
+            }
             body = body.child(field);
         }
         let with = match notes.len() {
@@ -617,18 +631,29 @@ impl App {
             body = body.child(ui::text(closed));
         }
         let body = body.child(ui::text(ui::span(step).style(ui::Token::Dim)).key("step"));
-        Some(
-            ui::overlay()
-                .key("plan")
-                .head(format!("Plan · @{} · #{}", e.who, e.post))
-                .size(ui::OverlaySize::Full)
-                .modal(true)
-                .prop("actions", serde_json::json!({"outside": "close"}))
-                .on_action("close", Msg::ClosePanel)
-                .child(body.child(acts))
-                .end(close_x(self.noting.is_none()))
-                .into(),
-        )
+        let mut panel = ui::overlay()
+            .key("plan")
+            .head(format!("Plan · @{} · #{}", e.who, e.post))
+            .size(ui::OverlaySize::Full)
+            .modal(true)
+            .prop("actions", serde_json::json!({"outside": "close"}))
+            .on_action("close", Msg::ClosePanel)
+            .child(body.child(acts))
+            .end(close_x(self.noting.is_none()));
+        if web {
+            use crate::store::PlanStep;
+            panel = panel.role("collab.view.review.plan").prop("actor", self.member_mark(&e.who)).prop("reviewTitle", format!("Plan #{}", e.post));
+            let state = match self.review.closed_plans.get(&e.post) {
+                Some(PlanStep::Cancelled) => Some("cancelled"),
+                Some(PlanStep::Replaced(_)) => Some("replaced"),
+                _ if waiting => Some("yours"),
+                _ => self.review.plan_verdicts.get(&e.post).map(|&ok| if ok { "approved" } else { "back" }),
+            };
+            if let Some(state) = state {
+                panel = panel.prop("reviewState", state);
+            }
+        }
+        Some(panel.into())
     }
 
     /// Esc in the note's field, or the panel closed: no note, the draft back.

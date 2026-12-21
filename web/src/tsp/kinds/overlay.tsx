@@ -4,6 +4,7 @@ import { byData, classes, pick, plain, text, type NodeView, type Renderers } fro
 import { useStore } from "../view";
 import { useNoticeCover } from "./notices";
 import { NarrowNotificationSwitch, railPanelIcon } from "./rail";
+import { ReviewHead } from "./review";
 import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -172,11 +173,13 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   </>;
   const end = endId && <div className="cb-ov-end">{child(endId)}</div>;
   const usage = p.usageLayout === true;
+  const reviewTitle = text(p.reviewTitle);
   // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
   const takes = !!away && !through;
   const inCard = (target: EventTarget) => target instanceof globalThis.Node && !!card.current?.contains(target);
   return <div {...attrs} ref={root}
     className={classes(attrs.className, size && `sz-${size}`, `at-${at}`, side && `side-${side}`, side && p.variant === "inset" && "inset", modal && "modal")}
+    data-review-state={reviewTitle ? text(p.reviewState) : undefined}
     style={{ ...attrs.style, pointerEvents: takes ? "auto" : undefined }}
     onPointerDown={takes ? e => { if (!inCard(e.target)) events.onPointerDown(e); } : undefined}
     onPointerCancel={takes ? events.onPointerCancel : undefined}
@@ -186,7 +189,9 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>
       {usage ? <Usage node={node} child={child} useNodeValue={useNodeValue} title={title} close={end}
         onClose={() => emit({ ev: "action", act: "close" })} /> : <>
-      {headed && <div className="cb-ov-head">
+      {reviewTitle ? <div className="cb-ov-head cb-review-head">
+        <ReviewHead actor={p.actor} title={reviewTitle} state={text(p.reviewState)} plan={p.role === "collab.view.review.plan"} close={end} />
+      </div> : headed && <div className="cb-ov-head">
         {startId && <div className="cb-ov-start">{child(startId)}</div>}
         {title}
         <span className="cb-ov-meta">{spans(p.meta)}</span>
@@ -201,5 +206,6 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
 }
 
 export const overlay = {
-  overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "headStart", "icon", "meta", "end", "foot", "usageLayout", "initialTab"], View: Overlay },
+  overlay: { props: ["anchor", "side", "variant", "size", "modal", "head", "headStart", "icon", "meta", "end", "foot", "usageLayout", "initialTab",
+    "actor", "reviewTitle", "reviewState"], View: Overlay },
 } satisfies Renderers;
