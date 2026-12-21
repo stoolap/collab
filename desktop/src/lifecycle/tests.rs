@@ -55,7 +55,7 @@ fn startup_choice_ids_reject_stale_and_unknown_answers_and_close_wakes_the_quest
     let second = wait();
     until(|| lifecycle.view().is_some_and(|view| view.id == 2));
     assert!(lifecycle.answer(1, "claude").is_err());
-    assert!(matches!(lifecycle.close(), Close::Wait(None)));
+    assert!(matches!(lifecycle.begin_stop(), Ok(None)));
     assert_eq!(second.join().unwrap(), None);
     assert!(lifecycle.answer(2, "claude").is_err());
 }
@@ -66,6 +66,26 @@ fn runtime_worker_errors_and_panics_keep_their_text() {
     assert_eq!(error.to_string(), "runtime error");
     let panic = guarded(|| panic!("runtime panic")).err().unwrap();
     assert_eq!(panic.to_string(), "Collab runtime panicked: runtime panic");
+}
+
+#[test]
+fn force_dialog_only_targets_the_project_that_is_still_stopping() {
+    let lifecycle = Lifecycle::default();
+    lifecycle.lock().control = Some(Control::default());
+    for (phase, choice, force) in [
+        (Phase::Stopped, DialogChoice::Force, false),
+        (Phase::Running, DialogChoice::Force, false),
+        (Phase::Stopping, DialogChoice::Cancel, false),
+        (Phase::Stopping, DialogChoice::Force, true),
+    ] {
+        {
+            let mut state = lifecycle.lock();
+            state.phase = phase;
+            state.force_dialog = true;
+        }
+        assert_eq!(lifecycle.finish_force_dialog(choice).is_some(), force);
+        assert!(lifecycle.finish_force_dialog(DialogChoice::Force).is_none());
+    }
 }
 
 #[track_caller]
@@ -93,7 +113,7 @@ fn opens_the_three_choices_and_starts_one_local_group() {
         return;
     }
     let cli = build_cli();
-    for case in ["normal", "force", "restart", "decision-close", "error", "pair"] {
+    for case in ["normal", "restart", "decision-close", "error", "pair"] {
         run_case(case, &cli);
     }
 }
@@ -140,6 +160,7 @@ if [ "$COLLAB_DESKTOP_TEST_CASE" = pair ]; then
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-alice","permissionMode":"auto"}'
   while [ ! -e "$COLLAB_DESKTOP_TEST_DIR/emit" ]; do sleep .05; done
   printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"member wrote while hidden"}]}}'
+  printf '%s\n' '{"type":"control_request","request_id":"desktop-permission","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"notes.txt","old_string":"before","new_string":"after"},"decision_reason":"collab asks the person: desktop fixture","decision_reason_type":"hook","tool_use_id":"desktop-edit"}}'
   printf '%s\n' "$$" >> "$COLLAB_DESKTOP_TEST_DIR/emitted"
 fi
 exec sleep 60
@@ -171,7 +192,7 @@ exec sleep 60
         .env_remove("OPENAI_API_KEY")
         .spawn()
         .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(45);
     let status = loop {
         if let Some(status) = child.try_wait().unwrap() {
             break Some(status);
@@ -188,7 +209,7 @@ exec sleep 60
         let pid = pid.trim().parse::<u32>().unwrap();
         until(|| !process_is_alive(pid));
     } else {
-        assert!(!matches!(case, "normal" | "force"), "no fake member started: {case}");
+        assert_ne!(case, "normal", "no fake member started: {case}");
     }
     if case == "pair" {
         let web_processes = fs::read_to_string(case_dir.join("web-processes")).unwrap();
@@ -199,7 +220,6 @@ exec sleep 60
     }
     assert!(case_dir.join("returned").is_file(), "{case} did not return from the app loop");
     for name in match case {
-        "force" => &["socket"][..],
         "pair" => &["socket", "other-socket"][..],
         _ => &[],
     } {
@@ -317,20 +337,15 @@ fn project_process(project: PathBuf) {
                     );
                     file_cases::exercise(&window, &paths, &case_dir);
                 }
-                if case == "force" {
-                    window.eval("{ const until = performance.now() + 75; while (performance.now() < until) {} }").unwrap();
-                    fs::write(case_dir.join("socket"), paths.sock.as_os_str().as_encoded_bytes()).unwrap();
-                }
             }));
             if checked.is_ok() {
                 send.send(checked).unwrap();
                 if case == "pair" {
                     app.exit(0);
-                } else if lifecycle.stop(&window) {
-                    if case == "force" {
-                        lifecycle.stop(&window);
-                    }
-                } else {
+                } else if case == "normal" {
+                    window.close().unwrap();
+                    until(|| warning_dialog(&app, Some(gtk::ResponseType::Reject)));
+                } else if !lifecycle.stop(&window) {
                     window.close().unwrap();
                 }
             } else {
@@ -416,14 +431,63 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     assert!(running.lines().all(|pid| process_is_alive(pid.parse().unwrap())), "the original members did not stay alive");
     assert_eq!(app.webview_windows().len(), 2);
 
+    let peer = two.lock().control.clone().unwrap();
+    until(|| !peer.status().waiting.is_empty());
+    let pending = peer.status().waiting;
     reopen(app, &projects[1].root);
     until(|| second.is_visible().unwrap());
-    first.close().unwrap();
-    until(|| !first.is_visible().unwrap());
-    let stop = one.lock().control.clone().unwrap();
-    stop.stop();
-    until(|| first.is_visible().unwrap() && one.lock().phase == Phase::Stopped);
-    page_shows(first, "stopped-after-hide", "document.getElementById('connection-message')?.textContent === 'The project is no longer running.'");
+    submit(second, "$ printf '%s\n' \"$$\" > call-running; while [ ! -e release-call ]; do sleep .05; done; touch call-ended");
+    let call = |name| projects[1].root.join(name).exists();
+    let call_pid = || fs::read_to_string(projects[1].root.join("call-running")).ok()?.trim().parse::<u32>().ok();
+    until(|| call_pid().is_some());
+    let pid = call_pid().unwrap();
+    second.close().unwrap();
+    until(|| !second.is_visible().unwrap());
+    let isolated = || {
+        assert!(two.lock().phase == Phase::Running);
+        assert!(projects[1].sock.exists());
+        assert!(process_is_alive(pid));
+        assert_eq!(peer.status().waiting, pending);
+        assert!(!call("call-ended"));
+    };
+
+    submit(first, "/clear");
+    page_shows(first, "after-clear", &visible("Cleared: every member starts a new conversation"));
+    isolated();
+    submit(first, "/quit");
+    until(|| app.get_webview_window(first.label()).is_none());
+    isolated();
+
+    let (release, blocked) = channel();
+    let (forced, lifecycle) = reopen_with_wait_hook(app, &projects[0].root, "forced", move || {
+        blocked.recv_timeout(Duration::from_secs(8)).unwrap();
+    });
+    until(|| lifecycle.is_running());
+    assert!(lifecycle.stop(&forced));
+    forced.close().unwrap();
+    until(|| project_dialog(app, FORCE_TITLE, None));
+    screenshot(&forced, "force-stop-warning", "true");
+    assert!(project_dialog(app, FORCE_TITLE, Some(gtk::ResponseType::Cancel)));
+    {
+        let state = lifecycle.lock();
+        assert!(state.phase == Phase::Stopping && !state.force_dialog);
+    }
+    forced.close().unwrap();
+    until(|| project_dialog(app, FORCE_TITLE, Some(gtk::ResponseType::Reject)));
+    release.send(()).unwrap();
+    until(|| app.get_webview_window(forced.label()).is_none());
+    isolated();
+
+    let (panicked, _) = reopen_with_wait_hook(app, &projects[0].root, "panicked", || panic!("fixture runtime panic"));
+    page_shows(&panicked, "project-panicked", "document.getElementById('connection-message')?.textContent.includes('fixture runtime panic')");
+    panicked.close().unwrap();
+    until(|| app.get_webview_window(panicked.label()).is_none());
+    isolated();
+
+    fs::write(projects[1].root.join("release-call"), []).unwrap();
+    until(|| call("call-ended"));
+    reopen(app, &projects[1].root);
+    until(|| second.is_visible().unwrap());
     assert!(two.lock().phase == Phase::Running);
     let id = transport::workspace(second).unwrap().transport.lock().id;
     file_cases::check_own_file(second, "second window", id);
@@ -431,14 +495,36 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     let sockets = projects.map(|paths| paths.sock);
     assert!(!sockets[0].exists());
     assert!(sockets[1].exists());
-    first.close().unwrap();
-    until(|| app.get_webview_window(first.label()).is_none());
     second.close().unwrap();
     until(|| !second.is_visible().unwrap());
     // WebKit's children close their inherited test pipes after the app returns.
     fs::write(case_dir.join("web-processes"), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
     fs::write(case_dir.join("socket"), sockets[0].as_os_str().as_encoded_bytes()).unwrap();
     fs::write(case_dir.join("other-socket"), sockets[1].as_os_str().as_encoded_bytes()).unwrap();
+}
+
+fn reopen_with_wait_hook(app: &tauri::AppHandle, root: &Path, label: &'static str, hook: impl FnOnce() + Send + 'static) -> (WebviewWindow, Lifecycle) {
+    let (send, receive) = channel();
+    let ui = app.clone();
+    let root = root.to_owned();
+    app.run_on_main_thread(move || {
+        let lifecycle = Lifecycle::default();
+        lifecycle.lock().before_wait = Some(Box::new(hook));
+        let attach = lifecycle.clone();
+        let window = transport::project_window(&ui, label, lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake)))).unwrap();
+        lifecycle.open(&window, Ok(Some(root)));
+        send.send((window, lifecycle)).unwrap();
+    })
+    .unwrap();
+    let (window, lifecycle) = receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    until(|| {
+        if let Some(view) = lifecycle.view().filter(|view| view.id != 0) {
+            let choice = view.choices.iter().find(|choice| matches!(choice.code, "claude" | "shared" | "skip")).unwrap();
+            lifecycle.answer(view.id, choice.code).unwrap();
+        }
+        matches!(lifecycle.lock().phase, Phase::Running | Phase::Stopped)
+    });
+    (window, lifecycle)
 }
 
 fn reopen(app: &tauri::AppHandle, root: &Path) {
@@ -448,12 +534,16 @@ fn reopen(app: &tauri::AppHandle, root: &Path) {
 }
 
 fn warning_dialog(app: &tauri::AppHandle, response: Option<gtk::ResponseType>) -> bool {
+    project_dialog(app, CLOSE_TITLE, response)
+}
+
+fn project_dialog(app: &tauri::AppHandle, title: &'static str, response: Option<gtk::ResponseType>) -> bool {
     let (send, receive) = channel();
     app.run_on_main_thread(move || {
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-            .find(|window| window.is_visible() && window.title().as_deref() == Some(KEEP_RUNNING_TITLE));
+            .find(|window| window.is_visible() && window.title().as_deref() == Some(title));
         if let (Some(dialog), Some(response)) = (&dialog, response) {
             dialog.response(response);
         }

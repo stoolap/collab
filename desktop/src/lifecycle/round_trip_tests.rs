@@ -230,7 +230,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             send.send(checked).unwrap();
             if ok {
                 let window = if stage == "window-retry" { app.get_webview_window("project-1").unwrap() } else { window };
-                assert!(transport::workspace(&window).unwrap().lifecycle.stop(&window));
+                submit(&window, "/quit");
             } else {
                 app.exit(1);
             }
