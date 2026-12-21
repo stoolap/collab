@@ -181,6 +181,54 @@ fn an_already_stopped_first_commit_does_not_start_git() {
     assert!(!paths.root.join(".git").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn plain_first_commit_check_stops_either_git_probe_and_accepts_missing_git() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_env, tmp, paths) = root(NAMED);
+    let program = tmp.path().join("git");
+    let pid = tmp.path().join("probe.pid");
+    let previous = std::env::var_os("PATH");
+    // SAFETY: Nextest runs this test in its own process; ENV also excludes the other Git fixtures.
+    unsafe { std::env::set_var("PATH", tmp.path()) };
+    let missing = needed_stoppable(&paths, &AtomicBool::new(false));
+    assert!(matches!(missing, Ok(None)));
+    for wait_for in ["--verify", "--git-dir"] {
+        std::fs::write(&program, format!("#!/bin/sh\n[ \"$4\" = {wait_for} ] || exit 1\necho $$ > '{}'\nexec /bin/sleep 30\n", pid.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let stop = AtomicBool::new(false);
+        let (pid, result) = thread::scope(|scope| {
+            let work = scope.spawn(|| needed_stoppable(&paths, &stop));
+            let started = std::time::Instant::now();
+            let probe_pid = loop {
+                if let Ok(pid) = std::fs::read_to_string(&pid).unwrap_or_default().trim().parse::<i32>() {
+                    break Some(pid);
+                }
+                if work.is_finished() || started.elapsed() > Duration::from_secs(5) {
+                    break None;
+                }
+                thread::sleep(Duration::from_millis(10));
+            };
+            stop.store(true, Ordering::Relaxed);
+            (probe_pid, work.join().unwrap())
+        });
+        let child = pid.expect("fake rev-parse must start");
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        // SAFETY: signal 0 only checks whether the process still exists.
+        assert_ne!(unsafe { libc::kill(child, 0) }, 0, "the stopped probe still runs");
+        std::fs::remove_file(tmp.path().join("probe.pid")).unwrap();
+    }
+    // SAFETY: the test still owns its PATH.
+    unsafe {
+        if let Some(path) = previous {
+            std::env::set_var("PATH", path);
+        } else {
+            std::env::remove_var("PATH");
+        }
+    }
+}
+
 #[test]
 fn slash_input_cannot_choose_work_in_the_shared_directory_or_create_a_commit() {
     for command in ["/stop", "/help", "/s"] {

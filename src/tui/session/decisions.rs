@@ -61,11 +61,13 @@ impl Input<'_> {
     }
 
     pub(super) fn first_commit(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
-        self.check_stop()?;
-        let Some(missing) = nocommit::needed(paths) else { return Ok(true) };
         match self {
-            Self::Screen => nocommit::ask(paths, missing, session),
+            Self::Screen => match nocommit::needed(paths) {
+                Some(missing) => nocommit::ask(paths, missing, session),
+                None => Ok(true),
+            },
             Self::Values { decisions, stop } => {
+                let Some(missing) = nocommit::needed_stoppable(paths, stop)? else { return Ok(true) };
                 let choice = decisions.first_commit.ok_or_else(|| NeedsDecision::FirstCommit(missing).error())?;
                 nocommit::apply(paths, missing, choice, stop)
             }
@@ -74,8 +76,9 @@ impl Input<'_> {
 
     pub(super) fn trust(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
         self.check_stop()?;
-        let Some(review) = TrustReview::needed(paths) else { return Ok(true) };
+        let review = TrustReview::needed(paths);
         self.check_stop()?;
+        let Some(review) = review else { return Ok(true) };
         match self {
             Self::Screen => trust::ask(paths, review, session),
             Self::Values { decisions, .. } => match decisions.trust {

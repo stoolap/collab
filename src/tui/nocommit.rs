@@ -18,7 +18,7 @@
 
 use std::io::{self, Read as _};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -98,15 +98,32 @@ const SHARED_NOTE: &str = "In the shared directory, members commit unreviewed.";
 /// What the root lacks, when the person was not asked yet; none with git
 /// missing, as no choice makes a worktree then.
 pub fn needed(paths: &Paths) -> Option<Missing> {
+    needed_with(paths, Command::status).unwrap_or_default()
+}
+
+pub(super) fn needed_stoppable(paths: &Paths, stop: &AtomicBool) -> io::Result<Option<Missing>> {
+    check_stop(stop)?;
+    let missing = needed_with(paths, |cmd| run_git(cmd, stop).map(|(status, _, _)| status))?;
+    check_stop(stop)?;
+    Ok(missing)
+}
+
+fn needed_with(paths: &Paths, mut run: impl FnMut(&mut Command) -> io::Result<ExitStatus>) -> io::Result<Option<Missing>> {
     if paths.data.join(SHARED).exists() {
-        return None;
+        return Ok(None);
     }
-    let git =
-        |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
-    match git(&["rev-parse", "--verify", "HEAD"]) {
-        Ok(s) if !s.success() => Some(if git(&["rev-parse", "--git-dir"]).is_ok_and(|s| s.success()) { Missing::Commit } else { Missing::Repository }),
-        _ => None,
+    let mut git = |args: &[&str]| {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(&paths.root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        match run(&mut cmd) {
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => Err(e),
+            result => Ok(result.ok().map(|status| status.success())),
+        }
+    };
+    if git(&["rev-parse", "--verify", "HEAD"])? != Some(false) {
+        return Ok(None);
     }
+    Ok(Some(if git(&["rev-parse", "--git-dir"])? == Some(true) { Missing::Commit } else { Missing::Repository }))
 }
 
 /// Whether the root has files the first commit leaves out.
@@ -127,53 +144,56 @@ fn untracked(root: &Path, missing: Missing) -> bool {
 /// git `args` in `root`, its stdin closed, in a process group of its own
 /// that `stop` kills: what it printed, or its error as git wrote it.
 fn git(root: &Path, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
-    if stop.load(Ordering::Relaxed) {
-        return Err(CANCELLED.into());
-    }
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = proc::spawn_group(&mut cmd).map_err(|e| format!("git: {e}"))?;
-    let pid = child.id();
-    // read while git runs: a full pipe would stop it before it ends
-    let drain = |pipe: Option<Box<dyn io::Read + Send>>| {
-        thread::spawn(move || {
-            let mut said = String::new();
-            if let Some(mut pipe) = pipe {
-                let _ = pipe.read_to_string(&mut said);
-            }
-            said
-        })
-    };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let status = loop {
-        if stop.load(Ordering::Relaxed) {
-            let _ = proc::kill_group(pid);
-            let _ = child.wait();
-            proc::ended(pid);
-            return Err(CANCELLED.into());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(format!("git: {e}")),
-        }
-    };
-    while !out.is_finished() || !err.is_finished() {
-        if stop.load(Ordering::Relaxed) {
-            let _ = proc::kill_group(pid);
-            proc::ended(pid);
-            return Err(CANCELLED.into());
-        }
-        thread::sleep(Duration::from_millis(20));
-    }
-    proc::ended(pid);
-    let (out, said) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
+    let (status, out, said) =
+        run_git(&mut cmd, stop).map_err(|e| if e.kind() == io::ErrorKind::Interrupted { CANCELLED.into() } else { format!("git: {e}") })?;
     if status.success() {
         return Ok(out.trim().to_owned());
     }
     let said = said.trim();
     Err(if said.is_empty() { format!("git {} failed.", args.join(" ")) } else { said.to_owned() })
+}
+
+fn check_stop(stop: &AtomicBool) -> io::Result<()> {
+    if stop.load(Ordering::Relaxed) { Err(io::Error::new(io::ErrorKind::Interrupted, CANCELLED)) } else { Ok(()) }
+}
+
+fn run_git(cmd: &mut Command, stop: &AtomicBool) -> io::Result<(ExitStatus, String, String)> {
+    check_stop(stop)?;
+    let mut child = proc::spawn_group(cmd)?;
+    let pid = child.id();
+    // read while git runs: a full pipe would stop it before it ends
+    let drain = |mut pipe: Box<dyn io::Read + Send>| {
+        thread::spawn(move || {
+            let mut said = String::new();
+            let _ = pipe.read_to_string(&mut said);
+            said
+        })
+    };
+    let out = child.stdout.take().map(|p| drain(Box::new(p)));
+    let err = child.stderr.take().map(|p| drain(Box::new(p)));
+    let result = (|| {
+        let status = loop {
+            check_stop(stop)?;
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            thread::sleep(Duration::from_millis(20));
+        };
+        while [&out, &err].into_iter().any(|pipe| pipe.as_ref().is_some_and(|worker| !worker.is_finished())) {
+            check_stop(stop)?;
+            thread::sleep(Duration::from_millis(20));
+        }
+        Ok(status)
+    })();
+    if result.is_err() {
+        let _ = proc::kill_group(pid);
+        let _ = child.wait();
+    }
+    proc::ended(pid);
+    let read = |pipe: Option<JoinHandle<String>>| pipe.and_then(|worker| worker.join().ok()).unwrap_or_default();
+    result.map(|status| (status, read(out), read(err)))
 }
 
 /// The repository when `missing` says so, then an empty first commit, made
@@ -201,9 +221,7 @@ fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), 
 }
 
 pub(super) fn apply(paths: &Paths, missing: Missing, decision: Decision, stop: &AtomicBool) -> io::Result<bool> {
-    if stop.load(Ordering::Relaxed) {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, CANCELLED));
-    }
+    check_stop(stop)?;
     match decision {
         Decision::Create => first_commit(&paths.root, missing, stop).map_err(|e| {
             let kind = if e == CANCELLED { io::ErrorKind::Interrupted } else { io::ErrorKind::Other };
