@@ -14,6 +14,8 @@ mod linux;
 mod macos;
 #[cfg(target_os = "windows")]
 mod tray;
+#[cfg(target_os = "windows")]
+mod windows;
 
 #[derive(Default)]
 pub(crate) struct Notifications {
@@ -22,11 +24,14 @@ pub(crate) struct Notifications {
     linux: linux::Backend,
     #[cfg(target_os = "macos")]
     macos: macos::Backend,
+    #[cfg(windows)]
+    windows: windows::Backend,
 }
 
 impl Notifications {
     #[cfg(target_os = "windows")]
     pub fn setup(app: &AppHandle) {
+        app.state::<Self>().windows.setup(&app.config().identifier);
         if let Err(error) = tray::setup(app) {
             eprintln!("Could not open the Collab tray icon: {error}");
         }
@@ -38,8 +43,11 @@ impl Notifications {
             return;
         }
         let state = app.state::<Self>();
-        // Windows gets the aggregate in its tray. Its native notification path lands separately.
-        let focused = cfg!(target_os = "windows") || (window.is_focused().unwrap_or(true) && window.is_visible().unwrap_or(true));
+        let focused = || window.is_focused().unwrap_or(true) && window.is_visible().unwrap_or(true);
+        #[cfg(windows)]
+        let focused = state.windows.session().is_none() || focused();
+        #[cfg(not(windows))]
+        let focused = focused();
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).change(window.label(), generation, name, focused, event, waiting);
         // Only this project's wait count can change the badge in this update.
         if changes.badge.is_some() {
@@ -71,9 +79,10 @@ impl Notifications {
         app.state::<Self>().linux.stop();
         #[cfg(target_os = "macos")]
         app.state::<Self>().macos.stop();
+        #[cfg(windows)]
+        app.state::<Self>().windows.clear();
     }
 
-    #[cfg(not(target_os = "windows"))]
     fn window(app: &AppHandle, id: u64) -> Option<WebviewWindow> {
         if app.state::<Projects>().quitting() {
             return None;
@@ -85,12 +94,18 @@ impl Notifications {
         transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.accepts_notice(generation)).then_some(window)
     }
 
-    #[cfg(not(target_os = "windows"))]
     fn activate(app: &AppHandle, id: u64) {
         if let Some(window) = Self::window(app, id)
             && let Err(error) = app.state::<Projects>().focus(&window)
         {
             eprintln!("Could not raise the Collab project window: {error}");
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn activate_click(app: &AppHandle, click: crate::launch::NoticeClick) {
+        if let Some(id) = click.active_id(app.state::<Self>().windows.session()) {
+            Self::activate(app, id);
         }
     }
 
@@ -100,10 +115,13 @@ impl Notifications {
         #[cfg(target_os = "macos")]
         self.macos.apply(app, changes);
         #[cfg(target_os = "windows")]
-        if let Some(count) = changes.badge
-            && let Err(error) = tray::badge(app, count)
         {
-            eprintln!("Could not update the Collab tray icon: {error}");
+            if let Some(count) = changes.badge
+                && let Err(error) = tray::badge(app, count)
+            {
+                eprintln!("Could not update the Collab tray icon: {error}");
+            }
+            self.windows.apply(changes);
         }
     }
 }
@@ -134,7 +152,6 @@ pub(super) struct Changes {
     pub badge: Option<usize>,
 }
 
-#[cfg_attr(all(target_os = "windows", not(test)), allow(dead_code, reason = "Windows ships the tray first; native notification delivery is separate"))]
 pub(super) struct Notice {
     pub id: u64,
     pub project: String,
@@ -198,7 +215,6 @@ impl Notices {
         changes
     }
 
-    #[cfg(any(test, not(target_os = "windows")))]
     pub fn target(&self, id: u64) -> Option<(&str, u64)> {
         self.projects.iter().find_map(|(label, project)| project.notifications().any(|notice| notice == id).then_some((label.as_str(), project.generation)))
     }

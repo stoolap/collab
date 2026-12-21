@@ -37,9 +37,9 @@ fn simultaneous_launches_share_one_server_and_forward_the_other_folder() {
             (None, Some(_)) => first.0,
             _ => panic!("Expected one owner and one forwarded request"),
         };
-        assert_eq!(project.recv_timeout(TIMEOUT).unwrap(), Some(forwarded));
+        assert_eq!(project.recv_timeout(TIMEOUT).unwrap(), Request::Open(Some(forwarded)));
         assert!(matches!(start(&endpoint, None).unwrap(), Launch::Forwarded));
-        assert_eq!(project.recv_timeout(TIMEOUT).unwrap(), None);
+        assert_eq!(project.recv_timeout(TIMEOUT).unwrap(), Request::Open(None));
     });
     assert!(ipc::Owner::acquire(&endpoint).unwrap().is_some());
 }
@@ -96,6 +96,60 @@ fn wire_rejects_wrong_magic_oversized_and_relative_paths() {
     assert_eq!(receive(&wait, &mut frame.as_slice()).unwrap_err().kind(), io::ErrorKind::InvalidData);
 }
 
+#[test]
+fn notice_uri_is_exact_and_never_falls_back_to_a_project_path() {
+    use std::ffi::OsString;
+    let parse = |args: &[&str]| NoticeClick::argument(args.iter().map(OsString::from));
+    let valid = "collab:notice:0123456789abcdef:0000000000000001";
+    let click = NoticeClick { session: 0x0123456789abcdef, id: 1 };
+    assert_eq!(parse(&[valid]), Some(Some(click)));
+    assert_eq!(click.active_id(Some(click.session)), Some(1));
+    assert_eq!(click.active_id(Some(click.session + 1)), None);
+    assert_eq!(click.active_id(None), None);
+    assert_eq!(parse(&[]), None);
+    assert_eq!(parse(&["./collab:notice"]), None);
+    for invalid in [
+        "Collab:notice:0123456789abcdef:0000000000000001",
+        "collab:notice:0123456789abcdeF:0000000000000001",
+        "collab:notice:0123456789abcdef:0000000000000000",
+        "collab:notice:0000000000000000:0000000000000001",
+        "collab:notice:0123456789abcdef:1",
+        "collab:notice:0123456789abcdef:0000000000000001?arg=x",
+        "collab:notice:0123456789abcdef%3A0000000000000001",
+        "collab:../project",
+    ] {
+        assert_eq!(parse(&[invalid]), Some(None), "{invalid}");
+    }
+    assert_eq!(parse(&[valid, "extra"]), Some(None));
+}
+
+#[test]
+fn a_notice_only_reaches_an_existing_server_as_an_activation() {
+    let (_dir, endpoint) = fixture();
+    let click = NoticeClick { session: 9, id: 1 };
+    assert!(activate(&endpoint, click).is_err());
+    let owner = ipc::Owner::acquire(&endpoint).unwrap().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let _server = Server::start(owner, move |request| tx.send(request).is_ok()).unwrap();
+    assert!(matches!(activate(&endpoint, click).unwrap(), Launch::Forwarded));
+    assert_eq!(rx.recv_timeout(TIMEOUT).unwrap(), Request::Activate(click));
+}
+
+#[test]
+fn notice_wire_rejects_wrong_lengths_and_invalid_ids() {
+    let stop = AtomicBool::new(false);
+    let wait = Wait::new(&stop, TIMEOUT);
+    let mut frame = *b"CLN1\x10\x00\x00\x00\x09\x00\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00";
+    assert_eq!(receive(&wait, &mut frame.as_slice()).unwrap(), Request::Activate(NoticeClick { session: 9, id: 1 }));
+    assert!(receive(&wait, &mut [&frame[..], &[0]].concat().as_slice()).is_err());
+    assert!(receive(&wait, &mut &frame[..23]).is_err());
+    frame[8] = 0;
+    assert!(receive(&wait, &mut frame.as_slice()).is_err());
+    frame[8] = 9;
+    frame[4] = 17;
+    assert!(receive(&wait, &mut frame.as_slice()).is_err());
+}
+
 #[cfg(unix)]
 #[test]
 fn an_owner_replaces_a_stale_socket_after_taking_the_lock() {
@@ -103,7 +157,7 @@ fn an_owner_replaces_a_stale_socket_after_taking_the_lock() {
     drop(std::os::unix::net::UnixListener::bind(&endpoint).unwrap());
     assert!(endpoint.exists());
     let owner = ipc::Owner::acquire(&endpoint).unwrap().unwrap();
-    let server = Server::start(owner, |request| request.is_none()).unwrap();
+    let server = Server::start(owner, |request| request == Request::Open(None)).unwrap();
     assert!(matches!(start(&endpoint, None).unwrap(), Launch::Forwarded));
     drop(server);
     assert!(!endpoint.exists());

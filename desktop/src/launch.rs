@@ -1,4 +1,4 @@
-//! Forward folder opens to the running desktop process.
+//! Forward folder opens and Windows notification clicks to the running app.
 
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -12,9 +12,77 @@ use collab::platform::ipc::desktop as ipc;
 const TIMEOUT: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_millis(10);
 const MAGIC: [u8; 4] = *b"CLD1";
+#[cfg(any(windows, test))]
+const NOTICE_MAGIC: [u8; 4] = *b"CLN1";
 const LIMIT: usize = 65_536;
 const ACCEPT: u8 = 1;
 const REJECT: u8 = 0;
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Request {
+    Open(Option<PathBuf>),
+    #[cfg(any(windows, test))]
+    Activate(NoticeClick),
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoticeClick {
+    pub session: u64,
+    pub id: u64,
+}
+
+#[cfg(any(windows, test))]
+impl NoticeClick {
+    pub fn active_id(self, session: Option<u64>) -> Option<u64> {
+        (session == Some(self.session)).then_some(self.id)
+    }
+
+    /// `Some(None)` means this is a notification launch, but it is not valid.
+    /// Even malformed notification launches must not become project paths.
+    pub fn argument(mut args: impl Iterator<Item = std::ffi::OsString>) -> Option<Option<Self>> {
+        let first = args.next()?;
+        let text = first.as_encoded_bytes();
+        if !text.get(..7)?.eq_ignore_ascii_case(b"collab:") {
+            return None;
+        }
+        if args.next().is_some() {
+            return Some(None);
+        }
+        Some(text.strip_prefix(b"collab:notice:").and_then(|body| {
+            let (session, rest) = body.split_at_checked(16)?;
+            Some(Self { session: hex(session)?, id: hex(rest.strip_prefix(b":")?)? })
+        }))
+    }
+}
+
+#[cfg(any(windows, test))]
+fn hex(text: &[u8]) -> Option<u64> {
+    if text.len() != 16 || !text.iter().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        return None;
+    }
+    u64::from_str_radix(std::str::from_utf8(text).ok()?, 16).ok().filter(|id| *id != 0)
+}
+
+#[cfg(any(windows, test))]
+pub fn activate(endpoint: &Path, click: NoticeClick) -> io::Result<Launch> {
+    let stop = AtomicBool::new(false);
+    let wait = Wait::new(&stop, TIMEOUT);
+    loop {
+        wait.check()?;
+        match ipc::connect(endpoint) {
+            Ok(mut stream) => {
+                stream.allow_focus();
+                let mut body = [0; 16];
+                body[..8].copy_from_slice(&click.session.to_le_bytes());
+                body[8..].copy_from_slice(&click.id.to_le_bytes());
+                return send_record(&wait, &mut stream, NOTICE_MAGIC, &body);
+            }
+            Err(error) if pending(&error) || error.kind() == io::ErrorKind::TimedOut => wait.pause()?,
+            Err(error) => return Err(error),
+        }
+    }
+}
 
 pub enum Launch {
     Owner(ipc::Owner),
@@ -55,13 +123,13 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(owner: ipc::Owner, queue: impl Fn(Option<PathBuf>) -> bool + Send + 'static) -> io::Result<Self> {
+    pub fn start(owner: ipc::Owner, queue: impl Fn(Request) -> bool + Send + 'static) -> io::Result<Self> {
         Self::start_with(owner, queue, ipc::Listener::accept)
     }
 
     fn start_with(
         mut owner: ipc::Owner,
-        queue: impl Fn(Option<PathBuf>) -> bool + Send + 'static,
+        queue: impl Fn(Request) -> bool + Send + 'static,
         accept: impl Fn(&ipc::Listener) -> io::Result<Option<ipc::Stream>> + Send + 'static,
     ) -> io::Result<Self> {
         let (listener, wake) = owner.listen()?;
@@ -83,7 +151,7 @@ impl Server {
                         }
                     };
                     let wait = Wait::new(&stop, TIMEOUT);
-                    let accepted = receive(&wait, &mut stream).is_ok_and(|project| wait.check().is_ok() && queue(project));
+                    let accepted = receive(&wait, &mut stream).is_ok_and(|request| wait.check().is_ok() && queue(request));
                     let reply = if accepted { ACCEPT } else { REJECT };
                     if write(&wait, &mut stream, &[reply]).is_err() {
                         stream.abort();
@@ -142,11 +210,15 @@ fn send(wait: &Wait<'_>, stream: &mut (impl Read + Write), project: Option<&Path
     if path.len() > LIMIT {
         return Err(invalid("The project path is too long"));
     }
+    send_record(wait, stream, MAGIC, &path)
+}
+
+fn send_record(wait: &Wait<'_>, stream: &mut (impl Read + Write), magic: [u8; 4], body: &[u8]) -> io::Result<Launch> {
     let mut header = [0; 8];
-    header[..4].copy_from_slice(&MAGIC);
-    header[4..].copy_from_slice(&(path.len() as u32).to_le_bytes());
+    header[..4].copy_from_slice(&magic);
+    header[4..].copy_from_slice(&(body.len() as u32).to_le_bytes());
     write(wait, stream, &header)?;
-    write(wait, stream, &path)?;
+    write(wait, stream, body)?;
     let mut reply = [0];
     read(wait, stream, &mut reply)?;
     match reply[0] {
@@ -156,21 +228,35 @@ fn send(wait: &Wait<'_>, stream: &mut (impl Read + Write), project: Option<&Path
     }
 }
 
-fn receive(wait: &Wait<'_>, stream: &mut impl Read) -> io::Result<Option<PathBuf>> {
+fn receive(wait: &Wait<'_>, stream: &mut impl Read) -> io::Result<Request> {
     let mut header = [0; 8];
     read(wait, stream, &mut header)?;
     let [a, b, c, d, e, f, g, h] = header;
     let len = u32::from_le_bytes([e, f, g, h]) as usize;
+    #[cfg(any(windows, test))]
+    if [a, b, c, d] == NOTICE_MAGIC {
+        if len != 16 {
+            return Err(invalid("Invalid Collab notification request"));
+        }
+        let mut body = [0; 16];
+        read(wait, stream, &mut body)?;
+        let token = u128::from_le_bytes(body);
+        let (session, id) = (token as u64, (token >> 64) as u64);
+        if session == 0 || id == 0 || matches!(stream.read(&mut [0]), Ok(1)) {
+            return Err(invalid("Invalid Collab notification request"));
+        }
+        return Ok(Request::Activate(NoticeClick { session, id }));
+    }
     if [a, b, c, d] != MAGIC || len > LIMIT {
         return Err(invalid("Invalid Collab launch request"));
     }
     if len == 0 {
-        return Ok(None);
+        return Ok(Request::Open(None));
     }
     let mut path = vec![0; len];
     read(wait, stream, &mut path)?;
     let path = decode_path(path)?;
-    if path.is_absolute() { Ok(Some(path)) } else { Err(invalid("A project path must be absolute")) }
+    if path.is_absolute() { Ok(Request::Open(Some(path))) } else { Err(invalid("A project path must be absolute")) }
 }
 
 fn write(wait: &Wait<'_>, stream: &mut impl Write, mut data: &[u8]) -> io::Result<()> {

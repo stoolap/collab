@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 #[cfg(target_os = "macos")]
 mod caption;
 mod files;
@@ -18,6 +20,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 fn main() -> tauri::Result<()> {
+    #[cfg(windows)]
+    if let Some(click) = launch::NoticeClick::argument(std::env::args_os().skip(1)) {
+        if let Some(click) = click {
+            let _ = collab::platform::ipc::desktop::endpoint().and_then(|endpoint| launch::activate(&endpoint, click));
+        }
+        return Ok(());
+    }
     let project = lifecycle::project_argument();
     let path = match &project {
         Ok(path) => path.as_deref(),
@@ -100,12 +109,21 @@ fn set_up(app: &AppHandle, owner: collab::platform::ipc::desktop::Owner) -> io::
     #[cfg(target_os = "macos")]
     terminate::install(app)?;
     let handle = app.clone();
-    launch::Server::start(owner, move |project| queue_project(&handle, project))
+    launch::Server::start(owner, move |request| queue_launch(&handle, request))
 }
 
-fn queue_project(handle: &AppHandle, project: Option<PathBuf>) -> bool {
+fn queue_launch(handle: &AppHandle, request: launch::Request) -> bool {
     let app = handle.clone();
-    !handle.state::<projects::Projects>().quitting() && handle.run_on_main_thread(move || show_project(&app, Ok(project))).is_ok()
+    !handle.state::<projects::Projects>().quitting()
+        && handle
+            .run_on_main_thread(move || match request {
+                launch::Request::Open(project) => show_project(&app, Ok(project)),
+                #[cfg(windows)]
+                launch::Request::Activate(click) => notices::Notifications::activate_click(&app, click),
+                #[cfg(all(test, not(windows)))]
+                launch::Request::Activate(_) => {}
+            })
+            .is_ok()
 }
 
 fn show_project(app: &AppHandle, project: io::Result<Option<PathBuf>>) {
