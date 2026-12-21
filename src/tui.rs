@@ -99,7 +99,10 @@ use context::*;
 use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
-pub use session::{BrowserOptions, run, run_browser_enabled, run_with_web};
+pub use session::{
+    BrowserOptions, Decisions, FirstCommitDecision, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow, run, run_browser_enabled,
+    run_with_web, run_with_web_decisions,
+};
 use spend::*;
 use startup::*;
 pub use tsp::WebScreenInbox;

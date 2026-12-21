@@ -87,10 +87,22 @@ pub(super) enum Action {
     Exit,
 }
 
-pub(super) enum Start {
+#[derive(Debug)]
+pub enum Start {
     Exit,
     Claude,
     Model(String),
+}
+
+pub(super) fn needed(paths: &crate::platform::paths::Paths, requested: bool) -> bool {
+    requested && !paths.has_group()
+}
+
+pub(super) fn apply(paths: &crate::platform::paths::Paths, names: &[String], start: Start) -> io::Result<()> {
+    if let Start::Model(model) = start {
+        paths.keep_picks(names.iter().map(|name| (name.as_str(), Some(model.as_str()), None)))?;
+    }
+    Ok(())
 }
 
 enum Route {

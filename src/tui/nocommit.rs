@@ -42,6 +42,13 @@ pub(crate) const SHARED: &str = "shared";
 const CANCELLED: &str = "Cancelled.";
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Decision {
+    Create,
+    Shared,
+    Exit,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Create,
     Shared,
@@ -120,6 +127,9 @@ fn untracked(root: &Path, missing: Missing) -> bool {
 /// git `args` in `root`, its stdin closed, in a process group of its own
 /// that `stop` kills: what it printed, or its error as git wrote it.
 fn git(root: &Path, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(CANCELLED.into());
+    }
     let mut cmd = Command::new("git");
     cmd.arg("-C").arg(root).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = proc::spawn_group(&mut cmd).map_err(|e| format!("git: {e}"))?;
@@ -149,6 +159,14 @@ fn git(root: &Path, args: &[&str], stop: &AtomicBool) -> Result<String, String> 
             Err(e) => return Err(format!("git: {e}")),
         }
     };
+    while !out.is_finished() || !err.is_finished() {
+        if stop.load(Ordering::Relaxed) {
+            let _ = proc::kill_group(pid);
+            proc::ended(pid);
+            return Err(CANCELLED.into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
     proc::ended(pid);
     let (out, said) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     if status.success() {
@@ -182,20 +200,35 @@ fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), 
     }
 }
 
+pub(super) fn apply(paths: &Paths, missing: Missing, decision: Decision, stop: &AtomicBool) -> io::Result<bool> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, CANCELLED));
+    }
+    match decision {
+        Decision::Create => first_commit(&paths.root, missing, stop).map_err(|e| {
+            let kind = if e == CANCELLED { io::ErrorKind::Interrupted } else { io::ErrorKind::Other };
+            io::Error::new(kind, e)
+        })?,
+        Decision::Shared => std::fs::write(paths.data.join(SHARED), "")?,
+        Decision::Exit => return Ok(false),
+    }
+    Ok(true)
+}
+
 /// The first commit, made on a thread: dropped, it stops git and waits.
 struct Making {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
-    result: Receiver<Result<(), String>>,
+    result: Receiver<io::Result<bool>>,
 }
 
 impl Making {
     fn start(paths: &Paths, missing: Missing) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (send, result) = std::sync::mpsc::channel();
-        let (root, check) = (paths.root.clone(), Arc::clone(&stop));
+        let (paths, check) = (paths.clone(), Arc::clone(&stop));
         let worker = thread::Builder::new().name("first-commit".into()).spawn(move || {
-            let _ = send.send(first_commit(&root, missing, &check));
+            let _ = send.send(apply(&paths, missing, Decision::Create, &check));
         })?;
         Ok(Self { stop, worker: Some(worker), result })
     }
@@ -245,13 +278,13 @@ fn choose(
             let done = match m.result.try_recv() {
                 Ok(r) => Some(r),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err("The commit stopped.".into())),
+                Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("The commit stopped."))),
             };
             match done {
-                Some(Ok(())) => return Ok(true),
+                Some(Ok(go)) => return Ok(go),
                 Some(Err(e)) => {
                     making = None;
-                    error = Some(e);
+                    error = Some(e.to_string());
                     // a repository git init made stays: the commit is what is missing
                     missing = needed(paths).unwrap_or(missing);
                     has_files = untracked(&paths.root, missing);
@@ -268,21 +301,18 @@ fn choose(
         let Some(action) = input()? else { continue };
         dirty = true;
         match action {
-            Action::Exit => return Ok(false),
+            Action::Exit => return apply(paths, missing, Decision::Exit, &AtomicBool::new(false)),
             Action::Cancel if making.is_some() => {
                 making = None;
                 error = Some(CANCELLED.into());
                 missing = needed(paths).unwrap_or(missing);
             }
-            Action::Cancel => return Ok(false),
+            Action::Cancel => return apply(paths, missing, Decision::Exit, &AtomicBool::new(false)),
             Action::Create if making.is_none() => {
                 error = None;
                 making = Some(Making::start(paths, missing)?);
             }
-            Action::Shared if making.is_none() => {
-                std::fs::write(paths.data.join(SHARED), "")?;
-                return Ok(true);
-            }
+            Action::Shared if making.is_none() => return apply(paths, missing, Decision::Shared, &AtomicBool::new(false)),
             _ => {}
         }
     }
@@ -425,6 +455,7 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
         },
         || match session.borrow_mut().next(Some(TICK)) {
             Ok(Some(Input::Msg(Msg::NoCommit(action), _))) => Ok(Some(action)),
+            Ok(Some(Input::Msg(Msg::StopAll, _))) => Ok(Some(Action::Exit)),
             Ok(Some(Input::Msg(Msg::Send(text), _))) => Ok(command.paste(&text).then_some(Action::Exit)),
             Ok(Some(Input::Key(key))) if key.name == "paste" => Ok(key.text.is_some_and(|text| command.paste(&text)).then_some(Action::Exit)),
             Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(|key| key_action(&mut command, key))),

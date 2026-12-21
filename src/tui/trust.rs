@@ -51,6 +51,13 @@ const S: KeyEvent = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
 const D: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
 const ESC: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
 
+#[derive(Clone, Copy, Debug)]
+pub enum Decision<'a> {
+    Trust(&'a Review),
+    Skip,
+    Exit,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Trust,
@@ -121,7 +128,7 @@ impl Keys {
 
 /// What a launch file entry does, as the summary counts it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum What {
+pub enum What {
     Hook,
     Mcp,
     Setting,
@@ -145,12 +152,12 @@ impl What {
 
 /// One entry, once: the same entry in the repository and in member
 /// worktrees is one row with each place.
-#[derive(Debug)]
-struct Row {
-    provider: &'static str,
-    what: What,
-    detail: String,
-    places: Vec<String>,
+#[derive(Debug, Eq, PartialEq)]
+pub struct Row {
+    pub provider: &'static str,
+    pub what: What,
+    pub detail: String,
+    pub places: Vec<String>,
 }
 
 impl Row {
@@ -161,8 +168,9 @@ impl Row {
 
 const OUTSIDE: &str = "Outside this repository";
 
-#[derive(Default)]
-struct Review {
+#[derive(Debug, Default)]
+pub struct Review {
+    root: PathBuf,
     keys: BTreeSet<Key>,
     outside: BTreeSet<String>,
     rows: Vec<Row>,
@@ -172,8 +180,8 @@ struct Review {
 }
 
 impl Review {
-    fn needed(paths: &Paths) -> Option<Self> {
-        let mut review = Self::default();
+    pub(super) fn needed(paths: &Paths) -> Option<Self> {
+        let mut review = Self { root: paths.root.clone(), ..Self::default() };
         let trees = match worktrees(paths) {
             Ok(trees) => trees,
             Err(e) => {
@@ -239,8 +247,24 @@ impl Review {
         }
     }
 
-    fn can_trust(&self) -> bool {
+    pub fn can_trust(&self) -> bool {
         self.issue.is_none()
+    }
+
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn issue(&self) -> Option<&str> {
+        self.issue.as_deref()
+    }
+
+    pub(super) fn matches(&self, approved: &Self) -> bool {
+        self.root == approved.root
+            && self.keys == approved.keys
+            && self.outside == approved.outside
+            && self.rows == approved.rows
+            && self.issue == approved.issue
     }
 
     /// A line for each platform: how many entries of each kind, no
@@ -249,7 +273,7 @@ impl Review {
     /// Each line fits one row of the 48-cell column, so the default view
     /// stays five rows: a long one says the entries' total in place of each
     /// kind's count.
-    fn summary(&self) -> Vec<String> {
+    pub fn summary(&self) -> Vec<String> {
         let fits = |line: &String| line.chars().count() <= usize::from(super::setup::BRAND_TEXT_WIDTH);
         [CLAUDE, ANTIGRAVITY]
             .into_iter()
@@ -287,22 +311,37 @@ impl Review {
     /// On a save error keep the choice open, but never offer to overwrite
     /// a record we could not read. Display only the digests already shown.
     fn choose(&mut self, paths: &Paths, action: Action) -> Option<bool> {
-        match action {
-            Action::Exit => Some(false),
-            Action::Skip => Some(true),
+        let decision = match action {
             Action::Details => {
                 self.open = !self.open;
+                return None;
+            }
+            Action::Trust if !self.can_trust() => return None,
+            Action::Trust => Decision::Trust(self),
+            Action::Skip => Decision::Skip,
+            Action::Exit => Decision::Exit,
+        };
+        match apply(paths, decision) {
+            Ok(go) => Some(go),
+            Err(e) => {
+                self.issue = Some(format!("Cannot save repository trust: {e}. Check Collab's local trust file and restart."));
                 None
             }
-            Action::Trust if self.can_trust() => match Records::approve(paths, self.keys.iter().copied()) {
-                Ok(()) => Some(true),
-                Err(e) => {
-                    self.issue = Some(format!("Cannot save repository trust: {e}. Check Collab's local trust file and restart."));
-                    None
-                }
-            },
-            Action::Trust => None,
         }
+    }
+}
+
+pub(super) fn apply(paths: &Paths, decision: Decision<'_>) -> io::Result<bool> {
+    match decision {
+        Decision::Trust(review) => {
+            if let Some(issue) = review.issue() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, issue.to_owned()));
+            }
+            Records::approve(paths, review.keys.iter().copied())?;
+            Ok(true)
+        }
+        Decision::Skip => Ok(true),
+        Decision::Exit => Ok(false),
     }
 }
 
@@ -373,8 +412,7 @@ fn entries(file: &File) -> Vec<(What, String)> {
     rows
 }
 
-pub(super) fn ask(paths: &Paths, session: Option<&mut Session<Msg>>) -> io::Result<bool> {
-    let Some(review) = Review::needed(paths) else { return Ok(true) };
+pub(super) fn ask(paths: &Paths, review: Review, session: Option<&mut Session<Msg>>) -> io::Result<bool> {
     match session {
         Some(session) => tern(paths, review, session),
         None => terminal(paths, review),

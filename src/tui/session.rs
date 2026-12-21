@@ -1,11 +1,14 @@
 use super::*;
 
+mod decisions;
+pub use decisions::{Decisions, FirstCommitDecision, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
+
 pub fn run(paths: Paths, names: Vec<String>, opts: Options, setup: bool, resume: Option<&ResumeToken>) -> io::Result<bool> {
-    run_inner(paths, names, opts, setup, resume, Screen::Local).map(|(restart, _)| restart)
+    run_inner(paths, names, opts, setup, resume, Screen::Local, decisions::Input::Screen).map(|(restart, _)| restart)
 }
 
 /// Run the group with a browser transport. In headless mode, do not take
-/// ownership of the local tty or draw terminal escapes on stdout.
+/// ownership of the local tty. Return missing startup decisions to the caller.
 pub fn run_with_web(
     paths: Paths,
     names: Vec<String>,
@@ -15,7 +18,23 @@ pub fn run_with_web(
     web: WebScreenInbox,
     headless: bool,
 ) -> io::Result<bool> {
-    run_inner(paths, names, opts, setup, resume, Screen::Transport(web, headless)).map(|(restart, _)| restart)
+    let stop = AtomicBool::new(false);
+    let input = if headless { decisions::Input::Values { decisions: Decisions::default(), stop: &stop } } else { decisions::Input::Screen };
+    run_inner(paths, names, opts, setup, resume, Screen::Transport(web, headless), input).map(|(restart, _)| restart)
+}
+
+/// Run with a plain transport. The stop flag cancels startup, not the screen loop.
+/// To read a missing choice, downcast the inner `io::Error` value to `NeedsDecision`.
+pub fn run_with_web_decisions(
+    paths: Paths,
+    names: Vec<String>,
+    opts: Options,
+    setup: bool,
+    web: WebScreenInbox,
+    decisions: Decisions<'_>,
+    stop: &AtomicBool,
+) -> io::Result<bool> {
+    run_inner(paths, names, opts, setup, None, Screen::Transport(web, true), decisions::Input::Values { decisions, stop }).map(|(restart, _)| restart)
 }
 
 pub struct BrowserOptions {
@@ -36,7 +55,7 @@ pub fn run_browser_enabled(
 ) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
     let BrowserOptions { headless, expected_restart, allowed, port } = browser;
     let restart = crate::web::take_restart(&paths.data, expected_restart)?;
-    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart, allowed, port })
+    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart, allowed, port }, decisions::Input::Screen)
 }
 
 enum Screen {
@@ -84,6 +103,7 @@ fn run_inner(
     setup: bool,
     resume: Option<&ResumeToken>,
     screen: Screen,
+    mut input: decisions::Input<'_>,
 ) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
     let headless = matches!(screen, Screen::Transport(_, true) | Screen::Browser { headless: true, .. });
     let (mut tsp, wire) = if headless { (None, None) } else { tsp::connect_counted().unzip() };
@@ -93,33 +113,24 @@ fn run_inner(
     }
     let headless = tsp.is_none() && (headless || matches!(screen, Screen::Transport(..)));
     signin::in_tern(tsp.is_some());
-    let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
+    let start = input.setup(&paths, setup, tsp.as_mut())?;
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
         if let Some(session) = tsp {
             session.close().map_err(io::Error::other)?;
         }
         Ok((false, None))
     };
-    let first_model = match start {
-        setup::Start::Exit => return exit(tsp),
-        setup::Start::Claude => None,
-        setup::Start::Model(model) => Some(model),
-    };
+    if matches!(start, SetupDecision::Exit) {
+        return exit(tsp);
+    }
     #[cfg(windows)]
     crate::platform::proc::own_ui_children().map_err(|e| io::Error::other(format!("could not set up Collab's child process cleanup: {e}")))?;
     paths.make_data()?;
     // before workdir places the first member
-    if let Some(missing) = nocommit::needed(&paths)
-        && !nocommit::ask(&paths, missing, tsp.as_mut())?
-    {
+    if !input.first_commit(&paths, tsp.as_mut())? || !input.trust(&paths, tsp.as_mut())? {
         return exit(tsp);
     }
-    if !trust::ask(&paths, tsp.as_mut())? {
-        return exit(tsp);
-    }
-    if let Some(model) = first_model.as_deref() {
-        paths.keep_picks(names.iter().map(|name| (name.as_str(), Some(model), None)))?;
-    }
+    setup::apply(&paths, &names, start)?;
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::platform::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, server) = crate::runtime::server::start(&paths)?;

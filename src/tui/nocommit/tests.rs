@@ -132,7 +132,7 @@ fn with_no_git_identity_git_says_why_and_the_command() {
 
 #[cfg(unix)]
 #[test]
-fn esc_stops_a_commit_that_waits_on_its_signature() {
+fn slash_stop_stops_a_commit_that_waits_on_its_signature() {
     let (_env, tmp, paths) = root(NAMED);
     // a signing program that waits, as one for a key's PIN does
     let gpg = tmp.path().join("gpg");
@@ -142,14 +142,25 @@ fn esc_stops_a_commit_that_waits_on_its_signature() {
     git_out(&paths.root, &["init", "-q"]);
     git_out(&paths.root, &["config", "commit.gpgsign", "true"]);
     git_out(&paths.root, &["config", "gpg.program", &gpg.to_string_lossy()]);
-    let making = Making::start(&paths, Missing::Commit).unwrap();
     let started = std::time::Instant::now();
-    while !pid.exists() {
-        assert!(started.elapsed() < Duration::from_secs(10), "git did not sign");
-        thread::sleep(Duration::from_millis(20));
-    }
+    let mut create = true;
+    let mut command = StopCommand::default();
+    let go = choose(
+        &paths,
+        Missing::Commit,
+        |_| Ok(()),
+        || {
+            assert!(started.elapsed() < Duration::from_secs(10), "git did not sign");
+            if std::mem::take(&mut create) {
+                return Ok(key_action(&mut command, CREATE_KEY));
+            }
+            thread::sleep(Duration::from_millis(20));
+            Ok((pid.metadata().is_ok_and(|meta| meta.len() > 0) && command.paste("/stop")).then_some(Action::Exit))
+        },
+    )
+    .unwrap();
+    assert!(!go);
     let signer: u32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
-    drop(making);
     assert!(started.elapsed() < Duration::from_secs(10));
     assert_eq!(needed(&paths), Some(Missing::Commit));
     // SAFETY: signal 0 only asks whether the process is there
@@ -159,6 +170,15 @@ fn esc_stops_a_commit_that_waits_on_its_signature() {
         assert!(waited.elapsed() < Duration::from_secs(5), "the signing program still runs");
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn an_already_stopped_first_commit_does_not_start_git() {
+    let (_env, _tmp, paths) = root(NAMED);
+    let missing = Missing::Repository;
+    let error = apply(&paths, missing, Decision::Create, &AtomicBool::new(true)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!paths.root.join(".git").exists());
 }
 
 #[test]
