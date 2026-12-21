@@ -9,6 +9,8 @@ use std::{
 };
 use tern_sdk::term::Waker;
 
+mod status;
+
 const WAIT: Duration = Duration::from_secs(20);
 
 fn paths() -> (tempfile::TempDir, Paths) {

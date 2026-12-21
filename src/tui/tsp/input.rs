@@ -1014,6 +1014,7 @@ impl App {
         // same deadline, not draw the same frame again
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
         self.prepare_report(tern.is_some());
+        self.publish_status();
         while !self.quit {
             if let Some(link) = &mut self.commands.web {
                 if link.interrupted() {
@@ -1337,6 +1338,7 @@ impl App {
             self.restart_if_idle();
             // all work finished is told to Tern and to a connected tab
             self.prepare_report(tern.is_some() || web.as_ref().is_some_and(web_screen::Browser::connected));
+            self.publish_status();
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.announce_update();
                 self.refresh_git();

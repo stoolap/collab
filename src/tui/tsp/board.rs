@@ -264,7 +264,7 @@ impl App {
         };
         let (pick, why) = (pick.to_owned(), self.unmarked(it.next().unwrap_or_default().trim().to_owned()));
         let mut out = String::new();
-        match self.hub.vote(id, &self.opts.human, &pick, &why, &mut out) {
+        match self.vote(id, &pick, &why, &mut out) {
             Ok(voted) => {
                 // refused (closed meanwhile, or a why it needs), the pick
                 // and the why stay to mend

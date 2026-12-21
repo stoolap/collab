@@ -70,10 +70,21 @@ impl App {
         self.vote_now(id, n, "");
     }
 
+    /// The person's vote on poll `id`, from every way in: true when taken.
+    /// The hub tells only a poll's last vote, so a vote taken here reads
+    /// the polls that wait on the person again.
+    pub(super) fn vote(&mut self, id: i64, pick: &str, why: &str, out: &mut String) -> stoolap::Result<bool> {
+        let voted = self.hub.vote(id, &self.opts.human, pick, why, out)?;
+        if voted {
+            self.status_feed.stale();
+        }
+        Ok(voted)
+    }
+
     /// The person's vote on poll `id`: its option (from 1) and why.
     pub(super) fn vote_now(&mut self, id: i64, n: usize, why: &str) {
         let mut out = String::new();
-        match self.hub.vote(id, &self.opts.human, &n.to_string(), why, &mut out) {
+        match self.vote(id, &n.to_string(), why, &mut out) {
             Ok(voted) => {
                 // voted, the cards put off come back
                 if voted {

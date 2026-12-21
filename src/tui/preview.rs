@@ -150,6 +150,7 @@ impl App {
             recap: Default::default(),
             event_workers: Default::default(),
             project_control: None,
+            status_feed: Default::default(),
         })
     }
 }

@@ -103,6 +103,8 @@ impl App {
 
     /// A delivery or plan verdict can arrive while the draft stays open.
     pub(in crate::tui) fn review_target_changed(&mut self, id: i64) {
+        // a plan's verdict or its wait for the person
+        self.status_feed.stale();
         if let Some(old) = &self.commands.review_draft
             && old.key.id == id
             && !old.changed

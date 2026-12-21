@@ -310,6 +310,14 @@ impl App {
                     self.load_project_check(false);
                 }
                 let report = hub::report_notice(&p);
+                if self.project_control.as_ref().is_some_and(Control::watched) {
+                    if let Some(task) = p.about.task.filter(|_| report) {
+                        self.status_feed.task_notice(task);
+                    }
+                    if p.kind == "poll" {
+                        self.status_feed.stale();
+                    }
+                }
                 let task_post = (p.author == SYSTEM && p.kind == "task" && !p.mentions.is_empty()).then_some(p.id);
                 self.posted(p);
                 if let Some(id) = task_post {

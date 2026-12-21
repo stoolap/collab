@@ -105,7 +105,7 @@ pub use program_resume::ResumeToken;
 use render::*;
 pub use session::{
     BrowserOptions, Control, Decisions, FileEvent, FirstCommitDecision, FirstCommitMissing, Instance, InstanceScreen, NeedsDecision, Outcome, Prepared,
-    SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow,
+    ProjectStatus, SetupDecision, StatusEvent, TrustDecision, TrustItem, TrustReview, TrustRow, WaitKind, Waiting,
 };
 use spend::*;
 use startup::*;
@@ -970,6 +970,8 @@ struct App {
     recap: recap::State,
     event_workers: EventWorkers,
     project_control: Option<Control>,
+    /// What the embedding app's status keeps between event batches.
+    status_feed: session::StatusFeed,
 }
 
 const MAX_ENTRIES: usize = 20_000;

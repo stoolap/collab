@@ -18,6 +18,90 @@ struct LocalFiles {
     service: OnceLock<Arc<ProjectFiles>>,
 }
 
+/// What the project does now and what waits for the person.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ProjectStatus {
+    /// The members that work, ask, join or compact.
+    pub working: Vec<String>,
+    /// Oldest first in each kind: permissions, questions, plans, then polls.
+    pub waiting: Vec<Waiting>,
+}
+
+/// One item that waits for the person's answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Waiting {
+    pub kind: WaitKind,
+    /// Unique in its kind while the instance runs: the permission card's
+    /// stream serial, the question's id, the plan's message id or the poll's id.
+    pub key: i64,
+    /// The member that asks, or the author of the plan or the poll.
+    pub member: String,
+    /// The first line of the request.
+    pub text: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WaitKind {
+    Permission,
+    Question,
+    Plan,
+    Poll,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StatusEvent {
+    /// `Control::status` has a new value.
+    Changed,
+    /// A task became done: approved, or finished with no reviewer. Each
+    /// task comes once. It is not part of `ProjectStatus`.
+    TaskFinished { id: i64, title: String },
+}
+
+/// The screen loop's side of the status: what it keeps between batches.
+#[derive(Default)]
+pub(in crate::tui) struct StatusFeed {
+    /// The task notices that came since the last publish.
+    pending: Vec<i64>,
+    /// The tasks already told as finished.
+    told: std::collections::HashSet<i64>,
+    /// The plans and polls that wait for the person, read again only
+    /// after `stale`: none until then.
+    kept: Option<Vec<(WaitKind, i64, String, String)>>,
+}
+
+impl StatusFeed {
+    pub(in crate::tui) fn task_notice(&mut self, task: i64) {
+        self.pending.push(task);
+    }
+
+    /// A plan or a poll changed: read them again at the next publish.
+    pub(in crate::tui) fn stale(&mut self) {
+        self.kept = None;
+    }
+}
+
+impl ProjectStatus {
+    /// Make this the given items. Allocates only when they differ: true then.
+    fn set<'a, 'b>(
+        &mut self,
+        working: impl Iterator<Item = &'a str> + Clone,
+        waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
+    ) -> bool {
+        let mut now = working.clone();
+        let mut same = self.working.iter().all(|name| now.next() == Some(name.as_str())) && now.next().is_none();
+        if same {
+            let mut now = waiting.clone();
+            same = self.waiting.iter().all(|w| now.next() == Some((w.kind, w.key, w.member.as_str(), w.text.as_str()))) && now.next().is_none();
+        }
+        if same {
+            return false;
+        }
+        self.working = working.map(str::to_owned).collect();
+        self.waiting = waiting.map(|(kind, key, member, text)| Waiting { kind, key, member: member.into(), text: text.into() }).collect();
+        true
+    }
+}
+
 /// Stops the instance or attaches a screen to it, from any thread.
 #[derive(Clone, Default)]
 pub struct Control(Arc<Shared>);
@@ -32,6 +116,8 @@ struct Shared {
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
     local_files: OnceLock<LocalFiles>,
+    status: Mutex<ProjectStatus>,
+    watch: OnceLock<Box<dyn Fn(StatusEvent) + Send + Sync>>,
     #[cfg(test)]
     checkpoint: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
@@ -160,11 +246,58 @@ impl Control {
         }
     }
 
+    /// The latest published status; empty before the start and after the close.
+    pub fn status(&self) -> ProjectStatus {
+        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(in crate::tui) fn watched(&self) -> bool {
+        self.0.watch.get().is_some()
+    }
+
+    fn emit(&self, event: StatusEvent) {
+        if let Some(watch) = self.0.watch.get() {
+            let _ = self.runtime(|| {
+                watch(event);
+                Ok(())
+            });
+        }
+    }
+
+    /// Store the status: true if it changed.
+    fn set_status<'a, 'b>(
+        &self,
+        working: impl Iterator<Item = &'a str> + Clone,
+        waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
+    ) -> bool {
+        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(working, waiting)
+    }
+
+    /// Tell a changed status and each task that became done. The caller
+    /// holds no lock: `emit` may read the status.
+    fn tell(&self, changed: bool, tasks: &mut StatusFeed, done: impl Fn(i64) -> Option<String>) {
+        if changed {
+            self.emit(StatusEvent::Changed);
+        }
+        for id in std::mem::take(&mut tasks.pending) {
+            if !tasks.told.contains(&id)
+                && let Some(title) = done(id)
+            {
+                tasks.told.insert(id);
+                self.emit(StatusEvent::TaskFinished { id, title });
+            }
+        }
+    }
+
     pub(super) fn retire(&self) {
         self.0.stop.store(true, Ordering::Release);
         self.0.events.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.0.inbox.reserve();
         self.file_event(FileEvent::Close);
+        let had = std::mem::take(&mut *self.0.status.lock().unwrap_or_else(PoisonError::into_inner));
+        if had != ProjectStatus::default() {
+            self.emit(StatusEvent::Changed);
+        }
     }
 
     pub(super) fn prepare_files(&self, paths: &Paths) -> io::Result<()> {
@@ -185,6 +318,58 @@ impl Control {
             let _ = events.send(Ev::Stop);
         }
         *slot = Some(events);
+    }
+}
+
+impl App {
+    /// After each event batch: the embedding app's status from the
+    /// members, the permission cards, the saved questions, the plans and
+    /// the open polls. Plans and polls are read again only after `stale`.
+    pub(in crate::tui) fn publish_status(&mut self) {
+        let Some(control) = self.project_control.as_ref().filter(|c| c.watched()) else {
+            self.status_feed.pending.clear();
+            return;
+        };
+        let feed = &mut self.status_feed;
+        let (hub, entries) = (&self.hub, &self.entries);
+        let kept = feed.kept.get_or_insert_with(|| {
+            let mut plans: Vec<i64> = self.review.formal_plans.iter().filter(|&(_, &waits)| waits).map(|(&post, _)| post).collect();
+            plans.sort_unstable();
+            let mut kept: Vec<_> = plans
+                .into_iter()
+                .filter_map(|post| entries.iter().rev().find(|e| e.post == post && super::super::is_plan(e)))
+                .map(|e| {
+                    let text = e.text.strip_prefix("[plan] ").unwrap_or(&e.text);
+                    (WaitKind::Plan, e.post, e.who.clone(), text.lines().next().unwrap_or("").to_owned())
+                })
+                .collect();
+            let person = self.opts.human.as_str();
+            hub.with_open_polls(|polls| {
+                kept.extend(
+                    polls
+                        .iter()
+                        .filter(|p| !p.voters.iter().any(|v| v == person))
+                        .map(|p| (WaitKind::Poll, p.id, p.author.clone(), p.question.lines().next().unwrap_or("").to_owned())),
+                );
+            });
+            kept
+        });
+        let working = self.agents.iter().filter(|a| crate::runtime::hub::MemberState::is_busy(*a)).map(|a| a.name.as_str());
+        let permissions = self.asks.iter().map(|&i| {
+            let e = &entries[i];
+            (WaitKind::Permission, e.serial as i64, e.who.as_str(), e.text.lines().next().unwrap_or(""))
+        });
+        let questions = self
+            .questions
+            .iter()
+            .map(|q| (WaitKind::Question, q.id, q.member.as_str(), q.questions.first().map_or("", |q| q.question.lines().next().unwrap_or(""))));
+        let kept = kept.iter().map(|(kind, key, who, text)| (*kind, *key, who.as_str(), text.as_str()));
+        let changed = control.set_status(working, permissions.chain(questions).chain(kept));
+        let done = |id| match hub.read(|s| s.task(id)) {
+            Ok(Some((status, _, title, _))) if status == "done" => Some(title),
+            _ => None,
+        };
+        control.tell(changed, feed, done);
     }
 }
 
@@ -284,6 +469,17 @@ impl Prepared {
     /// Enable the app-local file service for a plain screen. No HTTP listener is started.
     pub fn with_local_files(self, emit: impl Fn(FileEvent) + Send + Sync + 'static) -> Self {
         self.control.0.local_files.get_or_init(|| LocalFiles { emit: Box::new(emit), service: OnceLock::new() });
+        self
+    }
+
+    /// Publish `Control::status` and call `emit` on each change and each
+    /// finished task, on the instance's thread, with no lock held. `emit`
+    /// must return at once: the screen loop waits for it. It may call
+    /// `Control::status`. A start with items that wait sends a first
+    /// `Changed`; the close sends a last one when the status was not empty.
+    /// The status of an instance without it stays empty.
+    pub fn with_status(self, emit: impl Fn(StatusEvent) + Send + Sync + 'static) -> Self {
+        let _ = self.control.0.watch.set(Box::new(emit));
         self
     }
 

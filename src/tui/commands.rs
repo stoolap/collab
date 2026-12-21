@@ -205,7 +205,7 @@ impl App {
                     return self.command_reply("/vote 3 option why: the why too, as members give".into());
                 };
                 let mut out = String::new();
-                match self.hub.vote(id, &human, choice, why, &mut out) {
+                match self.vote(id, choice, why, &mut out) {
                     Ok(_) => self.command_reply(out),
                     Err(e) => self.error(format!("database error: {e}")),
                 }

@@ -3,7 +3,8 @@ use super::*;
 mod decisions;
 mod instance;
 pub use decisions::{Decisions, FirstCommitDecision, FirstCommitMissing, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
-pub use instance::{Control, FileEvent, Instance, Outcome, Prepared, Screen as InstanceScreen};
+pub(super) use instance::StatusFeed;
+pub use instance::{Control, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, WaitKind, Waiting};
 
 pub struct BrowserOptions {
     pub headless: bool,
@@ -326,6 +327,7 @@ fn begin(
         recap: recap::State::from_env(),
         event_workers,
         project_control,
+        status_feed: Default::default(),
     };
     // a new group's rules, the corrections said most often; the person's
     // own edits stay

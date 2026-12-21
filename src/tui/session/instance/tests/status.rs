@@ -1,0 +1,262 @@
+use super::*;
+use crate::agents::Status;
+use crate::runtime::hub::{About, Ask, Posted, SYSTEM};
+use crate::runtime::member::AgentEvent;
+use crate::store::questions::Question;
+
+fn watched(paths: &Paths) -> (Instance<'static>, Receiver<StatusEvent>) {
+    let (tx, rx) = mpsc::channel();
+    let instance = prepare(paths)
+        .with_status(move |event| {
+            let _ = tx.send(event);
+        })
+        .start(InstanceScreen::Plain(Decisions::default()))
+        .unwrap();
+    (instance, rx)
+}
+
+/// Hand the hub's events to the screen as its loop does, then publish.
+fn batch(instance: &mut Instance<'_>) {
+    let started = instance.started.as_mut().unwrap();
+    while let Ok(ev) = started.rx.try_recv() {
+        started.app.handle(ev);
+    }
+    started.app.publish_status();
+}
+
+/// As `batch`, after the hub's events made `ready` true: they come over
+/// a worker thread.
+fn batch_when(instance: &mut Instance<'_>, ready: impl Fn(&App) -> bool) {
+    let started = instance.started.as_mut().unwrap();
+    let until = Instant::now() + WAIT;
+    while !ready(&started.app) {
+        let ev = started.rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap();
+        started.app.handle(ev);
+    }
+    batch(instance);
+}
+
+fn app<'a>(instance: &'a mut Instance<'_>) -> &'a mut App {
+    &mut instance.started.as_mut().unwrap().app
+}
+
+fn kinds(control: &Control) -> Vec<WaitKind> {
+    control.status().waiting.iter().map(|w| w.kind).collect()
+}
+
+fn notice(app: &mut App, task: i64, kind: &str) {
+    let about = About { task: Some(task), ..About::default() };
+    app.handle(Ev::Post(Posted { id: 0, author: SYSTEM.into(), kind: kind.into(), body: String::new(), mentions: Vec::new(), about }));
+}
+
+fn open_poll(app: &App, question: &str) -> i64 {
+    app.hub.open_poll("ann", question, &["yes", "no"], i64::MAX, &mut String::new()).unwrap().unwrap()
+}
+
+#[test]
+fn status_names_working_members_and_each_wait_until_it_is_answered() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, events) = watched(&paths);
+    let control = instance.control();
+    batch(&mut instance);
+    assert_eq!(control.status(), ProjectStatus::default());
+    assert!(events.try_recv().is_err(), "an empty start tells nothing");
+
+    app(&mut instance).agents[0].status = Status::Working;
+    batch(&mut instance);
+    assert_eq!(control.status().working, ["ann"]);
+    assert_eq!(events.try_recv(), Ok(StatusEvent::Changed));
+    batch(&mut instance);
+    assert!(events.try_recv().is_err(), "the same status tells nothing");
+
+    let a = app(&mut instance);
+    let input = serde_json::json!({ "command": "ls" });
+    a.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null, why: String::new() });
+    let question: Question = serde_json::from_value(serde_json::json!({
+        "header": "Name", "question": "Which name?\nmore", "options": [{ "label": "a", "description": "" }]
+    }))
+    .unwrap();
+    let Ask::Sent(asked) = a.hub.open_question("ann", &[question], || false).unwrap() else { panic!("no question") };
+    let plan = a.entry("ann", None, Kind::Post { to_me: true }, "[plan] ## Move the files\nsteps".into(), String::new());
+    a.entries[plan].post = 77;
+    a.review.formal_plans.insert(77, true);
+    a.review_target_changed(77);
+    let poll = open_poll(a, "Ship it?");
+    batch_when(&mut instance, |app| !app.questions.is_empty());
+    assert_eq!(kinds(&control), [WaitKind::Permission, WaitKind::Question, WaitKind::Plan, WaitKind::Poll]);
+    let waiting = control.status().waiting;
+    assert_eq!(
+        waiting[1..].iter().map(|w| (w.key, w.member.as_str(), w.text.as_str())).collect::<Vec<_>>(),
+        [(asked, "ann", "Which name?"), (77, "ann", "## Move the files"), (poll, "ann", "Ship it?")]
+    );
+    assert_eq!(waiting[0].member, "ann");
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed]);
+
+    // each answer takes its item away: the denied call, the closed
+    // question, the plan's verdict and the person's vote
+    let a = app(&mut instance);
+    a.answer(false, false);
+    a.hub.answer_question(asked, "person", None, false).unwrap();
+    a.read_plan_verdict(77);
+    a.vote_now(poll, 1, "");
+    a.agents[0].status = Status::Idle;
+    batch_when(&mut instance, |app| app.questions.is_empty());
+    assert_eq!(control.status(), ProjectStatus::default());
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed]);
+    instance.stop().unwrap();
+    assert!(events.try_recv().is_err(), "an empty close tells nothing");
+}
+
+#[test]
+fn two_projects_keep_their_status_apart_and_a_close_empties_only_its_own() {
+    let (_a, this) = paths();
+    let (_b, other) = paths();
+    start(&this).0.stop().unwrap();
+    start(&other).0.stop().unwrap();
+    let (mut a, a_events) = watched(&this);
+    let (mut b, b_events) = watched(&other);
+    let (a_control, b_control) = (a.control(), b.control());
+    open_poll(app(&mut a), "Only in A?");
+    app(&mut b).agents[0].status = Status::Working;
+    batch(&mut a);
+    batch(&mut b);
+    assert_eq!(kinds(&a_control), [WaitKind::Poll]);
+    assert!(a_control.status().working.is_empty());
+    assert!(b_control.status().waiting.is_empty());
+    assert_eq!(b_control.status().working, ["ann"]);
+    assert_eq!(a_events.try_iter().count(), 1);
+    assert_eq!(b_events.try_iter().count(), 1);
+
+    a.stop().unwrap();
+    assert_eq!(a_control.status(), ProjectStatus::default());
+    assert_eq!(a_events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed]);
+    assert!(b_events.try_recv().is_err());
+    assert_eq!(b_control.status().working, ["ann"]);
+    app(&mut b).agents[0].status = Status::Idle;
+    b.stop().unwrap();
+}
+
+#[test]
+fn a_task_finishes_once_and_a_restart_sends_no_old_one_but_what_still_waits() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, events) = watched(&paths);
+    let a = app(&mut instance);
+    let mut body = String::new();
+    let mut task = |title| a.hub.add_task(title, "ann", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+    let (done, dropped, in_review) = (task("Ship"), task("Drop"), task("Review"));
+    let set = |id: i64, status: &str| {
+        a.hub.read(|s| s.database().execute("UPDATE tasks SET status = $2 WHERE id = $1", (id, status))).unwrap();
+    };
+    set(done, "done");
+    set(dropped, "dropped");
+    set(in_review, "review");
+    batch(&mut instance);
+    events.try_iter().for_each(drop);
+
+    let a = app(&mut instance);
+    notice(a, done, "review");
+    notice(a, dropped, "drop");
+    notice(a, in_review, "done");
+    batch(&mut instance);
+    let a = app(&mut instance);
+    notice(a, done, "merge");
+    batch(&mut instance);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::TaskFinished { id: done, title: "Ship".into() }]);
+
+    // a poll left open: the next start tells it at once
+    open_poll(app(&mut instance), "Still open?");
+    instance.stop().unwrap();
+    events.try_iter().for_each(drop);
+    let (mut next, next_events) = watched(&paths);
+    batch(&mut next);
+    assert_eq!(kinds(&next.control()), [WaitKind::Poll]);
+    assert_eq!(next_events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed]);
+    assert!(events.try_recv().is_err(), "the old instance tells nothing more");
+    next.stop().unwrap();
+}
+
+#[test]
+fn a_vote_from_the_board_or_the_command_ends_the_wait_while_the_poll_stays_open() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, _events) = watched(&paths);
+    let control = instance.control();
+    let a = app(&mut instance);
+    let (board, command) = (open_poll(a, "From the board?"), open_poll(a, "From the command?"));
+    // the polls' own posts come first: their read again must not hide a vote
+    let opened = |app: &App| app.entries.iter().filter(|e| e.text.contains(" poll ")).count() == 2;
+    batch_when(&mut instance, opened);
+    assert_eq!(control.status().waiting.iter().map(|w| w.key).collect::<Vec<_>>(), [board, command]);
+
+    let a = app(&mut instance);
+    a.input.set(format!("/vote {board} 1 "));
+    assert!(a.cast());
+    batch(&mut instance);
+    assert_eq!(control.status().waiting.iter().map(|w| w.key).collect::<Vec<_>>(), [command]);
+
+    app(&mut instance).submit(&format!("/vote {command} 2 not yet"));
+    batch(&mut instance);
+    assert!(control.status().waiting.is_empty());
+    // ann has not voted: both polls stay open, so no poll post read them again
+    assert_eq!(app(&mut instance).hub.with_open_polls(|polls| polls.len()), 2);
+    instance.stop().unwrap();
+}
+
+/// One batch's publish with a member at work, a permission card, a plan
+/// and a poll that stay as they are: the steady state of each batch.
+fn publish_cost(watch: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    let (mut instance, _events) =
+        if watch { watched(&paths) } else { (prepare(&paths).start(InstanceScreen::Plain(Decisions::default())).unwrap(), mpsc::channel().1) };
+    let a = app(&mut instance);
+    a.agents[0].status = Status::Working;
+    let input = serde_json::json!({ "command": "ls" });
+    a.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null, why: String::new() });
+    let plan = a.entry("ann", None, Kind::Post { to_me: true }, "[plan] ## Move the files".into(), String::new());
+    a.entries[plan].post = 77;
+    a.review.formal_plans.insert(77, true);
+    open_poll(a, "Ship it?");
+    batch(&mut instance);
+    assert_eq!(instance.control().status().waiting.len(), if watch { 3 } else { 0 });
+    let n: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let a = app(&mut instance);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let at = Instant::now();
+    for _ in 0..n {
+        a.publish_status();
+    }
+    let took = at.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+    a.agents[0].status = Status::Idle;
+    instance.stop().unwrap();
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn status_publish_cost_without_a_watcher() {
+    publish_cost(false);
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn status_publish_cost_with_a_watcher() {
+    publish_cost(true);
+}
+
+#[test]
+fn an_instance_without_a_watcher_keeps_no_status() {
+    let (_tmp, paths) = paths();
+    let (mut instance, control) = start(&paths);
+    let a = app(&mut instance);
+    a.agents[0].status = Status::Working;
+    notice(a, 1, "review");
+    batch(&mut instance);
+    assert_eq!(control.status(), ProjectStatus::default());
+    assert!(app(&mut instance).status_feed.pending.is_empty());
+    app(&mut instance).agents[0].status = Status::Idle;
+    instance.stop().unwrap();
+}

@@ -69,6 +69,11 @@ impl Hub {
         Ok(true)
     }
 
+    /// Run `f` on the open polls, oldest first, under the hub's lock.
+    pub(crate) fn with_open_polls<T>(&self, f: impl FnOnce(&[OpenPoll]) -> T) -> T {
+        f(&self.lock().open_polls)
+    }
+
     pub(crate) fn open_poll_author(&self, id: i64) -> Option<String> {
         self.lock().open_polls.iter().find(|p| p.id == id).map(|p| p.author.clone())
     }
