@@ -1,7 +1,8 @@
 //! The ends of the pipe: the project's standard input and output.
 
+use std::ffi::OsString;
 use std::fs::File;
-use std::io;
+use std::io::{self, IsTerminal};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
@@ -13,6 +14,42 @@ use std::process::{ChildStdin as Output, ChildStdout as Input};
 /// One start at a time. Between the two steps that make an end private,
 /// another start would give its project a copy of it.
 static STARTING: Mutex<()> = Mutex::new(());
+
+pub fn supervise_worker() -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mut worker = Command::new(crate::platform::paths::exe()?);
+        worker.arg(super::WORKER_ARG).arg(std::process::id().to_string());
+        relay(&mut worker)?;
+        let status = crate::platform::proc::project::supervise(&mut worker, &mut io::stdin().lock())?;
+        if !status.success() {
+            return Err(io::Error::other(format!("Project worker ended with {status}")));
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    Err(io::Error::new(io::ErrorKind::Unsupported, "A Windows project uses a job instead of a supervisor process"))
+}
+
+pub fn claim_worker(args: &[OsString]) -> io::Result<(File, File)> {
+    let no_desktop = || io::Error::other("Open this project from Collab Desktop");
+    if io::stdin().is_terminal() || io::stdout().is_terminal() {
+        return Err(no_desktop());
+    }
+    #[cfg(unix)]
+    {
+        let pid = match args {
+            [pid] => pid.to_str().and_then(|pid| pid.parse().ok()),
+            _ => None,
+        };
+        crate::platform::proc::project::watch_supervisor(pid.ok_or_else(no_desktop)?)?;
+    }
+    #[cfg(windows)]
+    if !args.is_empty() {
+        return Err(no_desktop());
+    }
+    claim()
+}
 
 /// Give `command` one end of a new pipe and start it with `spawn`. On Unix
 /// its standard input stays the caller's: the supervisor reads its owner there.

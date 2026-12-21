@@ -2,7 +2,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::fd::{AsFd, AsRawFd};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::Instant;
 
@@ -44,6 +44,7 @@ pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::R
 
     let (done, mut notify) = io::pipe()?;
     let mut child = super::spawn_group(command)?;
+    command.stdin(Stdio::null()).stdout(Stdio::null());
     let pid = child.id();
     let waiter = thread::Builder::new().spawn(move || {
         let result = wait_for_exit(pid);
@@ -69,6 +70,26 @@ pub fn supervise(command: &mut Command, owner: &mut (impl Read + AsFd)) -> io::R
     #[cfg(target_os = "linux")]
     drained?;
     outcome
+}
+
+/// The Linux supervisor arms a kernel signal before exec. Other Unix
+/// workers must also end when their live supervisor goes away.
+pub fn watch_supervisor(pid: u32) -> io::Result<()> {
+    let parent = || {
+        // SAFETY: this syscall has no parameters or side effects.
+        (unsafe { libc::getppid() }) as u32
+    };
+    if pid <= 1 || parent() != pid {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Project supervisor exited"));
+    }
+    #[cfg(not(target_os = "linux"))]
+    thread::Builder::new().name("project-owner".into()).spawn(move || {
+        while parent() == pid {
+            thread::sleep(std::time::Duration::from_millis(100));
+        }
+        super::exit_now(1);
+    })?;
+    Ok(())
 }
 
 fn wait_for_exit(pid: u32) -> io::Result<()> {

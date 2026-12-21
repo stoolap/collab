@@ -15,7 +15,7 @@ use super::{attachment, preview, save, tree, wire};
 use crate::runtime::media::image::IMAGE_MAX;
 
 /// A bounded operation. External previews cannot list, read text or write.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FileOperation {
     List,
     Read,

@@ -19,7 +19,7 @@ struct LocalFiles {
 }
 
 /// What the project does now and what waits for the person.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProjectStatus {
     /// The members that work, ask, join or compact.
     pub working: Vec<String>,
@@ -28,7 +28,7 @@ pub struct ProjectStatus {
 }
 
 /// One item that waits for the person's answer.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Waiting {
     pub kind: WaitKind,
     /// Unique in its kind while the instance runs: the permission card's
@@ -40,7 +40,7 @@ pub struct Waiting {
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WaitKind {
     Permission,
     Question,

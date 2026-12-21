@@ -1,0 +1,150 @@
+use std::collections::VecDeque;
+use std::io::{self, Read};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use collab::platform::ipc::project::{Kind, Queue};
+use tern_sdk::term::{Terminal, Waker};
+
+const FRAMES: usize = 64;
+const BYTES: usize = 8 << 20;
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+struct State {
+    closed: bool,
+    awake: bool,
+    input: VecDeque<io::Cursor<Vec<u8>>>,
+    input_bytes: usize,
+    pending: VecDeque<usize>,
+    pending_bytes: usize,
+    deadline: Option<Instant>,
+    credited: u64,
+}
+
+pub(super) struct Page {
+    pub(super) id: u64,
+    out: Queue,
+    state: Mutex<State>,
+    ready: Condvar,
+    waker: Waker,
+}
+
+impl Page {
+    pub(super) fn new(id: u64, out: Queue) -> io::Result<Arc<Self>> {
+        Ok(Arc::new(Self { id, out, state: Mutex::default(), ready: Condvar::new(), waker: Waker::new()? }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn close(&self) {
+        *self.lock() = State { closed: true, ..State::default() };
+        self.out.retire(self.id);
+        self.ready.notify_all();
+        self.waker.wake();
+    }
+
+    pub(super) fn wake(&self) {
+        self.lock().awake = true;
+        self.ready.notify_all();
+        self.waker.wake();
+    }
+
+    pub(super) fn input(&self, bytes: Vec<u8>) -> bool {
+        let mut state = self.lock();
+        if state.closed || state.input.len() == FRAMES || bytes.len() > BYTES - state.input_bytes {
+            return false;
+        }
+        if !bytes.is_empty() {
+            state.input_bytes += bytes.len();
+            state.input.push_back(io::Cursor::new(bytes));
+            self.ready.notify_all();
+        }
+        true
+    }
+
+    pub(super) fn credit(&self, count: u64) -> bool {
+        let mut state = self.lock();
+        if state.closed
+            || count < state.credited
+            || count - state.credited > state.pending.len() as u64
+            || state.deadline.is_some_and(|end| end <= Instant::now())
+        {
+            return false;
+        }
+        if count != state.credited {
+            let used = (count - state.credited) as usize;
+            let released: usize = state.pending.drain(..used).sum();
+            state.pending_bytes -= released;
+            state.credited = count;
+            state.deadline = (!state.pending.is_empty()).then(|| Instant::now() + TIMEOUT);
+            self.ready.notify_all();
+        }
+        true
+    }
+}
+
+pub(super) struct PipeTerminal(pub(super) Arc<Page>);
+
+impl Drop for PipeTerminal {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
+impl Terminal for PipeTerminal {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let page = &self.0;
+        if bytes.len() > BYTES {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut state = page.lock();
+        loop {
+            if state.closed {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            let now = Instant::now();
+            if state.deadline.is_some_and(|end| end <= now) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if state.pending.len() < FRAMES && bytes.len() <= BYTES - state.pending_bytes {
+                state.deadline.get_or_insert(now + TIMEOUT);
+                state.pending.push_back(bytes.len());
+                state.pending_bytes += bytes.len();
+                drop(state);
+                return page.out.send_screen(Kind::Frame, page.id, bytes.to_vec(), TIMEOUT);
+            }
+            let wait = state.deadline.map_or(TIMEOUT, |end| end.saturating_duration_since(now));
+            state = page.ready.wait_timeout(state, wait).unwrap_or_else(PoisonError::into_inner).0;
+        }
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        let page = &self.0;
+        let wait = |s: &mut State| !s.closed && !s.awake && s.input.is_empty();
+        let mut state = match timeout {
+            Some(timeout) => page.ready.wait_timeout_while(page.lock(), timeout, wait).unwrap_or_else(PoisonError::into_inner).0,
+            None => page.ready.wait_while(page.lock(), wait).unwrap_or_else(PoisonError::into_inner),
+        };
+        if state.closed {
+            return Ok(Some(0));
+        }
+        if std::mem::take(&mut state.awake) {
+            return Ok(None);
+        }
+        let Some(input) = state.input.front_mut() else { return Ok(None) };
+        let n = input.read(buf)?;
+        if input.position() == input.get_ref().len() as u64 {
+            let size = input.get_ref().len();
+            state.input.pop_front();
+            state.input_bytes -= size;
+        }
+        Ok(Some(n))
+    }
+
+    fn waker(&self) -> Option<Waker> {
+        Some(self.0.waker.clone())
+    }
+}

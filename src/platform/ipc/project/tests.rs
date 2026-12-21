@@ -247,9 +247,13 @@ fn a_canceled_request_leaves_the_queue_and_controls_have_a_bound() {
     assert_eq!(got, [Record { slot: 2, request: 5, ..Record::new(Kind::CancelRequest, 1, Vec::new()) }]);
 
     let queue = Queue::default();
-    for _ in 0..CONTROLS {
+    for _ in 0..NOTICES {
         queue.send(Record::new(Kind::TaskFinished, 0, Vec::new())).unwrap();
     }
-    assert_eq!(queue.send(Record::new(Kind::TaskFinished, 0, Vec::new())).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(queue.send(Record::new(Kind::TaskFinished, 0, Vec::new())).unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    for _ in NOTICES..CONTROLS {
+        queue.send(Record::new(Kind::Outcome, 0, vec![0])).unwrap();
+    }
+    assert_eq!(queue.send(Record::new(Kind::Outcome, 0, vec![0])).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     assert!(queue.lock().closed);
 }

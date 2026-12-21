@@ -11,7 +11,7 @@ use std::time::Duration;
 mod ends;
 #[cfg(unix)]
 pub use ends::relay;
-pub use ends::{claim, start};
+pub use ends::{claim, claim_worker, start, supervise_worker};
 
 /// The only layout that every version keeps: this mark, one length byte and
 /// the version's text. Both sides send it first and wait for nothing.
@@ -23,7 +23,11 @@ const FRAMES: usize = 64;
 const FRAME_BYTES: usize = 8 << 20;
 const MESSAGE_BYTES: usize = 1 << 20;
 const CONTROLS: usize = 256;
+// A burst of notices must leave space for close, file retirement and outcome.
+const NOTICES: usize = CONTROLS / 2;
 pub const SLOTS: usize = 4;
+pub const SUPERVISOR_ARG: &str = "--desktop-supervisor";
+pub const WORKER_ARG: &str = "--desktop-worker";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -32,21 +36,25 @@ pub enum Kind {
     Attach = 1,
     Detach,
     Input,
-    /// The count of frames the page showed. Only the last one matters.
+    /// The count of frames the page showed, as a little-endian u64.
     Credit,
     Request,
     CancelRequest,
     Stop,
     ForceStop,
     // To the desktop.
+    /// Empty: project startup completed and the file service is ready.
     Running = 32,
     Frame,
     Reply,
     /// The page's file requests end: the project canceled or closed them.
     FilesEnded,
-    /// The whole status. Only the last one matters.
+    /// The whole ProjectStatus, in JSON. Only the last one matters.
     Status,
+    /// JSON (id, title). A full control queue can drop a notice, not stop a project.
     TaskFinished,
+    /// Intent after cleanup: one byte (0 = stop, 1 = restart). The owner
+    /// must also see a successful process exit before it acts on this record.
     Outcome,
 }
 
@@ -242,6 +250,7 @@ impl Queue {
         match record.kind {
             Kind::Status => state.status = Some(record),
             Kind::Credit => state.credit = Some(record),
+            Kind::TaskFinished if state.control.len() >= NOTICES => return Err(io::ErrorKind::WouldBlock.into()),
             _ if state.control.len() == CONTROLS => {
                 drop(state);
                 self.close();
@@ -329,13 +338,19 @@ impl Queue {
     }
 
     /// Send this side's version, then the records, on the caller's thread.
-    pub fn write_to(&self, mut output: impl Write) -> io::Result<()> {
+    pub fn write_to(&self, output: impl Write) -> io::Result<()> {
+        self.write_to_notifying(output, |_| {})
+    }
+
+    /// Report the first write before the caller opens the project.
+    pub fn write_to_notifying(&self, mut output: impl Write, hello: impl FnOnce(&io::Result<()>)) -> io::Result<()> {
         let version = env!("CARGO_PKG_VERSION");
         let mut buf = Vec::with_capacity(HEADER + PART);
         buf.extend_from_slice(&MARK);
         buf.push(u8::try_from(version.len()).expect("a short version"));
         buf.extend_from_slice(version.as_bytes());
         let mut result = output.write_all(&buf);
+        hello(&result);
         while result.is_ok() {
             buf.clear();
             let Some(large) = self.take(&mut buf) else { break };

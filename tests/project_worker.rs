@@ -1,0 +1,350 @@
+#![cfg(unix)]
+
+use std::fs;
+use std::io::{Cursor, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use collab::platform::ipc::project::{Kind, Message, Parts, Queue, Reader, Record, SUPERVISOR_ARG, start};
+use collab::platform::paths::Paths;
+use collab::web::FileOperation;
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+struct Fixture {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+    home: PathBuf,
+    data: PathBuf,
+}
+
+impl Fixture {
+    fn new(existing: bool) -> Self {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let root = dir.path().join("project");
+        let home = dir.path().join("home");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&home).unwrap();
+        let paths = Paths::for_dir(&root).unwrap();
+        let data = home.join("project").join(paths.data.file_name().unwrap());
+        if existing {
+            for args in [&["init", "-q"][..], &["-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "--allow-empty", "-qm", "Start"]]
+            {
+                assert!(Command::new("git").args(args).current_dir(&root).env("GIT_CONFIG_NOSYSTEM", "1").env("HOME", &home).status().unwrap().success());
+            }
+            fs::create_dir_all(&data).unwrap();
+            fs::write(data.join("members"), "alice").unwrap();
+        }
+        Self { _dir: dir, root, home, data }
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_collab"));
+        command
+            .current_dir(&self.root)
+            .env("COLLAB_HOME", &self.home)
+            .env("HOME", &self.home)
+            .env("USER", "tester")
+            .env("COLLAB_NO_UPDATE", "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        for name in ["COLLAB_MEMBER", "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"] {
+            command.env_remove(name);
+        }
+        command
+    }
+}
+
+struct Project {
+    process: Child,
+    owner: Option<ChildStdin>,
+    queue: Queue,
+    records: Receiver<Record>,
+}
+
+impl Project {
+    fn start(fixture: &Fixture) -> Self {
+        let (project, output) = Self::raw(fixture);
+        let out = project.queue.clone();
+        thread::spawn(move || out.write_to(output));
+        project
+    }
+
+    fn raw(fixture: &Fixture) -> (Self, UnixStream) {
+        let mut command = fixture.command();
+        command.arg(SUPERVISOR_ARG).stdin(Stdio::piped());
+        let (mut process, input, output) = start(&mut command, |cmd| cmd.spawn()).unwrap();
+        let owner = process.stdin.take().unwrap();
+        let queue = Queue::default();
+        let (send, records) = mpsc::channel();
+        thread::spawn(move || {
+            let mut reader = Reader::open(input).unwrap();
+            while let Some(record) = reader.record().unwrap() {
+                if send.send(record).is_err() {
+                    break;
+                }
+            }
+        });
+        (Self { process, owner: Some(owner), queue, records }, output)
+    }
+
+    fn send(&self, kind: Kind, page: u64, body: Vec<u8>) {
+        if kind == Kind::Input {
+            self.queue.send_screen(kind, page, body, WAIT).unwrap();
+        } else {
+            self.queue.send(Record::new(kind, page, body)).unwrap();
+        }
+    }
+
+    #[track_caller]
+    fn until(&self, mut check: impl FnMut(&Record) -> bool) -> Record {
+        let end = Instant::now() + WAIT;
+        loop {
+            let next = self.records.recv_timeout(end.saturating_duration_since(Instant::now())).unwrap();
+            if check(&next) {
+                return next;
+            }
+        }
+    }
+
+    fn attach(&self, page: u64) {
+        self.send(Kind::Attach, page, Vec::new());
+        let hello = json!({"r":"hello", "v":1, "term":"collab-web", "apc":65536, "credits":64, "cols":120, "features":["dock", "styles", "scroll", "tray"]});
+        self.send(Kind::Input, page, format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes());
+    }
+
+    fn stop(&self) {
+        self.send(Kind::Stop, 0, Vec::new());
+    }
+
+    fn enter(&self, page: u64, text: &str) {
+        let frame = self.until(|record| {
+            record.kind == Kind::Frame && record.page == page && record.body.starts_with(b"\x1b_tsp;f;") && contains(&record.body, "dock.line.ed")
+        });
+        let body = frame.body.strip_prefix(b"\x1b_tsp;f;").unwrap().strip_suffix(b"\x1b\\").unwrap();
+        let frame: Value = serde_json::from_slice(body).unwrap();
+        let event = json!({"ev":"send", "sf":frame["sf"], "id":"dock.line.ed", "text":text});
+        self.send(Kind::Input, page, format!("\x1b_tsp;e;{event}\x1b\\").into_bytes());
+    }
+
+    fn outcome(&self) -> u8 {
+        self.until(|record| record.kind == Kind::Outcome).body[0]
+    }
+
+    fn file(&self, slot: u8, operation: FileOperation, body: Vec<u8>) -> (String, Option<String>, Vec<u8>) {
+        let head = serde_json::to_vec(&operation).unwrap();
+        self.queue.send_file(Kind::Request, slot, Message { page: 1, request: 1, head, body }).unwrap();
+        let mut parts = Parts::default();
+        loop {
+            let record = self.until(|record| record.kind == Kind::Reply);
+            assert_eq!(record.slot, slot);
+            if let Some(reply) = parts.push(record, 1 << 20).unwrap() {
+                assert_eq!((reply.page, reply.request), (1, 1));
+                let (status, _, version): (String, String, Option<String>) = serde_json::from_slice(&reply.head).unwrap();
+                return (status, version, reply.body);
+            }
+        }
+    }
+
+    fn status(&mut self) -> ExitStatus {
+        let end = Instant::now() + WAIT;
+        loop {
+            if let Some(status) = self.process.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < end, "desktop worker did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        self.queue.close();
+        // The owner pipe closes before waiting, so the worker is cleaned up even after an assertion.
+        self.owner.take();
+        let _ = self.process.wait();
+    }
+}
+
+fn contains(bytes: &[u8], text: &str) -> bool {
+    bytes.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+#[test]
+fn version_mismatch_exits_before_opening_the_project() {
+    let fixture = Fixture::new(false);
+    let mut command = fixture.command();
+    command.arg(SUPERVISOR_ARG).stdin(Stdio::piped()).stderr(Stdio::piped());
+    let (mut child, input, mut output) = start(&mut command, |cmd| cmd.spawn()).unwrap();
+    let _owner = child.stdin.take().unwrap();
+    output.write_all(b"\0collab\n\x01?").unwrap();
+    assert!(Reader::open(input).is_ok());
+    let result = child.wait_with_output().unwrap();
+    assert!(!result.status.success());
+    assert!(contains(&result.stderr, "Restart Collab"), "{}", String::from_utf8_lossy(&result.stderr));
+    assert!(!fixture.data.exists());
+}
+
+#[test]
+fn startup_page_reloads_and_stop_cancels_it() {
+    let fixture = Fixture::new(false);
+    let mut child = Project::start(&fixture);
+    for page in [1, 2] {
+        child.attach(page);
+        child.until(|record| record.kind == Kind::Frame && record.page == page && contains(&record.body, "collab.setup.title"));
+    }
+    child.stop();
+    assert_eq!(child.outcome(), 0);
+    assert!(child.status().success());
+    assert!(!fixture.data.join("db").exists());
+}
+
+#[test]
+fn running_project_answers_files_and_stops_cleanly() {
+    let fixture = Fixture::new(true);
+    fs::write(fixture.root.join("note.txt"), "fixture body").unwrap();
+    let mut child = Project::start(&fixture);
+    child.attach(1);
+    child.until(|record| record.kind == Kind::Running);
+    let initial = child.until(|record| record.kind == Kind::Status);
+    let status: collab::app::ProjectStatus = serde_json::from_slice(&initial.body).unwrap();
+    assert!(status.waiting.is_empty());
+    let wire = |value: Value| serde_json::to_vec(&value).unwrap();
+    let (status, version, body) = child.file(0, FileOperation::Read, wire(json!({"path":"note.txt"})));
+    assert_eq!(status, "200 OK");
+    assert_eq!(body, b"fixture body");
+    let (status, _, body) = child.file(1, FileOperation::List, wire(json!({"path":""})));
+    assert_eq!(status, "200 OK");
+    assert!(contains(&body, "note.txt"));
+    let (status, _, _) = child.file(2, FileOperation::Save, wire(json!({"path":"note.txt", "base":version.unwrap(), "text":"changed"})));
+    assert_eq!(status, "200 OK");
+    assert_eq!(fs::read(fixture.root.join("note.txt")).unwrap(), b"changed");
+    let (status, _, body) = child.file(3, FileOperation::Upload, b"\x89PNG\r\n\x1a\n".to_vec());
+    assert_eq!(status, "201 Created");
+    assert!(contains(&body, "image.png"));
+    child.stop();
+    assert_eq!(child.outcome(), 0);
+    assert!(child.status().success());
+    let mut reopened = Project::start(&fixture);
+    reopened.until(|record| record.kind == Kind::Running);
+    reopened.stop();
+    assert_eq!(reopened.outcome(), 0);
+    assert!(reopened.status().success());
+}
+
+fn encode(queue: Queue) -> Cursor<Vec<u8>> {
+    queue.finish();
+    let mut bytes = Vec::new();
+    queue.write_to(&mut bytes).unwrap();
+    Cursor::new(bytes)
+}
+
+fn without_hello(bytes: &mut Cursor<Vec<u8>>) -> &[u8] {
+    Reader::open(&mut *bytes).unwrap();
+    &bytes.get_ref()[bytes.position() as usize..]
+}
+
+#[test]
+fn the_worker_discards_the_tail_of_a_canceled_upload_and_reuses_the_slot() {
+    let fixture = Fixture::new(true);
+    let (mut child, mut output) = Project::raw(&fixture);
+    let initial = Queue::default();
+    initial.send(Record::new(Kind::Attach, 1, Vec::new())).unwrap();
+    output.write_all(encode(initial).get_ref()).unwrap();
+    child.until(|record| record.kind == Kind::Running);
+
+    let upload = |request| {
+        let queue = Queue::default();
+        let head = serde_json::to_vec(&FileOperation::Upload).unwrap();
+        queue.send_file(Kind::Request, 3, Message { page: 1, request, head, body: b"\x89PNG\r\n\x1a\n".to_vec() }).unwrap();
+        encode(queue)
+    };
+    let mut old = upload(1);
+    // Identify the first record's end with the production reader. Send only
+    // its header part, then a cancel and then the late body part.
+    Reader::open(&mut old).unwrap();
+    let start = old.position() as usize;
+    old.set_position(0);
+    assert_eq!(Reader::open(&mut old).unwrap().record().unwrap().unwrap().kind, Kind::Request);
+    let split = old.position() as usize;
+    output.write_all(&old.get_ref()[start..split]).unwrap();
+    let cancel = Queue::default();
+    cancel.cancel_file(3, 1, 1).unwrap();
+    output.write_all(without_hello(&mut encode(cancel))).unwrap();
+    output.write_all(&old.get_ref()[split..]).unwrap();
+    // Do not let the replacement request erase evidence of a late reply.
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        match child.records.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(record) => assert_ne!(record.kind, Kind::Reply),
+            Err(mpsc::RecvTimeoutError::Timeout) => break,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    output.write_all(without_hello(&mut upload(2))).unwrap();
+
+    let mut parts = Parts::default();
+    loop {
+        let record = child.until(|record| record.kind == Kind::Reply);
+        assert_eq!((record.slot, record.page, record.request), (3, 1, 2));
+        if let Some(reply) = parts.push(record, 1 << 20).unwrap() {
+            assert!(contains(&reply.head, "201 Created"));
+            break;
+        }
+    }
+    assert_eq!(fs::read_dir(fixture.data.join("attachments")).unwrap().count(), 1);
+    let stop = Queue::default();
+    stop.send(Record::new(Kind::Stop, 0, Vec::new())).unwrap();
+    output.write_all(without_hello(&mut encode(stop))).unwrap();
+    assert_eq!(child.outcome(), 0);
+    assert!(child.status().success());
+}
+
+#[test]
+fn restart_is_reported_only_after_the_worker_releases_its_project() {
+    let fixture = Fixture::new(true);
+    let mut child = Project::start(&fixture);
+    child.attach(1);
+    child.until(|record| record.kind == Kind::Running);
+    child.enter(1, "/restart");
+    assert_eq!(child.outcome(), 1);
+    assert!(child.status().success());
+    let mut reopened = Project::start(&fixture);
+    reopened.until(|record| record.kind == Kind::Running);
+    reopened.stop();
+    assert_eq!(reopened.outcome(), 0);
+    assert!(reopened.status().success());
+}
+
+#[test]
+fn killing_the_supervisor_releases_a_and_leaves_b_running() {
+    let a = Fixture::new(true);
+    let b = Fixture::new(true);
+    let mut child_a = Project::start(&a);
+    let mut child_b = Project::start(&b);
+    child_a.until(|record| record.kind == Kind::Running);
+    child_b.until(|record| record.kind == Kind::Running);
+    child_a.process.kill().unwrap();
+    assert!(!child_a.status().success());
+    let end = Instant::now() + WAIT;
+    loop {
+        match child_a.records.recv_timeout(end.saturating_duration_since(Instant::now())) {
+            Ok(record) => assert_ne!(record.kind, Kind::Outcome),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(error) => panic!("{error}"),
+        }
+    }
+    let mut reopened = Project::start(&a);
+    reopened.until(|record| record.kind == Kind::Running);
+    assert!(child_b.process.try_wait().unwrap().is_none());
+    for child in [&mut reopened, &mut child_b] {
+        child.stop();
+        assert_eq!(child.outcome(), 0);
+        assert!(child.status().success());
+    }
+}

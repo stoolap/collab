@@ -114,6 +114,10 @@ pub fn ended(pid: u32) {
 /// Forbid new groups and signal all groups already started. Do not wait for
 /// a child or run destructors: a database destructor would try to close it.
 pub(crate) fn exit_without_waiting() -> ! {
+    exit_now(0);
+}
+
+fn exit_now(code: i32) -> ! {
     EXITING.store(true, Ordering::Release);
     // On Unix this includes a child still in exec and Claude commands in their
     // own sessions. Neither descendant discovery nor signaling waits for PS.
@@ -129,7 +133,7 @@ pub(crate) fn exit_without_waiting() -> ! {
         }
     }
     // Windows closes the UI's job handle when the process exits.
-    std::process::exit(0);
+    std::process::exit(code);
 }
 
 /// Whether collab started `pid`, or a process it started did: a member, its

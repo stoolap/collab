@@ -23,6 +23,8 @@ use collab::runtime::member::sign_in::Provider;
 use collab::runtime::server;
 use collab::{app, tui};
 
+mod project_worker;
+
 fn login_api_key() -> std::io::Result<()> {
     if let Some(key) = hidden_input("OpenAI API key", "Enter the API key in an interactive terminal.")? {
         let stop = std::sync::atomic::AtomicBool::new(false);
@@ -418,6 +420,10 @@ fn the_overview_keeps_two_spaces_after_the_longest_name() {
 }
 
 fn main() -> ExitCode {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let Some(result) = project_worker::command(&args) {
+        return exit(result);
+    }
     let resume = std::env::var_os(app::ResumeToken::ENV).and_then(|value| {
         // SAFETY: main has not started threads or child processes.
         unsafe { std::env::remove_var(app::ResumeToken::ENV) };
@@ -425,7 +431,6 @@ fn main() -> ExitCode {
     });
     // The runtime reads how it runs from this value, not from the environment.
     collab::platform::run::Run::from_env().state();
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
     // A command's arguments are not collab flags. Keep their original bytes.
     if let [cmd, rest @ ..] = args.as_slice()
         && cmd == "lock"
