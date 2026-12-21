@@ -47,6 +47,22 @@ test("a named tool uses its actor mark without duplicating the title prefix", ()
   expect(standalone.node("read").querySelector(".cb-step-head")?.hasAttribute("data-trail")).toBe(false);
 });
 
+test("finishing the reply closes the tail presentation while its tool still runs", () => {
+  const { frame, node, shadow } = fixture(folded);
+  frame(2, [["del", "next-prompt"], ["del", "follow"],
+    ["set", "test", { status: "running" }], ["set", "answer", { stream: true }]]);
+  const heading = () => shadow.querySelector(".cb-work-head strong")?.textContent;
+  expect(heading()).toBe("Working");
+  expect(node("test").matches(".cb-work-now.st-running")).toBe(true);
+
+  frame(3, [["set", "answer", { stream: false }]]);
+  expect(heading()).toBe("Working");
+  expect(node("test").matches(".cb-work-step.st-running:not(.cb-work-now)")).toBe(true);
+
+  frame(4, [["set", "test", { status: "done" }]]);
+  expect(heading()).toBe("Worked");
+});
+
 test.each([true, false])("review verdicts keep their label and toggle with work folding %s", async foldWork => {
   const { frame, node } = fixture(folded, undefined, { foldWork });
   const actor = { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 };

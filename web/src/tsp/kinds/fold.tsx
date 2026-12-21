@@ -32,7 +32,8 @@ const sameStep = (a: Step, b: Step) => a.id === b.id && sameIds(a.members, b.mem
   a.took === b.took && a.added === b.added && a.removed === b.removed && a.moved === b.moved && a.status === b.status &&
   sameThought(a.thought, b.thought);
 const sameFold = (a: FoldLayout, b: FoldLayout) => sameList(a.chains, b.chains, sameIds) && sameList(a.runs, b.runs, (x, y) =>
-  x.before === y.before && x.working === y.working && x.took === y.took && x.added === y.added && x.removed === y.removed &&
+  x.before === y.before && x.working === y.working && x.openTail === y.openTail &&
+  x.took === y.took && x.added === y.added && x.removed === y.removed &&
   sameList(x.steps, y.steps, sameStep));
 
 function observe(store: ViewStore, options: FoldOptions, before: (canMove: boolean) => void) {
