@@ -144,44 +144,54 @@ fn sigint_handler() -> libc::sighandler_t {
     }
 }
 
+/// Stops the instance when the tab's thread ends, a panic too, so the
+/// screen loop never outlives a failed check.
+struct StopOnDrop(Control);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
 /// The end-to-end run with no terminal and no HTTP server: the screen loop
-/// runs on this thread, a tab attaches from another, and the stop closes
-/// the group.
-#[cfg(unix)]
-fn plain_run(closed: bool) {
-    let (_tmp, paths) = paths();
-    let ((frame, handler, outcome), written) = with_streams(closed, || {
-        let (instance, control) = start(&paths);
-        let tab = thread::spawn(move || {
-            let frame = first_frame(&control);
-            let handler = sigint_handler();
-            control.stop();
-            (frame, handler)
-        });
-        let outcome = instance.wait();
-        let (frame, handler) = tab.join().unwrap();
-        (frame, handler, outcome)
+/// runs on this thread, a tab attaches from another, reads the first frame,
+/// runs `during` and stops the group.
+fn plain_run<T: Send + 'static>(paths: &Paths, during: impl FnOnce() -> T + Send + 'static) -> (String, T) {
+    let (instance, control) = start(paths);
+    let tab = thread::spawn(move || {
+        let stop = StopOnDrop(control);
+        (first_frame(&stop.0), during())
     });
+    let outcome = instance.wait();
+    let tab = tab.join().unwrap();
     let outcome = outcome.unwrap();
     assert!(!outcome.restart && outcome.web.is_none());
-    assert!(frame.contains("ann"), "the first frame shows the member: {frame}");
-    assert_eq!(handler, libc::SIG_DFL, "the plain screen catches no Ctrl+C");
+    assert!(tab.0.contains("ann"), "the first frame shows the member: {}", tab.0);
     assert!(paths.data.join(crate::trust::FILE).exists());
-    if let Some(written) = written {
-        assert_eq!(String::from_utf8_lossy(&written), "", "the plain screen writes nothing to stdout or stderr");
-    }
+    tab
+}
+
+#[test]
+fn a_plain_instance_starts_shows_its_first_frame_and_stops_without_a_terminal() {
+    let (_tmp, paths) = paths();
+    plain_run(&paths, || ());
 }
 
 #[cfg(unix)]
 #[test]
-fn a_plain_instance_starts_shows_its_first_frame_and_stops_without_a_terminal() {
-    plain_run(false);
+fn a_plain_instance_writes_nothing_to_stdout_or_stderr_and_catches_no_ctrl_c() {
+    let (_tmp, paths) = paths();
+    let ((_, handler), written) = with_streams(false, || plain_run(&paths, sigint_handler));
+    assert_eq!(handler, libc::SIG_DFL, "the plain screen catches no Ctrl+C");
+    assert_eq!(String::from_utf8_lossy(&written.unwrap()), "", "the plain screen writes nothing to stdout or stderr");
 }
 
 #[cfg(unix)]
 #[test]
 fn a_plain_instance_runs_with_closed_stdout_and_stderr() {
-    plain_run(true);
+    let (_tmp, paths) = paths();
+    with_streams(true, || plain_run(&paths, || ()));
 }
 
 #[test]
