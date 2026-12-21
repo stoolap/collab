@@ -7,6 +7,7 @@ use std::io;
 use std::path::Path;
 
 pub mod desktop;
+pub mod project;
 
 #[cfg(windows)]
 use interprocess::local_socket::prelude::*;

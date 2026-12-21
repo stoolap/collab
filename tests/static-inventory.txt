@@ -2,6 +2,7 @@
 app src/update.rs:INSTALLED
 app src/update.rs:SAID
 app src/main.rs:GLOBAL
+app src/platform/ipc/project/ends.rs:STARTING
 app src/platform/proc.rs:EXITING
 app src/platform/proc.rs:GROUPS
 app src/platform/proc.rs:JOBS
