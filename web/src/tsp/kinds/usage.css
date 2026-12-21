@@ -2,7 +2,7 @@
 .cb-usage { display: flex; flex-direction: column; min-height: 0; overflow: hidden; border-radius: inherit; }
 .cb-usage .cb-usage-head { min-height: 58px; padding: var(--theme-space-8) var(--theme-space-18); }
 .cb-usage-head .cb-ov-title { font-size: var(--theme-prose-size); }
-.cb-usage-plan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-2) var(--theme-space-12); margin-inline-start: auto; }
+.cb-usage-plan { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-2) var(--theme-space-12); margin-inline-start: auto; font-weight: var(--theme-regular); }
 .cb-usage-head .cb-ov-end { margin-inline-start: var(--theme-space-2); }
 .cb-usage-tabs {
   display: flex; padding: var(--theme-space-3); gap: var(--theme-space-2); border-radius: var(--theme-radius-card);
@@ -16,10 +16,10 @@
 }
 .cb-usage .cb-usage-tabs button {
   padding: var(--theme-space-4) var(--theme-space-12); border-radius: var(--theme-radius-small);
-  color: var(--theme-muted); cursor: pointer;
+  color: var(--theme-muted); font-weight: var(--theme-regular); cursor: pointer;
 }
 .cb-usage .cb-usage-tabs [aria-selected="true"] {
-  color: var(--t1); background: var(--theme-page); box-shadow: inset 0 0 0 1px var(--theme-line);
+  font-weight: var(--theme-semibold); color: var(--t1); background: var(--theme-page); box-shadow: inset 0 0 0 1px var(--theme-line);
 }
 .cb-usage-limits {
   flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--theme-space-12);
@@ -89,7 +89,8 @@
 .cb-usage-members tbody tr { border-block-start: var(--theme-panel-divider); }
 .cb-usage-members tbody tr[data-expandable]:hover { background: var(--theme-hover-fill); cursor: pointer; }
 .cb-usage-members :is(th:nth-child(n+4), .cb-usage-member-token) { text-align: end; font-variant-numeric: var(--theme-numbers); }
-.cb-usage .cb-usage-member-button { display: inline-flex; align-items: center; gap: var(--theme-space-6); padding: 0; text-align: start; font-weight: var(--theme-semibold); }
+/* Outrank the `font: inherit` reset above, whose :is() takes its button selectors' weight. */
+.cb-usage .cb-usage-member-name > .cb-usage-member-button { display: inline-flex; align-items: center; gap: var(--theme-space-6); padding: 0; text-align: start; font-weight: var(--theme-semibold); }
 .cb-usage button.cb-usage-member-button { cursor: pointer; }
 .cb-usage-member-button .ico { color: var(--theme-muted); }
 .cb-usage-reported, .cb-usage-member-context, .cb-usage-member-route, .cb-usage-member-counts {

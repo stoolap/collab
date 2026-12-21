@@ -37,6 +37,8 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
       muted.style.color = 'var(--theme-muted)';
       reason.append(muted);
       const color = style(muted).color;
+      muted.style.color = 'var(--t1)';
+      const ink = style(muted).color;
       muted.remove();
       return { expanded: heads.map(head => head.getAttribute('aria-expanded')), titles: titles.map(style),
         visible: titles.map(el => el.checkVisibility()), titleText: titles.map(el => el.textContent), bodyBold: bodyBold.map(el => el.textContent),
@@ -44,20 +46,21 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
         thoughtCode: { style: code.fontStyle, family: code.fontFamily },
         thoughtBodyStyle: getComputedStyle(inline.parentElement).fontStyle,
         answerCodeStyle: getComputedStyle(answer.querySelector('code')).fontStyle,
-        heading: style(answer.querySelector('h2')), normalBold: style(answer.querySelector('strong')), color };
+        heading: style(answer.querySelector('h2')), normalBold: style(answer.querySelector('strong')), color, ink };
     })()`);
     assert.deepEqual(styles.expanded, ["true", "true"]);
     assert.deepEqual(styles.visible, [true, true]);
     assert.deepEqual(styles.titleText, ["@luna · Updating browser smoke flow", "@luna · Extending visible-body check"]);
     assert.deepEqual(styles.bodyBold, ["bold words"]);
-    assert.deepEqual(styles.titles, Array(2).fill({ color: styles.color, fontSize: "14px", fontWeight: "400" }));
+    // A2: an opened thought's step titles read as headings, in ink and semibold.
+    assert.deepEqual(styles.titles, Array(2).fill({ color: styles.ink, fontSize: "14px", fontWeight: "600" }));
     assert.equal(styles.body.fontSize, "14px");
     assert.equal(styles.inline.fontSize, styles.body.fontSize);
     assert.equal(styles.inline.color, styles.body.color);
     assert.ok(+styles.inline.fontWeight > +styles.body.fontWeight);
     assert.equal(styles.thoughtCode.style, "normal", "inline code in a thought is upright");
     assert.match(styles.thoughtCode.family, /monospace/);
-    assert.equal(styles.thoughtBodyStyle, "italic");
+    assert.equal(styles.thoughtBodyStyle, "normal", "A2 draws a thought's body upright");
     assert.equal(styles.answerCodeStyle, "italic", "inline code in an emphasized message keeps its style");
     assert.equal(styles.normalBold.fontSize, "16px");
     assert.equal(styles.normalBold.fontWeight, styles.inline.fontWeight);
@@ -66,7 +69,7 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
     assert.equal(styles.heading.fontSize, "19px");
     if (shots) await capture(`thought-titles-${dark ? "dark" : "light"}`);
   }
-  console.log("Chromium: opened thought titles are small and muted; body and reply styles are unchanged");
+  console.log("Chromium: opened thought titles are ink and semibold; body and reply styles are unchanged");
 }
 
 async function verifyInteractionFills({ evaluate, send }, { harness }) {

@@ -70,7 +70,30 @@ function typeErrors(root) {
     if (within('.st-ask:not(.cb-step-tool) .cb-tool-title')) return weight(ui, 500);
     if (within('.cb-step-state')) return [12, 20, 600];
     if (within('.cb-step-head :is(.cb-tool-title, .cb-fold-label)')) return within('[data-notice]') ? ui : weight(ui, 600);
-    if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title')) return [16, 20, 600];
+    if (within('.cb-ov-head:has(> .cb-ov-start .cb-avatar) .cb-ov-title, .cb-usage-head .cb-ov-title')) return [16, 20, 600];
+    // Usage (design B): tabs and plan links are regular in the bold head; data rows use the detail size.
+    const narrow = matchMedia('(max-width: 640px)').matches;
+    if (within('.cb-usage-tabs [role="tab"]')) {
+      const size = narrow && within('.cb-usage-tabs:has([data-usage-tab="Performance"])') ? 13 : 14;
+      return [size, 20, within('[aria-selected="true"]') ? 600 : 400];
+    }
+    if (within('.cb-usage-plan')) return [narrow ? 13 : 14, 20, 400];
+    if (within('.cb-usage-limit-caption')) return bold(el) ? weight(detail, 600) : detail;
+    if (within('.cb-usage-cost .sum, .cb-usage-members th')) return weight(detail, 600);
+    if (within('.cb-usage-member-button')) return weight(ui, 600);
+    if (within('.cb-usage-notes')) return [13, 20, bold(el) || within('[data-role="collab.view.usage.stat.label"]') ? 600 : 400];
+    if (within('.cb-usage-reported, .cb-usage-member-context, .cb-usage-member-route, .cb-usage-token-label, .cb-perf :is(.cb-perf-note, small, .cb-perf-yesterday)')) return [13, 20, 400];
+    // A link-like button reads as body text; a segment shows its pressed state in weight.
+    if (within('.cb-usage-top button')) return ui;
+    if (within('.cb-perf-period button')) return within('[aria-pressed="true"]') ? weight(ui, 600) : ui;
+    // Task detail: a subtitle, detail-size facts and stages, an uppercase section label.
+    if (within('.cb-task-detail h2')) return [14 * 1.1875, 20, 600];
+    if (within('.cb-task-crumb > button, .cb-task-head-actions button')) return ui;
+    if (within('.cb-tasks h3')) return [12, 20, 600];
+    if (within('.cb-task-chip')) return [13, 20, 600];
+    if (within('.cb-task-line, .cb-task-history, .cb-task-stages')) {
+      return [13, 20, bold(el) && !within('.cb-task-stages li:not([aria-current], [data-stage="finished"], [data-stage="dropped"]) > strong') ? 600 : 400];
+    }
     if (within('.cb-member-name')) return weight(detail, 600);
     if (within('.cb-member-task')) return within('button') ? weight(detail, 500) : detail;
     if (matchMedia('(width > 480px)').matches && within('[data-role="collab.view.stream.activity"]')) {
