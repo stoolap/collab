@@ -786,7 +786,14 @@ async function manualUpdates(baseline, live) {
   }
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
   await key("Escape", 27);
-  await until("My messages closes and returns focus", () => dom(`!${inbox} && ${root}.activeElement === ${messages}`));
+  await until("Escape closes My Messages after a pointer click", () => dom(`!${inbox}`));
+  assert(await dom(`${root}.activeElement?.matches('.cb-ime')`), "A pointer opener returns the keys to the composer");
+  await dom(`${messages}.focus()`);
+  await key("Enter", 13);
+  await until("Enter opens My Messages", () => dom(`Boolean(${inbox})`));
+  await key("Escape", 27);
+  await until("Escape closes My Messages after a keyboard press", () => dom(`!${inbox}`));
+  assert(await dom(`${root}.activeElement === ${messages}`), "A keyboard opener gets its focus back");
   await click(messages);
   await verifyRightPanelWidth(messages);
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -809,14 +816,15 @@ async function manualUpdates(baseline, live) {
 
   const installedPage = join(updated, "live.html");
   const goodPage = readFileSync(installedPage, "utf8");
+  const servedPage = async () => (await fetch(url, { signal: AbortSignal.timeout(4000) })).text();
+  const verifiedPage = await servedPage();
   const badPage = "The installed page was changed after the build.";
   const badDigest = "The web package asset does not match its digest.";
   writeFileSync(installedPage, badPage);
   const beforeBadUpdate = disconnects;
   ternSend("/web");
   await until("Tern reports the damaged package", () => ternText().includes(badDigest));
-  const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
-  assert.equal(await response.text(), goodPage, "A failed update keeps serving the last verified page");
+  assert.equal(await servedPage(), verifiedPage, "A failed update keeps serving the last verified page");
   assert.equal(disconnects, beforeBadUpdate, "A failed update does not disconnect the tab");
   assert(await has("Web smoke: permission denied."));
   writeFileSync(installedPage, goodPage);
@@ -832,8 +840,9 @@ async function manualUpdates(baseline, live) {
   await until("the restored panel width clamps beside the expanded rail", () => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === 468`));
   await click(`${root}?.querySelector('.cb-rail button[aria-label="Collapse toolbar"]')`);
   await until("the saved width survives reload and clamping", () => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === 652`));
-  await key("Escape", 27);
-  await until("My Messages closes after reload", () => dom(`!${inbox}`));
+  await until("Tern sees My Messages after browser reload", () => nodes('[data-id="layer.inbox"]').length);
+  ctl("key", "Escape");
+  await until("the browser sees Tern close My Messages", () => dom(`!${inbox}`));
   const before = disconnects;
   ternSend("/restart");
   await until("restart closed the socket", () => disconnects > before);
