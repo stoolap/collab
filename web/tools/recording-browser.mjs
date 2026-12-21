@@ -498,7 +498,7 @@ export async function verifyContent(evaluate) {
   ]);
   console.log("Chromium: hidden closing measurements do not hide ordinary text or buttons from the content check");
 
-  const usageProbe = async ({ line = "5-hour limit · 80% · resets at 05:05", reset = "resets at 05:05", value = 0.8, swapNotes = false } = {}) => {
+  const usageProbe = async ({ line = "5-hour limit · 80% · resets at 05:05", reset = "resets at 05:05", value = 0.8, swapNotes = false, hidePercent = false } = {}) => {
     const limits = { id: "usage.limits-Claude", k: "col", c: [
       { id: "usage.limits-Claude.heading", k: "text", p: { text: "Claude", role: "collab.view.usage.stat.label" } },
       { id: "usage.limits-Claude.plan", k: "text", p: { text: "Claude plan · subscription" } },
@@ -518,7 +518,9 @@ export async function verifyContent(evaluate) {
       ] }]] } },
     ];
     // Move the first note line behind the second: only the Overview tab draws the notes.
-    const prepare = swapNotes ? "root => { const notes = root.querySelector('.cb-usage-notes > div'); notes.append(notes.firstElementChild); }" : "undefined";
+    const prepare = swapNotes ? "root => { const notes = root.querySelector('.cb-usage-notes > div'); notes.append(notes.firstElementChild); }"
+      // Hide only the percent: the provider and the reset stay visible.
+      : hidePercent ? "root => { root.querySelector('.cb-usage-limit-caption strong').style.display = 'none'; }" : "undefined";
     return evaluate(`(async () => (await window.drawRecording(${JSON.stringify(records)}, "", false, false, { prepare: ${prepare} })).content)()`);
   };
   assert.deepEqual(await usageProbe(), []);
@@ -528,8 +530,10 @@ export async function verifyContent(evaluate) {
   assert.deepEqual(suffix.map(({ id, rendered }) => [id, rendered]), [["usage.limits-Claude.five_hour.0", "Claude · 5-hour81% · resets at 05:05"]]);
   const noReset = await usageProbe({ reset: "" });
   assert.deepEqual(noReset.map(({ id, label }) => [id, label]), [["usage.limits-Claude.five_hour.0", "5-hour limit · 80% · resets at 05:05"]]);
+  const hidden = await usageProbe({ hidePercent: true });
+  assert.deepEqual(hidden.map(({ id, rendered }) => [id, rendered]), [["usage.limits-Claude.five_hour.0", "Claude · 5-hour · resets at 05:05"]]);
   assert.deepEqual(await usageProbe({ swapNotes: true }), [{ id: "usage.limits-Claude", outOfOrder: "usage.limits-Claude.plan" }]);
-  console.log("Chromium: the Usage content check catches a wrong limit caption and a note out of order in one tab");
+  console.log("Chromium: the Usage content check catches a wrong or hidden limit percent and a note out of order in one tab");
 }
 
 export async function installRecordingPage(evaluate) {
@@ -629,8 +633,9 @@ export async function installRecordingPage(evaluate) {
         if (caption?.checkVisibility(visibility)) {
           const rendered = drawnText(caption);
           const parts = [limit.provider, ...label.split(' · ').map((part, i) => i ? part : part.replace(/ limit$/, ''))];
-          // The percent is the caption's whole strong text, so 1% does not match 81%.
-          const percent = tidy(caption.querySelector('strong')?.textContent ?? '');
+          // The percent is the caption's whole drawn strong text, so 1% does not match 81% and a hidden percent fails.
+          const strong = caption.querySelector('strong');
+          const percent = strong ? drawnText(strong) : '';
           const drawn = part => /^\\d+%$/.test(part) ? part === percent : rendered.includes(part);
           if (parts.some(part => !drawn(tidy(String(part))))) errors.push({ id, kind: node.kind, label, rendered });
           return;
