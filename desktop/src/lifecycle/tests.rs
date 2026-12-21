@@ -80,7 +80,7 @@ fn opens_the_three_choices_and_starts_one_local_group() {
         project_process(path.into());
         return;
     }
-    for case in ["normal", "force", "restart", "decision-close", "error"] {
+    for case in ["normal", "force", "restart", "decision-close", "error", "pair"] {
         run_case(case);
     }
 }
@@ -95,6 +95,13 @@ fn run_case(case: &str) {
         r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"printf fixture"}]}]}}"#,
     )
     .unwrap();
+    if case == "pair" {
+        let other = case_dir.join("other project");
+        fs::create_dir_all(other.join(".claude")).unwrap();
+        fs::copy(project.join(".claude/settings.json"), other.join(".claude/settings.json")).unwrap();
+        fs::write(project.join("notes.txt"), "first window").unwrap();
+        fs::write(other.join("notes.txt"), "second window").unwrap();
+    }
     let home = case_dir.join("home");
     fs::create_dir(&home).unwrap();
     let tools = case_dir.join("tools");
@@ -162,9 +169,16 @@ exec sleep 60
     assert!(status.is_some_and(|status| status.success()), "{case}: {status:?}");
     if let Ok(pid) = fs::read_to_string(case_dir.join("member")) {
         let pid = pid.trim().parse::<u32>().unwrap();
-        until(|| !member_is_alive(pid));
+        until(|| !process_is_alive(pid));
     } else {
         assert!(!matches!(case, "normal" | "force"), "no fake member started: {case}");
+    }
+    if case == "pair" {
+        let web_processes = fs::read_to_string(case_dir.join("web-processes")).unwrap();
+        for pid in web_processes.lines() {
+            let pid = pid.parse().unwrap();
+            until(|| !process_is_alive(pid));
+        }
     }
     assert!(case_dir.join("returned").is_file(), "{case} did not return from the app loop");
     if case == "force" {
@@ -183,28 +197,33 @@ fn project_process(project: PathBuf) {
     let lifecycle = Lifecycle::default();
     let attach = lifecycle.clone();
     let state = lifecycle.clone();
-    let app = crate::transport::builder(
-        tauri::Builder::default().any_thread(),
-        lifecycle.clone(),
-        Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))),
-    )
-    .setup({
-        let project = project.clone();
-        move |app| {
-            let window = crate::transport::main_window(app)?;
-            if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
-                window.gtk_window()?.settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+    let pair = (case == "pair").then(Lifecycle::default);
+    let app = crate::transport::builder(tauri::Builder::default().any_thread())
+        .setup({
+            let project = project.clone();
+            let pair = pair.clone();
+            move |app| {
+                let attach = attach.clone();
+                let window = crate::transport::project_window(app, "main", state.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
+                if let Some(theme) = std::env::var_os("COLLAB_DESKTOP_SHOT_THEME") {
+                    window.gtk_window()?.settings().unwrap().set_gtk_application_prefer_dark_theme(theme == "dark");
+                }
+                if let Ok(size) = std::env::var("COLLAB_DESKTOP_SHOT_SIZE") {
+                    let (width, height) = size.split_once('x').unwrap();
+                    window.set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap()))?;
+                }
+                if let Some(other) = &pair {
+                    let attach = other.clone();
+                    let window =
+                        crate::transport::project_window(app, "project-2", other.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
+                    other.open(&window, Ok(Some(project.with_file_name("other project"))));
+                }
+                state.open(&window, Ok(Some(project)));
+                Ok(())
             }
-            if let Ok(size) = std::env::var("COLLAB_DESKTOP_SHOT_SIZE") {
-                let (width, height) = size.split_once('x').unwrap();
-                window.set_size(tauri::PhysicalSize::new(width.parse::<u32>().unwrap(), height.parse::<u32>().unwrap()))?;
-            }
-            state.open(&window, Ok(Some(project)));
-            Ok(())
-        }
-    })
-    .build(tauri::tauri_build_context!())
-    .unwrap();
+        })
+        .build(tauri::tauri_build_context!())
+        .unwrap();
     let (send, result) = channel();
     app.run_return(move |app, event| {
         if !matches!(event, tauri::RunEvent::Ready) {
@@ -218,8 +237,14 @@ fn project_process(project: PathBuf) {
         let case = case.clone();
         let case_dir = case_dir.clone();
         let send = send.clone();
+        let pair = pair.clone();
         thread::spawn(move || {
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(other) = &pair {
+                    let second = app.get_webview_window("project-2").unwrap();
+                    project_pair(&window, &lifecycle, &project, &second, other, &case_dir);
+                    return;
+                }
                 if case == "error" {
                     let error = Paths::near(&project).err().unwrap().to_string();
                     let text = serde_json::to_string(&error).unwrap();
@@ -231,24 +256,7 @@ fn project_process(project: PathBuf) {
                     assert!(!Paths::near(&project).unwrap().sock.exists());
                     return;
                 }
-                for (id, code) in [(1, "claude"), (2, "shared"), (3, "skip")] {
-                    until(|| lifecycle.view().is_some_and(|view| view.id == id));
-                    if case == "normal" {
-                        let scene = match id {
-                            1 => "setup",
-                            2 => "first-commit",
-                            _ => "trust",
-                        };
-                        screenshot(&window, scene, &format!("document.querySelector('[data-code={code}]')"));
-                    }
-                    let project_label = serde_json::json!(project);
-                    let click = format!(
-                        "{{ const click = () => {{ const button = document.querySelector('[data-code={code}]');
-                           if (button && document.getElementById('project').textContent === {project_label}) button.click();
-                           else setTimeout(click, 50); }}; click(); }}"
-                    );
-                    window.eval(click).unwrap();
-                }
+                choose_startup(&window, &lifecycle, &project, case == "normal");
                 let paths = Paths::near(&project).unwrap();
                 until(|| paths.sock.exists() && lifecycle.lock().phase == Phase::Running && window.url().is_ok_and(|url| url.path() == "/live.html"));
                 let status = Command::new(&cli).arg("status").current_dir(&project).stdin(Stdio::null()).output().unwrap();
@@ -307,6 +315,59 @@ fn project_process(project: PathBuf) {
     fs::write(PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("returned"), b"").unwrap();
 }
 
+fn choose_startup(window: &WebviewWindow, lifecycle: &Lifecycle, project: &Path, shots: bool) {
+    for (id, code, scene) in [(1, "claude", "setup"), (2, "shared", "first-commit"), (3, "skip", "trust")] {
+        until(|| lifecycle.view().is_some_and(|view| view.id == id));
+        if shots {
+            screenshot(window, scene, &format!("document.querySelector('[data-code={code}]')"));
+        }
+        let project_label = serde_json::json!(project);
+        let click = format!(
+            "{{ const click = () => {{ const button = document.querySelector('[data-code={code}]');
+               if (button && document.getElementById('project').textContent === {project_label}) button.click();
+               else setTimeout(click, 50); }}; click(); }}"
+        );
+        window.eval(click).unwrap();
+    }
+}
+
+fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: &WebviewWindow, two: &Lifecycle, case_dir: &Path) {
+    until(|| two.view().is_some_and(|view| view.id == 1));
+    choose_startup(first, one, project, false);
+    assert_eq!(two.view().unwrap().id, 1, "the first window answered the second window's question");
+    choose_startup(second, two, &project.with_file_name("other project"), false);
+
+    file_cases::check_own_file(first, "first window", 1);
+    file_cases::check_own_file(second, "second window", 1);
+    first.reload().unwrap();
+    file_cases::check_own_file(first, "first window", 2);
+    file_cases::check_own_file(second, "second window", 1);
+
+    let visible = |message| format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('{message}')");
+    submit(first, "message from first window");
+    page_shows(first, "first-message", &visible("message from first window"));
+    submit(second, "message from second window");
+    page_shows(second, "second-message", &format!("{} && !{}", visible("message from second window"), visible("message from first window")));
+    page_shows(first, "first-only", &format!("!{}", visible("message from second window")));
+
+    // WebKit's children close their inherited test pipes after the app returns.
+    let children = fs::read_dir("/proc/self/task")
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let web_processes = children.split_whitespace().filter(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.starts_with("WebKit")));
+    fs::write(case_dir.join("web-processes"), web_processes.collect::<Vec<_>>().join("\n")).unwrap();
+    two.lock().control.clone().unwrap().stop();
+    until(|| two.lock().phase == Phase::Stopped);
+    second.close().unwrap();
+    until(|| crate::transport::workspace(second).is_none());
+    file_cases::check_own_file(first, "first window", 2);
+    one.lock().control.clone().unwrap().stop();
+    until(|| one.lock().phase == Phase::Stopped);
+}
+
 #[track_caller]
 fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
     let script = format!("if ({condition}) location.hash = '{marker}';");
@@ -344,12 +405,12 @@ fn submit(window: &WebviewWindow, text: &str) {
             "{{ const send = () => {{ const dock = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line.ed\"]');
                 if (dock) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '{id}' }} }});
                 else setTimeout(send, 50); }}; send(); }}",
-            id = window.state::<Arc<crate::transport::Transport>>().lock().id.max(1),
+            id = crate::transport::workspace(window).unwrap().transport.lock().id.max(1),
         ))
         .unwrap();
 }
 
-fn member_is_alive(pid: u32) -> bool {
+fn process_is_alive(pid: u32) -> bool {
     fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.rsplit_once(") ").is_some_and(|(_, status)| status.starts_with('Z')))
 }
 

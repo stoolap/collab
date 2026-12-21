@@ -105,7 +105,7 @@ impl Lifecycle {
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 match lifecycle.close() {
-                    Close::Allow => {}
+                    Close::Allow => transport::retire(&closing_window),
                     Close::Wait(control) => {
                         api.prevent_close();
                         transport::file_event(&closing_window, FileEvent::Close);
@@ -284,6 +284,7 @@ impl Lifecycle {
             close
         };
         if close {
+            transport::retire(window);
             window.app_handle().exit(0);
         } else if window.url().is_ok_and(|url| url.path() != "/shell.html")
             && let Err(error) = navigate(window, "shell.html")

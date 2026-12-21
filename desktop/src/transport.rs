@@ -1,10 +1,11 @@
 //! Commands for the packaged live page. The shell has no terminal to attach.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::{HashMap, hash_map::Entry};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
 use tauri::ipc::{Channel, InvokeBody, Request};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, Wry};
+use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
 use tern_sdk::term::Terminal;
 
 use crate::startup::View;
@@ -13,6 +14,19 @@ use crate::{files, lifecycle::Lifecycle};
 
 const CLOSED: &str = "Desktop terminal is closed";
 pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sync>;
+
+#[derive(Default)]
+struct Windows(RwLock<HashMap<String, Arc<Workspace>>>);
+
+pub(crate) struct Workspace {
+    lifecycle: Lifecycle,
+    pub(crate) transport: Arc<Transport>,
+}
+
+pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
+    // Tauri supplies the invoking window. Request data cannot select another project.
+    window.state::<Windows>().0.read().unwrap_or_else(PoisonError::into_inner).get(window.label()).cloned()
+}
 
 pub(crate) struct Transport {
     attach: Option<Attach>,
@@ -71,26 +85,23 @@ fn can_navigate(url: &Url, origin: &str, windows: bool) -> bool {
     is_app(url, origin) && (!windows || matches!(url.path(), "/shell.html" | "/live.html"))
 }
 
-pub(crate) fn authorize(window: &WebviewWindow) -> Result<(), &'static str> {
+pub(crate) fn authorize(window: &WebviewWindow) -> Result<Arc<Workspace>, &'static str> {
     page(window, "/live.html")
 }
 
-fn page(window: &WebviewWindow, path: &str) -> Result<(), &'static str> {
-    if window.label() == "main" && window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && url.path() == path) {
-        Ok(())
-    } else {
-        Err("Command requires its local Collab page")
+fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static str> {
+    if window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && url.path() == path)
+        && let Some(workspace) = workspace(window)
+    {
+        return Ok(workspace);
     }
+    Err("Command requires its local Collab page")
 }
 
 #[tauri::command]
-fn terminal_connect(
-    window: WebviewWindow,
-    transport: tauri::State<'_, Arc<Transport>>,
-    channel: Channel,
-    attachment_stopped: Channel<()>,
-) -> Result<files::Connected, String> {
-    authorize(&window)?;
+fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>) -> Result<files::Connected, String> {
+    let workspace = authorize(&window)?;
+    let transport = &workspace.transport;
     if transport.attach.is_none() {
         return Err(CLOSED.into());
     }
@@ -103,8 +114,9 @@ fn terminal_connect(
 }
 
 #[tauri::command]
-fn terminal_input(window: WebviewWindow, transport: tauri::State<'_, Arc<Transport>>, request: Request<'_>) -> Result<(), &'static str> {
-    authorize(&window)?;
+fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'static str> {
+    let workspace = authorize(&window)?;
+    let transport = &workspace.transport;
     let id = request.headers().get("collab-terminal").and_then(|value| value.to_str().ok()).and_then(|id| id.parse::<u64>().ok());
     let InvokeBody::Raw(bytes) = request.body() else { return Err("Desktop terminal input must be binary") };
     let mut state = transport.lock();
@@ -128,16 +140,16 @@ fn terminal_input(window: WebviewWindow, transport: tauri::State<'_, Arc<Transpo
 }
 
 #[tauri::command]
-fn terminal_ack(window: WebviewWindow, transport: tauri::State<'_, Arc<Transport>>, id: u64, count: u64) -> Result<(), &'static str> {
-    authorize(&window)?;
-    let state = transport.lock();
+fn terminal_ack(window: WebviewWindow, id: u64, count: u64) -> Result<(), &'static str> {
+    let workspace = authorize(&window)?;
+    let state = workspace.transport.lock();
     if id == state.id && state.connection.as_ref().is_some_and(|connection| connection.peer.acknowledge(count)) { Ok(()) } else { Err(CLOSED) }
 }
 
 #[tauri::command]
-fn terminal_disconnect(window: WebviewWindow, transport: tauri::State<'_, Arc<Transport>>, id: u64) -> Result<(), &'static str> {
-    authorize(&window)?;
-    let mut state = transport.lock();
+fn terminal_disconnect(window: WebviewWindow, id: u64) -> Result<(), &'static str> {
+    let workspace = authorize(&window)?;
+    let mut state = workspace.transport.lock();
     if id == state.id {
         state.retire();
     }
@@ -145,9 +157,9 @@ fn terminal_disconnect(window: WebviewWindow, transport: tauri::State<'_, Arc<Tr
 }
 
 pub(crate) fn file_event(window: &WebviewWindow, event: collab::tui::FileEvent) {
-    let transport = window.state::<Arc<Transport>>();
+    let Some(workspace) = workspace(window) else { return };
     let channel = {
-        let mut current = transport.lock();
+        let mut current = workspace.transport.lock();
         current.files.cancel_all();
         if matches!(event, collab::tui::FileEvent::Close) {
             current.files.service = None;
@@ -160,25 +172,38 @@ pub(crate) fn file_event(window: &WebviewWindow, event: collab::tui::FileEvent) 
 }
 
 pub(crate) fn install_files(window: &WebviewWindow, files: Option<Arc<collab::web::ProjectFiles>>) {
-    window.state::<Arc<Transport>>().lock().files.service = files;
+    if let Some(workspace) = workspace(window) {
+        workspace.transport.lock().files.service = files;
+    }
+}
+
+pub(crate) fn retire(window: &WebviewWindow) {
+    if let Some(workspace) = workspace(window) {
+        workspace.transport.lock().retire();
+    }
 }
 
 #[tauri::command]
-fn startup_view(window: WebviewWindow, lifecycle: tauri::State<'_, Lifecycle>) -> Result<Option<View>, &'static str> {
-    page(&window, "/shell.html")?;
-    Ok(lifecycle.view())
+fn startup_view(window: WebviewWindow) -> Result<Option<View>, &'static str> {
+    Ok(page(&window, "/shell.html")?.lifecycle.view())
 }
 
 #[tauri::command]
-fn startup_answer(window: WebviewWindow, lifecycle: tauri::State<'_, Lifecycle>, id: u64, code: &str) -> Result<(), &'static str> {
-    page(&window, "/shell.html")?;
-    lifecycle.answer(id, code)
+fn startup_answer(window: WebviewWindow, id: u64, code: &str) -> Result<(), &'static str> {
+    page(&window, "/shell.html")?.lifecycle.answer(id, code)
 }
 
-pub fn builder(builder: tauri::Builder<Wry>, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Builder<Wry> {
+pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder
-        .manage(lifecycle)
-        .manage(Arc::new(Transport { attach, current: Mutex::default() }))
+        .manage(Windows::default())
+        .on_window_event(|window, event| {
+            if matches!(event, WindowEvent::Destroyed) {
+                let workspace = window.state::<Windows>().0.write().unwrap_or_else(PoisonError::into_inner).remove(window.label());
+                if let Some(workspace) = workspace {
+                    workspace.transport.lock().retire();
+                }
+            }
+        })
         .register_asynchronous_uri_scheme_protocol("collab-files", files::receive)
         .invoke_handler(tauri::generate_handler![
             terminal_connect,
@@ -192,23 +217,44 @@ pub fn builder(builder: tauri::Builder<Wry>, lifecycle: Lifecycle, attach: Optio
         ])
 }
 
-pub fn main_window(app: &tauri::App<Wry>) -> tauri::Result<WebviewWindow> {
-    let config = &app.config().app.windows[0];
+pub fn project_window(app: &tauri::App<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Result<WebviewWindow> {
+    let mut config = app.config().app.windows[0].clone();
+    config.label = label.to_owned();
     #[cfg(target_os = "macos")]
-    let config = &tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config.clone() };
-    let window = WebviewWindowBuilder::from_config(app, config)?
+    let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
+    let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::new(Transport { attach, current: Mutex::default() }) });
+    let windows = app.state::<Windows>();
+    // The first page can invoke commands as soon as the builder creates the webview.
+    {
+        let mut active = windows.0.write().unwrap_or_else(PoisonError::into_inner);
+        match active.entry(config.label) {
+            Entry::Vacant(entry) => {
+                entry.insert(workspace.clone());
+            }
+            Entry::Occupied(_) => return Err(tauri::Error::WindowLabelAlreadyExists(label.to_owned())),
+        }
+    }
+    let window = builder
         .on_navigation(|url| can_navigate(url, APP_ORIGIN, cfg!(windows)))
         .on_new_window(|_, _| NewWindowResponse::Deny)
-        .on_page_load(|window, payload| {
+        .on_page_load(move |_window, payload| {
             if payload.event() == PageLoadEvent::Started {
-                window.state::<Arc<Transport>>().lock().retire();
+                workspace.transport.lock().retire();
                 #[cfg(target_os = "macos")]
                 if matches!(payload.url().path(), "/shell.html" | "/live.html") {
-                    crate::caption::page_started(&window);
+                    crate::caption::page_started(&_window);
                 }
             }
         })
-        .build()?;
+        .build();
+    let window = match window {
+        Ok(window) => window,
+        Err(error) => {
+            windows.0.write().unwrap_or_else(PoisonError::into_inner).remove(label);
+            return Err(error);
+        }
+    };
     #[cfg(target_os = "macos")]
     crate::caption::install(&window)?;
     Ok(window)
@@ -260,8 +306,12 @@ mod tests {
         let (term, receiver) = std::sync::mpsc::channel();
         let mut context: tauri::Context<Wry> = tauri::tauri_build_context!();
         context.config_mut().app.windows[0].url = tauri::WebviewUrl::App("live.html".into());
-        let app = builder(tauri::Builder::default().any_thread(), Lifecycle::default(), Some(Box::new(move |terminal, _| term.send(terminal).is_ok())))
-            .setup(|app| main_window(app).map(|_| ()).map_err(Into::into))
+        let app = builder(tauri::Builder::default().any_thread())
+            .setup(move |app| {
+                let term = term.clone();
+                project_window(app, "main", Lifecycle::default(), Some(Box::new(move |terminal, _| term.send(terminal).is_ok())))?;
+                Ok(())
+            })
             .build(context)
             .unwrap();
         let mut receiver = Some(receiver);
@@ -283,14 +333,14 @@ mod tests {
                             terminal.write(&frame).unwrap();
                         }
                         assert!(until(&mut *terminal, "\"ev\":\"ack\"").contains("\"sf\":\"s1\""));
-                        assert_eq!(window.state::<Arc<Transport>>().lock().id, id);
+                        assert_eq!(workspace(&window).unwrap().transport.lock().id, id);
                         if id == 1 {
                             leave_pending_channel_payload(&window, &mut *terminal, id);
                             window.reload().unwrap();
                             // `on_page_load` closes the old input even when pagehide does not arrive.
                             until_closed(&mut *terminal, Duration::from_secs(3));
                         } else if id == 2 {
-                            assert!(window.state::<Arc<Transport>>().lock().abandoned_bytes >= 8000);
+                            assert!(workspace(&window).unwrap().transport.lock().abandoned_bytes >= 8000);
                             assert!(matches!(input_local(&window, 1), InvokeResponse::Err(_)));
                             assert!(matches!(input(&window, "https://outside.invalid/", 2), InvokeResponse::Err(_)));
                             assert!(matches!(input_local(&window, 2), InvokeResponse::Ok(_)));
@@ -303,7 +353,7 @@ mod tests {
                         } else {
                             // The same probes keep an idle connection open past the delivery deadline.
                             thread::sleep(Duration::from_secs(6));
-                            assert_eq!(window.state::<Arc<Transport>>().lock().id, id);
+                            assert_eq!(workspace(&window).unwrap().transport.lock().id, id);
                             assert!(matches!(input_local(&window, id), InvokeResponse::Ok(_)));
                             assert!(until(&mut *terminal, "key marker").ends_with("key marker"));
                         }

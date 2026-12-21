@@ -5,7 +5,6 @@ use serde_json::json;
 
 use super::*;
 use crate::files::fixture;
-use crate::transport::Transport;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const LINK: &str = "https://example.invalid/?a=one&b=two";
@@ -181,7 +180,24 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
 }
 
 fn ready(window: &WebviewWindow, id: u64) {
-    until(|| window.state::<Arc<Transport>>().lock().live(id));
+    until(|| crate::transport::workspace(window).unwrap().transport.lock().live(id));
+}
+
+pub(super) fn check_own_file(window: &WebviewWindow, content: &str, id: u64) {
+    ready(window, id);
+    js(
+        window,
+        &format!("own-file-{id}"),
+        &format!(
+            r#"
+        const probe = {{path: 'notes.txt'}};
+        const reply = await post('/file', probe, {{}}, {id});
+        check(reply.ok && await reply.text() === {}, 'wrong project file');
+        if ({id} > 1) check((await post('/file', probe, {{}}, {id} - 1)).status === 403, 'old page read');
+    "#,
+            json!(content)
+        ),
+    );
 }
 
 fn js(window: &WebviewWindow, marker: &str, test: &str) {

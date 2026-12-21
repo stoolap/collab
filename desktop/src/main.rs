@@ -9,13 +9,13 @@ mod transport;
 fn main() -> tauri::Result<()> {
     let project = lifecycle::project_argument();
     let lifecycle = lifecycle::Lifecycle::default();
-    let attach = lifecycle.clone();
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
-    transport::builder(builder, lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))
+    transport::builder(builder)
         .setup(move |app| {
-            let window = transport::main_window(app)?;
+            let attach = lifecycle.clone();
+            let window = transport::project_window(app, "main", lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
             lifecycle.open(&window, project);
             Ok(())
         })
