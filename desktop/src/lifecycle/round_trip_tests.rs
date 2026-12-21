@@ -1,0 +1,309 @@
+use std::io::Write;
+use std::process::{Child, ExitStatus, Output};
+
+use collab::runtime::server;
+use collab::store::Session;
+
+use super::*;
+
+const TEST: &str = "lifecycle::tests::round_trip_tests::desktop_and_cli_take_turns_on_the_same_project";
+const DESKTOP_POST: &str = "@alice message from the desktop";
+const CLI_POST: &str = "@alice message from the CLI";
+const SESSION: &str = "fixture-round-trip";
+
+#[test]
+fn desktop_and_cli_take_turns_on_the_same_project() {
+    if let Ok(stage) = std::env::var("COLLAB_ROUND_TRIP_STAGE") {
+        let dir = PathBuf::from(std::env::var_os("COLLAB_ROUND_TRIP_DIR").unwrap());
+        let cli = PathBuf::from(std::env::var_os("COLLAB_ROUND_TRIP_CLI").unwrap());
+        if stage.starts_with("window-") {
+            desktop(&dir, &cli, &stage);
+        } else {
+            round_trip(&dir, &cli, &stage);
+        }
+        return;
+    }
+
+    let cli = build_cli();
+    for stage in ["desktop-first", "cli-first"] {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("tools");
+        let home = dir.path().join("home");
+        let project = dir.path().join("project");
+        for path in [&tools, &home, &project] {
+            fs::create_dir(path).unwrap();
+        }
+        let fake = tools.join("claude");
+        fs::write(
+            &fake,
+            r#"#!/bin/sh
+case "$*" in
+  'auth status'|*' auth status') printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"max"}'; exit 0;;
+  '--version') printf '%s\n' '2.2.0 (Claude Code)'; exit 0;;
+  '--mcp-config '*) ;;
+  *) exit 2;;
+esac
+resume=fresh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = '--resume' ]; then resume=$2; break; fi
+  shift
+done
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture-round-trip","permissionMode":"auto"}'
+printf '%s\n' '{"type":"result","subtype":"success"}'
+printf '%s\n' "$$" >> "$COLLAB_ROUND_TRIP_DIR/members"
+printf '%s\n' "$resume" >> "$COLLAB_ROUND_TRIP_DIR/starts"
+exec sleep 60
+"#,
+        )
+        .unwrap();
+        fs::set_permissions(fake, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut command = test_command(stage);
+        command
+            .current_dir(project)
+            .env("COLLAB_ROUND_TRIP_DIR", dir.path())
+            .env("COLLAB_ROUND_TRIP_CLI", &cli)
+            .env("COLLAB_HOME", &home)
+            .env("HOME", &home)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_STATE_HOME", home.join("state"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .env("USER", "robin")
+            .env("TERM", "xterm")
+            .env("COLLAB_TSP", "0")
+            .env("COLLAB_NO_UPDATE", "1")
+            .env("PATH", std::env::join_paths([tools.as_path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap());
+        for name in ["COLLAB_MEMBER", "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY"] {
+            command.env_remove(name);
+        }
+        Process(command.spawn().unwrap()).success(stage, Duration::from_secs(80));
+    }
+}
+
+fn test_command(stage: &str) -> Command {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command.args(["--exact", TEST, "--nocapture"]).env("COLLAB_ROUND_TRIP_STAGE", stage);
+    command
+}
+
+fn round_trip(dir: &Path, cli: &Path, stage: &str) {
+    let project = dir.join("project");
+    for args in [&["init", "-q"][..], &["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-qm", "Start"]] {
+        assert!(Command::new("git").args(args).status().unwrap().success());
+    }
+    let paths = Paths::near(&project).unwrap();
+    paths.make_data().unwrap();
+    paths.keep_members(&["alice".into()]).unwrap();
+
+    let window = |stage| {
+        Process(test_command(stage).spawn().unwrap()).success(stage, Duration::from_secs(30));
+        for pid in fs::read_to_string(dir.join(stage)).unwrap().lines() {
+            let pid = pid.parse().unwrap();
+            until(|| !process_is_alive(pid));
+        }
+    };
+    if stage == "desktop-first" {
+        window("window-first");
+        check_saved(dir, &paths, &[DESKTOP_POST]);
+        let mut terminal = terminal(dir);
+        ready(dir, &paths);
+        assert!(history(cli).contains(DESKTOP_POST));
+        say(cli, CLI_POST);
+        until(|| starts(dir).lines().count() == 2);
+        quit(&mut terminal, dir);
+    } else {
+        assert_eq!(stage, "cli-first");
+        let mut terminal = terminal(dir);
+        ready(dir, &paths);
+        say(cli, CLI_POST);
+        until(|| starts(dir).lines().count() == 1);
+        let before = history(cli);
+        let launch = starts(dir);
+        rejected(&paths);
+        window("window-denied");
+        assert_eq!(history(cli), before, "the rejected desktop changed the running group's messages");
+        assert_eq!(starts(dir), launch, "the rejected desktop started a member");
+        quit(&mut terminal, dir);
+        check_saved(dir, &paths, &[CLI_POST]);
+        window("window-resume");
+    }
+    check_saved(dir, &paths, &[DESKTOP_POST, CLI_POST]);
+    assert_eq!(starts(dir).lines().collect::<Vec<_>>(), ["fresh", SESSION]);
+    let projects: Vec<_> = fs::read_dir(paths.data.parent().unwrap()).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(projects, [paths.data]);
+}
+
+fn desktop(dir: &Path, cli: &Path, stage: &str) {
+    assert!(Run::embedded(cli.to_owned()).state());
+    let project = dir.join("project");
+    let lifecycle = Lifecycle::default();
+    let view = lifecycle.clone();
+    let app = crate::transport::builder(tauri::Builder::default().any_thread())
+        .setup(move |app| {
+            let attach = view.clone();
+            let window = crate::transport::project_window(app, "main", view.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
+            view.open(&window, Ok(Some(project.clone())));
+            Ok(())
+        })
+        .build(tauri::tauri_build_context!())
+        .unwrap();
+    let (send, result) = channel();
+    let dir = dir.to_owned();
+    let cli = cli.to_owned();
+    let stage = stage.to_owned();
+    app.run_return(move |app, event| {
+        if !matches!(event, tauri::RunEvent::Ready) {
+            return;
+        }
+        let app = app.clone();
+        let window = app.get_webview_window("main").unwrap();
+        let (lifecycle, send, dir, cli, stage) = (lifecycle.clone(), send.clone(), dir.clone(), cli.clone(), stage.clone());
+        thread::spawn(move || {
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let paths = Paths::near(&dir.join("project")).unwrap();
+                if stage == "window-denied" {
+                    until(|| lifecycle.lock().phase == Phase::Stopped);
+                    let text = serde_json::to_string(&conflict_message(&paths)).unwrap();
+                    page_shows(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent === {text}"));
+                    screenshot(&window, "project-already-running", &format!("document.getElementById('connection-message')?.textContent === {text}"));
+                    return;
+                }
+                until(|| lifecycle.lock().phase == Phase::Running);
+                if stage == "window-resume" {
+                    let post = serde_json::to_string(CLI_POST).unwrap();
+                    page_shows(&window, "previous-cli-message", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes({post})"));
+                }
+                submit(&window, DESKTOP_POST);
+                until(|| starts(&dir).lines().count() == if stage == "window-first" { 1 } else { 2 });
+                assert!(history(&cli).contains(DESKTOP_POST));
+                if stage == "window-first" {
+                    let before = history(&cli);
+                    let launch = starts(&dir);
+                    rejected(&paths);
+                    let mut second = terminal(&dir);
+                    let status = second.wait("rejected CLI", Duration::from_secs(10));
+                    assert_eq!(status.code(), Some(1), "{}", cli_log(&dir));
+                    assert!(cli_log(&dir).contains(&conflict_message(&paths)), "{}", cli_log(&dir));
+                    assert_eq!(history(&cli), before, "the rejected CLI changed the running group's messages");
+                    assert_eq!(starts(&dir), launch, "the rejected CLI started a member");
+                }
+            }));
+            let ok = checked.is_ok();
+            if !ok {
+                eprintln!("{}: member starts {:?}", stage, starts(&dir));
+            }
+            fs::write(dir.join(&stage), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
+            send.send(checked).unwrap();
+            if ok {
+                window.close().unwrap();
+            } else {
+                app.exit(1);
+            }
+        });
+    });
+    if let Err(panic) = result.try_recv().unwrap() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+fn rejected(paths: &Paths) {
+    let error = server::start(paths).err().expect("a second project owner started");
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(error.to_string(), conflict_message(paths));
+}
+
+fn conflict_message(paths: &Paths) -> String {
+    format!("already running for {}: use the running session, or stop it and try again", paths.root.display())
+}
+
+fn check_saved(dir: &Path, paths: &Paths, messages: &[&str]) {
+    for pid in fs::read_to_string(dir.join("members")).unwrap().lines() {
+        let pid = pid.parse().unwrap();
+        until(|| !process_is_alive(pid));
+    }
+    assert_eq!(Paths::near(&paths.root).unwrap().data, paths.data);
+    assert_eq!(paths.members(), ["alice"]);
+    let store = Session::new(server::open(paths).unwrap()).unwrap();
+    assert_eq!(store.saved_session("alice").unwrap().unwrap().0, SESSION);
+    let mut rows = Vec::new();
+    store.messages_after(0, 100, &mut rows).unwrap();
+    for message in messages {
+        assert_eq!(rows.iter().filter(|row| row.author == "robin" && row.body == *message).count(), 1, "missing or duplicate message: {message}");
+    }
+}
+
+fn starts(dir: &Path) -> String {
+    fs::read_to_string(dir.join("starts")).unwrap_or_default()
+}
+
+fn command(cli: &Path, args: &[&str]) -> Output {
+    Command::new("timeout").args(["-k", "1s", "5s"]).arg(cli).args(args).output().unwrap()
+}
+
+fn history(cli: &Path) -> String {
+    let out = command(cli, &["read", "-n", "100"]);
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn say(cli: &Path, post: &str) {
+    let out = command(cli, &["say", post]);
+    assert!(out.status.success(), "{out:?}");
+}
+
+fn terminal(dir: &Path) -> Process {
+    let log = fs::File::create(dir.join("terminal.log")).unwrap();
+    Process(
+        Command::new("script")
+            .args(["-qefc", "stty rows 36 cols 120; exec \"$COLLAB_ROUND_TRIP_CLI\" up", "/dev/null"])
+            .stdin(Stdio::piped())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap(),
+    )
+}
+
+fn cli_log(dir: &Path) -> String {
+    String::from_utf8_lossy(&fs::read(dir.join("terminal.log")).unwrap()).into_owned()
+}
+
+fn ready(dir: &Path, paths: &Paths) {
+    until(|| cli_log(dir).contains("members") && UnixStream::connect(&paths.sock).is_ok());
+}
+
+fn quit(terminal: &mut Process, dir: &Path) {
+    terminal.0.stdin.as_mut().unwrap().write_all(b"/quit\r").unwrap();
+    let status = terminal.wait("CLI /quit", Duration::from_secs(10));
+    assert!(status.success(), "{}", cli_log(dir));
+}
+
+struct Process(Child);
+
+impl Process {
+    fn wait(&mut self, label: &str, time: Duration) -> ExitStatus {
+        let deadline = Instant::now() + time;
+        loop {
+            if let Some(status) = self.0.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "timed out: {label}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn success(mut self, label: &str, time: Duration) {
+        let status = self.wait(label, time);
+        assert!(status.success(), "{label}: {status}");
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if self.0.try_wait().is_ok_and(|result| result.is_none()) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+}

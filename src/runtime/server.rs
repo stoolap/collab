@@ -394,7 +394,7 @@ fn open_stoppable(paths: &Paths, stopped: impl Fn() -> bool) -> io::Result<Datab
 /// Why a second collab for the same project does not start, and what to do,
 /// read after "collab: ": it cannot join the first.
 fn running(paths: &Paths) -> io::Error {
-    io::Error::new(io::ErrorKind::AlreadyExists, format!("already running for {}: use that one, or leave it (/quit) and start again", paths.root.display()))
+    io::Error::new(io::ErrorKind::AlreadyExists, format!("already running for {}: use the running session, or stop it and try again", paths.root.display()))
 }
 
 fn bind(paths: &Paths, stopped: impl Fn() -> bool) -> io::Result<Listener> {

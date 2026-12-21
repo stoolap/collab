@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use super::*;
 
 mod file_cases;
+#[cfg(target_os = "linux")]
+#[path = "round_trip_tests.rs"]
+mod round_trip_tests;
 
 #[test]
 fn packaged_cli_uses_platform_specific_candidates() {
@@ -74,18 +77,28 @@ fn until(mut ready: impl FnMut() -> bool) {
     }
 }
 
+fn build_cli() -> PathBuf {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let target = std::env::current_dir().unwrap().join(target);
+    let status = Command::new(env!("CARGO")).current_dir(root).args(["build", "--locked", "--bin", "collab", "--target-dir"]).arg(&target).status().unwrap();
+    assert!(status.success(), "could not build the CLI for the desktop tests: {status}");
+    target.join("debug").join(format!("collab{}", std::env::consts::EXE_SUFFIX)).canonicalize().expect("Cargo did not build the CLI")
+}
+
 #[test]
 fn opens_the_three_choices_and_starts_one_local_group() {
     if let Some(path) = std::env::var_os("COLLAB_DESKTOP_TEST_PROJECT") {
         project_process(path.into());
         return;
     }
+    let cli = build_cli();
     for case in ["normal", "force", "restart", "decision-close", "error", "pair"] {
-        run_case(case);
+        run_case(case, &cli);
     }
 }
 
-fn run_case(case: &str) {
+fn run_case(case: &str, cli: &Path) {
     let dir = tempfile::tempdir().unwrap();
     let case_dir = dir.path();
     let project = case_dir.join("project <not-html>");
@@ -130,13 +143,10 @@ exec sleep 60
     if case == "normal" {
         file_cases::fake_browser(&tools, &home);
     }
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let cli = target.join("debug/collab").canonicalize().expect("build the CLI with cargo build --bin collab");
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "lifecycle::tests::opens_the_three_choices_and_starts_one_local_group", "--nocapture"])
         .env("COLLAB_DESKTOP_TEST_PROJECT", if case == "error" { project.join("missing") } else { project })
-        .env("COLLAB_DESKTOP_TEST_CLI", &cli)
+        .env("COLLAB_DESKTOP_TEST_CLI", cli)
         .env("COLLAB_DESKTOP_TEST_CASE", case)
         .env("COLLAB_DESKTOP_TEST_DIR", case_dir)
         .env("COLLAB_HOME", &home)
@@ -351,14 +361,7 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     page_shows(first, "first-only", &format!("!{}", visible("message from second window")));
 
     // WebKit's children close their inherited test pipes after the app returns.
-    let children = fs::read_dir("/proc/self/task")
-        .unwrap()
-        .filter_map(Result::ok)
-        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
-        .collect::<Vec<_>>()
-        .join(" ");
-    let web_processes = children.split_whitespace().filter(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.starts_with("WebKit")));
-    fs::write(case_dir.join("web-processes"), web_processes.collect::<Vec<_>>().join("\n")).unwrap();
+    fs::write(case_dir.join("web-processes"), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
     two.lock().control.clone().unwrap().stop();
     until(|| two.lock().phase == Phase::Stopped);
     second.close().unwrap();
@@ -366,6 +369,20 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     file_cases::check_own_file(first, "first window", 2);
     one.lock().control.clone().unwrap().stop();
     until(|| one.lock().phase == Phase::Stopped);
+}
+
+fn web_processes() -> Vec<u32> {
+    let children = fs::read_dir("/proc/self/task")
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok())
+        .collect::<Vec<_>>()
+        .join(" ");
+    children
+        .split_whitespace()
+        .filter(|pid| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.starts_with("WebKit")))
+        .map(|pid| pid.parse().unwrap())
+        .collect()
 }
 
 #[track_caller]
