@@ -1,0 +1,9 @@
+{
+  "mainBinaryName": "collab-desktop",
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "externalBin": ["target/macos/sidecars/collab"],
+    "macOS": { "signingIdentity": "-" }
+  }
+}

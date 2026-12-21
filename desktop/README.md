@@ -1,4 +1,6 @@
-# Collab Desktop (Linux)
+# Collab Desktop
+
+## Linux
 
 This crate builds separately from the CLI. Install the WebKitGTK 4.1 and GTK 3 development packages, `pkg-config`, and the Node.js, npm and Perl versions used by `web/build.sh`. The build embeds the same Web package from that script. It does not start a development server.
 
@@ -9,5 +11,16 @@ sh desktop/package.sh /tmp/collab-desktop.deb
 ```
 
 The current window does not attach to a project. The unsigned local package puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. It does not replace an installed `collab` command.
+
+## macOS local package
+
+Use the native Rust toolchain, Apple command-line tools, Node.js, npm and Perl. Install the bundler in a local directory and put it on `PATH`:
+
+```sh
+npm install --prefix "$PWD/desktop/target/bundler" --save-exact @tauri-apps/cli@2.12.6
+PATH="$PWD/desktop/target/bundler/node_modules/.bin:$PATH" sh desktop/package-macos.sh
+```
+
+The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an ad hoc signature for local use, not a distribution signature or notarization ticket. The bundle contains `Contents/MacOS/collab-desktop` and its private `Contents/MacOS/collab` CLI. To open a specific project and see startup errors, run `Collab.app/Contents/MacOS/collab-desktop PROJECT` from the bundle's parent directory.
 
 To compare build cost, use the same toolchain, pinned build CPUs and an empty `CARGO_TARGET_DIR` for each `time cargo build --release --locked` run. Repeat with `--manifest-path desktop/Cargo.toml` and a separate empty target for the desktop. Measure the warm CLI project check separately. Use `stat -c %s` for each release binary and the `.deb`.
