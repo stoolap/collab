@@ -5,7 +5,7 @@ import { join } from "node:path";
 export async function verifyAttachments({ url, root, dir, group, send, dom, key, click, until, shot, post, ask, read }) {
   const mainId = "dock.line.ed", replyId = "layer.inbox.foot", answerId = "dock.question.body.other";
   const field = id => `${root}?.querySelector('[data-id="${id}"]')`;
-  const text = id => dom(`${field(id)}?.querySelector('.sf-ed-text')?.textContent ?? ''`);
+  const text = id => dom(`${field(id)}?.querySelector('.cb-ed-text')?.textContent ?? ''`);
   const attached = id => until(`image in ${id}`, async () => (await text(id)).includes("[image image.png"));
   // Each upload is `attachments/<24 hex>/image.<kind>`; the mark shows only `image.png`, so the paths come from the posts.
   const saved = /[a-f0-9]{24}\/image\.(?:png|jpeg)/g;
@@ -27,7 +27,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   writeFileSync(secondFile, second);
   writeFileSync(thirdFile, third);
   await dom(`window.addEventListener('drop', event => {
-    const target = event.composedPath().find(node => node.matches?.('.sf-editor[data-id]'));
+    const target = event.composedPath().find(node => node.matches?.('.cb-editor[data-id]'));
     window.attachmentDrop = { files: event.dataTransfer.files.length, target: target?.dataset.id };
   }); null`);
   const drop = async (id, files, duringDrag) => {
@@ -88,7 +88,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await until("draft before dropping images", async () => (await text(mainId)).includes("Main attachment message"));
   // A long draft raises the dock. One insert is a key per character, more than the program's
   // queue holds at once: the whole draft arrives and the connection stays (#2146).
-  const dockHeight = () => dom(`${root}.querySelector('.sf-dock').getBoundingClientRect().height`);
+  const dockHeight = () => dom(`${root}.querySelector('.cb-dock').getBoundingClientRect().height`);
   const shortDock = await dockHeight();
   const long = "with a long draft that wraps over several lines on a narrow screen ";
   await send("Input.insertText", { text: long });
@@ -98,14 +98,14 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   assert((await text(mainId)).endsWith(long), "the program kept the whole long draft");
   assert(await dom("document.querySelector('#status').offsetParent === null"), "the page is still connected");
   assert((await dockHeight()) > shortDock + 20, "the long draft raises the dock");
-  const dark = () => until("dark attachment view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'dark'`));
+  const dark = () => until("dark attachment view", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === 'dark'`));
   await drop(mainId, [fixture, invalid, secondFile], async () => {
     await shot("attachment-drag-light");
     await theme("dark");
     await dark();
     await shot("attachment-drag-dark");
     await theme("light");
-    await until("light attachment view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'light'`));
+    await until("light attachment view", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === 'light'`));
   });
   await key("Enter", 13);
   assert.match(await notice(), /Wait for the image to finish uploading/);
@@ -120,13 +120,13 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   // The notice stays above the dock: the composer, Send and Stop remain uncovered.
   const noticeClear = () => dom(`(() => {
     const note = document.querySelector('#notice').getBoundingClientRect();
-    const dock = ${root}.querySelector('.sf-dock').getBoundingClientRect();
+    const dock = ${root}.querySelector('.cb-dock').getBoundingClientRect();
     return !document.querySelector('#notice').hidden && note.top >= 0 && note.bottom <= dock.top;
   })()`);
   // The notice moves before the next paint; a check in the same frame as the draft's new line would see the old place.
   await until("notice stays above the dock at 360px", noticeClear, 1000).catch(async error => {
     throw new Error(`${error.message}: ${await dom(`JSON.stringify({ note: document.querySelector('#notice').getBoundingClientRect(),
-      docks: [...${root}.querySelectorAll('.sf-dock')].map(dock => dock.getBoundingClientRect()), height: innerHeight })`)}`);
+      docks: [...${root}.querySelectorAll('.cb-dock')].map(dock => dock.getBoundingClientRect()), height: innerHeight })`)}`);
   });
   await shot("attachment-two-and-reject-light");
   await theme("dark");
@@ -136,7 +136,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await until("notice stays above the dock at 1100px", noticeClear);
   await shot("attachment-two-and-reject-dark-1100");
   await theme("light");
-  await until("light 1100 attachments", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'light'`));
+  await until("light 1100 attachments", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === 'light'`));
   await shot("attachment-two-and-reject-light-1100");
   await dimensions(360, 740);
   await theme("dark");
@@ -144,7 +144,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await until("refusal notice expires", () => dom("document.querySelector('#notice').hidden"));
   await shot("attachment-two-dark");
   await theme("light");
-  await until("light attachments", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'light'`));
+  await until("light attachments", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === 'light'`));
   await shot("attachment-two-light");
   assert.match(draft, /\[image image\.png\] \[image image\.png #2\] $/, "two image marks stay apart");
   // Two different images share a name. Deleting the second mark and adding a third image sends the first and third files.
@@ -181,29 +181,29 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await until("refusal in Messages", async () => /broken\.png: Could not decode/.test(await notice()));
   assert(await dom(`(() => {
     const note = document.querySelector('#notice').getBoundingClientRect();
-    return [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')].every(part => note.bottom <= part.getBoundingClientRect().top);
+    return [...${root}.querySelectorAll('.cb-dock, .cb-ov-foot')].every(part => note.bottom <= part.getBoundingClientRect().top);
   })()`), "notice stays above the open panel's reply and the dock");
   await shot("attachment-reject-in-messages");
   // A panel without a foot: the notice keeps clear of the focused field itself, measured on its drawn box.
-  const foot = `${root}.querySelector('.sf-ov-foot')`;
-  await dom(`${foot}.classList.replace('sf-ov-foot', 'test-no-foot')`);
+  const foot = `${root}.querySelector('.cb-ov-foot')`;
+  await dom(`${foot}.classList.replace('cb-ov-foot', 'test-no-foot')`);
   await until("notice hides", () => dom("document.querySelector('#notice').hidden"), 8000);
   await drop(replyId, [invalid]);
   await until("notice clears the focused reply field", () => dom(`(() => {
     const note = document.querySelector('#notice'), box = note.getBoundingClientRect();
-    const focused = ${root}.querySelector('.sf-editor.focused').getBoundingClientRect();
+    const focused = ${root}.querySelector('.cb-editor.focused').getBoundingClientRect();
     return !note.hidden && box.top >= 0 && (box.bottom <= focused.top || box.top >= focused.bottom);
   })()`), 1000);
-  await dom(`${root}.querySelector('.test-no-foot')?.classList.replace('test-no-foot', 'sf-ov-foot')`);
+  await dom(`${root}.querySelector('.test-no-foot')?.classList.replace('test-no-foot', 'cb-ov-foot')`);
   // In a short window the notice still covers neither the reply nor the dock.
   await dimensions(1120, 300);
   await until("notice at the top edge of a short window", () => dom(`(() => {
     const note = document.querySelector('#notice').getBoundingClientRect();
-    return !document.querySelector('#notice').hidden && note.top >= 0 && [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')]
+    return !document.querySelector('#notice').hidden && note.top >= 0 && [...${root}.querySelectorAll('.cb-dock, .cb-ov-foot')]
       .every(part => { const box = part.getBoundingClientRect(); return note.bottom <= box.top || note.top >= box.bottom; });
   })()`), 1000).catch(async error => {
     throw new Error(`${error.message}: ${await dom(`JSON.stringify({ note: document.querySelector('#notice').getBoundingClientRect(),
-      parts: [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')].map(part => part.getBoundingClientRect()) })`)}`);
+      parts: [...${root}.querySelectorAll('.cb-dock, .cb-ov-foot')].map(part => part.getBoundingClientRect()) })`)}`);
   });
   await shot("attachment-reject-short-window");
   await dimensions(1120, 700);
@@ -282,7 +282,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
         const box = ${field(mainId)}; let start;
         box.getRootNode().addEventListener('input', () => { start = performance.now(); }, { capture: true, once: true });
         const observer = new MutationObserver(() => {
-          if (start === undefined || !box.querySelector('.sf-ed-text')?.textContent.includes(${JSON.stringify(token)})) return;
+          if (start === undefined || !box.querySelector('.cb-ed-text')?.textContent.includes(${JSON.stringify(token)})) return;
           observer.disconnect();
           requestAnimationFrame(() => requestAnimationFrame(() => resolve(performance.now() - start)));
         });
@@ -332,7 +332,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await send("Input.insertText", { text: "@ann web smoke: permission" });
   await until("permission fixture in the composer", async () => (await text(mainId)).includes("web smoke: permission"));
   await key("Enter", 13);
-  const stop = `${root}.querySelector('[data-role="omp.composer.stop"]')`;
+  const stop = `${root}.querySelector('[data-role="collab.view.composer.stop"]')`;
   await until("Stop while the fixture member works", () => dom(`Boolean(${stop})`));
   await click(field(mainId));
   await send("Input.insertText", { text: "Keep this draft" });

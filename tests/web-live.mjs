@@ -137,7 +137,7 @@ async function enter(text) {
 async function checkField() {
   const field = id => `${root}?.querySelector('[data-id="${id}"]')`;
   const command = field("dock.project-check.body.command"), composer = field("dock.line.ed");
-  const text = node => dom(`${node}?.querySelector('.sf-ed-text')?.textContent ?? null`);
+  const text = node => dom(`${node}?.querySelector('.cb-ed-text')?.textContent ?? null`);
   const focused = node => dom(`Boolean(${node}?.classList.contains('focused'))`);
   await enter("/check");
   await until("/check gives the command the keys", () => focused(command));
@@ -183,19 +183,19 @@ async function pair(address, code) {
 }
 async function verifyFonts() {
   const typography = await dom(`(async () => {
-    const reader = ${root}.querySelector('.sf-reader');
+    const reader = ${root}.querySelector('.cb-reader');
     const sample = document.createElement('div');
     sample.style.display = 'none';
-    sample.innerHTML = '<div class="sf-code sf-output">│─</div><div class="sf-diff sf-output">diff</div>'
-      + '<div class="sf-ansi sf-output">output</div><span class="sf-t-code">inline</span>'
-      + '<div class="sf-md"><h1>Title</h1><h2>Subtitle</h2><h3>Heading</h3><p>ğüşöçıİĞŞ <strong>bold</strong> <code>code</code></p>'
+    sample.innerHTML = '<div class="cb-code cb-output">│─</div><div class="cb-diff cb-output">diff</div>'
+      + '<div class="cb-ansi cb-output">output</div><span class="cb-t-code">inline</span>'
+      + '<div class="cb-md"><h1>Title</h1><h2>Subtitle</h2><h3>Heading</h3><p>ğüşöçıİĞŞ <strong>bold</strong> <code>code</code></p>'
       + '<div class="code-head"><button>Copy</button></div></div>';
     reader.append(sample);
     const rule = node => {
       const { fontFamily, fontSize, fontWeight, lineHeight } = getComputedStyle(node);
       return [fontFamily, fontSize, fontWeight, lineHeight];
     };
-    const styles = Array.from(sample.querySelectorAll('.sf-code, .sf-diff, .sf-ansi, h1, h2, h3, p, strong, code, button'), rule);
+    const styles = Array.from(sample.querySelectorAll('.cb-code, .cb-diff, .cb-ansi, h1, h2, h3, p, strong, code, button'), rule);
     const ui = rule(reader);
     sample.remove();
     await document.fonts.ready;
@@ -461,7 +461,7 @@ ${build}`);
 async function verifyProjectFolder() {
   const id = "dock.line.bar.extras.folder";
   const folder = `${root}?.querySelector('[data-id="${id}"]')`;
-  const rail = `${root}?.querySelector('.sf-rail')`;
+  const rail = `${root}?.querySelector('.cb-rail')`;
   assert.equal(nodes(`[data-id="${id}"]`).length, 0, "Tern inserts its own folder");
   for (const [width, theme] of [[768, "light"], [360, "light"], [360, "dark"]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -469,9 +469,9 @@ async function verifyProjectFolder() {
     const layout = await dom(`(async () => {
       for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
       const folder = ${folder};
-      const label = folder.querySelector('.sf-seg-t');
+      const label = folder.querySelector('.cb-seg-t');
       const bar = folder.closest('[data-id="dock.line.bar"]');
-      const action = bar.querySelector('[data-role="omp.composer.send"], [data-role="omp.composer.stop"]').getBoundingClientRect();
+      const action = bar.querySelector('[data-role="collab.view.composer.send"], [data-role="collab.view.composer.stop"]').getBoundingClientRect();
       const box = bar.getBoundingClientRect();
       const segments = [...folder.parentElement.children];
       const keys = elements => elements.map(node => node.dataset.id.split('.').at(-1));
@@ -542,11 +542,11 @@ async function verifyProjectFolder() {
   await dom(`${folder}.focus()`);
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 24, y: 65 });
   assert(await tooltipFits(folder), "The first tooltip fits when open");
-  assert.equal(await dom(`getComputedStyle(${rail}.querySelector('.sf-rail-brand b')).fontSize`), "16px");
+  assert.equal(await dom(`getComputedStyle(${rail}.querySelector('.cb-rail-brand b')).fontSize`), "16px");
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 380, y: 12 });
   await shot("web-rail-expanded-wordmark");
   await click(folder);
-  const panel = `${root}?.querySelector('.sf-file-sheet:not(.sf-sheet-exit) .sf-file-card')`;
+  const panel = `${root}?.querySelector('.cb-file-sheet:not(.cb-sheet-exit) .cb-file-card')`;
   const copy = `${panel}?.querySelector('button[aria-label="Copy project path"]')`;
   await until("the folder button opens Project files", () => dom(`Boolean(${copy}) && ${folder}.getAttribute('aria-expanded') === 'true' && !${panel}.getAnimations().some(a => a.pending || a.playState === 'running')`));
   assert(await dom(`${panel}.getBoundingClientRect().left >= ${rail}.getBoundingClientRect().right`), "The file tree opens beside the rail");
@@ -561,18 +561,18 @@ async function verifyProjectFolder() {
   const file = `${panel}?.querySelector('[role="treeitem"][title="example.rs"]')`;
   await until("Project files lists the source fixture", () => dom(`Boolean(${file})`));
   await click(file);
-  const code = `${root}?.querySelector('.sf-file-viewer .sf-code .sf-lt')`;
+  const code = `${root}?.querySelector('.cb-file-viewer .cb-code .cb-lt')`;
   await until("the source viewer renders code", () => dom(`${code}?.textContent === 'fn main() {}'`));
   assert.match(await dom(`getComputedStyle(${code}).fontFamily`), /^ui-monospace, SFMono-Regular, Menlo,/);
   await key("Escape", 27);
-  await until("the source viewer closes", () => dom(`!${root}?.querySelector('.sf-overlay:not(.sf-sheet-exit) .sf-file-viewer')`));
+  await until("the source viewer closes", () => dom(`!${root}?.querySelector('.cb-overlay:not(.cb-sheet-exit) .cb-file-viewer')`));
   await dom(`${panel}.querySelector('button[aria-label="Close project files"]').focus()`);
   await key("Escape", 27);
   await until("Project files closes", () => dom(`!${panel} && ${folder}.getAttribute('aria-expanded') === 'false'`));
   assert(await dom(`${root}.activeElement === ${folder}`), "Escape returns focus to the rail item");
   const columnAndPadding = await dom(`(() => {
-    const css = getComputedStyle(${root}.querySelector('.sf-reader'));
-    return parseFloat(css.getPropertyValue('--sf-reader-column')) + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
+    const css = getComputedStyle(${root}.querySelector('.cb-reader'));
+    return parseFloat(css.getPropertyValue('--cb-reader-column')) + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
   })()`);
   for (const [threshold, expected] of [[48 - 1, 0], [48, 48], [232 - 1, 48], [232, 232]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: columnAndPadding + threshold, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -589,8 +589,8 @@ async function verifyProjectFolder() {
 
 async function verifyRightPanelWidth(messages) {
   const inbox = `${root}?.querySelector('[data-id="layer.inbox"]')`;
-  const handle = `${inbox}?.querySelector('.sf-panel-resize')`;
-  const width = size => dom(`${inbox}?.querySelector('.sf-ov-card').offsetWidth === ${size}`);
+  const handle = `${inbox}?.querySelector('.cb-panel-resize')`;
+  const width = size => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === ${size}`);
   const desktop = { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false };
   await until("My Messages has its default width and resize handle", async () => await width(400) && await dom(`${handle}?.checkVisibility()`));
   assert(!nodes('.sf-panel-resize').length, "Tern does not get the resize handle");
@@ -611,7 +611,7 @@ async function verifyRightPanelWidth(messages) {
   await mouse("mousePressed", point.x);
   await mouse("mouseMoved", point.x - 150);
   await until("the card and the conversation move during a drag", async () => await width(550) &&
-    await dom(`${root}.querySelector('.sf-reader').style.getPropertyValue('--sf-reader-right') === '550px'`));
+    await dom(`${root}.querySelector('.cb-reader').style.getPropertyValue('--cb-reader-right') === '550px'`));
   await mouse("mouseReleased", point.x - 150);
   assert(await dom(`${inbox}.hasAttribute('data-beside') && ${composer}.textContent.includes(${JSON.stringify(draft)}) &&
     ${root}.activeElement.className === ${JSON.stringify(focus)} && document.getSelection().isCollapsed`), "Drag preserves panel, draft, focus and selection");
@@ -627,7 +627,7 @@ async function verifyRightPanelWidth(messages) {
   await send("Emulation.setDeviceMetricsOverride", desktop);
   await until("the drag preference survives a narrow window", () => width(550));
 
-  await dom(`${inbox}.querySelector('.sf-ov-end button').focus()`);
+  await dom(`${inbox}.querySelector('.cb-ov-end button').focus()`);
   await key("Tab", 9, 8); // Shift+Tab from the first header control to the handle.
   assert(await dom(`${root}.activeElement === ${handle} && ${handle}.getAttribute('aria-valuenow') === '550'`));
   await key("ArrowLeft", 37);
@@ -644,11 +644,11 @@ async function verifyRightPanelWidth(messages) {
   await until("End keeps the conversation beside the widest panel", async () => await width(652) && await dom(`${inbox}.hasAttribute('data-beside')`));
   await key("Escape", 27);
   await until("Escape closes My Messages from the handle", () => dom(`!${inbox}`));
-  assert(await dom(`${root}.activeElement === ${messages} || ${root}.activeElement?.matches('.sf-ime')`), "Escape returns focus to the opener or composer");
+  assert(await dom(`${root}.activeElement === ${messages} || ${root}.activeElement?.matches('.cb-ime')`), "Escape returns focus to the opener or composer");
 
   await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
   const tasks = `${root}?.querySelector('[data-id="layer.board"]')`;
-  await until("Tasks has an independent width", () => dom(`${tasks}?.querySelector('.sf-ov-card').offsetWidth === 400`));
+  await until("Tasks has an independent width", () => dom(`${tasks}?.querySelector('.cb-ov-card').offsetWidth === 400`));
   await key("Escape", 27);
   await until("Tasks closes", () => dom(`!${tasks}`));
   await click(messages);
@@ -674,14 +674,14 @@ async function manualUpdates(baseline, live) {
   await pair(url, code.replace(" ", ""));
   if (thoughtOnly) {
     request(collab, ["say", "@ann", "web smoke: thought"]);
-    const thought = (text, live) => dom(`Array.from(${root}.querySelectorAll('.sf-section[data-chat-part="thought"]')).some(section => {
-      const body = section.querySelector('.sf-section-body');
+    const thought = (text, live) => dom(`Array.from(${root}.querySelectorAll('.cb-section[data-chat-part="thought"]')).some(section => {
+      const body = section.querySelector('.cb-section-body');
       return section.hasAttribute('data-live') === ${live} && body.textContent.includes(${JSON.stringify(text)}) && body.getBoundingClientRect().height > 0;
     })`);
     await until("the first thought chunk is visible before the provider finishes", () => thought("First thought chunk.", true));
     await shot("thought-live-light");
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
-    await until("dark thought view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'dark'`));
+    await until("dark thought view", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === 'dark'`));
     await shot("thought-live-dark");
     writeFileSync(join(home, "finish-thought"), "");
     await until("the thought remains open after the answer", async () => await has("Reply after thought.") && await thought("Settled thought.", false));
@@ -715,29 +715,29 @@ async function manualUpdates(baseline, live) {
     await send("Input.dispatchKeyEvent", { type, key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
   }
   const tasks = `${root}?.querySelector('[data-id="layer.board"]')`;
-  await until("Tasks opens beside the browser composer", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.sf-surface').dataset.sheet === 'beside'`));
+  await until("Tasks opens beside the browser composer", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.cb-surface').dataset.sheet === 'beside'`));
   await click(`${root}?.querySelector('[data-id="dock.line.ed"]')`);
   await send("Input.insertText", { text: "@ann web smoke: permission" });
   await until("the browser can type with Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('[data-id="dock.line.ed"]').textContent.includes('web smoke: permission')`));
   await key("Enter", 13);
-  await until("the sent message leaves Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.sf-main-viewport').textContent.includes('web smoke: permission')`));
+  await until("the sent message leaves Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.cb-main-viewport').textContent.includes('web smoke: permission')`));
   // Narrow, Tasks covers the dock from the top of the surface to its bottom, as in Tern.
   await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
   await until("Tasks covers the narrow browser's permission and composer", () => dom(`(() => {
-    const card = ${tasks}?.querySelector('.sf-ov-card')?.getBoundingClientRect();
-    const layer = ${root}.querySelector('.sf-layer').getBoundingClientRect();
-    return Boolean(card && !${root}.querySelector('.sf-surface').dataset.sheet && ${root}.querySelector('.sf-tool-ask-btn')) &&
+    const card = ${tasks}?.querySelector('.cb-ov-card')?.getBoundingClientRect();
+    const layer = ${root}.querySelector('.cb-layer').getBoundingClientRect();
+    return Boolean(card && !${root}.querySelector('.cb-surface').dataset.sheet && ${root}.querySelector('.cb-tool-ask-btn')) &&
       Math.abs(card.top - layer.top) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1;
   })()`));
   await shot("web-tasks-and-permission");
   await key("Escape", 27);
   await until("Escape closes Tasks first", () => dom(`!${tasks}`));
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
-  await until("browser permission", () => dom(`${root}?.querySelector('.sf-tool-ask-btn')?.textContent.includes('Deny')`));
+  await until("browser permission", () => dom(`${root}?.querySelector('.cb-tool-ask-btn')?.textContent.includes('Deny')`));
   await until("Tern permission", () => nodes(".sf-tool-ask-btn").some(node => node.text === "Deny"));
   ctl("shot", "tern-permission");
   await shot("web-permission");
-  await click(`[...${root}.querySelectorAll('.sf-tool-ask-btn')].find(b => b.textContent.trim() === 'Deny')`);
+  await click(`[...${root}.querySelectorAll('.cb-tool-ask-btn')].find(b => b.textContent.trim() === 'Deny')`);
   await until("browser permission result", () => has("Web smoke: permission denied."));
   await until("Tern permission cleared", () => !nodes(".sf-tool-ask-btn").length);
   await until("Tern has the same reply", () => ternText().includes("Web smoke: permission denied."));
@@ -760,22 +760,22 @@ async function manualUpdates(baseline, live) {
   assert.equal(nodes('[data-role="collab.web.code"]').length, 0);
   assert.equal(inviteInBrowser, false, "The pairing code role must never enter the browser stream");
 
-  const help = `${root}?.querySelector('.sf-rail [data-id="dock.line.bar.extras.keys"]')`;
+  const help = `${root}?.querySelector('.cb-rail [data-id="dock.line.bar.extras.keys"]')`;
   await dom(`${help}.focus()`);
   await key("Enter", 13);
-  await until("browser Help panel", () => dom(`Boolean(${root}?.querySelector('[data-role="omp.overlay.hotkeys"]'))`));
+  await until("browser Help panel", () => dom(`Boolean(${root}?.querySelector('[data-role="collab.view.overlay.hotkeys"]'))`));
   await until("Tern mirrors the Help panel", () => nodes('[data-role="omp.overlay.hotkeys"]').length);
   await key("Escape", 27);
-  await until("Help panel closed", () => dom(`!${root}?.querySelector('[data-role="omp.overlay.hotkeys"]')`));
+  await until("Help panel closed", () => dom(`!${root}?.querySelector('[data-role="collab.view.overlay.hotkeys"]')`));
   assert(await dom(`${root}.activeElement === ${help}`), "Escape returns to the Help rail item");
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-  const messages = `${root}?.querySelector('.sf-rail [data-id="dock.line.bar.extras.unread"]')`;
-  const inbox = `${root}?.querySelector('.sf-overlay.side-right[data-id="layer.inbox"][data-beside]')`;
+  const messages = `${root}?.querySelector('.cb-rail [data-id="dock.line.bar.extras.unread"]')`;
+  const inbox = `${root}?.querySelector('.cb-overlay.side-right[data-id="layer.inbox"][data-beside]')`;
   await click(messages);
   await until("My messages opens beside the conversation", () => dom(`Boolean(${inbox})`));
   for (const scheme of ["light", "dark"]) {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
-    const fills = await dom(`[${root}.querySelector('.sf-rail'), ${inbox}.querySelector('.sf-ov-card')].map(node => getComputedStyle(node).backgroundColor)`);
+    const fills = await dom(`[${root}.querySelector('.cb-rail'), ${inbox}.querySelector('.cb-ov-card')].map(node => getComputedStyle(node).backgroundColor)`);
     assert.equal(fills[0], fills[1], `Rail matches the docked panel in ${scheme} theme`);
     await shot(`web-rail-and-messages-${scheme}`);
   }
@@ -817,16 +817,16 @@ async function manualUpdates(baseline, live) {
   writeFileSync(installedPage, goodPage);
   ctl("key", "Escape");
 
-  await click(`${root}?.querySelector('.sf-rail button[aria-label="Expand toolbar"]')`);
+  await click(`${root}?.querySelector('.cb-rail button[aria-label="Expand toolbar"]')`);
   const beforeReload = await dom("performance.timeOrigin");
   await send("Page.reload");
   await until("reloaded conversation", async () => (await dom("performance.timeOrigin")) > beforeReload && await has("Web smoke: permission denied."));
-  await until("rail preference is kept on reload", () => dom(`${root}?.querySelector('.sf-rail[data-expanded]')?.offsetWidth === 232`));
+  await until("rail preference is kept on reload", () => dom(`${root}?.querySelector('.cb-rail[data-expanded]')?.offsetWidth === 232`));
   await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
   await click(messages);
-  await until("the restored panel width clamps beside the expanded rail", () => dom(`${inbox}?.querySelector('.sf-ov-card').offsetWidth === 468`));
-  await click(`${root}?.querySelector('.sf-rail button[aria-label="Collapse toolbar"]')`);
-  await until("the saved width survives reload and clamping", () => dom(`${inbox}?.querySelector('.sf-ov-card').offsetWidth === 652`));
+  await until("the restored panel width clamps beside the expanded rail", () => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === 468`));
+  await click(`${root}?.querySelector('.cb-rail button[aria-label="Collapse toolbar"]')`);
+  await until("the saved width survives reload and clamping", () => dom(`${inbox}?.querySelector('.cb-ov-card').offsetWidth === 652`));
   await key("Escape", 27);
   await until("My Messages closes after reload", () => dom(`!${inbox}`));
   const before = disconnects;
