@@ -251,19 +251,26 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     if (shots) await capture(`a2-trail-states-${width}-${dark ? "dark" : "light"}`);
   }
   const runRing = '.cb-work-head-line > .cb-work-ring';
+  const stepRing = '.cb-step-state > .cb-work-ring';
   await draw([read, command]);
-  assert.deepEqual(await evaluate(`(() => {
-    const ring = ${root}.querySelector('${runRing}[data-running]');
+  const ringInfo = selector => evaluate(`(() => {
+    const ring = ${root}.querySelector('${selector}[data-running]');
     const animation = ring.getAnimations()[0];
-    const timing = animation.effect.getTiming();
+    const dots = getComputedStyle(ring, '::before');
     return [ring.offsetWidth, ring.offsetHeight, ring.childElementCount,
-      getComputedStyle(ring, '::before').boxShadow.match(/ 0px 0px(?=,|$)/g).length,
-      timing.duration, getComputedStyle(ring).animationTimingFunction];
-  })()`), [14, 14, 0, 8, 800, "steps(8)"]);
+      dots.width, dots.boxShadow.match(/ 0px 0px(?=,|$)/g)?.length,
+      animation.effect.getTiming().duration, getComputedStyle(ring).animationTimingFunction,
+      Object.keys(animation.effect.getKeyframes().at(-1)).filter(key => !['offset', 'computedOffset', 'easing', 'composite'].includes(key))];
+  })()`);
+  for (const [selector, size, dot] of [[runRing, 14, "2px"], [stepRing, 10, "1.5px"]]) {
+    assert.deepEqual(await ringInfo(selector), [size, size, 0, dot, 8, 800, "steps(8)", ["transform"]]);
+  }
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   try {
     await draw([read, command]);
-    assert.equal(await query(`${runRing}[data-running]`, "getAnimations().length"), 0);
+    for (const selector of [runRing, stepRing]) {
+      assert.equal(await query(`${selector}[data-running]`, "getAnimations().length"), 0);
+    }
     await draw([read, timedCommand]);
     assert.equal(await query(runRing, "getAnimations().length"), 0);
   } finally { await send("Emulation.setEmulatedMedia", { features: [] }); }
