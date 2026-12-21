@@ -167,7 +167,7 @@ fn work(transport: &Transport, index: usize) {
         let live = |current: &crate::transport::Current| current.live(stamp.page) && current.files.slots[index].current == Some(stamp);
         let active = || live(&transport.lock());
         let commit = |from: &Path, to: &Path| {
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             fixture::pause(FileOperation::Save, false);
             let current = transport.lock();
             if !live(&current) {
@@ -176,7 +176,7 @@ fn work(transport: &Transport, index: usize) {
             fs::rename(from, to)
         };
         let finish_upload = || {
-            #[cfg(test)]
+            #[cfg(all(test, target_os = "linux"))]
             fixture::pause(FileOperation::Upload, false);
             let mut current = transport.lock();
             if !live(&current) {
@@ -185,7 +185,7 @@ fn work(transport: &Transport, index: usize) {
             current.files.slots[index].current = None;
             true
         };
-        #[cfg(test)]
+        #[cfg(all(test, target_os = "linux"))]
         fixture::pause(operation, true);
         let result = service.request(operation, body, active, commit, finish_upload);
         let mut current = transport.lock();
@@ -262,7 +262,7 @@ pub(crate) fn open_external(window: WebviewWindow, id: u64, url: &str) -> Result
     result
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) mod fixture {
     use std::sync::Mutex;
     use std::sync::mpsc::{Receiver, Sender, channel};

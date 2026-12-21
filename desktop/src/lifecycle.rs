@@ -8,18 +8,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use collab::agents::Options;
+use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
 use collab::platform::{
     paths::{Paths, person},
     run::Run,
 };
 use collab::runtime::hub::valid_name;
-use collab::app::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
 #[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
 use crate::startup::{Answers, Question, View};
@@ -179,7 +179,7 @@ impl Lifecycle {
         if open && choice == DialogChoice::Force && state.phase == Phase::Stopping && state.stopped.is_none() { state.control.clone() } else { None }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub fn open(&self, window: &WebviewWindow, project: io::Result<Option<PathBuf>>) {
         self.open_paths(window, project.and_then(|project| project.as_deref().map(resolve).transpose()));
     }
@@ -607,5 +607,7 @@ pub fn prepare_runtime() -> io::Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
+#[cfg(test)]
+mod unit_tests;
