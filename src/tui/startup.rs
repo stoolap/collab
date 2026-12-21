@@ -446,7 +446,10 @@ pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Resu
                 }
             };
             let ev = match e {
-                TermEvent::Key(k) if k.kind != KeyEventKind::Release => Ev::Key(k),
+                TermEvent::Key(k) => match terminal_input::terminal_key(k) {
+                    Some(key) => Ev::Key(key),
+                    None => continue,
+                },
                 TermEvent::Paste(s) => Ev::Paste(s),
                 TermEvent::Resize(..) => Ev::TerminalResize,
                 TermEvent::Mouse(m) => match m.kind {

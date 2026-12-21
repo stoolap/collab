@@ -15,9 +15,10 @@
 //! The line the user writes on: a small text editor with a cursor, several
 //! lines, and wrapping to the screen's width.
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use unicode_width::UnicodeWidthStr;
+
+use super::key::{KeyCode, KeyEvent, KeyModifiers};
 
 #[derive(Clone, Default)]
 pub struct Prompt {
@@ -382,8 +383,7 @@ pub(super) fn typed(m: KeyModifiers) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Prompt;
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use super::{KeyCode, KeyEvent, KeyModifiers, Prompt};
 
     #[test]
     fn ctrl_alt_types_over_a_selection_only_in_a_field() {

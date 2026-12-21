@@ -296,7 +296,7 @@ fn picked(app: &App) -> usize {
 
 #[test]
 fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::tui::key::{KeyCode, KeyEvent, KeyModifiers};
     for tern in [true, false] {
         let (mut app, [plan, review, _]) = waiting_scene(2);
         app.tern = tern;
@@ -330,7 +330,7 @@ fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
 
 #[test]
 fn the_pick_and_enter_stay_on_the_last_row_when_the_list_shrinks_under_it() {
-    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::tui::key::{KeyCode, KeyEvent, KeyModifiers};
     for (tern, then) in [(true, KeyCode::Enter), (true, KeyCode::Up), (false, KeyCode::Enter), (false, KeyCode::Up)] {
         let (mut app, [plan, ..]) = waiting_scene(2);
         app.tern = tern;

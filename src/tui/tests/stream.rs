@@ -19,7 +19,7 @@ fn batched_terminal_selection_starts_in_the_last_drawn_stream() {
             Some((line[..at].chars().count() as u16, y))
         })
         .expect("the command is on screen");
-    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: y, modifiers: KeyModifiers::NONE });
+    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: y, modifiers: event::KeyModifiers::NONE });
     let (tx, rx) = mpsc::channel();
     tx.send(mouse(MouseEventKind::Down(Left), x)).unwrap();
     tx.send(mouse(MouseEventKind::Drag(Left), x + 2)).unwrap();
@@ -65,7 +65,7 @@ fn terminal_selection_copies_rails_and_table_cells_without_decoration() {
         let row = (0..buf.area.height)
             .find(|&y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().contains(visible))
             .expect("the text is visible");
-        let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+        let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row, modifiers: event::KeyModifiers::NONE });
         app.handle_drawn(mouse(MouseEventKind::Down(Left), 0));
         app.handle_drawn(mouse(MouseEventKind::Drag(Left), 60));
         app.handle_drawn(mouse(MouseEventKind::Up(Left), 60));

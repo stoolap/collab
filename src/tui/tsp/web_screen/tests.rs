@@ -250,7 +250,7 @@ fn paper_kite_live_scene() {
     }
 
     // My messages by keys from an empty composer: ↓ picks the second row, Enter opens it, Esc goes back to the list.
-    use crossterm::event::{KeyCode, KeyEvent};
+    use crate::tui::key::{KeyCode, KeyEvent};
     let (mut app, now) = paper_kite_scene(true);
     app.posted(crate::runtime::hub::Posted {
         id: 901,

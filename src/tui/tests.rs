@@ -95,7 +95,7 @@ fn selection_frame_cost() {
     term.draw(|f| app.draw(f)).unwrap();
     if std::env::var_os("COLLAB_BENCH_DRAG").is_some() {
         for (kind, row, column) in [(MouseEventKind::Down(Left), 5, 20), (MouseEventKind::Drag(Left), 12, 55)] {
-            app.handle_drawn(Ev::Mouse(MouseEvent { kind, row, column, modifiers: KeyModifiers::NONE }));
+            app.handle_drawn(Ev::Mouse(MouseEvent { kind, row, column, modifiers: event::KeyModifiers::NONE }));
         }
         term.draw(|f| app.draw(f)).unwrap();
     }

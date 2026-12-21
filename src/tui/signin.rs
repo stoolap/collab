@@ -22,8 +22,7 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-
+use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::prompt::typed;
 use crate::harness::sign_in::{BadAddress, PastedAddress, SignInEvent, unwrapped};
 use crate::runtime::member::sign_in::{Need, Provider};

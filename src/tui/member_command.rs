@@ -104,7 +104,7 @@ impl App {
                     self.panel = None;
                     self.member_command = None;
                 }
-                KeyCode::Enter if key.kind == KeyEventKind::Press => {
+                KeyCode::Enter if !key.repeat => {
                     if let Some(pick) = self.member_command.take() {
                         self.panel = None;
                         if let Some(name) = pick.names.get(usize::from(at)) {

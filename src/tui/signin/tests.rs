@@ -140,7 +140,7 @@ fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
     let (x, row) = frame.lines().enumerate().find_map(|(y, line)| line.find(API_MASK).map(|x| (line[..x].chars().count() as u16, y as u16))).unwrap();
     use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind};
     for (kind, column) in [(MouseEventKind::Down(Left), x), (MouseEventKind::Drag(Left), x + 7), (MouseEventKind::Up(Left), x + 7)] {
-        selection.mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+        selection.mouse(MouseEvent { kind, column, row, modifiers: crossterm::event::KeyModifiers::NONE });
     }
     assert_eq!(selection.text().as_deref(), Some(API_MASK));
 

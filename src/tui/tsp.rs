@@ -21,10 +21,10 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tern_sdk::ui::{self, Side, Span, Tone, View};
 use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::Event, wire::RevealAt, wire::feature};
 
+use super::key::{KeyCode, KeyEvent, KeyModifiers};
 use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, screen_activity, setup, stale};
 use crate::agents::{Agent, Status, ToolStyle};
 use crate::runtime::member::{Job, sign_in::Provider};
@@ -237,7 +237,7 @@ impl State {
     }
 }
 
-pub(super) fn key_event(k: &tern_sdk::Key) -> Option<crossterm::event::KeyEvent> {
+pub(super) fn key_event(k: &tern_sdk::Key) -> Option<KeyEvent> {
     text::key_event(k)
 }
 
@@ -249,10 +249,29 @@ pub(super) fn keyed<M>(label: impl Into<String>, key: KeyEvent) -> ui::Button<M>
         caps.push("ctrl".to_owned());
     }
     caps.push(match key.code {
-        KeyCode::Esc => "esc".to_owned(),
         // as the terminal writes it: (C), Ctrl+D
         KeyCode::Char(c) => c.to_uppercase().to_string(),
-        code => code.to_string().to_lowercase(),
+        code => match code {
+            KeyCode::Enter if std::env::consts::OS == "macos" => "return",
+            KeyCode::Enter => "enter",
+            KeyCode::Backspace if std::env::consts::OS == "macos" => "delete",
+            KeyCode::Backspace => "backspace",
+            KeyCode::Delete if std::env::consts::OS == "macos" => "fwd del",
+            KeyCode::Delete => "del",
+            KeyCode::Left => "left",
+            KeyCode::Right => "right",
+            KeyCode::Up => "up",
+            KeyCode::Down => "down",
+            KeyCode::Home => "home",
+            KeyCode::End => "end",
+            KeyCode::PageUp => "page up",
+            KeyCode::PageDown => "page down",
+            KeyCode::Tab => "tab",
+            KeyCode::BackTab => "back tab",
+            KeyCode::Esc => "esc",
+            KeyCode::Char(_) | KeyCode::Other => return ui::button(label),
+        }
+        .to_owned(),
     });
     ui::button(label).keys(caps)
 }

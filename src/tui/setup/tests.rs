@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn setup_releases_only_a_click_and_preserves_shift_bypass() {
-    use event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
+    use event::{KeyModifiers, MouseButton::Left, MouseEvent, MouseEventKind::*};
     let mut step = Step::Routes;
     let mut pointer = mouse::Mouse::default();
     let route = Action::Open(Row::Claude);
@@ -187,10 +187,9 @@ fn enter_or_a_letter_held_or_typed_ahead_starts_nothing() {
 
 #[test]
 fn each_key_does_what_its_row_or_button_says() {
-    let key = |c| event::KeyEvent::new(c, KeyModifiers::NONE);
+    let key = KeyEvent::from;
     let error = || Step::Error(Retry::Models(Catalog::Provider(Provider::Codex)), "HTTP 403".into());
-    let mut pairs: Vec<(Step, event::KeyEvent, Action)> =
-        two_ready().iter().map(|r| (Step::Routes, letter(r.row().letter()), Action::Typed(r.row()))).collect();
+    let mut pairs: Vec<(Step, KeyEvent, Action)> = two_ready().iter().map(|r| (Step::Routes, letter(r.row().letter()), Action::Typed(r.row()))).collect();
     pairs.extend([
         (Step::Routes, letter('R'), Action::Recheck),
         (Step::Routes, key(KeyCode::Char('R')), Action::Recheck),

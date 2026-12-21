@@ -708,10 +708,10 @@ mod tests {
         let panel = app.web_tasks_panel(&board).to_json();
         assert_eq!(panel["c"][0]["p"]["selected"], id);
         assert_eq!(panel["c"][0]["p"]["detail"]["row"]["state"], "dropped");
-        app.tern_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc));
+        app.tern_key(KeyCode::Esc.into());
         assert!(matches!(app.panel, Some((Panel::Tasks, _))));
         assert_eq!(app.surface.task_detail, None);
-        app.tern_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc));
+        app.tern_key(KeyCode::Esc.into());
         assert!(app.panel.is_none());
     }
 

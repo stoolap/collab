@@ -3261,7 +3261,7 @@ fn task_waits_answer_the_old_question_from_both_inboxes() {
         if tern {
             app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::Read));
         } else {
-            app.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Enter));
+            app.key(KeyCode::Enter.into());
         }
         assert_eq!(app.replying().map(|e| e.post), Some(question));
         app.submit_text("Please move the check down.", true);

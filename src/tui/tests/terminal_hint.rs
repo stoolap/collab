@@ -17,7 +17,7 @@ fn escape_clears_the_selection_before_it_closes_a_panel() {
     })
     .unwrap();
     for (kind, column) in [(MouseEventKind::Down(Left), 0), (MouseEventKind::Drag(Left), 2), (MouseEventKind::Up(Left), 2)] {
-        app.handle_drawn(Ev::Mouse(MouseEvent { kind, column, row: 0, modifiers: KeyModifiers::NONE }));
+        app.handle_drawn(Ev::Mouse(MouseEvent { kind, column, row: 0, modifiers: event::KeyModifiers::NONE }));
     }
     let mut terminal = Vec::new();
     app.write_selection(&mut terminal);
@@ -150,6 +150,7 @@ fn tern_has_no_terminal_hints() {
 
 #[test]
 fn input_reader_sends_left_gestures_and_wheel() {
+    use event::KeyModifiers;
     let mouse = |kind, modifiers| TermEvent::Mouse(MouseEvent { kind, column: 3, row: 2, modifiers });
     let left = MouseEventKind::Drag(MouseButton::Left);
     let plain = KeyModifiers::NONE;
@@ -187,7 +188,7 @@ fn a_drag_does_not_click_but_releasing_inside_the_same_button_does() {
     use tsp::Msg::Keys;
     let mut app = app();
     let hit = |y, target| (Rect::new(3, y, 8, 1), target);
-    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: 2, modifiers: KeyModifiers::NONE });
+    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: 2, modifiers: event::KeyModifiers::NONE });
     let down = MouseEventKind::Down(MouseButton::Left);
     let drag = MouseEventKind::Drag(MouseButton::Left);
     let up = MouseEventKind::Up(MouseButton::Left);
@@ -222,7 +223,7 @@ fn release_answers_the_pressed_permission_not_the_one_that_moved_under_it() {
     let serial = app.ask_serial().unwrap();
     let old = Rect::new(3, 2, 8, 1);
     let moved = Rect::new(3, 3, 8, 1);
-    let press = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row: 2, modifiers: KeyModifiers::NONE };
+    let press = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row: 2, modifiers: event::KeyModifiers::NONE };
     let release = MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), ..press };
     *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, true, false))];
     assert!(!app.handle_drawn(Ev::Mouse(press)));

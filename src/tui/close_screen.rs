@@ -231,7 +231,7 @@ impl App {
         }
         if k.code == KeyCode::Esc {
             self.close_screen.confirming = false;
-        } else if k.kind == KeyEventKind::Press && k.code == KeyCode::Char('d') && k.modifiers.contains(KeyModifiers::CONTROL) {
+        } else if !k.repeat && k.code == KeyCode::Char('d') && k.modifiers.contains(KeyModifiers::CONTROL) {
             self.close_screen.confirming = false;
             self.close_screen.confirmed = true;
             self.quit = true;

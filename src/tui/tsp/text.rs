@@ -494,7 +494,7 @@ pub(in crate::tui) fn measure(m: &crate::store::Measured) -> String {
     }
 }
 
-/// A tern key as the ratatui screen's key, for `App::key`.
+/// A Tern key for the shared `App::key` handler.
 pub(super) fn key_event(k: &Key) -> Option<KeyEvent> {
     // Cmd (Super) chords are tern's and the system's; typed, they would insert their letter
     if k.meta {

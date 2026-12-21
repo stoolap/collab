@@ -19,7 +19,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event};
 use ratatui::layout::{Alignment, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
@@ -27,6 +27,8 @@ use ratatui::widgets::{Paragraph, Wrap};
 use serde_json::Value;
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
+use super::key::{KeyCode, KeyEvent, KeyModifiers};
+use super::terminal_input::terminal_key;
 use super::tsp::{self, Msg};
 use crate::harness::{antigravity, claude};
 use crate::platform::paths::Paths;
@@ -105,9 +107,6 @@ struct Keys(StopCommand);
 
 impl Keys {
     fn action(&mut self, key: KeyEvent) -> Option<Action> {
-        if key.kind == KeyEventKind::Release {
-            return None;
-        }
         if key.code == KeyCode::Esc || key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Some(Action::Exit);
         }
@@ -531,15 +530,19 @@ fn terminal(paths: &Paths, mut review: Review) -> io::Result<bool> {
                 }
                 match event::read()? {
                     Event::Resize(..) => break,
-                    Event::Key(key) if key.kind != KeyEventKind::Release && key.code == KeyCode::PageUp => {
-                        page = page.saturating_sub(1);
-                        break;
-                    }
-                    Event::Key(key) if key.kind != KeyEventKind::Release && key.code == KeyCode::PageDown => {
-                        page = page.saturating_add(1);
-                        break;
-                    }
                     Event::Key(key) => {
+                        let Some(key) = terminal_key(key) else { continue };
+                        match key.code {
+                            KeyCode::PageUp => {
+                                page = page.saturating_sub(1);
+                                break;
+                            }
+                            KeyCode::PageDown => {
+                                page = page.saturating_add(1);
+                                break;
+                            }
+                            _ => {}
+                        }
                         if let Some(action) = keys.action(key) {
                             if action == Action::Trust && !full {
                                 continue;

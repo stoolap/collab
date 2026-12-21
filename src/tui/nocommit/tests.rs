@@ -242,7 +242,7 @@ fn slash_input_cannot_choose_work_in_the_shared_directory_or_create_a_commit() {
             |_| Ok(()),
             || {
                 let code = keys.next().expect("the screen must exit by /stop or Esc");
-                Ok(key_action(&mut stop, event::KeyEvent::new(code, KeyModifiers::NONE)))
+                Ok(key_action(&mut stop, KeyEvent::from(code)))
             },
         )
         .unwrap();
@@ -265,7 +265,7 @@ fn after_pasting_an_unrecognized_command_the_first_enter_does_not_commit() {
 #[test]
 fn the_keys_and_both_front_ends_say_the_choice() {
     let mut command = StopCommand::default();
-    assert_eq!(key_action(&mut command, event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
+    assert_eq!(key_action(&mut command, KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
     // each key drawn on a Tern button does what the button does
     for (key, action) in [(CREATE_KEY, Action::Create), (SHARE_KEY, Action::Shared), (ESC, Action::Cancel)] {
         assert_eq!(key_action(&mut command, key), Some(action));

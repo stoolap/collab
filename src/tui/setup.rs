@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
+use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -30,6 +30,8 @@ use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
+use super::key::{KeyCode, KeyEvent, KeyModifiers};
+use super::terminal_input::terminal_key;
 use super::tsp::Msg;
 use super::{mouse, other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
@@ -740,7 +742,7 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
             let mut clipboard = super::selection::Clipboard::default();
             let (handled, changed) = selection_event(&mut selection.borrow_mut(), &event, &mut clipboard);
             let mut redraw = changed;
-            if matches!(event, Event::Key(key) if key.kind != KeyEventKind::Release)
+            if matches!(event, Event::Key(key) if !key.is_release())
                 || matches!(event, Event::Paste(_) | Event::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. }))
             {
                 redraw |= selection_notice.replace(false);
@@ -768,7 +770,8 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
 fn selection_event(selection: &mut super::selection::Region, event: &Event, clipboard: &mut super::selection::Clipboard) -> (bool, bool) {
     match *event {
         Event::Mouse(m) => (false, selection.mouse_with_copy(m, |text| clipboard.push(text))),
-        Event::Key(key) if key.kind != KeyEventKind::Release => {
+        Event::Key(key) => {
+            let Some(key) = terminal_key(key) else { return (false, false) };
             let marked = selection.marked();
             let handled = if super::selection::recopy(key)
                 && let Some(text) = selection.text()
@@ -792,7 +795,8 @@ fn selection_event(selection: &mut super::selection::Region, event: &Event, clip
 
 fn terminal_action(step: &mut Step, pointer: &mut mouse::Mouse<Action>, hits: &[(Rect, Action)], event: Event, copy: impl FnOnce(&str)) -> Option<Action> {
     match event {
-        Event::Key(key) if key.kind != KeyEventKind::Release => {
+        Event::Key(key) => {
+            let key = terminal_key(key)?;
             pointer.clear();
             key_action(step, key, copy)
         }
@@ -828,7 +832,7 @@ fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl FnOnce(&st
     None
 }
 
-fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
+fn key_action(step: &mut Step, key: KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
     if let Step::SignIn(window) = step {
         return window.key(key).and_then(|action| sign_in_action(step, action, copy));
     }
@@ -865,11 +869,11 @@ fn paste(step: &mut Step, text: String) -> Option<Action> {
     None
 }
 
-const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+const ESC: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
 
 /// The key a letter in "(C) Start with Claude Code" names.
-fn letter(c: char) -> event::KeyEvent {
-    event::KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::NONE)
+fn letter(c: char) -> KeyEvent {
+    KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::NONE)
 }
 
 /// Draws `view`, then gives the keys to `field` when another field had

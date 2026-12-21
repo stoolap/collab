@@ -25,11 +25,13 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
+use super::key::{KeyCode, KeyEvent, KeyModifiers};
+use super::terminal_input::terminal_key;
 use super::trust::StopCommand;
 use super::tsp::Msg;
 use crate::platform::paths::Paths;
@@ -337,14 +339,11 @@ fn choose(
 }
 
 /// The keys drawn on Tern's buttons, each one `key_action` reads.
-const CREATE_KEY: event::KeyEvent = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-const SHARE_KEY: event::KeyEvent = event::KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
-const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+const CREATE_KEY: KeyEvent = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+const SHARE_KEY: KeyEvent = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
+const ESC: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
 
-fn key_action(command: &mut StopCommand, key: event::KeyEvent) -> Option<Action> {
-    if key.kind == KeyEventKind::Release {
-        return None;
-    }
+fn key_action(command: &mut StopCommand, key: KeyEvent) -> Option<Action> {
     if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
         return Some(Action::Exit);
     }
@@ -406,7 +405,7 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
                     return Ok(None);
                 }
                 match event::read()? {
-                    Event::Key(key) => Ok(key_action(&mut command, key)),
+                    Event::Key(key) => Ok(terminal_key(key).and_then(|key| key_action(&mut command, key))),
                     Event::Paste(text) => Ok(command.paste(&text).then_some(Action::Exit)),
                     Event::Resize(..) => Ok(Some(Action::Redraw)),
                     _ => Ok(None),
