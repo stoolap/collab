@@ -1,0 +1,11 @@
+{
+  "productName": "Collab",
+  "identifier": "com.stoolap.collab",
+  "app": {
+    "windows": [{ "label": "main", "title": "Collab", "url": "shell.html", "width": 1000, "height": 700 }],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; connect-src 'self' ipc:",
+      "capabilities": []
+    }
+  }
+}

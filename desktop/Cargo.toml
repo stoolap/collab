@@ -1,0 +1,18 @@
+[package]
+name = "collab-desktop"
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+collab = { path = ".." }
+tauri = { version = "=2.12.7", features = ["custom-protocol"] }
+
+[build-dependencies]
+serde_json = "1.0.154"
+tauri-build = { version = "=2.7.6", features = ["codegen"] }
+
+[dev-dependencies]
+toml = "1.2.3"
