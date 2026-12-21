@@ -54,7 +54,7 @@ impl App {
     /// state changes only its wait label: false when that label stays the same.
     pub(super) fn handle_drawn(&mut self, ev: Ev) -> bool {
         if let Ev::Mouse(m) = ev {
-            return !self.close_screen.confirming && self.terminal_mouse(m);
+            return !self.close_screen.confirming && self.terminal_pointer(m);
         }
         if let Ev::ProjectCheck(reply) = ev {
             return self.project_check_reply(reply);
@@ -170,8 +170,8 @@ impl App {
             }
             #[cfg(test)]
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
-            Ev::Mouse(event) => {
-                self.terminal_mouse(event);
+            Ev::Mouse(pointer) => {
+                self.terminal_pointer(pointer);
             }
             Ev::Scroll(by) if self.other_endpoints.is_some() => {
                 for _ in 0..by.unsigned_abs() {

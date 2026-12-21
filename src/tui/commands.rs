@@ -923,7 +923,7 @@ impl App {
             self.error(format!("saving the name: {e}"));
             return;
         }
-        set_title(name);
+        self.set_terminal_title(name);
         name.clone_into(&mut self.surface.title);
         self.opts.name = Some(name.to_owned());
         self.command_reply(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));

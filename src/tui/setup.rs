@@ -15,29 +15,24 @@
 //! First-run choices, before a group or any of its members is created.
 
 use std::borrow::Cow;
-use std::io::{self, Write as _};
+use std::io;
 use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Alignment, Margin, Rect};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
-use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::terminal_input::terminal_key;
 use super::tsp::Msg;
-use super::{mouse, other_endpoints, signin};
+use super::{other_endpoints, signin};
 use crate::harness::claude::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
 use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider::Access};
 use crate::runtime::member::sign_in::Provider;
+
+pub(super) mod terminal;
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
@@ -45,13 +40,9 @@ const QUESTION: &str = "Which provider do you want to start with?";
 /// Under the routes: the choice is not final.
 const START_NOTE: &str = "3 members. Change or mix models with /model.";
 const CHOOSE: &str = "Pick a provider with ↑↓.";
-/// Under a step that needs work outside collab.
-const NEXT_KEYS: &str = "R checks again · Esc goes back";
 /// How long Enter and the letters wait for no press after the rows
 /// change: a key held down or typed ahead starts nothing.
 const GUARD: Duration = Duration::from_millis(300);
-/// The rows' width: the widest row whole, in 60 columns too.
-const ROWS_WIDTH: u16 = 50;
 const TITLE_WIDTH: usize = 13;
 
 pub(super) fn antigravity_login_help() -> String {
@@ -549,276 +540,11 @@ fn load(p: Catalog) -> Step {
     Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
 }
 
-fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect) -> Brand {
-    let roomy = area.height > 26;
-    let mut lines = Vec::new();
-    if roomy {
-        lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)).centered());
-    }
-    let chosen = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-    match step {
-        Step::Routes => {
-            lines.push(Line::from(QUESTION));
-            lines.extend(routes.iter().enumerate().map(|(i, route)| {
-                if list.chosen == Some(i) { Line::styled(format!("❯ {}", route.text()), chosen) } else { Line::from(format!("  {}", route.text())) }
-            }));
-            if let Some(note) = &list.note {
-                lines.push(Line::from(note.to_string()));
-            }
-            if roomy {
-                lines.push(Line::default());
-            }
-            lines.push(Line::from(if checking { "Checking…".to_owned() } else { format!("{} · R checks again · Esc exits", list.keys(routes)) }).centered());
-            lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
-            // the rows' width, not their text's: a row is never cut
-            return Brand { lines, lit: super::close_screen::Dissolve::ALL, stable_width: Some(ROWS_WIDTH) };
-        }
-        Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
-        Step::SignIn(_) | Step::Endpoints(_) => {}
-        Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
-        Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
-    }
-    Brand { lines, lit: super::close_screen::Dissolve::ALL, stable_width: None }
-}
-
-/// Where each route's row is on the screen, for a click.
-fn row_hits(buf: &Buffer, routes: &[Route]) -> Vec<(Rect, Action)> {
-    let area = buf.area;
-    (area.top()..area.bottom())
-        .filter_map(|y| {
-            let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
-            let row = text.trim_start().trim_start_matches('❯').trim_start();
-            let route = routes.iter().find(|r| row.starts_with(&r.text()))?;
-            Some((Rect::new(area.x, y, area.width, 1), Action::Open(route.row())))
-        })
-        .collect()
-}
-
-/// Space for the brand and its centered key rows.
-pub(super) const BRAND_WIDTH: u16 = 60;
 /// Explanations can widen a brand block only up to this many cells.
 pub(super) const BRAND_TEXT_WIDTH: u16 = 48;
 
 pub(super) fn brand_block_width(text: usize, controls: usize) -> u16 {
     text.min(usize::from(BRAND_TEXT_WIDTH)).max(controls).clamp(1, usize::from(u16::MAX)) as u16
-}
-
-pub(super) fn brand_column(screen: Rect, preferred: u16) -> Rect {
-    let area = screen.inner(Margin::new(2, 0));
-    let width = area.width.min(preferred);
-    Rect { x: area.x + (area.width - width) / 2, width, ..area }
-}
-
-pub(super) fn branded(lines: Vec<Line<'static>>) -> impl Widget {
-    branded_mark(lines, super::close_screen::Dissolve::ALL, None)
-}
-
-pub(super) fn branded_mark(lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) -> impl Widget {
-    Brand { lines, lit, stable_width }
-}
-
-struct Brand {
-    lines: Vec<Line<'static>>,
-    lit: u32,
-    stable_width: Option<u16>,
-}
-
-impl Widget for Brand {
-    fn render(self, screen: Rect, buf: &mut Buffer) {
-        self.render_into(screen, buf, None);
-    }
-}
-
-impl Brand {
-    fn render_into(self, screen: Rect, buf: &mut Buffer, mut selection: Option<&mut super::selection::Displayed>) {
-        let centered = |line: &Line<'_>| line.alignment == Some(Alignment::Center);
-        let wide = brand_column(screen, BRAND_WIDTH);
-        if wide.width == 0 || wide.height == 0 {
-            return;
-        }
-        let preferred = self.stable_width.unwrap_or_else(|| {
-            let (mut text, mut controls) = (0, 0);
-            for (i, line) in self.lines.iter().enumerate() {
-                if !centered(line) {
-                    text = text.max(line.width());
-                } else if i != 0 {
-                    // A centered first line is the title, not a control.
-                    controls = controls.max(line.width());
-                }
-            }
-            brand_block_width(text, controls.min(usize::from(wide.width)))
-        });
-        let mut text = brand_column(screen, preferred);
-        if self.stable_width.is_none() {
-            text.width = text.width.min(BRAND_TEXT_WIDTH);
-        }
-        let mut sections = Vec::new();
-        let mut rows = 0;
-        // A stable block keeps its rows' indent, so a ❯ moves no text.
-        let trim = self.stable_width.is_none();
-        for line in self.lines {
-            let area = if centered(&line) { wide } else { text };
-            let source = selection.is_some().then(|| line.to_string());
-            let paragraph = Paragraph::new(line).wrap(Wrap { trim });
-            let height = paragraph.line_count(area.width).min(usize::from(area.height)) as u16;
-            rows += usize::from(height);
-            sections.push((paragraph, Rect { height, ..area }, source));
-        }
-        let room = usize::from(wide.height).saturating_sub(rows + 5);
-        let mark = super::logo_mask(self.lit);
-        let brand = super::render::brand_mark(mark, room);
-        let gap = usize::from(rows + brand.len() < usize::from(wide.height));
-        let padding = usize::from(wide.height).saturating_sub(rows + brand.len() + gap) / 2;
-        let y = wide.y + padding as u16;
-        let mark_height = brand.len() as u16;
-        Paragraph::new(brand).alignment(Alignment::Center).render(Rect { y, height: mark_height.min(wide.height), ..wide }, buf);
-        let mut y = y.saturating_add(mark_height + gap as u16);
-        for (paragraph, mut area, source) in sections {
-            area.y = y;
-            area.height = area.height.min(wide.bottom().saturating_sub(y));
-            paragraph.render(area, buf);
-            if let (Some(selection), Some(source)) = (selection.as_mut(), source) {
-                selection.paragraph_line(&source, area, screen, buf, trim);
-            }
-            y += area.height;
-        }
-    }
-}
-
-pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
-    if let Some(session) = session {
-        return tern(session, check_routes, crate::platform::run::get().recording);
-    }
-    let mut term = ratatui::try_init()?;
-    let mut out = io::stdout();
-    let capture = mouse::capture();
-    let _ = crossterm::execute!(out, event::EnableBracketedPaste);
-    if capture {
-        let _ = crossterm::execute!(out, event::EnableMouseCapture);
-    }
-    let hits = std::cell::RefCell::new(Vec::new());
-    let selection = std::cell::RefCell::new(super::selection::Region::default());
-    let selection_notice = std::cell::Cell::new(false);
-    let mut pointer = mouse::Mouse::default();
-    let result = choose(
-        false,
-        false,
-        check_routes,
-        GUARD,
-        |routes, list, checking, step| {
-            term.draw(|f| {
-                hits.borrow_mut().clear();
-                match step {
-                    Step::SignIn(window) => {
-                        window.terminal(&[], f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::SignIn(action))));
-                    }
-                    Step::Endpoints(window) => {
-                        window.terminal(f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::Endpoint(action))));
-                    }
-                    _ => {
-                        let mut displayed = super::selection::Displayed::default();
-                        let area = f.area();
-                        terminal_body(routes, list, checking, step, area).render_into(area, f.buffer_mut(), Some(&mut displayed));
-                        if matches!(step, Step::Routes) {
-                            *hits.borrow_mut() = row_hits(f.buffer_mut(), routes);
-                        }
-                        selection.borrow_mut().record(f, area, displayed);
-                    }
-                }
-                let area = f.area();
-                if selection_notice.get() && area.height != 0 {
-                    let foot = Rect { y: area.bottom() - 1, height: 1, ..area };
-                    f.render_widget(ratatui::widgets::Clear, foot);
-                    f.render_widget(Line::styled(super::selection::SENT, Style::default().fg(Color::Yellow)), foot);
-                }
-            })?;
-            Ok(())
-        },
-        |step| {
-            if !event::poll(TICK)? {
-                return Ok(None);
-            }
-            let event = event::read()?;
-            let mut clipboard = super::selection::Clipboard::default();
-            let (handled, changed) = selection_event(&mut selection.borrow_mut(), &event, &mut clipboard);
-            let mut redraw = changed;
-            if matches!(event, Event::Key(key) if !key.is_release())
-                || matches!(event, Event::Paste(_) | Event::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. }))
-            {
-                redraw |= selection_notice.replace(false);
-            }
-            if matches!(clipboard.write(&mut out), Ok(true)) {
-                selection_notice.set(true);
-                redraw = true;
-            }
-            if handled {
-                pointer.clear();
-                Ok(Some(Action::Redraw))
-            } else {
-                Ok(terminal_action(step, &mut pointer, &hits.borrow(), event, copy_terminal).or(redraw.then_some(Action::Redraw)))
-            }
-        },
-    );
-    if capture {
-        let _ = crossterm::execute!(out, event::DisableMouseCapture);
-    }
-    let _ = crossterm::execute!(out, event::DisableBracketedPaste);
-    let restored = ratatui::try_restore();
-    result.and_then(|start| restored.map(|()| start))
-}
-
-fn selection_event(selection: &mut super::selection::Region, event: &Event, clipboard: &mut super::selection::Clipboard) -> (bool, bool) {
-    match *event {
-        Event::Mouse(m) => (false, selection.mouse_with_copy(m, |text| clipboard.push(text))),
-        Event::Key(key) => {
-            let Some(key) = terminal_key(key) else { return (false, false) };
-            let marked = selection.marked();
-            let handled = if super::selection::recopy(key)
-                && let Some(text) = selection.text()
-            {
-                clipboard.push(text);
-                true
-            } else {
-                key.code == KeyCode::Esc && marked
-            };
-            selection.clear();
-            (handled, marked)
-        }
-        Event::Paste(_) | Event::Resize(..) => {
-            let marked = selection.marked();
-            selection.clear();
-            (false, marked)
-        }
-        _ => (false, false),
-    }
-}
-
-fn terminal_action(step: &mut Step, pointer: &mut mouse::Mouse<Action>, hits: &[(Rect, Action)], event: Event, copy: impl FnOnce(&str)) -> Option<Action> {
-    match event {
-        Event::Key(key) => {
-            let key = terminal_key(key)?;
-            pointer.clear();
-            key_action(step, key, copy)
-        }
-        Event::Paste(text) => {
-            pointer.clear();
-            paste(step, text)
-        }
-        Event::Mouse(m) => match pointer.update(m, hits.iter(), |a| !matches!(a, Action::Open(_) | Action::Endpoint(other_endpoints::Action::Pick(_))))? {
-            Action::SignIn(a) => sign_in_action(step, a, copy),
-            action => Some(action),
-        },
-        Event::Resize(..) => {
-            pointer.clear();
-            Some(Action::Redraw)
-        }
-        _ => None,
-    }
-}
-
-fn copy_terminal(osc: &str) {
-    let mut out = io::stdout().lock();
-    let _ = out.write_all(osc.as_bytes()).and_then(|()| out.flush());
 }
 
 fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl FnOnce(&str)) -> Option<Action> {
@@ -892,6 +618,10 @@ fn render(
         session.focus(sf, Some(id)).map_err(io::Error::other)?;
     }
     Ok(())
+}
+
+pub(super) fn run_tern(session: &mut Session<Msg>) -> io::Result<Start> {
+    tern(session, check_routes, crate::platform::run::get().recording)
 }
 
 fn tern(session: &mut Session<Msg>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool) -> io::Result<Start> {

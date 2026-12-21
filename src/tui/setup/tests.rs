@@ -1,4 +1,8 @@
 use super::*;
+use crate::tui::mouse;
+use crossterm::event::{self, Event};
+use ratatui::{buffer::Buffer, layout::Rect, text::Line, widgets::Widget};
+use terminal::{branded, row_hits, terminal_action, terminal_body};
 
 #[test]
 fn setup_releases_only_a_click_and_preserves_shift_bypass() {

@@ -634,7 +634,8 @@ impl App {
         }
     }
 
-    pub(super) fn terminal_mouse(&mut self, event: MouseEvent) -> bool {
+    pub(super) fn terminal_pointer(&mut self, pointer: Pointer) -> bool {
+        let event = pointer.to_terminal();
         if self.tern {
             self.layout.mouse.clear();
             return false;

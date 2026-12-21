@@ -14,6 +14,7 @@
 
 //! The terminal's stream: the welcome, the entries and their lines.
 
+use super::setup::terminal::{BRAND_WIDTH, brand_column};
 use super::*;
 use crate::text::LineBreak;
 
@@ -82,8 +83,8 @@ impl App {
         let wrapped_tip = (tip.chars().count() > width).then(|| wrap(&tip, width.max(1)));
         let mut news = Vec::new();
         for entry in self.entries.iter().filter(|e| is_update(e)) {
-            let preferred = Span::raw(entry.text.as_str()).width().min(usize::from(setup::BRAND_WIDTH)) as u16;
-            let column = setup::brand_column(Rect::new(0, 0, width as u16, 1), preferred);
+            let preferred = Span::raw(entry.text.as_str()).width().min(usize::from(BRAND_WIDTH)) as u16;
+            let column = brand_column(Rect::new(0, 0, width as u16, 1), preferred);
             if column.width > 0 {
                 news.push(Line::default());
                 news.extend(

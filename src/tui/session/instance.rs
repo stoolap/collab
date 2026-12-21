@@ -385,9 +385,6 @@ impl Drop for Cleanup {
 
 /// How the instance shows the group and takes its start decisions.
 pub enum Screen<'a> {
-    /// The terminal, Tern or the browser, as the CLI runs. The screen asks
-    /// for each missing decision.
-    Terminal { resume: Option<&'a ResumeToken>, browser: BrowserOptions },
     /// No terminal, Tern or HTTP server. A missing decision ends the start
     /// with a `NeedsDecision` error; `attach` supplies the screen.
     Plain(Decisions<'a>),
@@ -488,23 +485,25 @@ impl Prepared {
     /// at once.
     pub fn start(self, screen: Screen<'_>) -> io::Result<Instance<'_>> {
         let Self { paths, names, opts, setup, control } = self;
-        let (started, resume) = match screen {
-            Screen::Terminal { resume, browser: BrowserOptions { headless, expected_restart, allowed, port } } => {
-                let screen = super::Screen::Browser { headless, expected_restart, allowed, port };
-                (begin(paths, names, opts, setup, screen, decisions::Input::Screen, &control)?, resume)
-            }
-            Screen::Plain(decisions) => {
-                let input = decisions::Input::Values { decisions, stop: &control.0.stop };
-                let started = control.runtime(|| begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control));
-                (
-                    started.map_err(|error| {
-                        control.retire();
-                        control.failure().unwrap_or(error)
-                    })?,
-                    None,
-                )
-            }
-        };
+        let Screen::Plain(decisions) = screen;
+        let input = decisions::Input::Values { decisions, stop: &control.0.stop };
+        let started =
+            control.runtime(|| begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control)).map_err(|error| {
+                control.retire();
+                control.failure().unwrap_or(error)
+            })?;
+        Ok(Instance { started, resume: None, control })
+    }
+
+    pub(in crate::tui) fn start_terminal<'a>(
+        self,
+        resume: Option<&'a ResumeToken>,
+        BrowserOptions { headless, expected_restart, allowed, port }: BrowserOptions,
+        terminal: &'static TerminalDriver,
+    ) -> io::Result<Instance<'a>> {
+        let Self { paths, names, opts, setup, control } = self;
+        let screen = super::Screen::Browser { headless, expected_restart, allowed, port };
+        let started = begin(paths, names, opts, setup, screen, decisions::Input::Screen(terminal), &control)?;
         Ok(Instance { started, resume, control })
     }
 }

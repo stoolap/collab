@@ -3,7 +3,7 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-use super::{Paths, nocommit, setup, trust, tsp};
+use super::{Paths, TerminalDriver, nocommit, setup, trust, tsp};
 use tern_sdk::Session;
 
 pub use nocommit::Decision as FirstCommitDecision;
@@ -45,26 +45,39 @@ impl fmt::Display for NeedsDecision {
 impl std::error::Error for NeedsDecision {}
 
 pub(super) enum Input<'a> {
-    Screen,
+    Screen(&'static TerminalDriver),
     Values { decisions: Decisions<'a>, stop: &'a AtomicBool },
 }
 
 impl Input<'_> {
+    pub(super) fn terminal(&self) -> Option<&'static TerminalDriver> {
+        match self {
+            Self::Screen(terminal) => Some(terminal),
+            Self::Values { .. } => None,
+        }
+    }
+
     pub(super) fn setup(&mut self, paths: &Paths, requested: bool, session: Option<&mut Session<tsp::Msg>>) -> io::Result<SetupDecision> {
         self.check_stop()?;
         if !setup::needed(paths, requested) {
             return Ok(SetupDecision::Claude);
         }
         match self {
-            Self::Screen => setup::run(session),
+            Self::Screen(terminal) => match session {
+                Some(session) => setup::run_tern(session),
+                None => (terminal.setup)(),
+            },
             Self::Values { decisions, .. } => decisions.setup.take().ok_or_else(|| NeedsDecision::Setup.error()),
         }
     }
 
     pub(super) fn first_commit(&self, paths: &Paths, session: Option<&mut Session<tsp::Msg>>) -> io::Result<bool> {
         match self {
-            Self::Screen => match nocommit::needed(paths) {
-                Some(missing) => nocommit::ask(paths, missing, session),
+            Self::Screen(terminal) => match nocommit::needed(paths) {
+                Some(missing) => match session {
+                    Some(session) => nocommit::tern(paths, missing, session),
+                    None => (terminal.first_commit)(paths, missing),
+                },
                 None => Ok(true),
             },
             Self::Values { decisions, stop } => {
@@ -81,7 +94,10 @@ impl Input<'_> {
         self.check_stop()?;
         let Some(review) = review else { return Ok(true) };
         match self {
-            Self::Screen => trust::ask(paths, review, session),
+            Self::Screen(terminal) => match session {
+                Some(session) => trust::tern(paths, review, session),
+                None => (terminal.trust)(paths, review),
+            },
             Self::Values { decisions, .. } => match decisions.trust {
                 Some(TrustDecision::Trust(approved)) if !review.matches(approved) => Err(NeedsDecision::Trust(Box::new(review)).error()),
                 Some(choice) => trust::apply(paths, choice),

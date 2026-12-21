@@ -209,6 +209,12 @@ impl Closing {
 }
 
 impl App {
+    pub(super) fn set_terminal_title(&self, title: &str) {
+        if let Some(set_title) = self.terminal_title {
+            set_title(title);
+        }
+    }
+
     pub(super) fn begin_close(&mut self, server: server::Server) -> io::Result<Closing> {
         #[cfg(test)]
         if let Some(checkpoint) = self.project_control.as_ref().and_then(Control::take_checkpoint) {
@@ -362,110 +368,6 @@ impl App {
         })?;
         Ok(Closing { phase, members, steps, log_size, outcomes, result, worker: std::cell::RefCell::new(Some(handle)) })
     }
-
-    pub(super) fn close_term(
-        &mut self,
-        term: &mut ratatui::DefaultTerminal,
-        rx: &Receiver<Ev>,
-        server: &mut Option<server::Server>,
-        forced: &mut bool,
-    ) -> io::Result<()> {
-        let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
-        let start = Instant::now();
-        let mut animate = self.close_screen.confirmed && !self.restart;
-        let mut result = None;
-        let mut progress = closing.progress();
-        let mut last = None;
-        loop {
-            if result.is_none() {
-                result = closing.poll();
-                closing.update(&mut progress);
-                if result.is_some() {
-                    progress.finish();
-                    self.close_screen.steps.clone_from(&progress.steps);
-                }
-            }
-            let elapsed = start.elapsed();
-            let frame = animate.then(|| progress.frame(elapsed, result.is_some()));
-            let completed = result.as_ref().filter(|_| frame.as_ref().is_some_and(|frame| frame.lit == 0));
-            let line = if animate { completed.map_or("Closing Collab…", |r| progress.result_title(r)) } else { closing.line() };
-            if !animate && result.is_some() {
-                return result.unwrap_or(Ok(()));
-            }
-            let shown = (frame.as_ref().map(|f| (f.lit, f.visible)), line, result.is_some());
-            if last != Some(shown) {
-                let draw = term.draw(|f| {
-                    if let Some(frame) = &frame {
-                        let lines = progress.terminal_lines(frame.visible, line, completed.map(|_| self.close_summary().usage), result.is_none());
-                        close_screen::draw(f, lines, frame.lit, Some(closing.log_size.cells));
-                    } else {
-                        f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
-                    }
-                });
-                if let Err(e) = draw {
-                    return result.unwrap_or_else(|| closing.wait()).and(Err(e));
-                }
-                last = Some(shown);
-            }
-            if frame.as_ref().is_some_and(|f| f.lit == 0)
-                && let Some(result) = result
-            {
-                return result;
-            }
-            let wait = frame.and_then(|f| f.next).map_or(Duration::from_millis(100), |at| at.saturating_sub(start.elapsed()));
-            match rx.recv_timeout(wait) {
-                Ok(Ev::Key(k)) if close_screen::force_key(k) => {
-                    if closing.abort(k) {
-                        *forced = true;
-                        return Ok(());
-                    }
-                    // The workers are done. Do not wait out the animation.
-                    animate = false;
-                }
-                Ok(Ev::Redraw | Ev::TerminalResize) => last = None,
-                Err(mpsc::RecvTimeoutError::Disconnected) => return result.unwrap_or_else(|| closing.wait()),
-                _ => {}
-            }
-        }
-    }
-}
-
-/// The terminal's keys, pastes, clicks and wheel as events, on a thread.
-pub(super) fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
-    read_keys_using(tx, event::read)
-}
-
-pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Result<TermEvent> + Send + 'static) -> io::Result<()> {
-    thread::Builder::new().name("keys".into()).spawn(move || {
-        loop {
-            let e = match read() {
-                Ok(e) => e,
-                Err(e) => {
-                    let _ = tx.send(Ev::KeyReadFailed(e));
-                    return;
-                }
-            };
-            let ev = match e {
-                TermEvent::Key(k) => match terminal_input::terminal_key(k) {
-                    Some(key) => Ev::Key(key),
-                    None => continue,
-                },
-                TermEvent::Paste(s) => Ev::Paste(s),
-                TermEvent::Resize(..) => Ev::TerminalResize,
-                TermEvent::Mouse(m) => match m.kind {
-                    MouseEventKind::ScrollUp => Ev::Scroll(-1),
-                    MouseEventKind::ScrollDown => Ev::Scroll(1),
-                    kind if mouse::left(kind) => Ev::Mouse(m),
-                    _ => continue,
-                },
-                _ => continue,
-            };
-            if tx.send(ev).is_err() {
-                break;
-            }
-        }
-    })?;
-    Ok(())
 }
 
 /// How often `watch_sign_in` looks at the kept sign-in.
@@ -647,14 +549,6 @@ pub(super) fn many_messages(n: i64) -> Option<String> {
         .then(|| format!("The group has {n} messages. collab deletes none of them; `collab doctor` shows the size of the database."))
 }
 
-/// Sets the terminal's title; not from tests, which run in someone's
-/// terminal, nor in an embedding app, which has none.
-pub(super) fn set_title(t: &str) {
-    if !cfg!(test) && crate::platform::run::get().mode == crate::platform::run::Mode::Cli {
-        let _ = crossterm::execute!(io::stdout(), crossterm::terminal::SetTitle(t));
-    }
-}
-
 impl App {
     /// The tab shows the terminal's title, else the command line: the
     /// person's /rename name, else what a member's `title` named the
@@ -670,151 +564,8 @@ impl App {
                 .unwrap_or_else(|| "collab".into()),
         };
         if title != self.surface.title {
-            set_title(&title);
+            self.set_terminal_title(&title);
             self.surface.title = title;
-        }
-    }
-
-    pub(super) fn run<W: io::Write>(&mut self, term: &mut ratatui::Terminal<ratatui::backend::CrosstermBackend<W>>, rx: &Receiver<Ev>) -> io::Result<()> {
-        // in tern, what collab waits on shows in its tab, inbox and Agents widget
-        let tern = crate::platform::run::get().tern;
-        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), StatusMsg::default());
-        // the last events changed nothing drawn: the next frame waits for
-        // the tick, not the same frame drawn again
-        let (mut drawn_at, mut skip) = (std::time::Instant::now(), false);
-        self.prepare_report(tern);
-        while !self.quit {
-            if !matches!(self.panel, Some((Panel::Branch, _))) {
-                self.stop_branch_preview(false);
-                self.stop_branch_read();
-            }
-            self.poll_sign_in();
-            self.poll_endpoints();
-            self.poll_project_check();
-            self.tick_api_waits();
-            skip &= !self.tick_spend_history();
-            self.publish();
-            if tern {
-                if self.take_finished_status(&mut status) {
-                    let mut out = io::stdout();
-                    let _ = out.write_all(status.as_bytes());
-                    let _ = out.flush();
-                    reported.clear();
-                }
-                self.program_status(&mut status, &mut scratch);
-                if status != reported {
-                    let mut out = io::stdout();
-                    let _ = out.write_all(status.as_bytes());
-                    let _ = out.flush();
-                    std::mem::swap(&mut status, &mut reported);
-                }
-            }
-            if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
-                self.announce_update();
-                self.refresh_git();
-                self.retitle();
-                self.check_rules();
-                // kept as it goes too, so a crash loses no more than this
-                let _ = self.keep();
-                self.checked = Some(std::time::Instant::now());
-            }
-            // My messages closed, however: it opens on its list again
-            if !self.keeps_inbox_open() && self.reading.take().is_some() {
-                self.left_post();
-            }
-            // a note half written goes with the Diff or Plan panel, the
-            // draft back, as in tern
-            if !matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) {
-                self.drop_note();
-            }
-            // an armed recap wakes the loop when the group has been settled
-            // long enough; one due now is written before this frame
-            let now = Instant::now();
-            let recap = self.recap_tick(now);
-            let (expired, suggestion) = self.suggestion_tick(now);
-            let (_, job_expiry) = self.expire_failed_jobs(now, false);
-            skip &= !expired;
-            if !skip {
-                term.draw(|f| {
-                    if self.close_screen.confirming {
-                        self.show_decisions([None; 3], std::time::Instant::now());
-                        self.draw_close_prompt(f);
-                    } else {
-                        self.draw(f);
-                    }
-                })?;
-                drawn_at = std::time::Instant::now();
-                #[cfg(test)]
-                {
-                    self.surface.frames += 1;
-                }
-            }
-            // a working member's spinner and turn time move on their own,
-            // and a check's bar
-            // the welcome's logo blooms in frames of 34ms
-            let bloom = self.blooming().is_some();
-            let ticks = self.sign_in.is_some()
-                || self.checking_endpoint()
-                || self.spend_history_loading()
-                || self.agents.iter().any(|a| a.since.is_some())
-                || !self.hub.checks().is_empty()
-                || bloom;
-            let tick = drawn_at + Duration::from_millis(if bloom { 34 } else { 100 });
-            // Recheck the local day even if Spend stays open with no active turns.
-            let spend_redraw = matches!(self.panel, Some((Panel::Spend, _))).then(|| drawn_at + Duration::from_secs(30));
-            let wake = ticks.then_some(tick).into_iter().chain(spend_redraw).chain(recap.map(|left| now + left)).chain(suggestion).chain(job_expiry).min();
-            let ev = if let Some(at) = wake {
-                match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                    Ok(ev) => ev,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if ticks {
-                            // a waiting restart gives up on time, with no event
-                            self.restart_if_idle();
-                        }
-                        skip = false;
-                        continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            } else {
-                let Ok(ev) = rx.recv() else { break };
-                ev
-            };
-            let drawn = self.terminal_batch(ev, rx);
-            self.write_selection(term.backend_mut());
-            self.restart_if_idle();
-            self.prepare_report(tern);
-            // with no tick, nothing would draw what waits
-            skip = ticks && !drawn && std::time::Instant::now() < tick;
-        }
-        if tern {
-            let _ = io::stdout().write_all(b"\x1b]7501;state=idle:app=collab\x1b\\");
-        }
-        self.events.key_error.take().map_or(Ok(()), Err)
-    }
-
-    pub(super) fn write_selection(&mut self, out: &mut impl io::Write) {
-        if matches!(self.layout.selection_clipboard.write(out), Ok(true)) {
-            self.terminal_hint = Some(selection::SENT);
-        }
-    }
-
-    pub(super) fn terminal_batch(&mut self, mut ev: Ev, rx: &Receiver<Ev>) -> bool {
-        let mut drawn = false;
-        loop {
-            // Mouse cells refer to the previous frame. A scroll under a
-            // held pointer needs its own frame before the next drag or up.
-            let redraw_first = matches!(ev, Ev::TerminalResize)
-                || matches!(ev, Ev::Scroll(_))
-                    && (self.layout.stream_selection.get_mut().pressed()
-                        || self.layout.input_selection.get_mut().pressed()
-                        || self.layout.overlay_selection.get_mut().pressed());
-            drawn |= self.handle_drawn(ev);
-            if redraw_first || self.quit {
-                return drawn;
-            }
-            let Ok(next) = rx.try_recv() else { return drawn };
-            ev = next;
         }
     }
 

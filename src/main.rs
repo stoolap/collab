@@ -755,8 +755,7 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) ->
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
     let browser = tui::BrowserOptions { headless: browser_only, expected_restart: expected, allowed, port };
-    let screen = tui::InstanceScreen::Terminal { resume, browser };
-    let tui::Outcome { restart, web } = tui::Instance::prepare(paths, names, opts, setup).start(screen)?.wait()?;
+    let tui::Outcome { restart, web } = tui::start(tui::Instance::prepare(paths, names, opts, setup), resume, browser)?.wait()?;
     if restart {
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]

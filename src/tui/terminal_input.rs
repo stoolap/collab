@@ -1,6 +1,67 @@
-use crossterm::event::{KeyCode as Code, KeyEvent as Event, KeyModifiers as Mod};
+use crossterm::event::{KeyCode as Code, KeyEvent as Event, KeyModifiers as Mod, MouseButton::Left};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
+use super::{Ev, MouseEvent, MouseEventKind, Pointer, PointerPhase, Sender, TermEvent, event, io, thread};
+/// The terminal's keys, pastes, clicks and wheel as events, on a thread.
+pub(super) fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
+    read_keys_using(tx, event::read)
+}
+
+pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Result<TermEvent> + Send + 'static) -> io::Result<()> {
+    thread::Builder::new().name("keys".into()).spawn(move || {
+        loop {
+            let e = match read() {
+                Ok(e) => e,
+                Err(e) => {
+                    let _ = tx.send(Ev::KeyReadFailed(e));
+                    return;
+                }
+            };
+            let ev = match e {
+                TermEvent::Key(k) => match terminal_key(k) {
+                    Some(key) => Ev::Key(key),
+                    None => continue,
+                },
+                TermEvent::Paste(s) => Ev::Paste(s),
+                TermEvent::Resize(..) => Ev::TerminalResize,
+                TermEvent::Mouse(m) => match m.kind {
+                    MouseEventKind::ScrollUp => Ev::Scroll(-1),
+                    MouseEventKind::ScrollDown => Ev::Scroll(1),
+                    _ => match Pointer::from_terminal(m) {
+                        Some(pointer) => Ev::Mouse(pointer),
+                        None => continue,
+                    },
+                },
+                _ => continue,
+            };
+            if tx.send(ev).is_err() {
+                break;
+            }
+        }
+    })?;
+    Ok(())
+}
+
+impl Pointer {
+    pub(super) fn from_terminal(event: MouseEvent) -> Option<Self> {
+        let phase = match event.kind {
+            MouseEventKind::Down(Left) => PointerPhase::Down,
+            MouseEventKind::Drag(Left) => PointerPhase::Drag,
+            MouseEventKind::Up(Left) => PointerPhase::Up,
+            _ => return None,
+        };
+        Some(Self { phase, column: event.column, row: event.row, modifiers: event.modifiers.bits() })
+    }
+
+    pub(super) fn to_terminal(self) -> MouseEvent {
+        let kind = match self.phase {
+            PointerPhase::Down => MouseEventKind::Down(Left),
+            PointerPhase::Drag => MouseEventKind::Drag(Left),
+            PointerPhase::Up => MouseEventKind::Up(Left),
+        };
+        MouseEvent { kind, column: self.column, row: self.row, modifiers: Mod::from_bits_retain(self.modifiers) }
+    }
+}
 
 pub(super) fn terminal_key(key: Event) -> Option<KeyEvent> {
     if key.is_release() {

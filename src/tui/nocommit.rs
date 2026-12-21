@@ -25,17 +25,15 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crossterm::event::{self, Event};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::Line;
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
 use super::key::{KeyCode, KeyEvent, KeyModifiers};
-use super::terminal_input::terminal_key;
 use super::trust::StopCommand;
 use super::tsp::Msg;
 use crate::platform::paths::Paths;
 use crate::platform::proc;
+
+pub(super) mod terminal;
 
 const TICK: Duration = Duration::from_millis(50);
 /// The file in the data directory that says the members share the root:
@@ -361,64 +359,7 @@ fn key_action(command: &mut StopCommand, key: KeyEvent) -> Option<Action> {
     }
 }
 
-fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
-    let bold = Style::default().add_modifier(Modifier::BOLD);
-    let mut lines = vec![Line::styled(shown.missing.said(shown.root), bold).centered(), Line::default()];
-    lines.extend(shown.lines().into_iter().map(|l| Line::from(l.to_owned())));
-    lines.push(Line::default());
-    if let Some(error) = shown.error {
-        lines.extend(error.lines().map(|l| Line::styled(l.to_owned(), Style::default().fg(Color::Red))));
-        lines.push(Line::default());
-    }
-    if shown.making {
-        lines.extend(["Creating the first commit…".into(), Line::from("Esc  Cancel").centered()]);
-    } else {
-        lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)).centered());
-        lines.push(Line::from(format!("(S) {SHARE}    Esc  Exit")).centered());
-        lines.push(Line::default());
-        lines.push(Line::styled(SHARED_NOTE, Style::default().add_modifier(Modifier::DIM)));
-    }
-    lines
-}
-
-/// Asks, before the first member starts, when the root has no commit.
-/// True to go on: the commit is made, or the members share the root.
-pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<Msg>>) -> io::Result<bool> {
-    if let Some(session) = session {
-        return tern(paths, missing, session);
-    }
-    let mut term = ratatui::try_init()?;
-    let mut out = io::stdout();
-    let mut command = StopCommand::default();
-    let result = crossterm::execute!(out, event::EnableBracketedPaste).and_then(|()| {
-        choose(
-            paths,
-            missing,
-            |shown| {
-                term.draw(|f| {
-                    f.render_widget(super::setup::branded(terminal_lines(shown)), f.area());
-                })?;
-                Ok(())
-            },
-            || {
-                if !event::poll(TICK)? {
-                    return Ok(None);
-                }
-                match event::read()? {
-                    Event::Key(key) => Ok(terminal_key(key).and_then(|key| key_action(&mut command, key))),
-                    Event::Paste(text) => Ok(command.paste(&text).then_some(Action::Exit)),
-                    Event::Resize(..) => Ok(Some(Action::Redraw)),
-                    _ => Ok(None),
-                }
-            },
-        )
-    });
-    let paste = crossterm::execute!(out, event::DisableBracketedPaste);
-    let restored = ratatui::try_restore();
-    result.and_then(|go| paste.and(restored).map(|()| go))
-}
-
-fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
+pub(super) fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
     use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);

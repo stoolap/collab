@@ -299,7 +299,7 @@ mod tests {
     #[test]
     #[ignore]
     fn close_screen_cost() {
-        use crate::tui::close_screen::{Outcome, Step, draw};
+        use crate::tui::close_screen::{Outcome, Step, terminal::draw};
         use std::sync::atomic::Ordering::Relaxed;
 
         let mut app = App::offline(&["alice", "bob"]);

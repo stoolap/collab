@@ -134,6 +134,7 @@ impl App {
             unread: Vec::new(),
             opened: Vec::new(),
             tern: false,
+            terminal_title: None,
             asked: None,
             waiting: false,
             held: Vec::new(),

@@ -1,4 +1,5 @@
 use super::*;
+use terminal::terminal_lines;
 
 /// Held while a test's git reads the config it set: `cargo test` runs the
 /// tests in one process, with one environment.
@@ -285,7 +286,10 @@ fn the_keys_and_both_front_ends_say_the_choice() {
 
 #[test]
 fn the_notice_wraps_its_explanation_at_the_brand_limit() {
-    use super::super::setup::{BRAND_TEXT_WIDTH, BRAND_WIDTH};
+    use super::super::setup::{
+        BRAND_TEXT_WIDTH,
+        terminal::{BRAND_WIDTH, branded},
+    };
     for missing in [Missing::Repository, Missing::Commit] {
         let shown = Shown { root: Path::new("/home/robin/test"), missing, untracked: true, making: false, error: None };
         let sentences = [shown.lines(), vec![SHARED_NOTE]].concat();
@@ -295,7 +299,7 @@ fn the_notice_wraps_its_explanation_at_the_brand_limit() {
         for width in [40, 200] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
             term.draw(|f| {
-                f.render_widget(super::super::setup::branded(terminal_lines(&shown)), f.area());
+                f.render_widget(branded(terminal_lines(&shown)), f.area());
             })
             .unwrap();
             let buffer = term.backend().buffer();

@@ -1,5 +1,8 @@
 use super::*;
+use crate::tui::setup::terminal::branded;
+use ratatui::{layout::Rect, text::Line};
 use std::fs;
+use terminal::terminal_lines;
 
 fn paths() -> (tempfile::TempDir, Paths) {
     let tmp = tempfile::tempdir().unwrap();
@@ -172,7 +175,7 @@ fn a_long_summary_keeps_one_row_and_its_outside_count() {
         .draw(|f| {
             let (lines, full) = terminal_lines(&review, f.area(), &mut 0);
             assert!(full);
-            f.render_widget(super::super::setup::branded(lines), f.area());
+            f.render_widget(branded(lines), f.area());
         })
         .unwrap();
     let buf = terminal.backend().buffer();
@@ -203,7 +206,7 @@ fn the_default_view_is_short_and_d_opens_the_whole_list() {
             .draw(|f| {
                 let (lines, full) = terminal_lines(review, f.area(), &mut 0);
                 assert!(full);
-                f.render_widget(super::super::setup::branded(lines), f.area());
+                f.render_widget(branded(lines), f.area());
             })
             .unwrap();
         let buf = terminal.backend().buffer();
@@ -263,7 +266,7 @@ fn a_short_terminal_keeps_controls_while_paging_the_full_outside_path() {
             .draw(|f| {
                 let (lines, full) = terminal_lines(&review, f.area(), &mut page);
                 assert!(full);
-                f.render_widget(super::super::setup::branded(lines), f.area());
+                f.render_widget(branded(lines), f.area());
             })
             .unwrap();
         let buf = terminal.backend().buffer();

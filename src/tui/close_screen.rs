@@ -15,6 +15,9 @@
 //! The close confirmation, usage summary and shared logo timing.
 
 use super::*;
+use unicode_width::UnicodeWidthStr;
+
+pub(super) mod terminal;
 
 pub(super) const LOGO_SVG: &str = include_str!("logo.svg");
 
@@ -162,16 +165,6 @@ impl Progress {
             None => (waiting_line(step), true),
         })
     }
-
-    pub(super) fn terminal_lines(&self, visible: usize, title: &'static str, usage: Option<Vec<String>>, incomplete: bool) -> Vec<Line<'static>> {
-        let mut lines = vec![Line::from(title).centered()];
-        lines.extend(
-            self.lines(visible)
-                .map(|(line, pending)| Line::styled(line, if pending { Style::default().add_modifier(Modifier::DIM) } else { Style::default() })),
-        );
-        lines.extend(log_tail(usage, incomplete));
-        lines
-    }
 }
 
 #[derive(Default)]
@@ -280,16 +273,6 @@ impl App {
         }
         Summary { working, usage }
     }
-
-    pub(super) fn draw_close_prompt(&self, f: &mut Frame) {
-        let summary = self.close_summary();
-        let bold = Style::default().add_modifier(Modifier::BOLD);
-        let mut lines = vec![Line::styled("Close Collab?", bold).centered(), summary.working_line().into()];
-        lines.extend(summary.usage.into_iter().map(Line::from));
-        lines.push(Line::default());
-        lines.push(Line::from(vec![Span::styled("Ctrl+D", bold.fg(LOGO_BLUE)), "  Close    ".into(), Span::styled("Esc", bold), "  Back".into()]).centered());
-        draw(f, lines, Dissolve::ALL, None);
-    }
 }
 
 pub(super) const FORCE_HINT: &str = "Ctrl+C  Exit without waiting";
@@ -308,32 +291,13 @@ impl LogSize {
             usage.push(outcome.line(step));
         }
         usage.extend([FORCE_HINT.into(), UNFINISHED_HINT.into()]);
-        let cells = setup::brand_block_width(usage.iter().map(|line| Line::from(line.as_str()).width()).max().unwrap_or(0), 0);
+        let cells = setup::brand_block_width(usage.iter().map(|line| line.lines().map(UnicodeWidthStr::width).sum()).max().unwrap_or(0), 0);
         Self { cells, text: usage.join("\n") }
     }
 }
 
 fn waiting_line(step: Step) -> String {
     format!("{}: waiting", step.name())
-}
-
-pub(super) fn log_tail(usage: Option<Vec<String>>, incomplete: bool) -> impl Iterator<Item = Line<'static>> {
-    let pending = usage.is_none();
-    usage
-        .into_iter()
-        .flatten()
-        .map(Line::from)
-        .chain(pending.then(Line::default))
-        .chain(pending.then(|| FORCE_HINT.into()))
-        .chain((pending && incomplete).then(|| UNFINISHED_HINT.into()))
-}
-
-pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) {
-    // Reserve the same height for confirmation and progress. The mark stays
-    // in place as its dots go out.
-    const BODY_ROWS: usize = 8;
-    lines.resize_with(BODY_ROWS.max(lines.len()), Line::default);
-    f.render_widget(setup::branded_mark(lines, lit, stable_width), f.area());
 }
 
 pub(super) fn force_key(k: KeyEvent) -> bool {
@@ -343,6 +307,7 @@ pub(super) fn force_key(k: KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use terminal::{draw, log_tail};
 
     #[test]
     fn close_confirmation_can_be_wider_than_its_controls() {

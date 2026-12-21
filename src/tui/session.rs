@@ -13,6 +13,15 @@ pub struct BrowserOptions {
     pub port: Option<u16>,
 }
 
+pub(super) struct TerminalDriver {
+    pub setup: fn() -> io::Result<SetupDecision>,
+    pub first_commit: fn(&Paths, FirstCommitMissing) -> io::Result<bool>,
+    pub trust: fn(&Paths, TrustReview) -> io::Result<bool>,
+    pub input: fn(Sender<Ev>) -> io::Result<bool>,
+    pub title: fn(&str),
+    pub run: fn(&mut App, Receiver<Ev>, &mut Option<server::Server>, &mut bool) -> io::Result<()>,
+}
+
 enum Screen {
     /// No terminal, Tern or HTTP server: the embedding app attaches the screen.
     Plain(WebScreenInbox),
@@ -66,6 +75,7 @@ struct Started {
     starting: Starting,
     update: Option<crate::update::Background>,
     headless: bool,
+    terminal: Option<&'static TerminalDriver>,
 }
 
 /// Run the startup decisions and start the runtime. None: a decision ended
@@ -165,13 +175,10 @@ fn begin(
     event_workers.forward(mcp_rx, tx.clone(), |(name, card)| Ev::Forwarded(name, card))?;
 
     // in tern the session reads the keys
-    let light = if tsp.is_none() && !headless {
-        // asked before the keys' reader starts, which would take the answer
-        let light = light_ground();
-        read_keys(tx.clone())?;
-        light
-    } else {
-        false
+    let terminal = input.terminal();
+    let light = match terminal {
+        Some(terminal) if tsp.is_none() && !headless => (terminal.input)(tx.clone())?,
+        _ => false,
     };
     event_workers.watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
@@ -311,6 +318,7 @@ fn begin(
         unread: Vec::new(),
         opened: Vec::new(),
         tern: false,
+        terminal_title: terminal.map(|driver| driver.title),
         asked: None,
         waiting: false,
         held: Vec::new(),
@@ -403,7 +411,7 @@ fn begin(
             app.tell(i, about, msg);
         }
     }
-    Ok(Some(Started { app, rx, tsp, wire, web, starting, update, headless }))
+    Ok(Some(Started { app, rx, tsp, wire, web, starting, update, headless, terminal }))
 }
 
 impl Started {
@@ -411,7 +419,7 @@ impl Started {
     fn run(self, resume: Option<&ResumeToken>) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
         let log = self.starting.0.as_ref().map(|server| server.log.clone());
         let _log = log.as_ref().map(|log| log.enter());
-        let Self { mut app, rx, tsp, wire, web, mut starting, update, headless } = self;
+        let Self { mut app, rx, tsp, wire, web, mut starting, update, headless, terminal } = self;
         // the terminal's own title comes back on leaving, in tern too
         if !headless {
             let _ = io::stdout().write_all(b"\x1b[22;0t");
@@ -429,45 +437,10 @@ impl Started {
         } else if let Some(session) = tsp {
             app.surface.wire = wire.unwrap_or_default();
             app.run_tsp(session, rx, server, &mut forced, resume)
+        } else if let Some(terminal) = terminal {
+            (terminal.run)(&mut app, rx, server, &mut forced)
         } else {
-            let mut term = ratatui::init();
-            // a paste arrives whole, not as keys that would send each line; a
-            // click reaches the buttons, as tern's do (Shift+drag still
-            // selects), unless COLLAB_MOUSE=0 leaves the mouse to the terminal (poll 20)
-            let mouse = mouse::capture();
-            let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
-            if mouse {
-                let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);
-            }
-            let result = app.run(&mut term, &rx).and_then(|()| app.close_term(&mut term, &rx, server, &mut forced));
-            if mouse {
-                let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture);
-            }
-            let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
-            ratatui::restore();
-            if app.close_screen.confirmed && !app.restart {
-                let mut out = io::stdout().lock();
-                let _ = writeln!(
-                    out,
-                    "{}",
-                    if forced {
-                        "Collab exited without waiting."
-                    } else if result.is_ok() && !app.close_screen.steps.iter().filter_map(|(_, o)| *o).any(close_screen::Outcome::failed) {
-                        "Collab closed."
-                    } else {
-                        "Collab could not close cleanly."
-                    }
-                );
-                for line in app.close_summary().usage {
-                    let _ = writeln!(out, "  {line}");
-                }
-                for &(step, outcome) in &app.close_screen.steps {
-                    if let Some(outcome) = outcome {
-                        let _ = writeln!(out, "  {}", outcome.line(step));
-                    }
-                }
-            }
-            result
+            Err(io::Error::other("No screen for the started session."))
         };
         if !headless {
             let _ = io::stdout().write_all(b"\x1b[23;0t");

@@ -91,6 +91,7 @@ mod startup;
 mod stream;
 mod term;
 mod terminal_input;
+mod terminal_session;
 mod testrun;
 mod trust;
 mod tsp;
@@ -109,7 +110,15 @@ pub use session::{
 };
 use spend::*;
 use startup::*;
+use terminal_input::read_keys;
+#[cfg(test)]
+use terminal_input::read_keys_using;
 pub use tsp::WebScreenInbox;
+
+/// Run the CLI session. Use the terminal when Tern or headless Web is not active.
+pub fn start(prepared: Prepared, resume: Option<&ResumeToken>, browser: BrowserOptions) -> io::Result<Instance<'_>> {
+    prepared.start_terminal(resume, browser, &terminal_session::DRIVER)
+}
 
 /// A panel over the stream.
 #[derive(Clone, Copy, PartialEq)]
@@ -165,7 +174,7 @@ enum Ev {
     /// A left click in the terminal, at its column and row.
     #[cfg(test)]
     Click(u16, u16),
-    Mouse(MouseEvent),
+    Mouse(Pointer),
     TerminalResize,
     /// The mouse wheel: -1 up, 1 down.
     Scroll(isize),
@@ -229,6 +238,21 @@ enum Ev {
     Merge(server::MergeNews),
     /// The embedding app stopped the instance: close as /quit does.
     Stop,
+}
+
+#[derive(Clone, Copy)]
+struct Pointer {
+    phase: PointerPhase,
+    column: u16,
+    row: u16,
+    modifiers: u8,
+}
+
+#[derive(Clone, Copy)]
+enum PointerPhase {
+    Down,
+    Drag,
+    Up,
 }
 
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.
@@ -932,6 +956,7 @@ struct App {
     opened: Vec<usize>,
     /// tern draws the screen, not the terminal.
     tern: bool,
+    terminal_title: Option<fn(&str)>,
     /// The member whose `restart` is under way: a failed build goes back
     /// to it.
     asked: Option<String>,

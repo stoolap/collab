@@ -17,7 +17,7 @@ fn escape_clears_the_selection_before_it_closes_a_panel() {
     })
     .unwrap();
     for (kind, column) in [(MouseEventKind::Down(Left), 0), (MouseEventKind::Drag(Left), 2), (MouseEventKind::Up(Left), 2)] {
-        app.handle_drawn(Ev::Mouse(MouseEvent { kind, column, row: 0, modifiers: event::KeyModifiers::NONE }));
+        app.handle_drawn(mouse_input(MouseEvent { kind, column, row: 0, modifiers: event::KeyModifiers::NONE }));
     }
     let mut terminal = Vec::new();
     app.write_selection(&mut terminal);
@@ -166,20 +166,20 @@ fn input_reader_sends_left_gestures_and_wheel() {
     ]
     .into_iter();
     let (tx, rx) = mpsc::channel();
-    startup::read_keys_using(tx, move || input.next().ok_or(io::Error::other("end"))).unwrap();
+    terminal_input::read_keys_using(tx, move || input.next().ok_or(io::Error::other("end"))).unwrap();
     let events: Vec<_> = rx.into_iter().collect();
     assert!(matches!(
         events.as_slice(),
         [
-            Ev::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. }),
-            Ev::Mouse(MouseEvent { kind: MouseEventKind::Drag(_), .. }),
-            Ev::Mouse(MouseEvent { kind: MouseEventKind::Drag(_), modifiers: KeyModifiers::SHIFT, .. }),
-            Ev::Mouse(MouseEvent { kind: MouseEventKind::Up(_), .. }),
+            Ev::Mouse(Pointer { phase: PointerPhase::Down, column: 3, row: 2, .. }),
+            Ev::Mouse(Pointer { phase: PointerPhase::Drag, modifiers: 0, .. }),
+            Ev::Mouse(Pointer { phase: PointerPhase::Drag, modifiers: shifted, .. }),
+            Ev::Mouse(Pointer { phase: PointerPhase::Up, .. }),
             Ev::Scroll(-1),
             Ev::Scroll(1),
             Ev::TerminalResize,
             Ev::KeyReadFailed(_)
-        ]
+        ] if *shifted == KeyModifiers::SHIFT.bits()
     ));
 }
 
@@ -188,7 +188,7 @@ fn a_drag_does_not_click_but_releasing_inside_the_same_button_does() {
     use tsp::Msg::Keys;
     let mut app = app();
     let hit = |y, target| (Rect::new(3, y, 8, 1), target);
-    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: 2, modifiers: event::KeyModifiers::NONE });
+    let mouse = |kind, column| mouse_input(MouseEvent { kind, column, row: 2, modifiers: event::KeyModifiers::NONE });
     let down = MouseEventKind::Down(MouseButton::Left);
     let drag = MouseEventKind::Drag(MouseButton::Left);
     let up = MouseEventKind::Up(MouseButton::Left);
@@ -226,15 +226,15 @@ fn release_answers_the_pressed_permission_not_the_one_that_moved_under_it() {
     let press = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row: 2, modifiers: event::KeyModifiers::NONE };
     let release = MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), ..press };
     *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, true, false))];
-    assert!(!app.handle_drawn(Ev::Mouse(press)));
+    assert!(!app.handle_drawn(mouse_input(press)));
     *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, false, false))];
-    assert!(!app.handle_drawn(Ev::Mouse(release)));
+    assert!(!app.handle_drawn(mouse_input(release)));
     assert_eq!(app.ask_serial(), Some(serial));
 
     *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, true, false))];
-    assert!(!app.handle_drawn(Ev::Mouse(press)));
+    assert!(!app.handle_drawn(mouse_input(press)));
     *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, false, false)), (moved, Answer(serial, true, false))];
-    assert!(app.handle_drawn(Ev::Mouse(release)));
+    assert!(app.handle_drawn(mouse_input(release)));
     assert!(app.asks.is_empty());
     assert!(matches!(app.entries[ix].kind, Kind::Ask(AskState::Allowed)));
 }

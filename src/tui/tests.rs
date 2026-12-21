@@ -24,6 +24,10 @@ pub(super) fn app() -> App {
     App::offline(&["alice"])
 }
 
+fn mouse_input(event: MouseEvent) -> Ev {
+    Ev::Mouse(Pointer::from_terminal(event).unwrap())
+}
+
 fn measure_terminal_frame(app: &App) {
     use std::sync::atomic::Ordering::Relaxed;
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -95,7 +99,7 @@ fn selection_frame_cost() {
     term.draw(|f| app.draw(f)).unwrap();
     if std::env::var_os("COLLAB_BENCH_DRAG").is_some() {
         for (kind, row, column) in [(MouseEventKind::Down(Left), 5, 20), (MouseEventKind::Drag(Left), 12, 55)] {
-            app.handle_drawn(Ev::Mouse(MouseEvent { kind, row, column, modifiers: event::KeyModifiers::NONE }));
+            app.handle_drawn(mouse_input(MouseEvent { kind, row, column, modifiers: event::KeyModifiers::NONE }));
         }
         term.draw(|f| app.draw(f)).unwrap();
     }
