@@ -20,14 +20,23 @@ cd "$(dirname "$0")"
 export CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$PWD/target}
 CARGO_TARGET_DIR=$(realpath -m "$CARGO_TARGET_DIR")
 cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli
-cargo build --release --locked --bin collab-desktop
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 chmod 755 "$stage"
+cargo build --release --locked --bin collab-desktop --message-format=json-render-diagnostics >"$stage/build.json"
+out=$(node -e '
+const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
+const app = lines.find(m => m.reason === "compiler-artifact" && m.target.name === "collab-desktop" && m.executable);
+const build = app && lines.find(m => m.reason === "build-script-executed" && m.package_id === app.package_id);
+if (!build) process.exit(1);
+console.log(build.out_dir);' "$stage/build.json") || { echo 'The desktop build reported no build script output.' >&2; exit 1; }
+rm "$stage/build.json"
 install -Dm755 "$CARGO_TARGET_DIR/release/collab" "$stage/usr/lib/collab-desktop/collab"
 install -Dm755 "$CARGO_TARGET_DIR/release/collab-desktop" "$stage/usr/bin/collab-desktop"
+install -Dm644 collab-desktop.desktop "$stage/usr/share/applications/collab-desktop.desktop"
+install -Dm644 "$out/web/assets/icon-192.png" "$stage/usr/share/icons/hicolor/192x192/apps/collab-desktop.png"
 version=$("$stage/usr/lib/collab-desktop/collab" --version)
 version=${version#collab }
 app=$(cargo pkgid --locked)

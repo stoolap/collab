@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Collab
+Comment=Work with your Collab projects and members
+Exec=/usr/bin/collab-desktop
+Icon=collab-desktop
+Terminal=false
+StartupWMClass=Collab-desktop
+Categories=Development;

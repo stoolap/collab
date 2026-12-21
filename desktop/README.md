@@ -10,7 +10,7 @@ xvfb-run -a cargo nextest run --locked --manifest-path desktop/Cargo.toml
 sh desktop/package.sh /tmp/collab-desktop.deb
 ```
 
-The unsigned local package puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. It does not replace an installed `collab` command. If you want the packaged CLI on your `PATH`, choose a directory on your `PATH` where `collab` does not exist. For example, if you use `~/.local/bin`:
+The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. It does not replace an installed `collab` command. If you want the packaged CLI on your `PATH`, choose a directory on your `PATH` where `collab` does not exist. For example, if you use `~/.local/bin`:
 
 ```sh
 mkdir -p "$HOME/.local/bin"
