@@ -98,21 +98,23 @@ mod tests {
         #[cfg(windows)]
         // SAFETY: the helper process gets a private console before it sends Ctrl+C.
         unsafe {
-            use windows_sys::Win32::System::Console::{AllocConsole, FreeConsole};
+            use windows_sys::Win32::System::Console::{AllocConsole, FreeConsole, SetConsoleCtrlHandler};
             FreeConsole();
             assert_ne!(AllocConsole(), 0, "{}", io::Error::last_os_error());
+            // The launcher can pass down the setting to ignore Ctrl+C.
+            assert_ne!(SetConsoleCtrlHandler(None, 0), 0, "{}", io::Error::last_os_error());
         }
 
         let first = Interrupt::try_catch().unwrap();
-        signal();
+        signal("before the second registration");
         let second = Interrupt::try_catch().unwrap();
         assert!(second.flag().load(Ordering::Relaxed));
         drop(second);
         first.flag().store(false, Ordering::Relaxed);
-        signal();
+        signal("after the second guard was dropped");
     }
 
-    fn signal() {
+    fn signal(stage: &str) {
         #[cfg(unix)]
         // SAFETY: the guard handles SIGINT in this isolated helper process.
         assert_eq!(unsafe { libc::raise(libc::SIGINT) }, 0);
@@ -124,7 +126,7 @@ mod tests {
         }
         let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while !INTERRUPTED.load(Ordering::Relaxed) {
-            assert!(std::time::Instant::now() < until, "Ctrl+C did not reach the handler");
+            assert!(std::time::Instant::now() < until, "Ctrl+C did not reach the handler {stage}");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
     }
