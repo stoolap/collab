@@ -569,15 +569,18 @@ export const work = {
   checklist: { props: ["phases", "mode", "note", "taskLinks"], View: Checklist },
   block: { props: ["cmd", "line", "cwd", "lens", "state", "exit", "took", "age"], View: Block },
 } satisfies Renderers;
-function Receipt({ node, attrs, children }: NodeView) {
+function Receipt({ node, attrs, children: [head, ...details] }: NodeView) {
   const status = pick(node.props.status, ["done", "stopped", "failed"]);
   const actor = workActor(node.props.actor);
   return <div {...attrs} data-status={status}>
-    {status && <span className="cb-receipt-marks" aria-hidden="true">
-      <Icon name={status === "done" ? "check" : status === "failed" ? "x" : "square"} />
-      {actor && pixelMark(actor, "cb-receipt-face")}
-    </span>}
-    {children}
+    <div className="cb-receipt-summary">
+      {status && <span className="cb-receipt-marks" aria-hidden="true">
+        <Icon name={status === "done" ? "check" : status === "failed" ? "x" : "square"} />
+        {actor && pixelMark(actor, "cb-receipt-face")}
+      </span>}
+      {head}
+    </div>
+    {details.length > 0 && <div className="cb-receipt-details">{details}</div>}
   </div>;
 }
 

@@ -732,7 +732,6 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
 async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   const receipt = readJsonl(new URL("../fixtures/turn-receipt.jsonl", import.meta.url));
   const turns = receipt.find(record => record.verb === "f").body.ops[0][4].c;
-  turns[0].c[0].p.actor = { text: "quinn", variant: "pixel", seed: "quinn" };
   const copy = (node, serial) => ({ ...node, id: node.id.replace("main.turn", serial), ...(node.c && { c: node.c.map(child => copy(child, serial)) }) });
   for (const [status, detail] of [["failed", "API Error: 529 Overloaded"], ["stopped", ""]]) {
     const turn = copy(turns[0], `main.${status}`);
@@ -753,7 +752,15 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     for (const type of ["rawKeyDown", "keyUp"])
       await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
   };
-  for (const width of [1440, 390]) for (const dark of [false, true]) {
+  const longName = "member-with-a-long-name-for-tests";
+  const sizes = [[1440, "quinn"], ...[481, 500, 540].flatMap(width => [[width, "quinn"], [width, longName]]), [390, "quinn"]];
+  for (const [width, member] of sizes) for (const dark of [false, true]) {
+    for (const turn of turns) {
+      const card = turn.c[0];
+      card.p.ref = member;
+      card.p.actor = { text: member, variant: "pixel", seed: member };
+      card.c[0].c[0].p.text = `@${member}`;
+    }
     await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawKind(${JSON.stringify(receipt)}, ${dark}, 0, { reader: true, height: 420 })`);
     const layout = await evaluate(`(async () => {
@@ -777,7 +784,8 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
           spaced: g.right < a.left && a.right < n.left && after(n, v) && after(v, m) && (!l.height || after(m, l)),
           fits: [h, n, v, m, l, b].every(box => !box.height || box.right <= edge + 1) && Math.abs(b.right - edge) <= 1,
           sameLine: inLine(n, v) && inLine(n, m) && (!l.height || inLine(n, l)) && inLine(n, b),
-          changesBelow: b.top >= h.bottom && (!l.height || l.top >= h.bottom && inLine(l, b)),
+          changesBelow: !l.height || b.top >= h.bottom && l.top >= h.bottom && inLine(l, b) && Math.abs(l.left - n.left) <= 1,
+          readable: !l.height || l.width >= 150 && l.height <= 2 * parseFloat(getComputedStyle(line).lineHeight),
           verbColor: getComputedStyle(verb).color === color[i],
           muted: [meta, line].every(el => getComputedStyle(el).color === color[2]),
           bold: Number(getComputedStyle(name).fontWeight) > Number(getComputedStyle(verb).fontWeight),
@@ -791,18 +799,18 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
         };
       });
     })()`);
-    const scene = `turn-receipt-${width}-${dark ? "dark" : "light"}`;
+    const scene = `turn-receipt-${width}-${dark ? "dark" : "light"}${member === longName ? "-long" : ""}`;
     await move(0, 0);
     assert.deepEqual(await shown(), [false, true, false], "only a failed receipt shows its action at rest");
     if (shots) await capture(scene);
     assert.equal(layout.length, 3);
     assert.equal(new Set(layout.map(row => row.glyph)).size, 3, "status icons differ without color");
     for (const [i, row] of layout.entries()) {
-      assert.deepEqual(row.text, ["quinn", ["turn ended", "failed", "stopped"][i], "45s · 18k tok · $0.76 · 3 tool calls",
+      assert.deepEqual(row.text, [member, ["turn ended", "failed", "stopped"][i], "45s · 18k tok · $0.76 · 3 tool calls",
         ["changed parser.rs and tests.rs", "API Error: 529 Overloaded", ""][i]]);
-      assert.ok(row.spaced && row.fits && row.verbColor && row.muted && row.bold && row.mark && row.face && row.show && row.compact &&
+      assert.ok(row.spaced && row.fits && row.readable && row.verbColor && row.muted && row.bold && row.mark && row.face && row.show && row.compact &&
         (width === 1440 ? row.sameLine && row.centered : row.changesBelow),
-      `${width}px ${dark ? "dark" : "light"} receipt ${i}: ${JSON.stringify(row)}`);
+      `${scene} receipt ${i}: ${JSON.stringify(row)}`);
       const geometry = () => evaluate(`(() => {
         const card = ${cards}[${i}];
         return [card, card.querySelector('button')].map(el => el.getBoundingClientRect().toJSON());
