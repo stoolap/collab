@@ -3,6 +3,7 @@
   "bundle": {
     "active": true,
     "targets": ["app"],
+    "icon": ["target/macos/icon.png"],
     "externalBin": ["target/macos/sidecars/collab"],
     "macOS": { "signingIdentity": "-" }
   }
