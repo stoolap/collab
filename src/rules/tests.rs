@@ -542,8 +542,7 @@ fn side_effect_options_are_not_reads() {
     assert!(check("git -c color.ui=false -C ../bob status").is_some_and(|why| why.contains("-c")));
     // the project's test runner is held as cargo test
     assert_eq!(check("cd ../bob && cargo test -q"), None);
-    assert_eq!(check("cd ../bob && cargo nextest run"), None);
-    assert!(check("cd ../bob && cargo nextest archive --archive-file x").is_some());
+    assert!(check("cd ../bob && cargo nextest run").is_some());
 }
 
 #[test]
@@ -1154,6 +1153,19 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         // quoted, as a shell takes a Windows path's backslashes as escapes
         let c = c.replace('X', &format!("'{}'", want.display()));
         assert_eq!(said(&c), None, "{c}");
+    }
+    // the test runner reaches no other member's tree, with any target
+    for c in [
+        "cd ../alice && CARGO_TARGET_DIR=X cargo nextest run",
+        "CARGO_TARGET_DIR=X cargo nextest run --manifest-path ../alice/Cargo.toml",
+        "cd ../alice && cargo nextest list",
+        "cargo nextest list --manifest-path ../alice/Cargo.toml",
+        "cd ../../main && CARGO_TARGET_DIR=X cargo nextest archive --archive-file a",
+    ] {
+        let c = c.replace('X', &format!("'{}'", want.display()));
+        assert!(said(&c).is_some(), "{c}");
+        let input = serde_json::json!({"command": c});
+        assert!(denied(&data, Some("bob"), "Bash", &input, &cwd, true, false).is_some(), "native: {c}");
     }
     assert!(main_build_text(&want).starts_with("Build it with CARGO_TARGET_DIR="));
 }

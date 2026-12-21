@@ -203,7 +203,10 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
         if let Some((option, reason)) = read_option(name, &args[..at], rest).or_else(|| setting.map(|key| (key, "can change how the program runs"))) {
             return Some(format!("{name} {option} is not a read: it {reason}"));
         }
-        if name != "cd" && !reads(name, rest) {
+        // The project's test runner needs no prompt after planning. Do not
+        // grant it the worktree rule's separate comparison-build exception.
+        let nextest = name == "cargo" && matches!(rest, ["nextest", "run" | "list", ..]);
+        if name != "cd" && !(nextest && matches!(mode, "default" | "acceptEdits" | "plan")) && !reads(name, rest) {
             return Some(if mode == "plan" { format!("this `{name}` command is not a read") } else { not_read() });
         }
         // A build or run may write target/. Keep comparison builds in the
@@ -1080,8 +1083,13 @@ fn writes(
         // build-dir set, only in the member's main-target, as cargo can take
         // the newer output of the member's own target for main's
         let in_main = |p: &Path| under(&lexical(p), &data.join("main"));
+        // the project's test runner builds as cargo test does, but only main's
+        // copy into the member's main-target: not another member's tree
+        let nextest = name == "cargo"
+            && cargo_sub(rest) == Some("nextest")
+            && matches!(rest.iter().copied().filter(|a| !a.starts_with(['-', '+'])).nth(1), Some("run" | "r" | "list"));
         let main_build = name == "cargo"
-            && read_only
+            && (read_only || nextest)
             && (here.as_deref().is_some_and(in_main) || option_value(rest, "--manifest-path").and_then(|m| at(&here, m, &vars)).is_some_and(|p| in_main(&p)));
         let effect = match main_build.then(|| main_target(data, own)).flatten() {
             None => effect,
@@ -1096,6 +1104,7 @@ fn writes(
                 None
             }
         };
+        let read_only = read_only || (nextest && main_build && main_target(data, own).is_some());
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" if start == executable => {
@@ -1621,11 +1630,9 @@ fn reads(name: &str, rest: &[&str]) -> bool {
             })
         }
         "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
-        // nextest, the project's test runner, as cargo test
         "cargo" => match cargo_sub(rest) {
             Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata") => true,
             Some("fmt") => rest.contains(&"--check"),
-            Some("nextest") => matches!(rest.iter().copied().filter(|a| !a.starts_with(['-', '+'])).nth(1), Some("run" | "r" | "list")),
             _ => false,
         },
         "git" => git_reads(rest),
