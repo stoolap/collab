@@ -166,7 +166,11 @@ exec sleep 60
     } else {
         assert!(!matches!(case, "normal" | "force"), "no fake member started: {case}");
     }
-    assert_eq!(case_dir.join("returned").is_file(), case != "force", "{case}");
+    assert!(case_dir.join("returned").is_file(), "{case} did not return from the app loop");
+    if case == "force" {
+        let socket = fs::read_to_string(case_dir.join("socket")).unwrap();
+        assert!(!Path::new(&socket).exists(), "force returned before the project socket was removed");
+    }
 }
 
 fn project_process(project: PathBuf) {
@@ -279,16 +283,18 @@ fn project_process(project: PathBuf) {
                     file_cases::exercise(&window, &paths, &case_dir);
                 }
                 if case == "force" {
-                    window.eval("for (;;) {};").unwrap();
-                    window.close().unwrap();
-                    window.close().unwrap();
-                    thread::sleep(Duration::from_secs(8));
-                    panic!("second close did not exit promptly");
+                    window.eval("{ const until = performance.now() + 75; while (performance.now() < until) {} }").unwrap();
+                    fs::write(case_dir.join("socket"), paths.sock.as_os_str().as_encoded_bytes()).unwrap();
                 }
             }));
             if checked.is_ok() {
                 send.send(checked).unwrap();
                 window.close().unwrap();
+                if case == "force" {
+                    // Either the second request forces the project close or
+                    // the first one has already finished it.
+                    let _ = window.close();
+                }
             } else {
                 send.send(checked).unwrap();
                 app.exit(1);

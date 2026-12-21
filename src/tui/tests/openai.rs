@@ -775,16 +775,18 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
     let (go_tx, go) = mpsc::channel::<()>();
     let (go, here) = (std::sync::Mutex::new(Some(go)), std::thread::current().id());
     let dir = home.path().to_owned();
-    super::watch_sign_in(tx, Duration::from_millis(10), move || {
-        if std::thread::current().id() != here
-            && let Some(go) = go.lock().unwrap().take()
-        {
-            go.recv().unwrap();
-        }
-        models::HOME.set(Some(dir.clone()));
-        harness::sign_in::Provider::Codex.changed_at()
-    })
-    .unwrap();
+    let mut workers = super::EventWorkers::default();
+    workers
+        .watch_sign_in(tx, Duration::from_millis(10), move || {
+            if std::thread::current().id() != here
+                && let Some(go) = go.lock().unwrap().take()
+            {
+                go.recv().unwrap();
+            }
+            models::HOME.set(Some(dir.clone()));
+            harness::sign_in::Provider::Codex.changed_at()
+        })
+        .unwrap();
     let next = |app: &mut App| {
         let ev = rx.recv_timeout(Duration::from_secs(5)).expect("the watch saw the change");
         assert!(matches!(ev, Ev::SignChanged));

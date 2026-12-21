@@ -22,7 +22,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -95,35 +95,38 @@ fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-/// Owns the listener, scheduler and database close. Idle client threads
-/// are not joined: they must acquire admission again before using the DB.
+/// Owns the listener, scheduler and database close.
 pub struct Server {
     hub: Arc<Hub>,
     db: Database,
     pub(crate) log: crate::platform::log::Target,
     socket: std::path::PathBuf,
-    accept: thread::JoinHandle<()>,
+    accept: thread::JoinHandle<io::Result<()>>,
     due: thread::JoinHandle<()>,
     pr_poll: Option<thread::JoinHandle<()>>,
+    #[cfg(unix)]
+    accept_wake: Option<Stream>,
+    #[cfg(windows)]
     accept_wake: Option<ipc::AcceptWake>,
     _owner: Arc<ProjectOwner>,
 }
 
 impl Server {
-    pub fn join(self) -> thread::Result<()> {
-        self.accept.join()
+    pub fn join(self) -> io::Result<()> {
+        self.accept.join().map_err(|_| other("listener panicked"))?
     }
 
     /// Stops server work. In-process DB users outside the server must
     /// also stop before the owner calls `close`.
     pub fn stop(&mut self) -> io::Result<()> {
         self.hub.stop_work();
+        // The private endpoint works even if the public socket was removed.
+        #[cfg(unix)]
+        drop(self.accept_wake.take());
+        #[cfg(windows)]
         if self.accept_wake.is_none() && !self.accept.is_finished() {
             match ipc::wake_accept(&self.socket) {
                 Ok(wake) => self.accept_wake = Some(wake),
-                // The listener can close before its thread reports completion.
-                // close_with still checks that the thread exits by its deadline.
-                Err(e) if cfg!(unix) && e.kind() == io::ErrorKind::ConnectionRefused => {}
                 Err(e) if !self.accept.is_finished() => return Err(other(format!("wake listener at {}: {e}", self.socket.display()))),
                 Err(_) => {}
             }
@@ -140,18 +143,7 @@ impl Server {
     pub(crate) fn close_with(mut self, before_db: impl FnOnce(bool) -> bool, after_db: impl FnOnce(Duration, bool)) -> io::Result<()> {
         let _scope = self.log.enter();
         let wake = self.stop();
-        // A missing socket path can leave accept blocked. Its closed gate
-        // prevents DB access even if the listener cannot be joined.
-        let accept = wake.and_then(|()| {
-            let deadline = std::time::Instant::now() + Duration::from_secs(1);
-            while !self.accept.is_finished() {
-                if std::time::Instant::now() >= deadline {
-                    return Err(other("listener did not stop after wake"));
-                }
-                thread::sleep(Duration::from_millis(1));
-            }
-            self.accept.join().map_err(|_| other("listener panicked during shutdown"))
-        });
+        let accept = wake.and_then(|()| self.accept.join().map_err(|_| other("listener panicked during shutdown"))?);
         self.accept_wake = None;
         let due = self.due.join();
         if let Some(poll) = self.pr_poll.take() {
@@ -240,7 +232,11 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
-    let listener = bind(paths)?;
+    #[cfg(unix)]
+    let (wake, accept_wake) = Stream::pair()?;
+    let listener = bind(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
+    #[cfg(unix)]
+    listener.set_nonblocking(true)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     // a branch's move to its rebase, cut by a stop, ends before any
@@ -277,22 +273,47 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
     let owner = Arc::new(owner);
     let listener_owner = owner.clone();
     let accept = match log::spawn(thread::Builder::new().name("accept".into()), move || {
-        // Some callers keep only the hub; the live listener still owns the project.
+        // Keep ownership until the listener and its connections have ended.
         let _owner = listener_owner;
         let listener = listener;
         let hub = served;
-        for stream in listener.incoming() {
-            if hub.is_stopping() {
-                break;
-            }
-            let Ok(stream) = stream else { continue };
+        let mut active: Vec<(Weak<ipc::ConnectionWake>, thread::JoinHandle<()>)> = Vec::new();
+        let result = loop {
+            #[cfg(unix)]
+            let next = ipc::accept(&listener, &wake);
+            #[cfg(windows)]
+            let next = listener.accept().map(Some);
+            let stream = match next {
+                _ if hub.is_stopping() => break Ok(()),
+                Ok(Some(stream)) => stream,
+                Ok(None) => break Ok(()),
+                Err(e) => break Err(e),
+            };
+            active.retain(|(_, worker)| !worker.is_finished());
+            let Ok(cancel) = ipc::connection_wake(&stream) else { continue };
+            let cancel = Arc::new(cancel);
+            let weak = Arc::downgrade(&cancel);
             let (hub, db, root, data) = (hub.clone(), served_db.clone(), root.clone(), data.clone());
-            let _ = log::spawn(thread::Builder::new().name("conn".into()), move || {
+            if let Ok(worker) = log::spawn(thread::Builder::new().name("conn".into()), move || {
+                let _cancel = cancel;
                 if let Err(e) = serve(hub, db, root, data, stream) {
                     crate::log!("collab: connection: {e}");
                 }
-            });
+            }) {
+                active.push((weak, worker));
+            }
+        };
+        drop(listener);
+        hub.stop_work();
+        for stream in active.iter().filter_map(|(stream, _)| stream.upgrade()) {
+            if let Err(e) = ipc::disconnect(&stream) {
+                crate::log!("collab: disconnecting a client: {e}");
+            }
         }
+        for (_, worker) in active {
+            let _ = worker.join();
+        }
+        result
     }) {
         Ok(accept) => accept,
         Err(e) => {
@@ -305,7 +326,11 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, log, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake: None, _owner: owner }))
+    #[cfg(unix)]
+    let accept_wake = Some(accept_wake);
+    #[cfg(windows)]
+    let accept_wake = None;
+    Ok((hub.clone(), Server { hub, db, log, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake, _owner: owner }))
 }
 
 /// The longest `open` waits for a lock no running collab holds.
@@ -404,11 +429,22 @@ fn running(paths: &Paths) -> io::Error {
 /// Binds the socket. A socket file nobody answers on is left from a crash
 /// and replaced; one that answers means collab already runs here. A named
 /// pipe goes with its process, so on Windows one that is there answers.
-fn bind(paths: &Paths) -> io::Result<Listener> {
+fn bind(paths: &Paths, stopped: impl Fn() -> bool) -> io::Result<Listener> {
+    let check = || if stopped() { Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped")) } else { Ok(()) };
+    check()?;
+    // Sweep first so cancellation cannot leave our new socket behind.
+    #[cfg(unix)]
+    if let Some(dir) = paths.sock.parent()
+        && dir != paths.data
+    {
+        sweep(dir, &paths.sock, check)?;
+    }
+    check()?;
     let listener = match ipc::bind(&paths.sock) {
-        Err(_) if ipc::connect(&paths.sock).is_ok() => return Err(running(paths)),
+        Err(_) if ipc::has_listener(&paths.sock)? => return Err(running(paths)),
         #[cfg(unix)]
-        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse && ipc::stale_socket(&paths.sock) => {
+            check()?;
             std::fs::remove_file(&paths.sock)?;
             ipc::bind(&paths.sock)?
         }
@@ -419,31 +455,26 @@ fn bind(paths: &Paths) -> io::Result<Listener> {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&paths.sock, std::fs::Permissions::from_mode(0o600))?;
     }
-    // a collab killed (its pane closed) leaves its socket behind in the
-    // runtime directory: the dead ones beside this one go, so they do not
-    // pile up; one in the data has no others beside it
-    if let Some(dir) = paths.sock.parent()
-        && dir != paths.data
-    {
-        sweep(dir, &paths.sock);
-    }
     Ok(listener)
 }
 
 /// Removes the collab sockets in `dir` nobody answers on, but `own`.
-fn sweep(dir: &Path, own: &Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+#[cfg(unix)]
+fn sweep(dir: &Path, own: &Path, check: impl Fn() -> io::Result<()>) -> io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Ok(()) };
     for e in entries.flatten() {
+        check()?;
         let path = e.path();
         let name = e.file_name();
         let name = name.to_string_lossy();
         if path == own || !name.starts_with("collab-") || !name.ends_with(".sock") {
             continue;
         }
-        if ipc::connect(&path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) {
+        if ipc::stale_socket(&path) {
             let _ = std::fs::remove_file(&path);
         }
     }
+    Ok(())
 }
 
 struct Conn {
@@ -482,6 +513,7 @@ struct Conn {
     /// The person's MCP calls running (`Conn::forward`): each JSON-RPC
     /// id and the stop its cancel sets.
     forwarding: Mutex<Vec<(String, Arc<AtomicBool>)>>,
+    workers: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
 struct WaitJob {
@@ -607,6 +639,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         waits: AtomicU64::new(0),
         pending: Mutex::new(None),
         forwarding: Mutex::new(Vec::new()),
+        workers: Mutex::new(Vec::new()),
     });
     let mut b = Bufs::new();
     // one collab runs joins on each start, which `read`'s online line says:
@@ -661,6 +694,10 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     conn.hub.leave(slot);
     drop(jobs);
     let _ = waiter.join();
+    let workers = std::mem::take(&mut *conn.workers.lock().unwrap_or_else(PoisonError::into_inner));
+    for worker in workers {
+        let _ = worker.join();
+    }
     conn.leave(&mut b);
     result
 }
@@ -719,6 +756,7 @@ impl Local {
             waits: AtomicU64::new(0),
             pending: Mutex::new(None),
             forwarding: Mutex::new(Vec::new()),
+            workers: Mutex::new(Vec::new()),
         };
         Ok(Local { conn, b: Bufs::new(), reads: Vec::new() })
     }

@@ -55,6 +55,7 @@ impl App {
             ask_calls: HashMap::new(),
             denied: HashSet::new(),
             shells: Vec::new(),
+            shell_workers: HashMap::new(),
             commands: Default::default(),
             asks: VecDeque::new(),
             ask_log: Default::default(),
@@ -147,6 +148,8 @@ impl App {
             gh_refs: Default::default(),
             preview: State { quiet: true, _root: Some(dir) },
             recap: Default::default(),
+            event_workers: Default::default(),
+            project_control: None,
         })
     }
 }

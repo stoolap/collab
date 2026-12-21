@@ -17,12 +17,13 @@
 //! runtime. A read waits at most `TICK`, so /stop or a stalled answer is
 //! seen at once; an answer is read a line at a time, through its chunks.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The longest a read waits before /stop and the idle time are looked at.
@@ -329,20 +330,77 @@ pub fn get<'a>(url: &str, headers: &[(&str, &str)], stop: &'a AtomicBool, idle: 
 /// stopped one runs on until its host answers or `CONNECT`, so stops one
 /// after another do not pile them up.
 const CONNECTING_MAX: usize = 4;
-static CONNECTING: AtomicUsize = AtomicUsize::new(0);
+static CONNECTING: Connections = Connections::new(CONNECTING_MAX);
+
+#[derive(Clone, PartialEq)]
+enum ConnectOwner {
+    Cli,
+    Project(crate::platform::log::ScopeId),
+    App,
+}
+
+struct Connections {
+    max: usize,
+    state: Mutex<Connecting>,
+    changed: Condvar,
+}
+
+struct Connecting {
+    next: u64,
+    waiting: VecDeque<(u64, ConnectOwner)>,
+    running: Vec<(u64, ConnectOwner)>,
+}
+
+impl Connections {
+    const fn new(max: usize) -> Self {
+        Self { max, state: Mutex::new(Connecting { next: 0, waiting: VecDeque::new(), running: Vec::new() }), changed: Condvar::new() }
+    }
+
+    fn take(&'static self, owner: ConnectOwner, clock: &Clock) -> Result<Place, Error> {
+        clock.check()?;
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let ticket = state.next;
+        state.next = state.next.wrapping_add(1);
+        state.waiting.push_back((ticket, owner.clone()));
+        loop {
+            if let Err(e) = clock.check() {
+                state.waiting.retain(|&(id, _)| id != ticket);
+                self.changed.notify_all();
+                return Err(e);
+            }
+            let eligible =
+                |candidate: &ConnectOwner| *candidate == ConnectOwner::Cli || state.running.iter().filter(|(_, owner)| owner == candidate).count() < 2;
+            if state.running.len() < self.max && state.waiting.iter().find(|(_, owner)| eligible(owner)).is_some_and(|&(id, _)| id == ticket) {
+                // This project used its turn. Give other already waiting projects
+                // the next free place before its remaining requests.
+                state.waiting.retain(|&(id, _)| id != ticket);
+                state.waiting.make_contiguous().sort_by_key(|(_, waiting_owner)| *waiting_owner == owner);
+                state.running.push((ticket, owner));
+                self.changed.notify_all();
+                return Ok(Place(self, ticket));
+            }
+            (state, _) = self.changed.wait_timeout(state, TICK).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
 
 /// A connection to the host, looked up and made on a thread of its own:
 /// neither reads /stop, so the wait for them does.
 fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
-    connect_on(host, port, clock, &CONNECTING, CONNECTING_MAX, open)
+    let owner = match crate::platform::run::get().mode {
+        crate::platform::run::Mode::Cli => ConnectOwner::Cli,
+        _ => crate::platform::log::scope_id().map_or(ConnectOwner::App, ConnectOwner::Project),
+    };
+    connect_on(host, port, clock, &CONNECTING, owner, open)
 }
 
-/// One of `live`'s `max` places, given back when dropped.
-struct Place(&'static AtomicUsize);
+/// One connection worker's place, given back after its system call ends.
+struct Place(&'static Connections, u64);
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner).running.retain(|&(id, _)| id != self.1);
+        self.0.changed.notify_all();
     }
 }
 
@@ -355,32 +413,37 @@ impl Drop for Left {
     }
 }
 
-/// `connect` with `max` threads of `live` at most: the next waits for a
+/// `connect` with a limited number of workers: the next waits for a
 /// place, as /stop allows. A thread left by its wait tries no further
 /// address, ends and gives its place back.
 fn connect_on(
     host: &str,
     port: u16,
     clock: &Clock,
-    live: &'static AtomicUsize,
-    max: usize,
+    pool: &'static Connections,
+    owner: ConnectOwner,
     open: impl FnOnce(&str, u16, &AtomicBool) -> Result<TcpStream, Error> + Send + 'static,
 ) -> Result<TcpStream, Error> {
-    while live.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max).then_some(n + 1)).is_err() {
-        clock.check()?;
-        std::thread::sleep(TICK / 10);
-    }
-    let place = Place(live);
+    let place = pool.take(owner, clock)?;
+    clock.check()?;
     let left = Left(Arc::new(AtomicBool::new(false)));
     let (tx, rx) = mpsc::sync_channel(1);
     let (host, gone) = (host.to_owned(), left.0.clone());
     std::thread::Builder::new().name("collab-connect".into()).spawn(move || {
         let _place = place;
-        let _ = tx.send(open(&host, port, &gone));
+        if !gone.load(Ordering::Acquire) {
+            let result = open(&host, port, &gone);
+            if !gone.load(Ordering::Acquire) {
+                let _ = tx.send(result);
+            }
+        }
     })?;
     loop {
         match rx.recv_timeout(TICK) {
-            Ok(sock) => return sock,
+            Ok(sock) => {
+                clock.check()?;
+                return sock;
+            }
             Err(RecvTimeoutError::Timeout) => clock.check()?,
             Err(RecvTimeoutError::Disconnected) => return Err(Error::Bad("the connection's thread failed")),
         }
@@ -1021,7 +1084,8 @@ mod tests {
     /// and another caller can stop while it waits for a free place.
     #[test]
     fn a_stop_ends_a_connect_and_stopped_ones_stay_few() {
-        static LIVE: AtomicUsize = AtomicUsize::new(0);
+        static LIVE: Connections = Connections::new(2);
+        let running = || LIVE.state.lock().unwrap().running.len();
         let stop = Arc::new(AtomicBool::new(false));
         let clock = Clock { stop: &stop, idle: Duration::from_secs(60), heard: Instant::now(), until: None };
         let mut held = Vec::new();
@@ -1030,14 +1094,14 @@ mod tests {
             let (release, blocked) = mpsc::channel::<()>();
             let stop_worker = stop.clone();
             let started = Instant::now();
-            let got = connect_on("", 0, &clock, &LIVE, 2, move |_, _, _| {
+            let got = connect_on("", 0, &clock, &LIVE, ConnectOwner::App, move |_, _, _| {
                 stop_worker.store(true, Ordering::Relaxed);
                 let _ = blocked.recv_timeout(Duration::from_secs(5));
                 Err(Error::Stopped)
             });
             assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
             assert!(started.elapsed() < 3 * TICK);
-            assert_eq!(LIVE.load(Ordering::SeqCst), n);
+            assert_eq!(running(), n);
             held.push(release);
         }
         stop.store(false, Ordering::Relaxed);
@@ -1047,17 +1111,48 @@ mod tests {
                 stop.store(true, Ordering::Relaxed);
             });
             let started = Instant::now();
-            let got = connect_on("", 0, &clock, &LIVE, 2, |_, _, _| panic!("no slot is free"));
+            let got = connect_on("", 0, &clock, &LIVE, ConnectOwner::App, |_, _, _| panic!("no slot is free"));
             assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
             assert!(started.elapsed() < 3 * TICK);
         });
-        assert_eq!(LIVE.load(Ordering::SeqCst), 2);
+        assert_eq!(running(), 2);
         drop(held);
         let deadline = Instant::now() + Duration::from_secs(1);
-        while LIVE.load(Ordering::SeqCst) != 0 {
+        while running() != 0 {
             assert!(Instant::now() < deadline, "the workers did not return their slots");
             std::thread::sleep(TICK / 10);
         }
+    }
+
+    #[test]
+    fn a_project_with_two_connections_waiting_does_not_hold_up_its_neighbor() {
+        static POOL: Connections = Connections::new(CONNECTING_MAX);
+        let dir = tempfile::tempdir().unwrap();
+        let project = |name| {
+            let log = crate::platform::log::Target::open(&dir.path().join(name)).unwrap();
+            let _scope = log.enter();
+            ConnectOwner::Project(crate::platform::log::scope_id().unwrap())
+        };
+        let (a, b) = (project("a"), project("b"));
+        let stop = AtomicBool::new(false);
+        let clock = Clock { stop: &stop, idle: Duration::from_secs(5), heard: Instant::now(), until: None };
+        let a1 = POOL.take(a.clone(), &clock).unwrap();
+        let a2 = POOL.take(a.clone(), &clock).unwrap();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| POOL.take(a, &clock));
+            while POOL.state.lock().unwrap().waiting.is_empty() {
+                clock.check().unwrap();
+                std::thread::yield_now();
+            }
+            let b1 = POOL.take(b.clone(), &clock).unwrap();
+            let b2 = POOL.take(b, &clock).unwrap();
+            assert_eq!(POOL.state.lock().unwrap().running.len(), 4);
+            stop.store(true, Ordering::Release);
+            assert!(matches!(waiting.join().unwrap(), Err(Error::Stopped)));
+            assert!(POOL.state.lock().unwrap().waiting.is_empty());
+            drop((a1, a2, b1, b2));
+            assert!(POOL.state.lock().unwrap().running.is_empty());
+        });
     }
 
     /// A 3xx is the answer: its `Location` is not followed, nor kept

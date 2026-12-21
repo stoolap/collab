@@ -91,6 +91,7 @@ pub(super) struct State {
     pub(super) quota_read: Option<Instant>,
     quota: Quota,
     antigravity_read: Option<Arc<AtomicBool>>,
+    antigravity_worker: Option<thread::JoinHandle<()>>,
     /// USD reported by member turns since the last merge or restart.
     pub(super) unmerged_usd: f64,
     /// What the Claude recaps paid the API, as Spend last opened.
@@ -116,6 +117,7 @@ impl State {
             quota_read: None,
             quota: Quota::Idle,
             antigravity_read: None,
+            antigravity_worker: None,
             unmerged_usd: 0.0,
             recaps: 0.0,
             history_pending: false,
@@ -686,23 +688,29 @@ impl App {
             self.spend.quota = Quota::Loading;
             self.spend.agy.clone()
         });
-        if thread::Builder::new()
-            .name("antigravity-usage".into())
-            .spawn(move || {
-                let quota = program.map(|program| read_weekly_quota(&program, &stop, limit).map_err(|e| e.kind()));
-                let tokens = recorded_tokens(&hub, names, &stop);
-                let _ = tx.send(Ev::AntigravityQuota(AntigravityUsage { stop, quota, tokens }));
-            })
-            .is_err()
-        {
-            self.spend.antigravity_read = None;
-            if quota_due {
-                self.spend.quota = Quota::Unavailable("Weekly quota unavailable");
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("antigravity-usage".into()), move || {
+            let quota = program.map(|program| read_weekly_quota(&program, &stop, limit).map_err(|e| e.kind()));
+            let tokens = recorded_tokens(&hub, names, &stop);
+            let _ = tx.send(Ev::AntigravityQuota(AntigravityUsage { stop, quota, tokens }));
+        });
+        match worker {
+            Ok(worker) => self.spend.antigravity_worker = Some(worker),
+            Err(_) => {
+                self.spend.antigravity_read = None;
+                if quota_due {
+                    self.spend.quota = Quota::Unavailable("Weekly quota unavailable");
+                }
             }
         }
     }
 
     pub(super) fn stop_antigravity_quota(&mut self) {
+        if let Some(worker) = self.end_antigravity_quota() {
+            let _ = worker.join();
+        }
+    }
+
+    pub(super) fn end_antigravity_quota(&mut self) -> Option<thread::JoinHandle<()>> {
         if let Some(stop) = self.spend.antigravity_read.take() {
             stop.store(true, Ordering::Release);
             if matches!(self.spend.quota, Quota::Loading) {
@@ -710,6 +718,7 @@ impl App {
                 self.spend.quota = Quota::Unavailable("Weekly quota read stopped");
             }
         }
+        self.spend.antigravity_worker.take()
     }
 
     pub(super) fn take_antigravity_quota(&mut self, usage: AntigravityUsage) {
@@ -717,6 +726,9 @@ impl App {
             return;
         }
         self.spend.antigravity_read = None;
+        if let Some(worker) = self.spend.antigravity_worker.take() {
+            let _ = worker.join();
+        }
         for (name, tokens) in usage.tokens {
             if let Some(a) = self.agents.iter_mut().find(|a| a.name == name && !a.removed && a.harness.features().turn_tokens) {
                 a.tokens = tokens;

@@ -124,6 +124,7 @@ fn begin(
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
     control.listen(tx.clone());
+    let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
     let (link, web, local_files) = match screen {
         Screen::Plain(web) => {
             control.prepare_files(&paths)?;
@@ -143,6 +144,7 @@ fn begin(
         _ => (None, None, None),
     };
 
+    let mut event_workers = EventWorkers::default();
     let (post_tx, post_rx) = mpsc::channel::<Posted>();
     hub.set_listener(post_tx);
     // a unit test never reads the person's own MCP settings
@@ -151,15 +153,15 @@ fn begin(
     {
         hub.set_mcp(dir);
     }
-    forward(post_rx, tx.clone(), Ev::Post);
+    event_workers.forward(post_rx, tx.clone(), Ev::Post)?;
     let (redraw_tx, redraw_rx) = mpsc::channel::<()>();
     hub.set_redraw(redraw_tx);
-    forward(redraw_rx, tx.clone(), |()| Ev::Redraw);
+    event_workers.forward(redraw_rx, tx.clone(), |()| Ev::Redraw)?;
     let (agent_tx, agent_rx) = mpsc::channel::<(usize, AgentEvent)>();
-    forward(agent_rx, tx.clone(), |(i, e)| Ev::Agent(i, e));
+    event_workers.forward(agent_rx, tx.clone(), |(i, e)| Ev::Agent(i, e))?;
     let (mcp_tx, mcp_rx) = mpsc::channel();
     hub.set_forwarded(mcp_tx, opts.permission_mode.as_deref() == Some("plan"));
-    forward(mcp_rx, tx.clone(), |(name, card)| Ev::Forwarded(name, card));
+    event_workers.forward(mcp_rx, tx.clone(), |(name, card)| Ev::Forwarded(name, card))?;
 
     // in tern the session reads the keys
     let light = if tsp.is_none() && !headless {
@@ -170,7 +172,7 @@ fn begin(
     } else {
         false
     };
-    watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at()))?;
+    event_workers.watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
     let update = crate::cli::update::automatic()
@@ -229,6 +231,7 @@ fn begin(
         ask_calls: HashMap::new(),
         denied: HashSet::new(),
         shells: Vec::new(),
+        shell_workers: HashMap::new(),
         commands: commands::State::with_web(link, local_files),
         asks: VecDeque::new(),
         ask_log: Default::default(),
@@ -321,6 +324,8 @@ fn begin(
         gh_refs: Default::default(),
         preview: Default::default(),
         recap: recap::State::from_env(),
+        event_workers,
+        project_control,
     };
     // a new group's rules, the corrections said most often; the person's
     // own edits stay
@@ -463,7 +468,7 @@ impl Started {
         }
         // An input or rendering error may leave through a different path.
         let result = match server.take() {
-            Some(server) => result.and(app.begin_close(server)?.wait()),
+            Some(server) => result.and(app.begin_close(server)?.wait_project(app.project_control.as_ref())),
             None => result,
         };
         if forced {

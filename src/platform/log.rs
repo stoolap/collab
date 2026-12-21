@@ -26,6 +26,20 @@ use std::thread;
 #[derive(Clone)]
 pub struct Target(Arc<Mutex<File>>);
 
+/// Identifies a project scope without keeping its log or runtime alive.
+#[derive(Clone)]
+pub(crate) struct ScopeId(Weak<Mutex<File>>);
+
+impl PartialEq for ScopeId {
+    fn eq(&self, other: &Self) -> bool {
+        Weak::ptr_eq(&self.0, &other.0)
+    }
+}
+
+pub(crate) fn scope_id() -> Option<ScopeId> {
+    TARGET.with(|slot| slot.borrow().as_ref().cloned().map(ScopeId))
+}
+
 thread_local! {
     // A thread borrows a project's destination only during project work.
     static TARGET: RefCell<Option<Weak<Mutex<File>>>> = const { RefCell::new(None) };

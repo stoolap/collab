@@ -21,6 +21,8 @@
 
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, Read, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -186,10 +188,13 @@ impl Killer {
 /// own `Limits`.
 pub(crate) struct Process {
     child: Killer,
+    #[cfg(unix)]
+    stop_pipes: Arc<AtomicBool>,
     /// To the writer: each message, then none to close stdin.
     jobs: Option<Sender<Vec<u8>>>,
     written: Receiver<io::Result<()>>,
-    lines: Receiver<Result<Vec<u8>, Why>>,
+    lines: Option<Receiver<Result<Vec<u8>, Why>>>,
+    pipes: Option<[thread::JoinHandle<()>; 2]>,
 }
 
 impl Process {
@@ -211,15 +216,24 @@ impl Process {
         }
         cmd.envs(launch.env.iter().map(|(k, v)| (k, v)));
         let mut child = proc::spawn_group(&mut cmd).map_err(|e| Why::Start(e.kind()))?;
-        let (Some(mut stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             end(&mut child);
             return Err(Why::Start(io::ErrorKind::BrokenPipe));
         };
+        #[cfg(unix)]
+        let stop_pipes = Arc::new(AtomicBool::new(false));
+        #[cfg(unix)]
+        let (stdin, stdout) = match Pipe::new(stdin, &stop_pipes).and_then(|stdin| Pipe::new(stdout, &stop_pipes).map(|stdout| (stdin, stdout))) {
+            Ok(pipes) => pipes,
+            Err(e) => {
+                end(&mut child);
+                return Err(Why::Start(e.kind()));
+            }
+        };
+        let mut stdin = stdin;
         let (jobs, todo) = mpsc::channel::<Vec<u8>>();
         let (done, written) = mpsc::channel();
-        // Neither thread is joined: a process that keeps a pipe open
-        // holds only its own thread.
-        thread::spawn(move || {
+        let writer = crate::platform::log::spawn(thread::Builder::new().name("mcp-write".into()), move || {
             for job in todo {
                 let result = stdin.write_all(&job).and_then(|()| stdin.flush());
                 let failed = result.is_err();
@@ -228,9 +242,32 @@ impl Process {
                 }
             }
         });
+        let writer = match writer {
+            Ok(writer) => writer,
+            Err(e) => {
+                end(&mut child);
+                return Err(Why::Start(e.kind()));
+            }
+        };
         let (line, lines) = mpsc::sync_channel(LINES);
-        thread::spawn(move || read_lines(BufReader::new(stdout), &line));
-        Ok(Self { child: Killer(Arc::new(Mutex::new(Some(child)))), jobs: Some(jobs), written, lines })
+        let reader = match crate::platform::log::spawn(thread::Builder::new().name("mcp-read".into()), move || read_lines(BufReader::new(stdout), &line)) {
+            Ok(reader) => reader,
+            Err(e) => {
+                drop(jobs);
+                end(&mut child);
+                let _ = writer.join();
+                return Err(Why::Start(e.kind()));
+            }
+        };
+        Ok(Self {
+            child: Killer(Arc::new(Mutex::new(Some(child)))),
+            #[cfg(unix)]
+            stop_pipes,
+            jobs: Some(jobs),
+            written,
+            lines: Some(lines),
+            pipes: Some([writer, reader]),
+        })
     }
 
     pub(crate) fn killer(&self) -> Killer {
@@ -250,7 +287,8 @@ impl Process {
     /// The answer to request `id`, sent already, as `exchange` reads it.
     pub(crate) fn answer_to(&mut self, id: &Value, limits: &Limits) -> Result<Value, Why> {
         for _ in 0..=EVENTS_MAX {
-            let line = self.wait(|p| &p.lines, limits)??;
+            let lines = self.lines.as_ref().ok_or(Why::Protocol("the server's process ended"))?;
+            let line = Self::wait(lines, limits)??;
             let message: Value = serde_json::from_slice(&line).map_err(|_| Why::Protocol("a line of the server's output is not JSON"))?;
             match (message.get("method"), message.get("id")) {
                 (Some(_), Some(theirs)) => {
@@ -274,11 +312,11 @@ impl Process {
         if !sent {
             return Err(Why::Protocol("the server's process ended"));
         }
-        self.wait(|p| &p.written, limits)?.map_err(|e| Why::Io(e.kind()))
+        Self::wait(&self.written, limits)?.map_err(|e| Why::Io(e.kind()))
     }
 
     /// The next item of `rx`, waiting until the idle or total limit or /stop.
-    fn wait<T>(&self, rx: impl Fn(&Self) -> &Receiver<T>, limits: &Limits) -> Result<T, Why> {
+    fn wait<T>(rx: &Receiver<T>, limits: &Limits) -> Result<T, Why> {
         let idle = Instant::now() + limits.idle;
         loop {
             live(limits)?;
@@ -286,7 +324,7 @@ impl Process {
             if now >= idle {
                 return Err(Why::Idle);
             }
-            match rx(self).recv_timeout(POLL.min(limits.until.saturating_duration_since(now)).min(idle - now)) {
+            match rx.recv_timeout(POLL.min(limits.until.saturating_duration_since(now)).min(idle - now)) {
                 Ok(item) => return Ok(item),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Err(Why::Protocol("the server's process ended")),
@@ -299,11 +337,72 @@ impl Drop for Process {
     /// Closes stdin, gives the process `CLOSE` to end, then ends its tree.
     fn drop(&mut self) {
         self.jobs = None;
+        self.lines = None;
+        #[cfg(unix)]
+        self.stop_pipes.store(true, Ordering::Release);
         let until = Instant::now() + CLOSE;
         while Instant::now() < until && !self.child.ended() {
             thread::sleep(POLL);
         }
         self.child.kill();
+        if let Some(pipes) = self.pipes.take() {
+            for worker in pipes {
+                let _ = worker.join();
+            }
+        }
+    }
+}
+
+/// An escaped descendant can keep a Unix pipe open after the group's leader
+/// was reaped. Do not depend on EOF to join the reader or writer.
+#[cfg(unix)]
+struct Pipe<T>(T, Arc<AtomicBool>);
+
+#[cfg(unix)]
+impl<T: AsRawFd> Pipe<T> {
+    fn new(pipe: T, stop: &Arc<AtomicBool>) -> io::Result<Self> {
+        // SAFETY: pipe owns this descriptor and flags apply only to its end.
+        if unsafe { libc::fcntl(pipe.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Self(pipe, stop.clone()))
+    }
+
+    fn run(&mut self, events: libc::c_short, mut call: impl FnMut(&mut T) -> io::Result<usize>) -> io::Result<usize> {
+        while !self.1.load(Ordering::Acquire) {
+            match call(&mut self.0) {
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                result => return result,
+            }
+            let mut fd = libc::pollfd { fd: self.0.as_raw_fd(), events, revents: 0 };
+            // SAFETY: fd is initialized, and the pipe stays open while poll waits.
+            if unsafe { libc::poll(&mut fd, 1, POLL.as_millis() as _) } < 0 {
+                let e = io::Error::last_os_error();
+                if e.kind() != io::ErrorKind::Interrupted {
+                    return Err(e);
+                }
+            }
+        }
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[cfg(unix)]
+impl<T: Read + AsRawFd> Read for Pipe<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.run(libc::POLLIN, |pipe| pipe.read(buf))
+    }
+}
+
+#[cfg(unix)]
+impl<T: Write + AsRawFd> Write for Pipe<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.run(libc::POLLOUT, |pipe| pipe.write(buf))
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
     }
 }
 

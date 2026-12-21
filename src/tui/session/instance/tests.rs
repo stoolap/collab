@@ -32,6 +32,34 @@ fn prepare(paths: &Paths) -> Prepared {
     Instance::prepare(paths.clone(), vec!["ann".into()], opts, true)
 }
 
+#[test]
+fn force_timeout_keeps_project_owned_until_the_checkpoint_finishes() {
+    let (_dir, paths) = paths();
+    let (instance, control) = start(&paths);
+    let mut started = instance.started.unwrap();
+    let server = started.starting.0.take().unwrap();
+    let (entered, at_checkpoint) = mpsc::channel();
+    let (release, ready) = mpsc::channel();
+    let closing = started
+        .app
+        .begin_close_with(server, move || {
+            entered.send(()).unwrap();
+            ready.recv_timeout(WAIT).unwrap();
+        })
+        .unwrap();
+    at_checkpoint.recv_timeout(WAIT).unwrap();
+    control.0.forced_at.set(Instant::now() - Duration::from_secs(6)).unwrap();
+    control.force_stop();
+    let error = closing.wait_project(Some(&control)).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert!(server::ProjectOwner::acquire(&paths).is_err());
+    release.send(()).unwrap();
+    control.wait_for_cleanup();
+    assert!(server::ProjectOwner::acquire(&paths).is_ok());
+    #[cfg(unix)]
+    assert!(!paths.sock.exists());
+}
+
 /// Start with the three decisions, asking again when one changes the next.
 fn start(paths: &Paths) -> (Instance<'static>, Control) {
     let decide = |trust| Decisions { setup: Some(SetupDecision::Claude), first_commit: Some(FirstCommitDecision::Create), trust };
@@ -42,6 +70,103 @@ fn start(paths: &Paths) -> (Instance<'static>, Control) {
     let instance = prepare(paths).start(InstanceScreen::Plain(decide(Some(TrustDecision::Trust(review))))).unwrap();
     let control = instance.control();
     (instance, control)
+}
+
+#[cfg(unix)]
+#[test]
+fn normal_and_forced_close_leave_the_other_projects_shell_running() {
+    let (_other, other) = paths();
+    let (mut b, _) = start(&other);
+    for force in [false, true] {
+        let (_dir, this) = paths();
+        let (mut a, control) = start(&this);
+        let local = &mut a.started.as_mut().unwrap().app;
+        local.shell("exec sleep 60");
+        let local_pid = local.shells[0];
+        let peer = b.started.as_mut().unwrap();
+        peer.app.shell("while [ ! -e release ]; do sleep 0.02; done; printf 'peer completed'");
+        let peer_pid = peer.app.shells[0];
+        if force {
+            control.force_stop();
+        }
+        a.stop().unwrap();
+        assert!(!crate::platform::proc::group_left(local_pid));
+        assert!(crate::platform::proc::group_left(peer_pid));
+        let release = other.root.join("release");
+        fs::write(&release, "").unwrap();
+        let until = Instant::now() + WAIT;
+        loop {
+            let ev = peer.rx.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap();
+            if let Ev::Shell(_, ok, text) = &ev {
+                assert!(*ok);
+                assert_eq!(text, "peer completed");
+                peer.app.handle(ev);
+                break;
+            }
+        }
+        fs::remove_file(release).unwrap();
+    }
+    b.stop().unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn one_hundred_plain_starts_and_stops_return_project_resources() {
+    const PROBE: &str = "COLLAB_TEST_PROJECT_RESOURCE_ROUNDS";
+    const TEST: &str = "tui::session::instance::tests::one_hundred_plain_starts_and_stops_return_project_resources";
+    if std::env::var_os(PROBE).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap()).args(["--exact", TEST, "--nocapture"]).env(PROBE, "1").status().unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let resources = || {
+        let mut project = Vec::new();
+        let mut connecting = 0;
+        let mut children = 0;
+        for thread in fs::read_dir("/proc/self/task").unwrap().flatten() {
+            let Ok(name) = fs::read_to_string(thread.path().join("comm")) else { continue };
+            if name.trim() == "collab-connect" {
+                connecting += 1
+            } else {
+                project.push(name.trim().to_owned());
+            }
+            children += fs::read_to_string(thread.path().join("children")).unwrap_or_default().split_whitespace().count();
+        }
+        project.sort_unstable();
+        (project, connecting, fs::read_dir("/proc/self/fd").unwrap().count(), children)
+    };
+    let (_dir, paths) = paths();
+    let before = resources();
+    let check_resources = |turn| {
+        // Linux can still list an exiting task after pthread_join has returned.
+        // Require the exact original set before starting another round.
+        let until = Instant::now() + Duration::from_millis(100);
+        loop {
+            let after = resources();
+            if after == before {
+                break;
+            }
+            assert!(Instant::now() < until, "resources after round {turn}: {after:?}, before: {before:?}");
+            thread::yield_now();
+        }
+    };
+    start(&paths).0.stop().unwrap(); // Create the group and take its setup decisions.
+    check_resources(0);
+    for turn in 0..100 {
+        let mut instance = prepare(&paths).start(InstanceScreen::Plain(Decisions::default())).unwrap();
+        let app = &mut instance.started.as_mut().unwrap().app;
+        app.shell("exec sleep 60");
+        assert_eq!(app.shells.len(), 1);
+        let pid = app.shells[0];
+        if turn % 2 != 0 {
+            instance.control().force_stop();
+        }
+        instance.stop().unwrap();
+        assert!(!paths.sock.exists());
+        assert!(!crate::platform::proc::group_left(pid), "shell {pid} survived round {turn}");
+        check_resources(turn + 1);
+    }
 }
 
 /// A browser tab's transport in memory.

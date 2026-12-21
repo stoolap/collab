@@ -1033,6 +1033,7 @@ impl Hub {
     pub(crate) fn drain_work(&self) {
         let state = self.work.lock().unwrap_or_else(|e| e.into_inner());
         drop(self.drained.wait_while(state, |s| s.active != 0).unwrap_or_else(|e| e.into_inner()));
+        self.personal_mcp.pool.join_cancellations();
     }
 
     /// Inserts a message, records whom it mentions and wakes them.

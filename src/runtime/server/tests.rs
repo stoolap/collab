@@ -438,24 +438,6 @@ fn shutdown_drains_a_write_without_waiting_for_an_idle_client() {
     drop(idle);
 }
 
-#[cfg(unix)]
-#[test]
-fn shutdown_accepts_a_socket_that_closed_before_its_thread_finished() {
-    let tmp = tempfile::tempdir().unwrap();
-    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("socket"));
-    let (hub, mut server) = start(&paths).unwrap();
-    let (finish, hold) = mpsc::channel();
-    let mut accept = thread::spawn(move || hold.recv().unwrap());
-    std::mem::swap(&mut accept, &mut server.accept);
-    hub.stop_work();
-    ipc::wake_accept(&paths.sock).unwrap();
-    accept.join().unwrap();
-    let stopped = server.stop();
-    finish.send(()).unwrap();
-    stopped.unwrap();
-    server.close().unwrap();
-}
-
 /// What reading a tools/call's `_meta` costs, on Claude Code's line:
 /// `cargo test --release --lib call_meta_cost -- --ignored --nocapture`.
 #[test]
@@ -750,16 +732,24 @@ fn a_client_that_reads_no_answer_does_not_hold_shutdown() {
 
 #[cfg(unix)]
 #[test]
-fn close_reports_a_missing_listener_path_without_hanging() {
+fn close_joins_the_listener_and_idle_clients_even_if_its_path_is_removed() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
-    let (_, server) = start(&paths).unwrap();
+    let (hub, server) = start(&paths).unwrap();
+    hub.set_roster(vec!["alice".into()]);
+    let mut idle = ipc::connect(&paths.sock).unwrap();
+    ipc::read_timeout(&idle, Some(Duration::from_secs(5))).unwrap();
+    idle.write_all(b"collab-hello alice managed\n{\"jsonrpc\":\"2.0\",\"method\":\"ping\",\"id\":1}\n").unwrap();
+    let mut idle = BufReader::new(idle);
+    let mut reply = String::new();
+    idle.read_line(&mut reply).unwrap();
+    assert!(!reply.is_empty());
     std::fs::remove_file(&paths.sock).unwrap();
     let (result, closed) = mpsc::channel();
-    thread::spawn(move || result.send(server.close()).unwrap());
-    let err = closed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
-    assert!(err.to_string().contains("wake listener"), "{err}");
-    // DB close is still safe: the stranded accept loop cannot dispatch.
+    let closing = thread::spawn(move || result.send(server.close()).unwrap());
+    closed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    closing.join().unwrap();
+    assert_eq!(idle.read_line(&mut reply).unwrap(), 0);
     open(&paths).unwrap().close().unwrap();
 }
 
@@ -1730,16 +1720,54 @@ fn a_dead_collab_socket_is_swept_a_live_one_and_the_rest_kept() {
     drop(Listener::bind(&own).unwrap());
     let other = dir.join("other.sock");
     drop(Listener::bind(&other).unwrap());
+    let regular = dir.join("collab-regular.sock");
+    std::fs::write(&regular, "not a socket").unwrap();
     // another test's child, spawned before it execs, may hold the dead
     // one's listener a moment: it answers till then, as a live one does
     for _ in 0..100 {
-        sweep(dir, &own);
+        sweep(dir, &own, || Ok(())).unwrap();
         if !dead.exists() {
             break;
         }
         thread::sleep(std::time::Duration::from_millis(10));
     }
-    assert!(!dead.exists() && live.exists() && own.exists() && other.exists());
+    assert!(!dead.exists() && live.exists() && own.exists() && other.exists() && regular.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn startup_and_cancel_do_not_wait_for_a_full_neighbor_socket_queue() {
+    use std::os::fd::AsRawFd;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let neighbor = tmp.path().join("collab-neighbor.sock");
+    let listener = ipc::bind(&neighbor).unwrap();
+    // SAFETY: listen operates on the open listener and changes its backlog.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 0) }, 0);
+    let _queued = ipc::connect(&neighbor).unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("collab-own.sock"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    thread::spawn(move || {
+        let same = Paths::new(paths.root.clone(), neighbor.clone());
+        let collision = bind(&same, || false).unwrap_err().kind();
+        let before = bind(&paths, || true).unwrap_err().kind();
+        let polls = std::cell::Cell::new(0);
+        let during = bind(&paths, || {
+            polls.set(polls.get() + 1);
+            polls.get() == 3
+        })
+        .unwrap_err()
+        .kind();
+        let left_no_socket = !paths.sock.exists();
+        let (_, server) = start(&paths).unwrap();
+        server.close().unwrap();
+        tx.send((collision, before, during, left_no_socket, neighbor.exists())).unwrap();
+    });
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        (io::ErrorKind::AlreadyExists, io::ErrorKind::Interrupted, io::ErrorKind::Interrupted, true, true)
+    );
+    drop(listener);
 }
 
 #[test]

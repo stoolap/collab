@@ -260,6 +260,7 @@ type Shared = Arc<(Mutex<Queue>, std::sync::Condvar)>;
 /// ready notices'. Dropped, it ends after the merge that runs.
 pub struct Merges {
     queue: Shared,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Merges {
@@ -267,7 +268,7 @@ impl Merges {
     pub fn start(hub: Arc<Hub>, paths: Paths, limit: Duration, news: impl Fn(MergeNews) + Send + 'static) -> io::Result<Merges> {
         let queue = Shared::default();
         let q = queue.clone();
-        crate::platform::log::spawn(thread::Builder::new().name("merge".into()), move || {
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("merge".into()), move || {
             while let Some(job) = next(&q) {
                 let Some(_work) = hub.admit() else { break };
                 let (start, told) = (std::time::Instant::now(), std::cell::Cell::new(false));
@@ -292,7 +293,7 @@ impl Merges {
                 news(MergeNews::Ended { who: job.who, merged, requested: job.notice.is_none() });
             }
         })?;
-        Ok(Merges { queue })
+        Ok(Merges { queue, worker: Some(worker) })
     }
 
     /// Queues member `who`'s merge, at the ready notice's commit `notice`;
@@ -318,8 +319,15 @@ impl Merges {
 
 impl Drop for Merges {
     fn drop(&mut self) {
-        self.queue.0.lock().unwrap_or_else(PoisonError::into_inner).closed = true;
+        {
+            let mut queue = self.queue.0.lock().unwrap_or_else(PoisonError::into_inner);
+            queue.closed = true;
+            queue.era += 1;
+        }
         self.queue.1.notify_all();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 

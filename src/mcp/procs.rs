@@ -67,6 +67,7 @@ struct Live {
 #[derive(Default)]
 pub(crate) struct Pool {
     slots: Mutex<Slots>,
+    cancelling: Mutex<Vec<thread::JoinHandle<()>>>,
 }
 
 #[derive(Default)]
@@ -186,7 +187,10 @@ pub(crate) fn call(
     let result = call_on(&mut live, &mut pending, server, tool, body, last, limits);
     match (&result, pending) {
         (Err(Why::Stopped | Why::TooLong), Some(id)) => {
-            thread::spawn(move || cancel(turn, live, id));
+            let worker = thread::spawn(move || cancel(turn, live, id));
+            let mut cancelling = lock(&pool.cancelling);
+            cancelling.retain(|worker| !worker.is_finished());
+            cancelling.push(worker);
         }
         (Ok(_) | Err(Why::Rpc { .. } | Why::Changed | Why::Refused(_) | Why::Stopped | Why::TooLong), _) => keep(&turn.0, live),
         _ => discard(live.process),
@@ -262,18 +266,19 @@ fn cancel(turn: Turn, mut live: Live, id: u64) {
 }
 
 fn keep(slot: &Slot, live: Live) {
+    let mut kept = lock(&slot.live);
     if slot.gone.load(Ordering::SeqCst) {
+        drop(kept);
         discard(live.process);
     } else {
-        // an end between the check and here kills it by its killer
-        *lock(&slot.live) = Some(live);
+        *kept = Some(live);
     }
 }
 
-/// Ends `process` away from the caller: it has `CLOSE` to end.
+/// Signal and reap the process before joining its pipes.
 fn discard(process: Process) {
     process.killer().kill();
-    thread::spawn(move || drop(process));
+    drop(process);
 }
 
 impl Pool {
@@ -297,6 +302,8 @@ impl Pool {
             if let Some(killer) = killer {
                 killer.kill();
             }
+            let live = lock(&slot.live).take();
+            drop(live);
         }
     }
 
@@ -313,6 +320,15 @@ impl Pool {
 
     pub(crate) fn close(&self) {
         self.end_where(true, |_| true);
+    }
+
+    /// Call after the owners of active calls have returned. They can still
+    /// register a cancellation after `close` sends the stop signal.
+    pub(crate) fn join_cancellations(&self) {
+        let workers = std::mem::take(&mut *lock(&self.cancelling));
+        for worker in workers {
+            let _ = worker.join();
+        }
     }
 
     #[cfg(all(test, unix))]

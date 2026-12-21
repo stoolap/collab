@@ -13,10 +13,46 @@ pub use interprocess::local_socket::{Listener, Stream};
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
 
-#[cfg(unix)]
-pub(crate) type AcceptWake = ();
 #[cfg(windows)]
 pub(crate) type AcceptWake = Stream;
+
+#[cfg(unix)]
+pub(crate) type ConnectionWake = Stream;
+#[cfg(windows)]
+pub(crate) type ConnectionWake = std::os::windows::io::OwnedHandle;
+
+pub(crate) fn connection_wake(stream: &Stream) -> io::Result<ConnectionWake> {
+    #[cfg(unix)]
+    return stream.try_clone();
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsHandle;
+        let Stream::NamedPipe(pipe) = stream;
+        // A raw duplicate is not another interprocess writer to flush on drop.
+        pipe.as_handle().try_clone_to_owned()
+    }
+}
+
+/// End both reads and writes on an accepted connection during project close.
+pub(crate) fn disconnect(wake: &ConnectionWake) -> io::Result<()> {
+    #[cfg(unix)]
+    return wake.shutdown(std::net::Shutdown::Both);
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Foundation::{ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED};
+        use windows_sys::Win32::System::Pipes::DisconnectNamedPipe;
+        // SAFETY: wake owns a duplicate of a live server-side pipe handle.
+        if unsafe { DisconnectNamedPipe(wake.as_raw_handle()) } != 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error().map(|code| code as u32) {
+            Some(ERROR_PIPE_NOT_CONNECTED | ERROR_NO_DATA) => Ok(()),
+            _ => Err(error),
+        }
+    }
+}
 
 pub fn connect(path: &Path) -> io::Result<Stream> {
     #[cfg(unix)]
@@ -41,6 +77,14 @@ pub(crate) fn has_listener(path: &Path) -> io::Result<bool> {
         Err(e) if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused) => Ok(false),
         Err(e) => Err(e),
     }
+}
+
+/// Only a refused connection proves a socket file is stale. A full
+/// queue proves the opposite, and a missing path needs no unlink.
+#[cfg(unix)]
+pub(crate) fn stale_socket(path: &Path) -> bool {
+    use std::os::unix::fs::FileTypeExt;
+    path.symlink_metadata().is_ok_and(|m| m.file_type().is_socket()) && probe_unix(path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused)
 }
 
 #[cfg(unix)]
@@ -81,26 +125,53 @@ fn probe_unix(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Wait for a new connection or the owning server's private wake socket.
+#[cfg(unix)]
+pub(crate) fn accept(listener: &Listener, wake: &Stream) -> io::Result<Option<Stream>> {
+    use std::os::fd::AsRawFd;
+    let mut fds =
+        [libc::pollfd { fd: listener.as_raw_fd(), events: libc::POLLIN, revents: 0 }, libc::pollfd { fd: wake.as_raw_fd(), events: libc::POLLIN, revents: 0 }];
+    loop {
+        // SAFETY: both descriptors live across poll, and fds has two entries.
+        if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, -1) } < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if fds[1].revents != 0 {
+            return Ok(None);
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // BSD accepts may inherit O_NONBLOCK. Only the listener polls.
+                #[cfg(not(target_os = "linux"))]
+                stream.set_nonblocking(false)?;
+                return Ok(Some(stream));
+            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 /// Interrupts a blocking accept. Do not wait indefinitely for a pipe instance.
+#[cfg(windows)]
 pub(crate) fn wake_accept(path: &Path) -> io::Result<AcceptWake> {
-    #[cfg(unix)]
-    return connect(path).map(drop);
     // Keep the client open until accept returns. If it closes first,
     // interprocess discards the dead connection and waits again.
-    #[cfg(windows)]
-    {
-        use std::time::{Duration, Instant};
-        let deadline = Instant::now() + Duration::from_secs(1);
-        loop {
-            let woke = interprocess::local_socket::ConnectOptions::new()
-                .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
-                .wait_mode(interprocess::ConnectWaitMode::Timeout(Duration::from_secs(1)))
-                .connect_sync();
-            match woke {
-                // After an accept, a connect can beat creation of the next instance.
-                Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
-                woke => return woke,
-            }
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        let woke = interprocess::local_socket::ConnectOptions::new()
+            .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
+            .wait_mode(interprocess::ConnectWaitMode::Timeout(deadline.saturating_duration_since(Instant::now())))
+            .connect_sync();
+        match woke {
+            // After an accept, a connect can beat creation of the next instance.
+            Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            woke => return woke,
         }
     }
 }
@@ -192,4 +263,39 @@ fn a_wake_before_named_pipe_accept_stays_connected() {
     let accept = thread::spawn(move || tx.send(listener.accept().map(drop)).unwrap());
     rx.recv_timeout(Duration::from_secs(5)).expect("an early wake must still be there when accept starts").unwrap();
     accept.join().unwrap();
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn disconnect_ends_a_named_pipe_read_before_or_during_the_wait() {
+    use std::io::{Read, Write};
+    use std::{sync::mpsc, thread, time::Duration};
+
+    for disconnect_first in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("socket");
+        let listener = bind(&path).unwrap();
+        let mut client = connect(&path).unwrap();
+        let mut server = listener.accept().unwrap();
+        let wake = connection_wake(&server).unwrap();
+        let (started, pending) = mpsc::channel();
+        let (finished, result) = mpsc::channel();
+        if disconnect_first {
+            disconnect(&wake).unwrap();
+        } else {
+            client.write_all(b"x").unwrap();
+            server.read_exact(&mut [0]).unwrap();
+        }
+        let worker = thread::spawn(move || {
+            started.send(()).unwrap();
+            finished.send(server.read_exact(&mut [0])).unwrap();
+        });
+        pending.recv_timeout(Duration::from_secs(5)).unwrap();
+        if !disconnect_first {
+            assert!(matches!(result.recv_timeout(Duration::from_millis(50)), Err(mpsc::RecvTimeoutError::Timeout)));
+            disconnect(&wake).unwrap();
+        }
+        assert!(result.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+        worker.join().unwrap();
+    }
 }

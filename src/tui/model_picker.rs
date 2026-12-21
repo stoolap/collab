@@ -43,6 +43,7 @@ pub(super) struct State {
     pub(super) external_models: Option<Vec<String>>,
     pub(super) external_error: Option<&'static str>,
     pub(super) external_job: Option<Arc<AtomicBool>>,
+    pub(super) external_worker: Option<thread::JoinHandle<()>>,
     /// Whose the kept sign-in was as last read (`account` of Provider).
     pub(super) sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
@@ -59,6 +60,9 @@ pub(super) struct State {
 impl Drop for State {
     fn drop(&mut self) {
         self.stop_external_models();
+        if let Some(worker) = self.external_worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -193,7 +197,7 @@ impl App {
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.picker.external_job = Some(stop.clone());
-        thread::spawn(move || {
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("model-catalog".into()), move || {
             let result = harness::provider::antigravity_catalog(exe.as_deref(), &stop).map_err(|e| match e.kind() {
                 io::ErrorKind::NotFound => "Antigravity: agy is not installed",
                 io::ErrorKind::Interrupted => "Antigravity: model query stopped",
@@ -202,6 +206,13 @@ impl App {
             });
             let _ = tx.send(Ev::ExternalModels(stop, result));
         });
+        match worker {
+            Ok(worker) => self.picker.external_worker = Some(worker),
+            Err(_) => {
+                self.picker.external_job = None;
+                self.picker.external_error = Some("Antigravity: could not start model query");
+            }
+        }
     }
 
     pub(super) fn external_models_ready(&mut self, job: Arc<AtomicBool>, result: Result<Vec<String>, &'static str>) {
@@ -209,6 +220,9 @@ impl App {
             let panel = self.panel.filter(|(panel, _)| !self.tern && matches!(panel, Panel::Model(_) | Panel::Members));
             let picked = panel.and_then(|(_, at)| self.picker_models().nth(at as usize).map(|(model, _)| model));
             self.picker.external_job = None;
+            if let Some(worker) = self.picker.external_worker.take() {
+                let _ = worker.join();
+            }
             let result = if job.load(Ordering::Acquire) { Err("Antigravity: model query stopped") } else { result };
             match result {
                 Ok(models) => {

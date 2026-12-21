@@ -1371,7 +1371,7 @@ impl App {
         let closed = if let Some((mut s, sf)) = tern.filter(|_| !gone) {
             self.finish_tern(&mut s, sf, closing, forced, resume).and(s.close().map_err(io::Error::other))
         } else {
-            closing.wait()
+            closing.wait_project(self.project_control.as_ref())
         };
         if let Some(web) = web {
             web.close(self, &closed);

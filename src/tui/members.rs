@@ -268,22 +268,13 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started
-        let child = crate::platform::proc::spawn_group(
-            crate::platform::command_shell::merged(cmd).current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()),
-        );
-        let child = match child {
-            Ok(c) => c,
-            Err(e) => return self.tool_ended(ix, true, &format!("could not run sh: {e}")),
-        };
-        // held as a member's call is, so the card moves when old entries go;
-        // its id names its process group, for /stop $
-        let id = format!("$ {}", child.id());
-        self.tools.insert(id.clone(), ix);
-        self.shells.push(child.id());
-        let _ = thread::Builder::new().name("shell".into()).spawn(move || {
+        let (started, child) = mpsc::channel::<std::process::Child>();
+        let worker = crate::platform::log::spawn(thread::Builder::new().name("shell".into()), move || {
+            let Ok(child) = child.recv() else { return true };
             let pid = child.id();
             let out = child.wait_with_output();
             crate::platform::proc::ended(pid);
+            let waited = out.is_ok();
             let (ok, text) = match out {
                 Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
                 Ok(o) => match o.status.code() {
@@ -292,8 +283,37 @@ impl App {
                 },
                 Err(e) => (false, format!("could not run sh: {e}")),
             };
-            let _ = tx.send(Ev::Shell(id, ok, text));
+            let _ = tx.send(Ev::Shell(format!("$ {pid}"), ok, text));
+            waited
         });
+        let worker = match worker {
+            Ok(worker) => worker,
+            Err(e) => return self.tool_ended(ix, true, &format!("could not start a shell worker: {e}")),
+        };
+        let child = crate::platform::proc::spawn_group(
+            crate::platform::command_shell::merged(cmd).current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()),
+        );
+        let child = match child {
+            Ok(c) => c,
+            Err(e) => {
+                drop(started);
+                let _ = worker.join();
+                return self.tool_ended(ix, true, &format!("could not run sh: {e}"));
+            }
+        };
+        // held as a member's call is, so the card moves when old entries go;
+        // its id names its process group, for /stop $
+        let pid = child.id();
+        if let Err(mpsc::SendError(mut child)) = started.send(child) {
+            let _ = crate::platform::proc::kill_group(pid);
+            let _ = child.wait();
+            crate::platform::proc::ended(pid);
+            let _ = worker.join();
+            return self.tool_ended(ix, true, "the shell worker ended before taking its command");
+        }
+        self.tools.insert(format!("$ {pid}"), ix);
+        self.shells.push(pid);
+        self.shell_workers.insert(pid, worker);
     }
 
     /// `/stop $`: the person's running `$` commands end, with what they

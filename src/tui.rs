@@ -761,6 +761,7 @@ struct App {
     /// The person's `$` commands that run, by process group, kept apart
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
+    shell_workers: HashMap<u32, thread::JoinHandle<bool>>,
     commands: commands::State,
     /// Permission requests waiting for an answer, oldest first.
     asks: VecDeque<usize>,
@@ -961,6 +962,8 @@ struct App {
     gh_refs: std::cell::RefCell<refs::Cache>,
     preview: preview::State,
     recap: recap::State,
+    event_workers: EventWorkers,
+    project_control: Option<Control>,
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -1374,7 +1377,7 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
     if scene == "question" {
         let (posts, posted) = mpsc::channel();
         app.hub.set_listener(posts);
-        startup::forward(posted, tx.clone(), Ev::Post);
+        app.event_workers.forward(posted, tx.clone(), Ev::Post)?;
     }
     // in tern, its surface: the same scene as tern shows a group
     if let Some(session) = tsp::connect() {

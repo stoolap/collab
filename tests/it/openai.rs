@@ -283,7 +283,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let root = tmp.path().join("repo");
     std::fs::create_dir(&root).unwrap();
     let paths = Paths::new(root.clone(), tmp.path().join("sock"));
-    let (hub, _) = server::start(&paths).unwrap();
+    let (hub, _server) = server::start(&paths).unwrap();
     let opts = Options { model: None, permission_mode: None, human: "user".into(), resume: Vec::new(), name: None, hub: Some(hub.clone()) };
     let mut a = Agent::new("alice", root.clone(), None, None);
     a.model = Some("openai/gpt-test".into());

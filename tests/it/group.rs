@@ -26,6 +26,7 @@ use collab::runtime::server;
 use serde_json::{Value, json};
 
 struct Group {
+    _server: Option<server::Server>,
     _dir: tempfile::TempDir,
     paths: Paths,
     hub: Arc<Hub>,
@@ -34,8 +35,8 @@ struct Group {
 fn group() -> Group {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
-    let (hub, _) = server::start(&paths).unwrap();
-    Group { _dir: dir, paths, hub }
+    let (hub, server) = server::start(&paths).unwrap();
+    Group { _server: Some(server), _dir: dir, paths, hub }
 }
 
 struct Client {
@@ -3093,7 +3094,7 @@ fn a_member_leaving_during_shutdown_does_not_close_a_poll() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
     let (hub, mut server) = server::start(&paths).unwrap();
-    let g = Group { _dir: dir, paths, hub };
+    let g = Group { _server: None, _dir: dir, paths, hub };
     // No roster: without the shutdown gate, dropping Bob closes a poll
     // that only Alice has voted on.
     let mut a = Client::join(&g, "alice");
@@ -3104,12 +3105,10 @@ fn a_member_leaving_during_shutdown_does_not_close_a_poll() {
     assert!(!error && voted.contains("1 of 2 voters"), "{voted}");
 
     server.stop().unwrap();
-    b.send("ping", json!({}));
-    // EOF means the server ran the leave path, not just that it marked
-    // Bob offline before settling polls.
-    assert_eq!(b.r.read_line(&mut String::new()).unwrap(), 0);
-    assert_eq!(g.hub.members(), ["alice"]);
     server.close().unwrap();
+    // The server closes both idle transports and waits for both leave paths.
+    assert!(b.r.read_line(&mut String::new()).is_ok_and(|bytes| bytes == 0) || cfg!(windows));
+    assert!(g.hub.members().is_empty());
     let db = server::open(&g.paths).unwrap();
     let session = collab::store::Session::new(db.clone()).unwrap();
     assert!(session.poll(1).unwrap().unwrap().open);

@@ -101,7 +101,6 @@ impl Lifecycle {
 
     pub fn open(&self, window: &WebviewWindow, project: io::Result<Option<PathBuf>>) {
         let lifecycle = self.clone();
-        let app = window.app_handle().clone();
         let closing_window = window.clone();
         window.on_window_event(move |event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -119,7 +118,6 @@ impl Lifecycle {
                         if let Some(control) = control {
                             control.force_stop();
                         }
-                        app.exit(0);
                     }
                 }
             }
@@ -209,7 +207,8 @@ impl Lifecycle {
             }
             match prepared.start(InstanceScreen::Plain(answers.decisions())) {
                 Ok(instance) => {
-                    transport::install_files(window, instance.control().project_files());
+                    let control = instance.control();
+                    transport::install_files(window, control.project_files());
                     let running = {
                         let mut state = self.lock();
                         let running = state.phase != Phase::Stopping;
@@ -220,13 +219,12 @@ impl Lifecycle {
                     };
                     if !running {
                         transport::file_event(window, FileEvent::Close);
-                        return instance.stop().map(|_| End::Exit);
+                        return self.await_close(window, &control, instance.stop().map(|_| End::Exit));
                     }
                     if let Err(error) = navigate(window, "live.html") {
-                        let _ = instance.stop();
-                        return Err(error);
+                        return self.await_close(window, &control, instance.stop().and(Err(error)));
                     }
-                    return instance.wait().map(|outcome| End::Stopped(outcome.restart));
+                    return self.await_close(window, &control, instance.wait().map(|outcome| End::Stopped(outcome.restart)));
                 }
                 Err(error) => {
                     let need = error.downcast::<NeedsDecision>()?;
@@ -239,6 +237,19 @@ impl Lifecycle {
                 }
             }
         }
+    }
+
+    fn await_close(&self, window: &WebviewWindow, control: &Control, result: io::Result<End>) -> io::Result<End> {
+        if let Err(error) = &result
+            && error.kind() == io::ErrorKind::TimedOut
+        {
+            self.lock().stopped = Some(View::stopped(error.to_string()));
+            if let Err(e) = navigate(window, "shell.html") {
+                eprintln!("Could not show the project close timeout: {e}");
+            }
+            control.wait_for_cleanup();
+        }
+        result
     }
 
     fn ask(&self, mut view: View) -> Option<&'static str> {
@@ -262,7 +273,8 @@ impl Lifecycle {
             let mut state = self.lock();
             state.control = None;
             state.pending = None;
-            let close = state.phase == Phase::Stopping || matches!(result, Ok(End::Exit));
+            let timed_out = result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut);
+            let close = !timed_out && (state.phase == Phase::Stopping || matches!(result, Ok(End::Exit)));
             state.phase = Phase::Stopped;
             state.stopped = Some(View::stopped(match result {
                 Ok(End::Stopped(true)) => RESTART.into(),

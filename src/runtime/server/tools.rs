@@ -159,6 +159,12 @@ impl Conn {
         }
     }
 
+    fn own_worker(&self, worker: thread::JoinHandle<()>) {
+        let mut workers = self.workers.lock().unwrap_or_else(PoisonError::into_inner);
+        workers.retain(|worker| !worker.is_finished());
+        workers.push(worker);
+    }
+
     /// Read cancellation and connection close while a question waits for
     /// the hub or a screenshot comparison works on the image.
     fn tool_async(self: &Arc<Self>, id: &str, raw: Option<&RawValue>, shots: bool, b: &mut Bufs) {
@@ -207,10 +213,13 @@ impl Conn {
             }
             conn.write(&out);
         });
-        if let Err(e) = spawned {
-            self.forwarding().retain(|(_, flag)| !Arc::ptr_eq(flag, &stop));
-            let what = if shots { "start the comparison" } else { "send the question" };
-            mcp::tool_text(&mut b.out, id, &format!("Cannot {what}: {e}"), true);
+        match spawned {
+            Ok(worker) => self.own_worker(worker),
+            Err(e) => {
+                self.forwarding().retain(|(_, flag)| !Arc::ptr_eq(flag, &stop));
+                let what = if shots { "start the comparison" } else { "send the question" };
+                mcp::tool_text(&mut b.out, id, &format!("Cannot {what}: {e}"), true);
+            }
         }
     }
 
@@ -352,10 +361,13 @@ impl Conn {
                 route.delivered(&conn.session);
             }
         });
-        if let Err(e) = spawned {
-            self.forwarding().retain(|(_, s)| !Arc::ptr_eq(s, &stop));
-            let _ = write!(b.text, "{} not run: collab cannot start it: {e}", call.name);
-            mcp::tool_text(&mut b.out, id, &b.text, true);
+        match spawned {
+            Ok(worker) => self.own_worker(worker),
+            Err(e) => {
+                self.forwarding().retain(|(_, s)| !Arc::ptr_eq(s, &stop));
+                let _ = write!(b.text, "{} not run: collab cannot start it: {e}", call.name);
+                mcp::tool_text(&mut b.out, id, &b.text, true);
+            }
         }
     }
 

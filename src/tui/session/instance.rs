@@ -1,7 +1,7 @@
 //! A project runtime, started by the CLI or by an embedding app:
 //! prepare, start, attach, wait and stop.
 
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc::Sender};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc::Sender};
 
 use tern_sdk::term::Terminal;
 
@@ -25,6 +25,9 @@ pub struct Control(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
+    forced_at: OnceLock<Instant>,
+    cleaning: Mutex<bool>,
+    cleaned: Condvar,
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
     local_files: OnceLock<LocalFiles>,
@@ -49,9 +52,27 @@ impl Control {
         }
     }
 
-    /// End this single-project process without waiting for a stalled close.
-    pub fn force_stop(&self) -> ! {
-        crate::platform::proc::exit_without_waiting()
+    /// Bound the wait to five seconds. Cleanup still owns the project and
+    /// continues if the caller gets a timeout.
+    pub fn force_stop(&self) {
+        self.0.forced_at.get_or_init(Instant::now);
+        self.stop();
+    }
+
+    pub(in crate::tui) fn force_deadline(&self) -> Option<Instant> {
+        self.0.forced_at.get().map(|at| *at + Duration::from_secs(5))
+    }
+
+    pub(in crate::tui) fn cleaning(&self) -> Cleanup {
+        *self.0.cleaning.lock().unwrap_or_else(PoisonError::into_inner) = true;
+        Cleanup(self.clone())
+    }
+
+    /// After a forced-close timeout, wait for the remaining cleanup before
+    /// the host quits. This does not imply that cleanup succeeded.
+    pub fn wait_for_cleanup(&self) {
+        let cleaning = self.0.cleaning.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(self.0.cleaned.wait_while(cleaning, |cleaning| *cleaning).unwrap_or_else(PoisonError::into_inner));
     }
 
     pub fn project_files(&self) -> Option<Arc<ProjectFiles>> {
@@ -86,6 +107,16 @@ impl Control {
             let _ = events.send(Ev::Stop);
         }
         *slot = Some(events);
+    }
+}
+
+pub(in crate::tui) struct Cleanup(Control);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        let Control(shared) = &self.0;
+        *shared.cleaning.lock().unwrap_or_else(PoisonError::into_inner) = false;
+        shared.cleaned.notify_all();
     }
 }
 

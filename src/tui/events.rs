@@ -291,6 +291,11 @@ impl App {
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
+                if let Some(pid) = id.strip_prefix("$ ").and_then(|pid| pid.parse().ok())
+                    && let Some(worker) = self.shell_workers.remove(&pid)
+                {
+                    let _ = worker.join();
+                }
                 if self.commands.stopped.remove(&id) && !text.starts_with("stopped") {
                     text = format!("stopped\n{}", text.split_once('\n').map_or("", |(_, out)| out));
                 }

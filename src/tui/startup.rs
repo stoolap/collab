@@ -142,6 +142,7 @@ pub(super) struct Closing {
     pub(super) log_size: LogSize,
     outcomes: Receiver<(close_screen::Step, Outcome)>,
     pub(super) result: Receiver<io::Result<()>>,
+    worker: std::cell::RefCell<Option<thread::JoinHandle<()>>>,
 }
 
 impl Closing {
@@ -172,15 +173,38 @@ impl Closing {
     }
 
     pub(super) fn wait(self) -> io::Result<()> {
-        self.result.recv().map_err(io::Error::other)?
+        self.finish(self.result.recv().map_err(io::Error::other).and_then(|r| r))
+    }
+
+    pub(super) fn wait_project(self, control: Option<&Control>) -> io::Result<()> {
+        let Some(control) = control else { return self.wait() };
+        loop {
+            let tick = Duration::from_millis(50);
+            let wait = control.force_deadline().map_or(tick, |at| at.saturating_duration_since(Instant::now()).min(tick));
+            match self.result.recv_timeout(wait) {
+                Ok(result) => return self.finish(result),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return self.finish(Err(io::Error::other("The project close worker ended without a result"))),
+                Err(mpsc::RecvTimeoutError::Timeout) if control.force_deadline().is_some_and(|at| Instant::now() >= at) => {
+                    return Err(io::Error::new(io::ErrorKind::TimedOut, "The project did not close within five seconds. Cleanup is still running."));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
     }
 
     pub(super) fn poll(&self) -> Option<io::Result<()>> {
         match self.result.try_recv() {
-            Ok(result) => Some(result),
+            Ok(result) => Some(self.finish(result)),
             Err(mpsc::TryRecvError::Empty) => None,
-            Err(e) => Some(Err(io::Error::other(e))),
+            Err(e) => Some(self.finish(Err(io::Error::other(e)))),
         }
+    }
+
+    fn finish(&self, result: io::Result<()>) -> io::Result<()> {
+        if let Some(worker) = self.worker.borrow_mut().take() {
+            worker.join().map_err(|_| io::Error::other("The project close worker panicked"))?;
+        }
+        result
     }
 }
 
@@ -198,7 +222,7 @@ impl App {
         self.hub.stop();
         self.logout_stop.store(true, Ordering::Relaxed);
         self.picker.stop_external_models();
-        self.stop_antigravity_quota();
+        let quota = self.end_antigravity_quota();
         let codex_read = self.end_codex_limits();
         let mut members = 0;
         let mut present = 0;
@@ -226,6 +250,9 @@ impl App {
         let mut steps: Vec<_> = member_steps.iter().map(|&(step, _)| step).collect();
         steps.extend([close_screen::Step::Mcp, close_screen::Step::Database]);
         let shells = std::mem::take(&mut self.shells);
+        let shell_workers = std::mem::take(&mut self.shell_workers);
+        let merges = self.merges.take();
+        let catalog = self.picker.external_worker.take();
         let planned = member_steps
             .iter()
             .map(|&(step, kind)| (step, Outcome::Members { stopped: processes.iter().filter(|(k, _)| *k == kind).count(), all_stopped: true }))
@@ -254,12 +281,16 @@ impl App {
         let phase = Arc::new(AtomicU8::new(0));
         let worker = phase.clone();
         let events = self.tx.clone();
-        crate::platform::log::spawn(thread::Builder::new().name("close".into()), move || {
+        let mut event_workers = std::mem::take(&mut self.event_workers);
+        let cleanup = self.project_control.as_ref().map(Control::cleaning);
+        let handle = crate::platform::log::spawn(thread::Builder::new().name("close".into()), move || {
+            let cleanup = cleanup;
             let stop = server.stop();
             for (_, process) in &mut processes {
                 process.kill();
             }
             let shell_signals = shells.into_iter().filter(|&pid| crate::platform::proc::signal_group(pid).unwrap_or(false)).count();
+            let mut all_waited = true;
             for (step, kind) in member_steps {
                 let (mut stopped, mut all_stopped) = (0, true);
                 for (_, process) in processes.iter_mut().filter(|(k, _)| *k == kind) {
@@ -267,11 +298,15 @@ impl App {
                         stopped += 1;
                     } else {
                         all_stopped = false;
+                        all_waited = false;
                         crate::log!("collab: could not wait for a member during shutdown");
                     }
                 }
                 let _ = report.send((step, Outcome::Members { stopped, all_stopped }));
                 worker.fetch_or(kind, Ordering::Release);
+            }
+            for worker in shell_workers.into_values() {
+                all_waited &= worker.join().unwrap_or(false);
             }
             // the hub stops: each /btw kills its process and ends
             for run in side_runs {
@@ -281,10 +316,18 @@ impl App {
             if let Some(read) = codex_read {
                 let _ = read.join();
             }
+            if let Some(read) = quota {
+                let _ = read.join();
+            }
             // the asks rows and answers still queued, before the database closes
             if let Some(writer) = ask_writer {
                 let _ = writer.join();
             }
+            drop(merges);
+            if let Some(worker) = catalog {
+                let _ = worker.join();
+            }
+            event_workers.stop();
             let close = server.close_with(
                 |mcp_stopped| {
                     let _ = report.send((close_screen::Step::Mcp, Outcome::Mcp { shell_signals, stopped: mcp_stopped && stop.is_ok() }));
@@ -299,12 +342,14 @@ impl App {
                 },
             );
             worker.fetch_or(FINISHED, Ordering::Release);
-            let _ = tx.send(stop.and(close));
+            drop(cleanup);
+            let waited = if all_waited { Ok(()) } else { Err(io::Error::other("Could not wait for all project children")) };
+            let _ = tx.send(stop.and(close).and(waited));
             if let Some(events) = events {
                 let _ = events.send(Ev::Redraw);
             }
         })?;
-        Ok(Closing { phase, members, steps, log_size, outcomes, result })
+        Ok(Closing { phase, members, steps, log_size, outcomes, result, worker: std::cell::RefCell::new(Some(handle)) })
     }
 
     pub(super) fn close_term(
@@ -412,38 +457,129 @@ pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Resu
 /// How often `watch_sign_in` looks at the kept sign-in.
 pub(super) const SIGN_EVERY: Duration = Duration::from_secs(1);
 
-/// Sends Ev::SignChanged when `stamp` (the kept sign-in's time and size)
-/// changes, looked at each `every`: a sign-in or sign-out in another
-/// session or the CLI moves the members without a message.
-/// One stat each time, on a thread of its own; it ends at the first change
-/// after the screen has gone. The first stamp is read here, before it
-/// returns: a change made after that is seen, however late the thread
-/// starts.
-pub(super) fn watch_sign_in<T: PartialEq + Send + 'static>(tx: Sender<Ev>, every: Duration, stamp: impl Fn() -> T + Send + 'static) -> io::Result<()> {
-    let mut last = stamp();
-    thread::Builder::new().name("sign-in".into()).spawn(move || {
-        loop {
-            thread::sleep(every);
-            let now = stamp();
-            if now != last {
-                last = now;
-                if tx.send(Ev::SignChanged).is_err() {
-                    break;
-                }
-            }
-        }
-    })?;
-    Ok(())
+/// Owns the screen's forwarders and sign-in watcher, including on a failed start.
+#[derive(Default)]
+pub(super) struct EventWorkers {
+    stop: Arc<AtomicBool>,
+    threads: Vec<thread::JoinHandle<()>>,
 }
 
-pub(super) fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> Ev + Send + 'static) {
-    thread::spawn(move || {
-        for v in rx {
-            if tx.send(f(v)).is_err() {
-                break;
+impl EventWorkers {
+    fn spawn(&mut self, name: &str, work: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> io::Result<()> {
+        let stop = self.stop.clone();
+        let worker = crate::platform::log::spawn(thread::Builder::new().name(name.into()), move || {
+            if !stop.load(Ordering::Acquire) {
+                work(stop);
+            }
+        })?;
+        self.threads.push(worker);
+        Ok(())
+    }
+
+    /// A sign-in elsewhere moves the members without a message. Take the
+    /// first stamp before spawning so even a late thread sees the change.
+    pub(super) fn watch_sign_in<T: PartialEq + Send + 'static>(
+        &mut self,
+        tx: Sender<Ev>,
+        every: Duration,
+        stamp: impl Fn() -> T + Send + 'static,
+    ) -> io::Result<()> {
+        if self.stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let mut last = stamp();
+        self.spawn("sign-in", move |stop| {
+            while !stop.load(Ordering::Acquire) {
+                thread::park_timeout(every);
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                let now = stamp();
+                if now != last {
+                    last = now;
+                    if tx.send(Ev::SignChanged).is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+    }
+
+    pub(super) fn forward<T: Send + 'static>(&mut self, rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> Ev + Send + 'static) -> io::Result<()> {
+        self.spawn("screen-forward", move |stop| {
+            while !stop.load(Ordering::Acquire) {
+                // A producer may still hold its sender when the screen closes.
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(v) if !stop.load(Ordering::Acquire) => {
+                        if tx.send(f(v)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => break,
+                }
+            }
+        })
+    }
+
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        for worker in &self.threads {
+            worker.thread().unpark();
+        }
+        for worker in self.threads.drain(..) {
+            if worker.join().is_err() {
+                crate::log!("collab: a screen event worker panicked");
             }
         }
-    });
+    }
+}
+
+impl Drop for EventWorkers {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+#[test]
+fn screen_workers_stop_before_start_and_join_with_live_senders() {
+    let (events, rx) = mpsc::channel();
+    let (tx, input) = mpsc::channel();
+    let mut workers = EventWorkers::default();
+    workers.forward(input, events.clone(), |()| Ev::Redraw).unwrap();
+    workers.watch_sign_in(events.clone(), Duration::from_secs(60), || ()).unwrap();
+    tx.send(()).unwrap();
+    assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok(Ev::Redraw)));
+    workers.stop();
+    assert!(tx.send(()).is_err());
+
+    let (tx, input) = mpsc::channel();
+    tx.send(()).unwrap();
+    workers.forward(input, events.clone(), |()| Ev::Redraw).unwrap();
+    workers.watch_sign_in::<()>(events, Duration::from_secs(60), || panic!("read the stamp after stop")).unwrap();
+    workers.stop();
+    assert!(tx.send(()).is_err());
+    assert!(matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)));
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn screen_forward_event_cost() {
+    let (sender, input) = mpsc::channel();
+    let (events, output) = mpsc::channel();
+    let mut workers = EventWorkers::default();
+    workers.forward(input, events, |()| Ev::Redraw).unwrap();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    sender.send(()).unwrap();
+    assert!(matches!(output.recv().unwrap(), Ev::Redraw));
+    let (allocs, bytes) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        sender.send(()).unwrap();
+        assert!(matches!(output.recv().unwrap(), Ev::Redraw));
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Ordering::Relaxed) - allocs, crate::ALLOC_BYTES.load(Ordering::Relaxed) - bytes);
 }
 
 /// The start's line when the group has more than store::MESSAGES_WARN

@@ -45,6 +45,26 @@ fn private() -> tempfile::TempDir {
     tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir().unwrap()
 }
 
+#[test]
+#[ignore = "measure on a quiet core"]
+fn mcp_stdio_round_trip_cost() {
+    let dir = private();
+    let args = ["-c".into(), format!("while IFS= read -r line; do printf '%s\\n' '{INIT}'; done")];
+    let stop = AtomicBool::new(false);
+    let limits = Limits { stop: &stop, idle: Duration::from_secs(10), until: Instant::now() + Duration::from_secs(60) };
+    let mut process = Process::start(&launch(&args, &[], dir.path()), &limits).unwrap();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let request = br#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#;
+    process.exchange(request, &limits).unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        assert!(process.exchange(request, &limits).unwrap().is_some());
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Ordering::Relaxed) - allocs, crate::ALLOC_BYTES.load(Ordering::Relaxed) - bytes);
+}
+
 fn alive(pid: &str) -> bool {
     let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid.trim()]).output().unwrap();
     out.stdout.first().is_some_and(|s| *s != b'Z')
