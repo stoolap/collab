@@ -112,9 +112,11 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
   await mkdir(shots, { recursive: true });
   const [recording, copied, filtered, noMatch] = await Promise.all(["commits", "commit-copied", "commit-search", "commit-no-match"].map(name => readFile(join(corpus, `branch-${name}.tsp`))));
   const short = "ab12cd34", full = "ab12cd34aabbccddeeff00112233445566778899";
-  for (const scheme of ["light", "dark"]) {
-    const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, colorScheme: scheme, reducedMotion: "reduce" });
-    const actions = [];
+  for (const [scheme, width, height] of [["light", 1440, 900], ["dark", 1440, 900], ["dark", 390, 844]]) {
+    const narrow = width === 390;
+    const variant = narrow ? "narrow-dark" : scheme;
+    const page = await browser.newPage({ viewport: { width, height }, colorScheme: scheme, reducedMotion: "reduce" });
+    const actions = [], selections = [];
     let keys = "";
     await page.addInitScript(() => {
       window.clipboardWrites = [];
@@ -129,19 +131,42 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
         assert.equal(await chip.getAttribute("title"), "Copy commit id");
         assert.equal(await row.getAttribute("title"), short);
         assert.equal(await row.locator(".cb-picker-fact.c0").textContent(), short);
-        await page.screenshot({ path: join(shots, `branch-commit-${scheme}.png`) });
-        const handle = reader.locator(".cb-split-handle"), initial = await handle.boundingBox();
-        const x = initial.x + initial.width / 2, y = initial.y + initial.height / 2;
-        await page.mouse.move(x, y);
-        await page.mouse.down();
-        await page.mouse.move(x - 126, y);
-        await page.mouse.up();
-        await row.locator(".cb-picker-fact.c1").waitFor({ state: "hidden" });
-        assert.equal(await row.locator(".cb-picker-fact.c0").isVisible(), true, "the id outlasts author and age");
-        await handle.dblclick();
+        await page.screenshot({ path: join(shots, `branch-commit-${variant}.png`) });
+        if (narrow) {
+          const facts = await row.evaluate(el => {
+            const { right } = el.getBoundingClientRect();
+            return [...el.querySelectorAll(".cb-picker-fact")].map(fact => {
+              const text = fact.textContent;
+              const range = document.createRange();
+              range.setStart(fact.firstChild, 0);
+              // A long task suffix may be ellipsized; the member must fit.
+              range.setEnd(fact.firstChild, text.split(" · ")[0].length);
+              const box = fact.getBoundingClientRect();
+              return { text, fits: box.width > 0 && range.getBoundingClientRect().right <= box.right + 0.5 && box.right <= right };
+            });
+          });
+          assert.equal(facts.length, 3);
+          assert.match(facts[1].text, /^@alice\b/);
+          assert.ok(facts[2].text);
+          assert.ok(facts.every(fact => fact.fits), `short SHA, member and age fit: ${JSON.stringify(facts)}`);
+        }
+        if (narrow) {
+          await list.getByRole("option").filter({ hasText: "bc13de45" }).click();
+          assert.deepEqual(selections, ["c:bc13de45"], "a narrow commit row sends the same selection");
+        } else {
+          const handle = reader.locator(".cb-split-handle"), initial = await handle.boundingBox();
+          const x = initial.x + initial.width / 2, y = initial.y + initial.height / 2;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x - 126, y);
+          await page.mouse.up();
+          await row.locator(".cb-picker-fact.c1").waitFor({ state: "hidden" });
+          assert.equal(await row.locator(".cb-picker-fact.c0").isVisible(), true, "the id outlasts author and age");
+          await handle.dblclick();
+        }
         const ime = reader.locator("textarea.cb-ime");
         await ime.evaluate(el => el.focus());
-        if (scheme === "dark") {
+        if (scheme === "dark" && !narrow) {
           await page.keyboard.press("Tab");
           assert.ok(await chip.evaluate(el => el === el.getRootNode().activeElement));
           await page.keyboard.press("Enter");
@@ -154,7 +179,7 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
           const { x, y, width, height } = el.getBoundingClientRect();
           return el.contains(el.getRootNode().elementFromPoint(x + width / 2, y + height / 2));
         }), "the copy card is above the open Branch screen");
-        await page.screenshot({ path: join(shots, `branch-commit-copied-${scheme}.png`) });
+        await page.screenshot({ path: join(shots, `branch-commit-copied-${variant}.png`) });
         await ime.evaluate(el => el.focus());
         await page.keyboard.type("BC13");
         await list.locator(".cb-picker-search .q").filter({ hasText: "bc13" }).waitFor();
@@ -169,6 +194,8 @@ export async function verifyCommitIds(base, browser, corpus, shots) {
         if (!id.endsWith(".commit.meta.sha") || act !== "click") return;
         actions.push(id);
         socket.send(copied);
+      }, onSelect: ({ item }) => {
+        selections.push(item);
       }, onInput: (data, socket) => {
         keys += data;
         if (keys.endsWith("BC13")) socket.send(filtered);

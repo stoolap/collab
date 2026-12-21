@@ -21,6 +21,16 @@
 
 .cb-picker[data-role="collab.branch"] .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }
 .cb-overlay[data-id="layer.branch-screen"] button[data-id$=".commit.meta.sha"] { font-family: var(--theme-mono); }
+@media (max-width: 480px) {
+  /* Keep commit metadata on narrow screens without changing the other History rows. */
+  .cb-picker[data-role="collab.branch"] .cb-picker-row[data-v^="c:"]:not([data-v="c:more"]) {
+    .cb-picker-facts { flex: 0 1 auto; min-width: 0; max-width: 65%; gap: var(--theme-space-6); }
+    /* The shared picker sets desktop column widths inline. */
+    .cb-picker-fact:not(:empty) { display: block; width: auto !important; }
+    .cb-picker-fact.c1 { flex-shrink: 1; min-width: 0; }
+    .cb-picker-fact:empty { display: none; }
+  }
+}
 
 .cb-reader [data-role="collab.inbox"] .cb-message[data-chat-part="reply"][data-variant="bubble"][data-side="start"] > .cb-msg-body {
   max-width: 100%;
