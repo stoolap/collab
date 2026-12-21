@@ -132,7 +132,12 @@ fn files_join_again_and_a_new_message_drops_the_unfinished_one() {
     assert_eq!(parts.push(part(2, false, true, b"new"), 4).unwrap(), Some(file(2, b"new".to_vec())));
     assert_eq!(parts.push(part(3, true, false, b"head"), 4).unwrap(), None);
     assert_eq!(parts.push(part(3, false, true, b"large"), 4).unwrap_err().kind(), io::ErrorKind::InvalidData);
-    parts.cancel(0);
+    let cancel = |request| Record { request, ..Record::new(Kind::CancelRequest, 1, Vec::new()) };
+    assert_eq!(parts.push(part(4, true, false, b"head"), 4).unwrap(), None);
+    parts.cancel(&cancel(3));
+    assert_eq!(parts.push(part(4, false, true, b"new"), 4).unwrap(), Some(file(4, b"new".to_vec())));
+    assert_eq!(parts.push(part(3, true, false, b"head"), 4).unwrap(), None);
+    parts.cancel(&cancel(3));
     assert_eq!(parts.push(part(3, false, true, b"late"), 4).unwrap(), None);
 }
 
@@ -205,6 +210,32 @@ fn a_full_queue_wakes_its_sender_when_the_page_or_the_pipe_ends() {
     queue.close();
     assert_eq!(last.join().unwrap(), io::ErrorKind::BrokenPipe);
     assert_eq!(queue.send(Record::new(Kind::Stop, 0, Vec::new())).unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+}
+
+#[test]
+fn an_old_cancel_or_message_leaves_the_slots_newer_one() {
+    let queue = Queue::default();
+    let new = || Message { page: 2, ..file(1, b"new".to_vec()) };
+    queue.send_file(Kind::Request, 0, file(5, b"old".to_vec())).unwrap();
+    queue.send_file(Kind::Request, 0, file(6, b"next".to_vec())).unwrap();
+    let refused = |request| queue.send_file(Kind::Request, 0, file(request, Vec::new())).unwrap_err().kind();
+    assert_eq!(refused(5), io::ErrorKind::ConnectionAborted);
+    queue.retire(1);
+    assert_eq!(refused(7), io::ErrorKind::ConnectionAborted, "the page ended, and the slot is empty");
+    // The next page counts its requests from the start again.
+    queue.send_file(Kind::Request, 0, new()).unwrap();
+    assert_eq!(refused(7), io::ErrorKind::ConnectionAborted);
+    queue.cancel_file(0, 1, 6).unwrap();
+    queue.cancel_file(0, 1, 1).unwrap();
+    let mut parts = Parts::default();
+    let mut whole = Vec::new();
+    for record in records(&written(&queue)) {
+        match record.kind {
+            Kind::CancelRequest => parts.cancel(&record),
+            _ => whole.extend(parts.push(record, 10).unwrap()),
+        }
+    }
+    assert_eq!(whole, [new()]);
 }
 
 #[test]

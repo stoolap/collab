@@ -162,6 +162,12 @@ pub struct Message {
     pub body: Vec<u8>,
 }
 
+impl Message {
+    fn id(&self) -> (u64, u64) {
+        (self.page, self.request)
+    }
+}
+
 /// Join the parts of the file messages, one at a time in each slot.
 #[derive(Default)]
 pub struct Parts([Option<Message>; SLOTS]);
@@ -174,7 +180,7 @@ impl Parts {
         if record.first {
             *slot = Some(Message { page: record.page, request: record.request, head: record.body, body: Vec::new() });
         } else {
-            let Some(message) = slot.as_mut().filter(|m| (m.page, m.request) == (record.page, record.request)) else { return Ok(None) };
+            let Some(message) = slot.as_mut().filter(|m| m.id() == (record.page, record.request)) else { return Ok(None) };
             if record.body.len() > limit - message.body.len() {
                 return Err(invalid("A project file message exceeds its limit"));
             }
@@ -183,8 +189,9 @@ impl Parts {
         Ok(if record.last { slot.take() } else { None })
     }
 
-    pub fn cancel(&mut self, slot: u8) {
-        self.0[usize::from(slot)] = None;
+    /// Take one `CancelRequest` record. A newer message in the slot goes on.
+    pub fn cancel(&mut self, record: &Record) {
+        self.0[usize::from(record.slot)].take_if(|m| m.id() == (record.page, record.request));
     }
 }
 
@@ -284,21 +291,27 @@ impl Queue {
         self.0.1.notify_all();
     }
 
-    /// Queue a file request or reply. It replaces what the slot still sends.
+    /// Queue a file request or reply. It replaces the older one the slot still
+    /// sends. One of a retired page, or older than the slot's, is refused.
     pub fn send_file(&self, kind: Kind, slot: u8, message: Message) -> io::Result<()> {
         if usize::from(slot) >= SLOTS || message.head.len() > PART || !matches!(kind, Kind::Request | Kind::Reply) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut state = self.open()?;
-        state.files[usize::from(slot)] = Some(Outgoing { kind, message, sent: None });
+        let retired = message.page <= state.retired;
+        let current = &mut state.files[usize::from(slot)];
+        if retired || current.as_ref().is_some_and(|file| file.message.id() > message.id()) {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        *current = Some(Outgoing { kind, message, sent: None });
         self.0.1.notify_all();
         Ok(())
     }
 
-    /// Stop sending the slot's request and tell the project. The record
-    /// comes after every part already sent.
+    /// Stop sending this request and tell the project. The record comes
+    /// after every part already sent. A newer request in the slot goes on.
     pub fn cancel_file(&self, slot: u8, page: u64, request: u64) -> io::Result<()> {
-        *self.open()?.files.get_mut(usize::from(slot)).ok_or(io::ErrorKind::InvalidInput)? = None;
+        self.open()?.files.get_mut(usize::from(slot)).ok_or(io::ErrorKind::InvalidInput)?.take_if(|file| file.message.id() == (page, request));
         self.send(Record { slot, request, ..Record::new(Kind::CancelRequest, page, Vec::new()) })
     }
 

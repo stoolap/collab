@@ -74,6 +74,7 @@ fn child_entry() {
     println!("nor must this");
     fs::write(root.join("child"), []).unwrap();
     until(|| root.join("end").exists());
+    fs::write(root.join("ended"), []).unwrap();
 }
 
 #[cfg(unix)]
@@ -126,7 +127,9 @@ fn run() {
     assert!(project.wait().unwrap().success());
     queue.close();
     let _ = writer.join().unwrap();
+    // The child must see its mark before the directory goes.
     fs::write(root.path().join("end"), []).unwrap();
+    until(|| root.path().join("ended").exists());
 }
 
 #[test]
