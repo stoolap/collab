@@ -110,6 +110,81 @@ fn build_cli() -> PathBuf {
 }
 
 #[test]
+fn the_shell_centers_status_without_clipping_long_decisions() {
+    const CENTERED: &str = r#"(() => {
+        const brand = document.querySelector('.connection-brand').getBoundingClientRect();
+        const details = document.querySelector('.connection-details').getBoundingClientRect();
+        const caption = document.getElementById('window-caption').getBoundingClientRect();
+        return Math.abs(brand.left + brand.width / 2 - innerWidth / 2) < 1
+            && Math.abs(brand.top + details.bottom - (innerHeight + caption.height)) < 2;
+    })()"#;
+    let lifecycle = Lifecycle::default();
+    let shell = lifecycle.clone();
+    let app = transport::builder(tauri::Builder::default().any_thread())
+        .setup(move |app| transport::project_window(app, "main", shell, None).map(|_| ()).map_err(Into::into))
+        .build(tauri::tauri_build_context!())
+        .unwrap();
+    let (send, result) = channel();
+    app.run_return(move |app, event| {
+        if !matches!(event, tauri::RunEvent::Ready) {
+            return;
+        }
+        let app = app.clone();
+        let window = app.get_webview_window("main").unwrap();
+        let (lifecycle, send) = (lifecycle.clone(), send.clone());
+        thread::spawn(move || {
+            let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let opening = "document.getElementById('connection-message')?.textContent === 'Opening project…'";
+                page_shows(&window, "shell-opening", opening);
+                screenshot(&window, "shell-opening", opening);
+                window.eval(format!("window.shellChecks = [{CENTERED}]")).unwrap();
+
+                lifecycle.lock().stopped = Some(View::stopped("The project is no longer running.".into()));
+                let stopped = "document.getElementById('connection-title')?.textContent === 'Collab stopped'";
+                page_shows(&window, "shell-stopped", stopped);
+                screenshot(&window, "shell-stopped", stopped);
+                window.eval(format!("window.shellChecks.push({CENTERED}); document.documentElement.dataset.windowControls = 'left';")).unwrap();
+                page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
+
+                window.set_size(tauri::PhysicalSize::new(320, 250)).unwrap();
+                window
+                    .eval(
+                        r#"{
+                    document.getElementById('connection-message').textContent = 'UnbrokenError'.repeat(25);
+                    const project = document.getElementById('project');
+                    project.textContent = '/long-project-path'.repeat(20);
+                    project.hidden = false;
+                    const choices = document.getElementById('choices');
+                    const button = document.createElement('button');
+                    button.textContent = 'Start without project settings';
+                    choices.append(button);
+                    choices.hidden = false;
+                }"#,
+                    )
+                    .unwrap();
+                page_shows(
+                    &window,
+                    "shell-small",
+                    r#"(() => {
+                    const button = document.querySelector('#choices button');
+                    const root = document.documentElement;
+                    if (!button || innerWidth > 320 || innerHeight > 250 || root.scrollWidth > root.clientWidth) return false;
+                    button.scrollIntoView({block: 'end'});
+                    const box = button.getBoundingClientRect();
+                    return scrollY > 0 && box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= root.clientWidth;
+                })()"#,
+                );
+            }));
+            send.send(checked).unwrap();
+            app.exit(0);
+        });
+    });
+    if let Err(panic) = result.try_recv().unwrap() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
+#[test]
 fn opens_the_three_choices_and_starts_one_local_group() {
     if let Some(path) = std::env::var_os("COLLAB_DESKTOP_TEST_PROJECT") {
         project_process(path.into());
