@@ -24,25 +24,24 @@ use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
     GetAclInformation, GetTokenInformation, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, SECURITY_MAX_SID_SIZE,
     TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
+pub(in crate::platform) fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
     #[repr(C)]
     struct UserInfo {
         user: TOKEN_USER,
         sid: [u8; SECURITY_MAX_SID_SIZE as usize],
     }
 
-    let error = || io::Error::other("Cannot make MCP settings private to the current Windows user.");
     let mut token = null_mut();
     // SAFETY: `token` is the writable handle output; the current process is live.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(error());
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: OpenProcessToken returned an owned handle and no other owner exists.
     let _token = unsafe { OwnedHandle::from_raw_handle(token) };
@@ -50,7 +49,7 @@ fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
     let mut used = 0;
     // SAFETY: `info` has TOKEN_USER alignment and space for the largest SID.
     if unsafe { GetTokenInformation(token, TokenUser, info.as_mut_ptr().cast(), size_of::<UserInfo>() as u32, &mut used) } == 0 {
-        return Err(error());
+        return Err(io::Error::last_os_error());
     }
     // SAFETY: TokenUser initialized `user`; its SID points into the live info buffer for the call.
     f(unsafe { (*info.as_ptr()).user.User.Sid })
@@ -59,38 +58,45 @@ fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
 /// Replace the inherited DACL with access for the current user only. Call this
 /// before writing credentials. The directory grants the same access to its children.
 pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
-    with_user(|sid| protect_for(path, directory, sid))
+    let path = path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
+    let inheritance = if directory { OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE } else { 0 };
+    with_user_acl(inheritance, |_, acl| {
+        // SAFETY: The path is NUL-terminated and `acl` is valid through the call.
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                acl,
+                null_mut(),
+            )
+        };
+        if status == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(status as i32)) }
+    })
+    .map_err(|_| io::Error::other("Cannot make settings private to the current Windows user."))
 }
 
-fn protect_for(path: &Path, directory: bool, sid: PSID) -> io::Result<()> {
-    let error = || io::Error::other("Cannot make settings private to the current Windows user.");
-    let entry = EXPLICIT_ACCESS_W {
-        grfAccessPermissions: FILE_ALL_ACCESS,
-        grfAccessMode: GRANT_ACCESS,
-        grfInheritance: if directory { OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE } else { 0 },
-        Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_USER, ptstrName: sid.cast(), ..Default::default() },
-    };
-    let mut acl = null_mut();
-    // SAFETY: The entry and SID stay live. Windows allocates the returned ACL.
-    if unsafe { SetEntriesInAclW(1, &entry, null_mut(), &mut acl) } != 0 {
-        return Err(error());
-    }
-    let path = path.as_os_str().encode_wide().chain([0]).collect::<Vec<_>>();
-    // SAFETY: The path is NUL-terminated and `acl` is valid through the call.
-    let result = unsafe {
-        let result = SetNamedSecurityInfoW(
-            path.as_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            null_mut(),
-            null_mut(),
-            acl,
-            null_mut(),
-        );
-        LocalFree(acl.cast());
+pub(in crate::platform) fn with_user_acl<T>(inheritance: u32, f: impl FnOnce(PSID, *mut ACL) -> io::Result<T>) -> io::Result<T> {
+    with_user(|sid| {
+        let entry = EXPLICIT_ACCESS_W {
+            grfAccessPermissions: FILE_ALL_ACCESS,
+            grfAccessMode: GRANT_ACCESS,
+            grfInheritance: inheritance,
+            Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_USER, ptstrName: sid.cast(), ..Default::default() },
+        };
+        let mut acl = null_mut();
+        // SAFETY: The entry and SID stay live. Windows allocates the returned ACL.
+        let status = unsafe { SetEntriesInAclW(1, &entry, null_mut(), &mut acl) };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let result = f(sid, acl);
+        // SAFETY: SetEntriesInAclW allocated this ACL with LocalAlloc.
+        unsafe { LocalFree(acl.cast()) };
         result
-    };
-    if result == 0 { Ok(()) } else { Err(error()) }
+    })
 }
 
 /// Verify the one-user DACL that `protect` writes, through the file's own handle.

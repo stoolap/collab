@@ -7,11 +7,13 @@ use std::io;
 use std::path::Path;
 
 #[cfg(windows)]
-use interprocess::local_socket::{GenericNamespaced, ListenerOptions, ToNsName, prelude::*};
+use interprocess::local_socket::prelude::*;
 #[cfg(windows)]
 pub use interprocess::local_socket::{Listener, Stream};
 #[cfg(unix)]
 pub use std::os::unix::net::{UnixListener as Listener, UnixStream as Stream};
+#[cfg(windows)]
+mod windows;
 
 pub(crate) struct AcceptWake(Option<Stream>);
 
@@ -105,7 +107,7 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
     #[cfg(unix)]
     return Stream::connect(path);
     #[cfg(windows)]
-    return Stream::connect(pipe(path).to_ns_name::<GenericNamespaced>()?);
+    return windows::connect(path, interprocess::ConnectWaitMode::Unbounded);
 }
 
 /// Detect a listener from an older Collab without waiting for a busy socket.
@@ -113,11 +115,7 @@ pub(crate) fn has_listener(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]
     let result = probe_unix(path);
     #[cfg(windows)]
-    let result = interprocess::local_socket::ConnectOptions::new()
-        .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
-        .wait_mode(interprocess::ConnectWaitMode::Timeout(std::time::Duration::ZERO))
-        .connect_sync()
-        .map(drop);
+    let result = windows::connect(path, interprocess::ConnectWaitMode::Timeout(std::time::Duration::ZERO)).map(drop);
     match result {
         Ok(()) => Ok(true),
         Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(true),
@@ -211,10 +209,7 @@ fn wake_accept(path: &Path) -> io::Result<Stream> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(1);
     loop {
-        let woke = interprocess::local_socket::ConnectOptions::new()
-            .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
-            .wait_mode(interprocess::ConnectWaitMode::Timeout(deadline.saturating_duration_since(Instant::now())))
-            .connect_sync();
+        let woke = windows::connect(path, interprocess::ConnectWaitMode::Timeout(deadline.saturating_duration_since(Instant::now())));
         match woke {
             // After an accept, a connect can beat creation of the next instance.
             Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
@@ -228,7 +223,7 @@ pub fn bind(path: &Path) -> io::Result<Listener> {
     #[cfg(unix)]
     return Listener::bind(path);
     #[cfg(windows)]
-    return ListenerOptions::new().name(pipe(path).to_ns_name::<GenericNamespaced>()?).create_sync();
+    return windows::bind(path);
 }
 
 /// Bind the group listener and replace a refused Unix socket left by a crash.
@@ -329,13 +324,6 @@ pub fn read_timeout(s: &Stream, t: Option<std::time::Duration>) -> io::Result<()
         let _ = (s, t);
         Ok(())
     }
-}
-
-/// A named pipe's name for socket `path`: the path, its separators and
-/// drive's colon made dashes, as a pipe's name holds no backslash.
-#[cfg(windows)]
-fn pipe(path: &Path) -> String {
-    format!("collab-{}", path.to_string_lossy().replace(['\\', '/', ':'], "-"))
 }
 
 #[cfg(all(test, windows))]

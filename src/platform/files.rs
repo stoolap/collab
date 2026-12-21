@@ -8,6 +8,8 @@ use std::path::Path;
 mod windows;
 #[cfg(windows)]
 use windows::protected_file;
+#[cfg(windows)]
+pub(super) use windows::{with_user, with_user_acl};
 #[cfg(unix)]
 mod owned;
 #[cfg(unix)]
