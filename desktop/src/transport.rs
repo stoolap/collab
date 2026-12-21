@@ -29,6 +29,13 @@ pub(crate) struct Workspace {
 struct RecentPage {
     rows: Mutex<recent::Snapshot>,
     picking: AtomicBool,
+    updates: Mutex<RecentUpdates>,
+}
+
+#[derive(Default)]
+struct RecentUpdates {
+    channel: Option<Channel<()>>,
+    pending: bool,
 }
 
 pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
@@ -222,14 +229,71 @@ impl RecentPage {
     fn rows(&self) -> MutexGuard<'_, recent::Snapshot> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn updates(&self) -> MutexGuard<'_, RecentUpdates> {
+        self.updates.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+fn notify_recent(recent: &RecentPage, shown: bool) {
+    let channel = {
+        let mut updates = recent.updates();
+        if updates.pending && !shown {
+            return;
+        }
+        updates.pending = true;
+        updates.channel.clone()
+    };
+    if let Some(channel) = channel {
+        let _ = channel.send(());
+    }
+}
+
+pub fn recent_changed(app: &tauri::AppHandle) {
+    if let Some(window) = app.try_state::<projects::Projects>().and_then(|projects| projects.chooser(app))
+        && let Some(recent) = workspace(&window).and_then(|workspace| workspace.recent.clone())
+    {
+        notify_recent(&recent, false);
+    }
+}
+
+pub fn recent_shown(window: &WebviewWindow) {
+    if let Some(recent) = workspace(window).and_then(|workspace| workspace.recent.clone()) {
+        notify_recent(&recent, true);
+    }
+}
+
+#[derive(serde::Serialize)]
+struct RecentList {
+    projects: Vec<recent::Row>,
+    version: &'static str,
+    show_quit: bool,
 }
 
 #[tauri::command]
-fn recent_list(window: WebviewWindow) -> Result<Vec<recent::Row>, String> {
+fn recent_watch(window: WebviewWindow, updates: Channel<()>) -> Result<(), &'static str> {
+    *recent_page(&window)?.updates() = RecentUpdates { channel: Some(updates), pending: false };
+    Ok(())
+}
+
+#[tauri::command]
+fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
     let recent = recent_page(&window)?;
-    let projects = window.state::<projects::Projects>();
+    recent.updates().pending = false;
+    let app = window.app_handle();
+    let projects = app.state::<projects::Projects>();
     let known = collab::platform::paths::collab_home().and_then(|home| recent::list(&home)).map_err(|error| error.to_string())?;
-    recent.rows().refresh(known, |root| projects.running_window(window.app_handle(), root).is_some()).map_err(|error| error.to_string())
+    let active = projects
+        .claimed()
+        .into_iter()
+        .filter_map(|(root, label)| {
+            let target = app.get_webview_window(&label)?;
+            let active = workspace(&target)?.lifecycle.recent(&target)?;
+            Some((root, active))
+        })
+        .collect();
+    let projects = recent.rows().refresh(known, active, collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
+    Ok(RecentList { projects, version: env!("CARGO_PKG_VERSION"), show_quit: !cfg!(target_os = "macos") })
 }
 
 #[tauri::command]
@@ -253,10 +317,24 @@ fn open_row(window: &WebviewWindow, id: &str) -> Result<(), String> {
     if projects.quitting() {
         return Err("Collab is quitting".into());
     }
-    if let Some(window) = projects.running_window(app, &root) {
+    if let Some(window) = projects.project_window(app, &root) {
         return projects.focus(&window).map_err(|error| error.to_string());
     }
     projects.open(app, Ok(Some(root))).map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn recent_stop(window: WebviewWindow, id: String) -> Result<(), &'static str> {
+    let recent = recent_page(&window)?;
+    let expected = recent.rows().active(&id).filter(|active| active.can_stop()).cloned();
+    if let Some(expected) = expected
+        && !window.state::<projects::Projects>().quitting()
+        && let Some(target) = window.app_handle().get_webview_window(&expected.label)
+        && let Some(workspace) = workspace(&target)
+    {
+        workspace.lifecycle.stop_recent(&target, &expected);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -346,8 +424,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             files::open_external,
             startup_view,
             startup_answer,
+            recent_watch,
             recent_list,
             recent_open,
+            recent_stop,
             recent_remove,
             recent_pick,
             quit_app
@@ -360,10 +440,6 @@ pub fn project_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle
 
 pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<WebviewWindow> {
     window_for(app, label, Lifecycle::default(), None, Some(RecentPage::default()))
-}
-
-pub fn is_running(window: &WebviewWindow) -> bool {
-    workspace(window).is_some_and(|workspace| workspace.lifecycle.is_running())
 }
 
 fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>, recent: Option<RecentPage>) -> tauri::Result<WebviewWindow> {
@@ -393,6 +469,9 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach
         .on_page_load(move |_window, payload| {
             if payload.event() == PageLoadEvent::Started {
                 workspace.transport.lock().retire();
+                if let Some(recent) = &workspace.recent {
+                    *recent.updates() = RecentUpdates::default();
+                }
                 #[cfg(target_os = "macos")]
                 if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
                     crate::caption::page_started(&_window);

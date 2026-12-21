@@ -578,16 +578,17 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     });
     until(|| lifecycle.is_running());
     assert!(lifecycle.stop(&forced));
+    let force_title = format!("Force stop {}?", projects[0].root.file_name().unwrap().to_str().unwrap());
     forced.close().unwrap();
-    until(|| project_dialog(app, FORCE_TITLE, None));
+    until(|| project_dialog(app, &force_title, None));
     screenshot(&forced, "force-stop-warning", "true");
-    assert!(project_dialog(app, FORCE_TITLE, Some(gtk::ResponseType::Cancel)));
+    assert!(project_dialog(app, &force_title, Some(gtk::ResponseType::Cancel)));
     {
         let state = lifecycle.lock();
         assert!(state.phase == Phase::Stopping && !state.force_dialog);
     }
     forced.close().unwrap();
-    until(|| project_dialog(app, FORCE_TITLE, Some(gtk::ResponseType::Reject)));
+    until(|| project_dialog(app, &force_title, Some(gtk::ResponseType::Reject)));
     release.send(()).unwrap();
     until(|| app.get_webview_window(forced.label()).is_none());
     isolated();
@@ -645,10 +646,11 @@ fn project_pair(first: &WebviewWindow, one: &Lifecycle, project: &Path, second: 
     let (checked, result) = channel();
     app.run_on_main_thread(move || checked.send(ui.state::<Projects>().open(&ui, Ok(Some(project))).is_err()).unwrap()).unwrap();
     assert!(result.recv_timeout(Duration::from_secs(5)).unwrap(), "the app accepted a queued open while quitting");
-    chooser.eval("window.__TAURI_INTERNALS__.invoke('quit_app')").unwrap();
-    until(|| project_dialog(app, FORCE_TITLE, None));
+    page_shows(&chooser, "quit-button-ready", "!document.getElementById('quit-collab')?.hidden && document.getElementById('app-version')?.textContent");
+    chooser.eval("document.getElementById('quit-collab').click()").unwrap();
+    until(|| project_dialog(app, &force_title, None));
     screenshot(&held_window, "app-quit-force-project", "true");
-    assert!(project_dialog(app, FORCE_TITLE, Some(gtk::ResponseType::Reject)));
+    assert!(project_dialog(app, &force_title, Some(gtk::ResponseType::Reject)));
     assert!(sockets[0].exists(), "the held project released its ownership before cleanup");
     // WebKit's children close their inherited test pipes after the app returns.
     fs::write(case_dir.join("web-processes"), web_processes().iter().map(u32::to_string).collect::<Vec<_>>().join("\n")).unwrap();
@@ -694,13 +696,14 @@ fn warning_dialog(app: &tauri::AppHandle, response: Option<gtk::ResponseType>) -
     project_dialog(app, CLOSE_TITLE, response)
 }
 
-fn project_dialog(app: &tauri::AppHandle, title: &'static str, response: Option<gtk::ResponseType>) -> bool {
+fn project_dialog(app: &tauri::AppHandle, title: &str, response: Option<gtk::ResponseType>) -> bool {
     let (send, receive) = channel();
+    let title = title.to_owned();
     app.run_on_main_thread(move || {
         let dialog = gtk::Window::list_toplevels()
             .into_iter()
             .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-            .find(|window| window.is_visible() && window.title().as_deref() == Some(title));
+            .find(|window| window.is_visible() && window.title().as_deref() == Some(title.as_str()));
         if let (Some(dialog), Some(response)) = (&dialog, response) {
             dialog.response(response);
         }

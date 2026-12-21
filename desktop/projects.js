@@ -1,11 +1,22 @@
-const { invoke } = window.__TAURI_INTERNALS__;
+const { invoke, transformCallback } = window.__TAURI_INTERNALS__;
 const rows = document.getElementById("project-rows");
 const empty = document.getElementById("project-empty");
 const count = document.getElementById("projects-count");
 const error = document.getElementById("projects-error");
 const open = document.querySelector(".open-folder");
 const icon = document.getElementById("folder-icon").content;
+const quit = document.getElementById("quit-collab");
+const stopDialog = document.getElementById("stop-dialog");
+const states = {
+  attention: ["M7 10a5 5 0 0 1 10 0v4l2 2H5l2-2zm3 9h4", "need you"],
+  running: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM10 8l6 4-6 4z", "Running"],
+  starting: ["M12 3a9 9 0 1 1-9 9", "Starting"], stopping: ["M12 3a9 9 0 1 1-9 9", "Stopping"],
+  stopped: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9h6v6H9z", "Stopped"],
+  missing: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v5m0 4h.01", "Folder missing"],
+};
 let busy = false;
+let dirty = false;
+const updates = `__CHANNEL__:${transformCallback(message => { if (!message.end) requestRefresh(); })}`;
 
 function node(tag, className, text = "") {
   const element = document.createElement(tag);
@@ -14,7 +25,18 @@ function node(tag, className, text = "") {
   return element;
 }
 
-function item({ id, name, path, state }) {
+function lineIcon(outline) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", outline);
+  svg.append(path);
+  return svg;
+}
+
+function item({ id, name, path, state, waiting, can_stop }) {
   const missing = state === "missing";
   const li = document.createElement("li");
   const row = node(missing ? "div" : "button", "project-row");
@@ -26,8 +48,10 @@ function item({ id, name, path, state }) {
   label.title = name;
   location.title = path;
   identity.append(label, location);
-  const status = node("span", "project-status", missing ? "Folder missing" : state === "running" ? "Running" : "Not running here");
+  const [symbol, stateLabel] = states[state];
+  const status = node("span", "project-status");
   status.dataset.state = state;
+  status.append(lineIcon(symbol), state === "attention" ? `${waiting} ${stateLabel}` : stateLabel);
   row.append(tile, identity, status);
   if (missing) {
     const remove = node("button", "remove-project", "Remove");
@@ -38,17 +62,31 @@ function item({ id, name, path, state }) {
   } else {
     row.type = "button";
     row.addEventListener("click", () => act("recent_open", { id }));
-    const arrow = node("span", "project-arrow", "›");
-    arrow.setAttribute("aria-hidden", "true");
+    const arrow = node("span", "project-arrow");
+    arrow.append(lineIcon("M4 12h15m-6-6 6 6-6 6"));
     row.append(arrow);
   }
   li.append(row);
+  if (can_stop) {
+    const stop = node("button", "stop-project", "Stop");
+    stop.type = "button";
+    stop.setAttribute("aria-label", `Stop ${name}`);
+    stop.addEventListener("click", () => {
+      stopDialog.dataset.id = id;
+      stopDialog.returnValue = "cancel";
+      document.getElementById("stop-title").textContent = `Stop ${name}?`;
+      stopDialog.showModal();
+    });
+    li.append(stop);
+  }
   return li;
 }
 
 async function refresh() {
-  const projects = await invoke("recent_list");
+  const { projects, version, show_quit } = await invoke("recent_list");
   rows.replaceChildren(...projects.map(item));
+  document.getElementById("app-version").textContent = `v${version}`;
+  quit.hidden = !show_quit;
   rows.hidden = projects.length === 0;
   empty.hidden = !rows.hidden;
   count.hidden = rows.hidden;
@@ -57,13 +95,21 @@ async function refresh() {
   document.getElementById("projects-intro").textContent = rows.hidden ? "Choose the folder you want to work in." : "Continue a recent project or open another folder.";
 }
 
+function requestRefresh() {
+  dirty = true;
+  if (!busy) void act();
+}
+
 async function act(command, args, focusAfter = false) {
   if (busy) return;
   busy = true;
   error.hidden = true;
   try {
     if (command) await invoke(command, args);
-    await refresh();
+    do {
+      dirty = false;
+      await refresh();
+    } while (dirty);
     if (focusAfter) open.focus();
   } catch (problem) {
     error.textContent = String(problem);
@@ -76,5 +122,9 @@ async function act(command, args, focusAfter = false) {
 open.prepend(icon.cloneNode(true));
 empty.querySelector(".project-tile").append(icon.cloneNode(true));
 open.addEventListener("click", () => act("recent_pick"));
-window.addEventListener("focus", () => act());
-void act();
+quit.addEventListener("click", () => act("quit_app"));
+stopDialog.addEventListener("close", () => {
+  if (stopDialog.returnValue === "stop") void act("recent_stop", { id: stopDialog.dataset.id });
+});
+window.addEventListener("focus", requestRefresh);
+void act("recent_watch", { updates });

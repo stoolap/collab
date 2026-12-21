@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::process::{Child, ExitStatus, Output};
 
+use collab::app::{WaitKind, Waiting};
 use collab::runtime::server;
 use collab::store::Session;
 
@@ -64,6 +65,7 @@ exec sleep 60
             .env("COLLAB_ROUND_TRIP_CLI", &cli)
             .env("COLLAB_HOME", &home)
             .env("HOME", &home)
+            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", dir.path().join("unused-bus").display()))
             .env("GIT_CONFIG_NOSYSTEM", "1")
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_DATA_HOME", home.join("data"))
@@ -149,6 +151,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
     let view = lifecycle.clone();
     let app = crate::transport::builder(tauri::Builder::default().any_thread())
         .manage(Projects::default())
+        .manage(Notifications::default())
         .setup(move |app| {
             let attach = view.clone();
             let window = crate::transport::project_window(app, "main", view.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))?;
@@ -232,7 +235,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
             send.send(checked).unwrap();
             if ok {
                 if stage == "window-first" {
-                    app.get_webview_window("project-1").unwrap().eval("window.__TAURI_INTERNALS__.invoke('quit_app')").unwrap();
+                    app.get_webview_window("project-1").unwrap().eval("document.getElementById('quit-collab').click()").unwrap();
                 } else {
                     submit(&app.get_webview_window("project-1").unwrap(), "/quit");
                 }
@@ -247,7 +250,8 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
 }
 
 fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Path) {
-    let idle = dir.join("Storage performance and cross-platform benchmark fixtures");
+    assert_eq!(running.title().unwrap(), "project · collab");
+    let idle = dir.join("home/Storage performance and cross-platform benchmark fixtures");
     fs::create_dir(&idle).unwrap();
     let known = |root: &Path| {
         let paths = Paths::for_dir(root).unwrap();
@@ -286,7 +290,25 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     let drawn = r#"document.querySelectorAll('#project-rows li').length === 3 && document.querySelector('.project-status')?.dataset.state === 'running' && document.querySelector('.remove-project')"#;
     page_shows(&start, "start-list", drawn);
     assert!(!running.is_visible().unwrap(), "opening the list showed the hidden project");
-    screenshot(&start, "start-projects", drawn);
+    page_shows(
+        &start,
+        "start-actions",
+        "!document.getElementById('quit-collab').hidden && document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')",
+    );
+    let pending = "document.querySelector('.project-status')?.textContent === '2 need you' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
+    let target = running.clone();
+    app.run_on_main_thread(move || {
+        let waiting = [WaitKind::Permission, WaitKind::Question].map(|kind| Waiting { kind, key: 1, member: "alice".into(), text: "Fixture".into() });
+        Notifications::change(&target, 0, "project", StatusEvent::Changed, &waiting);
+    })
+    .unwrap();
+    page_shows(&start, "pending-on-start", pending);
+    screenshot(&start, "start-projects", pending);
+    start.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
+    page_shows(&start, "pending-after-reload", &format!("!document.body.dataset.oldPage && ({pending})"));
+    let target = running.clone();
+    app.run_on_main_thread(move || Notifications::change(&target, 0, "project", StatusEvent::Changed, &[])).unwrap();
+    page_shows(&start, "cleared-after-reload", drawn);
     start.eval("window.__TAURI_INTERNALS__.invoke('recent_open', {id:'unknown'}).catch(error => { document.body.dataset.badRow = String(error); })").unwrap();
     page_shows(&start, "invalid-row", "document.body.dataset.badRow === 'This project row is no longer in the list'");
     start.eval("document.querySelector('.remove-project').click()").unwrap();
@@ -298,12 +320,28 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     until(|| running.is_visible().unwrap());
     assert!(app.get_webview_window("project-2").is_none(), "the running row opened a duplicate window");
 
-    start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=idle]')).click()").unwrap();
+    start.eval("[...document.querySelectorAll('button.project-row')].find(row => row.querySelector('[data-state=stopped]')).click()").unwrap();
     until(|| app.get_webview_window("project-2").is_some());
     let new = app.get_webview_window("project-2").unwrap();
     page_shows(&new, "startup-from-list", "document.getElementById('project')?.textContent.includes('benchmark fixtures')");
-    assert!(transport::workspace(&new).unwrap().lifecycle.stop(&new));
+    let new_row =
+        "[...document.querySelectorAll('#project-rows li')].find(row => row.querySelector('.project-name')?.textContent.includes('benchmark fixtures'))";
+    page_shows(&start, "starting-row", &format!("({new_row})?.querySelector('[data-state=starting]')"));
+    start.eval(format!("({new_row}).querySelector('.stop-project').click()")).unwrap();
+    page_shows(
+        &start,
+        "confirm-stop",
+        "document.getElementById('stop-dialog').open && document.getElementById('stop-title').textContent.includes('benchmark fixtures')",
+    );
+    start.eval("document.querySelector('#stop-dialog button[value=cancel]').click()").unwrap();
+    page_shows(&start, "cancel-stop", "!document.getElementById('stop-dialog').open && document.querySelector('[data-state=starting]')");
+    assert!(app.get_webview_window("project-2").is_some());
+    start.eval(format!("window.oldStartingRow = ({new_row}); window.oldStartingRow.querySelector('.stop-project').click(); window.__TAURI_INTERNALS__.invoke('recent_list').then(() => document.querySelector('#stop-dialog button[value=stop]').click())")).unwrap();
+    page_shows(&start, "stale-stop", "window.oldStartingRow && !window.oldStartingRow.isConnected && document.querySelector('[data-state=starting]')");
+    assert!(app.get_webview_window("project-2").is_some());
+    start.eval(format!("({new_row}).querySelector('.stop-project').click(); document.querySelector('#stop-dialog button[value=stop]').click()")).unwrap();
     until(|| app.get_webview_window("project-2").is_none());
+    assert!(transport::workspace(running).unwrap().lifecycle.is_running());
 }
 
 fn rejected(paths: &Paths) {

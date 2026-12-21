@@ -23,6 +23,7 @@ use crate::notices::Notifications;
 #[cfg(all(test, target_os = "linux"))]
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
+use crate::recent::{Active, Status};
 use crate::startup::{Answers, Question, View};
 use crate::terminal::Wake;
 use crate::transport;
@@ -50,6 +51,20 @@ struct State {
 }
 
 impl State {
+    fn recent(&self, window: &WebviewWindow) -> Option<Active> {
+        let waiting = match self.phase {
+            Phase::Starting | Phase::Running => Notifications::waiting(window, self.generation),
+            _ => 0,
+        };
+        let state = match self.phase {
+            Phase::Starting => Status::Starting,
+            Phase::Running => Status::Running,
+            Phase::Stopping => Status::Stopping,
+            Phase::Idle | Phase::Stopped => return None,
+        };
+        Some(Active { label: window.label().to_owned(), generation: self.generation, state, waiting })
+    }
+
     fn begin_stop(&mut self) -> Result<Option<Control>, Phase> {
         match self.phase {
             Phase::Starting | Phase::Running => {
@@ -105,8 +120,26 @@ impl Lifecycle {
         matches!(state.phase, Phase::Running | Phase::Stopping) && state.control.as_ref().is_some_and(|control| control.attach(terminal, wake))
     }
 
-    pub fn is_running(&self) -> bool {
+    pub fn recent(&self, window: &WebviewWindow) -> Option<Active> {
+        self.lock().recent(window)
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    fn is_running(&self) -> bool {
         self.lock().phase == Phase::Running
+    }
+
+    pub fn stop_recent(&self, window: &WebviewWindow, expected: &Active) {
+        let control = {
+            let mut state = self.lock();
+            if state.recent(window).as_ref() != Some(expected) {
+                return;
+            }
+            state.begin_stop()
+        };
+        if let Ok(control) = control {
+            signal_stop(window, control);
+        }
     }
 
     pub fn accepts_notice(&self, generation: u64) -> bool {
@@ -171,7 +204,11 @@ impl Lifecycle {
             eprintln!("Could not show the Collab project window: {error}");
         }
         let lifecycle = self.clone();
-        close_dialog(window, FORCE_TITLE, FORCE_MESSAGE, &[DialogChoice::Force], move |choice| {
+        let title = window
+            .try_state::<Projects>()
+            .and_then(|projects| projects.project_name(window.label()))
+            .map_or_else(|| FORCE_TITLE.to_owned(), |name| format!("Force stop {name}?"));
+        close_dialog(window, &title, FORCE_MESSAGE, &[DialogChoice::Force], move |choice| {
             if let Some(control) = lifecycle.finish_force_dialog(choice) {
                 control.force_stop();
             }
@@ -231,6 +268,7 @@ impl Lifecycle {
 
     fn start(&self, window: &WebviewWindow, paths: Paths) {
         self.lock().phase = Phase::Starting;
+        transport::recent_changed(window.app_handle());
         let window = window.clone();
         let lifecycle = self.clone();
         let spawn = thread::Builder::new().name("collab-runtime".into()).stack_size(STACK).spawn({
@@ -271,6 +309,7 @@ impl Lifecycle {
                 state.generation
             };
             retire_notices(window);
+            transport::recent_changed(window.app_handle());
             transport::restart_page(window, generation)?;
             navigate(window, "shell.html")?;
             #[cfg(test)]
@@ -349,6 +388,7 @@ impl Lifecycle {
                         transport::file_event(window, FileEvent::Close);
                         return self.await_close(window, &control, instance.stop().map(|_| End::Close));
                     }
+                    transport::recent_changed(window.app_handle());
                     if let Err(error) = navigate(window, page) {
                         return self.await_close(window, &control, instance.stop().and(Err(error)));
                     }
@@ -464,6 +504,7 @@ fn release_project(window: &WebviewWindow) {
 
 fn signal_stop(window: &WebviewWindow, control: Option<Control>) {
     retire_notices(window);
+    transport::recent_changed(window.app_handle());
     transport::file_event(window, FileEvent::Close);
     if let Some(control) = control {
         control.stop();

@@ -8,14 +8,17 @@
 <link rel="stylesheet" href="/shell.css">
 <link rel="stylesheet" href="/projects.css">
 <script defer src="/projects.js"></script>
-<header class="projects-caption"><div id="window-caption" aria-hidden="true" data-tauri-drag-region></div>Collab</header>
+<header class="projects-caption"><div id="window-caption" aria-hidden="true" data-tauri-drag-region></div>Collab <span id="app-version"></span></header>
 <main class="projects">
   <div class="projects-intro">
     <div>
       <h1 id="projects-title">Your projects</h1>
       <p id="projects-intro">Continue a recent project or open another folder.</p>
     </div>
-    <button class="open-folder" type="button">Open Folder…</button>
+    <div class="project-actions">
+      <button id="quit-collab" type="button" hidden>Quit Collab</button>
+      <button class="open-folder" type="button">Open Folder…</button>
+    </div>
   </div>
   <p id="projects-error" role="status" hidden></p>
   <section aria-labelledby="recent-title">
@@ -31,6 +34,16 @@
     </div>
   </section>
 </main>
+<dialog id="stop-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
+  <form method="dialog">
+    <h2 id="stop-title"></h2>
+    <p id="stop-detail">Collab will stop this project’s members and close its window. Other projects keep running.</p>
+    <div class="project-actions">
+      <button type="submit" value="cancel" autofocus>Cancel</button>
+      <button type="submit" value="stop">Stop project</button>
+    </div>
+  </form>
+</dialog>
 <template id="folder-icon">
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
     <path stroke-linecap="round" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>

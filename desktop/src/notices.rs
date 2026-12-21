@@ -6,9 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use collab::app::{StatusEvent, WaitKind, Waiting};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::projects::Projects;
-#[cfg(not(target_os = "windows"))]
-use crate::transport;
+use crate::{projects::Projects, transport};
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -43,7 +41,15 @@ impl Notifications {
         // Windows gets the aggregate in its tray. Its native notification path lands separately.
         let focused = cfg!(target_os = "windows") || (window.is_focused().unwrap_or(true) && window.is_visible().unwrap_or(true));
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).change(window.label(), generation, name, focused, event, waiting);
+        // Only this project's wait count can change the badge in this update.
+        if changes.badge.is_some() {
+            transport::recent_changed(app);
+        }
         state.apply(app, changes);
+    }
+
+    pub fn waiting(window: &WebviewWindow, generation: u64) -> usize {
+        window.try_state::<Self>().map_or(0, |state| state.notices.lock().unwrap_or_else(PoisonError::into_inner).waiting(window.label(), generation))
     }
 
     pub fn retire(app: &AppHandle, label: &str) {
@@ -136,6 +142,10 @@ pub(super) struct Notice {
 }
 
 impl Notices {
+    fn waiting(&self, label: &str, generation: u64) -> usize {
+        self.projects.get(label).filter(|project| project.generation == generation).map_or(0, |project| project.waiting.len())
+    }
+
     pub fn change(&mut self, label: &str, generation: u64, name: &str, focused: bool, event: StatusEvent, waiting: &[Waiting]) -> Changes {
         let mut changes = Changes::default();
         if self.projects.get(label).is_some_and(|p| p.generation > generation) {

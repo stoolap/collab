@@ -15,6 +15,11 @@ body:has(.projects) {
   font-weight: var(--theme-semibold);
 }
 :root[data-window-controls="left"] .projects-caption { padding-inline-start: var(--cb-window-controls-inset); }
+#app-version {
+  margin-inline-start: auto;
+  color: var(--theme-muted);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
+}
 .projects {
   width: min(880px, calc(100% - clamp(24px, 8vw, 72px)));
   margin-inline: auto;
@@ -37,8 +42,8 @@ body:has(.projects) {
 .projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .projects-section-head { display: flex; align-items: baseline; justify-content: space-between; }
 #projects-count { color: var(--theme-muted); font-size: var(--theme-detail-size); }
-.open-folder, .remove-project {
-  display: inline-flex;
+.project-actions { display: flex; align-items: center; gap: var(--theme-space-8); }
+.open-folder, .remove-project, .stop-project, #quit-collab, #stop-dialog button {
   align-items: center;
   gap: var(--theme-space-8);
   padding: var(--theme-space-8) var(--theme-space-14);
@@ -46,7 +51,7 @@ body:has(.projects) {
   border-radius: var(--theme-inbox-row-radius);
   white-space: nowrap;
 }
-.projects .open-folder { color: var(--theme-on-accent); background: var(--theme-accent-fill); font-weight: var(--theme-semibold); }
+.projects .open-folder { display: inline-flex; color: var(--theme-on-accent); background: var(--theme-accent-fill); font-weight: var(--theme-semibold); }
 .open-folder svg { width: var(--theme-space-16); height: var(--theme-space-16); }
 #project-rows {
   margin: var(--theme-space-8) 0 0;
@@ -57,6 +62,7 @@ body:has(.projects) {
   overflow: hidden;
 }
 #project-rows li + li { border-top: var(--theme-panel-divider); }
+#project-rows li { display: flex; align-items: center; background: var(--theme-panel); }
 .project-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -84,16 +90,42 @@ button.project-row:hover:not(:disabled) { background: var(--theme-inline-code-fi
 .project-name { font-weight: var(--theme-semibold); }
 .project-path { color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); }
 .project-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--theme-space-6);
   padding: var(--theme-space-3) var(--theme-space-8);
   border-radius: var(--theme-radius-small);
   color: var(--theme-muted);
   background: var(--theme-inline-code-fill);
   font-size: var(--theme-detail-size);
+  white-space: nowrap;
 }
 .project-status[data-state="running"] { color: var(--theme-success-on-tint); background: var(--theme-task-open-fill); }
+.project-status[data-state="attention"] { color: var(--theme-accent-on-tint); background: var(--theme-connection-digit-fill); }
 .project-status[data-state="missing"] { color: var(--theme-error-on-tint); background: var(--theme-connection-error-fill); }
-.projects .remove-project { color: var(--theme-text); background: var(--theme-inline-code-fill); padding: var(--theme-space-3) var(--theme-space-8); }
+.project-status svg, .project-arrow svg {
+  width: var(--theme-space-14);
+  height: var(--theme-space-14);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vertical-align: middle;
+}
+#quit-collab, #stop-dialog button, .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background: var(--theme-inline-code-fill); }
+.projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
+.stop-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }
+#stop-dialog {
+  max-width: min(360px, calc(100% - 64px));
+  border: var(--theme-panel-divider);
+  border-radius: var(--theme-radius-card);
+  background: var(--theme-panel);
+  color: var(--theme-text);
+}
+#stop-dialog .project-actions { justify-content: end; }
+#stop-dialog h2 { margin: 0; overflow-wrap: anywhere; }
 #project-empty:not([hidden]) {
   display: grid;
   justify-items: center;

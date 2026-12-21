@@ -24,16 +24,33 @@ impl Recent {
 
 pub(super) struct Project {
     pub root: PathBuf,
-    data: PathBuf,
+    data: Option<PathBuf>,
     last_opened: Option<u64>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Status {
+    Attention,
     Running,
-    Idle,
+    Starting,
+    Stopping,
+    Stopped,
     Missing,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub(super) struct Active {
+    pub label: String,
+    pub generation: u64,
+    pub state: Status,
+    pub waiting: usize,
+}
+
+impl Active {
+    pub fn can_stop(&self) -> bool {
+        matches!(self.state, Status::Running | Status::Starting)
+    }
 }
 
 #[derive(Serialize)]
@@ -42,50 +59,71 @@ pub(super) struct Row {
     name: String,
     path: String,
     state: Status,
+    waiting: usize,
+    can_stop: bool,
 }
 
 #[derive(Default)]
 pub(super) struct Snapshot {
     generation: u64,
-    projects: Vec<(String, Project)>,
+    projects: Vec<(String, Project, Option<Active>)>,
 }
 
 impl Snapshot {
-    pub fn refresh(&mut self, projects: Vec<Project>, is_running: impl Fn(&Path) -> bool) -> io::Result<Vec<Row>> {
+    pub fn refresh(&mut self, mut projects: Vec<Project>, mut active: std::collections::HashMap<PathBuf, Active>, home: Option<&Path>) -> io::Result<Vec<Row>> {
         let generation = self.generation.checked_add(1).ok_or_else(|| io::Error::other("No Collab project list IDs remain"))?;
+        for root in active.keys() {
+            if !projects.iter().any(|project| project.root == *root) {
+                projects.push(Project { root: root.clone(), data: None, last_opened: None });
+            }
+        }
         let mut projects: Vec<_> = projects
             .into_iter()
             .map(|project| {
-                let status = if project.missing() {
-                    Status::Missing
-                } else if is_running(&project.root) {
-                    Status::Running
-                } else {
-                    Status::Idle
-                };
-                (project, status)
+                let active = active.remove(&project.root);
+                let status = active.as_ref().map_or_else(
+                    || if project.missing() { Status::Missing } else { Status::Stopped },
+                    |live| {
+                        if live.waiting > 0 { Status::Attention } else { live.state }
+                    },
+                );
+                (project, status, active)
             })
             .collect();
-        projects.sort_by_key(|(_, status)| *status != Status::Running);
+        projects
+            .sort_by(|(a, a_state, _), (b, b_state, _)| a_state.cmp(b_state).then_with(|| b.last_opened.cmp(&a.last_opened)).then_with(|| a.root.cmp(&b.root)));
         let mut rows = Vec::with_capacity(projects.len());
         self.projects.clear();
-        for (index, (project, state)) in projects.into_iter().enumerate() {
-            let path = project.root.to_string_lossy().into_owned();
-            let name = project.root.file_name().map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
+        for (index, (project, state, active)) in projects.into_iter().enumerate() {
+            let path = home
+                .and_then(|home| project.root.strip_prefix(home).ok())
+                .map_or_else(|| project.root.to_string_lossy().into_owned(), |path| Path::new("~").join(path).to_string_lossy().into_owned());
+            let name = project.root.file_name().unwrap_or(project.root.as_os_str()).to_string_lossy().into_owned();
             let id = format!("{generation}:{index}");
-            rows.push(Row { id: id.clone(), path, name, state });
-            self.projects.push((id, project));
+            rows.push(Row {
+                id: id.clone(),
+                path,
+                name,
+                state,
+                waiting: active.as_ref().map_or(0, |live| live.waiting),
+                can_stop: active.as_ref().is_some_and(Active::can_stop),
+            });
+            self.projects.push((id, project, active));
         }
         self.generation = generation;
         Ok(rows)
     }
 
     pub fn get(&self, id: &str) -> io::Result<&Project> {
-        self.projects
-            .iter()
-            .find(|(current, _)| current == id)
-            .map(|(_, project)| project)
-            .ok_or_else(|| io::Error::other("This project row is no longer in the list"))
+        self.entry(id).map(|(_, project, _)| project)
+    }
+
+    pub fn active(&self, id: &str) -> Option<&Active> {
+        self.entry(id).ok()?.2.as_ref()
+    }
+
+    fn entry(&self, id: &str) -> io::Result<&(String, Project, Option<Active>)> {
+        self.projects.iter().find(|(current, _, _)| current == id).ok_or_else(|| io::Error::other("This project row is no longer in the list"))
     }
 }
 
@@ -101,8 +139,9 @@ impl Project {
         if !self.missing() {
             return Err(io::Error::other("Only missing folders can be removed from the list"));
         }
-        let recent = Recent { removed: true, ..Recent::read(&self.data) };
-        write_secret(&self.data, FILE, &recent)
+        let data = self.data.as_ref().ok_or_else(|| io::Error::other("This project has no recent record"))?;
+        let recent = Recent { removed: true, ..Recent::read(data) };
+        write_secret(data, FILE, &recent)
     }
 }
 
@@ -125,7 +164,7 @@ pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
             let Some(root) = root.strip_suffix('\n').map(PathBuf::from).filter(|root| root.is_absolute()) else { continue };
             let Recent { last_opened, removed } = Recent::read(&data);
             if !removed {
-                projects.push(Project { root, data, last_opened });
+                projects.push(Project { root, data: Some(data), last_opened });
             }
         }
     }
@@ -197,20 +236,28 @@ mod tests {
     fn current_rows_put_running_projects_first_and_reject_stale_ids() {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
-        let [running, idle, missing] = ["running", "idle", "missing"].map(|name| dir.path().join(name));
+        let [running, idle, missing, attention, starting, stopping] =
+            ["running", "idle", "missing", "attention", "starting", "stopping"].map(|name| dir.path().join(name));
         fs::create_dir(&running).unwrap();
         fs::create_dir(&idle).unwrap();
         record(&home, &running, None);
         record(&home, &idle, Some(2));
         record(&home, &missing, Some(1));
         let mut snapshot = Snapshot::default();
-        let rows = snapshot.refresh(list(&home).unwrap(), |path| path == running).unwrap();
-        assert_eq!(rows.iter().map(|row| &*row.name).collect::<Vec<_>>(), ["running", "idle", "missing"]);
-        assert!(rows[0].state == Status::Running && rows[1].state == Status::Idle && rows[2].state == Status::Missing);
-        let id = &rows[0].id;
+        let active = [(&running, Status::Running, 0), (&attention, Status::Running, 2), (&starting, Status::Starting, 0), (&stopping, Status::Stopping, 0)]
+            .into_iter()
+            .map(|(root, state, waiting)| (root.clone(), Active { label: root.display().to_string(), generation: 1, state, waiting }))
+            .collect();
+        let rows = snapshot.refresh(list(&home).unwrap(), active, Some(dir.path())).unwrap();
+        assert_eq!(rows.iter().map(|row| &*row.name).collect::<Vec<_>>(), ["attention", "running", "starting", "stopping", "idle", "missing"]);
+        assert!(rows[0].state == Status::Attention && rows[0].waiting == 2 && rows[0].can_stop);
+        assert!(!rows[3].can_stop && rows[4].state == Status::Stopped && rows[5].state == Status::Missing);
+        assert_eq!(rows[1].path, Path::new("~").join("running").to_string_lossy());
+        let id = &rows[1].id;
         assert_eq!(snapshot.get(id).unwrap().root, running);
         assert!(snapshot.get(&running.to_string_lossy()).is_err());
-        snapshot.refresh(list(&home).unwrap(), |_| false).unwrap();
+        snapshot.refresh(list(&home).unwrap(), Default::default(), None).unwrap();
         assert!(snapshot.get(id).is_err());
+        assert!(snapshot.active(id).is_none());
     }
 }

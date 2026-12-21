@@ -83,10 +83,24 @@ impl Projects {
         Ok(())
     }
 
-    pub fn running_window(&self, app: &AppHandle, root: &Path) -> Option<WebviewWindow> {
+    pub fn project_window(&self, app: &AppHandle, root: &Path) -> Option<WebviewWindow> {
         let label = self.state().windows.iter().find(|(path, _)| path == root)?.1.clone();
-        let window = app.get_webview_window(&label)?;
-        transport::is_running(&window).then_some(window)
+        app.get_webview_window(&label)
+    }
+
+    pub fn claimed(&self) -> Vec<(PathBuf, String)> {
+        self.state().windows.clone()
+    }
+
+    pub fn chooser(&self, app: &AppHandle) -> Option<WebviewWindow> {
+        let label = self.state().chooser.clone()?;
+        app.get_webview_window(&label)
+    }
+
+    pub fn project_name(&self, label: &str) -> Option<String> {
+        let state = self.state();
+        let (root, _) = state.windows.iter().find(|(_, current)| current == label)?;
+        Some(root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned())
     }
 
     /// Return false after raising the existing project instead of claiming it.
@@ -111,7 +125,7 @@ impl Projects {
         state.windows.push((paths.root.clone(), current.to_owned()));
         drop(state);
         if let Some(name) = paths.root.file_name()
-            && let Err(error) = window.set_title(&format!("{} — Collab", name.to_string_lossy()))
+            && let Err(error) = window.set_title(&format!("{} · collab", name.to_string_lossy()))
         {
             eprintln!("Could not name the Collab project window: {error}");
         }
@@ -136,6 +150,7 @@ impl Projects {
             state.windows.retain(|(_, label)| label != window.label());
             state.exit_code.filter(|_| had_projects && state.windows.is_empty())
         };
+        transport::recent_changed(window.app_handle());
         if let Some(code) = code {
             window.app_handle().exit(code);
         }
@@ -180,6 +195,7 @@ impl Projects {
         window.show()?;
         self.state().hidden.remove(window.label());
         window.unminimize()?;
+        transport::recent_shown(window);
         window.set_focus()
     }
 
