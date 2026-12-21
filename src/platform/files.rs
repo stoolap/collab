@@ -1,6 +1,6 @@
 //! Platform file operations.
 
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io;
 use std::path::Path;
 
@@ -206,7 +206,7 @@ pub(crate) fn protect_mcp_credential(path: &Path) -> io::Result<()> {
 
 #[cfg(unix)]
 pub(crate) fn set_unix_mode(path: &Path, mode: u32) -> io::Result<()> {
-    fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))
+    std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(mode))
 }
 
 #[cfg(unix)]
@@ -397,6 +397,7 @@ pub(crate) fn file_id(file: &File) -> io::Result<(u64, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn handle_identity_stays_the_same_through_a_hard_link() {

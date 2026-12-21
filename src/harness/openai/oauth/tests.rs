@@ -1140,7 +1140,7 @@ fn cancel_during_the_models_get_is_not_a_successful_sign_in() {
 #[test]
 fn windows_opens_the_whole_sign_in_address() {
     let url = "https://auth.example.test/authorize?client_id=a&state=b&code_challenge=c";
-    let cmd = opener(url).unwrap();
+    let cmd = opener(url, true).unwrap();
     assert_eq!(cmd.get_program(), "rundll32.exe");
     assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["url.dll,FileProtocolHandler", url]);
 }
