@@ -9,7 +9,7 @@ test("a work run times the answer, adds the lines and leaves its opening thought
   const { node, shadow, sent } = fixture(recording);
   const heads = [...shadow.querySelectorAll(".cb-work-head")];
   expect(heads.map(head => [...head.querySelectorAll(".cb-work-head-line > :not(.cb-work-ring)")].map(part => part.textContent)))
-    .toEqual([["Worked", "4.4s", "3 steps"], ["Worked", "0.7s"]]);
+    .toEqual([["Worked", "4.4s", "· 3 steps"], ["Worked", "0.7s"]]);
   expect(heads[0].querySelector(".cb-changes-stat")?.textContent).toBe("+8 −2");
   expect(heads.every(head => head.tagName === "DIV" && !head.hasAttribute("aria-expanded"))).toBe(true);
   expect(shadow.querySelectorAll(".cb-work-line")).toHaveLength(3);

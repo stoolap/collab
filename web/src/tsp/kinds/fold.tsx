@@ -140,8 +140,8 @@ function Stat({ added, removed }: { added: number; removed: number }) {
   return <span className="cb-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
 }
 
-function StepLine({ step, actor, lead, open, toggle }: { step: Step; actor: ReturnType<typeof workActor>; lead: boolean; open: boolean; toggle: () => void }) {
-  return <div className="cb-step-head" data-trail="" data-lead={lead && actor ? "" : undefined} data-state={step.status}>
+function StepLine({ step, actor, lead, end, open, toggle }: { step: Step; actor: ReturnType<typeof workActor>; lead: boolean; end: boolean; open: boolean; toggle: () => void }) {
+  return <div className={classes("cb-step-head", end && "cb-work-tail")} data-trail="" data-lead={lead && actor ? "" : undefined} data-state={step.status}>
     <WorkActor actor={actor} lead={lead} />
     <button type="button" className="cb-work-line cb-step-content" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
       aria-label={[step.actor, step.label, step.detail].filter(Boolean).join(" · ")} {...localButton(toggle)}>
@@ -261,7 +261,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const title = <span className="cb-work-head-line"><span className="cb-work-ring" data-running={run.working || undefined} aria-hidden="true" />
       <strong>{run.working ? "Working" : "Worked"}</strong>
       {run.took > 0 && <span>{seconds(run.took)}</span>}
-      {run.steps.length > 0 && <span>{run.steps.length} {run.steps.length === 1 ? "step" : "steps"}</span>}</span>;
+      {run.steps.length > 0 && <span>{`${run.took > 0 ? "· " : ""}${run.steps.length} ${run.steps.length === 1 ? "step" : "steps"}`}</span>}</span>;
     // The toggle covers the head; the count is its own button above it, never inside it.
     mark(run.before, { before: <div className={classes("cb-work-head", earlier > 0 && "cb-work-toggles")} data-older={earlier > 0 && !all ? "" : undefined}>
       {earlier ? <button type="button" className="cb-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>
@@ -274,6 +274,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     let prevLinks: number[] | undefined, prevIndex = 0;
     let priorActor: string | undefined;
     for (const [i, step] of run.steps.entries()) {
+      const end = i === run.steps.length - 1;
       const inWindow = all || i >= start;
       const lead = step.actor !== undefined && step.actor !== priorActor;
       if (step.thought) {
@@ -292,11 +293,12 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
           prevIndex = index;
         }
         replies.set(step.id, shown || replies.get(step.id) === true);
+        if (end) mark(step.id, { mark: "cb-work-tail-thought" });
         for (const id of step.members) mark(id, { mark: shown ? "cb-work" : "cb-folded" });
         continue;
       }
       prevLinks = undefined;
-      const now = run.working && i === run.steps.length - 1;
+      const now = run.working && end;
       const shown = now || keep(step);
       const node = store.node(step.id);
       const waiting = waitingForPermission(node);
@@ -304,7 +306,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       const integrated = !now && node?.kind === "tool" && !standaloneAsk;
       const visible = shown || inWindow || keepsHead(step) || waiting;
       if (visible) priorActor = step.actor;
-      const line = !integrated && !now && visible && <StepLine step={step} actor={workActor(node?.props.actor)} lead={lead}
+      const line = !integrated && !now && visible && <StepLine step={step} actor={workActor(node?.props.actor)} lead={lead} end={end}
         open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
       if (line) mark(step.id, { before: <>{main.get(step.id)?.before}{line}</> });
       for (const id of step.members) {
@@ -313,7 +315,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
         const toolbar = integrated && id === step.id && visible;
         mark(id, { work: toolbar ? { open: shown, added: step.added, removed: step.removed, setOpen: setWorkOpen } : undefined,
           trail: id === step.id && !standaloneAsk ? lead : undefined,
-          mark: classes("cb-work", now && "cb-work-now", toolbar && "cb-work-step", shown ? !now && "cb-work-open" : !toolbar && "cb-folded") });
+          mark: classes("cb-work", end && (id === step.id && (toolbar || now && !standaloneAsk) ? "cb-work-tail" : "cb-work-past-tail"),
+            now && "cb-work-now", toolbar && "cb-work-step", shown ? !now && "cb-work-open" : !toolbar && "cb-folded") });
       }
     }
     for (const [id, shown] of replies) mark(id, { mark: shown ? "cb-work cb-work-thought" : "cb-folded" });

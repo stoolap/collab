@@ -88,7 +88,7 @@
 .cb-tool.expired .cb-tool-ic { text-decoration: line-through; }
 .cb-tool-meta, .cb-tool-time, .cb-tool-note, .cb-tool-target :is(.dir, .ln, .q, .op), .cb-agent-stats, .cb-block-foot { color: var(--work-dim); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .cb-reader :is(.cb-tool-head, .cb-tool-ask) { font-size: var(--theme-ui-size); line-height: var(--theme-ui-line); }
-.cb-tool.st-ask .cb-tool-title { font-weight: var(--theme-medium); }
+.cb-tool.st-ask .cb-tool-head:not([data-trail]) .cb-tool-title { font-weight: var(--theme-medium); }
 .cb-tool :is(.cb-tool-askchip, .cb-tool-exit) { font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); font-weight: var(--theme-medium); }
 .cb-tool-target .cmd { font-weight: var(--theme-regular); }
 .cb-tool-target :is(.flag, .var) { color: var(--cb-c-accent); }

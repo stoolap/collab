@@ -86,8 +86,16 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
   const query = (selector, property) => evaluate(`${root}.querySelector(${JSON.stringify(selector)})?.${property}`);
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
   const boundary = text("boundary", "The report is ready for review.");
-  for (const width of [390, 1100]) {
+  const trailTail = async id => {
+    assert.equal(await query(`[data-id="${id}"].cb-work-tail`, "dataset.id"), id);
+    assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-work-run')).backgroundSize`), "2px 16px, 2px 7px");
+    assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('[data-id="${id}"]')).backgroundRepeat`), "no-repeat");
+  };
+  for (const width of [390, 1440]) {
     await dimensions(width);
+    await draw([read]);
+    await trailTail("read");
+    assert.equal(await query(".cb-work-head-line > span:last-child", "textContent"), "1 step");
     await draw([edit, read, command]);
     assert.equal(await query(".cb-work-head strong", "textContent"), "Working");
     assert.equal(await query('[data-id="edit"] .cb-step-face', "dataset.avatarPalette"), "4");
@@ -96,16 +104,20 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     assert.ok(await query('[data-id="command"] .cb-tool-time', "getBoundingClientRect().height"));
     assert.ok(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"));
     assert.equal(await query(".cb-work-toggle", "tagName"), undefined);
+    await trailTail("command");
     await apply(frame(2, [["set", "command", { status: "error", took: 1800, exit: 101 }]]));
     assert.equal(await query('[data-id="command"] .cb-step-state', "textContent"), "exit 101");
     assert.ok(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"));
     await apply(frame(3, [["add", boundary.id, "main", null, boundary]]));
     assert.equal(await query(".cb-work-head strong", "textContent"), "Worked");
+    assert.equal(await query(".cb-work-head-line > span:last-child", "textContent"), "· 3 steps");
+    await trailTail("command");
     assert.equal(await query('[data-id="command"] .cb-tool-body', "getBoundingClientRect().height"), 0);
   }
 
   const statuses = [tool("old-edit", { name: "edit" }), tool("old-bash", { name: "bash" }), edit, read,
-    tool("long", { actor: long }), tool("preparing", { status: "pending" }), tool("denied", { status: "error", approved: "denied" }),
+    tool("long", { actor: long }), tool("preparing", { status: "pending" }), tool("denied", { status: "error", approved: "denied", took: 0,
+      name: "bash", title: "Bash", target: "git push", targetKind: "command" }),
     tool("joint", { title: "cedar and pebble joined", name: "collab", actor: undefined }), tool("unknown-error", { status: "error" }),
     tool("error", { status: "error", exit: 1 }), tool("cancelled", { status: "cancelled" }), tool("allowed", { approved: "once" }),
     tool("wait", { status: "ask" }), command];
@@ -113,8 +125,15 @@ export async function verifyWorkRows({ evaluate, send, shots, capture }) {
     await dimensions(width);
     await draw(statuses, dark);
     assert.equal(await query(".cb-fold-older", "textContent"), "9 earlier steps");
-    assert.ok(await query(".cb-work-run", "getBoundingClientRect().height"));
+    await trailTail("command");
+    assert.equal(await evaluate(`(() => { const older = ${root}.querySelector('.cb-fold-older');
+      return getComputedStyle(older, '::before').borderTopColor === getComputedStyle(older).color; })()`), true);
     await evaluate(`${root}.querySelector('.cb-work-toggle').click()`);
+    assert.equal(await query('[data-id="denied"] .cb-tool-time', "tagName"), undefined);
+    assert.ok(await query('[data-id="denied"] .cb-tool-copy', "getBoundingClientRect().width"));
+    const deniedRight = await query('[data-id="denied"] .cb-step-state', "getBoundingClientRect().right");
+    const rowRight = await query('[data-id="denied"] .cb-step-head', "getBoundingClientRect().right");
+    assert.ok(rowRight - deniedRight <= 2, "the capsule occupies the right edge when the command has no elapsed time");
     const labels = await evaluate(`[...${root}.querySelectorAll('.cb-step-state')].map(node => node.textContent)`);
     assert.deepEqual(labels.slice(0, -1), ["Preparing", "Denied", "Error", "exit 1", "Cancelled", "Allowed once", "Needs your permission"]);
     assert.equal(await query('[data-id="wait"] .cb-tool-ask', "tagName"), undefined);
@@ -198,10 +217,14 @@ export async function verifyWorkPermission({ evaluate, send, corpus, shots, capt
     if (target) assert.ok(observed.name?.includes("Needs your permission"), "the waiting status is in the row's accessible name");
   }
   const apply = frame => evaluate(`(async () => { window.kind.accept(${JSON.stringify(frame)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
-  for (const width of [1100, 390]) {
+  for (const width of [1440, 390]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawKind(${JSON.stringify([open, frames[0]])}, ${width === 390}, 0, { reader: true, height: 760 })`);
     await check("cargo fmt --check");
+    assert.equal(await evaluate(`(() => { const root = ${root}, title = row => getComputedStyle(row.querySelector('.cb-tool-title')).fontWeight;
+      const waiting = root.querySelector('.cb-step-head[data-state="ask"]');
+      const other = root.querySelector('.cb-step-head[data-trail]:not([data-state="ask"])');
+      return title(waiting) === title(other); })()`), true, "a waiting verb has the same weight as the other verbs");
     assert.equal(await evaluate(`${root}.querySelector('.cb-fold-older').textContent`), "2 earlier steps", "the waiting call stays visible after six more steps");
     if (shots) await capture(`a2-permission-reconnect-${width}`);
     await clickKind('.cb-dock .cb-decision-card button[title^="Allow once"]');

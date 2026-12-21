@@ -244,8 +244,12 @@ function Tool(view: NodeView) {
     : status === "error" ? (exit === undefined ? "Error" : `exit ${exit}`) : pending ? "Preparing" : undefined;
   const chipTone = status === "ask" ? "ask" : approved === "denied" || status === "error" ? "error"
     : approved ? "allowed" : pending || status === "running" ? "live" : "idle";
-  const clock = <Clock className={classes("cb-tool-time", !live && (number(p.took) ?? number(p.age) ?? 1000) < 1000 && "fast")}
-    age={number(p.age)} took={number(p.took)} live={live} />;
+  const took = number(p.took), age = number(p.age);
+  // A zero-duration result with a state capsule has no elapsed time to show.
+  const capsule = trail !== undefined && !!chip;
+  const clock = !(capsule && !live && took === 0) && <Clock
+    className={classes("cb-tool-time", !capsule && !live && (took ?? age ?? 1000) < 1000 && "fast")}
+    age={age} took={took} live={live} />;
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`,
@@ -274,7 +278,7 @@ function Tool(view: NodeView) {
       {step ? <>
         {chip && <span className={classes("cb-step-state", exit !== undefined && "cb-tool-exit")} data-tone={chipTone}>{chip}</span>}
         {status === "running" && !chip ? <span className="cb-step-state" data-tone="live"><span className="cb-work-ring" data-running aria-hidden="true" />
-          {number(p.age) === undefined ? "Running" : clock}</span> : status !== "ask" && clock}
+          {age === undefined ? "Running" : clock}</span> : status !== "ask" && clock}
       </> : <>
         {exit !== undefined && <span className="cb-chip st-error cb-tool-exit">exit {exit}</span>}{clock}
         {approved && <span className="cb-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
