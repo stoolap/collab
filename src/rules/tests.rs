@@ -1271,9 +1271,16 @@ fn a_substitution_s_command_is_judged_in_double_quotes_and_backticks() {
         "echo '`rm -rf ../../db`'",
         "taskset -c \"$(cat /sys/devices/cpu_atom/cpus)\" cargo build",
         "echo \"$(git rev-parse HEAD)\"",
+        // three levels deep, the most this checks, with single quotes at the bottom
+        "echo \"$(echo \"$(echo \"$(echo '$(ls)')\")\")\"",
     ] {
         assert_eq!(hooked(c), None, "hook {c}");
         assert_eq!(native(c), None, "native {c}");
+    }
+    // a fourth level is refused with its reason, a read too
+    for c in ["echo \"$(echo \"$(echo \"$(echo \"$(ls)\")\")\")\"", "echo `echo \"$(echo \"$(echo \"$(rm -rf ../../db)\")\")\"`"] {
+        assert!(hooked(c).is_some_and(|o| o.contains("nested too deep")), "hook {c}");
+        assert!(native(c).is_some_and(|m| m.contains("nested too deep")), "native {c}");
     }
 }
 

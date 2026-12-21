@@ -980,9 +980,16 @@ fn writes(
         };
         let deny = |reason| Some((reason, source()));
         // a substitution's command runs first, from where this one runs;
-        // a bare $(…) is already split into commands of its own
-        if depth < 3 && (command.contains('`') || command.contains("$(")) {
+        // a bare $(…) is already split into commands of its own; past the
+        // depth limit a substitution is refused, as this cannot check it
+        if command.contains('`') || command.contains("$(") {
             for body in substitutions(command_slice(command, words.len() - after.len())) {
+                if depth >= 3 {
+                    return deny(format!(
+                        "Command {} holds a command substitution nested too deep to check. Run the inner command in a separate call.",
+                        step + 1
+                    ));
+                }
                 if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), body, depth + 1) {
                     return Some((reason, focus.or_else(|| Some(body.trim().to_owned()))));
                 }

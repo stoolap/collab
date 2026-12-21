@@ -66,9 +66,20 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: 
             }
             '\'' | '"' => {
                 (in_word, quoted) = (true, true);
-                while let Some((_, q)) = chars.next() {
+                while let Some((qi, q)) = chars.next() {
                     if q == c {
                         break;
+                    }
+                    // a $(…) or `…` in double quotes is part of the word, its own quotes too
+                    let inner = match q {
+                        '$' if c == '"' && chars.peek().is_some_and(|(_, n)| *n == '(') => Some(paren_end(command.as_bytes(), qi + 2)),
+                        '`' if c == '"' => Some(tick_end(command.as_bytes(), qi + 1)),
+                        _ => None,
+                    };
+                    if let Some(end) = inner {
+                        word.push_str(&command[qi..(end + 1).min(command.len())]);
+                        while chars.next_if(|(i, _)| *i <= end).is_some() {}
+                        continue;
                     }
                     // in double quotes a backslash keeps " \ $ ` as they are
                     if c == '"' && q == '\\' && chars.peek().is_some_and(|(_, n)| matches!(n, '"' | '\\' | '$' | '`')) {
@@ -215,61 +226,79 @@ pub(super) fn simple_group_source(command: &str) -> bool {
 /// `command`, bare or in double quotes, outermost only. Single quotes keep
 /// theirs literal.
 pub(super) fn substitutions(command: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut double = false;
-    let mut chars = command.char_indices().peekable();
-    while let Some((at, c)) = chars.next() {
-        match c {
-            '\\' => {
-                chars.next();
+    let b = command.as_bytes();
+    let (mut out, mut double, mut i) = (Vec::new(), false, 0);
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'\'' if !double => i = past(b, i + 1, b'\''),
+            b'"' => double = !double,
+            b'`' => {
+                let end = tick_end(b, i + 1);
+                out.push(&command[i + 1..end]);
+                i = end;
             }
-            '\'' if !double => while chars.next().is_some_and(|(_, q)| q != '\'') {},
-            '"' => double = !double,
-            '`' => {
-                let start = at + 1;
-                let mut end = command.len();
-                while let Some((i, b)) = chars.next() {
-                    match b {
-                        '\\' => {
-                            chars.next();
-                        }
-                        '`' => {
-                            end = i;
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                out.push(&command[start..end]);
-            }
-            '$' if chars.next_if(|&(_, n)| n == '(').is_some() => {
-                let start = at + 2;
-                let (mut depth, mut quote, mut end) = (1, None, command.len());
-                while let Some((i, b)) = chars.next() {
-                    match (quote, b) {
-                        (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-                        (Some('\''), _) => {}
-                        (_, '\\') => {
-                            chars.next();
-                        }
-                        (None, '\'' | '"') => quote = Some(b),
-                        (None, '(') => depth += 1,
-                        (None, ')') => {
-                            depth -= 1;
-                            if depth == 0 {
-                                end = i;
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                out.push(&command[start..end]);
+            b'$' if b.get(i + 1) == Some(&b'(') => {
+                let end = paren_end(b, i + 2);
+                out.push(&command[i + 2..end]);
+                i = end;
             }
             _ => {}
         }
+        i += 1;
     }
     out
+}
+
+/// Where byte `close` is, from `i` on (the end when there is none).
+fn past(b: &[u8], i: usize, close: u8) -> usize {
+    b[i.min(b.len())..].iter().position(|&c| c == close).map_or(b.len(), |p| i + p)
+}
+
+/// Where the backtick that closes a `` `…` `` from `i` is.
+fn tick_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i] != b'`' {
+        i += if b[i] == b'\\' { 2 } else { 1 };
+    }
+    i.min(b.len())
+}
+
+/// Where the double quote that closes a `"…"` from `i` is; a `$(…)` or
+/// `` `…` `` in it is passed over whole.
+fn quote_end(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && b[i] != b'"' {
+        i = match b[i] {
+            b'\\' => i + 2,
+            b'`' => tick_end(b, i + 1) + 1,
+            b'$' if b.get(i + 1) == Some(&b'(') => paren_end(b, i + 2) + 1,
+            _ => i + 1,
+        };
+    }
+    i.min(b.len())
+}
+
+/// Where the `)` that closes a `$(…)` from `i` is; quotes and nested
+/// substitutions in it are passed over whole.
+fn paren_end(b: &[u8], mut i: usize) -> usize {
+    let mut depth = 1;
+    while i < b.len() {
+        match b[i] {
+            b'\\' => i += 1,
+            b'\'' => i = past(b, i + 1, b'\''),
+            b'"' => i = quote_end(b, i + 1),
+            b'`' => i = tick_end(b, i + 1),
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    b.len()
 }
 
 /// Take a simple loop or an immediately called function, only if each
