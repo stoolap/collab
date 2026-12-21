@@ -74,6 +74,21 @@ fn record(path: &Path, app: &mut App) -> String {
     record_as(path, app, SurfaceOptions::screen())
 }
 
+#[cfg(unix)]
+#[test]
+#[ignore = "export fake sign-in screens for Tern and Web screenshot checks"]
+fn external_sign_in_recording() {
+    let dir = Path::new(&std::env::var_os("COLLAB_EXTERNAL_SIGNIN_SHOTS").unwrap()).canonicalize().unwrap();
+    assert!(dir.starts_with(std::env::temp_dir()) && dir != std::env::temp_dir());
+    for (name, waiting, marker) in [("waiting", true, "Waiting for Claude Code sign-in"), ("failure", false, "Claude Code sign-in did not finish")] {
+        let mut terminal = String::new();
+        let log = start_screen(&dir.join(format!("{name}-raw.jsonl")), |session| terminal = crate::app::setup::record_external(session, waiting));
+        assert!(log.contains(marker) && terminal.contains(marker));
+        std::fs::write(dir.join(format!("{name}.jsonl")), log).unwrap();
+        std::fs::write(dir.join(format!("{name}.txt")), terminal).unwrap();
+    }
+}
+
 #[test]
 #[ignore = "export the same work run for Web and Tern screenshot comparisons"]
 fn stream_redesign_comparison_recording() {

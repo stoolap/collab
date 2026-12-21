@@ -80,13 +80,14 @@ impl Input<'_> {
         }
         match self {
             Self::Screen(terminal) => match session {
-                Some(session) => setup::run(StartScreen::tern(session, setup::TITLE)),
+                Some(session) => setup::run(StartScreen::tern(session, setup::TITLE), setup::LoginSite::Tern),
                 None => (terminal.setup)(),
             },
             Self::Values { decisions, .. } => decisions.setup.take().ok_or_else(|| NeedsDecision::Setup.error()),
             Self::Page { inbox, stop, pending } => {
                 pending.map_or(Ok(()), |notify| notify())?;
-                setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup").with_project(&paths.root))
+                let site = if pending.is_some() { setup::LoginSite::Desktop } else { setup::LoginSite::Web };
+                setup::run(StartScreen::page(inbox, stop, setup::TITLE, "start.setup").with_project(&paths.root), site)
             }
         }
     }

@@ -1,5 +1,6 @@
 use super::{KeyCode, close_screen, io, logo_mask, mouse, other_endpoints, render, selection, terminal_input::terminal_key};
 use crate::app::setup::*;
+use crate::app::trust::StopCommand;
 use crossterm::event::{self, Event, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
@@ -40,11 +41,39 @@ pub(crate) fn terminal_body(routes: &[Route], list: &List, checking: bool, step:
             return Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: Some(ROWS_WIDTH) };
         }
         Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
+        Step::External(tool, state) => {
+            lines.push(Line::from(state.line(*tool)));
+            if let External::Waiting(login) = state
+                && let Some(link) = &login.link
+            {
+                lines.extend([Line::from(EXTERNAL_FALLBACK), Line::from(link.clone())]);
+            }
+            lines.extend(external_controls(state).iter().map(|(text, _)| Line::from(*text).centered()));
+        }
         Step::SignIn(_) | Step::Endpoints(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
     Brand { lines, lit: close_screen::Dissolve::ALL, stable_width: None }
+}
+
+fn external_controls(step: &External) -> &'static [(&'static str, Action)] {
+    match step {
+        External::Offer => &[("Enter  Sign in", Action::BeginExternal), ("Esc  Back", Action::Back)],
+        External::Waiting(_) | External::Checking(_) => &[("Esc  Cancel", Action::Back)],
+        External::Failed => &[("R  Check again", Action::Recheck), ("Esc  Back", Action::Back)],
+    }
+}
+
+fn external_hits(buf: &Buffer, step: &External) -> Vec<(Rect, Action)> {
+    let area = buf.area;
+    (area.top()..area.bottom())
+        .filter_map(|y| {
+            let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
+            let (label, action) = external_controls(step).iter().find(|(label, _)| *label == text.trim())?;
+            Some((Rect::new(area.x + text.find(label)? as u16, y, label.len() as u16, 1), *action))
+        })
+        .collect()
 }
 
 /// Where each route's row is on the screen, for a click.
@@ -153,9 +182,11 @@ pub(in crate::tui) fn run() -> io::Result<Start> {
     let selection = std::cell::RefCell::new(selection::Region::default());
     let selection_notice = std::cell::Cell::new(false);
     let mut pointer = mouse::Mouse::default();
+    let mut stop_command = StopCommand::default();
     let result = choose(
         false,
         false,
+        LoginAccess::new(LoginSite::Terminal, None),
         check_routes,
         GUARD,
         |routes, list, checking, step| {
@@ -172,8 +203,10 @@ pub(in crate::tui) fn run() -> io::Result<Start> {
                         let mut displayed = selection::Displayed::default();
                         let area = f.area();
                         terminal_body(routes, list, checking, step, area).render_into(area, f.buffer_mut(), Some(&mut displayed));
-                        if matches!(step, Step::Routes) {
-                            *hits.borrow_mut() = row_hits(f.buffer_mut(), routes);
+                        match step {
+                            Step::Routes => *hits.borrow_mut() = row_hits(f.buffer_mut(), routes),
+                            Step::External(_, state) => *hits.borrow_mut() = external_hits(f.buffer_mut(), state),
+                            _ => {}
                         }
                         selection.borrow_mut().record(f, area, displayed);
                     }
@@ -208,7 +241,7 @@ pub(in crate::tui) fn run() -> io::Result<Start> {
                 pointer.clear();
                 Ok(Some(Action::Redraw))
             } else {
-                Ok(terminal_action(step, &mut pointer, &hits.borrow(), event, copy_terminal).or(redraw.then_some(Action::Redraw)))
+                Ok(terminal_action(step, &mut stop_command, &mut pointer, &hits.borrow(), event, copy_terminal).or(redraw.then_some(Action::Redraw)))
             }
         },
     );
@@ -248,6 +281,7 @@ fn selection_event(selection: &mut selection::Region, event: &Event, clipboard: 
 
 pub(crate) fn terminal_action(
     step: &mut Step,
+    stop: &mut StopCommand,
     pointer: &mut mouse::Mouse<Action>,
     hits: &[(Rect, Action)],
     event: Event,
@@ -257,13 +291,15 @@ pub(crate) fn terminal_action(
         Event::Key(key) => {
             let key = terminal_key(key)?;
             pointer.clear();
-            key_action(step, key, copy)
+            setup_key(step, stop, key, copy)
         }
         Event::Paste(text) => {
             pointer.clear();
-            paste(step, text)
+            setup_paste(step, stop, text)
         }
-        Event::Mouse(m) => match pointer.update(m, hits.iter(), |a| !matches!(a, Action::Open(_) | Action::Endpoint(other_endpoints::Action::Pick(_))))? {
+        Event::Mouse(m) => match pointer
+            .update(m, hits.iter(), |a| !matches!(a, Action::Open(_) | Action::BeginExternal | Action::Endpoint(other_endpoints::Action::Pick(_))))?
+        {
             Action::SignIn(a) => sign_in_action(step, a, copy),
             action => Some(action),
         },

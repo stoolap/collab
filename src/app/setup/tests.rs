@@ -12,7 +12,14 @@ fn setup_releases_only_a_click_and_preserves_shift_bypass() {
     let route = Action::Open(Row::Claude);
     let hits = [(Rect::new(2, 3, 12, 1), route)];
     let mut input = |kind, column, modifiers| {
-        terminal_action(&mut step, &mut pointer, &hits, Event::Mouse(MouseEvent { kind, column, row: 3, modifiers }), |_| unreachable!())
+        terminal_action(
+            &mut step,
+            &mut Default::default(),
+            &mut pointer,
+            &hits,
+            Event::Mouse(MouseEvent { kind, column, row: 3, modifiers }),
+            |_| unreachable!(),
+        )
     };
     let plain = KeyModifiers::NONE;
     assert_eq!(input(Down(Left), 2, plain), None);
@@ -58,13 +65,37 @@ fn routes(agy: AgyStatus, claude: ClaudeStatus, openai: Access) -> Vec<Route> {
 
 /// The setup with no provider ready, whatever this machine has.
 pub(in crate::app) fn show_offline(screen: StartScreen<'_>) -> io::Result<Start> {
-    show(screen, |_| none_ready(), true)
+    show(screen, |_| none_ready(), true, LoginAccess { allowed: false, stop: None, command: None })
 }
 
 /// As a page shows it, with the project's path.
 pub(in crate::app) fn record_setup(session: &mut tern_sdk::Session<Msg>) {
     let root = std::path::Path::new("/work/customers/northwind/warehouse-inventory-service");
     assert!(matches!(show_offline(StartScreen::tern(session, TITLE).with_project(root)).unwrap(), Start::Exit));
+}
+
+#[cfg(unix)]
+pub(in crate::app) fn record_external(session: &mut tern_sdk::Session<Msg>, waiting: bool) -> String {
+    let state = if waiting {
+        let mut cmd = std::process::Command::new("sleep");
+        cmd.arg("30");
+        let mut login = Login::start(cmd, &LoginAccess { allowed: true, stop: None, command: None }).unwrap();
+        login.link = Some(format!("https://claude.ai/oauth/authorize?state={}&redirect_uri=http%3A%2F%2F127.0.0.1%3A45678%2Fcallback", "fixture".repeat(18)));
+        External::Waiting(login)
+    } else {
+        External::Failed
+    };
+    let step = Step::External(Tool::Claude, state);
+    let mut screen = StartScreen::tern(session, TITLE);
+    let now = Instant::now();
+    let list = List::new(now);
+    draw(&mut screen, &[], &list, false, &step).unwrap();
+    let area = Rect::new(0, 0, 80, 24);
+    let mut buf = Buffer::empty(area);
+    terminal_body(&[], &list, false, &step, area).render(area, &mut buf);
+    let terminal: String = (0..area.height).map(|y| (0..area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().trim_end().to_owned() + "\n").collect();
+    assert!(terminal.contains(if waiting { "Esc  Cancel" } else { "R  Check again" }));
+    terminal
 }
 
 /// The routes no provider is ready on, one is, two are.
@@ -219,7 +250,7 @@ fn each_key_does_what_its_row_or_button_says() {
 
 #[test]
 fn a_row_that_is_not_ready_opens_its_next_step() {
-    let next = |route: Route| match route.open(false) {
+    let next = |route: Route| match route.open(false, false) {
         Continue(Step::Next(text)) => text,
         _ => panic!("expected a next step"),
     };
@@ -229,9 +260,9 @@ fn a_row_that_is_not_ready_opens_its_next_step() {
     assert_eq!(next(Route::Antigravity(AgyStatus::Missing)), format!("Install Antigravity: {AGY_INSTALL_URL}"));
     assert_eq!(next(Route::Antigravity(AgyStatus::SignInRequired)), "Run agy login in another terminal.");
     assert_eq!(next(Route::Antigravity(AgyStatus::Unknown)), "Run agy login --status in another terminal.");
-    assert!(matches!(Route::Claude(ClaudeStatus::Ready).open(false), Break(Start::Claude)));
+    assert!(matches!(Route::Claude(ClaudeStatus::Ready).open(false, false), Break(Start::Claude)));
     for openai in [Access::Missing, Access::Unavailable] {
-        assert!(matches!(Route::Provider(Provider::Codex, openai).open(false), Continue(Step::SignIn(_))));
+        assert!(matches!(Route::Provider(Provider::Codex, openai).open(false, false), Continue(Step::SignIn(_))));
     }
 }
 
@@ -244,6 +275,7 @@ fn drive(check: fn(&AtomicBool) -> Vec<Route>, actions: Vec<Action>) -> (Start, 
     let start = choose(
         false,
         false,
+        LoginAccess { allowed: false, stop: None, command: None },
         check,
         Duration::ZERO,
         |_, list, checking, step| {
@@ -253,7 +285,7 @@ fn drive(check: fn(&AtomicBool) -> Vec<Route>, actions: Vec<Action>) -> (Start, 
                 Step::Next(text) => text.clone(),
                 Step::SignIn(_) => "sign-in".to_owned(),
                 Step::Error(_, error) => error.clone(),
-                Step::Loading(..) | Step::Endpoints(_) => "other".to_owned(),
+                Step::Loading(..) | Step::Endpoints(_) | Step::External(..) => "other".to_owned(),
             });
             Ok(())
         },
@@ -405,4 +437,118 @@ fn setup_selects_the_catalog_of_the_local_credential() {
     assert!(matches!(provider.access().start(provider, false), Continue(Step::SignIn(_))));
     TEST_ENV.set(None);
     HOME.set(None);
+}
+
+#[cfg(unix)]
+#[test]
+fn external_sign_in_checks_status_and_stops_without_leaving_a_command() {
+    use std::cell::Cell;
+    use std::process::Command;
+    use std::sync::atomic::AtomicUsize;
+
+    static CHECKS: AtomicUsize = AtomicUsize::new(0);
+    static READY_AFTER_LOGIN: AtomicBool = AtomicBool::new(false);
+    static AGY: AtomicBool = AtomicBool::new(false);
+    fn check(_: &AtomicBool) -> Vec<Route> {
+        let count = CHECKS.fetch_add(1, Ordering::Relaxed);
+        let ready = count > 0 && READY_AFTER_LOGIN.load(Ordering::Relaxed);
+        if AGY.load(Ordering::Relaxed) {
+            routes(if ready { AgyStatus::Ready } else { AgyStatus::SignInRequired }, ClaudeStatus::Missing, Access::Missing)
+        } else {
+            routes(AgyStatus::Missing, if ready { ClaudeStatus::Ready } else { ClaudeStatus::SignInRequired }, Access::Missing)
+        }
+    }
+
+    for (agy, script, ready, interrupt) in [
+        (false, "exit 0", true, None),
+        (true, "exit 0", true, None),
+        (false, "exit 0", false, None),
+        (false, "exit 9", true, None),
+        (true, "exec sleep 30", false, Some("cancel")),
+        (false, "exec sleep 30", false, Some("typed")),
+        (false, "exec sleep 30", false, Some("stop")),
+        (false, "exec sleep 30", false, Some("prestop")),
+    ] {
+        CHECKS.store(0, Ordering::Relaxed);
+        READY_AFTER_LOGIN.store(ready, Ordering::Relaxed);
+        AGY.store(agy, Ordering::Relaxed);
+        let stop = AtomicBool::new(false);
+        let temp = tempfile::tempdir().unwrap();
+        let marker = temp.path().join("pid");
+        let command = |tool: Tool| {
+            let url = match tool {
+                Tool::Agy => "https://accounts.google.com/o/oauth2/auth?state=fake",
+                Tool::Claude => "https://claude.ai/oauth/authorize?state=fake",
+            };
+            let mut cmd = Command::new("sh");
+            let body = format!("if read -r x; then exit 6; fi; printf '%s\\n' \"$$\" > \"$1\"; printf '%s\\n' '{url}' >&2; {script}");
+            cmd.args(["-c", &body, "fake-claude"]).arg(&marker);
+            cmd
+        };
+        let action = Cell::new(None);
+        let shown_routes = Cell::new(false);
+        let verified = Cell::new(false);
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut slash = crate::app::trust::StopCommand::default();
+        let result = choose(
+            false,
+            false,
+            LoginAccess { allowed: true, stop: Some(&stop), command: Some(&command) },
+            check,
+            Duration::ZERO,
+            |_, _, _, step| {
+                action.set(match step {
+                    Step::Routes if !shown_routes.replace(true) => Some(Action::Open(if agy { Row::Antigravity } else { Row::Claude })),
+                    Step::External(_, External::Offer) => {
+                        if interrupt == Some("prestop") {
+                            stop.store(true, Ordering::Release);
+                        }
+                        Some(Action::BeginExternal)
+                    }
+                    Step::External(_, External::Waiting(login)) if login.link.is_some() => match interrupt {
+                        Some("cancel") => Some(Action::Back),
+                        Some("typed") => None,
+                        Some("stop") => {
+                            stop.store(true, Ordering::Release);
+                            None
+                        }
+                        _ => None,
+                    },
+                    Step::Routes | Step::External(_, External::Failed) => {
+                        if interrupt.is_none() {
+                            assert_eq!(matches!(step, Step::Routes), ready && script == "exit 0");
+                            assert_eq!(CHECKS.load(Ordering::Relaxed), 2);
+                            verified.set(true);
+                        }
+                        Some(Action::Exit)
+                    }
+                    _ => None,
+                });
+                Ok(())
+            },
+            |step| {
+                assert!(Instant::now() < deadline, "{script} {interrupt:?}");
+                if interrupt == Some("typed") && matches!(step, Step::External(_, External::Waiting(login)) if login.link.is_some()) {
+                    for c in "/stop".chars() {
+                        assert_eq!(setup_key(step, &mut slash, KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE), |_| {}), None);
+                    }
+                    return Ok(setup_key(step, &mut slash, KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE), |_| {}));
+                }
+                thread::sleep(Duration::from_millis(2));
+                Ok(action.take())
+            },
+        );
+        if matches!(interrupt, Some("stop" | "prestop")) {
+            assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        } else {
+            assert!(matches!(result.unwrap(), Start::Exit));
+        }
+        if interrupt == Some("prestop") {
+            assert!(!marker.exists());
+        } else {
+            let pid = std::fs::read_to_string(marker).unwrap().trim().parse().unwrap();
+            assert!(!crate::platform::proc::group_left(pid));
+        }
+        assert_eq!(verified.get(), interrupt.is_none());
+    }
 }

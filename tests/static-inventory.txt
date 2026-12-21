@@ -58,6 +58,9 @@ test src/runtime/server/tools/task_delivery.rs:BEFORE_DONE_WRITE
 test src/runtime/server/tools/task_delivery.rs:CUT_AFTER_DONE_WRITE
 test src/app/nocommit/tests.rs:ENV
 test src/app/question.rs:SECONDS
+test src/app/setup/tests.rs:AGY
+test src/app/setup/tests.rs:CHECKS
+test src/app/setup/tests.rs:READY_AFTER_LOGIN
 test src/app/tsp/tests/web_registry.rs:REGISTRY
 
 # example: allocator instrumentation in a separate binary

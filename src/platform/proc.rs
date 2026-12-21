@@ -99,7 +99,15 @@ pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
 /// Start a desktop project in a private job without creating a console window.
 #[cfg(windows)]
 pub fn spawn_project_worker(cmd: &mut Command) -> io::Result<Child> {
-    job::spawn_project(cmd)
+    job::spawn_hidden(cmd)
+}
+
+/// Start a cancellable command without creating a console window.
+pub(crate) fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
+    #[cfg(windows)]
+    return job::spawn_hidden(cmd);
+    #[cfg(unix)]
+    spawn_group(cmd)
 }
 
 /// The group `spawn_group` started as `pid` is waited for: on Windows its
@@ -310,7 +318,7 @@ mod job {
         spawn_with(cmd, tied, |_| ())
     }
 
-    pub(super) fn spawn_project(cmd: &mut Command) -> io::Result<Child> {
+    pub(super) fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
         spawn_with_flags(cmd, true, CREATE_NO_WINDOW, |_| ())
     }
 

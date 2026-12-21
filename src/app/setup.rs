@@ -32,6 +32,10 @@ use crate::harness::sign_in::Model;
 use crate::harness::{Kind, antigravity::INSTALL_URL as AGY_INSTALL_URL, provider::Access};
 use crate::runtime::member::sign_in::Provider;
 
+mod external_login;
+pub(crate) use external_login::{FALLBACK as EXTERNAL_FALLBACK, LoginAccess, LoginSite};
+use external_login::{Login, Tool};
+
 pub(crate) const TICK: Duration = Duration::from_millis(50);
 pub(crate) const TITLE: &str = "Set up collab";
 pub(crate) const QUESTION: &str = "Which provider do you want to start with?";
@@ -70,6 +74,7 @@ pub(crate) enum Action {
     Open(Row),
     Retry,
     Back,
+    BeginExternal,
     SignIn(signin::Action),
     Endpoint(other_endpoints::Action),
     Exit,
@@ -187,16 +192,17 @@ impl Route {
 
     /// What Enter on the row does, but for Others: start, or the next
     /// step to make it ready.
-    fn open(&self, in_tern: bool) -> ControlFlow<Start, Step> {
+    fn open(&self, in_tern: bool, local_login: bool) -> ControlFlow<Start, Step> {
         let next = |text: String| Continue(Step::Next(text));
+        let sign_in = |tool: Tool| if local_login { Continue(Step::External(tool, External::Offer)) } else { next(tool.help().into()) };
         match self {
             Self::Antigravity(AgyStatus::Ready) => Continue(load(Catalog::Antigravity)),
             Self::Antigravity(AgyStatus::Missing) => next(format!("Install Antigravity: {AGY_INSTALL_URL}")),
-            Self::Antigravity(AgyStatus::SignInRequired) => next("Run agy login in another terminal.".into()),
+            Self::Antigravity(AgyStatus::SignInRequired) => sign_in(Tool::Agy),
             Self::Antigravity(AgyStatus::Unknown) => next("Run agy login --status in another terminal.".into()),
             Self::Claude(ClaudeStatus::Ready) => Break(Start::Claude),
             Self::Claude(ClaudeStatus::Missing) => next("Install Claude Code: https://code.claude.com/docs/en/setup".into()),
-            Self::Claude(ClaudeStatus::SignInRequired) => next("Run claude auth login in another terminal.".into()),
+            Self::Claude(ClaudeStatus::SignInRequired) => sign_in(Tool::Claude),
             Self::Claude(ClaudeStatus::Unknown) => next("Run claude auth status in another terminal.".into()),
             Self::Provider(p, access) => access.start(*p, in_tern),
             Self::Others => Continue(Step::Routes),
@@ -347,10 +353,29 @@ pub(crate) enum Step {
     Routes,
     /// What makes a route ready, done outside collab.
     Next(String),
+    External(Tool, External),
     SignIn(signin::Window),
     Endpoints(other_endpoints::Window),
     Loading(Catalog, Fetch),
     Error(Retry, String),
+}
+
+pub(crate) enum External {
+    Offer,
+    Waiting(Login),
+    Checking(bool),
+    Failed,
+}
+
+impl External {
+    pub(crate) fn line(&self, tool: Tool) -> String {
+        match self {
+            Self::Offer => format!("Sign in to {} in your browser.", tool.name()),
+            Self::Waiting(_) => format!("Waiting for {} sign-in…", tool.name()),
+            Self::Checking(_) => "Checking sign-in…".into(),
+            Self::Failed => format!("{} sign-in did not finish. {}", tool.name(), tool.help()),
+        }
+    }
 }
 
 pub(crate) enum Retry {
@@ -421,6 +446,7 @@ fn plan_model(provider: Provider, models: &[Model]) -> Option<Start> {
 pub(crate) fn choose(
     in_tern: bool,
     recording: bool,
+    external: LoginAccess<'_>,
     check: fn(&AtomicBool) -> Vec<Route>,
     guard: Duration,
     mut show: impl FnMut(&[Route], &List, bool, &Step) -> io::Result<()>,
@@ -433,11 +459,27 @@ pub(crate) fn choose(
     let mut step = Step::Routes;
     let mut sign_in_frame = SignInFrame::default();
     loop {
+        external.check_stop()?;
         if let Some(result) = probe.as_mut().map(Probe::take).transpose()?.flatten() {
             probe = None;
             list.checked(&result, report.is_some(), Instant::now());
+            if let Step::External(tool, External::Checking(success)) = step {
+                let ready = result.iter().any(|route| {
+                    matches!((tool, route), (Tool::Claude, Route::Claude(ClaudeStatus::Ready)) | (Tool::Agy, Route::Antigravity(AgyStatus::Ready)))
+                });
+                step = if success && ready { Step::Routes } else { Step::External(tool, External::Failed) };
+            }
             report = Some(result);
             dirty = true;
+        }
+        if let Step::External(tool, External::Waiting(login)) = &mut step {
+            let (changed, finished) = login.poll(*tool).unwrap_or((false, Some(false)));
+            dirty |= changed;
+            if let Some(success) = finished {
+                step = Step::External(*tool, External::Checking(success));
+                probe = Some(Probe::start(check)?);
+                dirty = true;
+            }
         }
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
@@ -484,17 +526,21 @@ pub(crate) fn choose(
                     step = Step::Endpoints(other_endpoints::Window::setup(home, recording));
                     continue;
                 }
-                match route.open(in_tern) {
+                match route.open(in_tern, external.allowed) {
                     Break(start) => return Ok(start),
                     Continue(next) => step = next,
                 }
+            }
+            (Action::BeginExternal, Step::External(tool, state @ External::Offer)) => {
+                external.check_stop()?;
+                *state = external.start(*tool).map_or(External::Failed, External::Waiting);
             }
             (Action::Endpoint(action), Step::Endpoints(window)) => {
                 if window.act(action) {
                     step = Step::Routes;
                 }
             }
-            (Action::Recheck, Step::Routes | Step::Next(_)) if probe.is_none() => {
+            (Action::Recheck, Step::Routes | Step::Next(_) | Step::External(_, External::Failed)) if probe.is_none() => {
                 probe = Some(Probe::start(check)?);
                 step = Step::Routes;
                 list.note = None;
@@ -577,6 +623,7 @@ pub(crate) fn key_action(step: &mut Step, key: KeyEvent, copy: impl FnOnce(&str)
         KeyCode::Up if routes => Some(Action::Move(false)),
         KeyCode::Down if routes => Some(Action::Move(true)),
         KeyCode::Enter if routes => Some(Action::Enter),
+        KeyCode::Enter if matches!(step, Step::External(_, External::Offer)) => Some(Action::BeginExternal),
         _ => None,
     }
 }
@@ -600,86 +647,22 @@ fn letter(c: char) -> KeyEvent {
     KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::NONE)
 }
 
-pub(super) fn run(screen: StartScreen<'_>) -> io::Result<Start> {
-    show(screen, check_routes, crate::platform::run::get().recording)
+pub(super) fn run(screen: StartScreen<'_>, site: LoginSite) -> io::Result<Start> {
+    let external = LoginAccess::new(site, screen.stop());
+    show(screen, check_routes, crate::platform::run::get().recording, external)
 }
 
-fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool) -> io::Result<Start> {
-    use super::tsp::{brand, buttons_row, keyed};
+fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool, external: LoginAccess<'_>) -> io::Result<Start> {
     let in_tern = screen.in_tern();
     let screen = std::cell::RefCell::new(screen);
+    let mut stop_command = super::trust::StopCommand::default();
     let result = choose(
         in_tern,
         in_tern && recording,
+        external,
         check,
         GUARD,
-        |routes, list, checking, step| {
-            let field = match step {
-                Step::SignIn(window) => window.shows_field().then_some(signin::SETUP_FIELD_ID),
-                Step::Endpoints(window) => window.focus(),
-                _ => None,
-            };
-            let view = |head: &Head| {
-                let brand = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
-                let body = 'step: {
-                    let mut body = ui::col()
-                        .key("step")
-                        .role("collab.brand.body")
-                        .gap(ui::Gap::Sm)
-                        .prop("align", "center")
-                        .child(ui::text(TITLE).key("title").role("collab.setup.title"))
-                        .children(head.project());
-                    let mut buttons = buttons_row("actions").role("collab.setup.actions");
-                    match step {
-                        Step::SignIn(window) => {
-                            break 'step window
-                                .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
-                                .role("collab.brand.body")
-                                .prop("align", "center")
-                                .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
-                        }
-                        Step::Endpoints(window) => {
-                            return ui::View::new().layer(ui::col().child(window.tern()));
-                        }
-                        Step::Routes => {
-                            let mut rows = ui::col().key("rows").role("collab.setup.rows").gap(ui::Gap::Xs).child(ui::text(QUESTION).key("question"));
-                            for (i, route) in routes.iter().enumerate() {
-                                let row = route.row();
-                                // a button draws no column: a colon parts the title and state
-                                let text = format!("{}: {}", route.title(), route.status());
-                                let mut button = keyed(text, letter(row.letter())).key(format!("row-{i}")).on_click(Msg::Setup(Action::Open(row)));
-                                if list.chosen == Some(i) {
-                                    button = button.variant(ui::ButtonVariant::Primary);
-                                }
-                                rows = rows.child(button);
-                            }
-                            if let Some(note) = &list.note {
-                                rows = rows.child(ui::text(note.to_string()).key("note"));
-                            }
-                            body = body.child(rows).child(ui::text(if checking { "Checking…" } else { list.keys(routes) }).key("keys"));
-                            if !checking {
-                                buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
-                            }
-                        }
-                        Step::Next(text) => {
-                            body = body.child(ui::text(text.as_str()).key("next"));
-                            buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
-                        }
-                        Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
-                        Step::Error(_, error) => {
-                            body = body.child(ui::text(error.as_str()).key("error"));
-                            buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
-                        }
-                    }
-                    let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
-                    let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
-                    if matches!(step, Step::Routes) { body.child(ui::text(START_NOTE).key("model-note").role("collab.setup.note")) } else { body }
-                };
-                // Tern flattens the main column. Keep the styled setup block inside it.
-                ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)))
-            };
-            screen.borrow_mut().render(view, field)
-        },
+        |routes, list, checking, step| draw(&mut screen.borrow_mut(), routes, list, checking, step),
         |step| {
             let mut screen = screen.borrow_mut();
             let input = match screen.next()? {
@@ -690,6 +673,8 @@ fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording
             };
             let copy = |osc: &str| screen.write_raw(osc.as_bytes());
             Ok(match input {
+                Input::Msg(Msg::StopAll, _) => Some(Action::Exit),
+                Input::Msg(Msg::Send(text), _) if text.trim() == "/stop" => Some(Action::Exit),
                 Input::Msg(Msg::Setup(Action::SignIn(action)), _) => sign_in_action(step, action, copy),
                 Input::Msg(Msg::Setup(action), _) => Some(action),
                 Input::Msg(Msg::EndpointAction(action), _) => Some(Action::Endpoint(action)),
@@ -700,8 +685,8 @@ fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording
                     }
                     _ => None,
                 },
-                Input::Key(key) if key.name == "paste" => paste(step, key.text.unwrap_or_default()),
-                Input::Key(key) => super::tsp::key_event(&key).and_then(|key| key_action(step, key, copy)),
+                Input::Key(key) if key.name == "paste" => setup_paste(step, &mut stop_command, key.text.unwrap_or_default()),
+                Input::Key(key) => super::tsp::key_event(&key).and_then(|key| setup_key(step, &mut stop_command, key, copy)),
                 _ => None,
             })
         },
@@ -710,7 +695,114 @@ fn show(screen: StartScreen<'_>, check: fn(&AtomicBool) -> Vec<Route>, recording
     result.and_then(|start| closed.map(|()| start))
 }
 
+fn draw(screen: &mut StartScreen<'_>, routes: &[Route], list: &List, checking: bool, step: &Step) -> io::Result<()> {
+    use super::tsp::{brand, buttons_row, keyed};
+    let field = match step {
+        Step::SignIn(window) => window.shows_field().then_some(signin::SETUP_FIELD_ID),
+        Step::Endpoints(window) => window.focus(),
+        _ => None,
+    };
+    let view = |head: &Head| {
+        let brand = brand(ui::col().key("brand").role("collab.setup.brand"), head.logo.as_ref());
+        let body = 'step: {
+            let mut body = ui::col()
+                .key("step")
+                .role("collab.brand.body")
+                .gap(ui::Gap::Sm)
+                .prop("align", "center")
+                .child(ui::text(TITLE).key("title").role("collab.setup.title"))
+                .children(head.project());
+            let mut buttons = buttons_row("actions").role("collab.setup.actions");
+            match step {
+                Step::SignIn(window) => {
+                    break 'step window
+                        .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
+                        .role("collab.brand.body")
+                        .prop("align", "center")
+                        .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
+                }
+                Step::Endpoints(window) => {
+                    return ui::View::new().layer(ui::col().child(window.tern()));
+                }
+                Step::Routes => {
+                    let mut rows = ui::col().key("rows").role("collab.setup.rows").gap(ui::Gap::Xs).child(ui::text(QUESTION).key("question"));
+                    for (i, route) in routes.iter().enumerate() {
+                        let row = route.row();
+                        // a button draws no column: a colon parts the title and state
+                        let text = format!("{}: {}", route.title(), route.status());
+                        let mut button = keyed(text, letter(row.letter())).key(format!("row-{i}")).on_click(Msg::Setup(Action::Open(row)));
+                        if list.chosen == Some(i) {
+                            button = button.variant(ui::ButtonVariant::Primary);
+                        }
+                        rows = rows.child(button);
+                    }
+                    if let Some(note) = &list.note {
+                        rows = rows.child(ui::text(note.to_string()).key("note"));
+                    }
+                    body = body.child(rows).child(ui::text(if checking { "Checking…" } else { list.keys(routes) }).key("keys"));
+                    if !checking {
+                        buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                    }
+                }
+                Step::Next(text) => {
+                    body = body.child(ui::text(text.as_str()).key("next"));
+                    buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                }
+                Step::External(tool, state) => {
+                    body = body.child(ui::text(state.line(*tool)).key("external"));
+                    match state {
+                        External::Offer => {
+                            buttons = buttons.child(ui::button("Sign in").key("sign-in").on_click(Msg::Setup(Action::BeginExternal)));
+                        }
+                        External::Waiting(login) => {
+                            if let Some(link) = &login.link {
+                                body = body.child(ui::text(EXTERNAL_FALLBACK).key("fallback")).child(ui::text(link.as_str()).key("link"));
+                            }
+                        }
+                        External::Failed => {
+                            buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                        }
+                        External::Checking(_) => {}
+                    }
+                }
+                Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
+                Step::Error(_, error) => {
+                    body = body.child(ui::text(error.as_str()).key("error"));
+                    buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
+                }
+            }
+            let label = match step {
+                Step::Routes => "Exit",
+                Step::External(_, External::Waiting(_) | External::Checking(_)) => "Cancel",
+                _ => "Back",
+            };
+            let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
+            if matches!(step, Step::Routes) { body.child(ui::text(START_NOTE).key("model-note").role("collab.setup.note")) } else { body }
+        };
+        // Tern flattens the main column. Keep the styled setup block inside it.
+        ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)))
+    };
+    screen.render(view, field)
+}
+
+pub(crate) fn setup_key(step: &mut Step, stop: &mut super::trust::StopCommand, key: KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
+    if matches!(step, Step::Routes | Step::External(..))
+        && !matches!(key.code, KeyCode::Esc)
+        && !key.modifiers.contains(KeyModifiers::CONTROL)
+        && let Some(stop) = stop.feed(key)
+    {
+        return stop.then_some(Action::Exit);
+    }
+    key_action(step, key, copy)
+}
+
+pub(crate) fn setup_paste(step: &mut Step, stop: &mut super::trust::StopCommand, text: String) -> Option<Action> {
+    if matches!(step, Step::Routes | Step::External(..)) && stop.paste(&text) { Some(Action::Exit) } else { paste(step, text) }
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+pub(super) use tests::record_external;
 #[cfg(test)]
 pub(super) use tests::{record_setup, show_offline};
