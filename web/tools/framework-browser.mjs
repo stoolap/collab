@@ -10,7 +10,7 @@ import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { browserArgs, browserCorpus, chromiumFamilies, chromiumPath, openChromium } from "./browser-setup.mjs";
 import { verifyAddressedPosts } from "./addressed-browser.mjs";
 import { verifyBranchSplit } from "./branch-browser.mjs";
-import { verifyRecordedChanges } from "./changes-browser.mjs";
+import { verifyLiveDiffTail, verifyRecordedChanges } from "./changes-browser.mjs";
 import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyDockMotion } from "./dock-browser.mjs";
@@ -314,6 +314,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
       await verifyWorkThoughts(ctx, gestures);
       await verifyDeniedOutput(ctx, gestures);
       await verifyRecordedChanges(ctx, gestures);
+      await verifyLiveDiffTail(ctx);
       await verifyTaskList(ctx);
       await verifyThoughtScrolling(ctx);
       await verifyScrolling(ctx);

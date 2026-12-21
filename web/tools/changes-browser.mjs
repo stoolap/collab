@@ -43,6 +43,74 @@ export function longRecording(rows) {
   return records;
 }
 
+/** A running edit keeps the last eight lines visible inside a closed work step. */
+export async function verifyLiveDiffTail({ evaluate, send, capture, shots }) {
+  const records = longRecording(280);
+  const main = records.at(-1).body.ops[0][4];
+  main.c.pop();
+  const edit = main.c[1];
+  Object.assign(edit.p, { title: "Edit", status: "running", age: 3000,
+    actor: { text: "cedar", seed: "cedar", variant: "pixel" }, preview: { tail: 8 } });
+  const history = Array.from({ length: 30 }, (_, i) => ({ id: `history.${i}`, k: "message", p: { author: "@robin", chatPart: "prompt" },
+    c: [{ id: `history.${i}.text`, k: "md", p: { text: `Earlier request ${i + 1}` } }] }));
+  main.c.unshift(...history);
+  const hunk = edit.c[0].p.hunks[0];
+  const growth = { ...hunk, lines: [...hunk.lines, "-  type Previous = Unknown;", "+  type Next = Known;"] };
+  const frame = (s, hunk) => ({ t: 0, dir: "out", verb: "f", params: {}, body: { sf: "s1", s, ops: [["set", "edit.diff", { hunks: [hunk] }]] } });
+  const sample = () => evaluate(`(async () => {
+    const root = ${root};
+    const body = root.querySelector('[data-id="edit"] > .cb-tool-body');
+    const view = body.closest('.cb-main-viewport');
+    const output = [];
+    for (let i = 0; i < 24; i++) {
+      await new Promise(requestAnimationFrame);
+      const line = body.querySelector('.cb-dgrp:last-child .cb-dl:last-child');
+      const rect = line.getBoundingClientRect(), clip = body.getBoundingClientRect();
+      output.push({ height: body.clientHeight, top: body.scrollTop, tailGap: body.scrollHeight - body.scrollTop - body.clientHeight,
+        streamTop: view.scrollTop, streamGap: view.scrollHeight - view.scrollTop - view.clientHeight, y: rect.y, text: line.querySelector('.cb-dt').textContent,
+        line: rect.height > 0 && rect.top >= clip.top && rect.bottom <= clip.bottom + 1, following: view.hasAttribute('data-following') });
+    }
+    return output;
+  })()`);
+  const stable = async (width, phase) => {
+    const samples = await sample();
+    if (shots && phase === "initial") await capture(`live-diff-tail-${width}-dark`);
+    const settled = samples.slice(6);
+    assert.ok(settled.every(row => row.height > 0 && row.top > 0 && row.tailGap <= 1 && row.line && row.following && row.streamTop > 0 && row.streamGap <= 1),
+      `${width}px ${phase}: the closed live diff shows its last line and follows: ${JSON.stringify(samples)}`);
+    for (const field of ["height", "streamTop", "y"]) {
+      assert.equal(new Set(settled.map(row => row[field])).size, 1, `${width}px ${phase}: ${field} stops moving`);
+    }
+    return settled.at(-1);
+  };
+  for (const width of [1440, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, true, 0, { height: 760, reader: true })`);
+    const initial = await stable(width, "initial");
+    const head = `${root}.querySelector('[data-id="edit"] :is(.cb-work-line, .cb-tool-head[role="button"])')`;
+    await evaluate(`${head}.click()`);
+    assert.equal(await evaluate(`${head}.getAttribute('aria-expanded')`), "true");
+    await evaluate(`${head}.click(); window.kind.accept(${JSON.stringify(frame(2, growth))})`);
+    const grown = await stable(width, "closed while growing");
+    assert.equal(grown.text, "  type Next = Known;", "the newly streamed last line is visible");
+    assert.equal(grown.height, initial.height, "growth does not resize a full preview");
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: width / 2, y: 320, deltaX: 0, deltaY: -550 });
+    const read = () => evaluate(`(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const root = ${root};
+      const view = root.querySelector('.cb-main-viewport');
+      return { following: view.hasAttribute('data-following'), top: view.scrollTop,
+        y: root.querySelector('[data-id="history.20"]').getBoundingClientRect().y };
+    })()`);
+    const reading = await read();
+    assert.equal(reading.following, false, "scrolling up pauses following");
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(3, { ...growth, lines: [...growth.lines, "+  type Last = Done;"] }))})`);
+    assert.deepEqual(await read(), reading, "the reading position is unchanged while the diff grows offscreen");
+  }
+  console.log("Chromium: a closed live diff keeps its height, tail and stream still before and after growth");
+}
+
 /** Chromium: the run head's count opens Recorded changes by mouse and keys, and the head's toggle is unaffected. */
 export async function verifyRecordedChanges({ evaluate, send, capture, shots }, { harness }) {
   const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });

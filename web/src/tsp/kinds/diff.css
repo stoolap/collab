@@ -13,7 +13,8 @@
 .cb-dgrp { content-visibility: auto; contain-intrinsic-height: auto calc(64 * var(--cb-lh)); }
 
 .cb-main .cb-step-tool .cb-tool-body .cb-diff {
-  border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small); overflow: hidden;
+  /* Round the corners without making the diff a second scroll box inside the tail preview. */
+  border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small); overflow: clip;
 }
 .cb-main .cb-step-tool .cb-tool-body .cb-dl:is(.add, .del) { box-shadow: inset var(--theme-space-2) 0 var(--change); }
 @media (width <= 540px) {
