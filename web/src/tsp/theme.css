@@ -186,7 +186,6 @@
   --theme-orbit-size: 12px;
   --theme-orbit-size-small: 10px;
   --theme-orbit-dot-size: 3px;
-  --theme-receipt-mark-size: 10px;
   --theme-text: light-dark(#1f2328, #f0f6fc);
   --theme-hover-strength: 6%;
   --theme-hover-fill: color-mix(in srgb, var(--theme-text) var(--theme-hover-strength), transparent);

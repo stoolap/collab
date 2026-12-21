@@ -21,37 +21,47 @@
 
 [data-role="collab.view.fleet.receipt"] {
   --receipt-ink: var(--work-dim);
-  flex-flow: row wrap;
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--theme-space-2) var(--theme-space-8);
+  gap: 0 var(--theme-space-8);
 }
 [data-role="collab.view.fleet.receipt"][data-status="done"] { --receipt-ink: var(--work-good); }
 [data-role="collab.view.fleet.receipt"][data-status="failed"] { --receipt-ink: var(--work-bad); }
+.cb-receipt-marks {
+  display: flex; align-self: start; align-items: center;
+  gap: var(--theme-space-8); min-height: var(--theme-ui-line); color: var(--receipt-ink);
+}
+.cb-receipt-marks > .ico { width: var(--theme-space-12); height: var(--theme-space-12); }
+[data-role="collab.view.fleet.receipt"][data-status="done"] .cb-receipt-marks > .ico {
+  border: 1px solid; border-radius: 50%;
+}
+.cb-receipt-face { width: var(--theme-space-14); height: var(--theme-space-14); }
 [data-role="collab.view.fleet.receipt.head"] {
+  grid-column: 2;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 var(--theme-space-6);
+  gap: 0 var(--theme-space-8);
+  min-width: 0;
 }
-[data-role="collab.view.fleet.receipt"][data-status] [data-role="collab.view.fleet.receipt.head"]::before {
-  content: "";
-  flex: none;
-  width: var(--theme-receipt-mark-size);
-  aspect-ratio: 1;
-  background-color: var(--receipt-ink);
-  border-radius: var(--theme-space-2);
+[data-role="collab.view.fleet.receipt.name"] {
+  color: var(--work-dim); font-weight: var(--theme-semibold); overflow-wrap: anywhere;
 }
-[data-role="collab.view.fleet.receipt"][data-status="done"] [data-role="collab.view.fleet.receipt.head"]::before {
-  clip-path: polygon(0 50%, 17% 34%, 36% 53%, 82% 7%, 100% 24%, 36% 88%);
-}
-[data-role="collab.view.fleet.receipt"][data-status="failed"] [data-role="collab.view.fleet.receipt.head"]::before {
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-}
-[data-role="collab.view.fleet.receipt.name"] { font-weight: var(--theme-semibold); }
 [data-role="collab.view.fleet.receipt.verb"] { color: var(--receipt-ink); }
 :is([data-role="collab.view.fleet.receipt.meta"], [data-role="collab.view.fleet.receipt.line"]) { color: var(--work-dim); }
 [data-role="collab.view.fleet.receipt.meta"] { font-variant-numeric: var(--theme-numbers); }
+[data-role="collab.view.fleet.receipt.line"] { grid-column: 3; }
 [data-role="collab.view.fleet.receipt.line"]:empty { display: none; }
-[data-role="collab.view.fleet.receipt.acts"] { margin-inline-start: auto; }
+[data-role="collab.view.fleet.receipt.acts"] { grid-column: -2 / -1; }
+[data-role="collab.view.fleet.receipt.acts"] > .cb-button {
+  color: var(--cb-ink-link); background: transparent; padding-inline-end: 0;
+}
+[data-role="collab.view.fleet.receipt.acts"] > .cb-button:hover { text-decoration: underline; }
+@media (max-width: 480px) {
+  [data-role="collab.view.fleet.receipt"] { grid-template-columns: auto minmax(0, 1fr) auto; }
+  [data-role="collab.view.fleet.receipt.head"] { grid-column: 2 / -1; }
+  [data-role="collab.view.fleet.receipt.line"] { grid-column: 1 / -2; }
+}
 @media (hover: hover) {
   [data-role="collab.view.fleet.receipt"]:not(:hover, :focus-within, [data-status="failed"]) [data-role="collab.view.fleet.receipt.acts"] {
     opacity: 0;

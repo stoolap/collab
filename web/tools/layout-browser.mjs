@@ -732,6 +732,7 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
 async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   const receipt = readJsonl(new URL("../fixtures/turn-receipt.jsonl", import.meta.url));
   const turns = receipt.find(record => record.verb === "f").body.ops[0][4].c;
+  turns[0].c[0].p.actor = { text: "quinn", variant: "pixel", seed: "quinn" };
   const copy = (node, serial) => ({ ...node, id: node.id.replace("main.turn", serial), ...(node.c && { c: node.c.map(child => copy(child, serial)) }) });
   for (const [status, detail] of [["failed", "API Error: 529 Overloaded"], ["stopped", ""]]) {
     const turn = copy(turns[0], `main.${status}`);
@@ -752,7 +753,7 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     for (const type of ["rawKeyDown", "keyUp"])
       await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
   };
-  for (const width of [1100, 360]) for (const dark of [false, true]) {
+  for (const width of [1440, 390]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawKind(${JSON.stringify(receipt)}, ${dark}, 0, { reader: true, height: 420 })`);
     const layout = await evaluate(`(async () => {
@@ -764,21 +765,26 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
       return [...root.querySelectorAll('[data-role="collab.view.fleet.receipt"]')].map((card, i) => {
         const part = suffix => card.querySelector('[data-role="collab.view.fleet.receipt.' + suffix + '"]');
         const rect = element => element.getBoundingClientRect();
+        const icon = card.querySelector('.cb-receipt-marks > .ico');
+        const face = card.querySelector('.cb-receipt-face');
         const [head, name, verb, meta, line] = ['head', 'name', 'verb', 'meta', 'line'].map(part);
         const show = part('acts').querySelector('button');
-        const [h, n, v, m, l, b] = [head, name, verb, meta, line, show].map(rect);
+        const [h, n, v, m, l, b, g, a] = [head, name, verb, meta, line, show, icon, face].map(rect);
         const inLine = (a, b) => a.top < b.bottom && b.top < a.bottom;
         const after = (a, b) => b.top >= a.bottom || b.left > a.right;
         const edge = rect(card).right;
         return {
-          spaced: after(n, v) && after(v, m) && (!l.height || after(m, l)),
+          spaced: g.right < a.left && a.right < n.left && after(n, v) && after(v, m) && (!l.height || after(m, l)),
           fits: [h, n, v, m, l, b].every(box => !box.height || box.right <= edge + 1) && Math.abs(b.right - edge) <= 1,
           sameLine: inLine(n, v) && inLine(n, m) && (!l.height || inLine(n, l)) && inLine(n, b),
-          changesBelow: !l.height || l.top >= h.bottom,
+          changesBelow: b.top >= h.bottom && (!l.height || l.top >= h.bottom && inLine(l, b)),
           verbColor: getComputedStyle(verb).color === color[i],
           muted: [meta, line].every(el => getComputedStyle(el).color === color[2]),
           bold: Number(getComputedStyle(name).fontWeight) > Number(getComputedStyle(verb).fontWeight),
-          mark: getComputedStyle(head, '::before').backgroundColor === color[i],
+          mark: getComputedStyle(icon).color === color[i] && !!parseFloat(getComputedStyle(icon).borderTopWidth) === (i === 0),
+          glyph: icon.innerHTML,
+          face: face.getAttribute('aria-hidden') === 'true' && a.width === 14,
+          text: [name.textContent, verb.textContent, meta.textContent, line.textContent],
           show: show.textContent === 'Show' && show.tabIndex === 0 && b.width >= 24,
           compact: b.height <= parseFloat(getComputedStyle(verb).lineHeight),
           centered: Math.abs(b.top + b.bottom - v.top - v.bottom) <= 1,
@@ -790,9 +796,12 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     assert.deepEqual(await shown(), [false, true, false], "only a failed receipt shows its action at rest");
     if (shots) await capture(scene);
     assert.equal(layout.length, 3);
+    assert.equal(new Set(layout.map(row => row.glyph)).size, 3, "status icons differ without color");
     for (const [i, row] of layout.entries()) {
-      assert.ok(row.spaced && row.fits && row.verbColor && row.muted && row.bold && row.mark && row.show && row.compact &&
-        (width === 1100 ? row.sameLine && row.centered : row.changesBelow),
+      assert.deepEqual(row.text, ["quinn", ["turn ended", "failed", "stopped"][i], "45s · 18k tok · $0.76 · 3 tool calls",
+        ["changed parser.rs and tests.rs", "API Error: 529 Overloaded", ""][i]]);
+      assert.ok(row.spaced && row.fits && row.verbColor && row.muted && row.bold && row.mark && row.face && row.show && row.compact &&
+        (width === 1440 ? row.sameLine && row.centered : row.changesBelow),
       `${width}px ${dark ? "dark" : "light"} receipt ${i}: ${JSON.stringify(row)}`);
       const geometry = () => evaluate(`(() => {
         const card = ${cards}[${i}];

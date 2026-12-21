@@ -12,7 +12,7 @@ import { FileLink } from "./file-link";
 import { markdownBlocks } from "./markdown";
 import { useSecondClock } from "./second-clock";
 import { spans } from "./text";
-import { Icon, Keys, toolIcon } from "./symbols";
+import { Icon, Keys, pixelMark, toolIcon } from "./symbols";
 import { ChangeCounts, WorkActor, changeCount, preparingWrite, waitingForPermission, workActor } from "./work-meta";
 import { clipLines, sameClip, type Clip } from "./layout";
 import { fileLocation } from "./project-paths";
@@ -569,8 +569,25 @@ export const work = {
   checklist: { props: ["phases", "mode", "note", "taskLinks"], View: Checklist },
   block: { props: ["cmd", "line", "cwd", "lens", "state", "exit", "took", "age"], View: Block },
 } satisfies Renderers;
-/** A fleet receipt is a `col` that work.css colours by its status. */
+function Receipt({ node, attrs, children }: NodeView) {
+  const status = pick(node.props.status, ["done", "stopped", "failed"]);
+  const actor = workActor(node.props.actor);
+  return <div {...attrs} data-status={status}>
+    {status && <span className="cb-receipt-marks" aria-hidden="true">
+      <Icon name={status === "done" ? "check" : status === "failed" ? "x" : "square"} />
+      {actor && pixelMark(actor, "cb-receipt-face")}
+    </span>}
+    {children}
+  </div>;
+}
+
+function ReceiptLabel({ node, attrs }: NodeView) {
+  return <span {...attrs}>{text(node.props.text)?.replace(/^(@|· )/, "")}</span>;
+}
+
 export const workRoles = {
   "collab.view.background.row": { View: BackgroundRow, props: [] },
-  "collab.view.fleet.receipt": { props: ["ref", "status", "actor"] },
+  "collab.view.fleet.receipt": { View: Receipt, props: ["ref", "status", "actor"] },
+  "collab.view.fleet.receipt.name": { View: ReceiptLabel, props: [] },
+  "collab.view.fleet.receipt.verb": { View: ReceiptLabel, props: [] },
 } satisfies Roles;
