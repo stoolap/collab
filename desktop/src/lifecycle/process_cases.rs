@@ -147,6 +147,8 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     page_shows(&first, "worker-fresh-after-hide", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('{MESSAGE}')"));
 
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
+    let bundled = &app.state::<TestCli>().0;
+    assert_eq!(&fs::read_link(format!("/proc/{supervisor}/exe")).unwrap(), bundled);
     let (reached, restarting) = channel();
     let (release, resume) = channel();
     one.lock().before_restart = Some(Box::new(move || {
@@ -169,11 +171,14 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         state.generation == 1 && state.phase == Phase::Running
     });
     page_shows(&first, "worker-restarted-in-place", DOCK);
+    screenshot(&first, "worker-restarted-in-place", DOCK);
     assert!(two.is_running());
 
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
+    assert_eq!(&fs::read_link(format!("/proc/{supervisor}/exe")).unwrap(), bundled);
     let children = format!("/proc/{supervisor}/task/{supervisor}/children");
     let worker: u32 = fs::read_to_string(children).unwrap().trim().parse().unwrap();
+    assert_eq!(&fs::read_link(format!("/proc/{worker}/exe")).unwrap(), bundled);
     assert_eq!(fs::read_link(format!("/proc/{worker}/cwd")).unwrap(), projects[0].root);
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
     app.exit(7);

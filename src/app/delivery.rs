@@ -1586,11 +1586,16 @@ impl App {
                 let tx = tx.clone();
                 let root = self.paths.root.clone();
                 let hub = self.hub.clone();
+                let project = self.project_control.is_some();
                 if let Err(e) = self.event_workers.spawn("report", move |_| {
-                    let running = match stale_with(&root, |args| job.git(&hub, &root, args)) {
-                        Some(Some(stale)) => stale,
-                        Some(None) => "no newer code detected",
-                        None => "unknown",
+                    let running = if project {
+                        "from the Collab desktop package"
+                    } else {
+                        match stale_with(&root, |args| job.git(&hub, &root, args)) {
+                            Some(Some(stale)) => stale,
+                            Some(None) => "no newer code detected",
+                            None => "unknown",
+                        }
                     };
                     let wake = job.render(&hub, &root, running);
                     let _ = tx.send(Ev::Report(wake));

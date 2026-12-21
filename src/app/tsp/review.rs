@@ -217,7 +217,11 @@ impl App {
         }
         let (root, hub) = (self.paths.root.clone(), self.hub.clone());
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
-        let read = move || Ev::Git(stale(&root), super::super::branches(&root, &names), in_review(&hub, &root));
+        let supervised = self.project_control.is_some();
+        let read = move || {
+            let newer = restart_hint(supervised, || stale(&root));
+            Ev::Git(newer, super::super::branches(&root, &names), in_review(&hub, &root))
+        };
         match self.tx.clone() {
             Some(tx) if !self.review.reading_git => {
                 self.review.reading_git = true;
@@ -1405,5 +1409,17 @@ impl App {
         } else {
             row.child(approve).child(back)
         }
+    }
+}
+
+fn restart_hint(supervised: bool, stale: impl FnOnce() -> Option<&'static str>) -> Option<&'static str> {
+    if supervised { None } else { stale() }
+}
+
+#[test]
+fn a_stale_build_only_offers_a_restart_outside_the_desktop() {
+    for hint in ["New build: /restart", "Code is newer: /restart builds it"] {
+        assert_eq!(restart_hint(false, || Some(hint)), Some(hint));
+        assert_eq!(restart_hint(true, || Some(hint)), None);
     }
 }
