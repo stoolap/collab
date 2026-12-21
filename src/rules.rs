@@ -203,10 +203,7 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
         if let Some((option, reason)) = read_option(name, &args[..at], rest).or_else(|| setting.map(|key| (key, "can change how the program runs"))) {
             return Some(format!("{name} {option} is not a read: it {reason}"));
         }
-        // The project's test runner needs no prompt after planning. Do not
-        // grant it the worktree rule's separate comparison-build exception.
-        let nextest = name == "cargo" && matches!(rest, ["nextest", "run" | "list", ..]);
-        if name != "cd" && !(nextest && matches!(mode, "default" | "acceptEdits" | "plan")) && !reads(name, rest) {
+        if name != "cd" && !reads(name, rest) {
             return Some(if mode == "plan" { format!("this `{name}` command is not a read") } else { not_read() });
         }
         // A build or run may write target/. Keep comparison builds in the
@@ -440,8 +437,17 @@ fn in_place_refusal(name: &str) -> String {
 fn command_at(args: &[&str]) -> usize {
     let mut at = 0;
     let mut prefixed = false;
+    // taskset's first word past its options is the mask or CPU list,
+    // also when a substitution gives it: `taskset -c "$(cat …/cpus)" ls`
+    let mut mask = false;
     while let Some(w) = args.get(at) {
+        if mask && !w.starts_with('-') {
+            mask = false;
+            at += 1;
+            continue;
+        }
         let name = program(w);
+        mask |= name == "taskset";
         if name == "command" && args.get(at + 1).is_some_and(|flag| matches!(*flag, "-v" | "-V")) {
             break;
         }
@@ -1183,8 +1189,7 @@ fn writes(
                         && git_one_dir(rest).is_some_and(|d| standalone_repo(d) && !ours(Path::new(d)) && !shut(Path::new(d)))) =>
             {
                 return deny(format!(
-                    "this git changes {}, main or another member's branch: not yours to change. Post what should change in it, or ask the \
-                     person",
+                    "this git changes branch {}, which is not yours to change. Post what should change in it, or ask the person",
                     others_branch(own, rest).unwrap_or_default()
                 ));
             }
@@ -1211,11 +1216,14 @@ fn writes(
                     }
                     let path = lexical(&a);
                     if !known_write(name, rest) {
-                        return deny(format!(
-                            "Collab cannot check command {step} ({name}) as a read. {} is collab's. Run plain reads in separate calls without substitutions or variable paths{}",
-                            path.display(),
-                            hint(&a)
-                        ));
+                        // a loop or a substitution hides what is read; else
+                        // the program is no known read: a copy is the member's
+                        let way = if matches!(name, "for" | "while" | "until" | "select") || args.iter().any(|w| w.contains(['$', '`'])) {
+                            "Run plain reads in separate calls without substitutions or variable paths".to_owned()
+                        } else {
+                            format!("Copy what it reads to your scratch directory with cp. Then run {name} on the copy. For an image's size, use file")
+                        };
+                        return deny(format!("Collab cannot check command {step} ({name}) as a read. {} is collab's. {way}{}", path.display(), hint(&a)));
                     }
                     return deny(format!(
                         "Command {step} ({name}) may write to {}. That path is collab's. Ask the person to make changes{}",
@@ -1511,20 +1519,64 @@ fn paths(word: &str) -> Vec<&str> {
     out
 }
 
-/// An awk pattern with no action, such as `$1>=850 && $1<=885`.
+/// An awk pattern with no action that compares a field or the line number
+/// with a number, such as `$1>=850 && $1<=885` or `NR>=176&&NR<=312`.
 fn awk_numeric_filter(pattern: &str) -> bool {
     pattern.split("&&").all(|term| {
-        let Some(term) = term.trim().strip_prefix('$') else { return false };
-        let field = term.bytes().take_while(u8::is_ascii_digit).count();
-        let op = term[field..].trim_start();
-        let value = [">=", "<=", "==", "!=", ">", "<"].into_iter().find_map(|cmp| op.strip_prefix(cmp));
-        field != 0
-            && value.is_some_and(|value| {
-                let value = value.trim();
-                let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
-                !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
-            })
+        let term = term.trim();
+        let op = match term.strip_prefix('$') {
+            Some(field) => {
+                let digits = field.bytes().take_while(u8::is_ascii_digit).count();
+                (digits != 0).then(|| &field[digits..])
+            }
+            None => term.strip_prefix("FNR").or_else(|| term.strip_prefix("NR")),
+        };
+        let value = op.and_then(|op| [">=", "<=", "==", "!=", ">", "<"].into_iter().find_map(|cmp| op.trim_start().strip_prefix(cmp)));
+        value.is_some_and(|value| {
+            let value = value.trim();
+            let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+            !digits.is_empty() && digits.bytes().all(|digit| digit.is_ascii_digit())
+        })
     })
+}
+
+/// Whether awk program `p` pipes to or from a command (`print | "sort"`,
+/// `"date" | getline`): a `|` that is not `||` and not in a string, a
+/// /regex/ or a comment. A `/` after a value (`x / 2`) divides; `+` and
+/// `-` keep what came before, so `i++ / 2` divides too. An unclosed string
+/// or regex hides no pipe: awk runs no program it cannot parse.
+fn awk_pipes(p: &str) -> bool {
+    let b = p.as_bytes();
+    let mut i = 0;
+    let mut value = false;
+    while i < b.len() {
+        match b[i] {
+            b'"' | b'/' if b[i] == b'"' || !value => {
+                let end = b[i];
+                i += 1;
+                while i < b.len() && b[i] != end {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                value = true;
+            }
+            b'#' => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'|' if b.get(i + 1) == Some(&b'|') => {
+                i += 1;
+                value = false;
+            }
+            b'|' => return true,
+            b'+' | b'-' => {}
+            c if c.is_ascii_alphanumeric() || matches!(c, b'_' | b')' | b']' | b'$') => value = true,
+            c if c.is_ascii_whitespace() => {}
+            _ => value = false,
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Whether program `name` with words `rest` only reads: what may run in
@@ -1551,9 +1603,13 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         "sort" => !rest.iter().any(|a| a.starts_with("-o") || a.starts_with("--output")),
         "uniq" => rest.iter().filter(|a| !a.starts_with('-')).count() <= 1,
         // Allow > as a comparison only in a pattern with no action.
-        "awk" | "gawk" | "mawk" => !rest
-            .iter()
-            .any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains('|') || a.contains("system") || (a.contains('>') && !awk_numeric_filter(a))),
+        "awk" | "gawk" | "mawk" => !rest.iter().any(|a| {
+            a.starts_with("-f")
+                || a.starts_with("-i")
+                || awk_pipes(a)
+                || ["system", "@load", "@include"].iter().any(|code| a.contains(code))
+                || (a.contains('>') && !awk_numeric_filter(a))
+        }),
         // a script of one's own in /tmp, reading what it is given: no code
         // from stdin (-), -c or -m, also joined (-c'…') or in a cluster
         // (-Ic), and no .. out of /tmp
@@ -1565,10 +1621,13 @@ fn reads(name: &str, rest: &[&str]) -> bool {
             })
         }
         "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
-        "cargo" => {
-            matches!(cargo_sub(rest), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata"))
-                || (cargo_sub(rest) == Some("fmt") && rest.contains(&"--check"))
-        }
+        // nextest, the project's test runner, as cargo test
+        "cargo" => match cargo_sub(rest) {
+            Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata") => true,
+            Some("fmt") => rest.contains(&"--check"),
+            Some("nextest") => matches!(rest.iter().copied().filter(|a| !a.starts_with(['-', '+'])).nth(1), Some("run" | "r" | "list")),
+            _ => false,
+        },
         "git" => git_reads(rest),
         // PowerShell's own readers, in any letter case
         _ => ["get-content", "get-childitem", "get-item", "select-string", "test-path", "resolve-path", "select-object", "measure-object"]
@@ -1773,6 +1832,9 @@ fn git_reads(args: &[&str]) -> bool {
         "" => true,
         "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog" | "describe"
         | "merge-base" => true,
+        // reflog shows with no subcommand or `show`; expire, delete and drop
+        // change it
+        "reflog" => rest.first().is_none_or(|a| a.starts_with('-') || *a == "show"),
         // a listing: --list or a filter (--contains HEAD) makes each bare
         // word a pattern or the filter's commit, not a tag to make
         "tag" => {

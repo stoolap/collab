@@ -276,7 +276,7 @@ pub(crate) mod tests {
             ("Command 1 (mkdir) writes to $S. Collab cannot resolve that path, and it can reach collab's files.".into(), "unresolved-write"),
             ("Command 1 (rm) may write to /x. That path is collab's.".into(), "protected-write"),
             ("Command 1 (cargo) builds collab's main copy. Build it with".into(), "main-build"),
-            ("this git changes main, main or another member's branch".into(), "git-branch"),
+            ("this git changes branch main, which is not yours to change".into(), "git-branch"),
             ("Never pop the shared stash, nor apply".into(), "stash"),
             ("Never push another branch onto main, nor force main".into(), "push-main"),
             ("Never merge past a pull request's checks and review with --admin: ask the person.".into(), "admin-merge"),

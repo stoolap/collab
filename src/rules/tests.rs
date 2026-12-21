@@ -311,9 +311,25 @@ fn awk_comparisons_in_a_protected_checkout_only_filter_lines() {
         "awk -f program.awk '$1>=850' input",
         "gawk --include=program.awk '$1>=850' input",
         "awk '$1>=850' input > out",
+        "awk 'NR>=2 {print > \"out\"}' input",
+        "awk '{print | \"sh\"}' input",
+        "awk '{\"date\" | getline d} END {print d}' input",
+        "gawk '{print |& \"sh\"}' input",
+        "awk '/a|b/ {print | \"sh\"}' input",
+        "awk '{x = i++ / 2; print | \"sh\"; y = 1/2}' input",
+        "awk '# \"\n{print | \"sh\"}' input",
+        "gawk '@load \"filefuncs\"; {print}' input",
+        "gawk '@include \"run.awk\"' input",
     ] {
         assert!(check(command).is_some(), "{command}");
         assert!(!reads_only(command), "{command}");
+    }
+    // `|` in a regex, a string or `||` pipes nowhere
+    for program in ["/^@@ .*mod tests/ {keep=1} !/^@@/{if(NR<=4 || keep) print}", "/x|y/", "{print \"a|b\"}", "$1 ~ /a|b/ && NR > 2 || /c/"] {
+        assert!(!awk_pipes(program), "{program}");
+    }
+    for program in ["{print | \"sort\"}", "{\"date\" | getline}", "{x = a / 2 | 1}", "{print i-- / 2 | \"sh\"}"] {
+        assert!(awk_pipes(program), "{program}");
     }
 }
 
@@ -524,8 +540,10 @@ fn side_effect_options_are_not_reads() {
     let cwd = data.join("worktrees/alice");
     let check = |command| redirected(data, Some("alice"), &cwd, None, command);
     assert!(check("git -c color.ui=false -C ../bob status").is_some_and(|why| why.contains("-c")));
+    // the project's test runner is held as cargo test
     assert_eq!(check("cd ../bob && cargo test -q"), None);
-    assert!(check("cd ../bob && cargo nextest run").is_some());
+    assert_eq!(check("cd ../bob && cargo nextest run"), None);
+    assert!(check("cd ../bob && cargo nextest archive --archive-file x").is_some());
 }
 
 #[test]
@@ -1111,6 +1129,9 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         // --target-dir wins over the variable
         "cd ../../main && CARGO_TARGET_DIR=X cargo build --target-dir /tmp/t",
         "cd ../../main && CARGO_TARGET_DIR=X cargo test --target-dir=/tmp/t",
+        // the project's test runner, as cargo test
+        "cd ../../main && cargo nextest run",
+        "cd ../../main && CARGO_TARGET_DIR=/tmp/t cargo nextest list",
     ] {
         // quoted, as a shell takes a Windows path's backslashes as escapes
         let c = c.replace('X', &format!("'{}'", want.display()));
@@ -1123,6 +1144,10 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         "CARGO_TARGET_DIR=X cargo build --manifest-path=../../main/Cargo.toml",
         "cd ../../main && cargo build --target-dir X",
         "cd ../../main && cargo test --target-dir=X -- --target-dir /tmp/t",
+        // rows 28, 29 of the refusals audit
+        "cd ../../main && CARGO_TARGET_DIR=X cargo nextest run --locked -E 'test(a_b)'",
+        "CARGO_TARGET_DIR=X cargo nextest run --manifest-path ../../main/Cargo.toml --locked",
+        "cd ../../main && CARGO_TARGET_DIR=X cargo nextest list",
         // the member's own tree builds in its own target
         "cargo build",
     ] {
@@ -1277,6 +1302,108 @@ fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
     }
     for c in ["git push origin main", "git push origin collab/bob", "git push -u origin collab/bob", "gh pr merge 12 --squash", "s=x; $s -i f"] {
         assert_eq!(runs(c, 0), None, "{c}");
+    }
+}
+
+/// The reads the refusals audit of 2026-12-21 found refused (task 2996),
+/// as Claude Code's hook and a native member's permit see them.
+#[test]
+fn the_reads_the_refusals_audit_found_refused_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let s = scratch.path().display();
+    let hooked = |c: &str| {
+        let event = json!({"tool_name": "Bash", "cwd": cwd, "permission_mode": "auto", "tool_input": {"command": c}});
+        hook(&data, Some("bob"), &event.to_string())
+    };
+    let native = |c: &str| refusal(&data, Some("bob"), "Bash", &json!({"command": c}), &cwd, true, false);
+    // rows 1, 34, 41: line ranges and a reflog, read in main or another's tree
+    for c in [
+        "git -C ../alice reflog -6 --oneline",
+        "git -C ../alice reflog",
+        "git -C ../alice reflog show main",
+        "awk 'NR>=176&&NR<=312' ../alice/web/src/a.tsx",
+        "awk 'NR>=2 && NR<=3' ../../main/Cargo.toml",
+        "awk 'FNR==1' ../../main/Cargo.toml",
+    ] {
+        assert_eq!(hooked(c), None, "{c}");
+        assert_eq!(native(c), None, "{c}");
+        assert!(reads_only(c), "{c}");
+    }
+    for c in [
+        "git -C ../alice reflog expire --all",
+        "git -C ../alice reflog delete HEAD@{1}",
+        "git -C ../alice reflog drop",
+        "awk 'NR>=2 {print > \"out\"}' ../alice/a.rs",
+        "awk 'NR>=2' ../alice/a.rs > ../alice/out",
+    ] {
+        assert!(hooked(c).is_some(), "{c}");
+        assert!(native(c).is_some(), "{c}");
+        assert!(!reads_only(c), "{c}");
+    }
+    // rows 21, 26, 27: an awk with a /regex/ program on the member's own scratch
+    for c in [
+        format!("D={s}; awk '/^###|^request .*\"phase\":\"(baseline|first|later)\"|^blocks \\[\\[|tools\\/call/' \"$D/b.log\""),
+        format!(
+            "awk '/^@@ .*mod tests/ {{keep=1}} !/^@@/{{if(NR<=4 || keep) print}} /^@@/&&keep {{print}}' {s}/all.patch > {s}/one.patch; head -12 {s}/one.patch"
+        ),
+        format!(
+            "s={s}; git diff -- src/a.rs | awk '/^@@ .*mod tests/ {{keep=1}} !/^@@/{{if(NR<=4 || keep) print}}' > \"$s/one.patch\"; head -12 \"$s/one.patch\""
+        ),
+    ] {
+        assert_eq!(hooked(&c), None, "{c}");
+        assert_eq!(native(&c), None, "{c}");
+    }
+    // rows 37, 43: the reason names the refused command and the branch once
+    let why = |c: &str| native(c).unwrap_or_default();
+    let main = lexical(&data.join("main"));
+    assert_eq!(
+        why("cd ../../main; taskset -c \"$(cat /sys/devices/cpu_atom/cpus)\" sh web/check.sh"),
+        format!(
+            "Collab cannot check command 2 (sh) as a read. {} is collab's. Run plain reads in separate calls without substitutions or variable paths",
+            main.display()
+        )
+    );
+    assert_eq!(
+        why("git -C ../alice branch -f main HEAD"),
+        "this git changes branch main, which is not yours to change. Post what should change in it, or ask the person"
+    );
+    // tools that only read but that collab cannot prove get no read form:
+    // an image can name a delegate program for identify or ffmpeg, and
+    // NODE_OPTIONS or an export before it loads code into node --check.
+    // The reason names the copy that works.
+    for (c, tool, file) in [
+        ("identify ../../shots/a.png", "identify", "shots/a.png"),
+        ("ffmpeg -i ../../shots/a.png -vf scale=800:-1 /tmp/a.png", "ffmpeg", "shots/a.png"),
+        ("node --check ../alice/tests/web-live.mjs", "node", "worktrees/alice/tests/web-live.mjs"),
+    ] {
+        assert_eq!(
+            why(c),
+            format!(
+                "Collab cannot check command 1 ({tool}) as a read. {} is collab's. Copy what it reads to your scratch directory with cp. Then run {tool} on the \
+                 copy. For an image's size, use file",
+                lexical(&data.join(file)).display()
+            ),
+            "{c}"
+        );
+    }
+    for c in ["file ../../shots/a.png", "cp ../../shots/a.png /tmp/a.png", "cp ../alice/tests/web-live.mjs /tmp/a.mjs"] {
+        assert_eq!(hooked(c), None, "{c}");
+        assert_eq!(native(c), None, "{c}");
+    }
+    // code run in a protected tree stays refused (rows 3, 11, 31, 32, 38, 42)
+    for c in [
+        "cd ../alice/web && node --input-type=module -e 'console.log(1)'",
+        "cd ../../main/web && python3 -I -c 'print(1)'",
+        "cd ../../main && sh web/browser.sh --help",
+        "cd ../alice/web && ./node_modules/.bin/vitest run fold.test.tsx",
+        "for f in ../../shots/*.png; do convert \"$f\" /tmp/x.png; done",
+    ] {
+        assert!(hooked(c).is_some(), "{c}");
+        assert!(native(c).is_some(), "{c}");
     }
 }
 
