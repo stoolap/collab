@@ -1446,7 +1446,8 @@ impl App {
             self.sign_state();
         }
         if about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(agents::OPEN_TASKS)) {
-            match self.hub.accept_idle_task_post(about, Some(&self.agents[i])) {
+            use crate::runtime::hub::MemberState;
+            match self.hub.accept_idle_task_post(about, Some(self.agents[i].activity())) {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(e) => return self.error(format!("could not read open task notice: {e}")),

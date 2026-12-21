@@ -13,7 +13,6 @@
 // limitations under the License.
 
 use super::*;
-use crate::runtime::agents::Agent;
 use crate::store::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE};
 
 #[derive(Default)]
@@ -54,8 +53,14 @@ impl IdleTasks {
     }
 }
 
-fn eligible(a: &Agent, st: &State) -> bool {
-    !a.removed && !a.stopped && !a.limited && !a.planning && !a.signed_out && !st.signed_out.contains(&a.name) && !st.idle_tasks.held_members.contains(&a.name)
+fn eligible(a: &MemberActivity<'_>, st: &State) -> bool {
+    !a.removed
+        && !a.stopped
+        && !a.limited
+        && !a.planning
+        && !a.signed_out
+        && !st.signed_out.iter().any(|name| name == a.name)
+        && !st.idle_tasks.held_members.iter().any(|name| name == a.name)
 }
 
 impl Hub {
@@ -63,7 +68,7 @@ impl Hub {
         self.idle_tasks_due.load(Ordering::Acquire)
     }
 
-    fn idle_task_room(&self, st: &State, agents: &[Agent]) -> bool {
+    fn idle_task_room(&self, st: &State, agents: &[impl MemberState]) -> bool {
         !self.is_stopping()
             && st.person.is_some()
             && !st.paused
@@ -73,16 +78,16 @@ impl Hub {
             && st.checking.is_empty()
             && st.idle_tasks.pending_posts.is_empty()
             && !report::busy(agents)
-            && !agents.iter().any(|a| (!a.removed && !a.jobs.is_empty()) || (eligible(a, st) && !a.queue.is_empty()))
+            && !agents.iter().any(|a| a.has_jobs() || (a.has_queued_posts() && eligible(&a.activity(), st)))
     }
 
     /// Schedule the wake after current UI events, so /stop can cancel it.
-    pub(crate) fn prepare_idle_tasks(&self, agents: &[Agent]) -> stoolap::Result<Option<u64>> {
+    pub(crate) fn prepare_idle_tasks(&self, agents: &[impl MemberState]) -> stoolap::Result<Option<u64>> {
         if !self.idle_tasks_due() || self.is_stopping() || report::busy(agents) {
             return Ok(None);
         }
         let mut st = self.lock();
-        if st.idle_tasks.prepared.is_some() || !self.idle_task_room(&st, agents) || !agents.iter().any(|a| eligible(a, &st)) {
+        if st.idle_tasks.prepared.is_some() || !self.idle_task_room(&st, agents) || !agents.iter().map(MemberState::activity).any(|a| eligible(&a, &st)) {
             return Ok(None);
         }
         if st.session.idle_tasks(chrono::Local::now().timestamp())?.is_empty() {
@@ -95,7 +100,7 @@ impl Hub {
         Ok(Some(ticket))
     }
 
-    pub(crate) fn dispatch_idle_tasks(&self, ticket: u64, agents: &[Agent], enabled: bool) -> stoolap::Result<()> {
+    pub(crate) fn dispatch_idle_tasks(&self, ticket: u64, agents: &[impl MemberState], enabled: bool) -> stoolap::Result<()> {
         let mut st = self.lock();
         if st.idle_tasks.prepared.take_if(|t| *t == ticket).is_none() || !enabled || !self.idle_task_room(&st, agents) {
             return Ok(());
@@ -106,11 +111,11 @@ impl Hub {
             return Ok(());
         }
         let advisor = (!tasks.iter().any(|(_, _, retry)| *retry))
-            .then(|| agents.iter().find(|a| eligible(a, &st) && role_of(&st.roles, &a.name) == Some(Role::Advisor)))
+            .then(|| agents.iter().map(MemberState::activity).find(|a| eligible(a, &st) && role_of(&st.roles, a.name) == Some(Role::Advisor)))
             .flatten();
-        let members: Vec<_> = match advisor {
-            Some(a) => vec![a.name.as_str()],
-            None => agents.iter().filter(|a| eligible(a, &st)).map(|a| a.name.as_str()).collect(),
+        let members: Vec<_> = match &advisor {
+            Some(a) => vec![a.name],
+            None => agents.iter().map(MemberState::activity).filter(|a| eligible(a, &st)).map(|a| a.name).collect(),
         };
         if members.is_empty() {
             return Ok(());
@@ -134,7 +139,7 @@ impl Hub {
         let step = if advisor.is_some() { IDLE_TASK_ADVISOR } else { IDLE_TASK_WAKE };
         st.session.save_idle_task_wakes(&tasks, batch, &body, &members, step)?;
         self.idle_tasks_due.store(false, Ordering::Release);
-        st.idle_tasks.advisor = advisor.map(|a| (a.name.clone(), batch));
+        st.idle_tasks.advisor = advisor.map(|a| (a.name.to_owned(), batch));
         st.idle_tasks.batch = Some(IdleBatch::new(batch, batch + members.len() as i64 - 1));
         let notices: Vec<_> = members.into_iter().map(|name| About { whom: Some(name.to_owned()), ..About::of(SYSTEM, None, Some(step)) }).collect();
         self.publish_task_wakes(st, &body, &notices, true);
@@ -145,15 +150,15 @@ impl Hub {
         self.lock().idle_tasks.pending_posts.retain(|&pending| pending != id);
     }
 
-    pub(crate) fn accept_idle_task_post(&self, id: i64, agent: Option<&Agent>) -> stoolap::Result<bool> {
+    pub(crate) fn accept_idle_task_post(&self, id: i64, agent: Option<MemberActivity<'_>>) -> stoolap::Result<bool> {
         let mut st = self.lock();
-        let mut allowed = agent.is_some_and(|a| !self.is_stopping() && !st.idle_tasks.held && eligible(a, &st)) && st.session.idle_wake_pending(id)?;
+        let mut allowed = agent.as_ref().is_some_and(|a| !self.is_stopping() && !st.idle_tasks.held && eligible(a, &st)) && st.session.idle_wake_pending(id)?;
         let mut retry = None;
         let mut finished = false;
         if let Some(batch) = &mut st.idle_tasks.batch
             && (batch.first..=batch.last).contains(&id)
         {
-            allowed &= !batch.stopped.iter().any(|n| n == "all" || agent.is_some_and(|a| a.name == *n));
+            allowed &= !batch.stopped.iter().any(|n| n == "all" || agent.as_ref().is_some_and(|a| a.name == *n));
             batch.admitted |= allowed;
             if id == batch.last {
                 retry = (!batch.admitted).then_some(batch.first);
@@ -210,7 +215,7 @@ impl Hub {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::agents::{Job, Status};
+    use crate::runtime::agents::{Agent, Job, Status};
     use crate::store::TaskWait;
 
     fn group() -> (Hub, [Agent; 2]) {
@@ -284,6 +289,18 @@ mod tests {
             assert!(wake.body.contains("#2 Part\n- #3 Other"));
             assert!(!wake.body.contains("Parent") && !wake.body.contains("Waiting") && !wake.body.contains("Future"));
         }
+    }
+
+    #[test]
+    fn only_an_eligible_members_queue_blocks_idle_tasks() {
+        let (hub, mut agents) = group();
+        add(&hub, 1, "Open", None);
+        agents[0].queue.push((1, "queued".into()));
+        assert!(hub.prepare_idle_tasks(&agents).unwrap().is_none());
+        agents[0].limited = true;
+        dispatch(&hub, &agents);
+        let wakes = hub.read(Session::question_deliveries).unwrap();
+        assert_eq!(wakes.iter().map(|d| d.member.as_str()).collect::<Vec<_>>(), ["bob"]);
     }
 
     #[test]
@@ -384,10 +401,10 @@ mod tests {
         dispatch(&hub, &agents);
         let ann = rx.try_recv().unwrap();
         let bob = rx.try_recv().unwrap();
-        assert!(hub.accept_idle_task_post(ann.id, Some(&agents[0])).unwrap());
+        assert!(hub.accept_idle_task_post(ann.id, Some(agents[0].activity())).unwrap());
         hub.task_post_delivered(ann.id);
         hub.stop_idle_tasks(&["bob".into()]);
-        assert!(!hub.accept_idle_task_post(bob.id, Some(&agents[1])).unwrap());
+        assert!(!hub.accept_idle_task_post(bob.id, Some(agents[1].activity())).unwrap());
         hub.task_post_delivered(bob.id);
         hub.post("sam", "say", "New work").unwrap();
         assert!(hub.prepare_idle_tasks(&agents).unwrap().is_none());

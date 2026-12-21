@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 pub use crate::harness::claude::btw_result;
 use crate::harness::{self, Answer, Harness, Kind};
 use crate::platform::paths::Paths;
-use crate::runtime::hub::Hub;
+use crate::runtime::hub::{Hub, MemberActivity, MemberState};
 
 mod launch;
 pub(crate) use launch::prompt_file;
@@ -752,6 +752,37 @@ pub struct Agent {
     pub harness: Kind,
     /// The name it had until /rename: its next start tells it, once.
     pub renamed_from: Option<String>,
+}
+
+impl MemberState for Agent {
+    fn activity(&self) -> MemberActivity<'_> {
+        MemberActivity {
+            name: &self.name,
+            removed: self.removed,
+            idle: self.status == Status::Idle,
+            stopped: self.stopped,
+            planning: self.planning,
+            limited: self.limited,
+            signed_out: self.signed_out,
+            queued: self.has_queued_posts(),
+            read_due: self.read_due,
+        }
+    }
+
+    #[inline(always)]
+    fn is_busy(&self) -> bool {
+        !self.removed && (matches!(self.status, Status::Working | Status::Asking) || self.joining.is_some() || self.compacting)
+    }
+
+    #[inline(always)]
+    fn has_jobs(&self) -> bool {
+        !self.removed && !self.jobs.is_empty()
+    }
+
+    #[inline(always)]
+    fn has_queued_posts(&self) -> bool {
+        !self.queue.is_empty()
+    }
 }
 
 impl Agent {

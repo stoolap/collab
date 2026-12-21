@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use super::*;
+#[cfg(test)]
 use crate::runtime::agents::{Agent, Status};
 use crate::store::ReportBatch;
 use std::path::Path;
@@ -103,19 +104,19 @@ pub(crate) fn report_notice(p: &Posted) -> bool {
 }
 
 /// A member works, asks, joins or compacts.
-pub(crate) fn busy(agents: &[Agent]) -> bool {
-    agents.iter().any(|a| !a.removed && (matches!(a.status, Status::Working | Status::Asking) || a.joining.is_some() || a.compacting))
+pub(crate) fn busy(agents: &[impl MemberState]) -> bool {
+    agents.iter().any(MemberState::is_busy)
 }
 
-fn ready(a: &Agent, st: &State) -> bool {
+fn ready(a: &MemberActivity<'_>, st: &State) -> bool {
     !a.removed
         && !a.stopped
         && !a.planning
         && !a.limited
-        && a.queue.is_empty()
-        && (a.status == Status::Idle || !a.read_due)
-        && role_of(&st.roles, &a.name) == Some(Role::Advisor)
-        && !st.signed_out.contains(&a.name)
+        && !a.queued
+        && (a.idle || !a.read_due)
+        && role_of(&st.roles, a.name) == Some(Role::Advisor)
+        && !st.signed_out.iter().any(|name| name == a.name)
 }
 
 impl Hub {
@@ -127,7 +128,7 @@ impl Hub {
         self.report_due.store(true, Ordering::Release);
     }
 
-    pub(crate) fn prepare_report(&self, agents: &[Agent], notify: Option<&mut Option<i64>>) -> stoolap::Result<Option<ReportJob>> {
+    pub(crate) fn prepare_report(&self, agents: &[impl MemberState], notify: Option<&mut Option<i64>>) -> stoolap::Result<Option<ReportJob>> {
         if !self.report_due.load(Ordering::Acquire) {
             return Ok(None);
         }
@@ -135,7 +136,7 @@ impl Hub {
         if !self.report_due.swap(false, Ordering::AcqRel) || st.report.flight.is_some() || !self.report_room(&st, agents) {
             return Ok(None);
         }
-        let advisor = agents.iter().find(|a| !st.report.held && ready(a, &st));
+        let advisor = agents.iter().map(MemberState::activity).find(|a| !st.report.held && ready(a, &st));
         if advisor.is_none() && notify.is_none() {
             return Ok(None);
         }
@@ -155,7 +156,7 @@ impl Hub {
         let cancel = Arc::new(AtomicBool::new(false));
         st.report.flight = Some(Flight {
             ticket,
-            advisor: a.name.clone(),
+            advisor: a.name.to_owned(),
             through: batch.through,
             message_through,
             phase: Phase::Preparing,
@@ -165,19 +166,19 @@ impl Hub {
         Ok(Some(ReportJob { ticket, batch, cancel }))
     }
 
-    fn report_room(&self, st: &State, agents: &[Agent]) -> bool {
+    fn report_room(&self, st: &State, agents: &[impl MemberState]) -> bool {
         !self.is_stopping() && st.person.is_some() && !st.paused && !st.restarting && st.checking.is_empty() && !busy(agents)
     }
 
     /// Work may have started while the Git worker gathered the facts.
-    pub(crate) fn dispatch_report(&self, wake: &ReportWake, agents: &[Agent], enabled: bool) -> stoolap::Result<Option<usize>> {
+    pub(crate) fn dispatch_report(&self, wake: &ReportWake, agents: &[impl MemberState], enabled: bool) -> stoolap::Result<Option<usize>> {
         let mut st = self.lock();
         let Some(f) = st.report.flight.take_if(|f| f.ticket == wake.ticket && matches!(f.phase, Phase::Preparing)) else { return Ok(None) };
         if !enabled || !self.report_room(&st, agents) {
             self.report_due.store(true, Ordering::Release);
             return Ok(None);
         }
-        let Some(i) = agents.iter().position(|a| a.name == f.advisor && ready(a, &st)) else {
+        let Some(i) = agents.iter().map(MemberState::activity).position(|a| a.name == f.advisor && ready(&a, &st)) else {
             self.report_due.store(true, Ordering::Release);
             return Ok(None);
         };

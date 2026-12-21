@@ -21,6 +21,9 @@ use std::sync::atomic::AtomicBool;
 
 use crate::http;
 pub use crate::openai_accounting::Route;
+use crate::openai_accounting::Selection;
+#[cfg(test)]
+use crate::openai_accounting::TestApi;
 
 /// The service an OpenAI member's requests go to.
 pub const SERVICE: &str = "https://api.openai.com/v1";
@@ -215,22 +218,6 @@ fn plan_proxy(url: OsString, token: Option<String>) -> Result<(String, Loaded), 
 }
 
 pub(super) type Loaded = Result<Box<dyn Login>, Failure>;
-
-/// The effective API identity for one run. Keep only its fingerprint.
-#[derive(Default)]
-pub(crate) struct Selection {
-    api: Option<([u8; 32], u64)>,
-    warned: bool,
-    #[cfg(test)]
-    pub(crate) test_api: Option<TestApi>,
-}
-
-#[cfg(test)]
-pub(crate) struct TestApi {
-    pub(crate) url: String,
-    pub(crate) home: std::path::PathBuf,
-    pub(crate) env: Option<String>,
-}
 
 pub(crate) const API_NOTICE: &str = "OpenAI charges for API requests that use OPENAI_API_KEY.";
 

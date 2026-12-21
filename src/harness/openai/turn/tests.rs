@@ -3172,7 +3172,7 @@ fn api_rate_retry_revalidates_the_saved_key_before_sending() {
     let refusal = "HTTP/1.1 429 Limited\r\nretry-after: 0\r\ncontent-length: 2\r\n\r\n{}";
     let (url, seen) = server(vec![Some(refusal.into()), Some(answer("unexpected retry"))]);
     let hub = std::sync::Arc::new(crate::runtime::hub::Hub::new(db()).unwrap());
-    hub.openai_selection.lock().unwrap().test_api = Some(auth::TestApi { url: url.clone(), home: home.path().to_owned(), env: None });
+    hub.openai_selection.lock().unwrap().test_api = Some(crate::openai_accounting::TestApi { url: url.clone(), home: home.path().to_owned(), env: None });
     let mut login = auth::effective(Some(&hub)).unwrap().1.unwrap();
     let api = ApiRetry { name: "", deadline: None, ledger: Some(&hub.api_spend), epoch: login.api_epoch() };
     let mut tried = Tried::default();

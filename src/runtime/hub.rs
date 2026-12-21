@@ -27,6 +27,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub use crate::names::{SYSTEM, is_name_byte, valid_name};
+use crate::openai_accounting::Selection;
 pub use crate::store::About;
 use crate::store::{Measured, OpenPoll, Session, TaskWait};
 pub use crate::text::local_time;
@@ -56,12 +57,32 @@ pub(crate) use report::git_blob_within;
 pub(crate) use report::{ReportWake, busy, git_out_within, in_head, report_notice};
 pub(crate) use review::Check;
 
+/// A member's state at a report or idle-task scheduling check.
+pub(crate) struct MemberActivity<'a> {
+    pub(crate) name: &'a str,
+    pub(crate) removed: bool,
+    pub(crate) idle: bool,
+    pub(crate) stopped: bool,
+    pub(crate) planning: bool,
+    pub(crate) limited: bool,
+    pub(crate) signed_out: bool,
+    pub(crate) queued: bool,
+    pub(crate) read_due: bool,
+}
+
+pub(crate) trait MemberState {
+    fn activity(&self) -> MemberActivity<'_>;
+    fn is_busy(&self) -> bool;
+    fn has_jobs(&self) -> bool;
+    fn has_queued_posts(&self) -> bool;
+}
+
 pub struct Hub {
     state: Mutex<State>,
     pub(crate) pr_main_flow: bool,
     pub(crate) pr_poll: super::server::pr_flow::Poll,
     pub(crate) api_spend: std::sync::Arc<crate::openai_accounting::pricing::Ledger>,
-    pub(crate) openai_selection: Mutex<crate::harness::openai::auth::Selection>,
+    pub(crate) openai_selection: Mutex<Selection>,
     wake: Condvar,
     /// Gets every message posted (the TUI and the agent manager).
     listener: Mutex<Option<Sender<Posted>>>,
@@ -1513,7 +1534,7 @@ impl Hub {
         self.marks().agents.iter().find(|s| s.name == name).map_or(0, |s| s.seen)
     }
 
-    pub(crate) fn lock_openai_selection(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, crate::harness::openai::auth::Selection>> {
+    pub(crate) fn lock_openai_selection(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, Selection>> {
         self.lock_until(&self.openai_selection, stop)
     }
 

@@ -20,6 +20,22 @@ use serde::Deserialize;
 
 pub mod pricing;
 
+/// The effective API identity for one run. Keep only its fingerprint.
+#[derive(Default)]
+pub(crate) struct Selection {
+    pub(crate) api: Option<([u8; 32], u64)>,
+    pub(crate) warned: bool,
+    #[cfg(test)]
+    pub(crate) test_api: Option<TestApi>,
+}
+
+#[cfg(test)]
+pub(crate) struct TestApi {
+    pub(crate) url: String,
+    pub(crate) home: std::path::PathBuf,
+    pub(crate) env: Option<String>,
+}
+
 /// The tokens a response took.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 pub struct Usage {

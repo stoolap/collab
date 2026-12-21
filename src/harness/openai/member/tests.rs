@@ -827,7 +827,7 @@ fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
         managed: Some(Some(hub.clone())),
     };
     hub.openai_selection.lock().unwrap().test_api =
-        Some(auth::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
+        Some(crate::openai_accounting::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
     reply.send(()).unwrap();
     assert!(matches!(pending.access(&stop), Err(Failure::Other(message)) if message.contains("Send the request again")));
     assert_eq!(pending.route(), auth::Route::Plan);
@@ -2441,7 +2441,8 @@ fn recap_on(answers: Vec<Option<String>>) -> Recap {
     crate::store::init_schema(&db).unwrap();
     let hub = Arc::new(crate::runtime::hub::Hub::new(Session::new(db.clone()).unwrap()).unwrap());
     let base = url.trim_end_matches("/responses").to_owned();
-    hub.openai_selection.lock().unwrap().test_api = Some(auth::TestApi { url: base, home: home.path().to_owned(), env: Some("test-api-key".into()) });
+    hub.openai_selection.lock().unwrap().test_api =
+        Some(crate::openai_accounting::TestApi { url: base, home: home.path().to_owned(), env: Some("test-api-key".into()) });
     let launch = Launch {
         name: "ann",
         dir: home.path(),
@@ -2709,7 +2710,8 @@ fn stop_ends_a_recap_before_and_while_it_runs() {
     crate::store::init_schema(&db).unwrap();
     let hub = Arc::new(crate::runtime::hub::Hub::new(Session::new(db).unwrap()).unwrap());
     let base = url.trim_end_matches("/responses").to_owned();
-    hub.openai_selection.lock().unwrap().test_api = Some(auth::TestApi { url: base, home: home.path().to_owned(), env: Some("test-api-key".into()) });
+    hub.openai_selection.lock().unwrap().test_api =
+        Some(crate::openai_accounting::TestApi { url: base, home: home.path().to_owned(), env: Some("test-api-key".into()) });
     let launch = Launch {
         name: "ann",
         dir: home.path(),

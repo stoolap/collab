@@ -267,7 +267,7 @@ fn a_recap_a_turn_stopped_leaves_the_news_for_the_next() {
     let mut app = news();
     let home = tempfile::tempdir().unwrap();
     app.hub.openai_selection.lock().unwrap().test_api =
-        Some(crate::harness::openai::auth::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
+        Some(crate::openai_accounting::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
     app.opts.hub = Some(app.hub.clone());
     app.agents[0].model = Some("openai/gpt-test".into());
     let (tx, rx) = mpsc::channel();
