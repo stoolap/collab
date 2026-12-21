@@ -13,6 +13,7 @@ use collab::platform::{
 };
 use collab::runtime::{agents::Options, hub::valid_name};
 use collab::tui::{Control, FileEvent, Instance, InstanceScreen, NeedsDecision};
+#[cfg(target_os = "linux")]
 use gtk::prelude::*;
 use tauri::{Manager, Url, WebviewWindow, WindowEvent};
 use tern_sdk::term::Terminal;
@@ -124,14 +125,47 @@ impl Lifecycle {
             }
         });
 
-        match project.and_then(|project| match project {
-            Some(path) => Ok(Some(path)),
-            None => choose_folder(window),
-        }) {
+        match project {
+            Ok(None) => self.choose_folder(window),
+            result => self.open_choice(window, result),
+        }
+    }
+
+    fn open_choice(&self, window: &WebviewWindow, choice: io::Result<Option<PathBuf>>) {
+        match choice {
             Ok(Some(path)) => self.start(window, path),
             Ok(None) => window.app_handle().exit(0),
             Err(error) => self.finish(window, Err(error)),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn choose_folder(&self, window: &WebviewWindow) {
+        let result = window.gtk_window().map_err(io::Error::other).map(|parent| {
+            let chooser =
+                gtk::FileChooserNative::new(Some("Open a project"), Some(&parent), gtk::FileChooserAction::SelectFolder, Some("Open"), Some("Cancel"));
+            chooser.set_local_only(true);
+            if chooser.run() == gtk::ResponseType::Accept { chooser.filename() } else { None }
+        });
+        self.open_choice(window, result);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn choose_folder(&self, window: &WebviewWindow) {
+        use tauri_plugin_dialog::DialogExt;
+
+        let lifecycle = self.clone();
+        let app = window.app_handle().clone();
+        let label = window.label().to_owned();
+        window.dialog().file().set_title("Open a project").set_parent(window).pick_folder(move |choice| {
+            let ui = app.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let Some(window) = ui.get_webview_window(&label) {
+                    let path = choice.map(|path| path.into_path()).transpose().map_err(io::Error::other);
+                    lifecycle.open_choice(&window, path);
+                }
+            });
+        });
     }
 
     fn start(&self, window: &WebviewWindow, path: PathBuf) {
@@ -259,14 +293,6 @@ fn panic_text(panic: &(dyn Any + Send)) -> String {
 fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
     let url = Url::parse("tauri://localhost/").and_then(|url| url.join(page)).map_err(io::Error::other)?;
     window.navigate(url).map_err(io::Error::other)
-}
-
-fn choose_folder(window: &WebviewWindow) -> io::Result<Option<PathBuf>> {
-    let parent = window.gtk_window().map_err(io::Error::other)?;
-    let chooser = gtk::FileChooserNative::new(Some("Open a project"), Some(&parent), gtk::FileChooserAction::SelectFolder, Some("Open"), Some("Cancel"));
-    chooser.set_local_only(true);
-    let path = if chooser.run() == gtk::ResponseType::Accept { chooser.filename() } else { None };
-    Ok(path)
 }
 
 pub fn project_argument() -> io::Result<Option<PathBuf>> {

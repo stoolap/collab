@@ -253,7 +253,11 @@ pub(crate) fn open_external(window: WebviewWindow, transport: tauri::State<'_, A
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err("Only HTTP(S) links can open in your browser".into());
     }
-    gtk::gio::AppInfo::launch_default_for_uri(url.as_str(), None::<&gtk::gio::AppLaunchContext>).map_err(|error| error.to_string())
+    #[cfg(target_os = "linux")]
+    let result = gtk::gio::AppInfo::launch_default_for_uri(url.as_str(), None::<&gtk::gio::AppLaunchContext>).map_err(|error| error.to_string());
+    #[cfg(not(target_os = "linux"))]
+    let result = open::that_detached(url.as_str()).map_err(|error| error.to_string());
+    result
 }
 
 #[cfg(test)]

@@ -8,7 +8,10 @@ fn main() -> tauri::Result<()> {
     let project = lifecycle::project_argument();
     let lifecycle = lifecycle::Lifecycle::default();
     let attach = lifecycle.clone();
-    transport::builder(tauri::Builder::default(), lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))
+    let builder = tauri::Builder::default();
+    #[cfg(not(target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    transport::builder(builder, lifecycle.clone(), Some(Box::new(move |terminal, wake| attach.attach(terminal, wake))))
         .setup(move |app| {
             let window = transport::main_window(app)?;
             lifecycle.open(&window, project);
