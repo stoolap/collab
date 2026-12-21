@@ -143,6 +143,17 @@ pub(crate) fn offer(pool: &mcp::procs::Pool, dir: &Path, project: u64, ns: &str,
         }
     };
     pool.sweep(dir, &servers.iter().map(|(_, s)| s.registration()).collect::<Vec<_>>());
+    if servers.is_empty() {
+        return offer;
+    }
+    let canonical = match crate::platform::paths::canonical(dir) {
+        Ok(canonical) => canonical,
+        Err(e) => {
+            offer.unavailable = true;
+            offer.notes.push(format!("No MCP tool is offered: {e}"));
+            return offer;
+        }
+    };
     for (name, server) in servers {
         match mcp_config::project_disabled(dir, &name, project) {
             Ok(false) => {}
@@ -184,7 +195,7 @@ pub(crate) fn offer(pool: &mcp::procs::Pool, dir: &Path, project: u64, ns: &str,
             let fingerprint = mcp_config::fingerprint(&tool);
             if !server.has_fingerprint(&fingerprint) {
                 if let Some(hash) = server.always_allowed_fingerprint(&tool.name) {
-                    let key = Revocation::new(&name, server.registration(), &tool.name, hash);
+                    let key = Revocation::new(&canonical, &name, server.registration(), &tool.name, hash);
                     offer.notices.extend(key.withdraw(dir, true));
                 }
                 changed.push((tool.name, fingerprint));
@@ -225,6 +236,7 @@ pub(crate) fn offer(pool: &mcp::procs::Pool, dir: &Path, project: u64, ns: &str,
 /// body sent.
 #[derive(Debug)]
 pub struct Pinned {
+    dir: std::path::PathBuf,
     member: String,
     server: String,
     registration: String,
@@ -287,6 +299,7 @@ pub fn pin(dir: &Path, member: &str, ns: &str, full: &str, description: &str, sc
     // what the card shows and what `check` compares, of one record at once
     let target = target(config);
     Ok(Pinned {
+        dir: crate::platform::paths::canonical(dir).map_err(|e| e.to_string())?,
         member: member.to_owned(),
         server: server.to_owned(),
         registration: config.registration().to_owned(),
@@ -353,6 +366,9 @@ pub(crate) fn check(pool: &mcp::procs::Pool, dir: &Path, pinned: &Pinned) -> Res
         Ok(None) => return Err(format!("MCP server {} was removed", pinned.server)),
         Err(e) => return Err(e.to_string()),
     };
+    if crate::platform::paths::canonical(dir).ok().as_ref() != Some(&pinned.dir) {
+        return Err("the MCP settings directory changed".into());
+    }
     if server.registration() != pinned.registration || target(&server) != pinned.target {
         return Err(format!("MCP server {} was replaced", pinned.server));
     }
@@ -496,7 +512,7 @@ fn output(full: &str, called: mcp::Called, sent: bool) -> (String, bool) {
 
 impl Pinned {
     fn revocation(&self) -> Revocation<'_> {
-        Revocation::new(&self.server, &self.registration, &self.tool.name, &self.fingerprint)
+        Revocation::new(&self.dir, &self.server, &self.registration, &self.tool.name, &self.fingerprint)
     }
 
     pub(crate) fn always_allowed(&self) -> bool {

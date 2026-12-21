@@ -251,6 +251,9 @@ fn a_first_sign_in_registers_collab_and_keeps_the_issued_client() {
     // after the person's sign-out: a new sign-in ends it
     let rec = finish(&store, rec, &a, &answer, &stop).unwrap();
     assert!(rec.signed_out_at.is_none());
+    let generation = rec.signed_in_at.as_deref().unwrap();
+    assert_eq!(generation.split_once('.').unwrap().1.len(), 10);
+    assert!(generation.ends_with('Z'));
     assert_eq!(rec.client_id.as_deref(), Some(CLIENT));
     assert_eq!((rec.subject.as_deref(), rec.email.as_deref()), (Some("user-1"), Some("a@example.com")));
     assert!(rec.expires_at.unwrap() > now() + 3500);
@@ -674,9 +677,43 @@ fn kept(f: &Fake, rec: &Record) -> (tempfile::TempDir, Signed) {
 }
 
 #[test]
+fn quota_follows_the_account_and_sign_in_not_a_late_response() {
+    use crate::harness::openai::{USAGE_LIMIT, low, observe};
+    use crate::runtime::agents::Limit;
+    const URL: &str = "https://example.invalid/plan-quota";
+    let f = Fake::start();
+    let old = Record { signed_in_at: Some("2026-12-21T14:00:00.000000001Z".into()), ..signed(now() + 3600) };
+    let (dir, sent) = kept(&f, &old);
+    let view = || Signed::at(f.store(&dir)).unwrap();
+    let windows = |used| [Limit { name: "five_hour".into(), used, resets: 0, status: String::new() }];
+    observe(URL, &sent, None, &windows(0.9));
+    assert!(low(URL, &view()));
+
+    // Another member on the same sign-in sees the observation after a refresh.
+    f.store(&dir).write(&Record { access_token: Some("refreshed".into()), ..old.clone() }).unwrap();
+    assert!(low(URL, &view()));
+    // Even the same generation text does not identify a different account.
+    f.store(&dir).write(&Record { subject: Some("user-2".into()), ..old.clone() }).unwrap();
+    assert!(!low(URL, &view()));
+
+    f.store(&dir).write(&Record { signed_in_at: Some("2026-12-21T14:00:00.000000002Z".into()), ..old }).unwrap();
+    let current = view();
+    assert!(!low(URL, &current));
+    observe(URL, &current, None, &windows(0.3));
+    observe(URL, &sent, Some(USAGE_LIMIT), &windows(1.0));
+    assert!(low(URL, &sent));
+    assert!(!low(URL, &current));
+    observe(URL, &current, None, &windows(0.8));
+    assert!(low(URL, &view()));
+    observe(URL, &sent, None, &windows(0.0));
+    assert!(low(URL, &view()), "a late reply cannot reset the new sign-in's windows");
+}
+
+#[test]
 fn a_due_token_is_refreshed_and_its_rotation_kept_together() {
     let f = Fake::start();
-    let (dir, mut s) = kept(&f, &signed(now() + 60));
+    let old = Record { signed_in_at: Some("2026-12-21T14:00:00Z".into()), ..signed(now() + 60) };
+    let (dir, mut s) = kept(&f, &old);
     f.answer_token(200, granted("at-2", "rt-2"));
     let stop = AtomicBool::new(false);
     assert_eq!(s.access(&stop).unwrap(), "at-2");
@@ -687,6 +724,7 @@ fn a_due_token_is_refreshed_and_its_rotation_kept_together() {
     assert_eq!(pair(&sent[0], "scope"), None, "the grant is kept as it is");
     let on_disk = f.store(&dir).read().unwrap().unwrap();
     assert_eq!((on_disk.access_token.as_deref(), on_disk.refresh_token.as_deref()), (Some("at-2"), Some("rt-2")));
+    assert_eq!(on_disk.signed_in_at, old.signed_in_at);
     // fresh now: no second request
     assert_eq!(s.access(&stop).unwrap(), "at-2");
     assert_eq!(f.sent(TOKEN).len(), 1);

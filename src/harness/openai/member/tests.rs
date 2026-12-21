@@ -897,7 +897,7 @@ fn no_guess_once_the_plan_s_usage_is_low() {
     drop(go);
     n.send("one", &FROM_ROBIN).unwrap();
     turn_and_next(&events, Duration::from_millis(500));
-    assert!(super::super::low(&url, None));
+    assert!(super::super::low(&url, &auth::Token("sk-test".into())));
     n.send("two", &FROM_ROBIN).unwrap();
     let (_, next) = turn_and_next(&events, Duration::from_millis(500));
     assert!(next.is_none(), "{next:?}");
@@ -917,6 +917,10 @@ impl Login for Named {
     }
     fn sign_in(&self) -> Option<String> {
         Some((*self.0.lock().unwrap()).to_owned())
+    }
+
+    fn quota_id(&self) -> Option<super::super::QuotaId> {
+        Some(super::super::QuotaId::Signed { account: self.sign_in()?, generation: "test".into() })
     }
 }
 

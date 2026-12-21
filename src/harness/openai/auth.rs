@@ -100,6 +100,11 @@ pub trait Login: Send {
     fn sign_in(&self) -> Option<String> {
         Some(String::new())
     }
+
+    /// The credential's quota identity, stable across token refresh.
+    fn quota_id(&self) -> Option<super::QuotaId> {
+        None
+    }
 }
 
 /// A token given whole, which no refresh changes.
@@ -111,6 +116,10 @@ impl Login for Token {
     }
     fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
         Ok(false)
+    }
+
+    fn quota_id(&self) -> Option<super::QuotaId> {
+        super::QuotaId::of_token(&self.0)
     }
 }
 
@@ -287,6 +296,10 @@ impl Login for CurrentPlan {
 
     fn sign_in(&self) -> Option<String> {
         self.0.sign_in()
+    }
+
+    fn quota_id(&self) -> Option<super::QuotaId> {
+        self.0.quota_id()
     }
 }
 

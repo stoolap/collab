@@ -170,6 +170,7 @@ pub(super) fn send_on(
         let mut heard = false;
         let mut staged = false;
         let mut remote_tool = false;
+        let mut saw_limits = false;
         on(Event::RequestState(RequestState::Response));
         let sent = Instant::now();
         let got = responses::stream(route, url, headers, body, stop, idle(), |e| match e {
@@ -189,7 +190,10 @@ pub(super) fn send_on(
                     tried.plan_refusal = responses::plan_refusal(c);
                 }
             }
-            Event::Limits(l) => tried.limits = l,
+            Event::Limits(l) => {
+                tried.limits = l;
+                saw_limits = true;
+            }
             Event::ApiLimits(l) => {
                 tried.api_limits = Some(l);
                 tried.api_observed = Some(Instant::now());
@@ -238,9 +242,9 @@ pub(super) fn send_on(
         if staged {
             on(Event::ApiAttempt(if got.is_ok() { ApiAttempt::Commit } else { ApiAttempt::Discard(None) }));
         }
-        super::super::mark_low(url, tried.code.as_deref());
-        if !tried.limits.is_empty() {
-            super::super::mark_used(url, login.sign_in(), &tried.limits);
+        if route == Route::Plan {
+            // This login has not refreshed or changed since it supplied the token above.
+            super::super::observe(url, login, tried.code.as_deref(), if saw_limits { &tried.limits } else { &[] });
         }
         let failure = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries);
         let refusal = failure.as_ref().map(|f| f.refusal());

@@ -44,66 +44,65 @@ pub const USAGE_LIMIT: &str = "subscription_sharing_usage_limit_exceeded";
 /// The code of the refusal that says the plan's usage is not available now.
 pub const USAGE_UNAVAILABLE: &str = "subscription_sharing_usage_unavailable";
 
-/// The services (their urls) that refused a request of this process with
-/// USAGE_LIMIT or USAGE_UNAVAILABLE: the plan's usage is low, and their
-/// members make no suggestion until collab starts again.
-static LOW: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
-/// Marks `url`'s plan usage as low when `code` says so.
-pub(crate) fn mark_low(url: &str, code: Option<&str>) {
-    if matches!(code, Some(USAGE_LIMIT | USAGE_UNAVAILABLE)) {
-        let mut low = LOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !low.iter().any(|u| u == url) {
-            low.push(url.to_owned());
-        }
-    }
-}
-
 /// The most of the plan a guess may take: at or over it in any window, the
 /// service's members make no suggestion.
 const GUESS_UP_TO: f64 = 0.8;
 
-/// Each service's plan usage as its answers told it: the sign-in they came
-/// under (`sign_in` of Login), and each window's last value by its name.
-static USED: std::sync::Mutex<Vec<Used>> = std::sync::Mutex::new(Vec::new());
+/// The sign-in that owns a plan quota observation. Do not keep its token.
+#[derive(PartialEq, Eq)]
+pub enum QuotaId {
+    Signed { account: String, generation: String },
+    Token([u8; 32]),
+}
 
-struct Used {
+impl QuotaId {
+    fn of_token(token: &str) -> Option<Self> {
+        ring::digest::digest(&ring::digest::SHA256, token.as_bytes()).as_ref().try_into().ok().map(Self::Token)
+    }
+}
+
+/// Share a quota only for one service, account and sign-in generation.
+static QUOTAS: std::sync::Mutex<Vec<Quota>> = std::sync::Mutex::new(Vec::new());
+
+struct Quota {
     url: String,
-    sign_in: Option<String>,
+    id: QuotaId,
+    refused: bool,
     windows: Vec<(String, f64)>,
 }
 
-/// Keeps what `url`'s answer under `sign_in` told of the plan's usage, each
-/// window apart: a window it did not tell keeps its last value. Another
-/// sign-in's values go.
-pub(crate) fn mark_used(url: &str, sign_in: Option<String>, limits: &[crate::runtime::agents::Limit]) {
-    let mut used = USED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let i = match used.iter().position(|u| u.url == url) {
+/// Keep an observation under the credential that sent the request. A
+/// late reply must not replace observations for a different sign-in.
+pub(crate) fn observe(url: &str, login: &dyn auth::Login, code: Option<&str>, limits: &[crate::runtime::agents::Limit]) {
+    let refused = matches!(code, Some(USAGE_LIMIT | USAGE_UNAVAILABLE));
+    if !refused && limits.is_empty() {
+        return;
+    }
+    let Some(id) = login.quota_id() else { return };
+    let mut quotas = QUOTAS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let i = match quotas.iter().position(|q| q.url == url && q.id == id) {
         Some(i) => i,
         None => {
-            used.push(Used { url: url.to_owned(), sign_in: sign_in.clone(), windows: Vec::new() });
-            used.len() - 1
+            quotas.push(Quota { url: url.to_owned(), id, refused: false, windows: Vec::new() });
+            quotas.len() - 1
         }
     };
-    let u = &mut used[i];
-    if u.sign_in != sign_in {
-        (u.sign_in, u.windows) = (sign_in, Vec::new());
-    }
+    let quota = &mut quotas[i];
+    quota.refused |= refused;
     for l in limits {
-        match u.windows.iter_mut().find(|(n, _)| *n == l.name) {
+        match quota.windows.iter_mut().find(|(n, _)| *n == l.name) {
             Some((_, v)) => *v = l.used,
-            None => u.windows.push((l.name.clone(), l.used)),
+            None => quota.windows.push((l.name.clone(), l.used)),
         }
     }
 }
 
-/// Whether a request to `url` found the plan's usage low in this process,
-/// or a window's last value under `sign_in` is GUESS_UP_TO or over.
-pub(crate) fn low(url: &str, sign_in: Option<&str>) -> bool {
-    LOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|u| u == url)
-        || USED
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .any(|u| u.url == url && u.sign_in.as_deref() == sign_in && u.windows.iter().any(|&(_, v)| v >= GUESS_UP_TO))
+/// A refusal or high usage under this sign-in suppresses suggestions.
+pub(crate) fn low(url: &str, login: &dyn auth::Login) -> bool {
+    let Some(id) = login.quota_id() else { return false };
+    QUOTAS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .iter()
+        .any(|q| q.url == url && q.id == id && (q.refused || q.windows.iter().any(|&(_, v)| v >= GUESS_UP_TO)))
 }

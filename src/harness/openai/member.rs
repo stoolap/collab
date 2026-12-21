@@ -353,6 +353,10 @@ impl Login for SignIn {
     fn sign_in(&self) -> Option<String> {
         self.login.as_ref().ok()?.sign_in()
     }
+
+    fn quota_id(&self) -> Option<super::QuotaId> {
+        self.login.as_ref().ok()?.quota_id()
+    }
 }
 
 /// The instructions and tools of `session`, as kept, else `fresh` ones,
@@ -1103,7 +1107,7 @@ const GUESS_WORDS: usize = 20;
 /// failure, an empty or a long answer, and a plan whose usage is low this
 /// run or at 80% in a window give none, and nothing else happens.
 fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
-    if hint.load(Ordering::SeqCst) || super::low(&own.url, own.login.sign_in().as_deref()) {
+    if hint.load(Ordering::SeqCst) || super::low(&own.url, &own.login) {
         return;
     }
     // the login under the sign-in: a guess never asks the person to sign in

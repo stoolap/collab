@@ -99,8 +99,8 @@ struct Record {
     earliest_refresh_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_at: Option<String>,
-    /// When this sign-in was made; a refresh keeps it. What the service
-    /// said of a tool is kept by it.
+    /// The sign-in generation, compared only for equality. A refresh keeps it.
+    /// Fractional seconds reduce collisions between sign-ins.
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_in_at: Option<String>,
     /// When the person signed out (`collab logout codex`, /logout): a
@@ -332,7 +332,7 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     rec.email = who.email;
     rec.sign_out();
     rec.take(g, chrono::Utc::now().timestamp());
-    rec.signed_in_at.clone_from(&rec.saved_at);
+    rec.signed_in_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true));
     rec.signed_out_at = None;
     store.write(&rec)?;
     Ok(rec)
@@ -1092,6 +1092,15 @@ impl Login for Signed {
     /// one. An older sign-in has none, and is "".
     fn sign_in(&self) -> Option<String> {
         Some(self.rec.signed_in_at.clone().unwrap_or_default())
+    }
+
+    fn quota_id(&self) -> Option<super::QuotaId> {
+        if let (Some(account), Some(generation)) = (&self.rec.subject, &self.rec.signed_in_at) {
+            return Some(super::QuotaId::Signed { account: account.clone(), generation: generation.clone() });
+        }
+        // A legacy record with no stable identity does not share quota
+        // observations across different tokens.
+        super::QuotaId::of_token(self.rec.access_token.as_deref()?)
     }
 }
 

@@ -16,7 +16,7 @@
 //! to remove it from settings. No state lock is held during file I/O.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use super::{mcp_config, title};
@@ -24,6 +24,8 @@ use super::{mcp_config, title};
 static BLOCKED: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 
 struct Entry {
+    dir: PathBuf,
+    server: String,
     registration: String,
     tool: String,
     hash: String,
@@ -43,6 +45,7 @@ fn entries() -> MutexGuard<'static, Vec<Entry>> {
 }
 
 pub(super) struct Key<'a> {
+    dir: &'a Path,
     server: &'a str,
     registration: &'a str,
     tool: &'a str,
@@ -50,16 +53,23 @@ pub(super) struct Key<'a> {
 }
 
 impl<'a> Key<'a> {
-    pub(super) fn new(server: &'a str, registration: &'a str, tool: &'a str, hash: &'a str) -> Self {
-        Self { server, registration, tool, hash }
+    pub(super) fn new(dir: &'a Path, server: &'a str, registration: &'a str, tool: &'a str, hash: &'a str) -> Self {
+        Self { dir, server, registration, tool, hash }
     }
 
     fn matches(&self, e: &Entry) -> bool {
-        e.registration == self.registration && e.tool == self.tool && e.hash == self.hash
+        e.dir == self.dir && e.server == self.server && e.registration == self.registration && e.tool == self.tool && e.hash == self.hash
     }
 
     pub(super) fn blocked(&self) -> bool {
         entries().iter().any(|e| self.matches(e))
+    }
+
+    fn verify_dir(&self, dir: &Path) -> io::Result<()> {
+        if crate::platform::paths::canonical(dir)? != self.dir {
+            return Err(io::Error::other("the MCP settings directory changed"));
+        }
+        Ok(())
     }
 
     /// Attempt once. Without a newly changed definition, retry only a failed write.
@@ -79,12 +89,19 @@ impl<'a> Key<'a> {
                 }
                 None if !changed => return None,
                 None => {
-                    blocked.push(Entry { registration: self.registration.into(), tool: self.tool.into(), hash: self.hash.into(), state: State::Writing });
+                    blocked.push(Entry {
+                        dir: self.dir.into(),
+                        server: self.server.into(),
+                        registration: self.registration.into(),
+                        tool: self.tool.into(),
+                        hash: self.hash.into(),
+                        state: State::Writing,
+                    });
                     false
                 }
             }
         };
-        let removed = mcp_config::revoke_matching(dir, self.server, self.tool, Some((self.registration, self.hash)));
+        let removed = self.verify_dir(dir).and_then(|()| mcp_config::revoke_matching(dir, self.server, self.tool, Some((self.registration, self.hash))));
         if let Some(e) = entries().iter_mut().find(|e| self.matches(e)) {
             e.state = if removed.is_ok() { State::Removed(Arc::new(())) } else { State::Pending };
         }
@@ -104,6 +121,7 @@ impl<'a> Key<'a> {
     }
 
     pub(super) fn save(&self, dir: &Path) -> io::Result<()> {
+        self.verify_dir(dir)?;
         let failed = || io::Error::other("Collab could not remove the old MCP approval yet.");
         let previous = match entries().iter().find(|e| self.matches(e)).map(|e| &e.state) {
             Some(State::Removed(tag)) => Some(Arc::clone(tag)),

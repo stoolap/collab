@@ -32,6 +32,78 @@ fn sent(dir: &Path, pinned: &Pinned) -> Result<mcp::CallResult, mcp::Error> {
     send(&pool, dir, pinned, &reach, &last, &no_stop(), mcp::TOTAL, &|| false).result
 }
 
+#[cfg(unix)]
+#[test]
+fn copied_settings_do_not_share_a_pending_revocation_but_path_aliases_do() {
+    let home = tempfile::tempdir().unwrap();
+    let src = home.path().join("source");
+    let dir = src.join("mcp");
+    let alias = home.path().join("alias");
+    let copy = home.path().join("copy");
+    let tool = echo();
+    let pin_in = |at: &Path| pin(at, "ann", OPENAI, "mcp__fixture__fixture_echo", &tool.description, &tool.input_schema, &json!({})).unwrap();
+    mcp_config::save(&dir, "fixture", "https://example.invalid/mcp", None, std::slice::from_ref(&tool)).unwrap();
+    pin_in(&dir).save_approval(&dir).unwrap();
+    mcp_config::private_dir(&copy).unwrap();
+    std::fs::copy(dir.join("fixture.json"), copy.join("fixture.json")).unwrap();
+    std::os::unix::fs::symlink(&src, &alias).unwrap();
+    let aliased = alias.join("mcp");
+    let (one, two, copied) = (pin_in(&dir), pin_in(&aliased), pin_in(&copy));
+    assert!(one.always_allowed() && two.always_allowed() && copied.always_allowed());
+
+    let lock = std::fs::File::options().read(true).write(true).open(dir.join(".lock")).unwrap();
+    lock.try_lock().unwrap();
+    assert!(one.revocation().withdraw(&dir, true).is_some());
+    assert!(!one.always_allowed() && !two.always_allowed() && copied.always_allowed());
+    assert!(two.save_approval(&aliased).is_err());
+    copied.save_approval(&copy).unwrap();
+
+    drop(lock);
+    assert!(two.revocation().withdraw(&aliased, false).is_some());
+    assert!(!pin_in(&dir).always_allowed() && !one.always_allowed() && !two.always_allowed());
+    assert!(pin_in(&copy).always_allowed());
+    // The settings directory itself still must not be a link.
+    std::os::unix::fs::symlink(&dir, home.path().join("direct-link")).unwrap();
+    assert!(
+        pin(home.path().join("direct-link").as_path(), "ann", OPENAI, "mcp__fixture__fixture_echo", &tool.description, &tool.input_schema, &json!({})).is_err()
+    );
+
+    // The original spelling does not prove that the parent still points at the same store.
+    let replacement = home.path().join("replacement");
+    std::fs::create_dir(&replacement).unwrap();
+    std::fs::rename(copy, replacement.join("mcp")).unwrap();
+    std::fs::rename(&src, home.path().join("previous")).unwrap();
+    std::os::unix::fs::symlink(replacement, src).unwrap();
+    assert_eq!(check(&Default::default(), &dir, &one).err().as_deref(), Some("the MCP settings directory changed"));
+}
+
+#[cfg(unix)]
+#[test]
+fn withdrawal_still_blocks_the_pinned_store_after_an_alias_moves() {
+    use std::{fs, os::unix::fs::symlink};
+    let home = tempfile::tempdir().unwrap();
+    let (one, two, alias) = (home.path().join("one"), home.path().join("two"), home.path().join("alias"));
+    let (dir, copy) = (one.join("mcp"), two.join("mcp"));
+    let tool = echo();
+    let pin_in = |at: &Path| pin(at, "ann", OPENAI, "mcp__fixture__fixture_echo", &tool.description, &tool.input_schema, &json!({})).unwrap();
+    mcp_config::save(&dir, "fixture", "https://example.invalid/mcp", None, std::slice::from_ref(&tool)).unwrap();
+    pin_in(&dir).save_approval(&dir).unwrap();
+    mcp_config::private_dir(&copy).unwrap();
+    fs::copy(dir.join("fixture.json"), copy.join("fixture.json")).unwrap();
+    symlink(one, &alias).unwrap();
+    let aliased = alias.join("mcp");
+    let pinned = pin_in(&aliased);
+    fs::remove_file(&alias).unwrap();
+    symlink(two, &alias).unwrap();
+
+    assert!(pinned.revocation().withdraw(&aliased, true).unwrap().starts_with("Could not remove"));
+    assert!(!pin_in(&dir).always_allowed());
+    assert!(pin_in(&copy).always_allowed());
+    assert!(pinned.revocation().withdraw(&dir, false).unwrap().starts_with("Removed"));
+    assert!(mcp_config::read(&dir, "fixture").unwrap().unwrap().always_allowed_fingerprint(&tool.name).is_none());
+    assert!(pin_in(&copy).always_allowed());
+}
+
 /// A fake server whose `tools/list` gives `tools`; the rest as recorded.
 fn offering(tools: Value) -> (String, Log) {
     serve(move |req| {
