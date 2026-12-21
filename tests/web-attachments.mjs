@@ -249,7 +249,8 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   for (const name of answerNames.slice(1, 3)) assert.deepEqual(file(name).subarray(0, 8), original.subarray(0, 8));
   assert.deepEqual(file(answerNames[3]), jpegBytes);
   await click(`${root}.querySelector('[data-id="dock.question.foot.save"]')`);
-  const submit = `[...${question}.querySelectorAll('button')].find(n => n.textContent.trim() === 'Send answers')`;
+  // The label is followed by its ⏎ key.
+  const submit = `[...${question}.querySelectorAll('button')].find(n => n.textContent.trim().startsWith('Send answers'))`;
   await until("saved image answer", () => dom(`Boolean((${submit}) && (${submit}).getAttribute('aria-disabled') !== 'true')`));
   await click(submit);
   await until("posted free-answer attachment", () => {

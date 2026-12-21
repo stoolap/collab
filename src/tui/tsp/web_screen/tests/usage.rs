@@ -115,6 +115,32 @@ fn paper_kite_member_day_scene() {
     }
 }
 
+/// The page sends the day on its own, as it connects and at midnight.
+/// That is not the person in the tab: the tab stays quiet while Tern has
+/// the person, and a hidden tab stays hidden. Their own press counts.
+#[test]
+fn the_day_the_page_sends_is_not_a_press() {
+    let mut app = App::offline(&["cedar", "finch"]);
+    let root = tempfile::tempdir().unwrap();
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, root.path());
+    let initial = paper_kite_frame(&mut browser, &tab, &mut app, Instant::now(), "layer.member-bar");
+    let wire = std::str::from_utf8(&initial).unwrap();
+    let frame: Value = serde_json::from_str(wire.rsplit_once("\x1b_tsp;f;").unwrap().1.strip_suffix("\x1b\\").unwrap()).unwrap();
+    tab.ack(&frame);
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= frame["s"].as_u64().unwrap());
+    tab.event(json!({"ev":"visible", "sf":"s1", "visible":false}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| !b.visible());
+    let now = chrono::Utc::now().timestamp_millis();
+    tab.event(json!({"ev":"action", "sf":"s1", "id":"layer.member-bar", "act":"performance-day",
+        "value":{"yesterday":now - 90_000_000, "today":now - 3_600_000, "tomorrow":now + 82_800_000}}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.member_day.borrow().has_bounds());
+    assert!(browser.quiet(true, None), "the day made the tab look used");
+    assert!(!browser.visible(), "the day showed a hidden tab");
+    tab.event(json!({"ev":"action", "sf":"s1", "id":"layer.member-bar", "act":"open-performance"}));
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.panel == Some((Panel::Spend, 0)));
+    assert!(!browser.quiet(true, None) && browser.visible());
+}
+
 #[test]
 fn paper_kite_usage_chart_tern_scene() {
     let Some(dir) = paper_kite_dir() else { return };

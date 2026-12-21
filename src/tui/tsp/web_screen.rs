@@ -570,10 +570,12 @@ impl Browser {
                         break;
                     }
                     Self::ack(app, &self.surface, &mut self.last_ack);
-                    if frames::shown_by(&input) {
+                    // The page sends the day on its own: not the person's press.
+                    let pressed = frames::shown_by(&input) && !matches!(&*input, Input::Msg(Msg::PerformanceDay(_), _));
+                    if pressed {
                         self.pressed_at = Some(Instant::now());
                     }
-                    if frames::shown_by(&input) && !self.visible {
+                    if pressed && !self.visible {
                         app.surface.hidden_from = None;
                         app.surface.hidden = false;
                         self.visible = true;
