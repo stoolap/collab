@@ -261,6 +261,9 @@ button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus
   display: flex; color: var(--theme-muted); background: var(--page);
 }
 .cb-tool-head[data-notice] :is(.cb-tool-title, .cb-fold-label) { color: var(--theme-muted); font-weight: var(--theme-regular); }
+.cb-tool[data-verdict] .cb-tool-title > strong { color: var(--t1); }
+.cb-tool[data-verdict] .cb-tool-head > .cb-review-state { flex: none; order: 2; margin-inline-start: auto; }
+.cb-tool[data-verdict="merged"] .cb-step-notice { color: var(--theme-purple-on-tint); }
 .cb-step-tool > .cb-tool-body > .cb-button[data-id$=".steps"] {
   color: var(--cb-c-accent); background: none; box-shadow: none; padding-inline: 0 var(--theme-space-6);
 }

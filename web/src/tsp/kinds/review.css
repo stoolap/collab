@@ -15,7 +15,7 @@
   color: var(--theme-muted); background: var(--cb-fill);
   font: var(--theme-semibold) var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans);
 }
-.cb-review-state[data-state="approved"] { color: var(--theme-purple-on-tint); background: var(--theme-task-finished-fill); }
+.cb-review-state:is([data-state="approved"], [data-state="merged"]) { color: var(--theme-purple-on-tint); background: var(--theme-task-finished-fill); }
 .cb-review-state:is([data-state="yours"], [data-state="back"]), .cb-review-target {
   color: var(--theme-warning-on-tint); background: var(--theme-permission-badge-fill);
 }

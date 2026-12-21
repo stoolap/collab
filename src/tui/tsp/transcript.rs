@@ -269,7 +269,14 @@ impl App {
                 _ if !self.settled.contains(&e.post) => Some("collab.step.waits"),
                 _ => None,
             };
-            let s = named_step(i, &title, &note, e.about.actor.as_deref());
+            let mut s = named_step(i, &title, &note, e.about.actor.as_deref());
+            if self.surface.browser && tone == ui::Token::Success {
+                match e.topic.as_str() {
+                    "review" => s = s.prop("reviewState", "approved"),
+                    "merge" => s = s.prop("reviewState", "merged"),
+                    _ => {}
+                }
+            }
             steps.push(match state {
                 Some(role) => s.role(role),
                 None => s,

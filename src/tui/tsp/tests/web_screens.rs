@@ -101,6 +101,9 @@ fn handover_comparison_recording() {
     app.agents[0].dir = app.paths.data.join("worktrees/cedar");
     let human = app.opts.human.clone();
     let save = |app: &mut App, name: &str| {
+        for entry in &mut app.entries {
+            entry.at = "09:05:00".into();
+        }
         for (profile, cols, browser) in [("wide", 168, true), ("narrow", 46, true), ("tern", 168, false)] {
             app.surface.cols = cols;
             app.surface.browser = browser;
@@ -191,6 +194,46 @@ fn handover_comparison_recording() {
     app.panel = Some((Panel::Inbox, 0));
     app.read(Some(folded));
     save(&mut app, "inbox-handover");
+}
+
+fn restored_review_verdicts(dir: &Path) -> App {
+    use crate::runtime::hub::{About, SYSTEM};
+
+    let mut before = App::offline(&["cedar", "finch"]);
+    before.paths.data = dir.into();
+    before
+        .hub
+        .post_about(
+            SYSTEM,
+            "review",
+            "@finch approved task 33 by @cedar (Preview heading): Checked the empty preview.",
+            &About::of("finch", Some(33), Some("review.approve")),
+        )
+        .unwrap();
+    before
+        .hub
+        .post_about(SYSTEM, "merge", "merged collab/cedar into main (ab12cd3..bc13de4): 3 files changed", &About::of("cedar", Some(33), Some("merge.ok")))
+        .unwrap();
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.paths.data = dir.into();
+    app.hub = before.hub.clone();
+    assert!(app.replay());
+    app
+}
+
+#[test]
+fn restored_review_verdicts_keep_web_capsules_out_of_tern() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = restored_review_verdicts(dir.path());
+    let tern = record(&dir.path().join("tern-verdicts"), &mut app);
+    assert!(tern.contains("approved task 33") && tern.contains("merged collab/cedar"));
+    assert!(!tern.contains("reviewState"));
+    app.surface.browser = true;
+    let web = record_view(&dir.path().join("web-verdicts"), SurfaceOptions::inline(), app.view_for_web(None, Instant::now(), &[]));
+    for state in ["approved", "merged"] {
+        assert!(web.contains(&format!("\"reviewState\":\"{state}\"")), "Missing {state}");
+    }
+    assert!(web.contains("collab.step.ok"));
 }
 
 fn stream_redesign_scene() -> (App, Instant) {
@@ -1183,6 +1226,11 @@ fn sdk_web_screen_corpus() {
     let browser = notices::scene();
     let log = record_view(&temp.path().join("browser-notices"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
     save("browser-notices", log, "Saved the export headers");
+    let verdict_dir = tempfile::tempdir().unwrap();
+    let mut browser = restored_review_verdicts(verdict_dir.path());
+    browser.surface.browser = true;
+    let log = record_view(&temp.path().join("browser-review-verdicts"), SurfaceOptions::inline(), browser.view_for_web(None, Instant::now(), &[]));
+    save("browser-review-verdicts", log, "\"reviewState\":\"merged\"");
     for (name, cols) in [("browser-reply", 180), ("browser-reply-phone", 48), ("browser-reply-table", 180)] {
         let mut app = staged("message").unwrap();
         app.tern = true;

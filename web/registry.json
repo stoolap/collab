@@ -48,7 +48,7 @@
     "suggestions": ["items","key","role"],
     "text": ["actions","chatPart","grow","key","lines","role","shrink","spans","status","text","title","tone","truncate","wrap"],
     "toast": ["action","key","label","signal","sub","text","time","tone"],
-    "tool": ["access","actor","age","approved","ask","at","badges","chatPart","collapsed","collapsible","command","confirm","exit","frame","key","meta","name","note","permission","preview","role","status","target","targetKind","title","took"]
+    "tool": ["access","actor","age","approved","ask","at","badges","chatPart","collapsed","collapsible","command","confirm","exit","frame","key","meta","name","note","permission","preview","reviewState","role","status","target","targetKind","title","took"]
   },
   "roles": [
       "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body",

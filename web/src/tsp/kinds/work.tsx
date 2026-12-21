@@ -10,6 +10,7 @@ import { useClipboard } from "./clipboard";
 import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
 import { markdownBlocks } from "./markdown";
+import { ReviewCapsule } from "./review";
 import { useSecondClock } from "./second-clock";
 import { spans } from "./text";
 import { Icon, Keys, pixelMark, toolIcon } from "./symbols";
@@ -179,7 +180,9 @@ function Tool(view: NodeView) {
   const actor = workActor(p.actor);
   const waiting = waitingForPermission(node);
   const notice = p.chatPart === "notice";
-  const step = trail !== undefined || actor !== undefined;
+  const verdict = notice ? pick(p.reviewState, ["approved", "merged"]) : undefined;
+  const merged = verdict === "merged";
+  const step = trail !== undefined || actor !== undefined || verdict !== undefined;
   const lead = trail ?? true;
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled", "ask"]) ?? "pending";
   const live = status === "pending" || status === "running";
@@ -241,7 +244,10 @@ function Tool(view: NodeView) {
   const access = text(p.access) ?? (target === "command" ? "execute" : undefined);
   const counts = work && !preparing && (work.added !== 0 || work.removed !== 0) &&
     <span className="cb-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>;
-  const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")} data-access={step ? access : undefined}>{spans(heading)}</span>;
+  const verdictHead = verdict && typeof heading === "string" && /^(approved task \d+|merged)\b/.exec(heading)?.[0];
+  const title = <span className={classes("cb-tool-title", !!work && "cb-fold-label")} data-access={step ? access : undefined}>
+    {verdictHead && typeof heading === "string" ? <><strong>{verdictHead}</strong>{heading.slice(verdictHead.length)}</> : spans(heading)}
+  </span>;
   const detail = !notice && !intent && <span className={classes("cb-tool-target", target, repeatsCommand && "in-ask", !!work && "cb-fold-detail")}
     title={text(p.href) ?? (step ? command : undefined)}><Target kind={target} value={targetValue} /></span>;
   const label = actor && [text(actor.text), plain(heading), text(targetValue), waiting && "Needs your permission"].filter(Boolean).join(" · ");
@@ -256,7 +262,7 @@ function Tool(view: NodeView) {
   const clock = !(capsule && !live && took === 0) && <Clock
     className={classes("cb-tool-time", !capsule && !live && (took ?? age ?? 1000) < 1000 && "fast")}
     age={age} took={took} live={live} />;
-  return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
+  return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status} data-verdict={verdict}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`,
       step && "cb-step-tool")}
@@ -265,7 +271,7 @@ function Tool(view: NodeView) {
       data-lead={step && lead && actor ? "" : undefined} data-trail={trail !== undefined ? "" : undefined}
       data-solo={step && trail === undefined ? "" : undefined} role={label && !fold.enabled ? "group" : undefined}
       {...!work && fold.head} aria-label={work ? undefined : label}>
-      {step && (notice && (!actor || !lead) ? <span className="cb-step-notice" aria-hidden="true"><Icon name="note" /></span> : <WorkActor actor={actor} lead={lead} />)}
+      {step && (merged || notice && (!actor || !lead) ? <span className="cb-step-notice" aria-hidden="true"><Icon name={merged ? "git-merge" : "note"} /></span> : <WorkActor actor={actor} lead={lead} />)}
       {work ? <button type="button" className="cb-work-line" aria-expanded={work.open} aria-label={label} {...fold.local}>
         {!step && <span className="cb-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={notice ? "note" : toolIcon(p.name)} /></span>}
         {title}{target !== "path" && <>{detail}{counts}</>}
@@ -281,6 +287,7 @@ function Tool(view: NodeView) {
       {!step && status === "ask" && confirm === "card" && <span className="cb-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
       {!notice && <span className="cb-tool-sp" />}
       {p.note !== undefined && <span className="cb-tool-note">{spans(p.note)}</span>}
+      {verdict && <ReviewCapsule state={verdict} />}
       {step ? <>
         {chip && <span className={classes("cb-step-state", exit !== undefined && "cb-tool-exit")} data-tone={chipTone}>{chip}</span>}
         {status === "running" && !chip ? <span className="cb-step-state" data-tone="live"><span className="cb-work-ring" data-running aria-hidden="true" />
@@ -558,7 +565,7 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
 }
 
 export const work = {
-  tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent", "access", "actor",
+  tool: { props: ["name", "title", "target", "targetKind", "meta", "badges", "note", "expired", "exit", "status", "age", "took", "at", "intent", "access", "actor", "reviewState",
     "frame", "collapsible", "collapsed", "preview", "command", "tools", "confirm", "ask", "approved", "permission"], View: (view: NodeView) => {
       const { permission, status } = view.node.props;
       return status === "ask" && view.trail === undefined && object(permission) ? Permission(view, permission) : <Tool {...view} />;

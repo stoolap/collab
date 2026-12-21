@@ -47,6 +47,28 @@ test("a named tool uses its actor mark without duplicating the title prefix", ()
   expect(standalone.node("read").querySelector(".cb-step-head")?.hasAttribute("data-trail")).toBe(false);
 });
 
+test.each([true, false])("review verdicts keep their label and toggle with work folding %s", async foldWork => {
+  const { frame, node } = fixture(folded, undefined, { foldWork });
+  const actor = { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 };
+  const verdict = { actor, chatPart: "notice", role: "collab.step.ok", status: "done", collapsible: true, collapsed: true };
+  frame(2, [
+    ["set", "read", { ...verdict, title: "approved task 33 by @finch", reviewState: "approved" }],
+    ["set", "edit", { ...verdict, title: "merged collab/cedar into main", reviewState: "merged" }],
+  ]);
+  const approved = node("read"), merged = node("edit");
+  expect(approved.querySelector(".cb-review-state")?.textContent).toBe("Approved");
+  expect(approved.querySelector(".cb-tool-title strong")?.textContent).toBe("approved task 33");
+  expect(merged.querySelector(".cb-review-state")?.textContent).toBe("Merged");
+  expect(merged.querySelector(".cb-step-notice svg")).toBeTruthy();
+  expect(merged.querySelector(".cb-step-name")).toBeNull();
+  const head = within(merged).getByRole("button", { name: /^cedar · merged collab\/cedar into main/ });
+  expect(head.getAttribute("aria-expanded")).toBe("false");
+  await userEvent.click(head);
+  expect(head.getAttribute("aria-expanded")).toBe("true");
+  frame(3, [["set", "edit", { reviewState: "unknown" }]]);
+  expect(merged.querySelector(".cb-review-state")).toBeNull();
+});
+
 test("tool heads, previews and the three approval looks use the reported labels", async () => {
   const { sent, node, shadow } = fixture(tool);
   expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["agent", "block", "checklist", "tool"]) } });

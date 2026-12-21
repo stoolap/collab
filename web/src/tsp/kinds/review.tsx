@@ -9,7 +9,7 @@ export const TaskReviewLayout = createContext(false);
 export function ReviewCapsule({ state, reviewer, plan }: { state?: string; reviewer?: string; plan?: boolean }) {
   const label = state === "yours" ? (plan ? "Needs your approval" : "Needs your review")
     : state === "review" ? (reviewer ? `In review · ${reviewer}` : "In review")
-      : state === "approved" ? "Approved" : state === "back" ? "Sent back"
+      : state === "approved" ? "Approved" : state === "merged" ? "Merged" : state === "back" ? "Sent back"
         : state === "cancelled" ? "Cancelled" : state === "replaced" ? "Replaced" : undefined;
   return label && <span className="cb-review-state" data-state={state}>{label}</span>;
 }

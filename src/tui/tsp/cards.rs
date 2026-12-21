@@ -300,7 +300,22 @@ pub(super) fn notice_card(
             .chain(std::iter::once(sha))
             .filter(|f| !f.is_empty())
             .collect();
-        card = card.child(ui::text(ui::span(facts.join(" · ")).style(ui::Token::Dim)).key("facts"));
+        let dim = |text| ui::span(text).style(ui::Token::Dim);
+        let mut counts = summary.rsplitn(3, ' ');
+        let spans = match (counts.next(), counts.next(), counts.next()) {
+            (Some(del), Some(add), Some(files)) if add.starts_with('+') && del.starts_with('−') => {
+                let tail = facts[1..].join(" · ");
+                vec![
+                    dim(format!("{files} ")),
+                    ui::span(add).style(ui::Token::Success),
+                    dim(" ".to_owned()),
+                    ui::span(del).style(ui::Token::Error),
+                    dim(if tail.is_empty() { tail } else { format!(" · {tail}") }),
+                ]
+            }
+            _ => vec![dim(facts.join(" · "))],
+        };
+        card = card.child(ui::text(spans).key("facts"));
     }
     if let Some((path, (blob, w, h))) = shot {
         let image = ui::image().blob(blob.clone()).w(*w).h(*h).path(path.to_owned()).alt("the change on screen");
