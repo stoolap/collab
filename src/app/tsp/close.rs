@@ -144,6 +144,10 @@ impl App {
                     s.render(sf, self.close_log_view(logo.as_ref(), line, &progress, (animate || done).then_some(visible), done, &closing.log_size))
                 })();
                 if let Err(e) = render {
+                    if super::frames::is_gone(&e) {
+                        self.restart = false;
+                        return result.unwrap_or_else(|| closing.wait());
+                    }
                     return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e)));
                 }
                 shown = Some((mask, line, visible));

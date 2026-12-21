@@ -19,6 +19,8 @@ struct Peer {
     input: std::collections::VecDeque<Vec<u8>>,
     output: Vec<Vec<u8>>,
     writes: Vec<u8>,
+    /// An event was given since the last read that found nothing.
+    given: bool,
 }
 
 struct Fake(Rc<RefCell<Peer>>, mpsc::SyncSender<Ev>, Option<(usize, Ev)>);
@@ -31,7 +33,13 @@ impl Terminal for Fake {
 
     fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
         let mut peer = self.0.borrow_mut();
+        // The SDK reads twice in a wake that is late, as on a slow machine:
+        // one event a wake keeps each event's frame its own.
+        if std::mem::take(&mut peer.given) && timeout == Some(Duration::ZERO) {
+            return Ok(None);
+        }
         let Some(next) = peer.input.pop_front() else { return Ok((timeout != Some(Duration::ZERO)).then_some(0)) };
+        peer.given = true;
         let writes = std::mem::take(&mut peer.writes);
         peer.output.push(writes);
         if self.2.as_ref().is_some_and(|(at, _)| *at + 1 == peer.output.len()) {
@@ -112,7 +120,11 @@ fn tern_raw_key_cannot_answer_a_card_held_for_credit() {
     let read = |app: &App, s: &mut Session<Msg>, ack: Option<u64>| {
         let mut bytes = ack.map_or_else(Vec::new, |seq| format!("\x1b_tsp;e;{{\"ev\":\"ack\",\"sf\":\"{surface}\",\"s\":{seq}}}\x1b\\").into_bytes());
         bytes.push(0x19);
-        peer.borrow_mut().input.push_back(bytes);
+        {
+            let mut peer = peer.borrow_mut();
+            peer.input.push_back(bytes);
+            peer.given = false;
+        }
         let Some(Input::Key(key)) = s.next(Some(Duration::ZERO)).unwrap() else { panic!("expected raw key") };
         let seen = frames.seen(&surface).unwrap();
         if let Some(at) = seen.acked_at {
@@ -142,6 +154,20 @@ fn tern_raw_key_cannot_answer_a_card_held_for_credit() {
     assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
     app.tern_key_at(key, ack + Duration::from_millis(300));
     assert_eq!(second.try_recv(), Ok(Approval::Once));
+}
+
+/// A pane can close with inputs before it in the same read: they are
+/// handled, and the loop ends as at any other close.
+#[test]
+fn a_pane_that_closes_in_the_read_of_another_input_is_no_error() {
+    let gone = "\x1b_tsp;e;{\"ev\":\"gone\",\"sf\":\"s1\",\"ids\":[\"s1\"]}\x1b\\";
+    let mut app = conversation();
+    run(&mut app, false, vec![serde_json::json!(format!("a{gone}"))]);
+    assert!(!app.quit);
+    // Ctrl+D twice closes Collab: its closing screen has no pane either
+    let mut app = conversation();
+    run(&mut app, false, vec![serde_json::json!(format!("\u{4}\u{4}{gone}"))]);
+    assert!(app.quit && app.close_screen.confirmed && !app.restart);
 }
 
 #[test]

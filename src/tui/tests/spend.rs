@@ -173,14 +173,19 @@ fn mute_codex(dir: &std::path::Path) -> (String, std::path::PathBuf) {
     (mute.display().to_string(), pids)
 }
 
-/// The pids `mute_codex` wrote, once the first is there.
+/// The pids `mute_codex` wrote, once the first is there whole: the shell
+/// makes the file before it writes the line.
 #[cfg(unix)]
 fn started(pids: &std::path::Path) -> Vec<String> {
     let until = Instant::now() + Duration::from_secs(10);
-    while !pids.exists() && Instant::now() < until {
+    loop {
+        let text = std::fs::read_to_string(pids).unwrap_or_default();
+        if text.ends_with('\n') {
+            return text.lines().map(str::to_owned).collect();
+        }
+        assert!(Instant::now() < until, "the fake codex did not start");
         thread::sleep(Duration::from_millis(10));
     }
-    std::fs::read_to_string(pids).unwrap().lines().map(str::to_owned).collect()
 }
 
 /// Whether `pid` is gone and reaped: `kill -0` still finds a zombie.

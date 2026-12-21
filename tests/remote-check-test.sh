@@ -5,7 +5,7 @@ set -euo pipefail
 checker=$(realpath "$(dirname "$0")/remote-check.sh")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export TMPDIR="$tmp/remote" COLLAB_SCRATCH="$tmp/out" PATH="$tmp/bin:$PATH"
+export TMPDIR="$tmp/remote" REMOTE_CHECK_TMP="$tmp/remote" COLLAB_SCRATCH="$tmp/out" PATH="$tmp/bin:$PATH"
 mkdir "$tmp/bin" "$tmp/remote" "$tmp/out" "$tmp/repo"
 cat >"$tmp/bin/ssh" <<'EOF'
 #!/usr/bin/env bash

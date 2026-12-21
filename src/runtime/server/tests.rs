@@ -1611,31 +1611,37 @@ fn an_own_read_whose_reply_is_not_written_stays_unread() {
         }
         let sock = ipc::connect(&paths.sock).unwrap();
         ipc::read_timeout(&sock, Some(Duration::from_secs(5))).unwrap();
-        let mut send = ipc::clone(&sock).unwrap();
-        writeln!(send, "collab-hello ann managed").unwrap();
-        writeln!(send, "{}", json!({"jsonrpc":"2.0", "id":0, "method":"ping"})).unwrap();
-        let mut recv = BufReader::new(sock);
+        writeln!(&sock, "collab-hello ann managed").unwrap();
+        writeln!(&sock, "{}", json!({"jsonrpc":"2.0", "id":0, "method":"ping"})).unwrap();
+        let mut sock = BufReader::new(sock);
         let mut line = String::new();
-        recv.read_line(&mut line).unwrap();
+        sock.read_line(&mut line).unwrap();
         assert!(line.contains(r#""id":0"#), "{line}");
-        (send, recv)
+        sock
     };
     let read = json!({"jsonrpc":"2.0", "id":1, "method":"tools/call", "params":{"name":"read", "arguments":{}}});
-    let reply = |(mut send, mut recv): (Stream, BufReader<Stream>)| {
-        writeln!(send, "{read}").unwrap();
+    let reply = |mut sock: BufReader<Stream>| {
+        writeln!(sock.get_ref(), "{read}").unwrap();
         let mut line = String::new();
-        recv.read_line(&mut line).unwrap();
+        sock.read_line(&mut line).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         v["result"]["content"][0]["text"].as_str().unwrap().to_owned()
     };
     hub.post("bob", "say", "@ann first").unwrap();
     // the connection closes before collab writes the reply: the read
-    // waits for the hub's lock, held here until the close
-    let (mut send, recv) = connect();
+    // waits for the hub's lock, held here until the close. A drop closes a
+    // named pipe at once only when it has no clone and is flushed: else
+    // another thread closes it later, and the reply can still be written.
+    let sock = connect();
     let line = read.to_string();
     hub.read(move |_| {
-        writeln!(send, "{line}").unwrap();
-        drop((send, recv));
+        writeln!(sock.get_ref(), "{line}").unwrap();
+        #[cfg(windows)]
+        {
+            let Stream::NamedPipe(pipe) = sock.get_ref();
+            pipe.inner().flush().unwrap();
+        }
+        drop(sock);
     });
     let text = reply(connect());
     assert!(text.contains("@ann first"), "{text}");

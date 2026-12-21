@@ -101,7 +101,7 @@ impl<'a> StartScreen<'a> {
     pub(in crate::app) fn render(&mut self, view: impl FnOnce(&Head) -> View<Msg>, field: Option<&'static str>) -> io::Result<()> {
         let drawn = self.draw(view, field);
         match &mut self.host {
-            Host::Tern(_) => drawn.map_err(io::Error::other),
+            Host::Tern(_) => super::super::frames::drawn(drawn),
             Host::Page(page) => {
                 // a page that takes no frame is gone
                 if drawn.is_err() {

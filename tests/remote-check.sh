@@ -249,8 +249,9 @@ New-Item -Type Directory -Path \$dir | Out-Null
 else
     lock=$(on_host 'busy=$(pgrep -x "cargo|rustc|cargo-nextest|clippy-driver" | tr "\n" " ")
 if [ -n "$busy" ]; then echo "busy: cargo runs there (pid ${busy% })"; exit; fi
-dir=${TMPDIR:-/tmp}; dir=${dir%/}/collab-check
-if ! mkdir "$dir" 2>/dev/null; then
+# not in $TMPDIR: under the long one of macOS a test'"'"'s socket path is too long
+dir=${REMOTE_CHECK_TMP:-/tmp}/collab-check
+if ! mkdir -m 700 "$dir" 2>/dev/null; then
     echo "busy: $dir exists since $(ls -ld "$dir" | awk "{print \$6, \$7, \$8}"); another check runs, or a killed one left it"; exit
 fi
 echo "dir: $dir"') || lock='busy: ssh failed'

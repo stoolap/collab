@@ -1,3 +1,6 @@
+// The fixture home is /homes/u, not /home/u: macOS mounts /home on demand,
+// and there each look at a path under it takes about 25 ms.
+
 use super::*;
 
 #[test]
@@ -166,9 +169,9 @@ fn looking_up_a_command_does_not_run_it() {
 
 #[test]
 fn known_reads_pass_in_a_protected_directory() {
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("worktrees/alice");
-    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/home/u")), command);
+    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/homes/u")), command);
     for command in [
         "which python3",
         "date -u +%s",
@@ -297,9 +300,9 @@ fn known_reads_pass_in_a_protected_directory() {
 
 #[test]
 fn awk_comparisons_in_a_protected_checkout_only_filter_lines() {
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("main");
-    let check = |command| redirected(data, Some("alice"), &cwd, Some(Path::new("/home/u")), command);
+    let check = |command| redirected(data, Some("alice"), &cwd, Some(Path::new("/homes/u")), command);
     for command in ["grep -n '' src/tui/panels.rs | awk -F: '$1>=850 && $1<=885' | wc -l", "awk '$2 > -10 && $2 < 20' input"] {
         assert_eq!(check(command), None, "{command}");
         assert!(reads_only(command), "{command}");
@@ -428,9 +431,9 @@ fn read_check_cost() {
 
 #[test]
 fn a_patch_check_the_manual_the_board_and_process_lists_are_reads() {
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("worktrees/alice");
-    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/home/u")), command);
+    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/homes/u")), command);
     // each read beside the form of it that writes or runs something else
     for (read, other) in [
         ("git apply --check /tmp/fix.patch", "git apply --check --apply /tmp/fix.patch"),
@@ -536,7 +539,7 @@ fn side_effect_options_are_not_reads() {
     {
         assert!(reads_only(command), "{command}");
     }
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("worktrees/alice");
     let check = |command| redirected(data, Some("alice"), &cwd, None, command);
     assert!(check("git -c color.ui=false -C ../bob status").is_some_and(|why| why.contains("-c")));
@@ -604,7 +607,7 @@ fn each_provider_keeps_one_refusal_a_call_and_none_for_an_allowed_one() {
     };
     run("git status");
     assert!(kept(data).is_empty());
-    let credential = format!("cat {}/key", data.join("env").display());
+    let credential = format!("cat '{}'", data.join("env").join("key").display());
     for (command, rule) in [("npm publish", GROUP_RULE), ("TOKEN=hunter2 sed -i s/a/b/ f", "in-place"), (&credential, "credential")] {
         let _ = std::fs::remove_dir_all(data.join(crate::store::refusals::DIR));
         run(command);
@@ -1175,9 +1178,9 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
 
 #[test]
 fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c);
     for c in [
         "cat >> src/x.rs <<EOF\nfn x() {}\nEOF",
         "echo x > a.txt",
@@ -1186,12 +1189,12 @@ fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
         "cargo test 2> err.log",
         "make &> build.log",
         "cd src && ls; echo y >| ../b.txt",
-        "echo x > /home/u/.collab/p/1/worktrees/bob/c",
+        "echo x > /homes/u/.collab/p/1/worktrees/bob/c",
         "echo x > ../../check",
         "cat <<'EOF' > notes.md\na > b\nEOF",
         // a cd moves where a relative path is, into the tree too
-        "cd /tmp && cd /home/u/.collab/p/1/worktrees/bob/src && echo x > a.rs",
-        "cd $HOME; echo x > /home/u/.collab/p/1/worktrees/bob/a",
+        "cd /tmp && cd /homes/u/.collab/p/1/worktrees/bob/src && echo x > a.rs",
+        "cd $HOME; echo x > /homes/u/.collab/p/1/worktrees/bob/a",
         "ls # a > b\necho y > c",
         // a shell's or eval's command, and tee past sudo or command
         "bash -c 'echo x > src/a.rs'",
@@ -1228,7 +1231,7 @@ fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
     }
     // a cp or mv into collab's files or another member's tree, however
     // it names the target; into its own tree or out of the data it goes on
-    for c in ["cp /tmp/r ../../rules", "mv x ../alice/src/a.rs", "cp -t ../../ x", "cp --target-directory=../alice a", "sudo cp a /home/u/.collab/p/1/check"] {
+    for c in ["cp /tmp/r ../../rules", "mv x ../alice/src/a.rs", "cp -t ../../ x", "cp --target-directory=../alice a", "sudo cp a /homes/u/.collab/p/1/check"] {
         assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
     }
     for c in ["cp /tmp/a src/a.rs", "mv a b", "cp a /tmp/b", "cp ../../check /tmp/c", "git mv a b"] {
@@ -1291,9 +1294,9 @@ fn a_substitution_s_command_is_judged_in_double_quotes_and_backticks() {
 #[test]
 fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
     // commands an older rule set let through
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c);
     for c in [
         "rm ../../rules",
         "rm -rf ../../db",
@@ -1472,9 +1475,9 @@ fn the_reads_the_refusals_audit_found_refused_run() {
 #[test]
 fn home_and_variables_are_put_in_before_a_path_is_judged() {
     // ~ and $HOME, the natural spelling, got through
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c);
     for c in [
         "rm ~/.collab/p/1/rules",
         "echo x > ~/.collab/p/1/check",
@@ -1511,7 +1514,7 @@ fn home_and_variables_are_put_in_before_a_path_is_judged() {
         "python3 ../alice/x.py",
         "python3 - /tmp/x ../alice/a.rs <<'PY'\nprint(1)\nPY",
         "python3 -c'print(1)' /tmp/x ../alice/a.rs",
-        "python3 /tmp/../home/u/.collab/p/1/worktrees/alice/x.py",
+        "python3 /tmp/../homes/u/.collab/p/1/worktrees/alice/x.py",
     ] {
         assert!(said(c).is_some(), "{c}");
     }
@@ -1568,9 +1571,9 @@ fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
     ] {
         assert!(runs(c, 0).is_some(), "{c}");
     }
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c);
     for c in ["tac ../alice/a.log", "column -t ../alice/a.tsv", "fd rs ../alice", "bat ../alice/src/a.rs", "tr a b < ../alice/a.txt"] {
         assert_eq!(said(c), None, "{c}");
     }
@@ -1583,9 +1586,9 @@ fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
 #[test]
 fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
     // commands an older rule set let through
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c);
     for c in [
         "rm -rf ~/.collab",
         "rm -rf ~",
@@ -1622,11 +1625,14 @@ fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
     }
 }
 
+// Not on Windows: Git Bash's /tmp is a folder of its own, and the rule looks
+// in C:\tmp. It does not find the clone and refuses it as any other.
+#[cfg(unix)]
 #[test]
 fn a_standalone_scratch_clone_moves_its_own_main() {
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), c);
     let tmp = tempfile::tempdir_in("/tmp").unwrap();
     let root = tmp.path();
     let init = |dir: &str| assert!(std::process::Command::new("git").args(["init", "-q"]).arg(root.join(dir)).status().unwrap().success());
@@ -1639,11 +1645,8 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     std::fs::write(root.join("linked/.git"), "gitdir: /elsewhere\n").unwrap();
     std::fs::create_dir_all(root.join("empty/.git")).unwrap();
     // a .git that links to a real repository's: it can lead anywhere
-    #[cfg(unix)]
-    {
-        std::fs::create_dir_all(root.join("link")).unwrap();
-        std::os::unix::fs::symlink(root.join("alone/.git"), root.join("link/.git")).unwrap();
-    }
+    std::fs::create_dir_all(root.join("link")).unwrap();
+    std::os::unix::fs::symlink(root.join("alone/.git"), root.join("link/.git")).unwrap();
     let r = root.display();
     for c in
         [format!("git -C {r}/alone checkout -q -B main"), format!("git -C '{r}/alone' branch -f main HEAD"), format!("git -C {r}/alone switch -C collab/alice")]
@@ -1663,7 +1666,7 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
         "git -C $UNSET_IN_ANY_TEST checkout -B main".to_owned(),
         // only a literal path: a variable may be plain text to the shell
         format!("D={r}/alone; git -C \"$D\" checkout -B main"),
-        "git -C /home/u/.collab/p/1/main checkout -B main".to_owned(),
+        "git -C /homes/u/.collab/p/1/main checkout -B main".to_owned(),
     ] {
         assert!(said(&c).is_some(), "{c}");
     }
@@ -1704,9 +1707,9 @@ fn git_bash_s_drive_and_userprofile_reach_the_data() {
 /// are held as a shell's are, once their \ and $env: are read.
 #[test]
 fn powershell_s_own_commands_are_held_as_a_shell_s() {
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), &powershell(c));
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/homes/u")), &powershell(c));
     // collab's data and another's tree: only a read runs
     for c in [
         r"Remove-Item ..\..\rules",
@@ -1790,30 +1793,30 @@ fn a_junction_in_its_own_tree_opens_nothing_past_it() {
 
 #[test]
 fn a_member_edits_only_its_own_worktree_of_collab_s_data() {
-    let data = Path::new("/home/u/.collab/p/1");
-    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let data = Path::new("/homes/u/.collab/p/1");
+    let cwd = Path::new("/homes/u/.collab/p/1/worktrees/bob");
     let bob = Some("bob");
     let edit = |p: &str| closed(data, bob, cwd, "Edit", &json!({ "file_path": p }));
     // collab's own files, however the path is written, and another's tree
-    for p in ["../../check", "/home/u/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a", "../../main/src/a.rs"] {
+    for p in ["../../check", "/homes/u/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a", "../../main/src/a.rs"] {
         assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
     }
     assert!(closed(data, bob, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
     assert!(closed(data, bob, cwd, "Write", &json!({ "file_path": "../../check" })).is_some());
     // its own tree, and what is outside the data, go on; so do other tools
-    for p in ["src/a.rs", "/home/u/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
+    for p in ["src/a.rs", "/homes/u/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
         assert_eq!(edit(p), None, "{p}");
     }
     assert_eq!(closed(data, bob, cwd, "Read", &json!({ "file_path": "../../check" })), None);
     // its own tree is the one its name gives, not the one it stands in
-    let in_alice = Path::new("/home/u/.collab/p/1/worktrees/alice");
+    let in_alice = Path::new("/homes/u/.collab/p/1/worktrees/alice");
     assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "src/a.rs" })).is_some());
     assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "../bob/a.rs" })).is_none());
     // with no name, an older collab's hook, the tree it stands in
     assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "src/a.rs" })).is_none());
     assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "../../check" })).is_some());
     // a member working in the project itself has no tree in the data
-    assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/home/u/.collab/p/1/check" })).is_some());
+    assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/homes/u/.collab/p/1/check" })).is_some());
     // through the hook, with no rules file: the database is refused
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("worktrees/bob");
@@ -1990,9 +1993,9 @@ fn repository_trust_records_are_hidden_from_member_tools() {
 
 #[test]
 fn a_write_whose_target_this_cannot_tell_is_refused() {
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/home/u")), c);
+    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/homes/u")), c);
     for c in [
         "echo x >> $PWD/../../allowed",
         "echo x >> \"${PWD}\"/../../allowed",
@@ -2030,10 +2033,11 @@ fn a_write_whose_target_this_cannot_tell_is_refused() {
 
 #[test]
 fn a_subshell_s_cd_ends_with_the_subshell() {
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/home/u")), c);
-    let bob = cwd.display();
+    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/homes/u")), c);
+    // written with / on Windows too: the shell drops an unquoted \
+    let bob = "/homes/u/.collab/p/1/worktrees/bob";
     // the recorded case: the pipeline's redirect is in scratch, where the
     // subshell came from
     for c in [
@@ -2049,7 +2053,7 @@ fn a_subshell_s_cd_ends_with_the_subshell() {
         // the parent is the worktree, or main
         "(cd /tmp/collab-rules-dir; printf x) | cat > a.txt".to_owned(),
         "(cd /tmp/collab-rules-dir); printf x > a.txt".to_owned(),
-        "cd /home/u/.collab/p/1/main; (cd /tmp/collab-rules-dir; printf x) | cat > out.txt".to_owned(),
+        "cd /homes/u/.collab/p/1/main; (cd /tmp/collab-rules-dir; printf x) | cat > out.txt".to_owned(),
         format!("cd /tmp/collab-rules-dir; (cd /tmp; (cd {bob}); printf x > {bob}/a.txt)"),
     ] {
         assert!(said(&c).is_some(), "{c}");
@@ -2058,9 +2062,9 @@ fn a_subshell_s_cd_ends_with_the_subshell() {
 
 #[test]
 fn oldpwd_is_the_hook_s_own_until_a_cd_makes_it_the_command_s() {
-    let data = Path::new("/home/u/.collab/p/1");
+    let data = Path::new("/homes/u/.collab/p/1");
     let cwd = data.join("worktrees/bob");
-    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/home/u")), c);
+    let said = |c: &str| redirected(data, Some("bob"), &cwd, Some(Path::new("/homes/u")), c);
     // SAFETY: nextest runs each test in its own process
     unsafe { std::env::set_var("OLDPWD", "/tmp/old") };
     // /tmp/old/../x is /tmp/x: a path, not an unknown one

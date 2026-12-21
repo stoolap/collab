@@ -239,6 +239,21 @@ pub(in crate::app) fn notice(status: &str) {
     }
 }
 
+/// Whether `error` says only that the surface or the terminal has gone.
+pub(in crate::app) fn is_gone(error: &tern_sdk::Error) -> bool {
+    matches!(error, tern_sdk::Error::SurfaceClosed(_) | tern_sdk::Error::InputClosed)
+}
+
+/// The result of a draw. The session closes a surface as it reads `gone`,
+/// also when an input read with it is still to be handled: a draw between
+/// the two is no error, as the session's next inputs end the loop.
+pub(in crate::app) fn drawn(result: Result<(), tern_sdk::Error>) -> io::Result<()> {
+    match result {
+        Err(e) if !is_gone(&e) => Err(io::Error::other(e)),
+        _ => Ok(()),
+    }
+}
+
 /// The wall clock for a log line.
 fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()

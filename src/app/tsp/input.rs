@@ -1149,7 +1149,7 @@ impl App {
                 let before = self.surface.wire.seen(&surface);
                 watch.rendering(before);
                 let view = if visible { self.local_tern_view(before, now) } else { self.hidden_view(hidden_question, before, now) };
-                s.render(*sf, view).map_err(io::Error::other)?;
+                super::frames::drawn(s.render(*sf, view))?;
                 let after = self.surface.wire.seen(&surface);
                 if visible {
                     // A render with no credits may still be in the SDK's queue.
@@ -1179,11 +1179,11 @@ impl App {
                         caret = Some(REPLY);
                     }
                     if let Some(target) = inbox.or_else(|| reveal.take().and_then(|serial| self.reveal_target(serial))) {
-                        s.reveal(*sf, &target, RevealAt::Start).map_err(io::Error::other)?;
+                        super::frames::drawn(s.reveal(*sf, &target, RevealAt::Start))?;
                     }
                     if let Some(id) = caret.take() {
                         self.surface.check_keys = id == CHECK_FIELD;
-                        s.focus(*sf, Some(&self.focus_node(id))).map_err(io::Error::other)?;
+                        super::frames::drawn(s.focus(*sf, Some(&self.focus_node(id))))?;
                     }
                 }
             } else if !visible {
@@ -1319,7 +1319,7 @@ impl App {
                         s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
                     }
                     if let (Some((target, by)), Some((s, sf))) = (fx.scroll, &mut tern) {
-                        s.scroll(*sf, &target, by).map_err(io::Error::other)?;
+                        super::frames::drawn(s.scroll(*sf, &target, by))?;
                     }
                     reveal = fx.reveal.or(reveal);
                     caret = fx.caret.or(caret);
