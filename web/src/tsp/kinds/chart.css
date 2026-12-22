@@ -77,7 +77,6 @@
 [data-role="collab.view.context-legend"]:where([data-filtered="true"]) > button:where([aria-pressed="false"]) { background: none; color: var(--theme-faint); }
 [data-role="collab.view.context-legend"][data-filtered="true"] > button[aria-pressed="false"]::before { background: color-mix(in srgb, var(--sc) 45%, transparent); }
 [data-role="collab.view.context-legend"] > button:hover { background: var(--theme-hover-fill); }
-[data-role="collab.view.context-legend"] > button:focus-visible { outline: 1px solid var(--cb-c-accent); outline-offset: var(--theme-space-2); }
 
 /* Points, lines and chips look up the same color, including when other series are hidden. */
 [data-context-color="chart-1"] { --sc: var(--theme-chart-blue); }

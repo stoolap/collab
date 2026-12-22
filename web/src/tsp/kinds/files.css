@@ -7,7 +7,6 @@
 }
 .cb-file-card button:hover { background: var(--theme-hover-fill); }
 .cb-file-card button:active { background: var(--theme-press-fill); }
-.cb-file-card button:focus-visible { outline: 2px solid var(--cb-c-accent); outline-offset: -2px; }
 .cb-file-card .cb-ov-end button {
   display: grid; place-items: center; width: var(--theme-changes-control); height: var(--theme-changes-control);
   padding: 0;

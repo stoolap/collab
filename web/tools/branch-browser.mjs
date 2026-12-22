@@ -81,7 +81,8 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   await resize(390);
   await apply(3, ["set", "branch.split", { dir: "col", min: ["5lines", "3lines"] }]);
   const narrow = await bounds();
-  assert.ok(narrow.list.bottom <= narrow.detail.top && Math.abs(narrow.detail.width - narrow.list.width) <= 2 && narrow.detail.width > narrow.split.width * 0.9,
+  // The diff's scroll area starts 4 px earlier, to hold a focus ring.
+  assert.ok(narrow.list.bottom <= narrow.detail.top && Math.abs(narrow.detail.width - narrow.list.width) <= 4&& narrow.detail.width > narrow.split.width * 0.9,
     `narrow layout puts the diff below at full width: ${JSON.stringify(narrow)}`);
   const narrowEdges = await edges();
   assert.ok(narrowEdges.escs === 1 && narrowEdges.inHead && narrowEdges.frame === "0px 0px" && narrowEdges.grips === 1,

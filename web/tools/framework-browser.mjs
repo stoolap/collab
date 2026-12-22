@@ -19,7 +19,7 @@ import { verifyFileOrigins } from "./file-origin-browser.mjs";
 import { verifyInboxSearch, verifyInboxSearchKeys, verifyWebKitInboxGeometry } from "./inbox-search-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
-import { verifyActivityEnd, verifyClosingNotes, verifyReviewCards, verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
+import { verifyActivityEnd, verifyClosingNotes, verifyFoldedLink, verifyReviewCards, verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout, verifyWelcomeNotice } from "./layout-browser.mjs";
 import { verifySignalCards } from "./notice-browser.mjs";
 import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
@@ -31,6 +31,7 @@ import { pageFault } from "./page-faults.mjs";
 import { verifyQuestionCard } from "./question-browser.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
+import { verifyFocusRings } from "./ring-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
@@ -287,13 +288,17 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
-    if (run("layout")) await verifyTaskProgress(ctx, gestures);
+    if (run("layout")) {
+      await verifyTaskProgress(ctx, gestures);
+      await verifyFoldedLink(ctx);
+    }
     if (run("styles")) await verifyInboxSearchKeys(ctx, gestures);
     if (run("layout")) await verifySignalCards(ctx, gestures);
     if (run("layout") || run("files")) await verifyProjectFiles(ctx, gestures);
     if (run("styles")) {
       await verifyRichSpans(ctx);
       await verifyCursors(ctx);
+      await verifyFocusRings(ctx);
     }
     if (run("recordings")) await capturePreview(ctx, gestures);
     if (run("layout")) {

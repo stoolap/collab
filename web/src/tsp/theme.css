@@ -247,6 +247,7 @@
   --theme-cache-cold: light-dark(#0969da, #4493f8);
   --theme-brand: #00b4ff;
   --theme-accent: light-dark(#0073a3, var(--theme-brand));
+  --theme-focus-ring: var(--theme-accent);
   --theme-accent-fill: #0073a3;
   --theme-on-accent: #ffffff;
   /* The key hint stays above 4.5:1 on the filled button in both themes. */
@@ -388,6 +389,11 @@
     --theme-system-button-face: ButtonFace;
   }
 }
+
+/* The one keyboard focus ring. The gap keeps it visible on an accent fill, which has the ring's color in the light theme.
+   The scroll margin brings the whole ring into view, not only the control.
+   A control with no fill of its own in an area that clips takes `outline-offset: -2px` in its kind's sheet. */
+:focus-visible { outline: 2px solid var(--theme-focus-ring); outline-offset: 2px; scroll-margin: 4px; }
 
 /* Tern's avatar colors: the seed's hue (seedHue) in one bright two-hue gradient, the same in both themes.
    faceStyle shifts both stops (--av-l) and picks the ink (--av-ink) so the initials keep 4.5:1. */

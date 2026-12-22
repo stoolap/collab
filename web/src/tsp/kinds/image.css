@@ -4,9 +4,9 @@
   display: block; width: min(var(--img-w, 100%), calc(var(--img-max-h, 100000px) * var(--img-ratio, 1))); max-width: 100%;
   height: auto; aspect-ratio: var(--img-ratio, auto); object-fit: inherit; image-rendering: inherit; border-radius: var(--theme-radius-small);
 }
+.cb-image.cb-zoom { content-visibility: visible; } /* `auto` would cut the focus ring at the image. */
 .cb-img-open { border: 0; padding: 0; background: none; color: inherit; cursor: zoom-in; }
 .cb-img-open > :is(img, svg), .cb-img-photo > :is(img, svg) { display: block; width: 100%; height: 100%; object-fit: contain; }
-.cb-img-open:focus-visible, .cb-img-preview button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
 .cb-img-frame { box-shadow: inset 0 0 0 1px var(--theme-line); }
 .cb-image > .cb-img-card {
   display: flex; align-items: center; gap: var(--theme-space-6); width: fit-content; max-width: 100%;

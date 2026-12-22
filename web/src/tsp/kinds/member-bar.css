@@ -95,7 +95,7 @@
 }
 .cb-member-row { position: relative; display: flex; width: max-content; max-width: none; gap: var(--theme-space-4); padding: var(--theme-space-2); }
 .cb-member-bar button { border: 0; cursor: pointer; background: transparent; color: inherit; }
-.cb-member-bar button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.cb-member-bar button:focus-visible { outline-offset: -2px; }
 .cb-member-bar :is(.cb-member-capsule, .cb-member-detail, .cb-member-edge-mark) { --member-ink: var(--theme-muted); }
 .cb-member-bar [data-status="running"] { --member-ink: var(--theme-accent); }
 .cb-member-bar :is([data-waiting], [data-severity="waiting"]) { --member-ink: var(--theme-warning); }
@@ -132,7 +132,6 @@
   border: 0; border-radius: var(--theme-radius-small); background: none; font: inherit; color: var(--cb-ink-link);
 }
 .cb-member-bar .cb-card-link:hover { background: var(--theme-hover-fill); text-decoration: none; --cb-link-line: transparent; }
-.cb-member-bar .cb-card-link:focus-visible { outline: 2px solid var(--theme-accent-on-tint); outline-offset: -2px; }
 .cb-member-capsule:is([data-waiting], [data-status="failed"]) .cb-member-avatar::after {
   content: ""; position: absolute; inset: calc(-1 * var(--theme-space-2)) calc(-1 * var(--theme-space-2)) auto auto;
   width: var(--theme-space-5); height: var(--theme-space-5); background: var(--member-ink); box-shadow: 0 0 0 1px var(--theme-page);
@@ -306,7 +305,6 @@
 .cb-member-sheet :is(.cb-member-detail-section, .cb-member-detail-foot) { border: 0; }
 .cb-member-sheet .cb-member-actions button { border: 0; background: transparent; cursor: pointer; }
 .cb-member-sheet .cb-member-actions button:hover { background: var(--theme-hover-fill); }
-.cb-member-sheet .cb-member-actions button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .cb-member-sheet .cb-member-actions button:last-child { margin-inline-start: var(--theme-space-8); }
 .cb-member-sheet .cb-member-activity {
   margin: 0; padding: var(--theme-space-8) var(--theme-space-14) 0;

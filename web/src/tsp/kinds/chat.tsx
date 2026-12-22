@@ -1,6 +1,7 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { object, type Node } from "../../engine";
 import { classes, localButton, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
+import { revealFocus } from "../effects";
 import { composerPart } from "../parts";
 import { useClipboard } from "./clipboard";
 import { clipLines, sameClip, type Clip } from "./layout";
@@ -55,7 +56,7 @@ function ClosingNote({ children }: { children: ReactNode }) {
   }, []);
   useLayoutEffect(() => {
     if (!open) return;
-    reveal.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (reveal.current) revealFocus(reveal.current);
     reveal.current = null;
   }, [open]);
   const hidden = clip?.hidden ?? 0;

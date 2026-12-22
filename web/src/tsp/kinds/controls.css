@@ -14,7 +14,7 @@
   color: var(--theme-faint); font: inherit;
 }
 .cb-icon-action:is(:hover, :focus-visible) { background: var(--icon-action-hover, var(--theme-hover-fill)); color: var(--theme-text); }
-.cb-icon-action:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.cb-icon-action:focus-visible { outline-offset: -2px; }
 .cb-icon-action .ico { width: var(--theme-icon-action-glyph); height: var(--theme-icon-action-glyph); }
 @media (hover: none) {
   .cb-icon-action { inline-size: var(--theme-icon-action-touch-size); block-size: var(--theme-icon-action-touch-size); }
@@ -104,6 +104,11 @@
 .cb-buttons[data-variant="toolbar"] > .cb-button:hover:where(:not(:disabled, [aria-disabled="true"])) { background: var(--theme-hover-fill); }
 .cb-buttons[data-variant="toolbar"] > .cb-button.on { color: var(--theme-accent-on-tint); background: color-mix(in srgb, var(--cb-c-accent) 14%, transparent); }
 .cb-buttons[data-variant="toolbar"] > .cb-button.disabled { opacity: .4; }
+/* A disabled button that keeps the focus dims its paint, not its ring. A decision card's buttons have their own paint. */
+.cb-surface .cb-button[aria-disabled="true"]:focus-visible:not(.cb-decision-card *) { opacity: 1; color: var(--theme-faint); }
+.cb-surface .cb-button[data-variant="primary"][aria-disabled="true"]:focus-visible:not(.cb-decision-card *) {
+  color: var(--theme-on-accent); background: color-mix(in srgb, var(--cb-c-accent-fill) 45%, transparent);
+}
 
 .cb-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .cb-list-scroll { min-height: 0; }

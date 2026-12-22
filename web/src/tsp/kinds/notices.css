@@ -52,7 +52,7 @@
 }
 .cb-notice-open { position: absolute; inset: 0; }
 .cb-notice-open:hover { background: color-mix(in srgb, var(--theme-text) var(--theme-hover-strength), transparent); }
-.cb-notice-open:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -3px; border-radius: inherit; }
+.cb-notice-open:focus-visible { outline-offset: -2px; border-radius: inherit; } /* It covers the card, inside the card's edge. */
 .cb-notice-dismiss {
   display: grid; position: absolute; inset: var(--theme-space-7) var(--theme-space-9) auto auto; place-items: center;
   width: 22px; height: 22px; border-radius: var(--theme-radius-small); opacity: 0; pointer-events: none;
@@ -60,7 +60,6 @@
 .cb-notice:is(:hover, :focus-within) .cb-notice-dismiss { opacity: 1; pointer-events: auto; }
 .cb-notice:is(:hover, :focus-within) .cb-notice-time { visibility: hidden; }
 .cb-notice-dismiss:is(:hover, :focus-visible) { color: var(--theme-text); background: var(--theme-hover-fill); }
-.cb-notice-dismiss:focus-visible { outline: 2px solid var(--theme-accent); }
 .cb-notice-more {
   padding: var(--theme-space-3) var(--theme-space-10); border: 1px solid var(--theme-line); border-radius: var(--theme-radius-round);
   color: var(--theme-muted); background: var(--theme-panel); font: var(--theme-inbox-chip-size)/var(--theme-notice-pill-line) var(--theme-mono); pointer-events: auto;

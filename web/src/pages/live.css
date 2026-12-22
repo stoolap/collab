@@ -159,7 +159,6 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
   background: var(--theme-accent-fill);
   cursor: pointer;
 }
-#connection-reload:focus-visible, #offer button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #notice, #offer {
   position: fixed;
   inset: auto var(--theme-connection-gutter) var(--theme-connection-gutter) auto;

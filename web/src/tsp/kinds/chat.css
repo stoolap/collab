@@ -68,6 +68,7 @@
 :where(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) {
   --decision-ink: var(--theme-plan-approval-ink); --decision-fill: var(--theme-plan-approval-band);
   --decision-primary-fill: var(--theme-plan-approval-ink); --decision-primary-ink: var(--theme-white);
+  --theme-focus-ring: var(--decision-ink); /* The dark theme's accent cannot be seen on the yellow band. */
 }
 :is(.cb-msg-body > .cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) {
   flex-wrap: wrap; gap: var(--theme-space-6) var(--theme-space-8);
@@ -92,7 +93,6 @@
 :is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button:is(:hover, :active):where(:not(:disabled, [aria-disabled="true"])) {
   background: color-mix(in srgb, var(--decision-ink) 12%, transparent);
 }
-:is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button:focus-visible { outline: 2px solid var(--decision-ink); outline-offset: 2px; }
 :is(.cb-row[data-role="collab.view.plan.approval"], .cb-decision-band) .cb-button[data-variant="primary"] {
   color: var(--decision-primary-ink); background: var(--decision-primary-fill); font-weight: var(--theme-semibold);
 }
@@ -183,7 +183,7 @@
 .cb-sug-hit { border-radius: var(--theme-radius-small); width: 100%; display: flex; align-items: center; gap: var(--theme-space-6); padding: var(--theme-space-4) var(--theme-space-8); text-align: start; }
 .cb-sug-hit:hover, .q-choice:hover:where(:enabled) { background: var(--theme-hover-fill); }
 .cb-suggestions[data-variant="chips"] .cb-sug-hit { border-radius: var(--theme-radius-round); }
-.cb-reader .cb-dock > :is(.cb-suggestions[data-variant="chips"], :has(> .cb-suggestions[data-variant="chips"])) { flex-shrink: 0; }
+.cb-reader .cb-dock > :is(.cb-suggestions[data-variant="chips"], :has(> .cb-suggestions[data-variant="chips"])) { flex-shrink: 0; overflow: visible; } /* It never scrolls, and a chip's ring is outside. */
 .cb-reader .cb-dock > * > .cb-suggestions[data-variant="chips"] { align-self: stretch; }
 .cb-reader .cb-dock .cb-suggestions[data-variant="chips"]:not([data-composer-part="suggestions"]) .cb-sug-hit {
   height: var(--theme-button-height); padding: 0 var(--theme-dock-row-inset); border: 0; border-radius: var(--theme-radius-small);
@@ -274,7 +274,6 @@
 .cb-decision-card .q-choice { border-color: transparent; }
 .cb-decision-card .q-choice:not(.on, :hover:where(:enabled)) { background: transparent; }
 .cb-decision-card .q-choice.on { color: var(--theme-text); background: color-mix(in srgb, var(--theme-accent) 10%, var(--theme-panel)); }
-.cb-decision-card .q-choice:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
 .cb-decision-card .q-detail { color: var(--theme-muted); font-size: var(--theme-detail-size); }
 .cb-decision-actions > .cb-row { display: contents; }
 .cb-decision-band[data-tone="blue"] .cb-button[data-variant="default"] { box-shadow: none; }
@@ -286,6 +285,7 @@
 .cb-status.transparent { background: transparent; }
 .cb-st-row, .cb-st-l, .cb-st-r { display: flex; align-items: center; min-width: 0; }
 .cb-st-row { position: relative; justify-content: space-between; overflow: hidden; }
+.cb-st-row .cb-seg:focus-visible { outline-offset: -2px; } /* It is as high as the row, which clips it. */
 .cb-st-cell { position: absolute; visibility: hidden; width: 1ch; }
 .cb-st-l, .cb-st-r { flex: 0 0 auto; }
 .cb-st-r { margin-inline-start: auto; }

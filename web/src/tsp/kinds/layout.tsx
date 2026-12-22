@@ -2,6 +2,7 @@ import { memo, type CSSProperties, useLayoutEffect, useRef, useState } from "rea
 import { object } from "../../engine";
 import { attrsFor, classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
 import type { ThoughtBlock, ThoughtSplit } from "../content/markdown-tokens";
+import { revealFocus } from "../effects";
 import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { markdownBlocks, MarkdownTitle } from "./markdown";
 import { spans, visibleText } from "./text";
@@ -181,7 +182,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, useNodeV
   const reveal = useRef<Element | null>(null);
   useLayoutEffect(() => {
     if (closed) return;
-    reveal.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (reveal.current) revealFocus(reveal.current);
     reveal.current = null;
   }, [closed]);
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);

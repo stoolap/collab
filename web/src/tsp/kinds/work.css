@@ -85,9 +85,6 @@
 :is(.cb-tool, .cb-checklist, .cb-block) button:where(:not(.cb-button, .cb-el, .cb-more, .cb-tool-scope, .cb-icon-action, .cb-work-line)) {
   font: inherit; font-weight: var(--theme-medium); color: inherit; cursor: pointer; background: var(--page); border: 1px solid var(--theme-line); border-radius: var(--theme-radius-small);
 }
-:is(.cb-tool, .cb-checklist, .cb-block) button:where(:not(.cb-button, .cb-el, .cb-icon-action)):focus-visible {
-  outline: 2px solid var(--cb-c-accent);
-}
 .cb-tool.card { border: 1px solid var(--theme-line); border-radius: var(--theme-radius-card); background: var(--card); }
 .cb-tool.card:is(.st-running, .st-error, .ask-card) { border-inline-start: 3px solid var(--work-state, var(--cb-c-accent)); }
 .cb-tool.card.cb-work-now:not(.st-ask) { border: 0; background: transparent; }

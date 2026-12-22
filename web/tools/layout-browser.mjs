@@ -161,6 +161,28 @@ export async function verifyReviewCards({ evaluate, send, corpus, shots, capture
   await resize(1000);
 }
 
+/** The view follows the end and a folded note opens at Tab: the view does not go to the new end. */
+export async function verifyFoldedLink({ evaluate, send, corpus }) {
+  if (!corpus) return;
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const records = JSON.stringify(corpusScene(corpus, "browser-review-cards")).replaceAll('"mode":"screen"', '"mode":"inline"');
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 920, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`document.querySelector('main').style.width = '1440px'; window.drawKind(${records}, false, 300, { reader: true, height: 920 })`);
+  // All fits, so focus on the head does not scroll and does not stop the view.
+  assert.deepEqual(await evaluate(`(() => { const view = ${root}.querySelector('.cb-main-viewport'); return [view.hasAttribute('data-following'), view.scrollHeight - view.clientHeight]; })()`),
+    [true, 0], "the view follows the end, with nothing to scroll");
+  await evaluate(`${root}.querySelector('[data-role="collab.view.review.handover"] > .cb-step-head').focus()`);
+  for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  const at = await evaluate(`(async () => {
+    // The view follows its end some frames after the note grows.
+    await new Promise(done => setTimeout(done, 200));
+    const link = ${root}.activeElement, box = link.getBoundingClientRect(), view = ${root}.querySelector('.cb-main-viewport').getBoundingClientRect();
+    return { text: link.textContent, shown: box.top - 4 >= view.top && box.bottom + 4 <= view.bottom, scrolled: ${root}.querySelector('.cb-main-viewport').scrollTop };
+  })()`);
+  assert.deepEqual(at, { text: "run log", shown: true, scrolled: 0 }, "the note opens in place, with the focused link in view");
+  await evaluate("document.querySelector('main').style.width = ''");
+}
+
 export async function verifyClosingNotes({ evaluate, send, corpus, shots, capture }) {
   const root = "document.querySelector('main .tsp-surface').shadowRoot";
   const note = prefix => `[...${root}.querySelectorAll('.cb-message')].find(row => row.querySelector('.cb-msg-body p')?.textContent.startsWith(${JSON.stringify(prefix)}))`;

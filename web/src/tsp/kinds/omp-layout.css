@@ -13,6 +13,12 @@
 [data-role="collab.view.overlay.hotkeys"].sz-lg > .cb-ov-card { width: var(--omp-help-width); height: 778px; }
 [data-role="collab.view.overlay.hotkeys"] .cb-ov-body { padding: var(--theme-space-14); overflow: hidden; }
 [data-role="collab.view.help.sections"] { scrollbar-width: thin; }
+/* The narrow list scrolls and its buttons touch the edge. The padding holds the focus ring and the margin keeps the place. */
+@media (max-width: 600px) {
+  .cb-ov-body [data-role="collab.view.help.sections"] {
+    padding: var(--theme-space-4) var(--theme-space-4) var(--theme-space-6); margin: calc(-1 * var(--theme-space-4)) calc(-1 * var(--theme-space-4)) 0;
+  }
+}
 
 [data-role="collab.view.usage.section"], [data-role="collab.view.usage.activity.foot"] { flex-wrap: wrap; }
 [data-role="collab.view.usage.section.meta"], [data-role="collab.view.usage.activity.foot"],

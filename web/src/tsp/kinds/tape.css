@@ -13,7 +13,7 @@
   color: var(--t1); font: var(--theme-ui-size)/var(--theme-ui-line) var(--cb-sans);
 }
 .cb-task-tape button { font: inherit; color: inherit; cursor: pointer; }
-.cb-task-tape button:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 1px; z-index: 2; }
+.cb-task-tape button:focus-visible { z-index: 2; }
 .cb-task-tape-head { flex: none; display: flex; gap: var(--theme-space-12); align-items: center; padding: var(--theme-space-10) var(--theme-space-14); border-bottom: 1px solid var(--tape-line); }
 .cb-task-tape-head h1 { display: flex; align-items: center; gap: var(--theme-space-8); font: var(--theme-semibold) var(--theme-subtitle-size)/var(--theme-subtitle-line) var(--cb-sans); margin: 0; white-space: nowrap; }
 .cb-task-tape-head .ico { width: 16px; height: 16px; }
@@ -170,7 +170,6 @@
 }
 .cb-tape .cb-tape-follow:hover { background: var(--theme-hover-fill); color: var(--t1); transition: none; }
 .cb-tape .cb-tape-back { cursor: pointer; }
-.cb-tape button:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--accent); }
 .cb-tape .cb-tape-eyebrow { color: var(--t2); font: var(--theme-semibold) var(--theme-detail-size)/var(--theme-detail-line) var(--tape-sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .cb-tape .cb-tape-head { flex: none; display: flex; flex-direction: column; gap: var(--theme-space-6); padding: var(--theme-space-16) var(--theme-space-22) var(--theme-space-10); }
@@ -345,7 +344,6 @@
 .cb-tape .cb-tape-acts > button:active { transform: scale(0.97); }
 .cb-tape .cb-tape-acts > .cb-tape-open { background: var(--accent-fill); box-shadow: var(--theme-elevation-low); color: var(--theme-on-accent); }
 .cb-tape .cb-tape-acts > .cb-tape-open:hover { background: var(--accent-fill-hover); }
-.cb-tape .cb-tape-acts > .cb-tape-open:focus-visible { box-shadow: 0 0 0 1px var(--accent); }
 .cb-tape .cb-tape-open .kbd { min-width: 0; height: auto; padding: 0; background: none; box-shadow: none; color: inherit; font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tape-sans); }
 
 .cb-tape .cb-tape-foot {

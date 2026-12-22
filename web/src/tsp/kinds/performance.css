@@ -3,7 +3,6 @@
   color: inherit; font: inherit; cursor: pointer; background: none; box-shadow: none;
   border: var(--theme-panel-divider); border-radius: var(--theme-radius-small);
 }
-.cb-perf :is(button, select):focus-visible { outline: 2px solid var(--cb-c-accent); outline-offset: -2px; }
 .cb-perf-period, .cb-perf-winner, .cb-perf-narrow-sort {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8);
 }

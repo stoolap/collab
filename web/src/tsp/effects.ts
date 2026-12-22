@@ -13,6 +13,13 @@ export const placed = (el: HTMLElement, top: number) => {
   el.dispatchEvent(new Event("scroll"));
 };
 
+/** Show a focused control that a fold held, with its scroll margin. A view that follows the end stops at once:
+ * WebKit can report this scroll after the grown content is measured, and the view would go to the end. */
+export function revealFocus(target: Element) {
+  target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  target.closest(".cb-main-viewport")?.dispatchEvent(new Event("scroll"));
+}
+
 /** Apply placements after the frames' changes are in the DOM. ViewStore handles focus. */
 export function applyEffects(root: ShadowRoot, batches: readonly (readonly Effect[])[], beforeReveal?: (id: string) => void) {
   type Placement = Extract<Effect, { direction: string }>;

@@ -63,7 +63,7 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
       keys: [...el.querySelectorAll('.kbd')].map(key => [rgba(getComputedStyle(key).color), rgba(getComputedStyle(key).backgroundColor)]),
       icon: svg ? rgba(getComputedStyle(svg).color) : null,
       disabled: el.getAttribute('aria-disabled'), busy: el.getAttribute('aria-busy'),
-      focus: el.matches(':focus-visible'), shadow: style.boxShadow, state: [el.matches(':hover'), el.matches(':active')] };
+      focus: el.matches(':focus-visible'), ring: [style.outlineStyle, style.outlineColor], state: [el.matches(':hover'), el.matches(':active')] };
   })()`);
   const results = [];
   const away = () => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
@@ -150,7 +150,7 @@ export async function verifyAccentFills({ evaluate, send, capture, shots }, { cl
     for (const background of [value.page, value.panel]) assert.ok(ratio(value.fill, background) >= 3, `${name}: fill contrast`);
     if (name.includes('data-id="Disabled"')) assert.ok(value.opacity < 1 && value.disabled === "true", "disabled treatment stays in place");
     if (name.includes('data-id="Working"')) assert.equal(value.busy, "true");
-    if (name === "Tape focus") assert.ok(value.focus && value.shadow.startsWith(value.page[0] === 13 ? "rgb(0, 180, 255)" : "rgb(0, 115, 163)"), "Tape Open keeps an accent focus ring");
+    if (name === "Tape focus") assert.deepEqual([value.focus, ...value.ring], [true, "solid", value.page[0] === 13 ? "rgb(0, 180, 255)" : "rgb(0, 115, 163)"], "Tape Open keeps an accent focus ring");
   }
   if (shots) await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: filled controls keep white ink and readable contrast in both themes");

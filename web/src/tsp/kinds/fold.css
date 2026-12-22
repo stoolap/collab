@@ -15,7 +15,8 @@
 }
 button:is(.cb-work-line, .cb-thinking-head), .cb-work-toggles { cursor: pointer; }
 button.cb-work-line:hover .cb-fold-label { color: var(--t1); }
-button:is(.cb-work-line, .cb-thinking-head):focus-visible, .cb-work-toggle:focus-visible::after { outline: 2px solid var(--cb-c-accent); }
+/* The ring follows the hit area, which the mark draws. */
+.cb-work-toggle:focus-visible::after { outline: 2px solid var(--theme-focus-ring); outline-offset: -2px; }
 .cb-work-head {
   position: relative; align-items: flex-start; align-self: stretch; color: var(--theme-muted);
   padding-block: var(--cb-run-row-padding);

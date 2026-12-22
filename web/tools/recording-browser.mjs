@@ -262,8 +262,8 @@ export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send
               own: bubble(next) && Math.abs(box(next).right - box(next.parentElement).right) <= 1 && getComputedStyle(next, '::before').content !== 'none' &&
                 box(next).right - parseFloat(getComputedStyle(next, '::before').right) <= port.left + view.clientWidth,
               plan: incoming('waiting'), addressed: incoming('addressed'),
-              narrow: avatar.width === 20 && style.padding === '0px' && Math.abs(box(member.firstElementChild).left - port.left) <= 1 &&
-                port.left - box(card).left <= 16 && box(card).right - body.right <= 16 + view.offsetWidth - view.clientWidth } : null };
+              narrow: avatar.width === 20 && style.padding === '0px' && Math.abs(box(member.firstElementChild).left - port.left - parseFloat(getComputedStyle(view).paddingLeft)) <= 1 &&
+                box(member.firstElementChild).left - box(card).left <= 16 && box(card).right - body.right <= 16 + view.offsetWidth - view.clientWidth } : null };
         })()`);
         // The docked card has a 1 px seam outside the size query.
         const bubble = !table && width !== 390, drawn = bubble && panelWidth >= 561;

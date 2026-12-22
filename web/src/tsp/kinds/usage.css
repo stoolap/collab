@@ -11,9 +11,6 @@
 .cb-usage :is(.cb-usage-tabs button, .cb-usage-member-button, .cb-usage-top button) {
   font: inherit; color: inherit; background: none; border: 0; box-shadow: none;
 }
-.cb-usage :is(.cb-usage-tabs button, .cb-usage-member-button, .cb-usage-top button):focus-visible {
-  outline: 2px solid var(--cb-c-accent); outline-offset: -2px;
-}
 .cb-usage .cb-usage-tabs button {
   padding: var(--theme-space-4) var(--theme-space-12); border-radius: var(--theme-radius-small);
   color: var(--theme-muted); font-weight: var(--theme-regular); cursor: pointer;
@@ -49,7 +46,7 @@
 .cb-usage-limit[data-provider="Claude"] i::before { background: var(--theme-chart-orange); }
 .cb-usage .cb-usage-body { overflow-x: hidden; }
 .cb-usage-body[hidden], .cb-usage-cost:empty { display: none; }
-.cb-usage-body:focus-visible { outline: 2px solid var(--cb-c-accent); outline-offset: -2px; }
+.cb-usage-body:focus-visible { outline-offset: -2px; }
 .cb-usage .cb-stats { margin: 0; clip-path: none; gap: var(--theme-space-12) 0; }
 .cb-usage .cb-stat { flex: 1 1 0; min-width: 0; max-width: none; box-shadow: none; padding-inline: var(--theme-space-12); }
 .cb-usage .cb-stat + .cb-stat { border-inline-start: var(--theme-panel-divider); }

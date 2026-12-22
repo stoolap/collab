@@ -120,6 +120,9 @@
   width: var(--cb-tray-main-w); height: var(--theme-tray-card-height); padding: 0; border: 0; border-radius: 0; background: none;
   box-shadow: inset -1px 0 0 var(--theme-line); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); color: var(--t3);
 }
+/* Both touch the edge of the card area, which clips them. */
+.cb-tray :is(.cb-tray-main, .cb-tray-tape):focus-visible { outline-offset: -2px; }
+.cb-tray:not(.tier-row) .cb-tray-main:focus-visible { border-start-start-radius: var(--theme-radius-card); } /* The tray's corner. */
 .cb-tray .cb-tray-main:not(.live) .cb-tray-main-label { visibility: hidden; }
 .cb-tray .cb-tray-main-label { display: block; white-space: nowrap; transform: rotate(-90deg); }
 .cb-tray .cb-tray-main.live { background-color: var(--fill-2); color: var(--t1); }
@@ -137,7 +140,8 @@
 .cb-tray .cb-tray-card:hover { background-color: var(--theme-hover-fill); }
 .cb-tray .cb-tray-card:active { background-color: var(--theme-press-fill); }
 .cb-tray .cb-tray-card[aria-selected="true"] { background-color: var(--theme-tray-selection); }
-.cb-tray[data-keyboard] .cb-tray-card[aria-selected="true"] { outline: 1px solid var(--accent-ring); outline-offset: -1px; }
+/* The strip has the focus and scrolls, so the ring is inside the chosen card. */
+.cb-tray[data-keyboard] .cb-tray-card[aria-selected="true"] { outline: 2px solid var(--theme-focus-ring); outline-offset: -2px; }
 .cb-tray .cb-tray-card[aria-selected="true"]::before, .cb-tray .cb-tray-card[aria-selected="true"] + .cb-tray-card::before { opacity: 0; }
 .cb-tray .cb-tray-card.viewed { background-color: var(--warn-tint); box-shadow: inset 0 0 0 1px var(--warn-border); }
 .cb-tray .cb-tray-card.viewed:hover { background-color: var(--warn-tint-strong); }
@@ -210,7 +214,7 @@
 .cb-tray .cb-tray-chev.prev .ico { transform: rotate(90deg); }
 .cb-tray .cb-tray-chev.next { right: var(--theme-space-6); }
 .cb-tray .cb-tray-chev.next .ico { transform: rotate(-90deg); }
-.cb-tray.more-l .cb-tray-cards:hover .cb-tray-chev.prev, .cb-tray.more-r .cb-tray-cards:hover .cb-tray-chev.next { opacity: 1; pointer-events: auto; }
+.cb-tray.more-l .cb-tray-cards:hover .cb-tray-chev.prev, .cb-tray.more-r .cb-tray-cards:hover .cb-tray-chev.next, .cb-tray .cb-tray-chev:focus-visible { opacity: 1; pointer-events: auto; }
 
 /* The lane under the cards: a segment per card in its state's color, the counts per state, and Tape. */
 .cb-tray .cb-tray-lane { position: absolute; left: calc(var(--cb-tray-main-w) + var(--theme-tray-card-start)); right: var(--theme-space-8); bottom: 0; display: flex; align-items: center; gap: var(--theme-space-10); height: var(--theme-badge-line); }
@@ -278,7 +282,7 @@
   font: inherit; font-weight: var(--theme-medium); color: inherit; text-align: left; white-space: nowrap; background: none;
 }
 .cb-tray-menu > .mi:hover { background: var(--theme-hover-fill); }
-.cb-tray-menu > .mi:focus-visible { background: var(--fill-3); outline: none; }
+.cb-tray-menu > .mi:focus-visible { background: var(--fill-3); }
 .cb-tray-menu > .mi.danger { color: var(--bad); }
 .cb-tray-menu .mi-lead { display: inline-grid; place-items: center; width: 20px; height: 20px; }
 .cb-tray-menu .mi-lead .ico { width: 16px; height: 16px; }
