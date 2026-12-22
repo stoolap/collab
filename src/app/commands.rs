@@ -27,8 +27,10 @@ pub(super) fn task_criteria(text: &str) -> String {
 }
 
 /// A leading `$` and space opens the person's shell, not the group.
+pub(super) const SHELL_PREFIX: &str = "$ ";
+
 pub(super) fn shell_command(text: &str) -> Option<&str> {
-    text.strip_prefix("$ ").map(str::trim)
+    text.strip_prefix(SHELL_PREFIX).map(str::trim)
 }
 
 #[derive(Default)]

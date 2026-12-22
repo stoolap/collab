@@ -128,6 +128,11 @@ command in your terminal. On Linux and macOS, Collab asks you when `sudo`,
 `ssh` or `git` in the command needs a password; in a script, write
 `sudo -A`. Members' commands cannot ask.
 
+In the terminal and Web, typing `$` in an empty message box adds a space
+and starts shell mode. Press Backspace to remove that space and return to
+plain text. Pasted commands must start with `$ `, including the space.
+In Tern, type the space yourself; `$` alone is plain text.
+
 When only you can run a command, members in new managed conversations give
 it as a single `$ ` line in a code block that you can paste into collab.
 

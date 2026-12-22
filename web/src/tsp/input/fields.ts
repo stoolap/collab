@@ -375,9 +375,13 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (isBox(target) && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
       if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
       // An empty composer's Enter goes to the program as a key: it opens the row picked in a side panel.
-      const { text } = model(store, node);
+      const { text, cursor } = model(store, node);
       if (text.trim() && send(store, node.id, text)) {
-        expect(store, node, { text: "", cursor: 0 });
+        const prefix = str(node.props.shellPrefix);
+        if (prefix && text.startsWith(prefix) && !/\P{White_Space}/u.test(text.slice(prefix.length))) {
+          // The program keeps a shell draft with no command and places the caret at its end.
+          if (cursor !== text.length) expect(store, node, { text, cursor: text.length });
+        } else expect(store, node, { text: "", cursor: 0 });
         e.preventDefault();
         if (returnsToEnd(store, node)) followEnd();
         return;
@@ -423,6 +427,16 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     keys();
   };
 
+  const beforeInput = (event: Event) => {
+    const e = event as InputEvent;
+    if (e.currentTarget !== boxes.text || !e.cancelable || e.isComposing || composing || e.inputType !== "insertText") return;
+    const node = focused();
+    if (!local(node)) return;
+    const prefix = str(node.props.shellPrefix);
+    if (!prefix || e.data !== prefix[0] || model(store, node).text || store.local(node.id).ahead?.text) return;
+    e.preventDefault();
+    typed(prefix);
+  };
   const inputted = (e: Event) => {
     if ((e as InputEvent).isComposing || composing) return;
     const box = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
@@ -533,7 +547,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   if (store.files) listeners.push(["dragover", inside(over)], ["dragleave", inside(leave)], ["drop", inside(drop)]);
   for (const [type, listener] of listeners) top.addEventListener(type, listener);
   const typing: [string, EventListener][] = [
-    ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
+    ["beforeinput", beforeInput], ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
   ];
   for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of typing) box.addEventListener(type, listener);
   return {

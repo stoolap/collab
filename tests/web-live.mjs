@@ -120,8 +120,8 @@ async function dom(expression) {
 }
 const root = `document.querySelector(".tsp-surface")?.shadowRoot`;
 const has = text => dom(`${root}?.textContent.includes(${JSON.stringify(text)})`);
-const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
-  for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode, modifiers });
+const key = async (key, windowsVirtualKeyCode, modifiers = 0, code = key) => {
+  for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode, modifiers });
 };
 async function click(expression) {
   const point = await dom(`(() => { const node = ${expression}; if (!node) return; node.scrollIntoView({block:"nearest"});
@@ -227,6 +227,20 @@ async function verifyShellDraft() {
   const before = shellDraft === "before";
   const composer = `${root}.querySelector('[data-id="dock.line.ed"]')`;
   const chip = `${root}.querySelector('[data-role="collab.view.composer.to"]')`;
+  const text = () => dom(`(() => {
+    const contents = ${composer}.querySelector('.cb-ed-text').cloneNode(true);
+    for (const hint of contents.querySelectorAll('.cb-ed-ph, .cb-ed-ghost')) hint.remove();
+    return contents.textContent;
+  })()`);
+  const showingShell = () => dom(`Boolean(${chip}?.textContent.includes('Shell'))`);
+  const expectDraft = (draft, shell) => until(JSON.stringify(draft), async () =>
+    await dom(`!${composer}.querySelector('.cb-ed-ahead')`) && await text() === draft && await showingShell() === shell);
+  const type = text => send("Input.insertText", { text });
+  const clear = async () => {
+    await key("a", 65, 2, "KeyA");
+    await key("Backspace", 8);
+    await expectDraft("", false);
+  };
   const draft = before ? "$ ls" : "$ cargo nextest run";
   if (!before) {
     await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
@@ -243,6 +257,53 @@ async function verifyShellDraft() {
     console.log(`Shell placeholder at 390 px: ${hint.width.toFixed(1)} px in ${hint.available.toFixed(1)} px.`);
   }
   await click(composer);
+  if (!before) {
+    await type("$");
+    await expectDraft("$ ", true);
+    await key("Enter", 13);
+    await expectDraft("$ ", true);
+    for (const theme of ["light", "dark"]) {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+      await until("the narrow shell theme", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === '${theme}'`));
+      await shot(`typed-dollar-390-${theme}`);
+      await key("Backspace", 8);
+      await expectDraft("$", false);
+      assert(await has("→ everyone"));
+      await shot(`bare-dollar-390-${theme}`);
+      await type("git");
+      await expectDraft("$git", false);
+      await shot(`literal-dollar-git-390-${theme}`);
+      await clear();
+      await type("$");
+      await expectDraft("$ ", true);
+    }
+    await key("Backspace", 8);
+    await expectDraft("$", false);
+    await type(" ");
+    await expectDraft("$ ", true);
+    await clear();
+    for (const char of "$git log") await type(char);
+    await expectDraft("$ git log", true);
+    await clear();
+    await type("price ");
+    await type("$");
+    await expectDraft("price $", false);
+    await clear();
+    const paste = value => dom(`(() => {
+      const data = new DataTransfer();
+      data.setData('text/plain', ${JSON.stringify(value)});
+      ${root}.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    for (const [value, shell] of [["$", false], ["$git log", false], ["$ git log", true]]) {
+      await paste(value);
+      await expectDraft(value, shell);
+      await clear();
+    }
+    await send("Input.imeSetComposition", { text: "$", selectionStart: 1, selectionEnd: 1 });
+    await type("$");
+    await expectDraft("$", false);
+    await clear();
+  }
   await send("Input.insertText", { text: draft });
   await until("shell draft is typed", () => dom(`${composer}.querySelector('.cb-ed-text')?.textContent === ${JSON.stringify(draft)}`));
   if (!before) await until("shell hint", () => dom(`${chip}?.textContent.includes('Shell')`));
@@ -262,10 +323,25 @@ async function verifyShellDraft() {
   if (before) return;
   await key("Home", 36);
   await key("Delete", 46);
-  await until("the shell hint leaves without the dollar", () => dom(`${chip} === null`));
-  await key("a", 65, 2);
-  await send("Input.insertText", { text: "@cam hello" });
-  await until("the normal address returns", () => dom(`${chip}?.textContent.includes('@cam')`));
+  await expectDraft(draft.slice(1), false);
+  await clear();
+  await send("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await key("t", 84, 2, "KeyT");
+  await until("Tasks sits beside the composer", () => dom(`${root}.querySelector('[data-id="layer.board"]')?.hasAttribute('data-beside')`));
+  await click(composer);
+  for (const [spaces, command] of [[" ", "printf shell-first"], ["   ", "printf shell-second"]]) {
+    await type("$");
+    if (spaces.length > 1) await type(spaces.slice(1));
+    await expectDraft(`$${spaces}`, true);
+    await key("Enter", 13);
+    await expectDraft(`$${spaces}`, true);
+    await type(command);
+    await expectDraft(`$${spaces}${command}`, true);
+    await key("Enter", 13);
+    await expectDraft("", false);
+    await until("shell command ran", () => dom(`${root}.querySelector('[data-role="collab.view.shell.result"]')?.textContent.includes('Exit 0') &&
+      ${root}.querySelector('[data-role="collab.view.shell.result"]')?.textContent.includes(${JSON.stringify(command)})`));
+  }
 }
 
 const traffic = () => readFileSync(join(home, "web-smoke.events"), "utf8").trim().split("\n");
@@ -722,7 +798,7 @@ async function manualUpdates(baseline, live) {
   const code = pairingCode = await until("Tern pairing code", () => nodes('[data-role="collab.web.code"]')[0]?.text.match(/\d{3} \d{3}/)?.[0]);
   const group = join(home, "repo", readdirSync(join(home, "repo"))[0]);
   const installed = join(group, "web", baseline);
-  if (!thoughtOnly && !shellDraft) {
+  if (!thoughtOnly) {
     assert.equal(statSync(installed).mode & 0o777, 0o700);
     assert(!readFileSync(join(installed, "live.html"), "utf8").includes("fixture-update"), "Do not serve the dirty source tree");
   }
@@ -745,7 +821,6 @@ async function manualUpdates(baseline, live) {
     return;
   }
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
-  if (shellDraft) return verifyShellDraft();
   if (notify) {
     await verifyNotifications({ root, send, dom, click, key, until, shot,
       post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
@@ -1073,7 +1148,12 @@ try {
   if (notify) await send("Page.addScriptToEvaluateOnNewDocument", { source: fakeNotifications });
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
 
-  if (automatic) await automaticUpdates();
+  if (shellDraft) {
+    const headless = child(collab, ["web", "serve", repo]);
+    const ready = await until("headless address and code", () => headless.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s), 60000);
+    await pair(ready[1], ready[2].replace(" ", ""));
+    await verifyShellDraft();
+  } else if (automatic) await automaticUpdates();
   else await manualUpdates(baseline, live);
   assert.deepEqual(faults, [], "the live page logged a refused load, an accessibility warning or an error");
 } catch (error) {

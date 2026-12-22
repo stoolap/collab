@@ -1237,6 +1237,9 @@ impl App {
         // a reply being written shows in its box only, not here too
         // and a vote's why in its card's field
         let reviewing = self.inbox_review_open();
+        let question_editing = self.tern_question_editing();
+        let readonly = reviewing || replying || question_editing;
+        let shell = !secret_window && self.searching.is_none() && !question_editing && !self.task_verdict_open();
         let (text, cursor) = if reviewing || replying || why_shown { ("", 0) } else { (self.input.text(), self.input.cursor()) };
         let cursor: usize = text[..cursor].chars().map(char::len_utf16).sum();
         let ed = ui::editor()
@@ -1260,11 +1263,14 @@ impl App {
         } else {
             ed.placeholder("@name · / menu · $ shell")
         };
-        if reviewing || replying || self.tern_question_editing() {
+        if readonly {
             ed = ed.readonly(true);
         }
         if self.surface.browser && self.searching.is_none() {
             ed = ed.prop("ref", self.watched().unwrap_or("main"));
+        }
+        if self.surface.browser && shell && !readonly && !why_shown {
+            ed = ed.prop("shellPrefix", super::super::commands::SHELL_PREFIX);
         }
         if self.input.all() && !text.is_empty() {
             ed = ed.anchor(0usize);
@@ -1285,7 +1291,6 @@ impl App {
             ed = ed.decor(decor);
         }
         let browser = self.surface.browser || folder.is_some();
-        let shell = !secret_window && self.searching.is_none() && !self.tern_question_editing() && !self.task_verdict_open();
         let mut chip = shell
             .then(|| self.shell_draft_hint(text))
             .flatten()

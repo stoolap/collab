@@ -15,7 +15,7 @@
     "code": ["actions","key","lang","numbers","text","tone"],
     "col": ["actions","actor","align","at","changeResult","chatPart","compacting","detail","finished","finishedToday","follow","gap","grow","hidden","item","key","kind","look","memberCard","memberOfDay","meta","name","now","peek","performance","poll","polls","quiet","ref","role","rows","selected","start","status","tone","usageLimit","waiting","watched"],
     "diff": ["hunks","key","path","text"],
-    "editor": ["anchor","aria","cursor","decor","ghost","key","maxLines","placeholder","readonly","ref","reviewTarget","role","sendable","text","variant"],
+    "editor": ["anchor","aria","cursor","decor","ghost","key","maxLines","placeholder","readonly","ref","reviewTarget","role","sendable","shellPrefix","text","variant"],
     "effort": ["key","level","shrink","title"],
     "el": ["actions","aria","attrs","checked","key","name","role","tag","text","title","type","value"],
     "elapsed": ["age","format","key","role","stopped"],

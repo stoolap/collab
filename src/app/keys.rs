@@ -315,7 +315,7 @@ impl App {
                     && self.noting.is_none()
                     && !self.task_verdict_open() =>
             {
-                self.input.insert_str("$ ");
+                self.input.insert_str(super::commands::SHELL_PREFIX);
             }
             KeyCode::Char(c) if !ctrl => self.input.insert(c),
             // a pick in the composer votes, the why after it if any

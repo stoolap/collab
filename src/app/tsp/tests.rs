@@ -11,6 +11,17 @@ mod waiting;
 mod web_roles;
 
 #[test]
+fn shell_prefix_is_only_advertised_to_the_web_composer() {
+    let mut app = app();
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    assert!(!dock(&app).contains("shellPrefix"));
+    app.surface.browser = true;
+    assert!(dock(&app).contains(r#""shellPrefix":"$ ""#));
+    app.searching = Some(String::new());
+    assert!(!dock(&app).contains("shellPrefix"));
+}
+
+#[test]
 fn terminal_personal_shell_keeps_the_draft_and_scrolls_only_its_bounded_output() {
     use crate::app::key::{KeyCode, KeyEvent, KeyModifiers};
     use crate::app::{Ev, Pointer, PointerPhase};
