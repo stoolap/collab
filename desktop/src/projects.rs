@@ -250,10 +250,45 @@ impl Projects {
 
 pub fn resolve(path: &Path) -> io::Result<Paths> {
     let path = std::path::absolute(path)?;
-    if !path.metadata()?.is_dir() {
+    if !path.metadata().map_err(|error| folder_error(&path, error, cfg!(target_os = "macos")))?.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotADirectory, format!("Choose a project folder: {}", path.display())));
     }
     Paths::near(&path)
+}
+
+pub fn check_folder_access(path: &Path) -> io::Result<()> {
+    // Metadata and chdir can succeed even when macOS blocks reading the folder.
+    // Read as the desktop app before asking the project process to start.
+    std::fs::read_dir(path).and_then(|mut entries| entries.next().transpose()).map(|_| ()).map_err(|error| folder_error(path, error, true))
+}
+
+pub(super) fn folder_error(path: &Path, error: io::Error, macos: bool) -> io::Error {
+    if macos && error.kind() == io::ErrorKind::PermissionDenied {
+        io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!(
+                "Collab cannot read the project folder: {}. \
+                 If macOS blocked access, go to System Settings → Privacy & Security → Files & Folders. \
+                 Allow Collab to access this folder, then open the project again.",
+                path.display(),
+            ),
+        )
+    } else {
+        error
+    }
+}
+
+#[test]
+fn only_a_mac_folder_refusal_gets_files_and_folders_help() {
+    let path = Path::new("example");
+    let denied = || io::Error::new(io::ErrorKind::PermissionDenied, "raw denial");
+    let error = folder_error(path, denied(), true);
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+    assert!(error.to_string().contains("System Settings → Privacy & Security → Files & Folders"));
+    assert!(!error.to_string().contains("raw denial"));
+    assert_eq!(folder_error(path, denied(), false).to_string(), "raw denial");
+    let missing = io::Error::new(io::ErrorKind::NotFound, "missing folder");
+    assert_eq!(folder_error(path, missing, true).to_string(), "missing folder");
 }
 
 #[cfg(test)]

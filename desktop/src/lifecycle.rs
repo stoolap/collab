@@ -298,6 +298,13 @@ impl Lifecycle {
 
     fn run_worker(&self, window: &WebviewWindow, paths: &Paths, cli: &Path, page: &str, generation: u64) -> io::Result<bool> {
         let Some(path) = child::search_path(|| self.lock().phase == Phase::Stopping) else { return Ok(false) };
+        if cfg!(target_os = "macos") {
+            let access = crate::projects::check_folder_access(&paths.root);
+            if self.lock().phase == Phase::Stopping {
+                return Ok(false);
+            }
+            access?;
+        }
         let mut worker = child::Worker::start(cli, &paths.root, path)?;
         transport::install_child(window, Some(worker.signal.out.clone()));
         {

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Collab needs access to your Desktop to work in the project folder you open there.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Collab needs access to Documents to work in the project folder you open there.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Collab needs access to Downloads to work in the project folder you open there.</string>
+</dict>
+</plist>

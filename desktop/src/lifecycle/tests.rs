@@ -55,11 +55,18 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 screenshot(&window, "shell-opening", opening);
                 window.eval(format!("window.shellChecks = [{CENTERED}]")).unwrap();
 
-                lifecycle.lock().stopped = Some("The project <missing> is no longer running.".into());
+                let denied = io::Error::new(io::ErrorKind::PermissionDenied, "raw denial");
+                let error = crate::projects::folder_error(Path::new("project <example>"), denied, true);
+                lifecycle.finish(&window, Err(error));
                 let stopped = "document.getElementById('connection-title')?.textContent === 'Collab stopped'";
                 page_shows(&window, "shell-stopped", stopped);
-                screenshot(&window, "shell-stopped", stopped);
-                page_shows(&window, "shell-plain-error", "document.getElementById('connection-message').textContent.includes('<missing>')");
+                let folder_help = r#"(() => {
+                    const message = document.getElementById('connection-message').textContent;
+                    return message.includes('project <example>') && !message.includes('raw denial')
+                        && message.includes('System Settings → Privacy & Security → Files & Folders');
+                })()"#;
+                page_shows(&window, "shell-mac-folder-denied", folder_help);
+                screenshot(&window, "shell-mac-folder-denied", folder_help);
                 window.eval(format!("window.shellChecks.push({CENTERED}); document.documentElement.dataset.windowControls = 'left';")).unwrap();
                 page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
 
