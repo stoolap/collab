@@ -29,11 +29,13 @@
 .cb-ed-scroll { flex: 1; min-width: 0; overflow: hidden; }
 .cb-editor.capped .cb-ed-scroll { max-height: calc(var(--cb-ed-lines) * var(--cb-lh)); overflow-y: auto; }
 .cb-surface:has(> .cb-dock [data-composer-part="composer"] .cb-editor.capped) { container-type: size; }
-.cb-dock [data-composer-part="composer"] .cb-editor.capped .cb-ed-scroll { max-height: min(calc(var(--cb-ed-lines) * var(--cb-lh)), 40cqh); }
+.cb-dock [data-composer-part="composer"] .cb-editor.capped .cb-ed-scroll {
+  max-height: min(calc(min(var(--cb-ed-lines), 8) * var(--cb-lh)), var(--cb-composer-height-cap, 40cqh));
+}
 /* Keep the prompt and decision buttons visible above a long draft in a short pane. */
 @media (height <= 480px) {
   .cb-reader .cb-dock:has(> :is(.cb-tool.ask-card, .cb-decision-card)) [data-composer-part="composer"] .cb-editor.capped .cb-ed-scroll {
-    max-height: min(calc(var(--cb-ed-lines) * var(--cb-lh)), var(--theme-permission-draft-cap));
+    --cb-composer-height-cap: var(--theme-permission-draft-cap);
   }
 }
 .cb-input .cb-ed-scroll { overflow-x: auto; scrollbar-width: none; }

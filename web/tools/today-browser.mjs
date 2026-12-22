@@ -56,7 +56,7 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       if (withRail) await captureRailJoin(page, reader, rail, shots, `rail-${scheme}`);
       else {
         const rest = await composer.boundingBox();
-        assert.deepEqual([rest.width, rest.height], [768, 114], `empty desktop composer in ${scheme}`);
+        assert.deepEqual([rest.width, rest.height], [768, 91], `empty desktop composer in ${scheme}`);
         await composer.locator(".cb-editor").click();
         await reader.locator("textarea.cb-ime:focus").waitFor({ state: "attached" });
         assert.deepEqual(await composer.boundingBox(), rest, "focus does not move or resize the composer");
@@ -65,15 +65,21 @@ export async function captureToday(base, browser, corpus, shots, mode) {
       }
     }
     if (!withRail) {
-      const multilineHeight = await composer.evaluate(el => {
+      const dimensions = await composer.evaluate(el => {
         const draft = el.querySelector(".cb-ed-text");
-        const lines = draft.appendChild(document.createTextNode("Draft line\n".repeat(6)));
-        const height = el.getBoundingClientRect().height;
-        lines.remove();
-        return height;
+        const scroll = el.querySelector(".cb-ed-scroll");
+        const action = el.querySelector('[data-role="collab.view.composer.send"], [data-role="collab.view.composer.stop"]');
+        const box = node => node.getBoundingClientRect();
+        return [1, 2, 3, 8, 9].map(count => {
+          const lines = draft.appendChild(document.createTextNode(Array(count).fill("Draft line").join("\n")));
+          const size = [box(el).height, box(action).top - box(scroll).bottom, box(action).height];
+          lines.remove();
+          return size;
+        });
       });
-      assert.ok(multilineHeight > 114, "the desktop composer can grow for a multiline draft");
-      for (const [name, viewport, height] of [["narrow", { width: 390, height: 844 }, 99], ["short", { ...desktop, height: 480 }, 87]]) {
+      assert.deepEqual(dimensions, [[91, 6, 36], [115, 6, 36], [139, 6, 36], [259, 6, 36], [259, 6, 36]],
+        "the composer fits its draft up to eight lines without moving the action row's gap or button height");
+      for (const [name, viewport, height] of [["narrow", { width: 390, height: 844 }, 91], ["short", { ...desktop, height: 480 }, 87]]) {
         await page.setViewportSize(viewport);
         await settle(page);
         const box = await composer.boundingBox();

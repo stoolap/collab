@@ -693,7 +693,7 @@ export async function verifyComposerLayout({ corpus, evaluate, send, shots, capt
     for (const [count, draft] of [[1, ""], [3, "a\nb\nc"], [40, Array.from({ length: 40 }, () => "Line").join("\n")]]) {
       await render(draft);
       const state = await layout();
-      assert.ok(Math.abs(state.height - Math.min(count * state.line, 12 * state.line, state.pane * .4)) <= 1,
+      assert.ok(Math.abs(state.height - Math.min(count * state.line, 8 * state.line, state.pane * .4)) <= 1,
         `draft uses its lines up to the pane cap at ${width}px: ${JSON.stringify(state)}`);
       assert.ok(state.fits && state.caret && state.full && state.clear && state.room, "the footer, caret and side panel remain reachable");
       assert.equal(state.card, opened.card, `a short or tall dock leaves the panel's height alone at ${width}px`);
@@ -903,7 +903,7 @@ export async function verifyComposerSuggestions({ corpus, evaluate, send, shots,
     chips.p.items = items;
     await draw(dark);
     const full = await measure();
-    assert.deepEqual(full.size, [768, 114], theme);
+    assert.deepEqual(full.size, [768, 91], theme);
     assert.equal(full.items.length, 2, JSON.stringify(full));
     const [long, short] = full.items;
     assert.ok(full.items.every(({ width, height, icon, font }) => width <= full.share + 1 && height === 24 && icon === 16 && font === "13px"), JSON.stringify(full));
@@ -3008,7 +3008,7 @@ export async function verifyReaderLayout({ corpus, evaluate, send, shots, captur
         bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
         memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
         task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true }, edge: [],
-        trayOverlap: 8, barGap: 8, barInset: 10,
+        trayOverlap: 8, barGap: 0, barInset: 10,
         bottom: width === 360 ? 16 : 24, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);

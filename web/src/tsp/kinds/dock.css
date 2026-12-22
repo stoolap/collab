@@ -17,8 +17,6 @@
 @media (width >= 768px) and (height > 480px) {
   /* The dock can grow without changing the reader column or the side-panel fit threshold. */
   .cb-reader .cb-dock:has(> [data-composer-part="composer"]) { --cb-dock-column: 768px; }
-  .cb-reader .cb-dock > [data-composer-part="composer"] { min-height: 114px; }
-  .cb-reader .cb-dock > [data-composer-part="composer"] > .cb-editor { flex-grow: 1; }
 }
 /* Let raised dock surfaces paint outside the clip without changing the dock's size. */
 .cb-reader .cb-dock:has(> :is([data-composer-part="composer"], .cb-tool.card.ask-card, .cb-decision-card)) {
@@ -114,7 +112,6 @@
 }
 @media (height > 480px) {
   .cb-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }
-  .cb-reader [data-composer-part="composer"] > .cb-editor + [data-composer-part="bar"] { margin-block-start: var(--theme-space-8); }
   .cb-reader .cb-dock:has(> [data-composer-part="composer"]) > .cb-tray:not(.tier-dots) {
     margin-block-end: calc(-1 * var(--theme-space-12));
   }
