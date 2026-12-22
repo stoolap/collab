@@ -86,6 +86,14 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, await stream.elementHandle());
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
+      const segments = await failedMark.locator(".cb-member-task-bars").evaluate(bar => {
+        const edge = bar.getBoundingClientRect();
+        return [...bar.children].map(part => {
+          const box = part.getBoundingClientRect();
+          return [part.dataset.state, box.width >= 1 && box.left >= edge.left && box.right <= edge.right];
+        });
+      });
+      assert.deepEqual(segments, ["done", "done", "active", "active", "failed"].map(state => [state, true]));
       const markSpace = () => button.evaluate(el => {
         const row = el.closest('[data-role="collab.view.stream.activity"]');
         const working = row.querySelector('[data-role="collab.view.working"]');
@@ -224,6 +232,11 @@ export async function verifyActivity(base, browser, corpus, shots) {
       const failed = popup.getByRole("button", { name: /Audit the headers/ });
       await failed.waitFor();
       assert.match(await failed.textContent(), /12\/40 · 2 failed/);
+      const rows = popup.locator('[data-role="collab.view.background.row"]');
+      assert.equal(await rows.count(), 5);
+      for (const label of ["Check export paths", "Count exported rows"]) {
+        assert.equal(await rows.filter({ hasText: label }).getAttribute("data-status"), "passed");
+      }
       await failedMark.waitFor();
       const popupBox = await popup.boundingBox(), buttonBox = await button.boundingBox();
       assert.ok(Math.abs(buttonBox.y - popupBox.y - popupBox.height - 8) <= 0.5, "the card opens 8 px above its mark");
@@ -243,7 +256,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await popup.getByText("Audit failed: missing header").waitFor();
       await page.keyboard.press("Escape");
       await popup.waitFor({ state: "hidden" });
-      await oneJob.waitFor();
+      await footer.getByRole("button", { name: "2 background", exact: true }).waitFor();
       await checkShortStream(width);
       if (width === 1440) {
         await page.setViewportSize({ width: 1024, height: 900 });
@@ -266,7 +279,7 @@ export async function verifyActivity(base, browser, corpus, shots) {
   for (const scheme of ["light", "dark"]) {
     let socket;
     await withScene(browser, base, before, async (page, reader) => {
-      const mark = reader.getByRole("button", { name: "1 background · 1 failed" });
+      const mark = reader.getByRole("button", { name: "1 failed", exact: true });
       await mark.waitFor();
       await page.screenshot({ path: join(shots, `background-expiry-before-${scheme}.png`) });
       socket.send(after);

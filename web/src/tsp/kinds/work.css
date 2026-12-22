@@ -389,6 +389,8 @@
     [data-role="collab.view.working.sep"] { display: none; }
     /* The bars and the count name the jobs; the list icon gives its room to the working count. */
     .cb-background-mark { gap: var(--theme-space-4); padding-inline: var(--theme-space-4); > svg { display: none; } }
+    .cb-background-mark .cb-member-task-bars { max-width: calc(3 * var(--theme-space-12)); gap: calc(var(--theme-space-2) / 4); }
+    .cb-background-mark .cb-member-task-bars i { min-width: calc(var(--theme-space-2) / 2); }
     > .cb-background-jobs:first-child .cb-background-mark { margin-inline-start: calc(var(--theme-space-6) - 2 * var(--theme-space-4)); }
     .cb-background-failure-label { display: block; text-align: end; }
     > :has(> [data-role="collab.view.hud.progress"]) {

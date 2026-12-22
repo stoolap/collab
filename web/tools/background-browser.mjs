@@ -55,7 +55,7 @@ export async function verifyBackgroundDetail({ evaluate, send, shots, capture },
       await viewport(width, height);
       for (const [name, body] of [["log", { log }], ["ci", { ci }]]) {
         await draw(scene(body), dark, height);
-        assert.deepEqual(await mark(), { text: "7 background · 1 failed", icon: "muted", label: "muted", failed: "error",
+        assert.deepEqual(await mark(), { text: "5 background · 1 failed", icon: "muted", label: "muted", failed: "error",
           segments: ["success", ...Array(5).fill("accent"), "error"] }, `background mark uses one color per state (${where})`);
         const open = await look();
         assert.ok(open.pop.top >= 0 && open.pop.left >= 0 && open.pop.right <= width && open.pop.bottom <= height,

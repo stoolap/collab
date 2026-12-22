@@ -122,8 +122,9 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       doc.removeEventListener("pointerdown", outside, true);
     };
   }, [surface]);
-  let failed = 0;
+  let running = 0, failed = 0;
   const bars = Array.from(segments, state => {
+    if (state === "r") running++;
     if (state === "f") failed++;
     return states[state as keyof typeof states];
   });
@@ -133,7 +134,8 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       onPointerEnter={event => { enter(); if (event.pointerType === "mouse" && !mode.current) change("hover"); }}
       onPointerLeave={depart} {...localButton(() => change(mode.current === "pinned" ? null : "pinned"))}>
       <Icon name="list-checks" /><ProgressBars states={bars} />
-      <span>{segments.length} background{failed > 0 && <span className="cb-background-failure-label"> · <span className="cb-background-failures">{failed} failed</span></span>}</span>
+      <span>{running > 0 ? `${running} background` : failed === 0 ? "Finished" : null}
+        {failed > 0 && <span className="cb-background-failure-label">{running > 0 && " · "}<span className="cb-background-failures">{failed} failed</span></span>}</span>
     </button>
     {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label="Background jobs"
       onPointerEnter={enter} onPointerLeave={depart}>

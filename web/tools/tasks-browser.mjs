@@ -55,7 +55,7 @@ export async function verifyTaskProgress({ evaluate, send, capture, shots }, { c
         console.log(`Chromium: ${at}: ${actual.parts.map(([state, px]) => `${state} ${px.toFixed(2)}px`).join(', ')}`);
       }
     }
-    assert.equal(jobs.label, "30 background · 2 failed");
+    assert.equal(jobs.label, "16 background · 2 failed");
     assert.deepEqual(jobs.parts.map(([state]) => state), ["done", "active", "failed"]);
     assert.ok(jobs.parts.every(([, px]) => px >= 1.99));
   } finally {

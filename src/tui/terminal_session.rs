@@ -213,7 +213,7 @@ impl TerminalApp {
             let now = Instant::now();
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
-            let (_, job_expiry) = self.expire_failed_jobs(now, false);
+            let (_, job_expiry) = self.expire_completed_jobs(now, false);
             skip &= !expired;
             if !skip {
                 term.draw(|f| {

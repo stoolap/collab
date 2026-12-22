@@ -39,14 +39,15 @@ fn background_outcomes_survive_only_as_long_as_needed() {
     assert!(!app.completed_jobs.contains_key("alice/stopped"));
     finish(&mut app, "server", completed(Passed, 0, "done"), Vec::new());
     assert!(app.agents[0].jobs.is_empty());
+    assert!(app.expire_completed_jobs(Instant::now(), false).0);
     assert_eq!(app.completed_jobs.len(), 2);
     assert!(app.completed_jobs.values().all(|(outcome, ..)| *outcome == Failed));
     assert!(app.job_readouts.is_empty());
 }
 
 #[test]
-fn background_failures_expire_independently_but_passed_jobs_keep_their_rule() {
-    use job_output::FAILED_JOB_LINGER;
+fn background_passes_and_failures_expire_while_jobs_run() {
+    use job_output::COMPLETED_JOB_LINGER;
     use member_types::JobOutcome::{Failed, Passed};
     let mut app = App::offline(&["alice"]);
     app.agents[0].harness = harness::Kind::Claude;
@@ -55,22 +56,43 @@ fn background_failures_expire_independently_but_passed_jobs_keep_their_rule() {
     finish(&mut app, "first", completed(Failed, 1, "first failure"), vec![job("second"), job("pass"), job("running")]);
     finish(&mut app, "second", completed(Failed, 1, "second failure"), vec![job("pass"), job("running")]);
     finish(&mut app, "pass", completed(Passed, 0, "passed"), vec![job("running")]);
-    let first = app.completed_jobs.get_mut("alice/first").unwrap();
-    first.1.since -= Duration::from_secs(10);
-    let first_end = first.1.since + first.2;
-    let second = &app.completed_jobs["alice/second"];
-    let (first_due, second_due) = (first_end + FAILED_JOB_LINGER, second.1.since + second.2 + FAILED_JOB_LINGER);
-    let before = first_end + Duration::from_secs(119);
-    assert_eq!(app.expire_failed_jobs(before, false), (false, Some(first_due)));
+    let start = Instant::now();
+    for (name, seconds) in [("first", 0), ("pass", 1), ("second", 2)] {
+        let job = app.completed_jobs.get_mut(&format!("alice/{name}")).unwrap();
+        job.1.since = start;
+        job.2 = Duration::from_secs(seconds);
+    }
+    let first_due = start + COMPLETED_JOB_LINGER;
+    let pass_due = first_due + Duration::from_secs(1);
+    let second_due = pass_due + Duration::from_secs(1);
+    assert_eq!(app.expire_completed_jobs(first_due - Duration::from_millis(1), false), (false, Some(first_due)));
     assert_eq!(app.completed_jobs.len(), 3);
-    assert_eq!(app.expire_failed_jobs(first_end + Duration::from_secs(120), false), (true, Some(second_due)));
+    assert_eq!(app.expire_completed_jobs(first_due, false), (true, Some(pass_due)));
     assert!(!app.completed_jobs.contains_key("alice/first"));
+    assert_eq!(app.expire_completed_jobs(pass_due, false), (true, Some(second_due)));
+    assert!(!app.completed_jobs.contains_key("alice/pass"));
     assert!(app.completed_jobs.contains_key("alice/second"));
-    assert_eq!(app.expire_failed_jobs(second_due, false), (true, None));
-    assert_eq!(app.completed_jobs.len(), 1);
-    assert_eq!(app.completed_jobs["alice/pass"].0, Passed);
-    app.agent_event(0, AgentEvent::Jobs(Vec::new()));
-    app.agent_event(0, AgentEvent::Jobs(vec![job("new")]));
+    assert_eq!(app.expire_completed_jobs(second_due, false), (true, None));
+    assert!(app.completed_jobs.is_empty());
+    assert_eq!(app.agents[0].jobs[0].id, "running");
+}
+
+#[test]
+fn a_running_subagent_keeps_a_pass_until_it_ends() {
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].harness = harness::Kind::Claude;
+    app.agent_event(
+        0,
+        AgentEvent::ToolUse { id: "agent".into(), name: "Agent".into(), input: serde_json::json!({"description": "Read a file", "subagent_type": "Explore"}) },
+    );
+    app.agent_event(0, AgentEvent::ToolResult { id: "agent".into(), is_error: false, text: "Async agent launched successfully.\nagentId: a1".into() });
+    app.agent_event(0, AgentEvent::Jobs(vec![("check".into(), "Check exports".into())]));
+    finish(&mut app, "check", completed(member_types::JobOutcome::Passed, 0, "done"), Vec::new());
+    let now = Instant::now();
+    assert!(app.completed_jobs.contains_key("alice/check"));
+    assert!(!app.expire_completed_jobs(now, false).0);
+    app.agent_event(0, AgentEvent::SubAgentDone { id: "agent".into(), is_error: false, report: "File read".into() });
+    assert_eq!(app.expire_completed_jobs(now, false), (true, None));
     assert!(app.completed_jobs.is_empty());
 }
 
@@ -96,6 +118,7 @@ fn the_last_active_member_leaving_clears_passed_jobs_but_keeps_final_failures() 
             app.agent_event(1, AgentEvent::Exited);
         }
         assert!(app.agents[1].jobs.is_empty());
+        assert!(app.expire_completed_jobs(Instant::now(), false).0);
         assert_eq!(app.completed_jobs.len(), 1);
         let (outcome, job, _, readout, _, _) = &app.completed_jobs["alice/fail"];
         assert_eq!((*outcome, readout.as_ref(), job.web_log.as_str()), (Failed, Some(&structured), "assertion failed"));

@@ -121,7 +121,7 @@ type JobEnd = (String, JobResult);
 const LINES: usize = 200;
 const WEB_LOG_BYTES: usize = 16 << 10;
 // Count from when collab records the outcome, including outcomes inferred from CI or a log.
-pub(super) const FAILED_JOB_LINGER: Duration = Duration::from_secs(120);
+pub(super) const COMPLETED_JOB_LINGER: Duration = Duration::from_secs(120);
 
 /// Keep terminal controls out of the Web log without changing the member's notice.
 pub(super) fn web_log(log: &str) -> String {
@@ -317,10 +317,6 @@ impl App {
             })
             .collect();
         self.tell_jobs();
-        if before.is_empty() {
-            return;
-        }
-        let active = self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty());
         for mut job in before {
             let key = super::tsp::job_ref(&self.agents[i], &job);
             let readout = self.finish_job_output(key.clone());
@@ -336,33 +332,24 @@ impl App {
             } else {
                 (ci.and_then(|jobs| ci_outcome(jobs)).or_else(|| readout.as_ref().and_then(Readout::outcome)), None, false)
             };
-            if let Some(outcome) = outcome.filter(|outcome| active || *outcome == JobOutcome::Failed) {
+            if let Some(outcome) = outcome {
                 let elapsed = job.since.elapsed();
                 // A native completion has the final lines. Keep only structured evidence alongside it.
                 let readout = ci.cloned().map(Readout::Ci).or(readout).filter(|value| !native || !matches!(value, Readout::Tail(_)));
                 self.completed_jobs.insert(key, (outcome, job, elapsed, readout, exit_code, i));
             }
         }
-        if !active {
-            self.clear_passed_jobs();
-        }
     }
 
-    fn clear_passed_jobs(&mut self) {
-        self.completed_jobs.retain(|_, (outcome, ..)| *outcome == JobOutcome::Failed);
-    }
-
-    /// Remove expired failures and return the next expiry for the event loop's wait.
-    pub(crate) fn expire_failed_jobs(&mut self, now: Instant, background_open: bool) -> (bool, Option<Instant>) {
+    /// Keep completed rows while the browser card is open. Otherwise return the next expiry.
+    pub(crate) fn expire_completed_jobs(&mut self, now: Instant, background_open: bool) -> (bool, Option<Instant>) {
         let mut dirty = false;
         let mut next: Option<Instant> = None;
         if !background_open && !self.completed_jobs.is_empty() {
+            let idle = !self.has_background_jobs();
             self.completed_jobs.retain(|_, (outcome, job, elapsed, ..)| {
-                if *outcome != JobOutcome::Failed {
-                    return true;
-                }
-                let due = job.since + *elapsed + FAILED_JOB_LINGER;
-                if due <= now {
+                let due = job.since + *elapsed + COMPLETED_JOB_LINGER;
+                if due <= now || (idle && *outcome == JobOutcome::Passed) {
                     dirty = true;
                     return false;
                 }
@@ -373,13 +360,14 @@ impl App {
         (dirty, next)
     }
 
+    fn has_background_jobs(&self) -> bool {
+        self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty()) || self.running_subs().next().is_some()
+    }
+
     pub(super) fn member_jobs_exited(&mut self, i: usize) {
         self.finish_member_job_outputs(i);
         self.agents[i].jobs.clear();
         self.tell_jobs();
-        if !self.completed_jobs.is_empty() && !self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty()) {
-            self.clear_passed_jobs();
-        }
     }
 
     pub(super) fn watch_job_output(&mut self, key: String, begun: Instant, since: SystemTime, source: Source) {

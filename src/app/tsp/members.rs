@@ -132,7 +132,7 @@ impl App {
         for (key, completed) in self.completed_jobs.iter().chain(&background.seen) {
             match completed.0 {
                 JobOutcome::Failed => failed += 1,
-                JobOutcome::Passed if running > 0 => passed += 1,
+                JobOutcome::Passed if running > 0 || background.open => passed += 1,
                 JobOutcome::Passed => continue,
             }
             if background.open {
@@ -447,14 +447,13 @@ impl App {
     /// The subagents members sent to the background that still run, each
     /// with its Agent call's id, oldest first; none of a removed member.
     pub(crate) fn subs(&self) -> impl ExactSizeIterator<Item = (&String, &super::super::Entry)> {
-        let mut subs: Vec<_> = self
-            .tools
-            .iter()
-            .map(|(id, &ix)| (id, &self.entries[ix]))
-            .filter(|(_, e)| e.bg.is_some() && e.agent.is_some_and(|i| !self.agents[i].removed))
-            .collect();
+        let mut subs: Vec<_> = self.running_subs().collect();
         subs.sort_by_key(|(_, e)| e.since);
         subs.into_iter()
+    }
+
+    pub(in crate::app) fn running_subs(&self) -> impl Iterator<Item = (&String, &super::super::Entry)> {
+        self.tools.iter().map(|(id, &ix)| (id, &self.entries[ix])).filter(|(_, e)| e.bg.is_some() && e.agent.is_some_and(|i| !self.agents[i].removed))
     }
 
     /// The closer look at a member's card, inside the tray: its name, what

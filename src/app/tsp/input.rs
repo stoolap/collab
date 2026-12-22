@@ -1115,7 +1115,7 @@ impl App {
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
             let replies_expired = self.surface.replies.tick(now);
-            let (jobs_expired, job_expiry) = self.expire_failed_jobs(now, web.as_ref().is_some_and(web_screen::Browser::background_open));
+            let (jobs_expired, job_expiry) = self.expire_completed_jobs(now, web.as_ref().is_some_and(web_screen::Browser::background_open));
             skip &= !expired && !replies_expired && !jobs_expired;
             // A recap can trim the stream and move the question's entry.
             let web_status = web.as_ref().is_some_and(web_screen::Browser::connected);

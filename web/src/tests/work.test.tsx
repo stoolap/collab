@@ -5,12 +5,29 @@ import userEvent from "@testing-library/user-event";
 import { parse } from "postcss";
 import { expect, test } from "vitest";
 import agent from "../../fixtures/kinds/agent.jsonl?raw";
+import background from "../../fixtures/kinds/background-jobs.jsonl?raw";
 import block from "../../fixtures/kinds/block.jsonl?raw";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
 import tool from "../../fixtures/kinds/tool.jsonl?raw";
 import folded from "../../fixtures/kinds/work-fold.jsonl?raw";
 import type { NodeView } from "../tsp";
 import { fixture } from "./tsp-fixture";
+
+test("the background mark counts running jobs and keeps the other segments", () => {
+  const { frame, node } = fixture(background);
+  const id = "main.stream-activity.background";
+  const cases = [
+    ["pprrf", "2 background · 1 failed", ["done", "done", "active", "active", "failed"]],
+    ["f", "1 failed", ["failed"]],
+    ["pp", "Finished", ["done", "done"]],
+  ] as const;
+  for (const [i, [states, label, segments]] of cases.entries()) {
+    frame(i + 2, [["set", id, { states, open: states === "pp" }]]);
+    const mark = within(node(id)).getByRole("button");
+    expect(mark.textContent).toBe(label);
+    expect([...mark.querySelectorAll(".cb-member-task-bars i")].map(part => part.getAttribute("data-state"))).toEqual(segments);
+  }
+});
 
 test("standalone tool heads, approvals and agent rows choose the icon from the tool name", () => {
   const bare = fixture(tool, undefined, { foldWork: false });

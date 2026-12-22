@@ -719,7 +719,39 @@ fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_wi
     assert!(!node.to_string().contains("background.stop"));
     app.agent_event(3, AgentEvent::NativeJobs(vec![job()]));
     app.agent_event(3, AgentEvent::JobFinished { id: "check".into(), result: JobResult::Stopped, jobs: Vec::new() });
+    assert_eq!(app.web_background_jobs().unwrap().to_json()["p"]["states"], "p", "the open card keeps the previous pass, not a new failure");
+    app.set_background_open(false);
+    assert!(app.expire_completed_jobs(Instant::now(), false).0);
     assert!(app.web_background_jobs().is_none(), "stopped jobs do not show as failures");
+}
+
+#[test]
+fn web_background_clears_thirty_expired_passes_while_one_job_runs() {
+    use crate::app::{AgentEvent, job_output::COMPLETED_JOB_LINGER};
+    use crate::runtime::member::JobOutcome::Passed;
+
+    let (mut app, _) = paper_kite_scene(false);
+    app.agents[3].harness = crate::harness::Kind::Claude;
+    let live = vec![("live".into(), "Watch CI".into())];
+    for i in 0..30 {
+        let id = format!("audit{i}");
+        let mut jobs = live.clone();
+        jobs.push((id.clone(), "Audit report".into()));
+        app.agent_event(3, AgentEvent::Jobs(jobs));
+        finish_background_job(&mut app, id, Passed, "Audit complete", live.clone());
+    }
+    let card = app.web_background_jobs().unwrap().to_json();
+    let states = card["p"]["states"].as_str().unwrap();
+    assert_eq!(states, "p".repeat(30) + "r");
+    app.set_background_open(true);
+    let card = app.web_background_jobs().unwrap().to_json();
+    let rows = card["c"].as_array().unwrap();
+    assert_eq!(rows.len(), 11);
+    assert_eq!(rows.last().unwrap()["p"]["text"], "+21 more");
+    app.set_background_open(false);
+    assert_eq!(app.expire_completed_jobs(Instant::now() + COMPLETED_JOB_LINGER, false), (true, None));
+    let card = app.web_background_jobs().unwrap().to_json();
+    assert_eq!(card["p"]["states"], "r");
 }
 
 #[test]
@@ -777,9 +809,9 @@ fn a_renamed_members_background_failure_keeps_its_owner_and_detail() {
 }
 
 #[test]
-fn failed_background_expiry_waits_for_the_open_browser_popup() {
-    use crate::app::{AgentEvent, job_output::FAILED_JOB_LINGER};
-    use crate::runtime::member::JobOutcome::Failed;
+fn background_expiry_waits_for_the_open_browser_popup() {
+    use crate::app::{AgentEvent, job_output::COMPLETED_JOB_LINGER};
+    use crate::runtime::member::JobOutcome::{Failed, Passed};
 
     for disconnect in [false, true] {
         let (mut app, _) = paper_kite_scene(false);
@@ -804,12 +836,25 @@ fn failed_background_expiry_waits_for_the_open_browser_popup() {
         wake_loop(&mut browser, &mut app, &events, |b, _| b.state.background.peek.is_some());
 
         fail(&mut app, "unseen");
-        let job = &app.completed_jobs["pebble/unseen"];
-        let due = job.1.since + job.2 + FAILED_JOB_LINGER;
-        assert_eq!(app.expire_failed_jobs(due, browser.background_open()), (false, None));
+        let watch = vec![("watch".into(), "Watch CI".into())];
+        let mut jobs = watch.clone();
+        jobs.push(("pass".into(), "Audit passed".into()));
+        app.agent_event(3, AgentEvent::Jobs(jobs));
+        finish_background_job(&mut app, "pass".into(), Passed, "Checks complete", watch);
+        let due = Instant::now() + COMPLETED_JOB_LINGER;
+        assert_eq!(app.expire_completed_jobs(due, browser.background_open()), (false, None));
+        finish_background_job(&mut app, "watch".into(), Passed, "CI complete", Vec::new());
+        let due = Instant::now() + COMPLETED_JOB_LINGER;
+        assert_eq!(app.expire_completed_jobs(due, browser.background_open()), (false, None));
         std::mem::swap(&mut app.surface.screen, &mut browser.state);
         let detail = app.web_background_jobs().unwrap().to_json().to_string();
         assert!(detail.contains("Missing header"), "the selected detail stays available");
+        app.surface.background.peek = None;
+        let card = app.web_background_jobs().unwrap().to_json();
+        assert_eq!(card["p"]["states"], "ppff");
+        let rows = card.to_string();
+        assert!(rows.contains("Audit passed"), "the earlier pass stays after the last job ends");
+        assert!(rows.contains("Watch CI"), "the final pass stays too");
         std::mem::swap(&mut app.surface.screen, &mut browser.state);
 
         if disconnect {
@@ -819,9 +864,9 @@ fn failed_background_expiry_waits_for_the_open_browser_popup() {
             tab.event(open(false));
             wake_loop(&mut browser, &mut app, &events, |b, _| !b.background_open());
         }
-        assert_eq!(app.expire_failed_jobs(due, browser.background_open()), (true, None));
+        assert_eq!(app.expire_completed_jobs(due, browser.background_open()), (true, None));
         std::mem::swap(&mut app.surface.screen, &mut browser.state);
-        assert!(app.web_background_jobs().is_none(), "closing or disconnecting releases both failures");
+        assert!(app.web_background_jobs().is_none(), "closing or disconnecting releases the completed rows");
     }
 }
 
@@ -829,7 +874,7 @@ fn failed_background_expiry_waits_for_the_open_browser_popup() {
 fn paper_kite_stream_activity_scenes() {
     use crate::app::{
         AgentEvent, Kind,
-        job_output::{FAILED_JOB_LINGER, Readout},
+        job_output::{COMPLETED_JOB_LINGER, Readout},
     };
     use crate::{agents::Status, runtime::member::JobOutcome};
 
@@ -868,19 +913,24 @@ fn paper_kite_stream_activity_scenes() {
             }
             "live" => app.agent_event(3, AgentEvent::Jobs(vec![("watch".into(), "Watch the export checks".into())])),
             "jobs" => {
-                app.agent_event(3, AgentEvent::Jobs(vec![("audit".into(), "Audit the headers".into()), ("watch".into(), "Watch the export checks".into())]));
-                for (id, failed) in [("watch", 0), ("audit", 2)] {
-                    let key = format!("pebble/{id}");
-                    let progress = crate::nextest::Progress { done: 12, total: 40, failed };
-                    app.job_readouts.insert(key, Some(Readout::Tests(progress, vec!["Checking headers…".into()])));
+                let running = vec![("watch".into(), "Watch the export checks".into()), ("build".into(), "Build the report".into())];
+                for (id, name, result) in [
+                    ("paths", "Check export paths", JobOutcome::Passed),
+                    ("rows", "Count exported rows", JobOutcome::Passed),
+                    ("audit", "Audit the headers", JobOutcome::Failed),
+                ] {
+                    let mut jobs = running.clone();
+                    jobs.push((id.into(), name.into()));
+                    app.agent_event(3, AgentEvent::Jobs(jobs));
+                    if id == "audit" {
+                        for (key, failed) in [("pebble/watch", 0), ("pebble/audit", 2)] {
+                            let progress = crate::nextest::Progress { done: 12, total: 40, failed };
+                            app.job_readouts.insert(key.into(), Some(Readout::Tests(progress, vec!["Checking headers…".into()])));
+                        }
+                    }
+                    let log = if result == JobOutcome::Failed { "Audit failed: missing header" } else { "Checks complete" };
+                    finish_background_job(&mut app, id.into(), result, log, running.clone());
                 }
-                finish_background_job(
-                    &mut app,
-                    "audit".into(),
-                    JobOutcome::Failed,
-                    "Audit failed: missing header",
-                    vec![("watch".into(), "Watch the export checks".into())],
-                );
             }
             "open" | "closed" => {
                 let open = scene == "open";
@@ -893,8 +943,8 @@ fn paper_kite_stream_activity_scenes() {
                 marker = "Audit failed: missing header";
             }
             "idle" => {
-                browser.state.background.open = true;
                 app.agent_event(3, AgentEvent::Jobs(Vec::new()));
+                app.expire_completed_jobs(Instant::now(), browser.background_open());
                 (app.agents[3].status, app.agents[3].since) = (Status::Idle, None);
                 app.hub.check_end(41, "fixture");
             }
@@ -921,9 +971,9 @@ fn paper_kite_stream_activity_scenes() {
     app.agent_event(3, AgentEvent::Jobs(vec![("expiry".into(), "Check export expiry".into())]));
     finish_background_job(&mut app, "expiry".into(), JobOutcome::Failed, "Missing export header", Vec::new());
     let job = &app.completed_jobs["pebble/expiry"];
-    let due = job.1.since + job.2 + FAILED_JOB_LINGER;
+    let due = job.1.since + job.2 + COMPLETED_JOB_LINGER;
     let before = due - Duration::from_secs(1);
-    assert_eq!(app.expire_failed_jobs(before, browser.background_open()), (false, Some(due)));
+    assert_eq!(app.expire_completed_jobs(before, browser.background_open()), (false, Some(due)));
     let wire = paper_kite_frame(&mut browser, &tab, &mut app, before, "main.stream-activity.background");
     let (_, frame) = std::str::from_utf8(&wire).unwrap().rsplit_once("\x1b_tsp;f;").unwrap();
     let frame: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
@@ -932,7 +982,7 @@ fn paper_kite_stream_activity_scenes() {
     wake_loop(&mut browser, &mut app, &events, |b, _| b.last_ack >= seq);
     save_paper_kite("paper-kite-stream-before-expiry", &wire);
 
-    assert_eq!(app.expire_failed_jobs(due, browser.background_open()), (true, None));
+    assert_eq!(app.expire_completed_jobs(due, browser.background_open()), (true, None));
     let wire = paper_kite_frame(&mut browser, &tab, &mut app, due, "main.stream-activity");
     save_paper_kite("paper-kite-stream-after-expiry", &wire);
 }
