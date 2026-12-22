@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { parse } from "postcss";
 import { expect, test } from "vitest";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
 import { memberBar } from "../tsp/kinds/member-bar";
@@ -310,6 +312,26 @@ test("the top task strip has no action until the first task arrives", async () =
   expect(section.querySelector(".cb-member-checklist")).toBeNull();
   update(7, items);
   expect(activity.getByRole("button", { name: "Tasks, 0/1", expanded: false })).toBeTruthy();
+});
+
+test("the empty Open Tasks button aligns like the read-only strip", () => {
+  const { activity, frame } = activityFixture();
+  frame(4, [["set", "dock.hud", { phases: [], taskLinks: true }]]);
+  const button = activity.getByRole("button", { name: "Open Tasks" });
+  // jsdom cannot lay out the shadow tree. Check that the actual button matches the end-alignment rule.
+  const css = parse(readFileSync("src/tsp/kinds/member-bar.css", "utf8"));
+  const endAligned = (el: HTMLElement) => {
+    let matches = 0;
+    css.walkDecls("justify-content", declaration => {
+      const rule = declaration.parent;
+      if (rule?.type === "rule" && declaration.value === "flex-end" && el.matches(rule.selector)) matches++;
+    });
+    return matches;
+  };
+  expect(button.textContent).toBe("No tasks");
+  expect(endAligned(button)).toBe(1);
+  frame(5, [["set", "dock.hud", { taskLinks: false }]]);
+  expect(endAligned(activity.getByRole("group", { name: "Tasks, none" }))).toBe(1);
 });
 
 test("top task status counts the task rows, not their heading or dropped parts", async () => {
