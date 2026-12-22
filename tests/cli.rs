@@ -664,6 +664,58 @@ fn a_renamed_openai_environment_variable_warns_once_without_its_value() {
     }
 }
 
+/// As a service runs it: no terminal to read a key from or to draw on.
+#[cfg(unix)]
+#[test]
+fn web_serve_needs_no_terminal_until_git_has_a_question() {
+    use std::os::unix::{fs::PermissionsExt, process::CommandExt};
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let [repo, home, bin] = ["repo", "home", "bin"].map(|name| dir.path().join(name));
+    for path in [&repo, &home, &bin] {
+        std::fs::create_dir(path).unwrap();
+    }
+    let git = |args: &[&str]| assert!(Command::new("git").current_dir(&repo).args(args).status().unwrap().success(), "{args:?}");
+    git(&["init", "-q"]);
+    git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "base"]);
+    let path = std::env::var("PATH").unwrap();
+    // Slower than the time after which a terminal shows that Git is asked.
+    let slow = bin.join("git");
+    std::fs::write(&slow, format!("#!/bin/sh\nsleep 0.4\nPATH='{path}' exec git \"$@\"\n")).unwrap();
+    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let start = |path: &str, passed: &str| {
+        let log = dir.path().join("log");
+        let file = std::fs::File::create(&log).unwrap();
+        let mut serve = Command::new(env!("CARGO_BIN_EXE_collab"));
+        serve.args(["web", "serve"]).current_dir(&repo).env("COLLAB_HOME", &home).env("COLLAB_NO_UPDATE", "1").env("PATH", path);
+        serve.env("GIT_CONFIG_GLOBAL", "/dev/null").env("GIT_CONFIG_NOSYSTEM", "1");
+        serve.stdin(Stdio::null()).stdout(file.try_clone().unwrap()).stderr(file);
+        // SAFETY: setsid is a syscall. It takes the controlling terminal away.
+        unsafe { serve.pre_exec(|| if libc::setsid() < 0 { Err(std::io::Error::last_os_error()) } else { Ok(()) }) };
+        let mut serve = serve.spawn().unwrap();
+        let end = Instant::now() + Duration::from_secs(30);
+        let said = loop {
+            let ended = serve.try_wait().unwrap().is_some();
+            let said = std::fs::read_to_string(&log).unwrap();
+            if ended || said.contains(passed) || Instant::now() > end {
+                break said;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let _ = serve.kill();
+        serve.wait().unwrap();
+        assert!(said.contains(passed), "{said}");
+    };
+    start(&path, "collab: Git has no name or email for your commits. Set user.name and user.email");
+    git(&["config", "user.name", "Fixture"]);
+    git(&["config", "user.email", "fixture@example.invalid"]);
+    // The page comes after every start question. A test build may have none to serve.
+    start(&path, "Building the web page");
+    start(&format!("{}:{path}", bin.display()), "Building the web page");
+}
+
 #[test]
 fn a_second_collab_for_a_project_says_one_already_runs() {
     use std::io::BufRead;

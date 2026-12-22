@@ -5,6 +5,7 @@ use crate::platform::paths::Paths;
 use crossterm::event::{self, Event};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
+use std::io::IsTerminal;
 use std::sync::atomic::AtomicBool;
 
 pub(crate) fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
@@ -96,17 +97,30 @@ pub(crate) fn identity_lines(form: &identity::Form) -> Vec<Line<'static>> {
     lines
 }
 
+fn no_terminal(form: &identity::Form) -> String {
+    match form.note() {
+        Some(problem) => format!("Git cannot use your identity: {problem}"),
+        None => "Git has no name or email for your commits. Set user.name and user.email with `git config --global`, or start Collab in a terminal.".into(),
+    }
+}
+
 pub(in crate::tui) fn ask_identity(paths: &Paths, create: bool) -> io::Result<bool> {
     let mut term = None;
     let mut out = io::stdout();
+    let opened = std::cell::Cell::new(false);
     let interrupt = crate::platform::proc::Interrupt::catch();
     let result = identity::choose(
         &paths.root,
         create,
         interrupt.flag(),
         |form| {
+            // `collab web serve` can run with no terminal: it needs one only for a question.
+            if !io::stdout().is_terminal() {
+                return if form.busy() { Ok(()) } else { Err(io::Error::other(no_terminal(form))) };
+            }
             if term.is_none() {
                 term = Some(ratatui::try_init()?);
+                opened.set(true);
                 crossterm::execute!(out, event::EnableBracketedPaste)?;
             }
             if let Some(term) = term.as_mut() {
@@ -115,6 +129,10 @@ pub(in crate::tui) fn ask_identity(paths: &Paths, create: bool) -> io::Result<bo
             Ok(())
         },
         || {
+            if !opened.get() {
+                std::thread::sleep(TICK);
+                return Ok(None);
+            }
             if !event::poll(TICK)? {
                 return Ok(None);
             }
