@@ -66,6 +66,41 @@ fn a_failed_screen_loop_keeps_its_error_and_still_closes_the_group() {
     prepare(&paths).start(InstanceScreen::Page).unwrap().stop().unwrap();
 }
 
+#[test]
+fn a_closing_group_takes_no_page_and_serves_no_file() {
+    struct Late;
+    impl Terminal for Late {
+        fn write(&mut self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+        fn read(&mut self, _: &mut [u8], _: Option<Duration>) -> io::Result<Option<usize>> {
+            Ok(Some(0))
+        }
+    }
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    fs::write(paths.root.join("note.txt"), "before").unwrap();
+    let mut instance = prepare(&paths).with_local_files(|_| ()).start(InstanceScreen::Page).unwrap();
+    let control = instance.control();
+    // A request can have the service in hand when the close starts.
+    let held = control.project_files().unwrap();
+    let read = |files: &ProjectFiles| {
+        let body = br#"{"path":"note.txt"}"#.to_vec();
+        files.request(crate::web::FileOperation::Read, body, || true, |_, _| unreachable!(), || true).unwrap().is_some()
+    };
+    assert!(read(&held));
+    let started = instance.started.as_mut().unwrap();
+    let (send, during) = mpsc::channel();
+    // The close waits here, long before `wait` retires the control.
+    started.starting.0.as_mut().unwrap().at_database = Some(Box::new(move || {
+        let attached = control.attach(Box::new(Late), Arc::new(|| ()));
+        send.send((attached, control.project_files().is_some(), read(&held))).unwrap();
+    }));
+    started.app.submit("/quit");
+    instance.wait().unwrap();
+    assert_eq!(during.try_recv().unwrap(), (false, false, false), "(page attached, file service given, file read)");
+}
+
 #[cfg(unix)]
 #[test]
 fn shared_start_and_reopen_refresh_without_running_the_apple_git_stub() {
