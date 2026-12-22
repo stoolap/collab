@@ -5,60 +5,74 @@ import { runInNewContext } from "node:vm";
 
 const script = readFileSync(new URL("../address-notice.js", import.meta.url), "utf8");
 
-function page() {
+/** `asks`: the web view asks the page before the app refuses a navigation, as on Windows. */
+function page({ asks = false } = {}) {
   const sent = [];
   const asked = [];
   const window = new EventTarget();
   const leave = () => window.dispatchEvent(new Event("beforeunload"));
-  window.location = { set href(address) { sent.push(address); leave(); } };
-  runInNewContext(script, { window, URLSearchParams, queueMicrotask, setTimeout: (run, ms) => { const timer = setTimeout(run, ms); timer.unref(); return timer; }, clearTimeout });
+  window.location = { set href(address) { sent.push(address); if (asks) leave(); } };
+  runInNewContext(script, { window, URLSearchParams });
   // The page's own question about unsaved text.
   window.addEventListener("beforeunload", () => asked.push(true));
-  return { window, sent, asked, leave };
+  return { window, sent, asked, leave, answer: window.__collabNoticeAnswer };
 }
-const turn = () => new Promise(done => setTimeout(done));
 
 test("a notification of the page goes to the app as text, and a new one takes the place of the last", async () => {
-  const { window, sent } = page();
+  const { window, sent, answer } = page();
   const { Notification } = window;
   assert.equal(Notification.permission, "granted");
   assert.equal(await Notification.requestPermission(), "granted");
   const first = new Notification("Collab", { body: "bob asks: a & b?", icon: "x", tag: "collab" });
-  await turn();
   assert.deepEqual(sent, ["collab-notice://show/?title=Collab&body=bob+asks%3A+a+%26+b%3F"]);
-  first.close();
+  answer(true);
   const second = new Notification("Later");
-  await turn();
+  answer(true);
   assert.deepEqual(sent.slice(1), ["collab-notice://show/?title=Later&body="]);
   first.close();
-  await turn();
   assert.equal(sent.length, 2, "an old notification must not close the new one");
   second.close();
-  await turn();
   assert.deepEqual(sent.slice(2), ["collab-notice://close/"]);
 });
 
-test("a click runs only the open notification's own handler", async () => {
-  const { window } = page();
-  let clicks = 0;
-  window.__collabNoticeClick();
-  const note = new window.Notification("Collab");
-  window.__collabNoticeClick();
-  note.onclick = () => { clicks++; };
-  window.__collabNoticeClick();
-  assert.equal(clicks, 1);
-  note.close();
-  window.__collabNoticeClick();
-  assert.equal(clicks, 1);
+test("one request goes at a time, and of those that wait only the last goes", () => {
+  const { window, sent, answer } = page();
+  new window.Notification("1").close();
+  new window.Notification("2");
+  new window.Notification("3");
+  assert.equal(sent.length, 1);
+  answer(true);
+  assert.deepEqual(sent.slice(1), ["collab-notice://show/?title=3&body="]);
+  answer(true);
+  assert.equal(sent.length, 2);
 });
 
-test("a notification never raises the page's question about unsaved text, and leaving still does", async () => {
-  const { window, asked, leave } = page();
-  for (let i = 0; i < 3; i++) {
-    new window.Notification(`Notice ${i}`);
-    await turn();
-  }
-  assert.equal(asked.length, 0);
-  leave();
-  assert.equal(asked.length, 1);
+test("a click runs only the handler of the notification that the system shows", () => {
+  const { window, answer } = page();
+  const clicks = [];
+  const show = (name, open) => {
+    new window.Notification(name).onclick = () => clicks.push(name);
+    answer(open);
+  };
+  window.__collabNoticeClick();
+  show("shown", true);
+  show("over the limit", false);
+  window.__collabNoticeClick();
+  assert.deepEqual(clicks, ["shown"]);
+  show("later", true);
+  window.__collabNoticeClick();
+  assert.deepEqual(clicks, ["shown", "later"]);
 });
+
+for (const asks of [true, false]) {
+  test(`leaving right after a notification asks about unsaved text (the web view ${asks ? "asks" : "does not ask"} for a notification)`, () => {
+    const { window, asked, leave, answer } = page({ asks });
+    for (let i = 0; i < 3; i++) {
+      new window.Notification(`Notice ${i}`);
+      if (i < 2) answer(true);
+    }
+    assert.equal(asked.length, 0);
+    leave();
+    assert.equal(asked.length, 1);
+  });
+}

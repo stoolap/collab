@@ -83,11 +83,17 @@ impl Notifications {
         if app.state::<Projects>().quitting() {
             return;
         }
-        let (Some(request), Some(window)) = (Request::read(url), app.get_webview_window(label)) else { return };
-        let state = app.state::<Self>();
-        let focused = in_front(&window);
-        let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
-        state.apply(app, changes);
+        let Some(window) = app.get_webview_window(label) else { return };
+        let mut shown = false;
+        if let Some(request) = Request::read(url) {
+            let state = app.state::<Self>();
+            let focused = in_front(&window);
+            let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
+            shown = !changes.show.is_empty();
+            state.apply(app, changes);
+        }
+        // The page sends its next request only after this answer. Never put text of the page in this script.
+        let _ = window.eval(if shown { "window.__collabNoticeAnswer?.(true)" } else { "window.__collabNoticeAnswer?.(false)" });
     }
 
     pub fn waiting(window: &WebviewWindow, generation: u64) -> usize {
@@ -170,7 +176,8 @@ impl Notifications {
         transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.accepts_notice(generation)).then_some(window)
     }
 
-    fn activate(app: &AppHandle, id: u64) {
+    /// Does what a click on the notice `id` asks for.
+    pub(crate) fn activate(app: &AppHandle, id: u64) {
         #[cfg(not(target_os = "linux"))]
         if Self::is_update(app, id) {
             crate::show_project(app, Ok(None));
@@ -186,14 +193,10 @@ impl Notifications {
         }
     }
 
-    /// Does what a click on the open notice of the address window `label` does.
+    /// The open notice of the address window `label`.
     #[cfg(all(test, target_os = "linux"))]
-    pub fn press(app: &AppHandle, label: &str) -> bool {
-        let id = app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).pages.get(label).and_then(|page| page.open);
-        id.is_some_and(|id| {
-            Self::activate(app, id);
-            true
-        })
+    pub fn page_notice(app: &AppHandle, label: &str) -> Option<u64> {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).pages.get(label).and_then(|page| page.open)
     }
 
     #[cfg(windows)]

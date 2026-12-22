@@ -2,6 +2,7 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 
 use super::*;
+use crate::notices::Notifications;
 
 #[test]
 fn an_address_window_shows_only_its_own_site_and_stops_nothing() {
@@ -166,20 +167,20 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
 
     // A click on the page's notification raises the window and reaches the page, which stays through many of them.
     window.hide().unwrap();
-    window
-        .eval(
-            "(async () => {
-                for (let i = 0; i < 10; i++) {
-                    new Notification(`Notice ${i}`, { body: 'text' }).onclick = () => { window.clicked = i; };
-                    await new Promise(done => setTimeout(done, 20));
-                }
-                window.notified = true;
-            })()",
-        )
-        .unwrap();
-    page_shows(&window, "notified", "document.getElementById('remote') && window.notified");
-    until(|| crate::notices::Notifications::press(app, window.label()));
-    page_shows(&window, "notice-clicked", "window.clicked === 9");
+    let notify = |i: u32| window.eval(format!("new Notification('Notice', {{ body: 'text' }}).onclick = () => {{ window.clicked = {i}; }}")).unwrap();
+    let open = || Notifications::page_notice(app, window.label());
+    for i in 1..=6 {
+        let before = open();
+        notify(i);
+        until(|| open() != before);
+    }
+    // These are over the limit, so the sixth stays and its own handler runs.
+    let sixth = open().unwrap();
+    (7..=10).for_each(notify);
+    page_shows(&window, "notified", "document.getElementById('remote')");
+    assert_eq!(open(), Some(sixth));
+    Notifications::activate(app, sixth);
+    page_shows(&window, "notice-clicked", "window.clicked === 6");
     assert!(window.is_visible().unwrap());
 
     enter(start, &remote);

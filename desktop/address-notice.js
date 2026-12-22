@@ -2,30 +2,29 @@
 // every notification there, so the app shows them. The page has no command: a
 // text goes to the app as a navigation, which the app reads and refuses.
 (() => {
+  // The page's last notification, and the one that the system shows: over its limit the app keeps an earlier one.
   let current;
+  let shown;
+  let asked;
   let next;
-  let leaving = false;
-  let wait;
+  let sending = false;
 
-  // Windows asks the page before the app refuses the navigation. The page must
-  // not hold it with its question about unsaved text.
+  // Windows asks the page before the app refuses the navigation, while the
+  // address is set. The page must not hold it with its question about unsaved text.
   window.addEventListener("beforeunload", event => {
-    if (!leaving) return;
-    leaving = false;
-    event.stopImmediatePropagation();
+    if (sending) event.stopImmediatePropagation();
   }, true);
 
-  // Of two navigations at once only the last arrives, so one goes per turn.
-  const send = address => {
-    if (!next) queueMicrotask(() => {
-      const address = next;
-      next = undefined;
-      leaving = true;
-      clearTimeout(wait);
-      wait = setTimeout(() => { leaving = false; }, 500);
-      window.location.href = address;
-    });
-    next = address;
+  // Of two navigations at once only the last arrives, so each waits for the app's answer to the one before.
+  const send = request => {
+    if (asked) {
+      next = request;
+      return;
+    }
+    asked = request;
+    sending = true;
+    window.location.href = request.address;
+    sending = false;
   };
 
   window.Notification = class {
@@ -35,16 +34,25 @@
 
     constructor(title, { body = "" } = {}) {
       current = this;
-      send(`collab-notice://show/?${new URLSearchParams({ title, body })}`);
+      send({ note: this, address: `collab-notice://show/?${new URLSearchParams({ title, body })}` });
     }
 
     close() {
       if (current !== this) return;
       current = undefined;
-      send("collab-notice://close/");
+      send({ address: "collab-notice://close/" });
     }
   };
 
+  // The app calls this after each request: whether the system now shows its notification.
+  Object.defineProperty(window, "__collabNoticeAnswer", { value: open => {
+    if (open) shown = asked?.note;
+    asked = undefined;
+    const request = next;
+    next = undefined;
+    if (request) send(request);
+  } });
+
   // The app calls this after a click on the notification.
-  Object.defineProperty(window, "__collabNoticeClick", { value: () => { current?.onclick?.(); } });
+  Object.defineProperty(window, "__collabNoticeClick", { value: () => { shown?.onclick?.(); } });
 })();
