@@ -28,7 +28,27 @@ const lifecycleText = {
   closing: ["collab.version", "collab.close.pending"],
 };
 
+async function verifyContrastGeometry(evaluate) {
+  const result = await evaluate(`(() => {
+    const fixture = document.createElement('div');
+    fixture.id = 'contrast-geometry';
+    fixture.style.cssText = 'position:fixed;inset:0 auto auto 0;z-index:2147483647;width:240px;height:100px;overflow:hidden;background:#fff;color:#111;font:14px/20px sans-serif';
+    fixture.innerHTML = '<div style="position:absolute;top:12px;left:0;width:210px;height:44px;background:linear-gradient(#fff,#fff) 0 0/2px 100% no-repeat,linear-gradient(#111,#111) 60px 0/50px 8px repeat-y">' +
+      '<span style="position:absolute;left:12px">Beside</span><span style="position:absolute;left:64px">On stripe</span></div>' +
+      '<div style="position:absolute;top:-8px;height:12px;font:12px/12px sans-serif;color:#777"><span>Clipped</span></div>' +
+      '<div style="position:absolute;top:64px;color:#777"><span>In view</span></div>';
+    document.body.append(fixture);
+    try {
+      const { checked, low } = (${visibleContrast})(document, '#contrast-geometry span');
+      return { checked, low: low.map(([, text]) => text) };
+    } finally { fixture.remove(); }
+  })()`);
+  assert.deepEqual(result, { checked: 3, low: ["On stripe", "In view"] },
+    "narrow backgrounds only affect text they reach; clipped labels do not count");
+}
+
 export async function verifyThemeMeasures(evaluate) {
+  await verifyContrastGeometry(evaluate);
   const result = await evaluate(`(async () => {
     await window.drawRecording([
       { dir: 'out', verb: 'o', body: { id: 'measures' } },
@@ -84,6 +104,33 @@ export function visibleContrast(root, selector = "*", samples) {
     return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
   };
   const parent = element => element.parentElement ?? element.getRootNode().host;
+  const splitLayers = value => {
+    let nesting = 0, start = 0;
+    const layers = [];
+    for (let i = 0; i < value.length; i++) {
+      if (value[i] === '(') nesting++;
+      else if (value[i] === ')') nesting--;
+      else if (value[i] === ',' && !nesting) { layers.push(value.slice(start, i).trim()); start = i + 1; }
+    }
+    return [...layers, value.slice(start).trim()];
+  };
+  const gradientStops = (node, style, boxes) => {
+    if (style.backgroundImage === 'none' || style.backgroundClip === 'text') return [];
+    const sizes = splitLayers(style.backgroundSize), repeats = splitLayers(style.backgroundRepeat);
+    const offsets = splitLayers(style.backgroundPositionX), origins = splitLayers(style.backgroundOrigin);
+    const origin = node.getBoundingClientRect().left + parseFloat(style.borderLeftWidth);
+    const hasPaint = i => {
+      const width = sizes[i]?.match(/^([\d.]+)px(?: |$)/);
+      const offset = offsets[i]?.match(/^(?:left\s+)?(-?[\d.]+)px$/);
+      // Skip a horizontally bounded layer only when it cannot reach any of the text.
+      // Keep full-box, repeating-x and other positions conservative.
+      if (!width || !offset || origins[i] !== 'padding-box' || !['no-repeat', 'repeat-y', 'no-repeat repeat'].includes(repeats[i])) return true;
+      const start = origin + Number(offset[1]);
+      return boxes.some(({ left, right }) => left < start + Number(width[1]) && right > start);
+    };
+    return splitLayers(style.backgroundImage).flatMap((image, i) => hasPaint(i) ?
+      image.match(/(?:rgba?|oklch|oklab|color)\([^()]*\)/g) ?? [] : []);
+  };
   const disabled = ':disabled, [aria-disabled="true"], .cb-button.disabled, .cb-in-act.disabled, .cb-item.off, ' +
     '.cb-picker-hact.off, .cb-picker-row.off, .cb-picker-btn.off, .cb-picker-scope.dis, .cb-picker-level.dis';
   const range = document.createRange();
@@ -103,7 +150,7 @@ export function visibleContrast(root, selector = "*", samples) {
       return [...range.getClientRects()];
     }) : [element.getBoundingClientRect()];
     // Text outside a scroll pane or behind an open overlay is not visible.
-    if (!boxes.some(box => {
+    const visible = boxes.flatMap(box => {
       let left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
       let top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
       for (let node = parent(element); node; node = parent(node)) {
@@ -111,18 +158,20 @@ export function visibleContrast(root, selector = "*", samples) {
         if (style.overflowX !== "visible") [left, right] = [Math.max(left, bounds.left), Math.min(right, bounds.right)];
         if (style.overflowY !== "visible") [top, bottom] = [Math.max(top, bounds.top), Math.min(bottom, bounds.bottom)];
       }
-      if (left >= right || top >= bottom) return false;
+      // A line with only its top or bottom edge in view is not readable.
+      const middle = (box.top + box.bottom) / 2;
+      if (left >= right || middle <= top || middle >= bottom) return [];
       const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2);
-      return !!hit && (element.contains(hit) || hit.contains(element));
-    })) continue;
+      return hit && (element.contains(hit) || hit.contains(element)) ? [{ left, right }] : [];
+    });
+    if (!visible.length) continue;
     const stack = [];
     let alpha = 1;
     for (let node = element; node; node = parent(node)) {
       const style = getComputedStyle(node);
       alpha *= Number(style.opacity);
-      const stops = style.backgroundImage.match(/(?:rgba?|oklch|oklab|color)\([^()]*\)/g) ?? [];
       // Text clipped against its own gradient uses the stops as ink, not as background.
-      const gradient = style.backgroundClip === "text" ? [] : stops.map(rgba);
+      const gradient = gradientStops(node, style, visible).map(rgba);
       stack.unshift([rgba(style.backgroundColor), gradient]);
     }
     const ui = getComputedStyle(element, placeholder ? "::placeholder" : null);

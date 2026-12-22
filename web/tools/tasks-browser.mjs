@@ -151,7 +151,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
   for (const width of [1440, 390]) {
     for (const dark of [false, true]) {
       const theme = dark ? "dark" : "light";
-      const listHeight = 1260;
+      const listHeight = 1280;
       await send("Emulation.setDeviceMetricsOverride", { width, height: listHeight, deviceScaleFactor: 1, mobile: false });
       await draw(undefined, dark, false, true, listHeight);
       const groups = await evaluate(`Array.from(${root}.querySelectorAll('.cb-tasks h3, .cb-task-finished'), h => h.textContent)`);
