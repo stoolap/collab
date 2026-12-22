@@ -332,13 +332,6 @@ pub fn get<'a>(url: &str, headers: &[(&str, &str)], stop: &'a AtomicBool, idle: 
 const CONNECTING_MAX: usize = 4;
 static CONNECTING: Connections = Connections::new(CONNECTING_MAX);
 
-#[derive(Clone, PartialEq)]
-enum ConnectOwner {
-    Cli,
-    Project(crate::platform::log::ScopeId),
-    App,
-}
-
 struct Connections {
     max: usize,
     state: Mutex<Connecting>,
@@ -347,37 +340,33 @@ struct Connections {
 
 struct Connecting {
     next: u64,
-    waiting: VecDeque<(u64, ConnectOwner)>,
-    running: Vec<(u64, ConnectOwner)>,
+    /// Tickets, first in, first out.
+    waiting: VecDeque<u64>,
+    running: usize,
 }
 
 impl Connections {
     const fn new(max: usize) -> Self {
-        Self { max, state: Mutex::new(Connecting { next: 0, waiting: VecDeque::new(), running: Vec::new() }), changed: Condvar::new() }
+        Self { max, state: Mutex::new(Connecting { next: 0, waiting: VecDeque::new(), running: 0 }), changed: Condvar::new() }
     }
 
-    fn take(&'static self, owner: ConnectOwner, clock: &Clock) -> Result<Place, Error> {
+    fn take(&'static self, clock: &Clock) -> Result<Place, Error> {
         clock.check()?;
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let ticket = state.next;
         state.next = state.next.wrapping_add(1);
-        state.waiting.push_back((ticket, owner.clone()));
+        state.waiting.push_back(ticket);
         loop {
             if let Err(e) = clock.check() {
-                state.waiting.retain(|&(id, _)| id != ticket);
+                state.waiting.retain(|&id| id != ticket);
                 self.changed.notify_all();
                 return Err(e);
             }
-            let eligible =
-                |candidate: &ConnectOwner| *candidate == ConnectOwner::Cli || state.running.iter().filter(|(_, owner)| owner == candidate).count() < 2;
-            if state.running.len() < self.max && state.waiting.iter().find(|(_, owner)| eligible(owner)).is_some_and(|&(id, _)| id == ticket) {
-                // This project used its turn. Give other already waiting projects
-                // the next free place before its remaining requests.
-                state.waiting.retain(|&(id, _)| id != ticket);
-                state.waiting.make_contiguous().sort_by_key(|(_, waiting_owner)| *waiting_owner == owner);
-                state.running.push((ticket, owner));
+            if state.running < self.max && state.waiting.front() == Some(&ticket) {
+                state.waiting.pop_front();
+                state.running += 1;
                 self.changed.notify_all();
-                return Ok(Place(self, ticket));
+                return Ok(Place(self));
             }
             (state, _) = self.changed.wait_timeout(state, TICK).unwrap_or_else(PoisonError::into_inner);
         }
@@ -387,22 +376,15 @@ impl Connections {
 /// A connection to the host, looked up and made on a thread of its own:
 /// neither reads /stop, so the wait for them does.
 fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
-    connect_on(host, port, clock, &CONNECTING, connect_owner(), open)
-}
-
-fn connect_owner() -> ConnectOwner {
-    match crate::platform::run::get().mode {
-        crate::platform::run::Mode::Cli => ConnectOwner::Cli,
-        _ => crate::platform::log::scope_id().map_or(ConnectOwner::App, ConnectOwner::Project),
-    }
+    connect_on(host, port, clock, &CONNECTING, open)
 }
 
 /// One connection worker's place, given back after its system call ends.
-struct Place(&'static Connections, u64);
+struct Place(&'static Connections);
 
 impl Drop for Place {
     fn drop(&mut self) {
-        self.0.state.lock().unwrap_or_else(PoisonError::into_inner).running.retain(|&(id, _)| id != self.1);
+        self.0.state.lock().unwrap_or_else(PoisonError::into_inner).running -= 1;
         self.0.changed.notify_all();
     }
 }
@@ -424,10 +406,9 @@ fn connect_on(
     port: u16,
     clock: &Clock,
     pool: &'static Connections,
-    owner: ConnectOwner,
     open: impl FnOnce(&str, u16, &AtomicBool) -> Result<TcpStream, Error> + Send + 'static,
 ) -> Result<TcpStream, Error> {
-    let place = pool.take(owner, clock)?;
+    let place = pool.take(clock)?;
     clock.check()?;
     let left = Left(Arc::new(AtomicBool::new(false)));
     let (tx, rx) = mpsc::sync_channel(1);
@@ -1088,7 +1069,7 @@ mod tests {
     #[test]
     fn a_stop_ends_a_connect_and_stopped_ones_stay_few() {
         static LIVE: Connections = Connections::new(2);
-        let running = || LIVE.state.lock().unwrap().running.len();
+        let running = || LIVE.state.lock().unwrap().running;
         let stop = Arc::new(AtomicBool::new(false));
         let clock = Clock { stop: &stop, idle: Duration::from_secs(60), heard: Instant::now(), until: None };
         let mut held = Vec::new();
@@ -1097,7 +1078,7 @@ mod tests {
             let (release, blocked) = mpsc::channel::<()>();
             let stop_worker = stop.clone();
             let started = Instant::now();
-            let got = connect_on("", 0, &clock, &LIVE, ConnectOwner::App, move |_, _, _| {
+            let got = connect_on("", 0, &clock, &LIVE, move |_, _, _| {
                 stop_worker.store(true, Ordering::Relaxed);
                 let _ = blocked.recv_timeout(Duration::from_secs(5));
                 Err(Error::Stopped)
@@ -1114,7 +1095,7 @@ mod tests {
                 stop.store(true, Ordering::Relaxed);
             });
             let started = Instant::now();
-            let got = connect_on("", 0, &clock, &LIVE, ConnectOwner::App, |_, _, _| panic!("no slot is free"));
+            let got = connect_on("", 0, &clock, &LIVE, |_, _, _| panic!("no slot is free"));
             assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
             assert!(started.elapsed() < 3 * TICK);
         });
@@ -1127,47 +1108,52 @@ mod tests {
         }
     }
 
+    /// The waiting callers get the places in the order they came. One
+    /// stopped before it starts never waits; one stopped while it waits
+    /// leaves the queue and holds up nobody behind it.
     #[test]
-    fn a_project_with_two_connections_waiting_does_not_hold_up_its_neighbor() {
-        static POOL: Connections = Connections::new(CONNECTING_MAX);
+    fn connects_wait_first_in_first_out_and_a_stopped_one_leaves_the_queue() {
+        static POOL: Connections = Connections::new(1);
         fn clock(stop: &AtomicBool) -> Clock<'_> {
-            Clock { stop, idle: Duration::from_secs(5), heard: Instant::now(), until: None }
+            Clock { stop, idle: Duration::from_secs(5), heard: Instant::now(), until: Some(Instant::now() + Duration::from_secs(5)) }
         }
-        let dir = tempfile::tempdir().unwrap();
-        let project = |name| crate::platform::log::Target::open(&dir.path().join(name)).unwrap();
-        let (a, b) = (project("a"), project("b"));
-        let stop = Arc::new(AtomicBool::new(false));
-        let (a1, a2, waiting) = {
-            let _scope = a.enter();
-            let stopping = stop.clone();
-            let a1 = POOL.take(connect_owner(), &clock(&stop)).unwrap();
-            let worker = crate::platform::log::spawn(std::thread::Builder::new().name("inherited-endpoint".into()), move || {
-                POOL.take(connect_owner(), &clock(&stopping))
-            })
-            .unwrap();
-            let a2 = worker.join().unwrap().unwrap();
-            let stopping = stop.clone();
-            let waiting = crate::platform::log::spawn(std::thread::Builder::new().name("inherited-endpoint".into()), move || {
-                POOL.take(connect_owner(), &clock(&stopping))
-            })
-            .unwrap();
-            (a1, a2, waiting)
-        };
-        let clock = clock(&stop);
-        while POOL.state.lock().unwrap().waiting.is_empty() {
-            assert!(!waiting.is_finished(), "an inherited worker bypassed its project's limit");
-            clock.check().unwrap();
-            std::thread::yield_now();
-        }
-        let _scope = b.enter();
-        let b1 = POOL.take(connect_owner(), &clock).unwrap();
-        let b2 = POOL.take(connect_owner(), &clock).unwrap();
-        assert_eq!(POOL.state.lock().unwrap().running.len(), 4);
-        stop.store(true, Ordering::Release);
-        assert!(matches!(waiting.join().unwrap(), Err(Error::Stopped)));
-        assert!(POOL.state.lock().unwrap().waiting.is_empty());
-        drop((a1, a2, b1, b2));
-        assert!(POOL.state.lock().unwrap().running.is_empty());
+        let waiting = || POOL.state.lock().unwrap().waiting.len();
+        let stops = [const { AtomicBool::new(false) }; 4];
+        let held = POOL.take(&clock(&stops[0])).unwrap();
+        assert!(matches!(POOL.take(&clock(&AtomicBool::new(true))), Err(Error::Stopped)));
+        assert_eq!(waiting(), 0);
+        let (tx, served) = mpsc::channel();
+        std::thread::scope(|s| {
+            let mut callers: Vec<_> = (0..4)
+                .map(|n| {
+                    let (tx, stop) = (tx.clone(), &stops[n]);
+                    let caller = s.spawn(move || {
+                        let place = POOL.take(&clock(stop))?;
+                        tx.send(n).unwrap();
+                        drop(place);
+                        Ok(())
+                    });
+                    let deadline = Instant::now() + Duration::from_secs(5);
+                    while waiting() != n + 1 {
+                        assert!(Instant::now() < deadline, "caller {n} does not wait");
+                        std::thread::yield_now();
+                    }
+                    caller
+                })
+                .collect();
+            stops[1].store(true, Ordering::Relaxed);
+            let stopped: Result<(), Error> = callers.remove(1).join().unwrap();
+            assert!(matches!(stopped, Err(Error::Stopped)), "{stopped:?}");
+            assert_eq!(waiting(), 3);
+            assert!(served.try_recv().is_err(), "no place is free");
+            drop(held);
+            for caller in callers {
+                caller.join().unwrap().unwrap();
+            }
+        });
+        assert_eq!(served.try_iter().collect::<Vec<_>>(), [0, 2, 3]);
+        let state = POOL.state.lock().unwrap();
+        assert!(state.running == 0 && state.waiting.is_empty());
     }
 
     /// A 3xx is the answer: its `Location` is not followed, nor kept

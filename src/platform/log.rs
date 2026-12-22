@@ -34,20 +34,6 @@ struct Project {
     worker_panic: Option<WorkerPanic>,
 }
 
-/// Identifies a project scope without keeping its log or runtime alive.
-#[derive(Clone)]
-pub(crate) struct ScopeId(Weak<Project>);
-
-impl PartialEq for ScopeId {
-    fn eq(&self, other: &Self) -> bool {
-        Weak::ptr_eq(&self.0, &other.0)
-    }
-}
-
-pub(crate) fn scope_id() -> Option<ScopeId> {
-    TARGET.with(|slot| slot.borrow().as_ref().cloned().map(ScopeId))
-}
-
 thread_local! {
     // A thread borrows a project's destination only during project work.
     static TARGET: RefCell<Option<Weak<Project>>> = const { RefCell::new(None) };
