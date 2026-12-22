@@ -8,12 +8,17 @@
   let asked;
   let next;
   let sending = false;
+  let leaving = false;
 
   // Windows asks the page before the app refuses the navigation, while the
   // address is set. The page must not hold it with its question about unsaved text.
+  // Windows calls the listeners in the order they were added, so this one comes before the page's own.
   window.addEventListener("beforeunload", event => {
-    if (sending) event.stopImmediatePropagation();
-  }, true);
+    if (sending || leaving) event.stopImmediatePropagation();
+  });
+
+  // The app calls this before it takes the page away: the person has answered already.
+  Object.defineProperty(window, "__collabLeave", { value: () => { leaving = true; } });
 
   // Of two navigations at once only the last arrives, so each waits for the app's answer to the one before.
   const send = request => {

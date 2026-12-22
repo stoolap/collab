@@ -224,10 +224,27 @@ export async function verifyPairedTitle(base, browser) {
     await page.waitForTimeout(2500); // The longest pause between two retries is 2 s.
     assert.equal(peers.length, tried, "the page does not connect again");
     assert.ok(await message.isVisible());
+
+    // The page's own question comes only with a real navigation after a real key or click: a test event has another listener order.
+    const asked = [];
+    page.on("dialog", dialog => { asked.push(dialog.type()); return dialog.dismiss(); });
+    await page.evaluate(() => addEventListener("beforeunload", event => event.preventDefault()));
+    await page.keyboard.press("a");
+    const go = silent => page.evaluate(async silent => {
+      const { withoutAsking } = await import("/src/pages/connection.ts");
+      const open = () => { location.href = "collab-reconnect://group/"; };
+      setTimeout(() => silent ? withoutAsking(open) : open());
+    }, silent);
+    await go(true);
+    await page.waitForTimeout(500);
+    assert.deepEqual(asked, [], "Reconnect beside unsaved text asks nothing");
+    await Promise.all([page.waitForEvent("dialog"), go(false)]);
+    assert.deepEqual(asked, ["beforeunload"], "a navigation right after it asks");
   } finally {
     await page.close();
   }
   console.log("Chromium: the HTTPS tab takes its project name only after pairing and keeps it across reconnect and close");
+  console.log("Chromium: Reconnect beside unsaved text opens no leave question, and the next navigation does");
 }
 
 async function verifyReconnect(base, browser, recording, shots, colorScheme) {

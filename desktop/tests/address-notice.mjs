@@ -64,6 +64,13 @@ test("a click runs only the handler of the notification that the system shows", 
   assert.deepEqual(clicks, ["shown", "later"]);
 });
 
+test("the page does not ask when the app takes it away", () => {
+  const { window, asked, leave } = page();
+  window.__collabLeave();
+  leave();
+  assert.equal(asked.length, 0);
+});
+
 for (const asks of [true, false]) {
   test(`leaving right after a notification asks about unsaved text (the web view ${asks ? "asks" : "does not ask"} for a notification)`, () => {
     const { window, asked, leave, answer } = page({ asks });

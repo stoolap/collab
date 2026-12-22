@@ -407,7 +407,7 @@ fn lose(app: &AppHandle, window: &WebviewWindow) {
         shown.place.clone()
     };
     // The person has answered already, so the page must not ask too.
-    let _ = window.eval("window.addEventListener('beforeunload', event => event.stopImmediatePropagation(), true)");
+    let _ = window.eval("window.__collabLeave()");
     let page = Url::parse_with_params(&format!("{}{LOST_PAGE}", transport::APP_ORIGIN), [("host", place.host), ("folder", place.folder)]);
     if let Err(error) = page.map_err(|error| error.to_string()).and_then(|page| window.navigate(page).map_err(|error| error.to_string())) {
         eprintln!("Could not show that an SSH connection ended: {error}");
