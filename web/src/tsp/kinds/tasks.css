@@ -13,7 +13,9 @@
   border:1px solid var(--theme-line); background:none; border-radius:var(--theme-radius-small);
 }
 .cb-tasks-head button:is([aria-label="Close"], [aria-label="More task actions"], .cb-task-crumb > button) { border-color:transparent; }
-.cb-tasks-head .cb-task-crumb > button { padding-inline:0; }
+.cb-tasks-head .cb-task-crumb > button { padding-inline:var(--theme-space-5); margin-inline:calc(-1 * var(--theme-space-3)); }
+/* The chevron's own box is its space at the start. */
+.cb-tasks-head .cb-task-crumb > button:first-child { padding-inline-start:0; margin-inline-start:0; }
 .cb-task-menu { position:absolute; z-index:2; inset-inline-end:var(--theme-space-14); inset-block-start:100%; display:grid; gap:var(--theme-space-4);
   background:var(--theme-docked-panel); border:1px solid var(--theme-line); border-radius:var(--theme-radius-card); padding:var(--theme-space-4); }
 .cb-task-filters button, .cb-task-chip { background:var(--theme-hover-fill); border:0; border-radius:var(--theme-radius-round); padding:var(--theme-space-2) var(--theme-space-8); white-space:nowrap; font-size:var(--theme-detail-size); }

@@ -248,6 +248,30 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
         }
         if (shots) await capture(`tasks-${scene}-${width}-${theme}`, { x: 0, y: 0, width, height, scale: 1 });
         if (scene === "work") {
+          // The hover fill and the focus ring end at the button's edge.
+          const crumbs = await evaluate(`(() => {
+            const head = ${root}.querySelector('.cb-tasks-head'), edge = head.getBoundingClientRect(), inset = parseFloat(getComputedStyle(head).paddingInlineStart);
+            const text = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+            return { height: edge.height, buttons: [...head.querySelectorAll('.cb-task-crumb > button')].map((button, i) => {
+              const box = button.getBoundingClientRect(), path = button.querySelector('svg path');
+              const stroke = path ? parseFloat(getComputedStyle(path).strokeWidth) * path.getScreenCTM().a / 2 : 0;
+              const start = path ? path.getBoundingClientRect().left - stroke : text(button).left;
+              const next = text(button.nextElementSibling).left;
+              return [start - box.left, box.right - text(button.lastChild.nodeType === 3 && path ? button.lastChild : button).right, start - edge.left - inset, next - box.right];
+            }) };
+          })()`);
+          if (!dark) console.log(`Chromium: ${width}px task crumbs ${JSON.stringify(crumbs)}`);
+          for (const [start, end] of crumbs.buttons) {
+            assert.ok(Math.min(start, end) >= 4 && Math.abs(start - end) <= 2, `${width}px ${theme}: crumb fill ${start} and ${end} px`);
+          }
+          if (shots) {
+            for (const [name, n] of [["back", 1], ["parent", 2]]) {
+              const point = await evaluate(`(() => { const r = ${root}.querySelectorAll('.cb-task-crumb > button')[${n - 1}].getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+              await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+              await capture(`tasks-hover-${name}-${width}-${theme}`, { x: 0, y: 0, width, height: 260, scale: 1 });
+            }
+            await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+          }
           await clickKind('.cb-tasks button[aria-label="More task actions"]');
           await wait();
           assert.equal(await evaluate(`!!${root}.querySelector('button[aria-label="More task actions"][aria-expanded="true"] svg')`), true);
