@@ -42,6 +42,8 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
 }
 :root[data-window-backdrop],
 :root[data-window-backdrop] #surface { background-color: var(--cb-window-frame); }
+/* Hide the full-height AppKit sidebar seam behind the local title strip. */
+:root[data-window-backdrop="macos"][data-window-controls="left"] { --cb-member-bar-fill: var(--theme-docked-panel); }
 /* Tint the native material once. Keep intervening page and rail surfaces clear. */
 :root:is([data-window-backdrop="macos"], [data-window-backdrop="windows"]) { background-color: var(--theme-native-frame); }
 @media (prefers-reduced-transparency: reduce) {

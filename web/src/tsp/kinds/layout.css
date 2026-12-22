@@ -84,7 +84,7 @@
 .cb-reader > .cb-main-area {
   display: block;
   background-color: var(--cb-window-card, transparent);
-  border-start-start-radius: var(--cb-window-card-radius, 0px);
+  border-radius: var(--cb-window-card-radius, 0px);
   box-shadow: var(--cb-window-card-line, none);
 }
 /* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
