@@ -162,7 +162,7 @@ async function runChecks({ family, address: base, corpus, shots, kinds }) {
 
 async function todayChecks({ base, corpus, shots, kinds, chromium }) {
   assert.ok(corpus && shots, "Pass the Paper Kite recording directory and the screenshot directory.");
-  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection", "--paired-title", "--working-mark"];
+  const captures = ["--rail", "--panels", "--avatars", "--member-bar", "--stream-filter", "--titlebar", "--activity", "--queue", "--usage", "--focus", "--surfaces", "--poll", "--branch", "--connection", "--paired-title", "--working-mark"];
   assert.ok(!kinds.length || kinds.length === 1 && captures.includes(kinds[0]),
     `Pass only one today capture after the screenshot directory: ${captures.join(", ")}.`);
   if (kinds[0] === "--titlebar") {

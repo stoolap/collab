@@ -69,11 +69,17 @@ test("a double-click shows only that member, or the group again, and leaves no c
   expect(opened()).toEqual(["maple"]);
   expect(activity.queryByRole("group", { name: /details$/ })).toBeNull();
   frame(4, [["set", `${bar}.maple`, { watched: true }]]);
+  expect(activity.getByRole("button", { name: "@maple, working, stream shows only this member" })).toBe(maple);
+  expect(maple.getAttribute("data-watched")).toBe("true");
+  expect(cedar.hasAttribute("data-watched")).toBe(false);
   await user.pointer({ target: document.body });
   await user.click(maple);
   await user.dblClick(maple);
   expect(opened()).toEqual(["maple", "maple"]);
   expect(activity.queryByRole("group", { name: /details$/ })).toBeNull();
+  frame(5, [["set", `${bar}.maple`, { watched: false }]]);
+  expect(activity.getByRole("button", { name: "@maple, working" })).toBe(maple);
+  expect(maple.hasAttribute("data-watched")).toBe(false);
 });
 
 test("only the native caption state marks bare window drag regions", async () => {

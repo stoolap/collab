@@ -19,9 +19,10 @@ const part = (card: Pick<Card, "id">, key: string) => `${card.id}.${key}`;
 function Capsule({ card, child, useNodeValue, star, ...attrs }: Pick<NodeView, "child" | "useNodeValue"> &
   ComponentPropsWithoutRef<"button"> & { card: Card; star: boolean }) {
   const value = useNodeValue(part(card, "meta.stats"), node => number(node?.props.value));
-  const name = `@${card.ref}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}`;
+  const name = `@${card.ref}, ${statusText(card)}${value === undefined ? "" : `, context ${Math.round(value * 100)}%`}` +
+    (star ? ", member of the day" : "") + (card.watched ? ", stream shows only this member" : "");
   return <button {...attrs} className="cb-member-capsule" type="button" data-member={card.ref} data-status={card.status}
-    data-waiting={card.waiting || undefined} aria-label={star ? `${name}, member of the day` : name}>
+    data-waiting={card.waiting || undefined} data-watched={card.watched || undefined} aria-label={name}>
     <span className="cb-member-avatar">{child(part(card, "avatar"))}{star && <AwardStar className="cb-member-star" />}</span>
     <span className="cb-member-name">{card.ref}</span>
     <span className="cb-member-meter" aria-hidden="true" data-warn={(value ?? 0) >= .7 || undefined} data-error={(value ?? 0) >= .9 || undefined}>

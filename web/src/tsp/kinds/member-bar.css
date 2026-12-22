@@ -120,6 +120,11 @@
 .cb-member-capsule:is([data-status="running"], [data-status="failed"], [data-waiting]):is(:hover, [aria-expanded="true"])::before {
   background: color-mix(in srgb, var(--member-ink) 22%, transparent);
 }
+.cb-member-capsule[data-watched]::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 var(--theme-control-ring-width) var(--theme-success);
+}
+.cb-member-bar .cb-member-capsule[data-watched]:focus-visible { outline-offset: calc(-1 * var(--theme-space-4)); }
 .cb-member-capsule:is([data-status="stopped"], [data-status="queued"]) .cb-member-name { color: var(--theme-muted); }
 .cb-member-avatar { position: relative; flex: none; }
 .cb-member-avatar > .cb-avatar { --av: var(--theme-space-16); --av-grid-size: var(--theme-space-10); }
