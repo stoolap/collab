@@ -443,6 +443,10 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
               focusDetail.current = event.detail === 0;
               show(event.currentTarget, member.ref, "press");
             }
+          }}
+          onDoubleClick={() => {
+            act("tray.open", member.ref);
+            close();
           }} />)}</div>
       </div>
       {moreLeft && edgeMark("left", cards.slice(0, range.first))}

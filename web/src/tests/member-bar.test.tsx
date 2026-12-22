@@ -57,6 +57,25 @@ function activityFixture() {
   return { ...view, section, activity, cedar, maple, peek, bar };
 }
 
+test("a double-click shows only that member, or the group again, and leaves no card open", async () => {
+  const { activity, cedar, maple, sent, frame, bar } = activityFixture();
+  const opened = () => (sent as { body: { act?: string; value?: unknown } }[]).filter(packet => packet.body.act === "tray.open").map(packet => packet.body.value);
+  const user = userEvent.setup();
+  await user.click(cedar);
+  expect(activity.getByRole("group", { name: "@cedar details" })).toBeTruthy();
+  expect(opened()).toEqual([]);
+  // From another member's open card, then on the member that is shown, with its own card open.
+  await user.dblClick(maple);
+  expect(opened()).toEqual(["maple"]);
+  expect(activity.queryByRole("group", { name: /details$/ })).toBeNull();
+  frame(4, [["set", `${bar}.maple`, { watched: true }]]);
+  await user.pointer({ target: document.body });
+  await user.click(maple);
+  await user.dblClick(maple);
+  expect(opened()).toEqual(["maple", "maple"]);
+  expect(activity.queryByRole("group", { name: /details$/ })).toBeNull();
+});
+
 test("only the native caption state marks bare window drag regions", async () => {
   const { section, cedar, activity, sent, peek } = activityFixture();
   const marker = "data-tauri-drag-region";

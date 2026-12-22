@@ -393,7 +393,8 @@ each MCP client joins with `collab mcp --as NAME`.
 In Tern, type `/web` and enter the code shown in the local window. Tern
 and the browser show the same group. One tab can connect at a time. A
 connected tab normally reconnects without a code after a reload or
-`/restart`. Close the tab without stopping the group.
+`/restart`. Close the tab without stopping the group. Double-click a member
+in the top bar to show only that member; do it again to show the group.
 
 Without Tern, stop the terminal session with `/quit`, then run
 `collab web serve [DIR]`. The conversation continues there. Open the
