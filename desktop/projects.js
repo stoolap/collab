@@ -18,11 +18,11 @@ let cli;
 let dismissedCli;
 try { dismissedCli = localStorage.getItem(cliPreference); } catch { /* The notice still works in this window. */ }
 const states = {
-  attention: ["M7 10a5 5 0 0 1 10 0v4l2 2H5l2-2zm3 9h4", "need you"],
-  running: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM10 8l6 4-6 4z", "Running"],
-  starting: ["M12 3a9 9 0 1 1-9 9", "Starting"], stopping: ["M12 3a9 9 0 1 1-9 9", "Stopping"],
-  stopped: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9h6v6H9z", "Stopped"],
-  missing: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v5m0 4h.01", "Folder missing"],
+  attention: "M7 10a5 5 0 0 1 10 0v4l2 2H5l2-2zm3 9h4",
+  running: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM10 8l6 4-6 4z",
+  starting: "M12 3a9 9 0 1 1-9 9", stopping: "M12 3a9 9 0 1 1-9 9",
+  stopped: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9h6v6H9z",
+  missing: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v5m0 4h.01",
 };
 let busy = false;
 let dirty = false;
@@ -46,7 +46,7 @@ function lineIcon(outline) {
   return svg;
 }
 
-function item({ id, name, path, state, waiting, can_stop }) {
+function item({ id, name, path, state, status: text, can_stop }) {
   const missing = state === "missing";
   const li = document.createElement("li");
   const row = node(missing ? "div" : "button", "project-row");
@@ -58,10 +58,9 @@ function item({ id, name, path, state, waiting, can_stop }) {
   label.title = name;
   location.title = path;
   identity.append(label, location);
-  const [symbol, stateLabel] = states[state];
   const status = node("span", "project-status");
   status.dataset.state = state;
-  status.append(lineIcon(symbol), state === "attention" ? `${waiting} ${stateLabel}` : stateLabel);
+  status.append(lineIcon(states[state]), text);
   row.append(tile, identity, status);
   if (missing) {
     const remove = node("button", "remove-project", "Remove");

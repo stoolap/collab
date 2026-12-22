@@ -12,7 +12,8 @@ use crate::{projects::Projects, transport};
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "windows")]
+// Linux has no tray icon: GNOME shows none without an extension, and it needs one more system library.
+#[cfg(not(target_os = "linux"))]
 mod tray;
 #[cfg(target_os = "windows")]
 mod windows;
@@ -29,12 +30,18 @@ pub(crate) struct Notifications {
 }
 
 impl Notifications {
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "linux"))]
     pub fn setup(app: &AppHandle) {
+        #[cfg(windows)]
         app.state::<Self>().windows.setup(&app.config().identifier);
         if let Err(error) = tray::setup(app) {
             eprintln!("Could not open the Collab tray icon: {error}");
         }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn projects_changed(app: &AppHandle) {
+        tray::projects_changed(app);
     }
 
     pub fn change(window: &WebviewWindow, generation: u64, name: &str, event: StatusEvent, waiting: &[Waiting]) {
@@ -146,17 +153,16 @@ impl Notifications {
     fn apply(&self, app: &AppHandle, changes: Changes) {
         #[cfg(target_os = "linux")]
         self.linux.apply(app, changes);
+        #[cfg(not(target_os = "linux"))]
+        if let Some(count) = changes.badge
+            && let Err(error) = tray::badge(app, count)
+        {
+            eprintln!("Could not update the Collab tray icon: {error}");
+        }
         #[cfg(target_os = "macos")]
         self.macos.apply(app, changes);
         #[cfg(target_os = "windows")]
-        {
-            if let Some(count) = changes.badge
-                && let Err(error) = tray::badge(app, count)
-            {
-                eprintln!("Could not update the Collab tray icon: {error}");
-            }
-            self.windows.apply(changes);
-        }
+        self.windows.apply(changes);
     }
 }
 

@@ -27,12 +27,12 @@ objc2-user-notifications = { version = "0.3.2", default-features = false, featur
 
 [target.'cfg(target_os = "windows")'.dependencies]
 getrandom = { version = "0.4.3", features = ["std"] }
-tauri = { version = "=2.12.7", features = ["tray-icon"] }
 windows = { version = "0.62.2", features = ["Data_Xml_Dom", "UI_Notifications", "Win32_UI_Shell"] }
 windows-registry = "0.6.1"
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 open = { version = "5.4.5", features = ["shellexecute-on-windows"] }
+tauri = { version = "=2.12.7", features = ["tray-icon"] }
 tauri-plugin-dialog = { version = "=2.8.4", default-features = false }
 tauri-plugin-updater = "=2.14.1"
 

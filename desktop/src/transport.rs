@@ -413,12 +413,40 @@ pub fn recent_changed(app: &tauri::AppHandle) {
     {
         notify_recent(&recent, false);
     }
+    #[cfg(not(target_os = "linux"))]
+    crate::notices::Notifications::projects_changed(app);
 }
 
 pub fn recent_shown(window: &WebviewWindow) {
     if let Some(recent) = workspace(window).and_then(|workspace| workspace.recent.clone()) {
         notify_recent(&recent, true);
     }
+}
+
+fn recent_projects() -> std::io::Result<Vec<recent::Project>> {
+    collab::platform::paths::collab_home().and_then(|home| recent::list(&home))
+}
+
+fn live_projects(app: &tauri::AppHandle) -> HashMap<std::path::PathBuf, recent::Active> {
+    let claimed = app.state::<projects::Projects>().claimed();
+    claimed.into_iter().filter_map(|(root, label)| Some((root, live_project(app, &label)?.1))).collect()
+}
+
+/// The window of a project that is starting, running or stopping.
+pub fn live_project(app: &tauri::AppHandle, label: &str) -> Option<(WebviewWindow, recent::Active)> {
+    let window = app.get_webview_window(label)?;
+    let active = workspace(&window)?.lifecycle.recent(&window)?;
+    Some((window, active))
+}
+
+/// The start list's live rows as the tray menu shows them.
+#[cfg(not(target_os = "linux"))]
+pub fn project_menu(app: &tauri::AppHandle) -> std::io::Result<Vec<(String, String)>> {
+    let live = live_projects(app);
+    let mut known = recent_projects()?;
+    // Do not read the folders of projects that the menu leaves out.
+    known.retain(|project| live.contains_key(&project.root));
+    recent::Snapshot::default().refresh(known, live, None).map(recent::menu)
 }
 
 #[derive(serde::Serialize)]
@@ -444,18 +472,8 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
     let app = window.app_handle();
     #[cfg(any(test, not(target_os = "linux")))]
     let update = app.try_state::<crate::update::Updates>().map(|updates| updates.view());
-    let projects = app.state::<projects::Projects>();
-    let known = collab::platform::paths::collab_home().and_then(|home| recent::list(&home)).map_err(|error| error.to_string())?;
-    let active = projects
-        .claimed()
-        .into_iter()
-        .filter_map(|(root, label)| {
-            let target = app.get_webview_window(&label)?;
-            let active = workspace(&target)?.lifecycle.recent(&target)?;
-            Some((root, active))
-        })
-        .collect();
-    let projects = recent.rows().refresh(known, active, collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
+    let known = recent_projects().map_err(|error| error.to_string())?;
+    let projects = recent.rows().refresh(known, live_projects(app), collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
     let terminal_cli = app.state::<crate::terminal_cli::Seen>().0.get().cloned();
     Ok(RecentList {
         projects,

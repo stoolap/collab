@@ -131,7 +131,7 @@ fn main() -> tauri::Result<()> {
 }
 
 fn set_up(app: &AppHandle, owner: collab::platform::ipc::desktop::Owner) -> io::Result<launch::Server> {
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "linux"))]
     notices::Notifications::setup(app);
     #[cfg(target_os = "macos")]
     terminate::install(app)?;

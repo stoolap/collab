@@ -44,6 +44,20 @@ pub(super) enum Status {
     Missing,
 }
 
+impl Status {
+    fn text(self, waiting: usize) -> String {
+        match self {
+            Self::Attention => return format!("{waiting} waiting"),
+            Self::Running => "Running",
+            Self::Starting => "Starting",
+            Self::Stopping => "Stopping",
+            Self::Stopped => "Stopped",
+            Self::Missing => "Folder missing",
+        }
+        .into()
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Active {
     pub label: String,
@@ -64,8 +78,20 @@ pub(super) struct Row {
     name: String,
     path: String,
     state: Status,
-    waiting: usize,
+    status: String,
     can_stop: bool,
+    #[cfg(any(test, not(target_os = "linux")))]
+    #[serde(skip)]
+    window: Option<String>,
+}
+
+/// The tray menu's projects: each live row's window label and text, in the rows' order.
+#[cfg(any(test, not(target_os = "linux")))]
+pub(super) fn menu(rows: Vec<Row>) -> Vec<(String, String)> {
+    rows.into_iter()
+        // A menu takes a single & as the mark of a shortcut letter.
+        .filter_map(|row| Some((row.window?, format!("{} — {}", row.name, row.status).replace('&', "&&"))))
+        .collect()
 }
 
 #[derive(Default)]
@@ -108,8 +134,10 @@ impl Snapshot {
                 path,
                 name,
                 state,
-                waiting: active.as_ref().map_or(0, |live| live.waiting),
+                status: state.text(active.as_ref().map_or(0, |live| live.waiting)),
                 can_stop: active.as_ref().is_some_and(Active::can_stop),
+                #[cfg(any(test, not(target_os = "linux")))]
+                window: active.as_ref().map(|live| live.label.clone()),
             });
             self.projects.push((id, project, active));
         }
@@ -253,7 +281,7 @@ mod tests {
             .collect();
         let rows = snapshot.refresh(list(&home).unwrap(), active, Some(dir.path())).unwrap();
         assert_eq!(rows.iter().map(|row| &*row.name).collect::<Vec<_>>(), ["attention", "running", "starting", "stopping", "idle", "missing"]);
-        assert!(rows[0].state == Status::Attention && rows[0].waiting == 2 && rows[0].can_stop);
+        assert!(rows[0].state == Status::Attention && rows[0].status == "2 waiting" && rows[0].can_stop);
         assert!(!rows[3].can_stop && rows[4].state == Status::Stopped && rows[5].state == Status::Missing);
         assert_eq!(rows[1].path, Path::new("~").join("running").to_string_lossy());
         let id = &rows[1].id;
@@ -262,5 +290,39 @@ mod tests {
         snapshot.refresh(list(&home).unwrap(), Default::default(), None).unwrap();
         assert!(snapshot.get(id).is_err());
         assert!(snapshot.active(id).is_none());
+    }
+
+    #[test]
+    fn the_tray_menu_lists_only_live_projects_in_the_start_lists_order() {
+        let rows = |active: &[(&str, Status, usize)]| {
+            let known = ["idle", "missing"].map(|name| Project { root: name.into(), data: None, last_opened: Some(9) });
+            let active =
+                active.iter().map(|&(name, state, waiting)| (name.into(), Active { label: format!("window-{name}"), generation: 0, state, waiting })).collect();
+            Snapshot::default().refresh(known.into(), active, None).unwrap()
+        };
+        assert!(menu(rows(&[])).is_empty());
+        let rows = rows(&[
+            ("stopping", Status::Stopping, 0),
+            ("b", Status::Running, 0),
+            ("a&b", Status::Running, 0),
+            ("starting", Status::Starting, 0),
+            ("asks", Status::Running, 2),
+        ]);
+        let listed = serde_json::to_value(&rows).unwrap();
+        let live = menu(rows);
+        for (row, (_, text)) in listed.as_array().unwrap().iter().zip(&live) {
+            assert_eq!(text.split_once(" — ").unwrap().1, row["status"], "the start list and the menu name a state differently");
+        }
+        assert_eq!(
+            live,
+            [
+                ("window-asks", "asks — 2 waiting"),
+                ("window-a&b", "a&&b — Running"),
+                ("window-b", "b — Running"),
+                ("window-starting", "starting — Starting"),
+                ("window-stopping", "stopping — Stopping"),
+            ]
+            .map(|(label, text)| (label.to_owned(), text.to_owned()))
+        );
     }
 }

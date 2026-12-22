@@ -310,7 +310,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
         "start-actions",
         "!document.getElementById('quit-collab').hidden && document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')",
     );
-    let pending = "document.querySelector('.project-status')?.textContent === '2 need you' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
+    let pending = "document.querySelector('.project-status')?.textContent === '2 waiting' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
     let target = running.clone();
     app.run_on_main_thread(move || {
         let waiting = [WaitKind::Permission, WaitKind::Question].map(|kind| Waiting { kind, key: 1, member: "alice".into(), text: "Fixture".into() });
