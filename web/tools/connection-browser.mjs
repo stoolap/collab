@@ -130,7 +130,9 @@ export async function verifyConnection(base, browser, corpus, shots) {
   console.log("Chromium: six connection states share the same brand position; code entry fits at 1280×480 and 360×480 in both themes");
   for (const scheme of ["light", "dark"]) {
     const scene = scheme === "dark" ? "paper-kite-inbox.tsp" : "paper-kite-live.tsp";
-    await verifyReconnect(base, browser, await readFile(join(corpus, scene)), shots, scheme);
+    const recording = await readFile(join(corpus, scene));
+    await verifyReconnect(base, browser, recording, shots, scheme);
+    for (const width of [1440, 390]) await verifyKeepsClosing(base, browser, recording, shots, scheme, width);
   }
   console.log("Chromium: the dropped view stays locked until the new frame restores its scroll; a final close clears the page");
 }
@@ -245,6 +247,67 @@ export async function verifyPairedTitle(base, browser) {
   }
   console.log("Chromium: the HTTPS tab takes its project name only after pairing and keeps it across reconnect and close");
   console.log("Chromium: Reconnect beside unsaved text opens no leave question, and the next navigation does");
+}
+
+/** The group opens every connection and closes it at once; the last one stays. */
+async function verifyKeepsClosing(base, browser, recording, shots, colorScheme, width) {
+  const page = await browser.newPage({ viewport: { width, height: 720 }, colorScheme, reducedMotion: "reduce" });
+  const key = "a".repeat(64), nonce = "b".repeat(64), version = "c".repeat(64);
+  let last, opened = 0, stays = false;
+  try {
+    page.setDefaultTimeout(8000);
+    await page.clock.install();
+    await page.routeWebSocket("**/live", socket => {
+      last = socket;
+      const reply = data => socket.send(JSON.stringify(data));
+      socket.onMessage(data => {
+        if (typeof data !== "string") return;
+        const message = JSON.parse(data);
+        if (message.t === "code") {
+          reply({ t: "open", key });
+          socket.send(recording);
+        } else if (message.t === "resume") {
+          const mac = createHmac("sha256", Buffer.from(key, "hex")).update("collab-web.1 server\0")
+            .update(Buffer.from(message.c + nonce, "hex")).update(new URL(base).host).update(Buffer.from(version, "hex")).digest("hex");
+          reply({ t: "proof", s: nonce, mac });
+        } else if (message.t === "answer") {
+          reply({ t: "open" });
+          opened++;
+          if (!stays) void socket.close({ code: 4005 });
+        }
+      });
+      reply({ t: "hello", page: version });
+    });
+    await page.goto(`${base}/live.html`);
+    await page.locator("#code").fill("123456");
+    await page.locator("#surface .cb-main-viewport").first().waitFor();
+    const reconnect = page.locator("#reconnect"), title = page.locator("#reconnect-title"), hint = page.locator("#reconnect-hint");
+    await last.close({ code: 4005 });
+    await reconnect.waitFor();
+    assert.equal(await title.innerText(), "Connection lost");
+    assert.equal(await hint.isVisible(), false);
+    await title.filter({ hasText: "The connection keeps closing" }).waitFor();
+    assert.equal(opened, 2, "the first connection and two retries were short");
+    assert.equal(await hint.innerText(), "The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.");
+    await reconnect.getByText("Trying again…").waitFor();
+    const { left, right, clipped } = await reconnect.evaluate(el => {
+      const { left, right } = el.getBoundingClientRect();
+      return { left, right, clipped: el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight };
+    });
+    assert.ok(left >= 8 && right <= width - 8 && !clipped, `the message fits at ${width} px: ${left} to ${right}`);
+    await page.screenshot({ path: join(shots, `connection-keeps-closing-${width}-${colorScheme}.png`) });
+    stays = true;
+    const before = opened;
+    for (let tries = 0; opened === before && tries < 50; tries++) await page.waitForTimeout(100);
+    assert.equal(opened, before + 1);
+    await page.clock.runFor(10_000);
+    await title.filter({ hasText: "Connection lost" }).waitFor();
+    assert.equal(await hint.isVisible(), false, "a connection that stays open takes the message away");
+    last.send(recording);
+    await reconnect.waitFor({ state: "hidden" });
+  } finally {
+    await page.close();
+  }
 }
 
 async function verifyReconnect(base, browser, recording, shots, colorScheme) {

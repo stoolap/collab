@@ -36,11 +36,20 @@ afterEach(() => {
 function fixture(key: string | null) {
   const sockets: Socket[] = [];
   vi.stubGlobal("WebSocket", class extends Socket { constructor() { super(); sockets.push(this); } });
-  const events = { status: vi.fn(), open: vi.fn(), bytes: vi.fn(), closed: vi.fn(), key: vi.fn(), reload: vi.fn() };
+  const events = { status: vi.fn(), open: vi.fn(), bytes: vi.fn(), closed: vi.fn(), steady: vi.fn(), key: vi.fn(), reload: vi.fn() };
   const client = new LiveLink(url, key, events);
   links.push(client);
   client.connect();
   return { sockets, client, events };
+}
+
+async function open(socket: Socket) {
+  socket.receive({ t: "hello", page: vector.page });
+  const [{ c }] = socket.sent as { c: string }[];
+  expect(c).toMatch(/^[0-9a-f]{64}$/);
+  socket.receive({ t: "proof", s: vector.s, mac: hash(c, "server") });
+  await vi.waitFor(() => expect(socket.sent.at(-1)).toEqual({ t: "answer", mac: hash(c, "tab") }));
+  socket.receive({ t: "open" });
 }
 
 test("browser and server share the full host-bound proof including the page hash", async () => {
@@ -136,33 +145,68 @@ test("reloading a replaced tab starts a fresh proof with its stored key", async 
   expect(events.status).not.toHaveBeenCalledWith("code", expect.any(String));
 });
 
-test("proof and terminal timeouts keep the stored key and back off until terminal bytes arrive", async () => {
+test("proof and terminal timeouts keep the stored key and back off until a connection stays open", async () => {
   vi.useFakeTimers();
   const { sockets, events } = fixture(vector.key);
-  const prove = async (socket: Socket) => {
-    socket.receive({ t: "hello", page: vector.page });
-    const [{ c }] = socket.sent as { c: string }[];
-    expect(c).toMatch(/^[0-9a-f]{64}$/);
-    socket.receive({ t: "proof", s: vector.s, mac: hash(c, "server") });
-    await vi.waitFor(() => expect(socket.sent.at(-1)).toEqual({ t: "answer", mac: hash(c, "tab") }));
-  };
   sockets[0].receive({ t: "hello", page: vector.page });
   sockets[0].disconnect(1006);
   vi.advanceTimersByTime(250);
-  await prove(sockets[1]);
-  sockets[1].receive({ t: "open" });
+  await open(sockets[1]);
   sockets[1].disconnect(1000);
   vi.advanceTimersByTime(499);
   expect(sockets).toHaveLength(2);
   vi.advanceTimersByTime(1);
-  await prove(sockets[2]);
-  sockets[2].receive({ t: "open" });
-  sockets[2].receive(Uint8Array.of(27, 95).buffer);
+  await open(sockets[2]);
+  vi.advanceTimersByTime(10_000);
   sockets[2].disconnect(1006);
   vi.advanceTimersByTime(250);
   expect(sockets).toHaveLength(4);
   expect(events.key).not.toHaveBeenCalled();
   expect(events.status).not.toHaveBeenCalledWith("code", expect.any(String));
+});
+
+const lost = ["retrying", "Connection lost. Reconnecting…"], closing = ["keeps-closing", "The connection keeps closing"];
+
+test("three short connections in a row change the message, and the pause grows to 2 s at most", async () => {
+  vi.useFakeTimers();
+  const { sockets, events } = fixture(vector.key);
+  for (const [index, pause] of [250, 500, 1000, 2000, 2000, 2000].entries()) {
+    await open(sockets[index]);
+    // The loop carried bytes each time.
+    sockets[index].receive(Uint8Array.of(27, 95).buffer);
+    sockets[index].disconnect(index % 2 ? 1006 : 4005);
+    expect(events.status).toHaveBeenLastCalledWith(...(index < 2 ? lost : closing));
+    vi.advanceTimersByTime(pause - 1);
+    expect(sockets).toHaveLength(index + 1);
+    vi.advanceTimersByTime(1);
+    expect(sockets).toHaveLength(index + 2);
+  }
+  expect(events.steady).not.toHaveBeenCalled();
+  await open(sockets[6]);
+  vi.advanceTimersByTime(10_000);
+  expect(events.steady).toHaveBeenCalledTimes(1);
+  sockets[6].disconnect(1006);
+  expect(events.status).toHaveBeenLastCalledWith(...lost);
+});
+
+test.each([
+  ["a connection that stays open for 10 s", async (socket: Socket) => { await open(socket); vi.advanceTimersByTime(10_000); }],
+  ["an attempt that does not open", async () => {}],
+])("%s ends a row of short connections", async (_, between) => {
+  vi.useFakeTimers();
+  const { sockets, events } = fixture(vector.key);
+  for (const step of [open, open, between, open, open]) {
+    const socket = sockets.at(-1)!;
+    await step(socket);
+    socket.disconnect(1006);
+    expect(events.status).toHaveBeenLastCalledWith(...lost);
+    vi.advanceTimersByTime(2000);
+  }
+  await open(sockets.at(-1)!);
+  sockets.at(-1)!.disconnect(4000);
+  expect(events.status).toHaveBeenLastCalledWith("other-tab", "This group is open in another tab");
+  vi.advanceTimersByTime(4000);
+  expect(sockets).toHaveLength(6);
 });
 
 test("a different page needs a fresh valid server proof and an open before it can reload", async () => {

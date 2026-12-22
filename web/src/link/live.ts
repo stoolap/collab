@@ -1,7 +1,7 @@
 import { answerProof, nonce, proofHex, protocol } from "./proof";
 
 export type AttachmentAccess = { token: string; max_bytes: number; post?: (path: string, options: RequestInit) => Promise<Response> };
-export type LiveStatus = "connecting" | "retrying" | "code" | "wrong" | "expired" | "ended" | "other-tab" | "reload-page";
+export type LiveStatus = "connecting" | "retrying" | "keeps-closing" | "code" | "wrong" | "expired" | "ended" | "other-tab" | "reload-page";
 
 export type LiveEvents = {
   status(state: LiveStatus, message: string): void;
@@ -9,11 +9,17 @@ export type LiveEvents = {
   bytes(bytes: Uint8Array): void;
   attachmentStopped?(): void;
   closed(): void;
+  /** The connection stayed open long enough to forget earlier short ones. */
+  steady?(): void;
   key(value?: string): void;
   reload(): void;
 };
 type Stage = "hello" | "code" | "pairing" | "proof" | "checking" | "answer" | "open";
 const encoder = new TextEncoder();
+/** An open connection that closes sooner than this is a short one. */
+const steadyAfter = 10_000;
+/** This many short connections in a row change the message. */
+const shortLimit = 3;
 
 type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose">;
 
@@ -57,6 +63,8 @@ export class LiveLink {
   #stopped = false;
   #retry = 250;
   #timer?: ReturnType<typeof setTimeout>;
+  #short = 0;
+  #steady?: ReturnType<typeof setTimeout>;
 
   constructor(private readonly url: URL, key: string | null, private readonly events: LiveEvents) {
     this.#key = proofHex(key) ? key : undefined;
@@ -76,6 +84,9 @@ export class LiveLink {
       if (this.#socket !== socket) return;
       this.#socket = undefined;
       this.#pair = undefined;
+      // A steady connection ended its timer. A group that does not answer is not one that keeps closing.
+      this.#short = this.#opened && this.#steady !== undefined ? this.#short + 1 : 0;
+      this.#endSteady();
       if (this.#opened) { this.#opened = false; this.events.closed(); }
       if (socket.readyState < WebSocket.CLOSING) socket.close(code === 1006 ? 4003 : code);
       this.#stopped = code === 4000 || code === 4001 || code === 4003 || code === 4004;
@@ -86,7 +97,8 @@ export class LiveLink {
         this.events.status("ended", code === 4001 ? "The group has ended" : "Your group is not at this address");
       } else if (code === 4003) this.events.status("ended", "The group sent an invalid message");
       else {
-        this.events.status("retrying", "Connection lost. Reconnecting…");
+        if (this.#short >= shortLimit) this.events.status("keeps-closing", "The connection keeps closing");
+        else this.events.status("retrying", "Connection lost. Reconnecting…");
         this.#timer = setTimeout(() => { this.#timer = undefined; this.connect(); }, this.#retry);
         this.#retry = Math.min(2000, this.#retry * 2);
       }
@@ -149,10 +161,13 @@ export class LiveLink {
         this.#page = page;
         this.#opened = true;
         stage = "open";
-        // An accepted key does not mean the browser has a working terminal yet.
-        socket.addEventListener("message", event => {
-          if (this.#socket === socket && event.data instanceof ArrayBuffer) this.#retry = 250;
-        }, { once: true });
+        // Bytes do not prove a working connection: a loop of short ones can carry bytes each time.
+        this.#steady = setTimeout(() => {
+          this.#steady = undefined;
+          this.#retry = 250;
+          this.#short = 0;
+          this.events.steady?.();
+        }, steadyAfter);
         this.events.open(attachment, preview, projectFiles);
       } else stop(4003);
     };
@@ -171,8 +186,14 @@ export class LiveLink {
     if (this.#opened && this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(bytes);
   }
 
+  #endSteady() {
+    clearTimeout(this.#steady);
+    this.#steady = undefined;
+  }
+
   dispose() {
     clearTimeout(this.#timer);
+    this.#endSteady();
     const socket = this.#socket;
     this.#socket = undefined;
     this.#pair = undefined;

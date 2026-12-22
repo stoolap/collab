@@ -41,8 +41,11 @@
 <dialog id="reconnect" aria-labelledby="reconnect-title">
   <div class="connection-logo" data-loop aria-hidden="true"></div>
   <div>
-    <strong id="reconnect-title" role="status">Connection lost</strong>
-    <p>Reconnecting… <span id="reconnect-time" aria-hidden="true">0:00</span></p>
+    <div role="status">
+      <strong id="reconnect-title">Connection lost</strong>
+      <p id="reconnect-hint" hidden>The group answers, but the connection closes again after a few seconds. A slow or unstable network can cause this.</p>
+    </div>
+    <p><span id="reconnect-state">Reconnecting…</span> <span id="reconnect-time" aria-hidden="true">0:00</span></p>
   </div>
 </dialog>
 <p id="notice" role="status" hidden></p>
