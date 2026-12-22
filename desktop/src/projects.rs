@@ -150,7 +150,7 @@ impl Projects {
         Ok(format!("{kind}-{}", state.next))
     }
 
-    /// An address window is no project: Quit does not wait for it and the tray does not list it.
+    /// An address window is no local project: Quit does not wait for it.
     pub fn open_address(&self, app: &AppHandle, site: address::Site, load: Sender<Result<(), String>>) -> tauri::Result<WebviewWindow> {
         if self.quitting() {
             return Err(io::Error::other("Collab is quitting").into());
@@ -162,6 +162,11 @@ impl Projects {
     /// Until now a second attempt must not find the hidden window: a cancelled first one destroys it.
     pub fn address_loaded(&self, url: Url, window: &WebviewWindow) {
         self.state().addresses.insert(url, window.label().to_owned());
+    }
+
+    #[cfg(any(test, not(target_os = "linux")))]
+    pub(crate) fn open_addresses(&self) -> Vec<String> {
+        self.state().addresses.values().cloned().collect()
     }
 
     pub fn cancel_address(&self, attempt: u64) {

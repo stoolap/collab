@@ -295,6 +295,7 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     let window = opened(app);
     page_shows(start, "ssh-closed", &format!("{CLOSED} && document.getElementById('ssh-secret').value === ''"));
     assert_eq!(window.title().unwrap(), "collab — trial");
+    assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), "collab — trial — Connected".to_owned())]);
     page_shows(&window, "ssh-paired", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
     screenshot(&window, "ssh-window", "document.getElementById('remote')");
     let url = window.url().unwrap();
@@ -318,6 +319,7 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     page_shows(&window, "ssh-lost", LOST);
     screenshot(&window, "ssh-lost", LOST);
     assert_eq!(window.title().unwrap(), "collab — trial (Disconnected)");
+    assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), "collab — trial — Disconnected".to_owned())]);
     // Another program has the port now, and no page asks it for anything.
     let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     foreign.set_nonblocking(true).unwrap();

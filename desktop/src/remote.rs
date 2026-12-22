@@ -144,6 +144,19 @@ pub(crate) fn list(app: &AppHandle) -> List {
     List { places, again: app.state::<Remote>().lock().again.take() }
 }
 
+#[cfg(any(test, not(target_os = "linux")))]
+pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {
+    app.state::<Remote>()
+        .lock()
+        .windows
+        .iter()
+        .map(|(label, shown)| {
+            let status = if shown.state == State::Connected { "Connected" } else { "Disconnected" };
+            (label.clone(), shown.place.title(), status)
+        })
+        .collect()
+}
+
 /// The connection of a window ends with it, and an attempt with the start window.
 pub(crate) fn destroyed(app: &AppHandle, label: &str) {
     let remote = app.state::<Remote>();
@@ -404,6 +417,8 @@ fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&WebviewWindow
         shown.place.title()
     });
     let (Some(title), Some(window)) = (title, app.get_webview_window(label)) else { return };
+    #[cfg(not(target_os = "linux"))]
+    crate::notices::Notifications::projects_changed(app);
     let _ = window.eval(CUT);
     let title = format!("{title} (Disconnected)");
     let _ = window.set_title(&title);

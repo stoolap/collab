@@ -502,16 +502,6 @@ pub fn live_project(app: &tauri::AppHandle, label: &str) -> Option<(WebviewWindo
     Some((window, active))
 }
 
-/// The start list's live rows as the tray menu shows them.
-#[cfg(any(test, not(target_os = "linux")))]
-pub fn project_menu(app: &tauri::AppHandle) -> std::io::Result<Vec<(String, String)>> {
-    let live = live_projects(app);
-    let mut known = recent_projects()?;
-    // Do not read the folders of projects that the menu leaves out.
-    known.retain(|project| live.contains_key(&project.root));
-    recent::Snapshot::default().refresh(known, live, None).map(recent::menu)
-}
-
 #[derive(serde::Serialize)]
 struct RecentList {
     projects: Vec<recent::Row>,

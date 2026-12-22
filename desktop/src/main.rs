@@ -16,6 +16,8 @@ mod projects;
 mod recent;
 mod remote;
 mod ssh;
+#[cfg(any(test, not(target_os = "linux")))]
+mod switcher;
 mod terminal_cli;
 #[cfg(target_os = "macos")]
 mod terminate;
@@ -109,6 +111,8 @@ fn main() -> tauri::Result<()> {
             notices::Notifications::retire(app, &label);
             app.state::<projects::Projects>().destroyed(&label);
             remote::destroyed(app, &label);
+            #[cfg(not(target_os = "linux"))]
+            notices::Notifications::projects_changed(app);
         }
         RunEvent::ExitRequested { code, api, .. } => {
             #[cfg(any(test, not(target_os = "linux")))]

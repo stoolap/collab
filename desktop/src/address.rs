@@ -231,9 +231,11 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
         builder.on_document_title_changed(move |window, title| {
             let title = address_title(&host, &title);
             let renamed = window.set_title(&title);
-            #[cfg(target_os = "macos")]
+            #[cfg(not(target_os = "linux"))]
             if renamed.is_ok() {
+                #[cfg(target_os = "macos")]
                 title_state.publish(&window, &title_home, &title);
+                Notifications::projects_changed(window.app_handle());
             }
             if let Err(error) = renamed {
                 eprintln!("Could not name the Collab address window: {error}");

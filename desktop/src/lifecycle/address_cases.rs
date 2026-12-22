@@ -163,9 +163,12 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     until(|| window.title().unwrap() == format!("remote-project — {host}"));
     page_shows(&window, "remote-page", "document.getElementById('remote')");
     screenshot(&window, "address-window", "document.getElementById('remote')");
-    // The tray and the menu bar list the claimed projects.
+    // The switcher lists this window without treating it as a local project.
     assert!(app.state::<Projects>().claimed().is_empty());
-    assert!(transport::project_menu(app).unwrap().is_empty());
+    assert_eq!(crate::switcher::rows(app), [(window.label().to_owned(), format!("remote-project — {host} — Open"))]);
+    window.hide().unwrap();
+    crate::switcher::raise(app, window.label()).unwrap();
+    until(|| window.is_visible().unwrap());
     let ssh = ["ssh_connect", "ssh_answer", "ssh_open", "ssh_cancel", "ssh_remove"];
     let others = ["recent_list", "address_open", "address_cancel", "address_remove", "terminal_command", "quit_app", "plugin:window|set_title"];
     for command in others.into_iter().chain(ssh) {

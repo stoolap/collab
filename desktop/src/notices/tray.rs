@@ -12,7 +12,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Manager, Wry};
 
-use crate::{projects::Projects, transport};
+use crate::{projects::Projects, switcher};
 
 const TRAY: &str = "collab";
 const SHOW: &str = "collab-tray-show";
@@ -38,7 +38,11 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             SHOW => crate::show_project(app, Ok(None)),
             QUIT => Projects::quit(app),
-            label => show_live(app, label),
+            label => {
+                if let Err(error) = switcher::raise(app, label) {
+                    eprintln!("Could not raise the Collab window: {error}");
+                }
+            }
         });
     #[cfg(windows)]
     let tray = tray.on_tray_icon_event(|tray, event| {
@@ -49,16 +53,6 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
     tray.build(app)?;
     app.manage(Tray { menu, projects: Mutex::default(), pending: AtomicBool::new(false) });
     Ok(())
-}
-
-fn show_live(app: &AppHandle, label: &str) {
-    let projects = app.state::<Projects>();
-    if !projects.quitting()
-        && let Some((window, _)) = transport::live_project(app, label)
-        && let Err(error) = projects.focus(&window)
-    {
-        eprintln!("Could not raise the Collab project window: {error}");
-    }
 }
 
 pub(super) fn projects_changed(app: &AppHandle) {
@@ -78,7 +72,7 @@ pub(super) fn projects_changed(app: &AppHandle) {
 impl Tray {
     /// Change the menu in place: replacing it closes the one the person has open.
     fn refresh(&self, app: &AppHandle) -> tauri::Result<()> {
-        let projects = transport::project_menu(app)?;
+        let projects = switcher::rows(app);
         let mut shown = self.projects.lock().unwrap_or_else(PoisonError::into_inner);
         if *shown == projects {
             return Ok(());

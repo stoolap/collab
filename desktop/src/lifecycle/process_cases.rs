@@ -128,6 +128,16 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         page_shows(window, "worker-running", DOCK);
     }
 
+    let order = || crate::switcher::rows(app).into_iter().map(|(label, _)| label).collect::<Vec<_>>();
+    assert_eq!(order(), [first.label(), second.label()]);
+    first.hide().unwrap();
+    crate::switcher::raise(app, second.label()).unwrap();
+    assert_eq!(order(), [first.label(), second.label()], "a hidden project keeps its position");
+    crate::switcher::raise(app, first.label()).unwrap();
+    until(|| first.is_visible().unwrap());
+    assert_eq!(order(), [first.label(), second.label()]);
+    crate::switcher::raise(app, "project-999999").unwrap();
+
     for (window, text) in [(&first, "first window"), (&second, "second window")] {
         let id = transport::workspace(window).unwrap().transport.lock().id;
         file_cases::check_own_file(window, text, id);
@@ -285,6 +295,8 @@ fn isolate_project_actions(
     }
     until(|| app.get_webview_window(first.label()).is_none());
     isolated("normal Stop");
+    assert_eq!(crate::switcher::rows(app).iter().map(|(label, _)| label.as_str()).collect::<Vec<_>>(), [second.label()]);
+    crate::switcher::raise(app, first.label()).unwrap();
 
     let (forced, lifecycle) = reopen_ready(app, a);
     let worker = worker_pid(&lifecycle);
