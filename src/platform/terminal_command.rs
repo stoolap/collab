@@ -8,13 +8,17 @@ use std::io::{self, Read};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use super::shell_path::{self, Added, Shell, ShellPath};
 use super::version::{self, Version};
 use super::{files, package, paths, proc};
 
+/// `install.sh`'s folder, below the home directory.
+const FOLDER: &str = ".local/bin";
 const RECORD: &str = "terminal.json";
 const BACKUP: &str = "collab.before-desktop";
 /// Each published CLI holds the address that its updater reads.
@@ -34,6 +38,9 @@ struct Record {
     /// The person chose Undo. No update or later start clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     undone: bool,
+    /// The line in a shell's settings file that we wrote.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    path_line: Option<Added>,
     /// Fields of another part or version stay as they are.
     #[serde(flatten)]
     more: serde_json::Map<String, serde_json::Value>,
@@ -73,26 +80,32 @@ enum Found {
 }
 
 pub struct TerminalCommand {
+    home: PathBuf,
     records: PathBuf,
     bin: PathBuf,
     cli: PathBuf,
+    /// The shell whose settings can get a PATH line.
+    shell: Option<Shell>,
 }
 
 impl TerminalCommand {
-    /// `cli` is the package's own. A terminal uses the account's home, not
-    /// this process's HOME.
+    /// `cli` is the package's own. A terminal uses the account's home and
+    /// shell, not this process's HOME and SHELL. Only macOS gets a PATH line:
+    /// the Linux package puts its command in /usr/bin.
     pub fn at(cli: &Path) -> io::Result<Self> {
-        Self::in_home(&package::account_profile()?, cli)
+        let account = package::account()?;
+        Self::in_home(&account.home, cli, cfg!(target_os = "macos").then_some(account.shell))
     }
 
     /// Use a disposable account directory in tests outside this crate.
     #[cfg(feature = "package-lock-test")]
-    pub fn for_test(home: &Path, cli: &Path) -> io::Result<Self> {
-        Self::in_home(home, cli)
+    pub fn for_test(home: &Path, cli: &Path, shell: Option<PathBuf>) -> io::Result<Self> {
+        Self::in_home(home, cli, shell)
     }
 
-    fn in_home(home: &Path, cli: &Path) -> io::Result<Self> {
-        Ok(Self { records: package::records(home), bin: home.join(".local").join("bin"), cli: paths::canonical(cli)? })
+    fn in_home(home: &Path, cli: &Path, shell: Option<PathBuf>) -> io::Result<Self> {
+        let shell = shell.map(|shell| Shell::new(shell, home, FOLDER));
+        Ok(Self { home: home.into(), records: package::records(home), bin: home.join(FOLDER), cli: paths::canonical(cli)?, shell })
     }
 
     pub fn command(&self) -> PathBuf {
@@ -104,66 +117,88 @@ impl TerminalCommand {
     }
 
     /// Link the command to the package, or finish an Undo that was cut short.
-    /// This can read a whole CLI and start it: call it off the main thread.
-    pub fn apply(&self, stopped: &dyn Fn() -> bool) -> io::Result<State> {
-        self.apply_with(|cli| version(cli, VERSION_WAIT, stopped))
+    /// This can read a whole CLI, start it and wait for the shell: call it off
+    /// the main thread. The shell's answer comes only with a new link.
+    pub fn apply(&self, stopped: &AtomicBool) -> io::Result<(State, Option<ShellPath>)> {
+        self.apply_with(stopped, |cli| version(cli, VERSION_WAIT, stopped))
     }
 
-    fn apply_with(&self, version: impl FnOnce(&Path) -> Option<Version>) -> io::Result<State> {
+    fn apply_with(&self, stopped: &AtomicBool, version: impl FnOnce(&Path) -> Option<Version>) -> io::Result<(State, Option<ShellPath>)> {
         let mut record = self.read()?;
         if record.undone {
             if record.link.is_some() {
                 self.finish_undo(&mut record)?;
             }
-            return Ok(State::Undone);
+            return Ok((State::Undone, None));
         }
-        match self.find(&record)? {
+        // The link comes last in each arm: a start cut short before it does
+        // all of it again.
+        let state = match self.find(&record)? {
             Found::Nothing => {
                 self.remember(&mut record)?;
+                let path = self.add_path(&mut record, stopped)?;
                 fs::create_dir_all(&self.bin)?;
                 // fails if another program made the command since
                 symlink(&self.cli, self.command())?;
-                Ok(State::Linked)
+                return Ok((State::Linked, path));
             }
             Found::Ours(target) if target == self.cli => {
                 self.remember(&mut record)?;
-                Ok(State::Ready)
+                State::Ready
             }
             // The record names the old target until the link has the new one:
             // a start cut short here must still know the link as ours.
             Found::Ours(_) => {
+                let path = self.add_path(&mut record, stopped)?;
                 self.link_over()?;
                 self.remember(&mut record)?;
-                Ok(State::Linked)
+                return Ok((State::Linked, path));
             }
             Found::Standalone(id) => match version(&self.command()) {
-                Some(found) if found > version::current() => Ok(State::Newer(found)),
+                Some(found) if found > version::current() => State::Newer(found),
                 Some(_) if self.back_up(id)? => {
                     self.remember(&mut record)?;
+                    let path = self.add_path(&mut record, stopped)?;
                     if file_id(&self.command()) != Some(id) {
-                        return Ok(State::Kept);
+                        return Ok((State::Kept, path));
                     }
                     self.link_over()?;
-                    Ok(State::TakenOver)
+                    return Ok((State::TakenOver, path));
                 }
-                _ => Ok(State::Kept),
+                _ => State::Kept,
             },
-            Found::Foreign if paths::canonical(&self.command()).is_ok_and(|cli| cli == self.cli) => Ok(State::Ready),
-            Found::Foreign => Ok(State::Kept),
-        }
+            Found::Foreign if paths::canonical(&self.command()).is_ok_and(|cli| cli == self.cli) => State::Ready,
+            Found::Foreign => State::Kept,
+        };
+        Ok((state, None))
+    }
+
+    fn add_path(&self, record: &mut Record, stopped: &AtomicBool) -> io::Result<Option<ShellPath>> {
+        let Some(shell) = &self.shell else { return Ok(None) };
+        let store = |line: Option<&Added>| {
+            record.path_line = line.cloned();
+            self.write(record)
+        };
+        shell.add(stopped, store).map(Some)
     }
 
     /// Give the command back. The choice is stored first, so that the next
-    /// start finishes an Undo that was cut short.
-    pub fn undo(&self) -> io::Result<Undo> {
+    /// start finishes an Undo that was cut short. The path is a settings file
+    /// whose PATH line the person changed, so that it stays.
+    pub fn undo(&self) -> io::Result<(Undo, Option<PathBuf>)> {
         let mut record = self.read()?;
         record.undone = true;
         self.write(&record)?;
         self.finish_undo(&mut record)
     }
 
-    fn finish_undo(&self, record: &mut Record) -> io::Result<Undo> {
-        let undo = match self.find(record)? {
+    fn finish_undo(&self, record: &mut Record) -> io::Result<(Undo, Option<PathBuf>)> {
+        let found = self.find(record)?;
+        // A command that is not ours can need the PATH line.
+        let needed = matches!(found, Found::Standalone(_) | Found::Foreign);
+        let line = if needed { None } else { record.path_line.take() };
+        let left = line.filter(|line| !shell_path::remove(&self.home, line).unwrap_or(false)).map(|line| line.file);
+        let undo = match found {
             Found::Ours(_) if standalone(&self.backup()).is_some() => {
                 fs::rename(self.backup(), self.command())?;
                 Undo::Restored
@@ -176,7 +211,7 @@ impl TerminalCommand {
         };
         record.link = None;
         self.write(record)?;
-        Ok(undo)
+        Ok((undo, left))
     }
 
     fn find(&self, record: &Record) -> io::Result<Found> {
@@ -290,9 +325,9 @@ fn holds(mut from: impl Read, text: &[u8]) -> io::Result<bool> {
 /// The version that a known CLI prints, as exactly `collab X.Y.Z` and a line
 /// break. None if it prints anything else, does
 /// not answer in `wait` or is stopped: its process group is killed then.
-fn version(cli: &Path, wait: Duration, stopped: &dyn Fn() -> bool) -> Option<Version> {
+fn version(cli: &Path, wait: Duration, stopped: &AtomicBool) -> Option<Version> {
     let end = Instant::now() + wait;
-    let cancelled = || stopped() || Instant::now() >= end;
+    let cancelled = || stopped.load(Ordering::Relaxed) || Instant::now() >= end;
     let mut cmd = Command::new(cli);
     cmd.arg("--version").current_dir(cli.parent()?).stderr(Stdio::null());
     let (out, status) = proc::run_command_capped(&mut cmd, &cancelled, Duration::from_millis(5), 64).ok()??;
@@ -332,12 +367,23 @@ mod tests {
         Some(version::current())
     }
 
+    impl TerminalCommand {
+        fn start(&self, version: impl FnOnce(&Path) -> Option<Version>) -> io::Result<State> {
+            self.apply_with(&AtomicBool::new(false), version).map(|(state, _)| state)
+        }
+    }
+
     impl Account {
         fn new() -> Self {
             let home = tempfile::tempdir().unwrap();
             let package = home.path().join("Collab.app/collab");
             put(&package, b"package");
-            let terminal = TerminalCommand::in_home(home.path(), &package).unwrap();
+            let terminal = TerminalCommand::in_home(home.path(), &package, None).unwrap();
+            // before any write: no path is the account's own
+            for path in [terminal.command(), terminal.backup(), terminal.records.join(RECORD)] {
+                println!("trial path {}", path.display());
+                assert!(path.starts_with(std::env::temp_dir()) && path.starts_with(home.path()));
+            }
             Self { home, terminal }
         }
 
@@ -351,7 +397,7 @@ mod tests {
         fn moved(&self) -> TerminalCommand {
             let to = self.home.path().join("Moved.app");
             fs::rename(self.home.path().join("Collab.app"), &to).unwrap();
-            TerminalCommand::in_home(self.home.path(), &to.join("collab")).unwrap()
+            TerminalCommand::in_home(self.home.path(), &to.join("collab"), None).unwrap()
         }
 
         fn files(&self) -> Vec<String> {
@@ -369,24 +415,24 @@ mod tests {
     fn a_clean_account_gets_a_link_and_undo_removes_it_for_good() {
         let account = Account::new();
         let terminal = &account.terminal;
-        assert_eq!(terminal.apply_with(not_run).unwrap(), State::Linked);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Linked);
         assert!(runs_package(terminal));
-        assert_eq!(terminal.apply_with(not_run).unwrap(), State::Ready);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Ready);
         assert_eq!(account.files(), ["collab"]);
 
-        assert_eq!(terminal.undo().unwrap(), Undo::Removed);
-        assert_eq!(terminal.apply_with(not_run).unwrap(), State::Undone);
-        assert_eq!(account.moved().apply_with(not_run).unwrap(), State::Undone, "another package place asks again");
+        assert_eq!(terminal.undo().unwrap().0, Undo::Removed);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Undone);
+        assert_eq!(account.moved().start(not_run).unwrap(), State::Undone, "another package place asks again");
         assert!(account.files().is_empty());
     }
 
     #[test]
     fn a_link_to_a_moved_app_is_repaired() {
         let account = Account::new();
-        account.terminal.apply_with(not_run).unwrap();
+        account.terminal.start(not_run).unwrap();
         let moved = account.moved();
         assert!(fs::metadata(moved.command()).is_err());
-        assert_eq!(moved.apply_with(not_run).unwrap(), State::Linked);
+        assert_eq!(moved.start(not_run).unwrap(), State::Linked);
         assert!(runs_package(&moved));
         assert_eq!(moved.read().unwrap().link.unwrap(), moved.cli);
     }
@@ -396,15 +442,15 @@ mod tests {
         let account = Account::with(&cli("old"));
         let terminal = &account.terminal;
         let id = file_id(&terminal.command());
-        assert_eq!(terminal.apply_with(same).unwrap(), State::TakenOver);
+        assert_eq!(terminal.start(same).unwrap(), State::TakenOver);
         assert!(runs_package(terminal));
         assert_eq!(file_id(&terminal.backup()), id);
         assert_eq!(account.files(), ["collab", BACKUP]);
 
-        assert_eq!(terminal.undo().unwrap(), Undo::Restored);
+        assert_eq!(terminal.undo().unwrap().0, Undo::Restored);
         assert_eq!(file_id(&terminal.command()), id);
         assert_eq!(account.files(), ["collab"]);
-        assert_eq!(terminal.apply_with(not_run).unwrap(), State::Undone);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Undone);
     }
 
     #[test]
@@ -413,7 +459,7 @@ mod tests {
         let newer = (major, minor, patch + 1);
         for (answer, state) in [(Some(newer), State::Newer(newer)), (None, State::Kept)] {
             let account = Account::with(&cli("other"));
-            assert_eq!(account.terminal.apply_with(|_| answer).unwrap(), state);
+            assert_eq!(account.terminal.start(|_| answer).unwrap(), state);
             assert_eq!(fs::read(account.terminal.command()).unwrap(), cli("other"));
             assert_eq!(account.files(), ["collab"]);
         }
@@ -427,14 +473,14 @@ mod tests {
             let account = Account::with(foreign);
             let terminal = &account.terminal;
             let id = file_id(&terminal.command());
-            assert_eq!(terminal.apply_with(not_run).unwrap(), State::Kept);
-            assert_eq!(terminal.undo().unwrap(), Undo::Kept);
+            assert_eq!(terminal.start(not_run).unwrap(), State::Kept);
+            assert_eq!(terminal.undo().unwrap().0, Undo::Kept);
             assert_eq!((file_id(&terminal.command()), fs::read(terminal.command()).unwrap()), (id, foreign.to_vec()));
             assert_eq!(account.files(), ["collab"]);
         }
         let account = Account::with(&cli("not executable"));
         fs::set_permissions(account.terminal.command(), fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(account.terminal.apply_with(not_run).unwrap(), State::Kept);
+        assert_eq!(account.terminal.start(not_run).unwrap(), State::Kept);
     }
 
     #[test]
@@ -445,8 +491,8 @@ mod tests {
         put(&own, &cli("own build"));
         fs::create_dir_all(&terminal.bin).unwrap();
         symlink(&own, terminal.command()).unwrap();
-        assert_eq!(terminal.apply_with(not_run).unwrap(), State::Kept);
-        assert_eq!(terminal.undo().unwrap(), Undo::Kept);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Kept);
+        assert_eq!(terminal.undo().unwrap().0, Undo::Kept);
         assert_eq!(fs::read_link(terminal.command()).unwrap(), own);
     }
 
@@ -454,10 +500,10 @@ mod tests {
     fn undo_leaves_a_cli_that_replaced_the_link_and_its_backup() {
         let account = Account::with(&cli("old"));
         let terminal = &account.terminal;
-        terminal.apply_with(same).unwrap();
+        terminal.start(same).unwrap();
         fs::remove_file(terminal.command()).unwrap();
         put(&terminal.command(), &cli("installed again"));
-        assert_eq!(terminal.undo().unwrap(), Undo::Kept);
+        assert_eq!(terminal.undo().unwrap().0, Undo::Kept);
         assert_eq!(fs::read(terminal.command()).unwrap(), cli("installed again"));
         assert_eq!(fs::read(terminal.backup()).unwrap(), cli("old"));
     }
@@ -469,7 +515,7 @@ mod tests {
             let terminal = &account.terminal;
             put(&terminal.backup(), &backup);
             let taken = state == State::TakenOver;
-            assert_eq!(terminal.apply_with(same).unwrap(), state);
+            assert_eq!(terminal.start(same).unwrap(), state);
             assert_eq!(terminal.command().is_symlink(), taken);
             assert_eq!(fs::read(terminal.backup()).unwrap(), if taken { cli("installed again") } else { backup });
         }
@@ -482,14 +528,14 @@ mod tests {
         let terminal = &account.terminal;
         terminal.remember(&mut Record::default()).unwrap();
         fs::hard_link(terminal.command(), terminal.backup()).unwrap();
-        assert_eq!(terminal.apply_with(same).unwrap(), State::TakenOver);
+        assert_eq!(terminal.start(same).unwrap(), State::TakenOver);
         assert_eq!(account.files(), ["collab", BACKUP]);
 
         // only the choice to undo is stored
         let mut record = terminal.read().unwrap();
         record.undone = true;
         terminal.write(&record).unwrap();
-        assert_eq!(terminal.apply_with(not_run).unwrap(), State::Undone);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Undone);
         assert_eq!(fs::read(terminal.command()).unwrap(), cli("old"));
         assert_eq!(account.files(), ["collab"]);
     }
@@ -499,16 +545,16 @@ mod tests {
         for cut_short in [false, true] {
             let account = Account::with(&cli("old"));
             let terminal = &account.terminal;
-            terminal.apply_with(same).unwrap();
+            terminal.start(same).unwrap();
             fs::remove_file(terminal.command()).unwrap();
             if cut_short {
                 let mut record = terminal.read().unwrap();
                 record.undone = true;
                 terminal.write(&record).unwrap();
             } else {
-                assert_eq!(terminal.undo().unwrap(), Undo::Kept);
+                assert_eq!(terminal.undo().unwrap(), (Undo::Kept, None));
             }
-            assert_eq!(terminal.apply_with(not_run).unwrap(), State::Undone);
+            assert_eq!(terminal.start(not_run).unwrap(), State::Undone);
             assert_eq!(account.files(), [BACKUP]);
             assert_eq!(fs::read(terminal.backup()).unwrap(), cli("old"));
         }
@@ -521,7 +567,7 @@ mod tests {
         put(&terminal.backup(), &cli("older"));
         put(&terminal.bin.join(".collab.desktop-next"), b"my notes");
         symlink("elsewhere", terminal.bin.join(".collab.desktop-link")).unwrap();
-        terminal.apply_with(same).unwrap();
+        terminal.start(same).unwrap();
         terminal.undo().unwrap();
         assert_eq!(account.files(), [".collab.desktop-link", ".collab.desktop-next", "collab"]);
         assert_eq!(fs::read(terminal.bin.join(".collab.desktop-next")).unwrap(), b"my notes");
@@ -534,17 +580,53 @@ mod tests {
         let terminal = &account.terminal;
         let file = terminal.records.join(RECORD);
         put(&file, b"{");
-        for error in [terminal.apply_with(not_run).unwrap_err(), terminal.undo().unwrap_err()] {
+        for error in [terminal.start(not_run).unwrap_err(), terminal.undo().unwrap_err()] {
             assert!(error.to_string().contains(&*file.to_string_lossy()), "{error}");
         }
         assert_eq!(fs::read(terminal.command()).unwrap(), cli("old"));
         assert_eq!(fs::read(&file).unwrap(), b"{");
 
-        put(&file, br#"{"path_line": {"file": "a"}}"#);
-        terminal.apply_with(same).unwrap();
+        put(&file, br#"{"user_path": {"written": "a"}}"#);
+        terminal.start(same).unwrap();
         terminal.undo().unwrap();
         let record: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
-        assert_eq!(record, serde_json::json!({"undone": true, "path_line": {"file": "a"}}));
+        assert_eq!(record, serde_json::json!({"undone": true, "user_path": {"written": "a"}}));
+    }
+
+    /// The shell comes from the account and answers through its real settings.
+    #[test]
+    fn a_new_link_brings_the_path_line_and_undo_takes_both() {
+        let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].map(PathBuf::from).into_iter().find(|zsh| zsh.exists()) else { return };
+        let account = Account::new();
+        let rc = account.home.path().join(".zshrc");
+        fs::write(&rc, "# mine\n").unwrap();
+        let go = AtomicBool::new(false);
+        let mut terminal = TerminalCommand::in_home(account.home.path(), &account.terminal.cli, Some(zsh)).unwrap();
+        assert_eq!(terminal.apply(&go).unwrap(), (State::Linked, Some(ShellPath::Added(rc.clone()))));
+        assert_eq!(terminal.apply(&go).unwrap(), (State::Ready, None), "a start with nothing to do asks the shell");
+        // a repaired link finds the line
+        fs::remove_file(terminal.command()).unwrap();
+        assert_eq!(terminal.apply(&go).unwrap(), (State::Linked, Some(ShellPath::Found)));
+        assert_eq!(terminal.undo().unwrap(), (Undo::Removed, None));
+        assert_eq!(fs::read_to_string(&rc).unwrap(), "# mine\n");
+        assert_eq!(terminal.apply(&go).unwrap(), (State::Undone, None));
+
+        // Undo leaves the line that a new standalone CLI needs, and names a changed one
+        fs::remove_file(terminal.records.join(RECORD)).unwrap();
+        terminal.apply(&go).unwrap();
+        let text = fs::read_to_string(&rc).unwrap();
+        fs::remove_file(terminal.command()).unwrap();
+        put(&terminal.command(), &cli("installed again"));
+        assert_eq!(terminal.undo().unwrap(), (Undo::Kept, None));
+        assert_eq!(fs::read_to_string(&rc).unwrap(), text);
+        fs::remove_file(terminal.command()).unwrap();
+        fs::write(&rc, text.replace("$HOME", "~")).unwrap();
+        assert_eq!(terminal.undo().unwrap(), (Undo::Kept, Some(rc)));
+
+        // a shell that we do not know
+        fs::remove_file(terminal.records.join(RECORD)).unwrap();
+        terminal.shell = Some(Shell::new("/bin/tcsh".into(), account.home.path(), FOLDER));
+        assert!(matches!(terminal.apply(&go).unwrap(), (State::Linked, Some(ShellPath::Manual(_)))));
     }
 
     #[test]
@@ -562,7 +644,7 @@ mod tests {
         let file = dir.path().join("cli");
         let answer = |body: &str, wait| {
             put(&file, format!("#!/bin/sh\n{body}\n").as_bytes());
-            version(&file, wait, &|| false)
+            version(&file, wait, &AtomicBool::new(false))
         };
         assert_eq!(answer("[ \"$*\" = --version ] && echo collab 0.8.12", VERSION_WAIT), Some((0, 8, 12)));
         for text in ["collab 0.8.12 extra", "0.8.12", "collab v0.8.12", "collab +0.8.12", "collab 0.08.12", "collab  0.8.12", "collab 0.8"] {
@@ -585,7 +667,7 @@ mod tests {
         let account = Account::with(&shell);
         let terminal = &account.terminal;
         let mut old = Command::new(terminal.command()).args(["-c", "read line"]).stdin(Stdio::piped()).spawn().unwrap();
-        let state = terminal.apply_with(same);
+        let state = terminal.start(same);
         let name = fs::read_link(format!("/proc/{}/exe", old.id()));
         old.kill().unwrap();
         old.wait().unwrap();

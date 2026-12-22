@@ -23,6 +23,9 @@ const HOME_DIRS: [&str; 5] = [".local/bin", ".claude/local", ".npm-global/bin", 
 const SHELL_WAIT: Duration = Duration::from_secs(3);
 #[cfg(unix)]
 const MARK: &str = "__collab_path__";
+/// The most text that a shell can print with its answer.
+#[cfg(unix)]
+const ANSWER: usize = 1 << 20;
 
 /// What the PATH is built from, read from this process's environment.
 pub struct SearchPath {
@@ -137,23 +140,38 @@ fn join(paths: &[&OsStr], more: Vec<PathBuf>) -> OsString {
 /// answer in `wait` or is stopped: its process group is killed then.
 #[cfg(unix)]
 fn login_path(shell: &Path, home: Option<&Path>, wait: Duration, stopped: &AtomicBool) -> Option<OsString> {
-    use std::os::unix::ffi::OsStringExt;
-
     let mut cmd = Command::new(shell);
-    // a login file can print text of its own
-    cmd.args(["-lc", &format!("printf '%s' '{MARK}' \"$PATH\" '{MARK}'")]).stderr(Stdio::null());
+    cmd.arg("-l");
     if let Some(home) = home.filter(|home| home.is_dir()) {
         cmd.current_dir(home);
     }
+    ask(&mut cmd, &["$PATH"], wait, stopped)?.pop()
+}
+
+/// The values of `words` in the shell `cmd`, after its settings files. None
+/// when it fails, prints too much, does not answer in `wait` or is stopped:
+/// its process group is killed then.
+#[cfg(unix)]
+pub(super) fn ask(cmd: &mut Command, words: &[&str], wait: Duration, stopped: &AtomicBool) -> Option<Vec<OsString>> {
+    use std::os::unix::ffi::OsStringExt;
+
+    // a settings file can print text of its own
+    let words: String = words.iter().map(|word| format!(" \"{word}\" '{MARK}'")).collect();
+    cmd.args(["-c", &format!("printf '%s' '{MARK}'{words}")]).stderr(Stdio::null());
     let end = Instant::now() + wait;
     let cancelled = || stopped.load(Ordering::Relaxed) || Instant::now() >= end;
-    let (out, status) = super::proc::run_command_polling(&mut cmd, &cancelled, Duration::from_millis(5)).ok()??;
-    if !status.success() {
+    let (out, status) = super::proc::run_command_capped(cmd, &cancelled, Duration::from_millis(5), ANSWER).ok()??;
+    if !status.success() || out.more > 0 {
         return None;
     }
     let find = |text: &[u8]| text.windows(MARK.len()).position(|part| part == MARK.as_bytes());
-    let path = &out[find(&out)? + MARK.len()..];
-    Some(OsString::from_vec(path[..find(path)?].to_vec()))
+    let mut rest = &out.kept[find(&out.kept)? + MARK.len()..];
+    let mut values = Vec::new();
+    while let Some(end) = find(rest) {
+        values.push(OsString::from_vec(rest[..end].to_vec()));
+        rest = &rest[end + MARK.len()..];
+    }
+    Some(values)
 }
 
 #[cfg(test)]
@@ -186,7 +204,7 @@ mod tests {
         #[test]
         fn text_a_login_file_prints_stays_out_of_the_path() {
             let dir = tempfile::tempdir().unwrap();
-            let shell = script(dir.path(), "echo 'Welcome: /not/a/folder'\nPATH=/from/shell:/usr/bin\neval \"$2\"\necho bye");
+            let shell = script(dir.path(), "echo 'Welcome: /not/a/folder'\nPATH=/from/shell:/usr/bin\neval \"$3\"\necho bye");
             assert_eq!(login_path(&shell, Some(dir.path()), SHELL_WAIT, &AtomicBool::new(false)).unwrap(), "/from/shell:/usr/bin");
         }
 
@@ -194,7 +212,7 @@ mod tests {
         fn a_shell_that_fails_leaves_the_app_path_and_the_folders() {
             let dir = tempfile::tempdir().unwrap();
             let search = |shell| SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) };
-            let fails = script(dir.path(), "PATH=/from/shell:/usr/bin\neval \"$2\"\nexit 1");
+            let fails = script(dir.path(), "PATH=/from/shell:/usr/bin\neval \"$3\"\nexit 1");
             for shell in [fails, dir.path().join("none")] {
                 let path = search(shell).full(&AtomicBool::new(false));
                 let dirs: Vec<_> = std::env::split_paths(&path).collect();

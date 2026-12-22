@@ -108,10 +108,22 @@ pub(super) fn records(home: &Path) -> PathBuf {
     home.join(".collab").join("desktop-install")
 }
 
+/// What the system's account record says, not this process's environment.
+#[cfg(unix)]
+pub(super) struct Account {
+    pub home: PathBuf,
+    pub shell: PathBuf,
+}
+
 // All processes of this account must use the same directory, even with a
 // different HOME, USERPROFILE or COLLAB_HOME in a terminal or test.
 #[cfg(unix)]
-pub(super) fn account_profile() -> io::Result<PathBuf> {
+fn account_profile() -> io::Result<PathBuf> {
+    Ok(account()?.home)
+}
+
+#[cfg(unix)]
+pub(super) fn account() -> io::Result<Account> {
     use std::ffi::{CStr, OsStr};
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt;
@@ -131,11 +143,11 @@ pub(super) fn account_profile() -> io::Result<PathBuf> {
         }
         if !result.is_null() {
             // SAFETY: Success with a non-null result initialized `record` and
-            // placed its NUL-terminated directory in the live buffer.
-            let home = unsafe { CStr::from_ptr((*result).pw_dir) };
-            let home = Path::new(OsStr::from_bytes(home.to_bytes()));
+            // placed its NUL-terminated texts in the live buffer.
+            let [home, shell] =
+                unsafe { [CStr::from_ptr((*result).pw_dir), CStr::from_ptr((*result).pw_shell)] }.map(|text| PathBuf::from(OsStr::from_bytes(text.to_bytes())));
             if home.is_absolute() {
-                return Ok(home.to_owned());
+                return Ok(Account { home, shell });
             }
         }
         return Err(io::Error::other("Could not find the account's home directory"));

@@ -44,7 +44,17 @@ case :$PATH: in
     quoted=$(printf '%s' "$dir" | sed "s/'/'\\\\''/g")
     printf "Add Collab to PATH for this shell:\n  export PATH='%s':\"\$PATH\"\n" "$quoted"
     case ${SHELL-} in
-      */bash | bash) echo 'To keep this change, add that line to ~/.bashrc.' ;;
+      */bash | bash)
+        rc=.bashrc
+        # A macOS terminal opens a login bash: it reads the first of these.
+        if [ "$(uname -s)" = Darwin ]; then
+          rc=.bash_profile
+          for file in .bash_profile .bash_login .profile; do
+            [ ! -e "$HOME/$file" ] || { rc=$file; break; }
+          done
+        fi
+        echo "To keep this change, add that line to ~/$rc."
+        ;;
       */zsh | zsh) echo 'To keep this change, add that line to ~/.zshrc.' ;;
       *) echo "To keep this change, add that line to your shell's profile." ;;
     esac
