@@ -13,13 +13,14 @@ const KIND_LAYOUT: &[&str] = &[
     "omp.fleet.receipt.verb",
     "omp.hud.job.name", // Row, grow, wrap and truncate props size these two jobs fields.
     "omp.hud.job.tail",
-    "omp.recap",        // Icon and text already have aligned, spaced children.
-    "omp.notice.info",  // Icon and growing text column carry their alignment props.
-    "omp.review.diff",  // The list, split and item props lay out file, source and line number columns.
-    "omp.tool.file",    // The row uses props for gap and path/status truncation.
-    "omp.tool.read",    // The tool kind handles the inline header and its body.
-    "omp.tray.call",    // The doing row and single-line text props clip the call.
-    "omp.tray.ev.text", // The event row supplies alignment, gap and tone.
+    "omp.recap",         // Icon and text already have aligned, spaced children.
+    "omp.notice.info",   // Icon and growing text column carry their alignment props.
+    "omp.review.diff",   // The list, split and item props lay out file, source and line number columns.
+    "omp.shell.history", // Ordinary column keeps its child tool outside the work fold.
+    "omp.tool.file",     // The row uses props for gap and path/status truncation.
+    "omp.tool.read",     // The tool kind handles the inline header and its body.
+    "omp.tray.call",     // The doing row and single-line text props clip the call.
+    "omp.tray.ev.text",  // The event row supplies alignment, gap and tone.
     "omp.tray.ev.tool",
     "omp.tray.role",           // Plain label in the tray head.
     "omp.tray.runs",           // The meta row and shrink and wrap props clip the model label.

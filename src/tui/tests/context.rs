@@ -627,11 +627,19 @@ fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
     let moved = late - MAX_ENTRIES / 2;
     app.handle(ev);
     assert!(app.entries[moved].kind == Kind::Tool(ToolState::Ok) && app.entries[moved].text.starts_with("Bash echo late"));
+    let trim_older_command = |app: &mut App| {
+        // Only the newest command is protected from trimming.
+        let tx = app.tx.take();
+        app.submit("$ :");
+        app.tx = tx;
+        for _ in 0..MAX_ENTRIES {
+            app.info("x".into());
+        }
+        assert!(app.tools.is_empty());
+    };
     app.submit("$ echo gone");
     let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    while !app.tools.is_empty() {
-        app.info("x".into());
-    }
+    trim_older_command(&mut app);
     app.handle(ev);
     assert!(!app.entries.iter().any(|e| e.text.starts_with("Bash echo gone")));
     // /stop $ ends one that runs on, with what it started
@@ -644,9 +652,7 @@ fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
     assert!(e.kind == Kind::Tool(ToolState::Failed) && e.text.ends_with("→ stopped"), "{}", e.text);
     // and one whose card the stream dropped while it ran
     app.submit("$ sleep 30");
-    while !app.tools.is_empty() {
-        app.info("x".into());
-    }
+    trim_older_command(&mut app);
     app.submit("/stop $");
     let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(&ev, Ev::Shell(_, false, _)));

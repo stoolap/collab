@@ -11,6 +11,59 @@ mod waiting;
 mod web_roles;
 
 #[test]
+fn personal_shell_history_breaks_the_work_fold_and_restores_without_a_latest_command() {
+    let mut app = App::offline(&["ann", "bob"]);
+    app.entry("ann", Some(0), Kind::Tool(ToolState::Ok), "Bash member command".into(), String::new());
+    app.shell("printf output");
+    let ix = app.latest_shell.unwrap();
+    app.tool_ended(ix, false, "the shell result");
+    app.entry("bob", Some(1), Kind::Tool(ToolState::Ok), "Read the next file".into(), String::new());
+    let check = |app: &mut App| {
+        let now = Instant::now();
+        for browser in [false, true] {
+            app.surface.browser = browser;
+            let view = if browser { app.view_for_web(None, now, &[]) } else { app.view_for_tern(None, now) };
+            let main = view.regions()[0].unwrap();
+            let history =
+                main.child_nodes().iter().find(|node| node.props().get("role").is_some_and(|role| role == screen_role!(browser, "shell.history"))).unwrap();
+            let card = history.to_json().to_string();
+            assert!(card.contains("the shell result") && !card.contains("member command") && !card.contains("the next file"), "{card}");
+        }
+    };
+    check(&mut app);
+    app.keep().unwrap();
+    let new_data = app.paths.data.clone();
+    let mut reopened = App::offline(&["ann", "bob"]);
+    reopened.paths.data = new_data;
+    assert!(reopened.restore());
+    assert!(reopened.latest_shell.is_none());
+    check(&mut reopened);
+}
+
+#[test]
+fn personal_shell_latest_survives_trim_and_an_older_command_finishing() {
+    let mut app = app();
+    app.shell("older command");
+    let older = app.latest_shell.unwrap();
+    app.tools.insert("$ 10".into(), older);
+    app.shell("newest command");
+    let latest = app.latest_shell.unwrap();
+    let serial = app.entries[latest].serial;
+    app.tools.insert("$ 11".into(), latest);
+    app.handle(super::super::Ev::Shell("$ 11".into(), true, "new result".into()));
+    app.handle(super::super::Ev::Shell("$ 10".into(), false, "Exit code 1\nold result".into()));
+    assert_eq!(app.latest_shell, Some(latest));
+    for _ in 0..super::super::MAX_ENTRIES {
+        app.entry("ann", None, Kind::Info, "Later row".into(), String::new());
+    }
+    let entry = &app.entries[app.latest_shell.unwrap()];
+    assert_eq!(entry.serial, serial);
+    assert!(entry.detail.ends_with("new result"));
+    app.drop_oldest(app.entries.len());
+    assert!(app.latest_shell.is_none());
+}
+
+#[test]
 fn pairing_code_is_only_in_the_local_tern_view() {
     use crate::app::browser_link::{Link, Window};
 

@@ -69,6 +69,7 @@
       "collab.view.inbox.match", "collab.view.inbox.matches", "collab.view.inbox.search",
       "collab.view.hud.jobs", "collab.view.hud.progress", "collab.view.hud.status", "collab.view.hud.todo", "collab.view.member-details", "collab.view.notice.info", "collab.view.overlay.hotkeys", "collab.view.plan.approval",
       "collab.view.overlay.tape", "collab.view.poll", "collab.view.queue", "collab.view.queue.count", "collab.view.queue.item", "collab.view.recap", "collab.view.review.diff", "collab.view.review.handover", "collab.view.review.path", "collab.view.review.plan", "collab.view.review.plan.lines", "collab.view.review.sent-back", "collab.view.review.task", "collab.view.select", "collab.view.stream.activity",
+      "collab.view.shell.history",
       "collab.view.tape", "collab.view.tape.lane", "collab.view.tape.span", "collab.view.tasks", "collab.view.thinking", "collab.view.tool.file", "collab.view.tool.read", "collab.view.tray", "collab.view.tray.call",
       "collab.view.tray.card", "collab.view.tray.doing", "collab.view.tray.dot", "collab.view.tray.ev", "collab.view.tray.ev.text", "collab.view.tray.ev.tool", "collab.view.tray.head",
       "collab.view.tray.id", "collab.view.tray.meta", "collab.view.tray.model", "collab.view.tray.name", "collab.view.tray.out", "collab.view.tray.peek", "collab.view.tray.peek.head",

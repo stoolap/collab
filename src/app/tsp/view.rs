@@ -112,7 +112,8 @@ impl App {
     /// prompt, turn receipt or actionable notice ends the run.
     fn joins_work(&self, e: &super::super::Entry) -> bool {
         match e.kind {
-            Kind::Thinking | Kind::Tool(_) => true,
+            Kind::Thinking => true,
+            Kind::Tool(_) => !self.is_personal_shell(e),
             Kind::Notice => !self.boxed(e),
             Kind::Info => {
                 !e.topic.starts_with("receipt")
@@ -318,6 +319,22 @@ impl App {
                 && prev
                     .is_some_and(|p| said(p) && self.entries[p].who == self.entries[i].who && (kind(p).is_none() || kind(i).is_none() || kind(p) == kind(i)));
             prev = Some(i);
+            if self.is_personal_shell(e) {
+                run = None;
+                if let Some(groups) = reads.as_mut() {
+                    groups.boundary(e, false);
+                }
+                // A top-level tool is a step to both renderers. Keep the
+                // tool's actions inside an ordinary row, outside the fold.
+                main.push(
+                    ui::col()
+                        .key(e.serial)
+                        .role(screen_role!(self.surface.browser, "shell.history"))
+                        .child(self.transcript_node(i, false, Some(i) == latest, true))
+                        .into(),
+                );
+                continue;
+            }
             let mut named = false;
             if name_mixed {
                 if matches!(e.kind, Kind::Thinking | Kind::Tool(_)) {

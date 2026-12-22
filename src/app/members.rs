@@ -269,13 +269,17 @@ impl App {
         }
     }
 
-    /// `$ command`: the person's own shell command, run in the project; its
-    /// card shows in the stream as a member's Bash call does, its output
-    /// read the same way. No member is told or spends on it.
+    pub(crate) fn is_personal_shell(&self, entry: &Entry) -> bool {
+        matches!(entry.kind, Kind::Tool(_)) && entry.agent.is_none() && entry.who == self.opts.human
+    }
+
+    /// `$ command`: the person's own shell command, run in the project.
+    /// Keep its stream card and the index of the newest command.
     pub(super) fn shell(&mut self, cmd: &str) {
         let human = self.opts.human.clone();
         let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
         let ix = self.entry(&human, None, Kind::Tool(ToolState::Running), format!("Bash {cmd}"), detail);
+        self.latest_shell = Some(ix);
         let Some(tx) = self.tx.clone() else { return };
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started

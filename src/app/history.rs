@@ -77,16 +77,16 @@ impl App {
         }
     }
 
-    /// Keep pending asks and unread failure cards in stream order.
+    /// Keep pending asks, unread failures and the latest personal command in stream order.
     fn trim_stream(&mut self) {
         let drop = MAX_ENTRIES / 2;
         let failures = || self.surface.unseen_failures.values().map(|&(i, _)| i);
         let open = self.open_question_ids().next().is_some();
-        if !open && self.asks.front().is_none_or(|&i| i >= drop) && failures().all(|i| i >= drop) {
+        if !open && self.asks.front().is_none_or(|&i| i >= drop) && self.latest_shell.is_none_or(|i| i >= drop) && failures().all(|i| i >= drop) {
             self.drop_oldest(drop);
             return;
         }
-        let mut kept: Vec<_> = self.asks.iter().copied().chain(failures()).collect();
+        let mut kept: Vec<_> = self.asks.iter().copied().chain(failures()).chain(self.latest_shell).collect();
         if open {
             kept.extend(self.entries.iter().enumerate().filter_map(|(i, e)| self.open_question(e.post).is_some().then_some(i)));
         }
@@ -133,6 +133,7 @@ impl App {
         self.surface.unseen_failures.retain(|_, (i, _)| keep(i));
         self.opened.retain_mut(keep);
         self.asks.retain_mut(keep);
+        self.latest_shell = self.latest_shell.and_then(&moved);
         for t in &mut self.turns {
             t.1 = t.1.and_then(&moved);
         }

@@ -780,6 +780,8 @@ pub(crate) struct App {
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
     shell_workers: HashMap<u32, thread::JoinHandle<bool>>,
+    /// The newest personal shell entry in this session. Never restored.
+    latest_shell: Option<usize>,
     /// The questions for a password their programs ask.
     askpass: askpass::State,
     pub(crate) commands: commands::State,
