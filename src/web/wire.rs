@@ -67,6 +67,22 @@ impl AllowedOrigin {
     }
 }
 
+/// The origin of a running group's page, from the address a person enters.
+/// Names under `.localhost` belong to the desktop app's own pages.
+pub fn address(text: &str) -> io::Result<String> {
+    let text = text.trim();
+    let origin = text.strip_suffix('/').unwrap_or(text);
+    let known = origin.strip_prefix("http://").is_some_and(loopback_host)
+        || AllowedOrigin::parse(origin).is_ok_and(|https| !https.as_str().rsplit(':').any(|part| part.ends_with(".localhost")));
+    if known {
+        Ok(origin.into())
+    } else {
+        Err(invalid(
+            "Enter the forwarded address, for example http://127.0.0.1:48123, or the group's HTTPS address, for example https://collab.example:8443. Do not add a path.",
+        ))
+    }
+}
+
 fn canonical_host(host: &str) -> bool {
     if let Ok(ip) = host.parse::<Ipv4Addr>() {
         return ip.to_string() == host;
@@ -438,6 +454,41 @@ mod tests {
             "https://0x7f000001",
         ] {
             assert!(AllowedOrigin::parse(origin).is_err(), "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn an_entered_address_is_a_loopback_page_or_one_https_origin() {
+        for (entered, origin) in [
+            ("http://127.0.0.1:48123", "http://127.0.0.1:48123"),
+            (" http://127.0.0.1:48123/\n", "http://127.0.0.1:48123"),
+            ("http://localhost:48123/", "http://localhost:48123"),
+            ("http://127.0.0.1", "http://127.0.0.1"),
+            ("https://collab.example:8443/", "https://collab.example:8443"),
+            ("https://[2001:db8::1]:8443", "https://[2001:db8::1]:8443"),
+        ] {
+            assert_eq!(address(entered).unwrap(), origin);
+        }
+        for entered in [
+            "",
+            "/",
+            "127.0.0.1:48123",
+            "http://collab.example:48123",
+            "http://192.0.2.1:48123",
+            "http://user@127.0.0.1:48123",
+            "http://127.0.0.1:48123/live",
+            "http://127.0.0.1:48123//",
+            "http://127.0.0.1:48123?x=1",
+            "http://127.0.0.1:0",
+            "https://127.0.0.1:48123",
+            "https://collab.example/group",
+            "https://tauri.localhost",
+            "https://tauri.localhost:8443",
+            "tauri://localhost",
+            "file:///etc/hosts",
+        ] {
+            let error = address(entered).expect_err(entered).to_string();
+            assert!(error.contains("http://127.0.0.1:48123") && error.contains("https://collab.example:8443"), "{error}");
         }
     }
 

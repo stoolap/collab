@@ -144,6 +144,10 @@ pub(crate) fn open_external(window: WebviewWindow, id: u64, url: &str) -> Result
     if !workspace.transport.lock().live(id) {
         return Err("Desktop terminal is closed".into());
     }
+    browse(url)
+}
+
+pub(crate) fn browse(url: &str) -> Result<(), String> {
     let url = Url::parse(url).map_err(|_| "Invalid link")?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
         return Err("Only HTTP(S) links can open in your browser".into());

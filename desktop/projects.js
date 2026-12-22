@@ -7,6 +7,10 @@ const open = document.querySelector(".open-folder");
 const icon = document.getElementById("folder-icon").content;
 const quit = document.getElementById("quit-collab");
 const stopDialog = document.getElementById("stop-dialog");
+const addressDialog = document.getElementById("address-dialog");
+const addressField = document.getElementById("address-field");
+const addressError = document.getElementById("address-error");
+const addressOpen = document.getElementById("address-open");
 const cliNotice = document.getElementById("terminal-cli");
 const cliHelp = document.getElementById("terminal-cli-help");
 const cliDetail = document.getElementById("terminal-cli-detail");
@@ -172,6 +176,30 @@ for (const button of updateButtons) {
 }
 stopDialog.addEventListener("close", () => {
   if (stopDialog.returnValue === "stop") void act("recent_stop", { id: stopDialog.dataset.id });
+});
+document.getElementById("open-address").addEventListener("click", () => {
+  addressError.hidden = true;
+  addressDialog.showModal();
+  addressField.select();
+});
+document.getElementById("address-cancel").addEventListener("click", () => addressDialog.close());
+addressDialog.querySelector("form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (addressOpen.disabled) return;
+  addressOpen.disabled = true;
+  addressOpen.textContent = "Opening…";
+  addressError.hidden = true;
+  try {
+    await invoke("address_open", { address: addressField.value });
+    addressDialog.close();
+  } catch (problem) {
+    addressError.textContent = String(problem);
+    addressError.hidden = false;
+    addressField.focus();
+  } finally {
+    addressOpen.disabled = false;
+    addressOpen.textContent = "Open";
+  }
 });
 window.addEventListener("focus", requestRefresh);
 cliHelp.addEventListener("click", () => {

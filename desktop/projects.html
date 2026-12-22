@@ -17,6 +17,7 @@
     </div>
     <div class="project-actions">
       <button id="quit-collab" type="button" hidden>Quit Collab</button>
+      <button id="open-address" type="button">Open Address…</button>
       <button class="open-folder" type="button">Open Folder…</button>
     </div>
   </div>
@@ -53,7 +54,21 @@
     <p id="terminal-cli-detail" hidden></p>
   </section>
 </main>
-<dialog id="stop-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
+<dialog id="address-dialog" class="start-dialog" aria-labelledby="address-title" aria-describedby="address-detail">
+  <form method="dialog">
+    <h2 id="address-title">Open an address</h2>
+    <p id="address-detail">Open the page of a group that already runs, on this computer or on another one. Closing its window does not stop the group.</p>
+    <label for="address-field">Address</label>
+    <input id="address-field" type="text" inputmode="url" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="http://127.0.0.1:48123" aria-describedby="address-forms address-error">
+    <p id="address-forms">Use the forwarded port on 127.0.0.1, or the group’s HTTPS address.</p>
+    <p id="address-error" role="alert" hidden></p>
+    <div class="project-actions">
+      <button type="button" id="address-cancel">Cancel</button>
+      <button type="submit" id="address-open">Open</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="stop-dialog" class="start-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
   <form method="dialog">
     <h2 id="stop-title"></h2>
     <p id="stop-detail">Collab will stop this project’s members and close its window. Other projects keep running.</p>

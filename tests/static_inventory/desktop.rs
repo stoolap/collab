@@ -14,6 +14,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::proc", "worker supervision and Windows UI job"),
     ("platform::search_path", "desktop tool search and child PATH"),
     ("web::FileOperation", "file operation sent to the worker"),
+    ("web::address", "address forms the Web server accepts"),
 ];
 
 pub(super) fn record<'a>(parts: impl IntoIterator<Item = &'a Ident>, found: &mut BTreeSet<String>) {

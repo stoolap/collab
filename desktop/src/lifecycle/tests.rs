@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use super::unit_tests::until;
 use super::*;
 
+#[path = "address_cases.rs"]
+mod address_cases;
 mod file_cases;
 #[path = "placement_cases.rs"]
 mod placement_cases;

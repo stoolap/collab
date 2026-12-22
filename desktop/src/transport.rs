@@ -40,7 +40,7 @@ impl Workspace {
 }
 
 #[derive(Default)]
-struct RecentPage {
+pub(crate) struct RecentPage {
     rows: Mutex<recent::Snapshot>,
     picking: AtomicBool,
     updates: Mutex<RecentUpdates>,
@@ -371,7 +371,7 @@ fn startup_view(window: WebviewWindow) -> Result<Option<String>, &'static str> {
     Ok(page(&window, "/shell.html")?.lifecycle.view())
 }
 
-fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> {
+pub(crate) fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> {
     page(window, "/projects.html")?.recent.clone().ok_or("Command requires the Collab start window")
 }
 
@@ -612,6 +612,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             terminal_disconnect,
             files::file_cancel,
             files::open_external,
+            crate::address::address_open,
             startup_view,
             recent_watch,
             recent_list,

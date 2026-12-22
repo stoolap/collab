@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod address;
 #[cfg(target_os = "macos")]
 mod caption;
 mod files;
@@ -215,6 +216,8 @@ mod tests {
                 let [scope] = &resolved.allowed_commands[*command][..] else { panic!("Expected just one scope for {command}") };
                 assert!(matches!(scope.context, ExecutionContext::Local));
                 assert_eq!(scope.windows.iter().map(|label| label.as_str()).collect::<Vec<_>>(), ["main", "project-*"]);
+                let address = format!("{}-1", crate::projects::ADDRESS);
+                assert!(!scope.windows.iter().any(|label| label.matches(&address)), "a group's own page must have no capability");
                 assert!(scope.webviews.is_empty());
             }
         }

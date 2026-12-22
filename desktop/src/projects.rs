@@ -3,12 +3,16 @@
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collab::platform::paths::Paths;
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
-use crate::{lifecycle::Lifecycle, placement::Keeper, transport};
+use crate::{address, lifecycle::Lifecycle, placement::Keeper, transport};
+
+/// The label of an address window starts with this, which no capability may match.
+pub const ADDRESS: &str = "address";
 
 #[derive(Default)]
 pub struct Projects(Mutex<State>);
@@ -21,6 +25,8 @@ struct State {
     windows: Vec<(PathBuf, String)>,
     hidden: HashSet<String>,
     keepers: HashMap<String, Arc<Keeper>>,
+    /// Each open address and its window's label.
+    addresses: HashMap<Url, String>,
     warning: Option<String>,
     warned: bool,
     exit_code: Option<i32>,
@@ -71,11 +77,7 @@ impl Projects {
         {
             return self.focus(&window);
         }
-        let label = {
-            let mut state = self.state();
-            state.next = state.next.checked_add(1).ok_or_else(|| io::Error::other("No Collab project window labels remain"))?;
-            format!("project-{}", state.next)
-        };
+        let label = self.label("project")?;
         if matches!(paths, Ok(None)) {
             let window = transport::start_window(app, &label)?;
             self.state().chooser = Some(label);
@@ -90,6 +92,28 @@ impl Projects {
         }
         lifecycle.open_paths(&window, paths);
         Ok(())
+    }
+
+    fn label(&self, kind: &str) -> io::Result<String> {
+        let mut state = self.state();
+        state.next = state.next.checked_add(1).ok_or_else(|| io::Error::other("No Collab window labels remain"))?;
+        Ok(format!("{kind}-{}", state.next))
+    }
+
+    /// An address window is no project: Quit does not wait for it and the tray does not list it.
+    pub fn open_address(&self, app: &AppHandle, url: &Url, load: Sender<Result<(), String>>) -> tauri::Result<WebviewWindow> {
+        if self.quitting() {
+            return Err(io::Error::other("Collab is quitting").into());
+        }
+        let label = self.label(ADDRESS)?;
+        let window = address::window(app, &label, url, load)?;
+        self.state().addresses.insert(url.clone(), label);
+        Ok(window)
+    }
+
+    pub fn address_window(&self, app: &AppHandle, url: &Url) -> Option<WebviewWindow> {
+        let label = self.state().addresses.get(url)?.clone();
+        app.get_webview_window(&label)
     }
 
     pub fn keeper(&self, label: &str) -> Option<Arc<Keeper>> {
@@ -163,6 +187,7 @@ impl Projects {
         }
         state.hidden.remove(label);
         state.keepers.remove(label);
+        state.addresses.retain(|_, address| address != label);
         if state.warning.as_deref() == Some(label) {
             state.warning = None;
         }

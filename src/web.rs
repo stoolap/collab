@@ -32,7 +32,7 @@ use auth::{Auth, Credential, Pair, hex, unhex};
 pub use project_files::{FileOperation, ProjectFiles, Reply as FileReply};
 pub use restart::{RestartGuard, RestartState, take_restart};
 use terminal::{Peer, Wake};
-pub use wire::AllowedOrigin;
+pub use wire::{AllowedOrigin, address};
 use wire::{BINARY, CLOSE, Frame, IO_TICK, MAX_INPUT, PING, PONG, TEXT};
 
 const REPLACED: u16 = 4000;
