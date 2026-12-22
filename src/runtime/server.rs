@@ -203,7 +203,16 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
 
     let log = log::Target::open(&paths.data.join("collab.log"))?;
     let _scope = log.enter();
-    let db = open_stoppable(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
+    let stopped = || stop.is_some_and(|stop| stop.load(Ordering::Relaxed));
+    // a new project's, made faster than the open below and the migration
+    // make it; after a stop the open ends the start
+    if !paths.data.join("db").exists()
+        && let Err(e) = store::create(&paths.data, stopped)
+        && !stopped()
+    {
+        crate::log!("collab: the new database is made the slow way: {e}");
+    }
+    let db = open_stoppable(paths, stopped)?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
     store::openai_migration::init(&db, &paths.data)?;
@@ -216,13 +225,13 @@ pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&Atom
     }
     let hub = Arc::new(Hub::with_main_flow(session, paths.pr_main_flow()?).map_err(other)?);
     let (wait, accept_wake) = ipc::accept_pair()?;
-    let listener = bind(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
+    let listener = bind(paths, stopped)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     // a branch's move to its rebase, cut by a stop, ends before any
     // member commits or a check runs. Leave recovery pending if only
     // the Apple Git stub is present.
-    if crate::platform::git::apple_tools_available(&|| stop.is_some_and(|stop| stop.load(Ordering::Relaxed))) {
+    if crate::platform::git::apple_tools_available(&stopped) {
         finish_rebases(&hub, &root, &data);
         resume_checks(&hub, &root, &data);
     }

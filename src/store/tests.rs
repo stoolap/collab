@@ -104,6 +104,43 @@ fn a_new_database_equals_a_migrated_one() {
     assert_eq!(schema_of(&part), want);
 }
 
+/// What a stopped `create` left is no database and is made again; one that
+/// is there already is not replaced.
+#[test]
+fn create_makes_a_whole_database_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("db").display());
+    let new = dir.path().join("db.new");
+    let part = Database::open(&format!("file://{}?sync=none", new.display())).unwrap();
+    part.execute("CREATE TABLE agents (id INTEGER PRIMARY KEY)", ()).unwrap();
+    part.close().unwrap();
+    drop(part);
+    create(dir.path(), || false).unwrap();
+    assert!(!new.exists());
+    let db = Database::open(&dsn).unwrap();
+    assert_eq!(schema_of(&db), migrated());
+    init_schema(&db).unwrap();
+    let id = Session::new(db.clone()).unwrap().join("ann").unwrap().0;
+    db.close().unwrap();
+    drop(db);
+
+    assert!(create(dir.path(), || false).is_err());
+    assert!(!new.exists());
+    assert_eq!(Session::new(Database::open(&dsn).unwrap()).unwrap().join("ann").unwrap().0, id);
+
+    // `collab main-flow` made it meanwhile: open, and with no table yet
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("db").display());
+    let held = Database::open(&dsn).unwrap();
+    assert!(create(dir.path(), || false).is_err());
+    assert!(!dir.path().join("db.new").exists());
+    assert!(table_rows(&held).unwrap().is_empty());
+    init_schema(&held).unwrap();
+    held.close().unwrap();
+    drop(held);
+    assert_eq!(schema_of(&Database::open(&dsn).unwrap()), migrated());
+}
+
 #[test]
 fn web_tape_reads_the_whole_day_and_only_new_notices_after_its_cursor() {
     let db = Database::open_in_memory().unwrap();

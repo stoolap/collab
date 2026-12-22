@@ -28,6 +28,27 @@ fn a_database_lock_retry_stops_and_retention_keeps_its_diagnostic() {
     start(&paths).unwrap().1.close().unwrap();
 }
 
+/// A stop before a new project's database is made, and one while it is
+/// made, end the start with no database; the next start makes it.
+#[test]
+fn a_stopped_start_makes_no_new_database() {
+    let temp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(temp.path().to_owned(), temp.path().join("sock"));
+    let (db, new) = (paths.data.join("db"), paths.data.join("db.new"));
+    let stop = AtomicBool::new(true);
+    let Err(error) = start_owned(&paths, ProjectOwner::acquire(&paths).unwrap(), Some(&stop)) else { panic!("a stopped start goes on") };
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!db.exists() && !new.exists());
+
+    let error = store::create(&paths.data, || new.exists()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    assert!(!db.exists() && !new.exists());
+    assert!(!std::fs::read_to_string(paths.data.join("collab.log")).unwrap().contains("slow way"));
+
+    start(&paths).unwrap().1.close().unwrap();
+    assert!(db.exists());
+}
+
 #[test]
 fn compare_shots_keeps_permissions_and_returns_images_or_paths() {
     use serde_json::{Value, json};

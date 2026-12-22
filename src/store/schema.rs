@@ -15,7 +15,11 @@
 //! The schema: the tables and indexes, the columns added later, the table
 //! sizes a start reports, and the one-time spend correction.
 
+use std::io;
+use std::path::Path;
+
 use super::*;
+use crate::platform::paths::sync_dir;
 
 pub(super) const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS agents (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, seen INTEGER NOT NULL DEFAULT 0)",
@@ -183,6 +187,30 @@ const LATER: &[&str] = &[
     // an older writer can change session without clearing cwd
     "ALTER TABLE sessions ADD COLUMN cwd_session TEXT",
 ];
+
+/// Makes a new project's database, `db` in `data`. A synced log write for
+/// each statement took 0.4 s on a Mac, so only the close syncs the log
+/// here. The database gets its name after that: a stop or a power loss
+/// before it leaves no part of one at `db`. `stopped` is asked before the
+/// first write and again before the database gets its name.
+pub fn create(data: &Path, stopped: impl Fn() -> bool) -> io::Result<()> {
+    let check = || if stopped() { Err(io::Error::new(io::ErrorKind::Interrupted, "Collab startup stopped.")) } else { Ok(()) };
+    check()?;
+    let new = data.join("db.new");
+    match std::fs::remove_dir_all(&new) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let made = (|| {
+        let db = Database::open(&format!("file://{}?sync=none&checkpoint_on_close=off", new.display()))?;
+        init_schema(&db)?;
+        db.close()
+    })();
+    let named = made.map_err(io::Error::other).and_then(|()| check()).and_then(|()| std::fs::rename(&new, data.join("db")));
+    named.and_then(|()| sync_dir(data)).inspect_err(|_| {
+        let _ = std::fs::remove_dir_all(&new);
+    })
+}
 
 /// A statement of `SCHEMA`, a table's with its columns of `LATER` too: a
 /// new table takes them at once, in the order an older one got them. Each
