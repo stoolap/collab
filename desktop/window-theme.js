@@ -1,0 +1,14 @@
+// Windows draws the title bar. It follows the page's theme choice, and `null` gives it back to the system.
+document.addEventListener("DOMContentLoaded", () => {
+  const theme = window.collabTheme;
+  if (!theme) return;
+  let sent;
+  const send = () => {
+    const { choice } = theme.snapshot();
+    if (choice === sent) return;
+    sent = choice;
+    window.__TAURI_INTERNALS__.invoke("plugin:window|set_theme", { value: choice === "system" ? null : choice }).catch(console.error);
+  };
+  theme.subscribe(send);
+  send();
+});

@@ -6,7 +6,7 @@
   const system = window.matchMedia("(prefers-color-scheme: dark)");
   const colors = document.querySelectorAll('meta[name="theme-color"][data-light][data-dark]');
   const listeners = new Set();
-  let storage, choice = "system", current;
+  let storage, choice = "system", current, first;
   try {
     storage = window.localStorage;
     choice = readChoice(storage.getItem(key));
@@ -14,8 +14,10 @@
 
   function update() {
     const dark = choice === "system" ? system.matches : choice === "dark";
-    const first = system.matches ? "light" : "dark";
-    const next = choice === "system" ? first : choice === first ? (system.matches ? "dark" : "light") : "system";
+    // On Windows the desktop window takes the choice, and then this query reports that choice.
+    // Keep the order the system gave, or the button would skip a theme.
+    if (choice === "system" || !first) first = system.matches ? "light" : "dark";
+    const next = choice === "system" ? first : choice !== first ? "system" : first === "light" ? "dark" : "light";
     if (current?.choice === choice && current.dark === dark && current.next === next) return;
     if (current?.dark !== dark) {
       const color = dark ? "dark" : "light";

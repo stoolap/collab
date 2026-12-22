@@ -42,6 +42,16 @@ test.each([[true, "light", "dark"], [false, "dark", "light"]] as const)("cycles 
   expect(theme.snapshot().dark).toBe(dark);
 });
 
+test.each([[true, ["light", "dark", "system"]], [false, ["dark", "light", "system"]]] as const)("reaches each theme when the window takes the choice, system dark=%s", (dark, order) => {
+  const { theme, color, systemChange } = start(dark);
+  for (const choice of [...order, ...order]) {
+    theme.advance();
+    expect(theme.snapshot().choice).toBe(choice);
+    systemChange(choice === "system" ? dark : choice === "dark");
+    expect(color()).toBe(choice === "system" ? (dark ? "dark" : "light") : choice);
+  }
+});
+
 test("sets the document and title color before the live page starts", () => {
   const { theme, color, meta, systemChange } = start(true, "light");
   expect(theme.snapshot()).toEqual({ choice: "light", dark: false, next: "dark" });

@@ -1,0 +1,7 @@
+{
+  "identifier": "window-theme",
+  "local": true,
+  "platforms": ["windows"],
+  "windows": ["main", "project-*"],
+  "permissions": ["core:window:allow-set-theme"]
+}

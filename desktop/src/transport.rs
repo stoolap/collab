@@ -588,6 +588,8 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
     #[cfg(target_os = "macos")]
     let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
+    #[cfg(windows)]
+    let builder = builder.initialization_script(include_str!("../window-theme.js"));
     let workspace = Arc::new(Workspace { lifecycle, transport: Arc::default(), recent: recent.map(Arc::new) });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
