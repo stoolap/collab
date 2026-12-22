@@ -79,6 +79,86 @@ pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
     start_group(cmd, false)
 }
 
+/// The session `pid` is in, as the kernel says it.
+pub fn session_of(pid: u32) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        // SAFETY: getsid takes a pid and no pointer.
+        let session = unsafe { libc::getsid(i32::try_from(pid).ok()?) };
+        u32::try_from(session).ok().filter(|&session| session > 0)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// A process's program name, and whether it runs as root.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Caller {
+    pub name: String,
+    pub root: bool,
+}
+
+/// The process that started `pid`, as the kernel names it. A program can
+/// choose its own name, but not run as root.
+pub fn caller_of(pid: u32) -> Option<Caller> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let (_, parent) = linux_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)?;
+        let dir = std::path::PathBuf::from(format!("/proc/{parent}"));
+        let (name, _) = linux_stat(&std::fs::read(dir.join("stat")).ok()?)?;
+        Some(Caller { name, root: std::fs::metadata(&dir).ok()?.uid() == 0 })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let parent = short_info(pid)?.parent;
+        let info = short_info(parent)?;
+        let name = info.name.split(|&b| b == 0).next().unwrap_or_default();
+        Some(Caller { name: String::from_utf8_lossy(name).into_owned(), root: info.uid == 0 })
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// The name and the parent in a `/proc/PID/stat`. The name can hold spaces and `)`.
+#[cfg(target_os = "linux")]
+fn linux_stat(stat: &[u8]) -> Option<(String, i32)> {
+    let start = stat.iter().position(|&b| b == b'(')?;
+    let end = stat.iter().rposition(|&b| b == b')')?;
+    let parent = std::str::from_utf8(&stat[end + 1..]).ok()?.split_whitespace().nth(1)?.parse().ok()?;
+    Some((String::from_utf8_lossy(stat.get(start + 1..end)?).into_owned(), parent))
+}
+
+/// `struct proc_bsdshortinfo` of <sys/proc_info.h>. macOS gives it for
+/// another user's process too, as sudo's.
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct ShortInfo {
+    pid: u32,
+    parent: u32,
+    group: u32,
+    status: u32,
+    name: [u8; 16],
+    flags: u32,
+    uid: u32,
+    rest: [u32; 6],
+}
+
+#[cfg(target_os = "macos")]
+fn short_info(pid: u32) -> Option<ShortInfo> {
+    const PROC_PIDT_SHORTBSDINFO: i32 = 13;
+    let mut info = std::mem::MaybeUninit::<ShortInfo>::zeroed();
+    let size = std::mem::size_of::<ShortInfo>() as i32;
+    // SAFETY: info has size writable bytes, and any bytes are a valid ShortInfo.
+    unsafe { (libc::proc_pidinfo(i32::try_from(pid).ok()?, PROC_PIDT_SHORTBSDINFO, 0, info.as_mut_ptr().cast(), size) == size).then(|| info.assume_init()) }
+}
+
 fn start_group(cmd: &mut Command, tied: bool) -> std::io::Result<Child> {
     let interrupted = || std::io::Error::new(std::io::ErrorKind::Interrupted, "collab is closing");
     if EXITING.load(Ordering::Acquire) {
@@ -198,10 +278,7 @@ fn exit_descendants() -> Vec<i32> {
     let pairs = procs.filter_map(|entry| {
         let entry = entry.ok()?;
         let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
-        let stat = std::fs::read(entry.path().join("stat")).ok()?;
-        let comm_end = stat.iter().rposition(|&b| b == b')')?;
-        let fields = std::str::from_utf8(&stat[comm_end + 1..]).ok()?;
-        let parent: i32 = fields.split_whitespace().nth(1)?.parse().ok()?;
+        let (_, parent) = linux_stat(&std::fs::read(entry.path().join("stat")).ok()?)?;
         Some((pid, parent))
     });
     tree(std::process::id() as i32, &pairs.collect::<Vec<_>>())

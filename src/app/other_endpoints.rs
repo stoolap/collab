@@ -157,7 +157,7 @@ pub(crate) struct Window {
 
 impl App {
     pub(crate) fn secret_window(&self) -> bool {
-        self.sign_in.is_some() || self.other_endpoints.is_some()
+        self.sign_in.is_some() || self.other_endpoints.is_some() || self.askpass_shown()
     }
 
     pub(crate) fn checking_endpoint(&self) -> bool {

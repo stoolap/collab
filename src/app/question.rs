@@ -104,6 +104,7 @@ impl App {
             || self.panel.is_some()
             || self.detail.is_some()
             || self.sign_in.is_some()
+            || self.askpass_shown()
             || self.searching.is_some()
             || self.tape
             || !self.input.is_empty()

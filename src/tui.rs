@@ -40,6 +40,7 @@ use crate::runtime::server;
 use crate::text::md;
 
 pub(crate) mod activity_terminal;
+mod askpass_terminal;
 pub(crate) mod close_terminal;
 mod endpoints_terminal;
 mod layout;

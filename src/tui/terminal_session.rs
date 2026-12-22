@@ -169,6 +169,7 @@ impl TerminalApp {
                 self.stop_branch_read();
             }
             self.poll_sign_in();
+            self.poll_askpass();
             self.poll_endpoints();
             self.poll_project_check();
             self.tick_api_waits();
@@ -234,6 +235,7 @@ impl TerminalApp {
             // the welcome's logo blooms in frames of 34ms
             let bloom = self.blooming().is_some();
             let ticks = self.sign_in.is_some()
+                || self.askpass_shown()
                 || self.checking_endpoint()
                 || self.spend_history_loading()
                 || self.agents.iter().any(|a| a.since.is_some())

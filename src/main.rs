@@ -422,6 +422,9 @@ fn the_overview_keeps_two_spaces_after_the_longest_name() {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if collab::runtime::askpass::is_helper(std::env::args_os().next().as_deref()) {
+        return collab::runtime::askpass::helper(&args.first().map(|prompt| prompt.to_string_lossy()).unwrap_or_default());
+    }
     let _package = if cfg!(feature = "packaged-cli") {
         use collab::platform::{package::Package, paths};
         match paths::exe().and_then(|cli| Package::at(&cli)).and_then(|package| package.running()) {

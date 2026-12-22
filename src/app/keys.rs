@@ -63,6 +63,9 @@ impl App {
             }
             return;
         }
+        if self.askpass_shown() {
+            return self.askpass_key(k);
+        }
         if self.close_key(k) || self.member_command_key(k) || self.question_key(k, now) {
             return;
         }

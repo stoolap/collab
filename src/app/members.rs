@@ -17,6 +17,17 @@
 use super::*;
 use crate::runtime::forward;
 
+/// What to do when sudo found no terminal: in a script the person's `$`
+/// command started, collab cannot add -A.
+fn sudo_help(output: &str) -> &'static str {
+    let output = output.to_ascii_lowercase();
+    if output.contains("a terminal is required to read the password") || output.contains("a terminal is required to authenticate") {
+        "\nCollab can ask you for the password only when sudo runs with -A. In the script, use `sudo -A`."
+    } else {
+        ""
+    }
+}
+
 impl Entry {
     /// A piece of the text a call the model writes shows: a Write's, or
     /// an edit's (`diff`) signed lines.
@@ -269,16 +280,21 @@ impl App {
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started
         let (started, child) = mpsc::channel::<std::process::Child>();
+        let (asks, askpass) = (tx.clone(), self.hub.askpass.clone());
         let worker = crate::platform::log::spawn(thread::Builder::new().name("shell".into()), move || {
             let Ok(child) = child.recv() else { return true };
             let pid = child.id();
             let out = child.wait_with_output();
+            askpass.end(pid);
             crate::platform::proc::ended(pid);
             let waited = out.is_ok();
             let (ok, text) = match out {
                 Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
                 Ok(o) => match o.status.code() {
-                    Some(code) => (false, format!("Exit code {code}\n{}", String::from_utf8_lossy(&o.stdout))),
+                    Some(code) => {
+                        let out = String::from_utf8_lossy(&o.stdout);
+                        (false, format!("Exit code {code}\n{out}{}", sudo_help(&out)))
+                    }
                     None => (false, format!("stopped\n{}", String::from_utf8_lossy(&o.stdout))),
                 },
                 Err(e) => (false, format!("could not run sh: {e}")),
@@ -290,9 +306,16 @@ impl App {
             Ok(worker) => worker,
             Err(e) => return self.tool_ended(ix, true, &format!("could not start a shell worker: {e}")),
         };
-        let child = crate::platform::proc::spawn_group(
-            crate::platform::command_shell::merged(cmd).current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()),
-        );
+        let mut command = crate::platform::command_shell::personal(cmd);
+        command.current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped());
+        // Without the helper the command runs all the same, and its sudo says what it lacks.
+        if let Err(e) =
+            crate::platform::run::get().cli().and_then(|collab| crate::runtime::askpass::offer(&mut command, &self.paths.data, &self.paths.sock, collab))
+        {
+            crate::log!("a `$` command cannot ask for a password: {e}");
+        }
+        let line = cmd.to_owned();
+        let child = self.hub.askpass.start(&mut command, move |question| _ = asks.send(Ev::Askpass(question, line.clone())));
         let child = match child {
             Ok(c) => c,
             Err(e) => {
@@ -305,6 +328,7 @@ impl App {
         // its id names its process group, for /stop $
         let pid = child.id();
         if let Err(mpsc::SendError(mut child)) = started.send(child) {
+            self.hub.askpass.end(pid);
             let _ = crate::platform::proc::kill_group(pid);
             let _ = child.wait();
             crate::platform::proc::ended(pid);
@@ -322,8 +346,17 @@ impl App {
         if self.shells.is_empty() {
             return self.command_reply("no command of yours runs".into());
         }
-        self.commands.stopped.extend(self.shells.iter().map(|pid| format!("$ {pid}")));
-        if let Err(e) = crate::platform::proc::kill_groups(&self.shells, true) {
+        self.stop_shell_group(&self.shells.clone());
+    }
+
+    /// Ends these `$` commands and their questions. A question goes first:
+    /// sudo asks again when its helper dies.
+    pub(super) fn stop_shell_group(&mut self, shells: &[u32]) {
+        for &shell in shells {
+            self.askpass_ended(shell);
+        }
+        self.commands.stopped.extend(shells.iter().map(|pid| format!("$ {pid}")));
+        if let Err(e) = crate::platform::proc::kill_groups(shells, true) {
             self.error(format!("could not stop: {e}"));
         }
     }

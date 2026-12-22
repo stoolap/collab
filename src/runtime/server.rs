@@ -506,6 +506,9 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         let cmd = String::from_utf8_lossy(cmd).trim_end().to_owned();
         return cli(&hub, db, &root, &cmd, reader, stream);
     }
+    if let Some(length) = line.strip_prefix(super::askpass::HELLO) {
+        return hub.askpass.serve(length, reader, stream, || hub.is_stopping());
+    }
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };

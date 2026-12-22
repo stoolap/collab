@@ -56,6 +56,7 @@ impl App {
             denied: HashSet::new(),
             shells: Vec::new(),
             shell_workers: HashMap::new(),
+            askpass: Default::default(),
             commands: Default::default(),
             asks: VecDeque::new(),
             ask_log: Default::default(),

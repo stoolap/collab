@@ -39,6 +39,7 @@ pub(crate) use key::{KeyCode, KeyEvent, KeyModifiers};
 use prompt::Prompt;
 
 pub(crate) mod activity;
+pub(crate) mod askpass;
 mod asks;
 pub(crate) mod browser_link;
 pub(crate) mod ci;
@@ -205,6 +206,8 @@ pub(crate) enum Ev {
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
+    /// A program of the person's `$ command` asks for a password; the command.
+    Askpass(crate::runtime::askpass::Question, String),
     /// A member's failed turn is due to be retried: its name, and which
     /// try this is, so a turn that went on meanwhile is not retried.
     Retry(String, u32),
@@ -775,6 +778,8 @@ pub(crate) struct App {
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
     shell_workers: HashMap<u32, thread::JoinHandle<bool>>,
+    /// The questions for a password their programs ask.
+    askpass: askpass::State,
     pub(crate) commands: commands::State,
     /// Permission requests waiting for an answer, oldest first.
     pub(crate) asks: VecDeque<usize>,

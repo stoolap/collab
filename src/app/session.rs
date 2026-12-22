@@ -243,6 +243,7 @@ fn begin(
         denied: HashSet::new(),
         shells: Vec::new(),
         shell_workers: HashMap::new(),
+        askpass: Default::default(),
         commands: commands::State::with_web(link, local_files),
         asks: VecDeque::new(),
         ask_log: Default::default(),

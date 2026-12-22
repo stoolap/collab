@@ -142,8 +142,7 @@ impl App {
             // as in tern: ↑↓ walk what was sent, Alt+↑ takes back a queued
             // post; Shift+↑↓ and PgUp/PgDn pick an entry
             Ev::Key(k) => {
-                if self.other_endpoints.is_some() || self.sign_in.is_some() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k))
-                {
+                if self.secret_window() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k)) {
                     self.key(k);
                 } else {
                     self.terminal_hint = None;
@@ -162,6 +161,7 @@ impl App {
                     group.window.paste(s);
                 }
             }
+            Ev::Paste(s) if self.askpass_shown() => self.askpass_paste(&s),
             Ev::Paste(s) if self.question_editing() => self.paste_question(&s),
             Ev::Paste(s) if self.check_terminal_open() => self.check_paste(&s),
             Ev::Paste(s) if Provider::is_return_address(&s) => self.error(harness::sign_in::CLOSED_ADDRESS.into()),
@@ -222,12 +222,14 @@ impl App {
             Ev::CodexMissing => self.codex_missing(),
             Ev::AntigravityQuota(usage) => self.take_antigravity_quota(usage),
             // its card, unless it was dropped as the stream grew
+            Ev::Askpass(question, command) => self.askpass_asked(question, command),
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
-                if let Some(pid) = id.strip_prefix("$ ").and_then(|pid| pid.parse().ok())
-                    && let Some(worker) = self.shell_workers.remove(&pid)
-                {
-                    let _ = worker.join();
+                if let Some(pid) = id.strip_prefix("$ ").and_then(|pid| pid.parse().ok()) {
+                    self.askpass_ended(pid);
+                    if let Some(worker) = self.shell_workers.remove(&pid) {
+                        let _ = worker.join();
+                    }
                 }
                 if self.commands.stopped.remove(&id) && !text.starts_with("stopped") {
                     text = format!("stopped\n{}", text.split_once('\n').map_or("", |(_, out)| out));

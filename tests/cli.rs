@@ -45,6 +45,43 @@ fn the_packaged_cli_refuses_to_update_even_outside_the_package() {
     }
 }
 
+/// sudo starts the binary by the helper's name, with the prompt only.
+#[cfg(unix)]
+#[test]
+fn the_password_helper_prints_the_answer_only_or_says_why_it_has_none() {
+    use std::io::{Read, Write};
+    let dir = tempfile::tempdir().unwrap();
+    let (helper, socket) = (dir.path().join("collab-askpass"), dir.path().join("sock"));
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_collab"), &helper).unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let ask = || {
+        let out = Command::new(&helper).arg("[sudo] password:").env("COLLAB_ASKPASS_SOCKET", &socket).env_remove("SSH_ASKPASS_PROMPT").output().unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+    };
+    // The replies of a collab that knows the request, of one that refuses it, and of an older one.
+    for (reply, want) in [
+        ("answer\nfake pass", (true, "fake pass\n", "")),
+        ("error: No password was given in Collab.", (false, "", "No password was given in Collab.")),
+        ("", (false, "", "Restart Collab")),
+    ] {
+        let (ok, out, err) = std::thread::scope(|scope| {
+            let got = scope.spawn(ask);
+            let (mut stream, _) = listener.accept().unwrap();
+            let expected = "collab-askpass 16\n[sudo] password:";
+            let mut request = vec![0; expected.len()];
+            stream.read_exact(&mut request).unwrap();
+            assert_eq!(String::from_utf8(request).unwrap(), expected);
+            stream.write_all(reply.as_bytes()).unwrap();
+            drop(stream);
+            got.join().unwrap()
+        });
+        assert_eq!((ok, out.as_str()), (want.0, want.1), "{err}");
+        assert!(err.contains(want.2) && err.is_empty() == ok, "{err}");
+    }
+    drop(listener);
+    assert!(!ask().0);
+}
+
 #[test]
 fn help_lists_the_commands_and_shows_each() {
     let (code, out, _) = collab(&["help"]);

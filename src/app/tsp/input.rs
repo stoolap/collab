@@ -50,6 +50,9 @@ impl App {
         if let Some(group) = &self.sign_in {
             return group.window.shows_field().then_some(super::super::signin::FIELD_ID);
         }
+        if self.askpass_shown() {
+            return Some(super::super::askpass::FIELD_ID);
+        }
         self.other_endpoints.as_ref().and_then(|window| window.focus())
     }
 
@@ -263,6 +266,10 @@ impl App {
             if let Msg::ComposerSend(text, _) | Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
             {
+                if text.trim_start_matches("/stop").trim() == "$" {
+                    self.stop_shells();
+                    return fx;
+                }
                 let mut names = Vec::new();
                 if text == "/stop" {
                     names.push("all".into());
@@ -304,6 +311,12 @@ impl App {
             Msg::SignInAction(action) => {
                 if let Some(group) = &mut self.sign_in {
                     fx.copy = group.window.act(action).map(osc52);
+                }
+            }
+            Msg::AskpassAction(action) => {
+                if self.askpass_shown() {
+                    self.askpass_action(action);
+                    focus_editor = !self.secret_window();
                 }
             }
             Msg::EndpointField(page, field, edit) => {
@@ -1050,6 +1063,7 @@ impl App {
             }
             let was_signing_in = self.secret_window();
             self.poll_sign_in();
+            self.poll_askpass();
             self.poll_endpoints();
             self.poll_project_check();
             self.tick_api_waits();
@@ -1204,8 +1218,11 @@ impl App {
             }
             let web_ticks = web.as_ref().is_some_and(web_screen::Browser::wants_ticks);
             if !skip || web_ticks {
-                let mut timeout =
-                    if self.sign_in.is_some() || self.checking_endpoint() || self.spend_history_loading() { Some(Duration::from_millis(100)) } else { wait };
+                let mut timeout = if self.sign_in.is_some() || self.askpass_shown() || self.checking_endpoint() || self.spend_history_loading() {
+                    Some(Duration::from_millis(100))
+                } else {
+                    wait
+                };
                 if (visible || web_ticks)
                     && let Some(redraw) = crate::app::wait_redraw(&self.agents, Instant::now(), drawn_at)
                 {

@@ -120,6 +120,7 @@ pub struct Hub {
     pub(crate) held_calls: held_calls::HeldCalls,
     pub(crate) moves: Arc<super::move_lines::State>,
     pub(crate) personal_mcp: Arc<super::forward::State>,
+    pub(crate) askpass: Arc<super::askpass::Askpass>,
 }
 
 #[derive(Default)]
@@ -524,6 +525,7 @@ impl Hub {
             held_calls: held_calls::HeldCalls::default(),
             moves: Arc::default(),
             personal_mcp: Arc::default(),
+            askpass: Arc::default(),
         })
     }
 

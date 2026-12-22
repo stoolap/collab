@@ -2,6 +2,8 @@
 //! on Unix; on Windows the bash of Git for Windows, which runs the same
 //! lines, else cmd.
 
+use std::io;
+use std::path::Path;
 use std::process::Command;
 
 #[cfg(unix)]
@@ -35,6 +37,52 @@ pub fn merged(cmd: &str) -> Command {
     }
     c.arg("-c").arg(format!("exec 2>&1\n{cmd}"));
     c
+}
+
+/// sudo starts the askpass helper only with -A, which it refuses beside -S.
+/// So the function reads sudo's own options, up to the command, for -S.
+/// It stays on the line of `exec`: the person's line 1 stays line 2.
+#[cfg(unix)]
+const SUDO: &str = "sudo() { \
+    collab_skip=; \
+    for collab_arg do \
+    if [ -n \"$collab_skip\" ]; then collab_skip=; continue; fi; \
+    case $collab_arg in \
+    --stdin|-S|-[AbBEeHhiKklnPsVv]*S*) command sudo \"$@\"; return;; \
+    -[CDgpRrTtuU]|--chdir|--group|--prompt|--role|--type|--user|--other-user|--chroot|--command-timeout|--close-from|--host) collab_skip=1;; \
+    --) break;; \
+    -*|*=*) ;; \
+    *) break;; \
+    esac; done; \
+    command sudo -A \"$@\"; }";
+
+/// `merged`, for the person's own `$` command: its sudo can ask in collab.
+pub fn personal(cmd: &str) -> Command {
+    #[cfg(unix)]
+    {
+        let mut c = Command::new(bash());
+        c.arg("-c").arg(format!("exec 2>&1; {SUDO}\n{cmd}"));
+        c
+    }
+    #[cfg(windows)]
+    merged(cmd)
+}
+
+/// `cmd`'s sudo, ssh and git start `program` for a password, by the name
+/// `helper`: a link to it, as they give it no argument but the prompt.
+#[cfg_attr(windows, expect(unused_variables, reason = "no helper on Windows"))]
+pub(crate) fn askpass(cmd: &mut Command, helper: &Path, program: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        if std::fs::read_link(helper).ok().as_deref() != Some(program) {
+            let new = helper.with_extension(std::process::id().to_string());
+            let _ = std::fs::remove_file(&new);
+            std::os::unix::fs::symlink(program, &new)?;
+            std::fs::rename(&new, helper)?;
+        }
+        cmd.env("SUDO_ASKPASS", helper).env("SSH_ASKPASS", helper).env("SSH_ASKPASS_REQUIRE", "force").env("GIT_ASKPASS", helper);
+    }
+    Ok(())
 }
 
 /// `cmd` in the shell, its output and errors as the caller sets them.

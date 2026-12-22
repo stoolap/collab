@@ -124,7 +124,9 @@ for command options.
 Use `!@name` to interrupt one member before writing to it. Enter
 `$ cargo nextest run` to run the check in the main checkout. The command
 gets no standard input. Use `/stop $` to stop it, or run an interactive
-command in your terminal.
+command in your terminal. On Linux and macOS, Collab asks you when `sudo`,
+`ssh` or `git` in the command needs a password; in a script, write
+`sudo -A`. Members' commands cannot ask.
 
 ### Follow a turn
 

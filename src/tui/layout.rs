@@ -63,13 +63,11 @@ impl TerminalApp {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
             window.terminal(f, self.layout.overlay_selection.borrow_mut().next(), |area, act| self.hit(area, tsp::Msg::EndpointAction(act)));
         }
-        if self.panel.is_some()
-            || self.detail.is_some()
-            || self.sign_in.is_some()
-            || self.other_endpoints.is_some()
-            || self.terminal_question().is_some()
-            || self.tape
-        {
+        if let Some(view) = self.askpass_view() {
+            self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
+            view.terminal(f, self.layout.overlay_selection.borrow_mut().next(), |area, act| self.hit(area, tsp::Msg::AskpassAction(act)));
+        }
+        if self.panel.is_some() || self.detail.is_some() || self.secret_window() || self.terminal_question().is_some() || self.tape {
             self.layout.input_selection.borrow_mut().hide();
             self.layout.stream_selection.borrow_mut().hide();
         }
@@ -948,7 +946,7 @@ impl TerminalApp {
             line.spans.push(Span::styled(g.to_owned(), dim));
         }
         self.layout.input_selection.borrow_mut().draw(f, area, lines, &ranges[..count]);
-        if self.detail.is_none() {
+        if self.detail.is_none() && !self.askpass_shown() {
             f.set_cursor_position(Position::new(area.x + 2 + cursor.0 as u16, area.y + (cursor.1 - top) as u16));
         }
     }

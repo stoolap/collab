@@ -396,6 +396,7 @@ pub(crate) enum Msg {
     Trust(super::trust::Action),
     SignIn(Provider),
     SignInAction(super::signin::Action),
+    AskpassAction(super::askpass::Action),
     EndpointAction(super::other_endpoints::Action),
     /// A saved endpoints field got the keys (no edit) or was edited: the
     /// page it was drawn on, the field.
