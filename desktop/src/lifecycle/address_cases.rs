@@ -66,6 +66,11 @@ fn a_saved_address_opens_from_its_row_until_it_is_removed() {
     run("lifecycle::tests::address_cases::a_saved_address_opens_from_its_row_until_it_is_removed", 0, saved_case);
 }
 
+#[test]
+fn an_address_window_asks_before_it_drops_unsaved_text() {
+    run("lifecycle::tests::address_cases::an_address_window_asks_before_it_drops_unsaved_text", 0, unsaved_case);
+}
+
 pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWindow)) {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
@@ -400,6 +405,53 @@ fn saved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     start.close().unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
     window.close().unwrap();
+}
+
+fn unsaved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    const CANCEL: Option<gtk::ResponseType> = Some(gtk::ResponseType::Cancel);
+    const DISCARD: Option<gtk::ResponseType> = Some(gtk::ResponseType::Reject);
+    let asks = |answer| until(|| project_dialog(app, crate::unsaved::TITLE, answer));
+    page_shows(start, "unsaved-start", LISTED);
+    let remote = site(page);
+
+    // A page that hangs closes without a question after the limit.
+    enter(start, &remote);
+    let window = opened(app);
+    edit(&window);
+    window.eval("for (const end = Date.now() + 2000; Date.now() < end;);").unwrap();
+    let asked = std::time::Instant::now();
+    window.close().unwrap();
+    until(|| addresses(app).is_empty());
+    let waited = asked.elapsed();
+    println!("a page that hangs closed after {waited:?}");
+    assert!(waited >= Duration::from_secs(1) && waited < Duration::from_secs(2), "{waited:?}");
+
+    enter(start, &remote);
+    let window = opened(app);
+    edit(&window);
+    window.close().unwrap();
+    asks(None);
+    screenshot(&window, "unsaved-close", "true");
+    // One question at a time, and Cancel keeps the page as it is.
+    window.close().unwrap();
+    asks(CANCEL);
+    until(|| !project_dialog(app, crate::unsaved::TITLE, None));
+    page_shows(&window, "unsaved-kept", "document.getElementById('remote')");
+
+    // Quit asks too, for a window that is not in front.
+    window.hide().unwrap();
+    Projects::quit(app);
+    asks(CANCEL);
+    assert!(!app.state::<Projects>().quitting() && window.is_visible().unwrap());
+
+    window.close().unwrap();
+    asks(DISCARD);
+    until(|| addresses(app).is_empty());
+
+    enter(start, &remote);
+    edit(&opened(app));
+    Projects::quit(app);
+    asks(DISCARD);
 }
 
 fn quit_case(app: &tauri::AppHandle, start: &WebviewWindow) {

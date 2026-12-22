@@ -215,6 +215,11 @@ fn project_dialog_text(app: &tauri::AppHandle, title: &str, text: Option<String>
     receive.recv_timeout(Duration::from_secs(3)).unwrap()
 }
 
+/// `window`'s page asks before it goes away, as the file editor does with unsaved text.
+fn edit(window: &WebviewWindow) {
+    window.eval("addEventListener('beforeunload', event => event.preventDefault())").unwrap();
+}
+
 fn web_processes() -> Vec<u32> {
     let children = fs::read_dir("/proc/self/task")
         .unwrap()

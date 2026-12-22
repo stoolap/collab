@@ -21,6 +21,7 @@ mod terminal_cli;
 #[cfg(target_os = "macos")]
 mod terminate;
 mod transport;
+mod unsaved;
 #[cfg(any(test, not(target_os = "linux")))]
 mod update;
 

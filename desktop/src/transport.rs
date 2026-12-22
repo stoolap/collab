@@ -591,7 +591,8 @@ fn recent_stop(window: WebviewWindow, id: String) -> Result<(), &'static str> {
         && let Some(target) = window.app_handle().get_webview_window(&expected.label)
         && let Some(workspace) = workspace(&target)
     {
-        workspace.lifecycle.stop_recent(&target, &expected);
+        let lifecycle = workspace.lifecycle.clone();
+        crate::unsaved::guard(window.app_handle(), &expected.label.clone(), vec![target.clone()], move || lifecycle.stop_recent(&target, &expected));
     }
     Ok(())
 }
@@ -635,7 +636,7 @@ async fn terminal_command(window: WebviewWindow, action: crate::terminal_cli::Ac
 #[tauri::command]
 fn quit_app(window: WebviewWindow) -> Result<(), &'static str> {
     recent_page(&window)?;
-    window.app_handle().exit(0);
+    projects::Projects::quit(window.app_handle());
     Ok(())
 }
 

@@ -441,6 +441,8 @@ Closing the window does not stop the group.
   The app shows them while the window is not in front, with the address as
   their title. If none come, allow Collab in the notification settings of
   your system: the page cannot tell that they are off there.
+- If a file in the window has unsaved changes, the app asks before the
+  window closes and before it quits.
 - The app does not keep the size and place of an address window.
 
 The paired browser has the full authority of the group, including the power

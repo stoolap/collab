@@ -37,7 +37,7 @@ pub(super) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| match event.id().as_ref() {
             SHOW => crate::show_project(app, Ok(None)),
-            QUIT => app.exit(0),
+            QUIT => Projects::quit(app),
             label => show_live(app, label),
         });
     #[cfg(windows)]

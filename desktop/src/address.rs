@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use collab::platform::paths::collab_home;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
-use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
 use crate::notices::{self, Notifications};
 use crate::projects::Projects;
-use crate::{files, transport};
+use crate::{files, transport, unsaved};
 
 pub(crate) mod saved;
 
@@ -120,7 +120,7 @@ pub(crate) fn window(app: &AppHandle, label: &str, home: &Url, load: Sender<Load
     config.title.clone_from(&site);
     let (denied, origin, page) = (load.clone(), home.clone(), home.clone());
     let (ui, from_window, from_site) = (app.clone(), label.to_owned(), site.clone());
-    WebviewWindowBuilder::from_config(app, &config)?
+    let window = WebviewWindowBuilder::from_config(app, &config)?
         .initialization_script(include_str!("../address-notice.js"))
         .on_navigation(move |url| {
             if url.scheme() == notices::SCHEME {
@@ -154,5 +154,18 @@ pub(crate) fn window(app: &AppHandle, label: &str, home: &Url, load: Sender<Load
                 eprintln!("Could not name the Collab address window: {error}");
             }
         })
-        .build()
+        .build()?;
+    let closing = window.clone();
+    window.on_window_event(move |event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            api.prevent_close();
+            let window = closing.clone();
+            unsaved::guard(closing.app_handle(), closing.label(), vec![closing.clone()], move || {
+                if let Err(error) = window.destroy() {
+                    eprintln!("Could not close the Collab address window: {error}");
+                }
+            });
+        }
+    });
+    Ok(window)
 }

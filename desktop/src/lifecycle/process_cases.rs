@@ -221,6 +221,11 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     let worker = worker_pid(&one);
     assert_eq!(&fs::read_link(format!("/proc/{worker}/exe")).unwrap(), bundled);
     assert_eq!(fs::read_link(format!("/proc/{worker}/cwd")).unwrap(), projects[0].root);
+    edit(&first);
+    edit(&second);
+    Projects::quit(app);
+    until(|| project_dialog_text(app, unsaved::TITLE, Some("2 windows have".into()), Some(gtk::ResponseType::Cancel)));
+    assert!(!app.state::<Projects>().quitting() && one.is_running() && two.is_running());
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
     app.exit(7);
     until(|| two.lock().phase == Phase::Stopped);
@@ -266,7 +271,18 @@ fn isolate_project_actions(
     );
     isolated("/clear");
 
-    assert!(one.stop(first));
+    // Stop ends the page, so it asks about unsaved text first.
+    edit(first);
+    for answer in [gtk::ResponseType::Cancel, gtk::ResponseType::Reject] {
+        assert!(one.is_running());
+        let (lifecycle, target) = (one.clone(), first.clone());
+        app.run_on_main_thread(move || {
+            let generation = lifecycle.lock().generation;
+            lifecycle.finish_close(&target, generation, DialogChoice::Stop);
+        })
+        .unwrap();
+        until(|| project_dialog(app, unsaved::TITLE, Some(answer)));
+    }
     until(|| app.get_webview_window(first.label()).is_none());
     isolated("normal Stop");
 

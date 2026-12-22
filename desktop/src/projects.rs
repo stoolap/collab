@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use collab::platform::paths::Paths;
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
-use crate::{address, lifecycle::Lifecycle, placement::Keeper, transport};
+use crate::{address, lifecycle::Lifecycle, placement::Keeper, transport, unsaved};
 
 /// The label of an address window starts with this, which no capability may match.
 pub const ADDRESS: &str = "address";
@@ -29,6 +29,8 @@ struct State {
     addresses: HashMap<Url, String>,
     /// The attempts to open an address that the person cancelled.
     cancelled: HashSet<u64>,
+    /// The open questions about unsaved text: a window's label, or `quit`.
+    questions: HashSet<String>,
     warning: Option<String>,
     warned: bool,
     exit_code: Option<i32>,
@@ -203,6 +205,7 @@ impl Projects {
             state.chooser = None;
         }
         state.hidden.remove(label);
+        state.questions.remove(label);
         state.keepers.remove(label);
         state.addresses.retain(|_, address| address != label);
         if state.warning.as_deref() == Some(label) {
@@ -268,6 +271,24 @@ impl Projects {
         window.unminimize()?;
         transport::recent_shown(window);
         window.set_focus()
+    }
+
+    /// The person asks to quit. A repeated request goes on to the force stop.
+    pub fn quit(app: &AppHandle) {
+        if app.state::<Self>().quitting() {
+            app.exit(0);
+            return;
+        }
+        let target = app.clone();
+        unsaved::guard(app, "quit", app.webview_windows().into_values().collect(), move || target.exit(0));
+    }
+
+    pub fn begin_question(&self, key: &str) -> bool {
+        self.state().questions.insert(key.to_owned())
+    }
+
+    pub fn finish_question(&self, key: &str) {
+        self.state().questions.remove(key);
     }
 
     pub fn quitting(&self) -> bool {

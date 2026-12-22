@@ -18,7 +18,7 @@ use crate::notices::Notifications;
 use crate::projects::resolve;
 use crate::projects::{HideWarning, Projects};
 use crate::recent::{Active, Status};
-use crate::transport;
+use crate::{transport, unsaved};
 
 mod child;
 
@@ -136,17 +136,20 @@ impl Lifecycle {
 
     fn finish_close(&self, window: &WebviewWindow, generation: u64, choice: DialogChoice) {
         let projects = window.state::<Projects>();
-        let mut state = self.lock();
+        let state = self.lock();
         let active = state.generation == generation && matches!(state.phase, Phase::Starting | Phase::Running);
         if projects.finish_warning(window.label(), active && choice == DialogChoice::KeepRunning) {
             drop(state);
             hide(window, &projects);
         } else if active && choice == DialogChoice::Stop && !projects.quitting() {
-            let stop = state.begin_stop();
             drop(state);
-            if let Ok(control) = stop {
-                signal_stop(window, control);
-            }
+            let (lifecycle, target) = (self.clone(), window.clone());
+            unsaved::guard(window.app_handle(), window.label(), vec![window.clone()], move || {
+                let same = lifecycle.lock().generation == generation;
+                if same {
+                    lifecycle.stop(&target);
+                }
+            });
         }
     }
 
@@ -490,11 +493,12 @@ const FORCE_TITLE: &str = "Force stop this project?";
 const FORCE_MESSAGE: &str = "Collab will give this project up to five seconds to stop. It will then end the project and its child processes.";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DialogChoice {
+pub(crate) enum DialogChoice {
     Cancel,
     KeepRunning,
     Stop,
     Force,
+    Discard,
 }
 
 impl DialogChoice {
@@ -504,6 +508,7 @@ impl DialogChoice {
             Self::KeepRunning => "Keep running",
             Self::Stop => "Stop project",
             Self::Force => "Force stop",
+            Self::Discard => "Discard changes",
         }
     }
 
@@ -512,13 +517,19 @@ impl DialogChoice {
         match self {
             Self::Cancel => gtk::ResponseType::Cancel,
             Self::KeepRunning => gtk::ResponseType::Accept,
-            Self::Stop | Self::Force => gtk::ResponseType::Reject,
+            Self::Stop | Self::Force | Self::Discard => gtk::ResponseType::Reject,
         }
     }
 }
 
 #[cfg(target_os = "linux")]
-fn close_dialog(window: &WebviewWindow, title: &str, message: &str, actions: &'static [DialogChoice], complete: impl FnOnce(DialogChoice) + 'static) {
+pub(crate) fn close_dialog(
+    window: &WebviewWindow,
+    title: &str,
+    message: &str,
+    actions: &'static [DialogChoice],
+    complete: impl FnOnce(DialogChoice) + 'static,
+) {
     let Ok(parent) = window.gtk_window() else {
         complete(DialogChoice::Cancel);
         return;
@@ -543,7 +554,13 @@ fn close_dialog(window: &WebviewWindow, title: &str, message: &str, actions: &'s
 }
 
 #[cfg(not(target_os = "linux"))]
-fn close_dialog(window: &WebviewWindow, title: &str, message: &str, actions: &'static [DialogChoice], complete: impl FnOnce(DialogChoice) + Send + 'static) {
+pub(crate) fn close_dialog(
+    window: &WebviewWindow,
+    title: &str,
+    message: &str,
+    actions: &'static [DialogChoice],
+    complete: impl FnOnce(DialogChoice) + Send + 'static,
+) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
     let app = window.app_handle().clone();

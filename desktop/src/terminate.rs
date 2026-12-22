@@ -12,6 +12,8 @@ use objc2::{MainThreadMarker, ffi, sel};
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply};
 use tauri::AppHandle;
 
+use crate::projects::Projects;
+
 static APP: OnceLock<AppHandle> = OnceLock::new();
 
 /// Add the missing answer to the class of the delegate that Tao installed.
@@ -32,7 +34,7 @@ pub fn install(app: &AppHandle) -> io::Result<()> {
 /// Refuse the native end: the exit request ends the app after its projects stop.
 unsafe extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: *mut AnyObject) -> NSApplicationTerminateReply {
     if let Some(app) = APP.get() {
-        app.exit(0);
+        Projects::quit(app);
     }
     NSApplicationTerminateReply::TerminateCancel
 }
