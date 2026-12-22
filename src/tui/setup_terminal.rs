@@ -173,7 +173,7 @@ impl Brand {
 }
 
 pub(in crate::tui) fn run() -> io::Result<Start> {
-    let mut term = ratatui::try_init()?;
+    let mut term = super::open_for_question(|| "This group has no provider yet. Start Collab in a terminal to choose one.".into())?;
     let mut out = io::stdout();
     let capture = mouse::capture();
     let _ = crossterm::execute!(out, event::EnableBracketedPaste);

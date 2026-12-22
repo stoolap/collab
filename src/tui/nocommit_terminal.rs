@@ -1,4 +1,4 @@
-use super::{io, setup_terminal, terminal_input::terminal_key};
+use super::{io, open_for_question, setup_terminal, terminal_input::terminal_key};
 use crate::app::nocommit::*;
 use crate::app::trust::StopCommand;
 use crate::platform::paths::Paths;
@@ -37,7 +37,7 @@ pub(crate) fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
 /// Asks, before the first member starts, when the root has no commit.
 /// True to go on: the commit is made, or the members share the root.
 pub(in crate::tui) fn ask(paths: &Paths, missing: Missing, mode: CommitMode) -> io::Result<Next> {
-    let mut term = ratatui::try_init()?;
+    let mut term = open_for_question(|| format!("{} Start Collab in a terminal to choose how to go on.", missing.said(&paths.root)))?;
     let mut out = io::stdout();
     let mut command = StopCommand::default();
     let result = crossterm::execute!(out, event::EnableBracketedPaste).and_then(|()| {
@@ -114,12 +114,12 @@ pub(in crate::tui) fn ask_identity(paths: &Paths, create: bool) -> io::Result<bo
         create,
         interrupt.flag(),
         |form| {
-            // `collab web serve` can run with no terminal: it needs one only for a question.
-            if !io::stdout().is_terminal() {
-                return if form.busy() { Ok(()) } else { Err(io::Error::other(no_terminal(form))) };
-            }
             if term.is_none() {
-                term = Some(ratatui::try_init()?);
+                // Without a terminal, Git can still answer that nothing is missing.
+                if form.busy() && !io::stdout().is_terminal() {
+                    return Ok(());
+                }
+                term = Some(open_for_question(|| no_terminal(form))?);
                 opened.set(true);
                 crossterm::execute!(out, event::EnableBracketedPaste)?;
             }

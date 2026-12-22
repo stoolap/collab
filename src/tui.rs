@@ -14,7 +14,7 @@
 
 //! The terminal adapter for the shared application.
 
-use std::io::{self, Write as _};
+use std::io::{self, IsTerminal as _, Write as _};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -77,6 +77,16 @@ pub(crate) fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> 
 pub fn start(prepared: Prepared, resume: Option<&ResumeToken>, browser: BrowserOptions) -> io::Result<Instance<'_>> {
     prepared.start_terminal(resume, browser, &terminal_session::DRIVER)
 }
+
+/// The terminal for a start question. `collab web serve` can run with none:
+/// the start then ends with `answer`, which says what the person does.
+fn open_for_question(answer: impl FnOnce() -> String) -> io::Result<ratatui::DefaultTerminal> {
+    if !io::stdout().is_terminal() {
+        return Err(io::Error::other(answer()));
+    }
+    ratatui::try_init()
+}
+
 /// Draws `scene` as collab's screen would, `width` by `height`, with no
 /// members running: a review sees a change to the screen without starting
 /// the group. `color` keeps the styles as ANSI escapes.

@@ -1,4 +1,4 @@
-use super::{KeyCode, io, render, setup, setup_terminal, terminal_input::terminal_key};
+use super::{KeyCode, io, open_for_question, render, setup, setup_terminal, terminal_input::terminal_key};
 use crate::app::trust::*;
 use crate::platform::paths::Paths;
 use crossterm::event::{self, Event};
@@ -75,7 +75,7 @@ pub(crate) fn terminal_lines(review: &Review, area: Rect, page: &mut usize) -> (
 }
 
 pub(in crate::tui) fn ask(paths: &Paths, mut review: Review) -> io::Result<bool> {
-    let mut term = ratatui::try_init()?;
+    let mut term = open_for_question(|| format!("{} has settings that need your trust. Start Collab in a terminal to review them.", paths.root.display()))?;
     let mut out = io::stdout();
     let result = (|| {
         crossterm::execute!(out, event::EnableBracketedPaste)?;
