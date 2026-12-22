@@ -34,7 +34,7 @@
 .cb-task-row { display:flex; align-items:flex-start; gap:var(--theme-space-8); background:none; border:0; border-radius:var(--theme-inbox-row-radius); width:100%;
   padding:var(--theme-space-6); text-align:start; box-sizing:border-box; }
 .cb-task-row[data-indent] { inline-size:calc(100% - var(--theme-space-16)); margin-inline-start:var(--theme-space-16); }
-.cb-tasks button:not([aria-pressed="true"]):hover, .cb-task-row:focus-visible, .cb-member-checklist button.cb-ck-item:hover { background:var(--theme-hover-fill); }
+.cb-tasks button:not([aria-pressed="true"]):hover:where(:not(:disabled, [aria-disabled="true"])), .cb-task-row:focus-visible, .cb-member-checklist button.cb-ck-item:hover { background:var(--theme-hover-fill); }
 .cb-tasks button:focus-visible, .cb-member-checklist button.cb-ck-item:focus-visible { outline:2px solid var(--theme-accent-on-tint); outline-offset:-2px; }
 .cb-task-mark { flex:none; display:grid; place-items:center; width:var(--theme-task-check-size); height:var(--theme-task-check-size); border:2px solid var(--theme-line); border-radius:50%; margin-block-start:var(--theme-space-5); }
 .cb-task-mark:is([data-state="wait"],[data-state="dropped"]) { color:var(--theme-muted); border-color:currentColor; }

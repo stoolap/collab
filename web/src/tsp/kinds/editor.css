@@ -96,7 +96,7 @@
 .cb-in-end { flex: none; align-self: stretch; display: flex; align-items: center; margin-left: auto; }
 .cb-in-end:last-child, .cb-in-end > :last-child { border-radius: 0 var(--theme-radius-small) var(--theme-radius-small) 0; }
 .cb-in-act { font: inherit; color: var(--cb-faint); background: none; border: 0; padding: 0; cursor: pointer; }
-.cb-in-act:hover:not(.disabled) { color: var(--t1); }
+.cb-in-act:hover:not(.disabled, :disabled) { color: var(--t1); }
 .cb-in-act.disabled { opacity: .45; cursor: default; }
 .cb-in-x { flex: none; display: grid; place-items: center; width: 18px; height: 18px; }
 .cb-in-seg { align-self: stretch; display: flex; align-items: center; gap: var(--theme-space-4); padding: 0 var(--theme-space-9); box-shadow: inset 1px 0 0 var(--theme-line); }

@@ -1,8 +1,66 @@
 import assert from "node:assert/strict";
 import { verifyAccentFills } from "./accent-browser.mjs";
 import { readJsonl, readKind } from "./kind-browser.mjs";
+import { corpusScene } from "./recording-browser.mjs";
 import { verifyPalette, visibleContrast } from "./theme-browser.mjs";
 import { verifyTypography } from "./type-browser.mjs";
+
+export async function verifyDisabledHover({ corpus, evaluate, send, shots, capture }) {
+  if (!corpus) return;
+  const cases = [
+    ["send-answers", "browser-question-single", '.cb-decision-actions button[data-variant="primary"]'],
+    ["vote", null, '[data-id="dock.ballot.foot.vote1"]'],
+    ["question-choice", "browser-question-other", ".q-choice:disabled"],
+    ["modal-save-key", "sign-in-form", '[data-id="layer.sign-in.body.submit"]'],
+    ["setup-save-key", "setup-api-key", '[data-id="main.setup.body.submit"]'],
+    ["task-save", "browser-task-edited", ".cb-task-form button[type=submit]"],
+  ];
+  const find = (selector, text) => `Array.from(document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll(${JSON.stringify(selector)}))
+    .find(el => ${text === undefined ? "true" : `el.textContent.trim() === ${JSON.stringify(text)}`})`;
+  const move = point => send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  const box = (selector, text) => evaluate(`(() => {
+    const el = ${find(selector, text)};
+    if (!el) throw new Error(${JSON.stringify(`Missing ${selector}${text ? ` (${text})` : ""}`)});
+    el.scrollIntoView({block: 'nearest'});
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return { x, y, width, height };
+  })()`);
+  const center = ({ x, y, width, height }) => ({ x: x + width / 2, y: y + height / 2 });
+  const click = async (selector, text) => {
+    const point = center(await box(selector, text));
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+  };
+  const sample = selector => evaluate(`(async () => {
+    const el = ${find(selector)};
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    await Promise.allSettled(el.getAnimations().map(a => a.finished));
+    const { backgroundColor, backgroundImage, color, cursor } = getComputedStyle(el);
+    return { disabled: el.matches(':disabled, [aria-disabled="true"]'), hover: el.matches(':hover'),
+      paint: { backgroundColor, backgroundImage, color, cursor } };
+  })()`);
+  const failures = [];
+  for (const dark of [false, true]) for (const [name, scene, selector] of cases) {
+    const label = `disabled-${name}-${dark ? "dark" : "light"}`;
+    const records = scene ? corpusScene(corpus, scene) : readKind("poll");
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+    if (name === "task-save") await click(".cb-task-head-actions button", "Edit");
+    const rect = await box(selector);
+    const clip = { ...rect, scale: 1 };
+    await move({ x: 0, y: 0 });
+    const rest = await sample(selector);
+    assert.ok(rest.disabled && !rest.hover, `${label}: disabled at rest`);
+    if (shots) await capture(`${label}-rest`, clip);
+    await move(center(rect));
+    const hover = await sample(selector);
+    assert.ok(hover.disabled && hover.hover, `${label}: pointer reaches the disabled control`);
+    if (shots) await capture(`${label}-hover`, clip);
+    if (JSON.stringify(rest.paint) !== JSON.stringify(hover.paint)) failures.push({ label, rest: rest.paint, hover: hover.paint });
+  }
+  await move({ x: 0, y: 0 });
+  assert.deepEqual(failures, [], "disabled controls keep the same paint and cursor under the pointer");
+  console.log("Chromium: six disabled controls keep the same paint and cursor in both themes");
+}
 
 async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) {
   const records = [
