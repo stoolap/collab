@@ -17,8 +17,15 @@ const encoder = new TextEncoder();
 
 type Transport = Pick<LiveLink, "connect" | "pair" | "send" | "dispose">;
 
+const packagedOrigins = ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost"];
+
+/** Tauri puts its object in every window, also in one that shows a group's own Web address. */
+export function packagedPage() {
+  return "__TAURI_INTERNALS__" in window && packagedOrigins.includes(`${window.location.protocol}//${window.location.host}`);
+}
+
 export function liveLink(url: URL, key: string | null, events: LiveEvents): Transport {
-  if (!("__TAURI_INTERNALS__" in window)) return new LiveLink(url, key, events);
+  if (!packagedPage()) return new LiveLink(url, key, events);
   let wanted = false;
   let desktop: Omit<Transport, "pair"> | undefined;
   let loading: Promise<void> | undefined;

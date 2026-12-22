@@ -806,6 +806,14 @@ mod tests {
     }
 
     #[test]
+    fn the_web_page_knows_each_packaged_origin() {
+        let page = include_str!("../../web/src/link/live.ts");
+        for origin in [app_origin(false, false), app_origin(true, false), app_origin(true, true)] {
+            assert!(page.contains(&format!("\"{origin}\"")), "web/src/link/live.ts would open a WebSocket on {origin}");
+        }
+    }
+
+    #[test]
     fn csp_uses_only_the_target_ipc_and_file_origins() {
         let common: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let windows: serde_json::Value = serde_json::from_str(include_str!("../tauri.windows.conf.json")).unwrap();

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { liveLink } from "../link/live";
+import { LiveLink, liveLink, type LiveEvents } from "../link/live";
 import { projectFiles } from "../link/files";
 
 const ipc = vi.hoisted(() => ({ invoke: vi.fn(), convertFileSrc: vi.fn() }));
@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", () => ({ Channel: class {}, ...ipc }));
 
 const fixture = (files?: { text: number; image: number }, search = "") => {
   vi.useFakeTimers();
-  vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, location: { search } });
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, location: { protocol: "tauri:", host: "localhost", search } });
   vi.stubGlobal("document", { hidden: false, addEventListener: vi.fn() });
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => setTimeout(callback, 16));
   vi.stubGlobal("cancelAnimationFrame", clearTimeout);
@@ -25,6 +25,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
   ipc.invoke.mockReset();
   ipc.convertFileSrc.mockReset();
+});
+
+test.each([
+  ["tauri://localhost/live.html", false],
+  ["http://tauri.localhost/live.html", false],
+  ["https://tauri.localhost/live.html", false],
+  ["http://127.0.0.1:48123/", true],
+  ["http://localhost:48123/", true],
+  ["https://collab.example:8443/", true],
+])("in a desktop window, %s uses the group's socket: %s", (page, socket) => {
+  const { protocol, host } = new URL(page);
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, location: { protocol, host } });
+  expect(liveLink(new URL("ws://localhost/live"), null, {} as LiveEvents) instanceof LiveLink).toBe(socket);
 });
 
 test("the replacement page sends its generation only when it connects", async () => {

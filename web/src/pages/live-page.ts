@@ -1,5 +1,5 @@
 import { createElement, useEffect } from "react";
-import { liveLink } from "../link/live";
+import { liveLink, packagedPage } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, rendererFamilies, type Position, type Renderer } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
@@ -255,7 +255,7 @@ const link = liveLink(endpoint, saved, {
     surface.append(host);
     let forward = link.send.bind(link);
     let hellos = 0;
-    const desktop = "__TAURI_INTERNALS__" in window;
+    const desktop = packagedPage();
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
     const roles: Record<string, Renderers[string]> = {
