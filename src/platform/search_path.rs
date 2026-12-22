@@ -44,10 +44,16 @@ impl SearchPath {
     }
 
     /// Build it on a thread of its own, as it can wait for the login shell.
+    /// Do not deliver a result if the search stops before delivery starts.
     pub fn find(self, found: impl FnOnce(OsString) + Send + 'static) -> io::Result<Search> {
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
-        let thread = thread::Builder::new().name("search-path".into()).spawn(move || found(self.full(&stop)))?;
+        let thread = thread::Builder::new().name("search-path".into()).spawn(move || {
+            let path = self.full(&stop);
+            if !stop.load(Ordering::Relaxed) {
+                found(path);
+            }
+        })?;
         Ok(Search { stopped, thread: Mutex::new(Some(thread)) })
     }
 
@@ -225,14 +231,19 @@ mod tests {
 
         #[test]
         fn an_app_that_ends_early_leaves_no_shell() {
+            use std::sync::mpsc::{TryRecvError, channel};
+
             let dir = tempfile::tempdir().unwrap();
             let shell = script(dir.path(), HANGS);
-            let search = SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) }.find(|_| ()).unwrap();
+            let (tx, rx) = channel();
+            let search =
+                SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) }.find(move |path| tx.send(path).unwrap()).unwrap();
             until("the shell did not start", || dir.path().join("child").exists());
             let stop = Instant::now();
             drop(search);
             assert!(stop.elapsed() < SHELL_WAIT / 2, "the stop waited for the shell's limit");
             child_is_gone(dir.path());
+            assert_eq!(rx.try_recv(), Err(TryRecvError::Disconnected));
         }
 
         /// `-l` reads no .zshrc: a folder named only there comes from the list.
