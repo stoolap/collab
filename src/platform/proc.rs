@@ -79,7 +79,8 @@ pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
     start_group(cmd, false)
 }
 
-/// The session `pid` is in, as the kernel says it.
+/// The session `pid` is in, as the kernel says it. On Windows the group that
+/// this process started and whose job `pid` is in.
 pub fn session_of(pid: u32) -> Option<u32> {
     #[cfg(unix)]
     {
@@ -87,11 +88,8 @@ pub fn session_of(pid: u32) -> Option<u32> {
         let session = unsafe { libc::getsid(i32::try_from(pid).ok()?) };
         u32::try_from(session).ok().filter(|&session| session > 0)
     }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        None
-    }
+    #[cfg(windows)]
+    job::leader(pid)
 }
 
 /// A process's program name, and whether it runs as root.
@@ -211,7 +209,7 @@ pub fn spawn_project_worker(cmd: &mut Command) -> io::Result<Child> {
 }
 
 /// Start a cancellable command without creating a console window.
-pub(crate) fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
+pub fn spawn_hidden(cmd: &mut Command) -> io::Result<Child> {
     #[cfg(windows)]
     return job::spawn_hidden(cmd);
     #[cfg(unix)]
@@ -395,11 +393,11 @@ mod job {
     use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess};
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CREATE_SUSPENDED, GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -508,6 +506,26 @@ mod job {
         let size = std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32;
         let ok = unsafe { QueryInformationJobObject(job as HANDLE, JobObjectBasicAccountingInformation, (&raw mut info).cast(), size, std::ptr::null_mut()) };
         ok == 0 || info.ActiveProcesses > 0
+    }
+
+    /// The group whose job `pid` is in. A parent's pid would not say it: the
+    /// parent can have ended, and its pid can be another process's now.
+    pub fn leader(pid: u32) -> Option<u32> {
+        // SAFETY: OpenProcess takes no pointer. The new handle is owned at once and lives through the calls below.
+        let process = unsafe {
+            let raw = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if raw.is_null() {
+                return None;
+            }
+            OwnedHandle::from_raw_handle(raw)
+        };
+        let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        let holds = |job: usize| {
+            let mut inside = 0;
+            // SAFETY: both handles are open, and inside is writable.
+            unsafe { IsProcessInJob(process.as_raw_handle(), job as HANDLE, &mut inside) != 0 && inside != 0 }
+        };
+        jobs.iter().find(|(_, job)| holds(*job)).map(|(leader, _)| *leader)
     }
 
     pub fn close(pid: u32) {

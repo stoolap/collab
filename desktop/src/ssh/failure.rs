@@ -10,6 +10,8 @@ const DETAIL: usize = 200;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
     Cancelled,
+    #[cfg(windows)]
+    NoClient,
     Unknown,
     ConnectionRefused,
     TimedOut,
@@ -80,6 +82,10 @@ impl Failure {
         };
         let text = match self {
             Self::Cancelled => return None,
+            #[cfg(windows)]
+            Self::NoClient => {
+                "Windows has no OpenSSH client. Open the Windows settings, search for \"optional features\", add \"OpenSSH Client\", then try again.".into()
+            }
             Self::Unknown => format!("No host named {host} was found. Check the name."),
             Self::ConnectionRefused => format!("{host} refused the connection. Check that its SSH server runs and that the port is right."),
             Self::TimedOut => format!("{host} did not answer in time. Check your network, then try again."),

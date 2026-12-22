@@ -217,6 +217,22 @@ pub(crate) fn accept(listener: &Listener, wake: &Stream) -> io::Result<Option<St
     }
 }
 
+/// The next connection. `wake` ends the wait.
+pub fn next(listener: &Listener) -> io::Result<Stream> {
+    #[cfg(unix)]
+    return listener.accept().map(|(stream, _)| stream);
+    #[cfg(windows)]
+    listener.accept()
+}
+
+/// A connection that ends the wait of `next` at `path`. Keep it until then.
+pub fn wake(path: &Path) -> io::Result<Stream> {
+    #[cfg(unix)]
+    return connect(path);
+    #[cfg(windows)]
+    wake_accept(path)
+}
+
 /// Interrupts a blocking accept. Do not wait indefinitely for a pipe instance.
 #[cfg(windows)]
 fn wake_accept(path: &Path) -> io::Result<Stream> {
@@ -302,8 +318,8 @@ pub fn clone(s: &Stream) -> io::Result<Stream> {
     s.try_clone()
 }
 
-/// The process at the other end of `s`, as the kernel says it: None where
-/// collab cannot ask (Windows, other Unix) or the ask fails.
+/// The process that connected to this end of `s`, as the kernel says it: None
+/// where collab cannot ask (other Unix) or the ask fails.
 pub fn peer_pid(s: &Stream) -> Option<u32> {
     #[cfg(target_os = "linux")]
     {
@@ -323,7 +339,12 @@ pub fn peer_pid(s: &Stream) -> Option<u32> {
         let ok = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&raw mut pid).cast(), &mut len) } == 0;
         (ok && pid > 0).then_some(pid as u32)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        let Stream::NamedPipe(pipe) = s;
+        pipe.inner().client_process_id().ok().filter(|&pid| pid > 0)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         let _ = s;
         None

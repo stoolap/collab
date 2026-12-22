@@ -2,14 +2,13 @@
 //! the requests to `collab web remote` on the host and forwards a local port
 //! to the socket that this command makes there. `ssh` asks for a password
 //! through the helper of `collab::runtime::askpass`, which is this program
-//! under another name. The app reads no key file and keeps no password.
+//! (on Unix under another name). The app reads no key file and keeps no password.
 //! No page loads before `Connection` has proved that the local port is the
 //! forward of its own `ssh`.
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,13 +17,17 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use collab::platform::ipc::{bind, desktop::endpoint};
+#[cfg(unix)]
+use collab::platform::ipc::desktop::endpoint;
+use collab::platform::ipc::{bind, next, wake};
 use collab::platform::proc;
 use collab::runtime::askpass::{self, Askpass, Question};
 use serde_json::{Value, json};
 
 mod failure;
 mod host;
+#[cfg(windows)]
+mod windows;
 mod wire;
 
 pub use failure::Failure;
@@ -117,13 +120,16 @@ impl From<Question> for Prompt {
     }
 }
 
-/// The app's SSH connections and the socket where their helpers ask.
+/// The app's SSH connections and, on Unix, the socket where their helpers ask.
 pub struct Hosts {
     ssh: PathBuf,
     /// Only this user can enter it. It holds the socket and the helper's link.
+    #[cfg(unix)]
     folder: PathBuf,
     helper: PathBuf,
+    #[cfg(unix)]
     askpass: Arc<Askpass>,
+    #[cfg(unix)]
     listener: Mutex<Option<Questions>>,
     attempts: Mutex<Vec<Weak<Attempt>>>,
     windows: Arc<Mutex<HashMap<String, Connection>>>,
@@ -152,6 +158,7 @@ impl Ports {
 impl Hosts {
     /// Only the one app that owns the desktop endpoint may call this: it
     /// takes the place of a socket that a crash left.
+    #[cfg(unix)]
     pub fn new() -> io::Result<Self> {
         let folder = endpoint()?.parent().ok_or(io::ErrorKind::NotFound)?.to_owned();
         let system = PathBuf::from("/usr/bin/ssh");
@@ -159,12 +166,20 @@ impl Hosts {
         Ok(Self::with(ssh, folder, std::env::current_exe()?))
     }
 
-    fn with(ssh: PathBuf, folder: PathBuf, helper: PathBuf) -> Self {
+    #[cfg(windows)]
+    pub fn new() -> io::Result<Self> {
+        Ok(Self::with(windows::client()?, std::env::current_exe()?))
+    }
+
+    fn with(ssh: PathBuf, #[cfg(unix)] folder: PathBuf, helper: PathBuf) -> Self {
         Self {
             ssh,
+            #[cfg(unix)]
             folder,
             helper,
+            #[cfg(unix)]
             askpass: Arc::default(),
+            #[cfg(unix)]
             listener: Mutex::default(),
             attempts: Mutex::default(),
             windows: Arc::default(),
@@ -201,14 +216,18 @@ impl Hosts {
     }
 
     fn connect_at(&self, host: &Host, port: u16, attempt: &Arc<Attempt>, asked: Arc<impl Fn(Prompt) + Send + Sync + 'static>) -> Result<Connection, Failure> {
-        let socket = self.listen()?;
-        let name = format!("{:032x}", u128::from_be_bytes(random()?));
+        let name = random_name()?;
         let mut command = Command::new(&self.ssh);
+        #[cfg(all(test, windows))]
+        command.args(windows::tests::settings());
         command.args(["-T", "-a", "-x", "-L", &format!("127.0.0.1:{port}:/tmp/collab-{name}/s")]);
         command.args(OPTIONS.iter().flat_map(|option| ["-o", option])).args(["--", host.as_str(), REMOTE]);
         command.current_dir("/").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        askpass::offer(&mut command, &self.folder, &socket, &self.helper)?;
-        let ssh = attempt.start(&self.askpass, &mut command, move |question| asked(question.into()))?;
+        #[cfg(windows)]
+        windows::prepare(&mut command, &self.ssh)?;
+        // On Windows the questions end when the person is signed in.
+        let (askpass, _questions) = self.questions(&mut command)?;
+        let ssh = attempt.start(&askpass, &mut command, move |question| asked(question.into()))?;
         let mut connection = Connection {
             input: ssh.input,
             answers: answers(ssh.output, attempt, ssh.pid),
@@ -223,7 +242,26 @@ impl Hosts {
         Ok(connection)
     }
 
+    /// Lets the programs of `command` ask on the app's socket.
+    #[cfg(unix)]
+    fn questions(&self, command: &mut Command) -> io::Result<(Arc<Askpass>, Option<Questions>)> {
+        let socket = self.listen()?;
+        askpass::offer(command, &self.folder, &socket, &self.helper)?;
+        Ok((self.askpass.clone(), None))
+    }
+
+    /// Lets the programs of `command` ask on a pipe that no other connection
+    /// has: the helper of another one is refused there.
+    #[cfg(windows)]
+    fn questions(&self, command: &mut Command) -> io::Result<(Arc<Askpass>, Option<Questions>)> {
+        let (askpass, pipe) = (Arc::<Askpass>::default(), PathBuf::from(format!("ssh-{}", random_name()?)));
+        let questions = Questions::start(&pipe, askpass.clone())?;
+        askpass::offer_program(command, &pipe, &self.helper);
+        Ok((askpass, Some(questions)))
+    }
+
     /// The socket's path. The first connection opens it.
+    #[cfg(unix)]
     fn listen(&self) -> io::Result<PathBuf> {
         let path = self.folder.join("askpass.sock");
         let mut listener = lock(&self.listener);
@@ -274,7 +312,10 @@ impl Hosts {
             }
         }
         lock(&self.windows).clear();
-        *lock(&self.listener) = None;
+        #[cfg(unix)]
+        {
+            *lock(&self.listener) = None;
+        }
     }
 }
 
@@ -284,16 +325,20 @@ impl Drop for Hosts {
     }
 }
 
-fn random() -> io::Result<[u8; 16]> {
+fn random_name() -> io::Result<String> {
     let mut bytes = [0; 16];
+    #[cfg(unix)]
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(bytes)
+    #[cfg(windows)]
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(format!("{:032x}", u128::from_be_bytes(bytes)))
 }
 
 /// Where the helpers of a running `ssh` ask.
 struct Questions {
     path: PathBuf,
     stopping: Arc<AtomicBool>,
+    accepts: Option<thread::JoinHandle<()>>,
 }
 
 impl Questions {
@@ -301,8 +346,9 @@ impl Questions {
         let listener = bind(path)?;
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = stopping.clone();
-        thread::Builder::new().name("ssh questions".into()).spawn(move || {
-            for stream in listener.incoming() {
+        let accepts = thread::Builder::new().name("ssh questions".into()).spawn(move || {
+            loop {
+                let stream = next(&listener);
                 if stop.load(Ordering::Acquire) {
                     return;
                 }
@@ -316,14 +362,17 @@ impl Questions {
                 let _ = thread::Builder::new().name("ssh question".into()).spawn(move || askpass.serve_helper(stream, || stop.load(Ordering::Acquire)));
             }
         })?;
-        Ok(Self { path: path.to_owned(), stopping })
+        Ok(Self { path: path.to_owned(), stopping, accepts: Some(accepts) })
     }
 }
 
 impl Drop for Questions {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
-        let _ = UnixStream::connect(&self.path);
+        if let (Ok(_wake), Some(accepts)) = (wake(&self.path), self.accepts.take()) {
+            let _ = accepts.join();
+        }
+        #[cfg(unix)]
         let _ = std::fs::remove_file(&self.path);
     }
 }
@@ -398,7 +447,7 @@ impl Attempt {
             return Err(Failure::Cancelled);
         }
         state.exit = None;
-        let mut child = askpass.start(command, ask)?;
+        let mut child = askpass.start_hidden(command, ask)?;
         let (pid, pipes) = (child.id(), (child.stdin.take(), child.stdout.take(), child.stderr.take()));
         state.running = Some(Running { child, askpass: askpass.clone() });
         let (Some(input), Some(output), Some(errors)) = pipes else {
@@ -619,5 +668,5 @@ impl Drop for Connection {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod tests;

@@ -12,6 +12,7 @@ cfg src/main.rs 8 # Process restart and entry point handling.
 cfg src/mcp/stdio.rs 14 # Environment, shell and cancellable child pipes.
 cfg src/rules.rs 4 # Shell comparison and path normalization.
 cfg src/rules/paths.rs 3 # Windows path case and containment.
+cfg src/runtime/askpass.rs 3 # The desktop is its own password helper on Windows, and only a job's process may ask.
 cfg src/runtime/move_lines.rs 5 # Roll back created directories by handle on Unix; other hosts require existing parents.
 cfg src/runtime/server/builds.rs 2 # Reclaim idle benchmark builds under disk pressure.
 cfg src/runtime/server/checks.rs 2 # Build cancellation and status.

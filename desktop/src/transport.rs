@@ -516,7 +516,6 @@ pub fn project_menu(app: &tauri::AppHandle) -> std::io::Result<Vec<(String, Stri
 struct RecentList {
     projects: Vec<recent::Row>,
     addresses: Vec<String>,
-    #[cfg(unix)]
     ssh: crate::remote::List,
     version: &'static str,
     show_quit: bool,
@@ -528,7 +527,6 @@ struct RecentList {
 #[tauri::command]
 fn recent_watch(window: WebviewWindow, updates: Channel<()>) -> Result<(), &'static str> {
     *recent_page(&window)?.updates() = RecentUpdates { channel: Some(updates), pending: false };
-    #[cfg(unix)]
     window.state::<crate::remote::Remote>().page_started();
     Ok(())
 }
@@ -551,7 +549,6 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
     Ok(RecentList {
         projects,
         addresses,
-        #[cfg(unix)]
         ssh: crate::remote::list(app),
         version: env!("CARGO_PKG_VERSION"),
         show_quit: !cfg!(target_os = "macos"),
@@ -678,9 +675,8 @@ fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, Folde
 }
 
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
-    #[cfg(unix)]
-    let builder = builder.manage(crate::remote::Remote::default());
     builder
+        .manage(crate::remote::Remote::default())
         .manage(Windows::default())
         .manage(crate::terminal_cli::Terminal::default())
         .on_window_event(|window, event| {
@@ -709,15 +705,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::address::address_open,
             crate::address::address_cancel,
             crate::address::address_remove,
-            #[cfg(unix)]
             crate::remote::ssh_connect,
-            #[cfg(unix)]
             crate::remote::ssh_answer,
-            #[cfg(unix)]
             crate::remote::ssh_open,
-            #[cfg(unix)]
             crate::remote::ssh_cancel,
-            #[cfg(unix)]
             crate::remote::ssh_remove,
             startup_view,
             recent_watch,

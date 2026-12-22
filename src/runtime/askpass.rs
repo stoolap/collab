@@ -6,7 +6,8 @@
 //! question, so a member's command gets none. The answer goes from the
 //! person's screen through memory to the helper's output, and nowhere else.
 //! Collab Desktop asks in the same way for the `ssh` of its connections, on
-//! a socket of its own and with its own binary as the helper.
+//! a socket of its own and with its own binary as the helper. On Windows the
+//! socket is a named pipe, and a job object stands for the session.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
@@ -84,8 +85,23 @@ impl Askpass {
     /// until `end`. The lock makes a program that asks at once
     /// wait until its command is known.
     pub fn start(&self, command: &mut Command, ask: impl Fn(Question) + Send + Sync + 'static) -> io::Result<Child> {
+        self.start_with(proc::spawn_group, command, ask)
+    }
+
+    /// `start` for the desktop, which has no console: on Windows the command
+    /// opens no window, and it ends with this process.
+    pub fn start_hidden(&self, command: &mut Command, ask: impl Fn(Question) + Send + Sync + 'static) -> io::Result<Child> {
+        self.start_with(proc::spawn_hidden, command, ask)
+    }
+
+    fn start_with(
+        &self,
+        spawn: fn(&mut Command) -> io::Result<Child>,
+        command: &mut Command,
+        ask: impl Fn(Question) + Send + Sync + 'static,
+    ) -> io::Result<Child> {
         let mut state = self.state();
-        let child = proc::spawn_group(command)?;
+        let child = spawn(command)?;
         state.shells.insert(child.id(), Arc::new(ask));
         Ok(child)
     }
@@ -112,6 +128,12 @@ impl Askpass {
     /// Serves one connection of a socket that only helpers use.
     pub fn serve_helper(&self, stream: Stream, stopping: impl Fn() -> bool) -> io::Result<()> {
         ipc::read_timeout(&stream, Some(HELLO_WAIT))?;
+        // A pipe has no such limit. Only a process of a running command may
+        // make this read wait: it ends with its command.
+        #[cfg(windows)]
+        if !ipc::peer_pid(&stream).and_then(proc::session_of).is_some_and(|shell| self.may_ask(shell)) {
+            return write!(&stream, "error: {NOT_YOURS}");
+        }
         let mut reader = io::BufReader::new(ipc::clone(&stream)?);
         let mut line = Vec::new();
         reader.by_ref().take(HELLO_BYTES).read_until(b'\n', &mut line)?;
@@ -161,8 +183,24 @@ pub fn offer(command: &mut Command, data: &Path, socket: &Path, program: &Path) 
     command_shell::askpass(command, &data.join(HELPER), program)
 }
 
-/// Whether this process was started as the helper.
+/// `offer` for the desktop's `ssh.exe`. Most people have no right to make a
+/// link on Windows, so `program` is the helper under its own name.
+#[cfg(windows)]
+pub fn offer_program(command: &mut Command, socket: &Path, program: &Path) {
+    command.env(SOCKET, socket).env("SSH_ASKPASS", program).env("SSH_ASKPASS_REQUIRE", "force");
+}
+
+/// Whether this process was started as the helper: under its name, or on
+/// Windows as the program of `offer_program`.
 pub fn is_helper(program: Option<&std::ffi::OsStr>) -> bool {
+    #[cfg(windows)]
+    if std::env::var_os(SOCKET).is_some()
+        && let Some(helper) = std::env::var_os("SSH_ASKPASS")
+        && let (Ok(helper), Ok(this)) = (Path::new(&helper).canonicalize(), std::env::current_exe().and_then(|this| this.canonicalize()))
+        && helper == this
+    {
+        return true;
+    }
     program.is_some_and(|program| Path::new(program).file_name().is_some_and(|name| name == HELPER))
 }
 
