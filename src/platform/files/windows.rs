@@ -35,6 +35,16 @@ pub(in crate::platform) fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -
     with_token_user(f)?
 }
 
+pub(in crate::platform) fn process_token() -> io::Result<OwnedHandle> {
+    let mut token = null_mut();
+    // SAFETY: `token` is the writable handle output; the current process is live.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: OpenProcessToken returned an owned handle and no other owner exists.
+    Ok(unsafe { OwnedHandle::from_raw_handle(token) })
+}
+
 fn with_token_user<T>(f: impl FnOnce(PSID) -> T) -> io::Result<T> {
     #[repr(C)]
     struct UserInfo {
@@ -42,17 +52,11 @@ fn with_token_user<T>(f: impl FnOnce(PSID) -> T) -> io::Result<T> {
         sid: [u8; SECURITY_MAX_SID_SIZE as usize],
     }
 
-    let mut token = null_mut();
-    // SAFETY: `token` is the writable handle output; the current process is live.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: OpenProcessToken returned an owned handle and no other owner exists.
-    let _token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let token = process_token()?;
     let mut info = MaybeUninit::<UserInfo>::uninit();
     let mut used = 0;
     // SAFETY: `info` has TOKEN_USER alignment and space for the largest SID.
-    if unsafe { GetTokenInformation(token, TokenUser, info.as_mut_ptr().cast(), size_of::<UserInfo>() as u32, &mut used) } == 0 {
+    if unsafe { GetTokenInformation(token.as_raw_handle(), TokenUser, info.as_mut_ptr().cast(), size_of::<UserInfo>() as u32, &mut used) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: TokenUser initialized `user`; its SID points into the live info buffer for the call.

@@ -27,6 +27,12 @@ fn main() -> tauri::Result<()> {
         }
         return Ok(());
     }
+    let _package = if cfg!(feature = "packaged") {
+        // Do not hold the executable open with a dialog during installation.
+        Some(collab::platform::package::Package::at(&lifecycle::installed_cli()?)?.running()?)
+    } else {
+        None
+    };
     let project = lifecycle::project_argument();
     let path = match &project {
         Ok(path) => path.as_deref(),

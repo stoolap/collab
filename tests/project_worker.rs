@@ -48,7 +48,11 @@ impl Fixture {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_collab"));
+        self.command_at(std::path::Path::new(env!("CARGO_BIN_EXE_collab")))
+    }
+
+    fn command_at(&self, cli: &std::path::Path) -> Command {
+        let mut command = Command::new(cli);
         command
             .current_dir(&self.root)
             .env("COLLAB_HOME", &self.home)
@@ -180,6 +184,58 @@ impl Drop for Project {
 
 fn contains(bytes: &[u8], text: &str) -> bool {
     bytes.windows(text.len()).any(|w| w == text.as_bytes())
+}
+
+#[cfg(feature = "packaged-cli")]
+#[test]
+fn installation_waits_for_two_projects_and_the_packaged_terminal_cli() {
+    use collab::platform::package::Package;
+
+    let [first, second, terminal] = std::array::from_fn(|_| Fixture::new(false));
+    let built = std::path::Path::new(env!("CARGO_BIN_EXE_collab"));
+    // Isolate this package from nextest's other users of the Cargo binary.
+    let install_dir = tempfile::tempdir_in(built.parent().unwrap()).unwrap();
+    let cli = install_dir.path().join("collab");
+    fs::hard_link(built, &cli).unwrap();
+    let package = Package::at(&cli).unwrap();
+    let command = |fixture: &Fixture| fixture.command_at(&cli);
+    let mut first = Project::start_with(command(&first));
+    let mut second = Project::start_with(command(&second));
+    first.until(|record| record.kind == Kind::StartupPending);
+    second.until(|record| record.kind == Kind::StartupPending);
+    assert!(package.try_install().unwrap().is_none());
+    first.stop();
+    assert_eq!(first.outcome(), 0);
+    assert!(first.status().success());
+    assert!(package.try_install().unwrap().is_none());
+
+    struct Serve(Child);
+    impl Drop for Serve {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let socket = terminal.data.join("sock");
+    let mut terminal = Serve(command(&terminal).arg("serve").spawn().unwrap());
+    let deadline = Instant::now() + WAIT;
+    while !socket.exists() {
+        assert!(terminal.0.try_wait().unwrap().is_none() && Instant::now() < deadline, "the terminal CLI did not start");
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(package.try_install().unwrap().is_none());
+    second.stop();
+    assert_eq!(second.outcome(), 0);
+    assert!(second.status().success());
+    assert!(package.try_install().unwrap().is_none());
+    drop(terminal);
+
+    let install = package.try_install().unwrap().unwrap();
+    let denied = Command::new(&cli).env("HOME", install_dir.path()).arg("--version").output().unwrap();
+    assert!(!denied.status.success());
+    assert!(contains(&denied.stderr, "Collab is updating"));
+    drop(install);
+    assert!(Command::new(&cli).env("HOME", install_dir.path()).arg("--version").status().unwrap().success());
 }
 
 #[test]

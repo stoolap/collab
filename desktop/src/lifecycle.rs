@@ -594,7 +594,7 @@ fn bundled_cli(_window: &WebviewWindow) -> io::Result<PathBuf> {
     installed_cli()
 }
 
-fn installed_cli() -> io::Result<PathBuf> {
+pub(super) fn installed_cli() -> io::Result<PathBuf> {
     let exe = collab::platform::paths::exe()?.canonicalize()?;
     let bin = exe.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?;
     packaged_cli(bin, std::env::consts::OS)

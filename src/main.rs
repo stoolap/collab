@@ -422,6 +422,15 @@ fn the_overview_keeps_two_spaces_after_the_longest_name() {
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let _package = if cfg!(feature = "packaged-cli") {
+        use collab::platform::{package::Package, paths};
+        match paths::exe().and_then(|cli| Package::at(&cli)).and_then(|package| package.running()) {
+            Ok(lock) => Some(lock),
+            Err(error) => return exit(Err(error)),
+        }
+    } else {
+        None
+    };
     if let Some(result) = project_worker::command(&args) {
         return exit(result);
     }

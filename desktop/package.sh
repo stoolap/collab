@@ -25,7 +25,7 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 trap 'exit 1' HUP INT TERM
 chmod 755 "$stage"
-cargo build --release --locked --bin collab-desktop --message-format=json-render-diagnostics >"$stage/build.json"
+cargo build --release --locked --bin collab-desktop --features packaged --message-format=json-render-diagnostics >"$stage/build.json"
 out=$(node -e '
 const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").filter(Boolean).map(line => JSON.parse(line));
 const app = lines.find(m => m.reason === "compiler-artifact" && m.target.name === "collab-desktop" && m.executable);

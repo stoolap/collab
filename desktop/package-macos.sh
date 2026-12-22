@@ -9,7 +9,7 @@ export CARGO_TARGET_DIR="$PWD/target/macos"
 target=$(rustc --print host-tuple)
 cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli
 messages="$CARGO_TARGET_DIR/collab-desktop-build.json"
-cargo build --release --locked --bin collab-desktop --message-format=json-render-diagnostics > "$messages"
+cargo build --release --locked --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
 mkdir -p "$CARGO_TARGET_DIR/sidecars"
 install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/collab-$target"
 # The Dock and notifications show the bundle's icon. Take the one this build's script drew, not an older build's.

@@ -9,6 +9,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("app::Waiting", "notification contents"),
     ("platform::ipc::desktop", "single desktop instance and launch forwarding"),
     ("platform::ipc::project", "worker pipe and records"),
+    ("platform::package", "package use and installation exclusion"),
     ("platform::paths", "project paths and desktop data directories"),
     ("platform::proc", "worker supervision and Windows UI job"),
     ("platform::search_path", "desktop tool search and child PATH"),

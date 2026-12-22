@@ -22,6 +22,7 @@ pub(crate) mod files;
 pub(crate) mod git;
 pub mod ipc;
 pub mod log;
+pub mod package;
 pub mod paths;
 pub mod proc;
 pub mod run;

@@ -6,6 +6,9 @@ rust-version = "1.99"
 license = "Apache-2.0"
 publish = false
 
+[features]
+packaged = []
+
 [dependencies]
 collab = { path = ".." }
 serde = { version = "1.0.229", features = ["derive"] }
