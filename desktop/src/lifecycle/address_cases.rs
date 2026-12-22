@@ -18,6 +18,11 @@ fn a_cancelled_address_shows_no_window() {
     run("lifecycle::tests::address_cases::a_cancelled_address_shows_no_window", 0, cancel_case);
 }
 
+#[test]
+fn a_saved_address_opens_from_its_row_until_it_is_removed() {
+    run("lifecycle::tests::address_cases::a_saved_address_opens_from_its_row_until_it_is_removed", 0, saved_case);
+}
+
 fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWindow)) {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
@@ -140,7 +145,7 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     // The tray and the menu bar list the claimed projects.
     assert!(app.state::<Projects>().claimed().is_empty());
     assert!(transport::project_menu(app).unwrap().is_empty());
-    for command in ["recent_list", "address_open", "address_cancel", "quit_app", "plugin:window|set_title"] {
+    for command in ["recent_list", "address_open", "address_cancel", "address_remove", "quit_app", "plugin:window|set_title"] {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
         window
             .eval(format!(
@@ -149,6 +154,8 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
             .unwrap();
         page_shows(&window, &marker, &format!("window.answered === '{marker}'"));
     }
+    // Only the address that opened is saved, and its page could not remove it.
+    assert_eq!(saved(), [remote.as_str()]);
     let other = remote.replace("127.0.0.1", "localhost");
     window.eval(format!("location.href = '{other}/other'")).unwrap();
     // Only HTTP(S) links reach the system browser.
@@ -208,6 +215,7 @@ fn cancel_case(app: &tauri::AppHandle, start: &WebviewWindow) {
         addresses(app).is_empty()
     });
     page_shows(start, "address-kept", READY);
+    assert!(saved().is_empty(), "a cancelled address was saved");
 
     // A cancelled attempt does not take the next one's window for the same address with it.
     let (slow, hold, asked) = slow_site();
@@ -232,6 +240,94 @@ fn cancel_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     start.close().unwrap();
     until(|| app.state::<Projects>().chooser(app).is_none());
     drop(hold);
+}
+
+fn home() -> PathBuf {
+    collab::platform::paths::collab_home().unwrap()
+}
+
+fn saved() -> Vec<String> {
+    crate::address::saved::list(&home()).unwrap()
+}
+
+/// The start screen shows these address rows, in this order.
+fn rows_show(start: &WebviewWindow, marker: &str, addresses: &[&str]) {
+    let names = serde_json::json!(addresses);
+    page_shows(
+        start,
+        marker,
+        &format!("JSON.stringify([...document.querySelectorAll('#address-rows .project-name')].map(name => name.textContent)) === JSON.stringify({names})"),
+    );
+}
+
+fn saved_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    const FIRST_ROW: &str = "document.querySelector('#address-rows .project-row').click()";
+    page_shows(start, "saved-start", LISTED);
+    if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+        start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+    }
+    let live = site(page);
+    let gone = format!("http://{}", TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap());
+    let record = home().join("desktop-addresses.json");
+    let write = |rows: [(&str, u64); 2]| {
+        let rows: Vec<_> = rows.iter().map(|(address, last_opened)| serde_json::json!({ "address": address, "last_opened": last_opened })).collect();
+        fs::write(&record, serde_json::to_vec(&rows).unwrap()).unwrap();
+        transport::recent_changed(app);
+    };
+    write([(&live, 1), (&gone, 2)]);
+    rows_show(start, "saved-rows", &[&gone, &live]);
+    let only = "document.getElementById('projects-title').textContent === 'Open a project' && !document.getElementById('project-empty').hidden
+        && [...document.querySelectorAll('#address-rows .project-status')].every(status => status.textContent === 'Address' && !status.dataset.state)";
+    page_shows(start, "saved-only", only);
+    screenshot(start, "saved-only", only);
+
+    for name in ["orders", "website"] {
+        let (root, data) = (home().join("work").join(name), home().join(name).join("12345678"));
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join("root"), format!("{}\n", root.display())).unwrap();
+    }
+    transport::recent_changed(app);
+    let both = "document.querySelectorAll('#project-rows li').length === 2 && document.getElementById('projects-title').textContent === 'Your projects'";
+    page_shows(start, "saved-both", both);
+    screenshot(start, "saved-both", both);
+
+    start.eval(FIRST_ROW).unwrap();
+    refused(start, "saved-no-answer", &format!("Nothing answers at {gone}."));
+    start.eval("document.getElementById('address-cancel').click()").unwrap();
+    page_shows(start, "saved-closed", CLOSED);
+    assert_eq!(saved(), [gone.as_str(), &live], "an address that did not open moved up");
+
+    write([(&live, 3), (&gone, 2)]);
+    rows_show(start, "saved-live-first", &[&live, &gone]);
+    start.eval(FIRST_ROW).unwrap();
+    let window = opened(app);
+    page_shows(start, "saved-opened", CLOSED);
+    // Raising the open window counts as an opening too.
+    write([(&live, 1), (&gone, 2)]);
+    rows_show(start, "saved-gone-first", &[&gone, &live]);
+    enter(start, &live);
+    rows_show(start, "saved-raised", &[&live, &gone]);
+    page_shows(start, "saved-raised-closed", CLOSED);
+
+    start.eval("document.querySelector('#address-rows .remove-project').click()").unwrap();
+    rows_show(start, "saved-removed", &[&gone]);
+    assert_eq!(saved(), [gone.as_str()]);
+    assert_eq!(addresses(app).len(), 1, "Remove closed the open window");
+    start.eval("document.querySelector('#address-rows .remove-project').click()").unwrap();
+    page_shows(start, "saved-none", "document.getElementById('saved-addresses').hidden");
+    window.close().unwrap();
+    until(|| addresses(app).is_empty());
+
+    // An address opens although its record cannot be written or read.
+    fs::remove_file(&record).unwrap();
+    fs::create_dir(&record).unwrap();
+    enter(start, &live);
+    let window = opened(app);
+    page_shows(start, "saved-unwritten", &format!("{CLOSED} && document.querySelectorAll('#project-rows li').length === 2"));
+    start.close().unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_none());
+    window.close().unwrap();
 }
 
 fn quit_case(app: &tauri::AppHandle, start: &WebviewWindow) {

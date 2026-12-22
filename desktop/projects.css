@@ -61,7 +61,7 @@ body:has(.projects) {
 }
 .projects .open-folder { display: inline-flex; color: var(--theme-on-accent); background: var(--theme-accent-fill); font-weight: var(--theme-semibold); }
 .open-folder svg { width: var(--theme-space-16); height: var(--theme-space-16); }
-#project-rows {
+.start-rows {
   margin: var(--theme-space-8) 0 0;
   padding: 0;
   list-style: none;
@@ -70,11 +70,11 @@ body:has(.projects) {
   background: var(--theme-panel);
   overflow: hidden;
 }
-#project-rows li + li { border-top: var(--theme-panel-divider); }
-#project-rows li { display: flex; align-items: center; }
-#project-rows li:has(> button.project-row):hover { background: var(--theme-hover-fill); }
+.start-rows li + li { border-top: var(--theme-panel-divider); }
+.start-rows li { display: flex; align-items: center; }
+.start-rows li:has(> button.project-row):hover { background: var(--theme-hover-fill); }
 /* The focus ring follows the card's inner corners, which would cut a square one. */
-#project-rows {
+.start-rows {
   --row-corner: calc(var(--theme-radius-card) - 1px);
   li:first-child > .project-row { border-start-start-radius: var(--row-corner); }
   li:first-child > .project-row:last-child { border-start-end-radius: var(--row-corner); }
@@ -121,9 +121,8 @@ body:has(.projects) {
 .project-status[data-state="running"] { color: var(--theme-success-on-tint); background: var(--theme-task-open-fill); }
 .project-status[data-state="attention"] { color: var(--theme-accent-on-tint); background: var(--theme-connection-digit-fill); }
 .project-status[data-state="missing"] { color: var(--theme-error-on-tint); background: var(--theme-connection-error-fill); }
-.project-status svg, .project-arrow svg {
-  width: var(--theme-space-14);
-  height: var(--theme-space-14);
+:is(.project-status, .project-arrow) svg { width: var(--theme-space-14); height: var(--theme-space-14); }
+:is(.project-status, .project-arrow, .project-tile) svg {
   fill: none;
   stroke: currentColor;
   stroke-width: 1.75;
@@ -134,7 +133,7 @@ body:has(.projects) {
 #quit-collab, #open-address, .start-dialog button, .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background: var(--theme-inline-code-fill); }
 .projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
 .projects :is(.remove-project, .stop-project):hover { background-image: linear-gradient(var(--theme-hover-fill), var(--theme-hover-fill)); }
-.stop-project { margin-inline-end: var(--theme-space-14); }
+.stop-project, li > .remove-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }
 .start-dialog {
   max-width: min(360px, calc(100% - 64px));
@@ -182,7 +181,7 @@ body:has(.projects) {
   background: var(--theme-panel);
   overflow-wrap: anywhere;
 }
-#terminal-cli { margin-top: var(--theme-space-20); }
+#terminal-cli, #saved-addresses { margin-top: var(--theme-space-20); }
 #desktop-update { margin-bottom: var(--theme-space-20); }
 :is(#terminal-cli, #desktop-update) :is(p, .project-actions) { margin-top: var(--theme-space-8); }
 :is(#terminal-cli, #desktop-update) .project-actions { flex-wrap: wrap; }

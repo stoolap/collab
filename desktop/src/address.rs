@@ -6,11 +6,14 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::Duration;
 
+use collab::platform::paths::collab_home;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::projects::Projects;
 use crate::{files, transport};
+
+pub(crate) mod saved;
 
 const REACH: Duration = Duration::from_secs(3);
 const LOAD: Duration = Duration::from_secs(10);
@@ -37,6 +40,15 @@ pub(crate) fn address_cancel(window: WebviewWindow, attempt: u64) -> Loaded {
     Ok(())
 }
 
+/// Remove the record only: an open window of this address stays.
+#[tauri::command]
+pub(crate) fn address_remove(window: WebviewWindow, address: String) -> Loaded {
+    transport::recent_page(&window)?;
+    collab_home().and_then(|home| saved::remove(&home, &address)).map_err(|error| error.to_string())?;
+    transport::recent_changed(window.app_handle());
+    Ok(())
+}
+
 /// Show the window only when its page is there, so that no failure leaves a blank one.
 fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
     let origin = collab::web::address(address).map_err(|error| error.to_string())?;
@@ -46,6 +58,7 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
     // Closing the start window cancels too.
     let cancelled = || projects.address_cancelled(attempt) || app.get_webview_window(start.label()).is_none();
     if let Some(window) = projects.address_window(app, &url) {
+        keep(app, &origin);
         return projects.focus(&window).map_err(|error| error.to_string());
     }
     let reached = reach(&url);
@@ -66,10 +79,19 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
     let loaded = loaded.recv_timeout(LOAD).unwrap_or_else(|_| Err(format!("The page at {origin} did not load. Try again.")));
     if loaded.is_ok() && !cancelled() {
         projects.address_loaded(url, &window);
+        keep(app, &origin);
         return projects.focus(&window).map_err(|error| error.to_string());
     }
     let _ = window.destroy();
     loaded
+}
+
+/// The page is there, so a record that cannot be written must not fail the opening.
+fn keep(app: &AppHandle, origin: &str) {
+    if let Err(error) = collab_home().and_then(|home| saved::opened(&home, origin)) {
+        eprintln!("Could not save a Collab address: {error}");
+    }
+    transport::recent_changed(app);
 }
 
 fn reach(url: &Url) -> bool {

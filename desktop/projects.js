@@ -8,6 +8,7 @@ const icon = document.getElementById("folder-icon").content;
 const quit = document.getElementById("quit-collab");
 const stopDialog = document.getElementById("stop-dialog");
 const addressDialog = document.getElementById("address-dialog");
+const addressForm = addressDialog.querySelector("form");
 const addressField = document.getElementById("address-field");
 const addressError = document.getElementById("address-error");
 const addressOpen = document.getElementById("address-open");
@@ -28,6 +29,8 @@ const states = {
   stopped: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM9 9h6v6H9z",
   missing: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 7v5m0 4h.01",
 };
+const forward = "M4 12h15m-6-6 6 6-6 6";
+const globe = "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20M12 2c5 5.5 5 14.5 0 20M12 2c-5 5.5-5 14.5 0 20";
 let busy = false;
 let dirty = false;
 const updates = `__CHANNEL__:${transformCallback(message => { if (!message.end) requestRefresh(); })}`;
@@ -76,7 +79,7 @@ function item({ id, name, path, state, status: text, can_stop }) {
     row.type = "button";
     row.addEventListener("click", () => act("recent_open", { id }));
     const arrow = node("span", "project-arrow");
-    arrow.append(lineIcon("M4 12h15m-6-6 6 6-6 6"));
+    arrow.append(lineIcon(forward));
     row.append(arrow);
   }
   li.append(row);
@@ -92,6 +95,30 @@ function item({ id, name, path, state, status: text, can_stop }) {
     });
     li.append(stop);
   }
+  return li;
+}
+
+function addressItem(address) {
+  const li = document.createElement("li");
+  const row = node("button", "project-row");
+  row.type = "button";
+  // The dialog shows the wait, Cancel and any error.
+  row.addEventListener("click", () => {
+    showAddress(address);
+    addressForm.requestSubmit();
+  });
+  const tile = node("span", "project-tile");
+  tile.append(lineIcon(globe));
+  const label = node("span", "project-name", address);
+  label.title = address;
+  const arrow = node("span", "project-arrow");
+  arrow.append(lineIcon(forward));
+  row.append(tile, label, node("span", "project-status", "Address"), arrow);
+  const remove = node("button", "remove-project", "Remove");
+  remove.type = "button";
+  remove.setAttribute("aria-label", `Remove ${address} from the list`);
+  remove.addEventListener("click", () => act("address_remove", { address }, true));
+  li.append(row, remove);
   return li;
 }
 
@@ -122,7 +149,7 @@ function renderUpdate(update) {
 }
 
 async function refresh() {
-  const { projects, version, show_quit, terminal_cli, update } = await invoke("recent_list");
+  const { projects, addresses, version, show_quit, terminal_cli, update } = await invoke("recent_list");
   renderUpdate(update);
   cli = terminal_cli;
   cliNotice.hidden = !cli || cli.resolved === dismissedCli;
@@ -139,8 +166,13 @@ async function refresh() {
   empty.hidden = !rows.hidden;
   count.hidden = rows.hidden;
   count.textContent = `${projects.length} ${projects.length === 1 ? "project" : "projects"}`;
-  document.getElementById("projects-title").textContent = rows.hidden ? "Open your first project" : "Your projects";
-  document.getElementById("projects-intro").textContent = rows.hidden ? "Choose the folder you want to work in." : "Continue a recent project or open another folder.";
+  document.getElementById("address-rows").replaceChildren(...addresses.map(addressItem));
+  document.getElementById("saved-addresses").hidden = addresses.length === 0;
+  const [title, intro] = projects.length ? ["Your projects", "Continue a recent project or open another folder."]
+    : addresses.length ? ["Open a project", "Choose a folder, or open a saved address."]
+    : ["Open your first project", "Choose the folder you want to work in."];
+  document.getElementById("projects-title").textContent = title;
+  document.getElementById("projects-intro").textContent = intro;
 }
 
 function requestRefresh() {
@@ -177,11 +209,13 @@ for (const button of updateButtons) {
 stopDialog.addEventListener("close", () => {
   if (stopDialog.returnValue === "stop") void act("recent_stop", { id: stopDialog.dataset.id });
 });
-document.getElementById("open-address").addEventListener("click", () => {
+function showAddress(address) {
+  addressField.value = address;
   addressError.hidden = true;
   addressDialog.showModal();
   addressField.select();
-});
+}
+document.getElementById("open-address").addEventListener("click", () => showAddress(addressField.value));
 document.getElementById("address-cancel").addEventListener("click", () => addressDialog.close());
 // The time names one attempt: a reloaded page must not use a number again.
 let addressAttempt;
@@ -196,7 +230,7 @@ addressDialog.addEventListener("close", () => {
   void invoke("address_cancel", { attempt: addressAttempt });
   addressPending();
 });
-addressDialog.querySelector("form").addEventListener("submit", async event => {
+addressForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (addressAttempt) return;
   const attempt = Date.now();

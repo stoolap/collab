@@ -452,6 +452,7 @@ pub fn project_menu(app: &tauri::AppHandle) -> std::io::Result<Vec<(String, Stri
 #[derive(serde::Serialize)]
 struct RecentList {
     projects: Vec<recent::Row>,
+    addresses: Vec<String>,
     version: &'static str,
     show_quit: bool,
     terminal_cli: Option<crate::terminal_cli::Notice>,
@@ -474,9 +475,15 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
     let update = app.try_state::<crate::update::Updates>().map(|updates| updates.view());
     let known = recent_projects().map_err(|error| error.to_string())?;
     let projects = recent.rows().refresh(known, live_projects(app), collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
+    // An unreadable address record must not hide the projects.
+    let addresses = collab::platform::paths::collab_home().and_then(|home| crate::address::saved::list(&home)).unwrap_or_else(|error| {
+        eprintln!("Could not read the saved Collab addresses: {error}");
+        Vec::new()
+    });
     let terminal_cli = app.state::<crate::terminal_cli::Seen>().0.get().cloned();
     Ok(RecentList {
         projects,
+        addresses,
         version: env!("CARGO_PKG_VERSION"),
         show_quit: !cfg!(target_os = "macos"),
         terminal_cli,
@@ -614,6 +621,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             files::open_external,
             crate::address::address_open,
             crate::address::address_cancel,
+            crate::address::address_remove,
             startup_view,
             recent_watch,
             recent_list,
