@@ -141,7 +141,8 @@ body:has(.projects) {
 .stop-project, li > .remove-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }
 .start-dialog {
-  max-width: min(360px, calc(100% - 64px));
+  max-width: min(420px, calc(100% - 40px));
+  padding: var(--theme-space-24);
   border: var(--theme-panel-divider);
   border-radius: var(--theme-radius-card);
   background: var(--theme-panel);
@@ -150,13 +151,14 @@ body:has(.projects) {
 .start-dialog::backdrop { background: color-mix(in srgb, var(--theme-page) 60%, transparent); }
 /* The frame's own tint keeps the page and the window's frame one surface. */
 :root[data-window-backdrop] .start-dialog::backdrop { background: var(--theme-native-frame); }
-.start-dialog .project-actions { justify-content: end; }
-.start-dialog h2 { margin: 0; overflow-wrap: anywhere; }
-.start-dialog label { font-weight: var(--theme-semibold); }
+.start-dialog .project-actions { justify-content: end; margin-top: var(--theme-space-24); }
+.start-dialog h2 { margin: 0; font-size: var(--theme-title-size); line-height: var(--theme-title-line); overflow-wrap: anywhere; }
+.start-dialog p { margin: var(--theme-space-8) 0 0; }
+.start-dialog label { display: block; margin-top: var(--theme-space-20); font-weight: var(--theme-semibold); }
 .start-dialog input {
   box-sizing: border-box;
   width: 100%;
-  margin-block: var(--theme-space-6);
+  margin-top: var(--theme-space-8);
   padding: var(--theme-space-8) var(--theme-space-10);
   border: 1px solid var(--theme-border);
   border-radius: var(--theme-inbox-row-radius);
@@ -165,16 +167,16 @@ body:has(.projects) {
   font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
 }
 .start-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-:is(#address-forms, #ssh-forms, #ssh-more) { margin-top: 0; color: var(--theme-muted); font-size: var(--theme-detail-size); }
+:is(#address-forms, #ssh-forms, #ssh-more) { color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 :is(#address-error, #ssh-error) { color: var(--theme-error-on-tint); overflow-wrap: anywhere; }
 .start-dialog button:is(#address-open, #ssh-next) { color: var(--theme-on-accent); background-color: var(--theme-accent-fill); }
 .start-dialog #address-open:disabled { opacity: .6; }
 /* The width of a SHA256 fingerprint in one line. */
-#ssh-dialog { width: 464px; max-width: min(464px, calc(100% - 64px)); }
+#ssh-dialog { width: 484px; max-width: min(484px, calc(100% - 40px)); }
 /* The text of ssh is as long as ssh wants. */
 #ssh-prompt {
   max-height: 40vh;
-  margin-block: var(--theme-space-8);
+  margin-block: var(--theme-space-16) 0;
   padding: var(--theme-space-8) var(--theme-space-10);
   border-radius: var(--theme-inbox-row-radius);
   background: var(--theme-inline-code-fill);
@@ -184,8 +186,8 @@ body:has(.projects) {
   overflow-y: auto;
 }
 #ssh-prompt span { display: inline-block; }
-#ssh-secret { margin-bottom: var(--theme-space-12); }
-#ssh-groups { max-height: 50vh; margin-block: var(--theme-space-12); overflow-y: auto; }
+#ssh-secret { margin-top: var(--theme-space-12); }
+#ssh-groups { max-height: 50vh; margin-top: var(--theme-space-16); overflow-y: auto; }
 #ssh-groups .project-row { grid-template-columns: minmax(0, 1fr) auto; }
 #ssh-groups .project-row:focus-visible { outline-offset: -2px; }
 #ssh-groups div.project-row .project-name { color: var(--theme-muted); }
