@@ -60,9 +60,11 @@ impl Page {
     }
 
     pub(super) fn wake(&self) {
+        // First: the SDK reads again after a read that `awake` ended, unless
+        // its waker says so. The wake would be lost and the page stay as it is.
+        self.waker.wake();
         self.lock().awake = true;
         self.ready.notify_all();
-        self.waker.wake();
     }
 
     pub(super) fn input(&self, bytes: Vec<u8>) -> bool {
@@ -167,6 +169,28 @@ mod tests {
     use collab::platform::ipc::project::Reader;
 
     use super::*;
+
+    /// A read that ends on `awake` goes back to the SDK, which reads again
+    /// when its waker is not woken yet: that read would lose the wake.
+    #[test]
+    fn the_sdk_s_waker_is_woken_before_a_read_can_end() {
+        let page = Page::new(1, Queue::default()).unwrap();
+        let state = page.lock();
+        let waking = std::thread::spawn({
+            let page = page.clone();
+            move || page.wake()
+        });
+        let end = Instant::now() + TIMEOUT;
+        // the SDK keeps the flag to itself, but prints it
+        while !format!("{:?}", page.waker).contains("woken: true") {
+            assert!(Instant::now() < end, "the wake waits for the page's lock first");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(!state.awake);
+        drop(state);
+        waking.join().unwrap();
+        assert!(page.lock().awake);
+    }
 
     #[test]
     fn only_a_child_owned_terminal_close_reports_the_page_once() {
