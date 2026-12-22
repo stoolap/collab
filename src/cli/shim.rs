@@ -34,7 +34,11 @@ pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::R
     if member_pairs(cmd, std::env::var_os("COLLAB_MEMBER").is_some()) {
         return Err(io::Error::other(crate::runtime::pairing::MEMBER));
     }
-    let mut sock = connect(paths)?;
+    ask_on(connect(paths)?, name, cmd, arg, body)
+}
+
+/// `ask` on a connection that the caller made and can close.
+pub(super) fn ask_on(mut sock: Stream, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<String> {
     sock.write_all(crate::runtime::server::CLI)?;
     // a say's length for its arg: a named pipe cannot end the writing alone
     let arg = if cmd == "say" { body.len().to_string() } else { arg.to_owned() };
@@ -98,7 +102,7 @@ pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
 /// reached collab through it, while this loop and a Python relay passed
 /// them. Why is not proven; io::copy's splice path on Linux is
 /// the suspect.
-fn relay(from: &mut impl io::Read, to: &mut impl Write) -> io::Result<()> {
+pub(super) fn relay(from: &mut impl io::Read, to: &mut impl Write) -> io::Result<()> {
     let mut buf = vec![0; 64 << 10];
     loop {
         match from.read(&mut buf) {

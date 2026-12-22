@@ -487,6 +487,15 @@ fn main() -> ExitCode {
         Some("web") if args.get(1).is_some_and(|arg| arg == "serve") => {
             up(&args[2..], None, true)
         }
+        // Collab Desktop starts it over SSH; the help names no command for the person.
+        #[cfg(unix)]
+        Some("web") if args.len() == 2 && args[1] == "remote" => collab::cli::remote::run(),
+        #[cfg(not(unix))]
+        Some("web") if args.len() == 2 && args[1] == "remote" => {
+            println!("{}", serde_json::json!({ "v": 1, "collab": env!("CARGO_PKG_VERSION") }));
+            println!("{}", serde_json::json!({ "error": "listen", "text": "Collab Desktop cannot connect over SSH to a group on Windows." }));
+            Ok(())
+        }
         Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),

@@ -55,11 +55,10 @@ impl Paths {
 
     pub fn for_dir(dir: &Path) -> io::Result<Paths> {
         let root = canonical(dir)?;
-        let id = project_id(&root);
         let data = home_data(&root)?;
         let sock = match (std::env::var_os("COLLAB_HOME"), std::env::var_os("XDG_RUNTIME_DIR")) {
-            (None, Some(run)) => PathBuf::from(run).join(format!("collab-{id:016x}.sock")),
-            _ => data.join("sock"),
+            (None, Some(run)) => runtime_socket(Path::new(&run), &root),
+            _ => data.join(DATA_SOCKET),
         };
         let dsn = format!("file://{}", data.join("db").display());
         Ok(Paths { root, data, dsn, sock })
@@ -366,6 +365,39 @@ pub(crate) fn project_id(root: &Path) -> u64 {
     fnv1a(root.as_os_str().as_encoded_bytes())
 }
 
+/// The group's socket in its data directory.
+pub(crate) const DATA_SOCKET: &str = "sock";
+
+/// The group's socket in the user's runtime directory.
+pub(crate) fn runtime_socket(run: &Path, root: &Path) -> PathBuf {
+    run.join(format!("collab-{:016x}.sock", project_id(root)))
+}
+
+/// Every group that ran under collab's home: its folder, as the group
+/// recorded it, and its data directory. The folder may be gone.
+pub fn groups(home: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+    fn directory(entry: io::Result<std::fs::DirEntry>) -> Option<PathBuf> {
+        let entry = entry.ok()?;
+        entry.file_type().ok()?.is_dir().then(|| entry.path())
+    }
+    let names = match home.read_dir() {
+        Ok(names) => names,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut groups = Vec::new();
+    for name in names.filter_map(directory) {
+        let Ok(entries) = name.read_dir() else { continue };
+        for data in entries.filter_map(directory) {
+            let Ok(root) = std::fs::read_to_string(data.join("root")) else { continue };
+            if let Some(root) = root.strip_suffix('\n').map(PathBuf::from).filter(|root| root.is_absolute()) {
+                groups.push((root, data));
+            }
+        }
+    }
+    Ok(groups)
+}
+
 /// collab's home: COLLAB_HOME, else `~/.collab`.
 pub fn collab_home() -> io::Result<PathBuf> {
     match std::env::var_os("COLLAB_HOME") {
@@ -450,7 +482,7 @@ pub fn make_dir(dir: &Path) -> io::Result<()> {
     make_private_dir(dir, true)
 }
 
-pub(super) fn make_private_dir(dir: &Path, recursive: bool) -> io::Result<()> {
+pub(crate) fn make_private_dir(dir: &Path, recursive: bool) -> io::Result<()> {
     let mut b = std::fs::DirBuilder::new();
     b.recursive(recursive);
     #[cfg(unix)]

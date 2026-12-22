@@ -1,0 +1,359 @@
+//! `collab web remote`: the far end of Collab Desktop's `Connect over SSH…`.
+//! The desktop starts it through the person's `ssh` and writes one JSON
+//! request per line. It lists the groups that run here, gets a pairing code
+//! for one of them and relays the desktop's connections to that group's Web
+//! port. `ssh` forwards to a Unix socket, so no other user of this machine
+//! can reach the relay. The end of stdin ends it, whatever it waits for.
+
+use std::io::{self, BufRead, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, TcpStream};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::process::{ChildStdin, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::shim;
+use crate::platform::ipc;
+use crate::platform::paths::{self, Paths};
+
+const PROTOCOL: u32 = 1;
+const LINE_MAX: u64 = 4 << 10;
+const GROUPS_MAX: usize = 64;
+/// The bytes of the whole answer line. A group that does not fit is left out whole.
+const GROUPS_BYTES: usize = 64 << 10;
+/// Requests that can wait while one is answered. The desktop sends one at a time.
+const REQUESTS_MAX: usize = 8;
+/// How long all groups together have to say their state.
+const GROUPS_WAIT: Duration = Duration::from_secs(3);
+/// It waits for the end of our process, also by SIGKILL, and then removes
+/// what `listen` made. It removes nothing else.
+const CLEAN_UP: &str = r#"trap '' HUP INT TERM; read -r _; rm -f -- "$1/s"; rmdir -- "$1""#;
+
+/// Only `v` counts in a line of another version.
+#[derive(Deserialize)]
+struct Request {
+    v: u32,
+    #[serde(rename = "do", default)]
+    what: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    id: String,
+}
+
+pub fn run() -> io::Result<()> {
+    if std::env::var_os("COLLAB_MEMBER").is_some() {
+        return Err(io::Error::other(crate::runtime::pairing::MEMBER));
+    }
+    let mut out = io::stdout().lock();
+    writeln!(out, "{}", json!({ "v": PROTOCOL, "collab": env!("CARGO_PKG_VERSION") }))?;
+    let (send, requests) = mpsc::sync_channel(REQUESTS_MAX);
+    // This thread waits for stdin only, so it always sees its end.
+    thread::Builder::new().name("remote requests".into()).spawn(move || {
+        let mut input = io::stdin().lock();
+        while let Ok(Some(line)) = read_line(&mut input) {
+            let too_long = line.is_none();
+            if send.try_send(line).is_err() {
+                eprintln!("collab: too many requests wait for an answer");
+                std::process::exit(1);
+            }
+            if too_long {
+                let _ = io::copy(&mut input, &mut io::sink());
+            }
+        }
+        std::process::exit(0);
+    })?;
+    let mut remote = Remote::default();
+    for line in requests {
+        let Some(line) = line else {
+            return writeln!(out, "{}", error("request", "The request line is too long."));
+        };
+        let answer = remote.answer(&line).unwrap_or_else(|(kind, text)| error(kind, &text));
+        writeln!(out, "{answer}")?;
+    }
+    Ok(())
+}
+
+fn error(kind: &str, text: &str) -> Value {
+    json!({ "error": kind, "text": text })
+}
+
+fn is_hex(text: &str, len: usize) -> bool {
+    text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// None at the end; an inner None for a line over the cap.
+fn read_line(input: &mut impl BufRead) -> io::Result<Option<Option<Vec<u8>>>> {
+    let mut line = Vec::new();
+    input.take(LINE_MAX + 1).read_until(b'\n', &mut line)?;
+    Ok(if line.len() as u64 > LINE_MAX { Some(None) } else { line.ends_with(b"\n").then_some(Some(line)) })
+}
+
+#[derive(Default)]
+struct Remote {
+    relay: Option<Relay>,
+    /// The groups of the last answer to `groups`, by the ids it gave.
+    listed: Vec<(String, Paths)>,
+}
+
+struct Relay {
+    /// The id of the group that `open` gave a code for.
+    picked: Option<String>,
+    /// That group's port, 0 before `open`.
+    port: Arc<AtomicU16>,
+    /// Its end starts `CLEAN_UP`.
+    _clean_up: ChildStdin,
+}
+
+type Refused = (&'static str, String);
+
+impl Remote {
+    fn answer(&mut self, line: &[u8]) -> Result<Value, Refused> {
+        let request: Request = serde_json::from_slice(line).map_err(|_| ("request", "Collab could not read this request.".into()))?;
+        if request.v != PROTOCOL {
+            let version = env!("CARGO_PKG_VERSION");
+            return Err(("version", format!("Collab {version} on this host does not work with this Collab Desktop. Update the older one: `collab update`.")));
+        }
+        match request.what.as_str() {
+            "listen" if !is_hex(&request.name, 32) => Err(("request", "This is not a name for the socket folder.".into())),
+            "listen" if self.relay.is_some() => Err(("listen", "This connection already listens.".into())),
+            "listen" => {
+                let (relay, proof) = listen(&request.name).map_err(|error| ("listen", error.to_string()))?;
+                self.relay = Some(relay);
+                Ok(json!({ "proof": proof }))
+            }
+            "groups" => self.groups().map_err(|error| ("group", error.to_string())),
+            "open" if !is_hex(&request.id, 16) => Err(("request", "This is not a group's id.".into())),
+            "open" => self.open(&request.id),
+            _ => Err(("request", "Collab does not know this request.".into())),
+        }
+    }
+
+    /// Reads only: it gives no code and starts no server.
+    fn groups(&mut self) -> io::Result<Value> {
+        let mut running: Vec<_> = paths::groups(&paths::collab_home()?)?.into_iter().filter_map(|(root, data)| running(&root, &data)).collect();
+        running.sort_unstable_by(|a, b| a.root.cmp(&b.root));
+        let mut more = running.len().saturating_sub(GROUPS_MAX);
+        running.truncate(GROUPS_MAX);
+
+        let deadline = Instant::now() + GROUPS_WAIT;
+        let mut answers: Vec<_> = running.iter().map(|_| None).collect();
+        thread::scope(|scope| {
+            let (send, states) = mpsc::channel();
+            let mut open = Vec::new();
+            for (index, paths) in running.iter().enumerate() {
+                let Ok(socket) = ipc::connect_now(&paths.sock) else { continue };
+                let Ok(wake) = ipc::connection_wake(&socket) else { continue };
+                open.push(wake);
+                let send = send.clone();
+                // A failed start closes the connection and leaves the group out.
+                let _ = thread::Builder::new().name("remote group".into()).spawn_scoped(scope, move || send.send((index, web_state(socket))));
+            }
+            drop(send);
+            while let Ok((index, state)) = states.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                answers[index] = state;
+            }
+            // This ends the threads that still read.
+            for wake in &open {
+                let _ = ipc::disconnect(wake);
+            }
+        });
+
+        self.listed.clear();
+        let mut rows = Vec::new();
+        // the line without its groups, with the most digits `more` can have, and its end
+        let mut bytes = json!({ "groups": [], "more": more + running.len() }).to_string().len() + 1;
+        for (paths, state) in running.into_iter().zip(answers) {
+            let Some(WebState { web, connected, why }) = state else { continue };
+            let id = format!("{:016x}", paths::project_id(&paths.root));
+            let row = json!({ "id": id, "folder": paths.root.to_string_lossy(), "web": web, "connected": connected, "why": why });
+            let size = row.to_string().len() + usize::from(!rows.is_empty());
+            if bytes + size > GROUPS_BYTES {
+                more += 1;
+                continue;
+            }
+            bytes += size;
+            rows.push(row);
+            self.listed.push((id, paths));
+        }
+        Ok(json!({ "groups": rows, "more": more }))
+    }
+
+    /// Again for the same group, it gives a new code. A connection never
+    /// changes its group: the page of the first one is still open on it.
+    fn open(&mut self, id: &str) -> Result<Value, Refused> {
+        #[derive(Deserialize)]
+        struct Pair {
+            code: String,
+            port: u16,
+        }
+        let refused = |text: &str| ("open", text.to_owned());
+        let relay = self.relay.as_mut().ok_or_else(|| refused("This connection does not listen yet."))?;
+        if relay.picked.as_ref().is_some_and(|picked| picked != id) {
+            return Err(refused("This connection already has another group."));
+        }
+        let (_, paths) = self.listed.iter().find(|(listed, _)| listed == id).ok_or_else(|| refused("This group is not in the list."))?;
+        let answer = shim::ask(paths, &paths::person(), "pair", "", "").map_err(|error| refused(&error.to_string()))?;
+        let pair = serde_json::from_str::<Pair>(&answer)
+            .ok()
+            .filter(|pair| pair.port != 0 && pair.code.len() == 6 && pair.code.bytes().all(|b| b.is_ascii_digit()))
+            .ok_or_else(|| refused("The group gave no usable pairing code."))?;
+        relay.port.store(pair.port, Ordering::Release);
+        relay.picked = Some(id.into());
+        Ok(json!({ "code": pair.code }))
+    }
+}
+
+/// The group of this folder, when it runs. An SSH session can have another
+/// environment than the terminal that started the group, so its socket can
+/// be in either place that `Paths::for_dir` uses.
+fn running(root: &Path, data: &Path) -> Option<Paths> {
+    let mut paths = Paths::for_dir(root).ok()?;
+    if paths::canonical(&paths.data).ok()? != paths::canonical(data).ok()? {
+        return None;
+    }
+    let mut sockets = vec![paths.sock.clone()];
+    if std::env::var_os("COLLAB_HOME").is_none() {
+        // SAFETY: getuid only returns a number.
+        let user = unsafe { libc::getuid() };
+        sockets.extend([paths.data.join(paths::DATA_SOCKET), paths::runtime_socket(Path::new(&format!("/run/user/{user}")), &paths.root)]);
+    }
+    paths.sock = sockets.into_iter().find(|socket| ipc::has_listener(socket).unwrap_or(false))?;
+    Some(paths)
+}
+
+#[derive(Deserialize)]
+struct WebState {
+    web: bool,
+    #[serde(default)]
+    connected: bool,
+    why: Option<String>,
+}
+
+fn web_state(socket: ipc::Stream) -> Option<WebState> {
+    match shim::ask_on(socket, &paths::person(), "web", "", "") {
+        Ok(state) => serde_json::from_str(&state).ok(),
+        Err(error) if error.kind() == io::ErrorKind::Other => {
+            let error = error.to_string();
+            let why = if error.starts_with("no command") { "This group runs an older Collab. Restart it on that machine.".into() } else { error };
+            Some(WebState { web: false, connected: false, why: Some(why) })
+        }
+        Err(_) => None,
+    }
+}
+
+/// Listens on `/tmp/collab-NAME/s`, in a new folder of the user alone. The
+/// first connection gets the value returned here: the desktop then knows
+/// that its local port is this `ssh`'s forward.
+fn listen(name: &str) -> io::Result<(Relay, String)> {
+    let proof = ring::rand::generate::<[u8; 16]>(&ring::rand::SystemRandom::new()).map_err(|_| io::Error::other("Cannot get random bytes."))?;
+    let proof = format!("{:032x}", u128::from_be_bytes(proof.expose()));
+    // `ssh` needs a short absolute path that the desktop knows beforehand.
+    let folder = PathBuf::from(format!("/tmp/collab-{name}"));
+    paths::make_private_dir(&folder, false)?;
+    let clean_up = clean_up(&folder).inspect_err(|_| _ = std::fs::remove_dir(&folder))?;
+    let listener = UnixListener::bind(folder.join("s"))?;
+    let port = Arc::new(AtomicU16::new(0));
+    let (picked, value) = (port.clone(), proof.clone());
+    thread::Builder::new().name("remote relay".into()).spawn(move || accept(&listener, &value, &picked))?;
+    Ok((Relay { picked: None, port, _clean_up: clean_up }, proof))
+}
+
+fn clean_up(folder: &Path) -> io::Result<ChildStdin> {
+    let mut command = Command::new("/bin/sh");
+    command.args(["-c", CLEAN_UP, "sh"]).arg(folder).current_dir("/").stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    // A signal to our process group must not end it first.
+    crate::platform::proc::own_session(&mut command);
+    command.spawn()?.stdin.take().ok_or_else(|| io::Error::other("The clean-up process has no input."))
+}
+
+fn accept(listener: &UnixListener, proof: &str, port: &AtomicU16) {
+    let mut proof = Some(proof);
+    for stream in listener.incoming() {
+        // Without a free descriptor, accept fails at once each time.
+        let Ok(mut stream) = stream else {
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        };
+        if let Some(proof) = proof.take() {
+            let _ = stream.write_all(proof.as_bytes());
+            continue;
+        }
+        let port = port.load(Ordering::Acquire);
+        if port != 0 {
+            // A failed start closes the connection, and the page connects again.
+            let _ = thread::Builder::new().name("remote connection".into()).spawn(move || connect(&stream, port));
+        }
+    }
+}
+
+fn connect(desktop: &UnixStream, port: u16) -> io::Result<()> {
+    let group = TcpStream::connect((Ipv4Addr::LOCALHOST, port))?;
+    group.set_nodelay(true)?;
+    let close = || {
+        let _ = desktop.shutdown(Shutdown::Both);
+        let _ = group.shutdown(Shutdown::Both);
+    };
+    thread::scope(|scope| {
+        thread::Builder::new().name("remote connection".into()).spawn_scoped(scope, || match shim::relay(&mut &*desktop, &mut &group) {
+            Ok(()) => _ = group.shutdown(Shutdown::Write),
+            Err(_) => close(),
+        })?;
+        match shim::relay(&mut &group, &mut &*desktop) {
+            Ok(()) => _ = desktop.shutdown(Shutdown::Write),
+            Err(_) => close(),
+        }
+        Ok(())
+    })
+}
+
+/// One small request and its answer: two relayed events. With
+/// `COLLAB_BENCH_DIRECT` it goes to the group's port without the relay.
+#[cfg(test)]
+#[test]
+#[ignore = "measure with perf stat on a pinned core"]
+fn relay_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    fn ask(mut stream: impl Read + Write) {
+        let loops: usize = std::env::var("COLLAB_BENCH_LOOPS").map_or(1, |n| n.parse().unwrap());
+        let mut message = [7; 1024];
+        // the buffers of the relay are for the connection, not for a message
+        stream.write_all(&message).unwrap();
+        stream.read_exact(&mut message).unwrap();
+        let (allocs, bytes, start) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+        for _ in 0..loops {
+            stream.write_all(&message).unwrap();
+            stream.read_exact(&mut message).unwrap();
+        }
+        let took = start.elapsed().as_nanos();
+        println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+    }
+    let group = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = group.local_addr().unwrap().port();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = group.accept().unwrap();
+        stream.set_nodelay(true).unwrap();
+        let mut message = [0; 1024];
+        while stream.read_exact(&mut message).is_ok() {
+            stream.write_all(&message).unwrap();
+        }
+    });
+    if std::env::var_os("COLLAB_BENCH_DIRECT").is_some() {
+        let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream.set_nodelay(true).unwrap();
+        ask(stream);
+    } else {
+        let (desktop, far) = UnixStream::pair().unwrap();
+        let relay = thread::spawn(move || connect(&far, port).unwrap());
+        ask(desktop);
+        relay.join().unwrap();
+    }
+    server.join().unwrap();
+}

@@ -18,5 +18,7 @@
 pub mod doctor;
 pub mod locks;
 pub mod mcp_server;
+#[cfg(unix)]
+pub mod remote;
 pub mod scratch;
 pub mod shim;

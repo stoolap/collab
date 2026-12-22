@@ -113,6 +113,14 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
     return windows::connect(path, interprocess::ConnectWaitMode::Unbounded);
 }
 
+/// Connects without waiting for a listener whose queue is full.
+#[cfg(unix)]
+pub(crate) fn connect_now(path: &Path) -> io::Result<Stream> {
+    let stream = try_connect_unix(path)?;
+    stream.set_nonblocking(false)?;
+    Ok(stream)
+}
+
 /// Detect a listener from an older Collab without waiting for a busy socket.
 pub(crate) fn has_listener(path: &Path) -> io::Result<bool> {
     #[cfg(unix)]

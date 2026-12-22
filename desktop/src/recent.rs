@@ -211,30 +211,15 @@ pub(super) fn opened(paths: &Paths) -> io::Result<()> {
 }
 
 pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
-    let names = match home.read_dir() {
-        Ok(names) => names,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error),
-    };
     let mut projects = Vec::new();
-    for name in names.filter_map(directory) {
-        let Ok(entries) = name.read_dir() else { continue };
-        for data in entries.filter_map(directory) {
-            let Ok(root) = fs::read_to_string(data.join("root")) else { continue };
-            let Some(root) = root.strip_suffix('\n').map(PathBuf::from).filter(|root| root.is_absolute()) else { continue };
-            let Recent { last_opened, removed, .. } = Recent::read(&data);
-            if !removed {
-                projects.push(Project { root, data: Some(data), last_opened });
-            }
+    for (root, data) in collab::platform::paths::groups(home)? {
+        let Recent { last_opened, removed, .. } = Recent::read(&data);
+        if !removed {
+            projects.push(Project { root, data: Some(data), last_opened });
         }
     }
     projects.sort_unstable_by(|a, b| b.last_opened.cmp(&a.last_opened).then_with(|| a.root.cmp(&b.root)));
     Ok(projects)
-}
-
-fn directory(entry: io::Result<fs::DirEntry>) -> Option<PathBuf> {
-    let entry = entry.ok()?;
-    entry.file_type().ok()?.is_dir().then(|| entry.path())
 }
 
 #[cfg(test)]
