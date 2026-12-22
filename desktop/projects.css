@@ -25,6 +25,14 @@ body:has(.projects) {
   margin-inline: auto;
   padding-block: clamp(24px, 5vh, 46px);
 }
+:root[data-window-backdrop] body:has(.projects) { background: var(--cb-window-frame); }
+:root[data-window-backdrop] .projects {
+  margin-block: var(--cb-window-card-edge);
+  padding-inline: clamp(var(--theme-space-12), 4vw, var(--theme-space-24));
+  border-radius: var(--cb-window-card-radius);
+  background: var(--cb-window-card);
+  box-shadow: var(--cb-window-card-line);
+}
 .projects :is(h1, h2, h3, p) { margin: 0; }
 .projects h1 { font-size: clamp(24px, 3vw, 36px); line-height: 1.14; letter-spacing: var(--theme-tracking-heading); }
 .projects :is(h2, h3) { font-size: inherit; font-weight: var(--theme-semibold); }

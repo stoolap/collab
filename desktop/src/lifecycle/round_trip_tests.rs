@@ -319,6 +319,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     .unwrap();
     page_shows(&start, "pending-on-start", pending);
     screenshot(&start, "start-projects", pending);
+    marked_backdrop(&start, "backdrop-projects", "document.querySelector('.projects')", "true");
     start.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
     page_shows(&start, "pending-after-reload", &format!("!document.body.dataset.oldPage && ({pending})"));
     let target = running.clone();

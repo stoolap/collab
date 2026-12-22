@@ -53,6 +53,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 let opening = "document.getElementById('connection-message')?.textContent === 'Opening project…'";
                 page_shows(&window, "shell-opening", opening);
                 screenshot(&window, "shell-opening", opening);
+                marked_backdrop(&window, "backdrop-opening", "document.getElementById('connection')", "true");
                 window.eval(format!("window.shellChecks = [{CENTERED}]")).unwrap();
 
                 let denied = io::Error::new(io::ErrorKind::PermissionDenied, "raw denial");
@@ -67,6 +68,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 })()"#;
                 page_shows(&window, "shell-mac-folder-denied", folder_help);
                 screenshot(&window, "shell-mac-folder-denied", folder_help);
+                marked_backdrop(&window, "backdrop-stopped", "document.getElementById('connection')", "true");
                 window.eval(format!("window.shellChecks.push({CENTERED}); document.documentElement.dataset.windowControls = 'left';")).unwrap();
                 page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
 
@@ -253,6 +255,21 @@ fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
         .status()
         .unwrap();
     assert!(status.success());
+}
+
+fn marked_backdrop(window: &WebviewWindow, scene: &str, card: &str, frame: &str) {
+    window.eval("document.documentElement.setAttribute('data-window-backdrop', '')").unwrap();
+    let check = format!(
+        "(() => {{ const card = ({card}); return !!card
+            && getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)'
+            && getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)'
+            && parseFloat(getComputedStyle(card).borderStartStartRadius) > 0
+            && getComputedStyle(card).boxShadow !== 'none' && ({frame}); }})()"
+    );
+    page_shows(window, scene, &check);
+    screenshot(window, scene, &check);
+    window.eval("document.documentElement.removeAttribute('data-window-backdrop')").unwrap();
+    page_shows(window, "backdrop-removed", "getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'");
 }
 
 /// Sends `text` once a person could. A page that reconnects keeps its old

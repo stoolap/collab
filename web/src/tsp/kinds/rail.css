@@ -2,7 +2,7 @@
   position: absolute; inset: var(--cb-window-caption-height, 0px) auto 0 0; z-index: 2;
   width: var(--cb-rail-width);
   background: linear-gradient(var(--theme-line), var(--theme-line)) right center /
-    1px calc(100% - 2 * var(--theme-space-12)) no-repeat var(--theme-docked-panel);
+    1px calc(100% - 2 * var(--theme-space-12)) no-repeat var(--cb-window-frame, var(--theme-docked-panel));
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .cb-rail-scroll {
@@ -110,7 +110,7 @@
 .cb-rail[data-moving="close"] :is(.cb-rail-label, .cb-rail-brand-line, .cb-rail-value) { animation-direction: reverse; }
 @keyframes cb-rail-fade { from { opacity: 0; } }
 /* A peek opens over the conversation and its panels. Show tips only for the project name and the pin control. */
-.cb-rail[data-peek] { width: var(--cb-rail-open); box-shadow: var(--theme-elevation-raised); }
+.cb-rail[data-peek] { width: var(--cb-rail-open); background-color: var(--theme-docked-panel); box-shadow: var(--theme-elevation-raised); }
 .cb-rail:is([data-peek], [data-moving]) { z-index: 4; }
 .cb-rail[data-peek] :not([data-project-door], .cb-rail-toggle, .cb-notify-switch[aria-disabled="true"]) > .cb-rail-tip:not([data-notify-failed]) { display: none; }
 .cb-rail[data-peek] .cb-rail-tip { inset-inline-start: calc(var(--cb-rail-open) + var(--theme-space-8)); }

@@ -94,6 +94,13 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     first.set_focus().unwrap();
     page_shows(&first, "worker-setup", setup);
     screenshot(&first, "worker-setup", setup);
+    let shadow = "document.querySelector('.tsp-surface')?.shadowRoot";
+    marked_backdrop(
+        &first,
+        "backdrop-setup",
+        &format!("{shadow}?.querySelector('.cb-surface[data-mode=screen]')"),
+        "document.documentElement.scrollHeight === document.documentElement.clientHeight",
+    );
     first.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();
     page_shows(&first, "worker-setup-reloaded", &format!("!document.body.dataset.oldPage && ({setup})"));
     for (window, paths) in [(&first, &projects[0]), (&second, &projects[1])] {
@@ -174,6 +181,15 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     until(|| Notifications::waiting(&first, 0) > 0);
     reopen(app, &projects[0].root);
     page_shows(&first, "worker-fresh-after-hide", &format!("document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('{MESSAGE}')"));
+    marked_backdrop(
+        &first,
+        "backdrop-live",
+        &format!("{shadow}?.querySelector('.cb-main-area')"),
+        &format!(
+            "['.cb-member-bar', '.cb-rail'].every(selector => {{ const part = {shadow}?.querySelector(selector);
+            return part && getComputedStyle(part).backgroundColor === 'rgba(0, 0, 0, 0)'; }})"
+        ),
+    );
 
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
     let bundled = &app.state::<TestCli>().0;

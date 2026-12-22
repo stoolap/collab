@@ -12,7 +12,7 @@
   --cb-member-popup-room: calc(100dvh - var(--cb-member-bar-height, var(--theme-member-bar-height)) - var(--theme-space-6) - var(--theme-space-16));
   position: absolute; inset: 0 0 auto var(--cb-reader-left, 0px); height: var(--cb-window-caption-height, var(--theme-member-bar-height));
   display: grid; grid-template-columns: 70% 10% 20%; align-items: center;
-  padding-inline: var(--theme-space-8); border-block-end: var(--theme-panel-divider); background: var(--theme-page);
+  padding-inline: var(--theme-space-8); border-block-end: var(--theme-panel-divider); background: var(--cb-window-frame, var(--theme-page));
   padding-inline-start: var(--cb-window-controls-inset, var(--theme-space-8));
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
