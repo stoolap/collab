@@ -389,7 +389,10 @@
     .cb-background-mark .cb-member-task-bars { max-width: calc(3 * var(--theme-space-12)); gap: calc(var(--theme-space-2) / 4); }
     .cb-background-mark .cb-member-task-bars i { min-width: calc(var(--theme-space-2) / 2); }
     > .cb-background-jobs:first-child .cb-background-mark { margin-inline-start: calc(var(--theme-space-6) - 2 * var(--theme-space-4)); }
-    .cb-background-failure-label { display: block; text-align: end; }
+    /* When both counts are shown, the bars name the first count. Keep its full accessible name. */
+    .cb-background-mark:has(.cb-background-failure-label) .cb-background-word {
+      position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%);
+    }
     > :has(> [data-role="collab.view.hud.progress"]) {
       /* Reserve the detail-font timer, the bar and the gaps, not the long label. */
       font-size: var(--theme-detail-size); padding-inline-start: 0;

@@ -134,7 +134,7 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
       onPointerEnter={event => { enter(); if (event.pointerType === "mouse" && !mode.current) change("hover"); }}
       onPointerLeave={depart} {...localButton(() => change(mode.current === "pinned" ? null : "pinned"))}>
       <Icon name="list-checks" /><ProgressBars states={bars} />
-      <span>{running > 0 ? `${running} background` : failed === 0 ? "Finished" : null}
+      <span>{running > 0 ? <>{running}<span className="cb-background-word"> background</span></> : failed === 0 ? "Finished" : null}
         {failed > 0 && <span className="cb-background-failure-label">{running > 0 && " · "}<span className="cb-background-failures">{failed} failed</span></span>}</span>
     </button>
     {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label="Background jobs"

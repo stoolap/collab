@@ -82,10 +82,12 @@ export async function verifyActivity(base, browser, corpus, shots) {
       send(frames.jobs);
       const failedMark = footer.getByRole("button", { name: "2 background · 1 failed", exact: true });
       await failedMark.waitFor();
-      // The two-line mark can grow the stream before the reader follows its new end.
       await page.waitForFunction(el => el.scrollHeight - el.clientHeight - el.scrollTop <= 1, await stream.elementHandle());
       await inbox.waitFor({ state: "detached" });
       await linesUp(`at ${width}px`);
+      const label = failedMark.locator(":scope > span:last-child");
+      assert.ok(await label.evaluate(el => el.getBoundingClientRect().height <= parseFloat(getComputedStyle(el).lineHeight) + 0.5),
+        `the combined background and failure count fits one line at ${width}px (${scheme})`);
       const segments = await failedMark.locator(".cb-member-task-bars").evaluate(bar => {
         const edge = bar.getBoundingClientRect();
         return [...bar.children].map(part => {
@@ -228,7 +230,29 @@ export async function verifyActivity(base, browser, corpus, shots) {
       await jump.waitFor({ state: "hidden" });
       assert.ok(await footerInView(), "Jump to end restores the footer");
 
+      if (width === 390) {
+        await page.keyboard.press("Tab");
+        await button.focus();
+        assert.ok(await button.evaluate(el => {
+          const { outlineStyle, outlineWidth, outlineOffset } = getComputedStyle(el);
+          const box = el.getBoundingClientRect(), view = el.closest('.cb-main-viewport').getBoundingClientRect();
+          const edge = parseFloat(outlineWidth) + parseFloat(outlineOffset);
+          return el.matches(':focus-visible') && outlineStyle === 'solid' && outlineWidth === '2px' && outlineOffset === '2px' &&
+            box.left - edge >= view.left && box.right + edge <= view.right && box.top - edge >= view.top && box.bottom + edge <= view.bottom;
+        }), `the narrow mark's focus ring fits inside the stream (${scheme})`);
+        await page.screenshot({ path: join(shots, `paper-kite-activity-focus-${suffix}.png`) });
+        await button.blur();
+      }
       await button.hover();
+      if (width === 390) {
+        const [left, right] = await button.evaluate(el => {
+          const box = el.getBoundingClientRect(), bar = el.querySelector('.cb-member-task-bars i').getBoundingClientRect();
+          const label = el.lastElementChild.getBoundingClientRect();
+          return [bar.left - box.left, box.right - label.right];
+        });
+        assert.ok(Math.min(left, right) >= 4 && Math.abs(left - right) <= 2,
+          `the narrow hover fill has even side gaps (${scheme}): ${left}, ${right}`);
+      }
       const failed = popup.getByRole("button", { name: /Audit the headers/ });
       await failed.waitFor();
       assert.match(await failed.textContent(), /12\/40 · 2 failed/);
