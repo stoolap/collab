@@ -431,7 +431,7 @@ impl Runner<'_> {
         let shell_vars = (p.name == "shell").then(|| crate::harness::vars_in(self.data, self.name));
         let target = shell_vars
             .as_ref()
-            .and_then(|vars| crate::harness::member_target(self.data, self.name, vars, crate::platform::run::var_os(crate::harness::TARGET_VAR).is_some()));
+            .and_then(|vars| crate::harness::member_target(self.data, self.name, vars, std::env::var_os(crate::harness::TARGET_VAR).is_some()));
         let shell_env = shell_vars.as_deref().map(|vars| shell::Env { member: Some(self.name), target: target.as_deref(), vars });
         let mut approved = false;
         if !collab || p.name == "move_lines" {

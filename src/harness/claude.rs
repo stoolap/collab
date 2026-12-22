@@ -336,11 +336,10 @@ pub(crate) fn trust_sources_stoppable(root: &Path, cwd: &Path, extra: Option<&Pa
 /// Where and with what environment Claude Code runs as member `l`: its
 /// own process and the `claude auth status` beside it alike.
 fn place(cmd: &mut Command, l: &Launch) {
-    crate::platform::run::inherit(cmd);
     cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
     // no claude.ai connectors: they reconnect on most wakes, each time a
     // notice in its context (GitHub #2); the person's own setting wins
-    if crate::platform::run::var_os(NO_CONNECTORS.0).is_none() {
+    if std::env::var_os(NO_CONNECTORS.0).is_none() {
         cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
     }
     own_env(cmd, l.paths, l.name);
@@ -730,8 +729,7 @@ fn recap_command(l: &Launch, system: &str, records: &str) -> Command {
         cmd.args(["--model", m]);
     }
     cmd.arg("--system-prompt").arg(system).arg(records);
-    crate::platform::run::inherit(&mut cmd);
-    cmd.current_dir(crate::platform::run::temp_dir());
+    cmd.current_dir(std::env::temp_dir());
     own_env(&mut cmd, l.paths, l.name);
     cmd.env("CLAUDE_CODE_MAX_RETRIES", "0");
     cmd
@@ -1816,7 +1814,8 @@ mod tests {
     fn the_claude_member_starts_the_stated_cli_for_its_server_and_hook() {
         let bundled = std::path::Path::new("/opt/collab-bundle/bin/collab");
         assert_ne!(crate::platform::paths::exe().unwrap(), bundled);
-        assert!(crate::platform::run::Run::embedded(bundled.into()).state(), "another test stated the run first");
+        let run = crate::platform::run::Run { cli: Some(bundled.into()), ..crate::platform::run::Run::unstated() };
+        assert!(run.state(), "another test stated the run first");
         let root = tempfile::tempdir().unwrap();
         let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
         let l = Launch {

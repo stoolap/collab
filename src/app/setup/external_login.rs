@@ -97,7 +97,7 @@ impl Tool {
     }
 
     fn command(self) -> Command {
-        let mut cmd = match self {
+        match self {
             Self::Claude => {
                 let mut cmd = Command::new(crate::platform::paths::claude());
                 cmd.args(["auth", "login"]);
@@ -108,9 +108,7 @@ impl Tool {
                 cmd.arg("login");
                 cmd
             }
-        };
-        run::inherit(&mut cmd);
-        cmd
+        }
     }
 
     fn link(self, bytes: &[u8]) -> Option<&str> {

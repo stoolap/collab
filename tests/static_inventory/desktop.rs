@@ -11,7 +11,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::ipc::project", "worker pipe and records"),
     ("platform::paths", "project paths and desktop data directories"),
     ("platform::proc", "worker supervision and Windows UI job"),
-    ("platform::run::absolute", "resolve the requested project directory"),
     ("platform::search_path", "desktop tool search and child PATH"),
     ("web::FileOperation", "file operation sent to the worker"),
 ];
@@ -23,7 +22,7 @@ pub(super) fn record<'a>(parts: impl IntoIterator<Item = &'a Ident>, found: &mut
     }
     let parts: Vec<_> = parts.collect();
     let depth = match parts.first().map(String::as_str) {
-        Some("platform") if parts.get(1).is_some_and(|part| part == "ipc" || part == "run") => 3,
+        Some("platform") if parts.get(1).is_some_and(|part| part == "ipc") => 3,
         _ => 2,
     };
     let path = parts[..parts.len().min(depth)].join("::");
@@ -82,7 +81,7 @@ fn checks_desktop_paths_and_stale_permissions() {
     let main = Path::new("desktop/src/main.rs");
     let code = r#"
         use ::{collab::{app::{StatusEvent, Instance as Old}, platform::{ipc::project::{self, Record}, paths::*}}};
-        type Direct = ::collab::platform::run::absolute;
+        type Direct = ::collab::platform::run::Run;
         #[cfg(test)] type OnlyTest = collab::app::Prepared;
     "#;
     let files = [(PathBuf::from(main), syn::parse_file(code).unwrap())].into_iter().collect();
@@ -90,7 +89,7 @@ fn checks_desktop_paths_and_stale_permissions() {
     assert_eq!(
         differences(
             &found.desktop,
-            &[("app::StatusEvent", "status"), ("platform::ipc::project", "pipe"), ("platform::run::absolute", "paths"), ("web::FileOperation", "stale"),]
+            &[("app::StatusEvent", "status"), ("platform::ipc::project", "pipe"), ("platform::run", "run"), ("web::FileOperation", "stale"),]
         ),
         ["Unlisted collab::app::Instance", "Unlisted collab::platform::paths::*", "Unused collab::web::FileOperation"]
     );

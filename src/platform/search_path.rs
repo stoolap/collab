@@ -36,10 +36,10 @@ impl SearchPath {
     /// Read the environment only: no process starts.
     pub fn from_env() -> Self {
         Self {
-            app: super::run::var_os("PATH").unwrap_or_default(),
+            app: std::env::var_os("PATH").unwrap_or_default(),
             home: super::paths::user_home(),
             #[cfg(unix)]
-            shell: super::run::var_os("SHELL").map(PathBuf::from).filter(|shell| shell.is_absolute()),
+            shell: std::env::var_os("SHELL").map(PathBuf::from).filter(|shell| shell.is_absolute()),
         }
     }
 
@@ -75,10 +75,10 @@ impl SearchPath {
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
         #[cfg(windows)]
         {
-            dirs.extend(super::run::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm")));
-            dirs.extend(super::run::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join("Git").join("cmd")));
+            dirs.extend(std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("npm")));
+            dirs.extend(std::env::var_os("ProgramFiles").map(|dir| PathBuf::from(dir).join("Git").join("cmd")));
             // installed with no administrator
-            dirs.extend(super::run::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Programs").join("Git").join("cmd")));
+            dirs.extend(std::env::var_os("LOCALAPPDATA").map(|dir| PathBuf::from(dir).join("Programs").join("Git").join("cmd")));
         }
         dirs
     }

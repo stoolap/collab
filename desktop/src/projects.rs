@@ -249,7 +249,7 @@ impl Projects {
 }
 
 pub fn resolve(path: &Path) -> io::Result<Paths> {
-    let path = collab::platform::run::absolute(path)?;
+    let path = std::path::absolute(path)?;
     if !path.metadata()?.is_dir() {
         return Err(io::Error::new(io::ErrorKind::NotADirectory, format!("Choose a project folder: {}", path.display())));
     }

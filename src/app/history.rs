@@ -332,8 +332,8 @@ impl App {
     }
 
     pub(super) fn bell(&self) {
-        // an embedding app has no terminal to ring
-        if self.preview.quiet || crate::platform::run::get().mode == crate::platform::run::Mode::Embedded {
+        // a test does not ring the person's terminal
+        if self.preview.quiet || crate::platform::run::get().mode == crate::platform::run::Mode::Unstated {
             return;
         }
         let mut out = io::stdout();

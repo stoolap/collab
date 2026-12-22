@@ -1,20 +1,18 @@
 //! How this process runs collab. The caller states it once, before the
-//! runtime starts: the CLI reads its environment here, and an app that
-//! embeds collab gives fixed values. The runtime reads this value and
-//! never guesses from DISPLAY, SSH or terminal variables.
+//! runtime starts: the CLI reads its environment here, and a desktop
+//! project's process then sets what its window decides. The runtime reads
+//! this value and never guesses from DISPLAY, SSH or terminal variables.
 
 use std::ffi::OsString;
-use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// The `collab` command in a terminal or with `collab web`.
+    /// The `collab` command: a terminal, `collab web` or a desktop project.
     Cli,
-    /// An app that links the library and owns its own updates.
-    Embedded,
+    /// A process that states no run, such as a unit test.
+    Unstated,
 }
 
 #[derive(Clone)]
@@ -40,16 +38,6 @@ pub struct Run {
     pub mouse: bool,
     /// collab installs its own updates in the background.
     pub update: bool,
-    pub(crate) host: Option<Host>,
-}
-
-/// Defaults from the app that starts the runtime, not from a project.
-#[derive(Clone)]
-pub(crate) struct Host {
-    vars: Vec<(OsString, OsString)>,
-    cwd: PathBuf,
-    temp: PathBuf,
-    home: Option<PathBuf>,
 }
 
 static RUN: OnceLock<Run> = OnceLock::new();
@@ -78,16 +66,16 @@ impl Run {
             mouse: var("COLLAB_MOUSE").is_none_or(|v| v != "0"),
             update,
             cli,
-            host: None,
         }
     }
 
-    /// An embedding app's run: no terminal, its own window and updater.
-    pub fn embedded(cli: PathBuf) -> Self {
+    /// No terminal, browser or updates, and nothing read from the
+    /// environment: a unit test's run.
+    pub(crate) fn unstated() -> Self {
         Self {
-            mode: Mode::Embedded,
-            cli: Some(cli),
-            display: true,
+            mode: Mode::Unstated,
+            cli: super::paths::exe().ok(),
+            display: false,
             remote: false,
             tern: false,
             tsp: false,
@@ -95,22 +83,12 @@ impl Run {
             recording: false,
             mouse: false,
             update: false,
-            host: None,
         }
     }
 
     /// State this process's run. Call once, before the runtime starts.
     /// A second call keeps the first value and returns false.
-    pub fn state(mut self) -> bool {
-        if self.mode == Mode::Embedded {
-            let Ok(cwd) = std::env::current_dir() else { return false };
-            self.host = Some(Host {
-                vars: std::env::vars_os().collect(),
-                temp: cwd.join(std::env::temp_dir()),
-                home: super::paths::account_home_from_env().map(|home| cwd.join(home)),
-                cwd,
-            });
-        }
+    pub fn state(self) -> bool {
         RUN.set(self).is_ok()
     }
 
@@ -120,65 +98,14 @@ impl Run {
     }
 }
 
-/// The stated run. A unit test that states none gets the embedded run of
-/// its own binary with no browser, so no test reads the person's
+/// The stated run, else `unstated`, so no test reads the person's
 /// environment or opens a page.
 pub fn get() -> &'static Run {
-    RUN.get_or_init(|| Run { display: false, cli: super::paths::exe().ok(), ..Run::embedded(PathBuf::new()) })
+    RUN.get_or_init(Run::unstated)
 }
 
-fn host() -> Option<&'static Host> {
-    RUN.get().and_then(|run| run.host.as_ref())
-}
-
-pub(crate) fn var_os(name: &str) -> Option<OsString> {
-    match host() {
-        Some(host) => host.vars.iter().find(|(key, _)| env_key(key, name)).map(|(_, v)| v.clone()),
-        None => std::env::var_os(name),
-    }
-}
-
-pub(crate) fn env_key(key: &std::ffi::OsStr, name: &str) -> bool {
-    key == name || cfg!(windows) && key.to_str().is_some_and(|key| key.eq_ignore_ascii_case(name))
-}
-
-pub(crate) fn inherit(cmd: &mut Command) {
-    if let Some(host) = host() {
-        cmd.env_clear().envs(host.vars.iter().map(|(k, v)| (k, v)));
-    }
-}
-
-pub fn absolute(path: &Path) -> io::Result<PathBuf> {
-    if host().is_none() {
-        return std::path::absolute(path);
-    }
-    app_path(path.to_owned())
-}
-
-/// Resolve app defaults without changing how a standalone CLI uses its
-/// own working directory.
-pub(crate) fn app_path(path: PathBuf) -> io::Result<PathBuf> {
-    match host() {
-        Some(host) => {
-            let path = host.cwd.join(path);
-            if !path.is_absolute() {
-                return Err(io::Error::new(io::ErrorKind::InvalidInput, "use an absolute path or a path relative to the app directory"));
-            }
-            Ok(path)
-        }
-        None => Ok(path),
-    }
-}
-
-pub(crate) fn temp_dir() -> PathBuf {
-    host().map_or_else(std::env::temp_dir, |host| host.temp.clone())
-}
-
-pub(crate) fn account_home() -> Option<PathBuf> {
-    match host() {
-        Some(host) => host.home.clone(),
-        None => super::paths::account_home_from_env(),
-    }
+pub(crate) fn env_key(key: &str, name: &str) -> bool {
+    key == name || cfg!(windows) && key.eq_ignore_ascii_case(name)
 }
 
 #[cfg(test)]
@@ -186,11 +113,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_embedded_run_neither_updates_nor_reads_a_terminal() {
-        let run = Run::embedded("/opt/collab/bin/collab".into());
-        assert_eq!(run.mode, Mode::Embedded);
-        assert!(!run.update && !run.tern && !run.tsp && !run.sdk_connect && !run.recording && !run.mouse && !run.remote);
-        assert!(run.display);
+    fn an_unstated_run_neither_updates_nor_reads_a_terminal_nor_opens_a_page() {
+        let run = get();
+        assert_eq!(run.mode, Mode::Unstated);
+        assert!(!run.update && !run.tern && !run.tsp && !run.sdk_connect && !run.recording && !run.mouse && !run.remote && !run.display);
     }
 
     #[test]

@@ -17,7 +17,6 @@ pub(crate) fn claude_installer() -> Command {
     #[cfg(windows)]
     let (shell, flags) = ("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command"]);
     let mut cmd = Command::new(shell);
-    super::run::inherit(&mut cmd);
     #[cfg(unix)]
     cmd.env_remove("BASH_ENV");
     cmd.args(flags).arg(CLAUDE_INSTALL_COMMAND);
@@ -61,19 +60,18 @@ fn bash() -> std::path::PathBuf {
 /// be WSL's. None there: cmd.
 #[cfg(windows)]
 fn bash() -> std::path::PathBuf {
-    windows_bash(super::run::var_os)
+    windows_bash(|name| std::env::var_os(name))
 }
 
 #[cfg(any(windows, test))]
 fn windows_bash(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> std::path::PathBuf {
     use std::path::PathBuf;
     let on_path = var("PATH").into_iter().flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>());
-    let on_path = on_path.filter_map(|dir| super::run::app_path(dir).ok());
     let from_git = on_path.filter(|d| d.join("git.exe").is_file()).filter_map(|d| Some(d.parent()?.join("bin").join("bash.exe")));
     let installed = ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"]
         .into_iter()
         .filter_map(var)
-        .filter_map(|dir| super::run::app_path(dir.into()).ok())
+        .map(PathBuf::from)
         .flat_map(|d| [d.join("Git").join("bin").join("bash.exe"), d.join("Programs").join("Git").join("bin").join("bash.exe")]);
     from_git.chain(installed).find(|p| p.is_file()).unwrap_or_else(|| PathBuf::from("cmd"))
 }
@@ -81,7 +79,7 @@ fn windows_bash(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> std::path::
 #[cfg(test)]
 mod tests {
     #[test]
-    fn windows_shell_selection_uses_only_the_given_app_defaults() {
+    fn windows_shell_selection_uses_only_the_given_environment() {
         let root = tempfile::tempdir().unwrap();
         let path_git = root.path().join("Path Git");
         let installed = root.path().join("Program Files");

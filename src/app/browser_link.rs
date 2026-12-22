@@ -440,7 +440,7 @@ fn open(port: Option<u16>) {
 #[cfg(windows)]
 #[test]
 fn local_browser_receives_only_the_address_and_ssh_does_not_open_it() {
-    let local = crate::platform::run::Run::embedded("collab".into());
+    let local = crate::platform::run::Run { display: true, ..crate::platform::run::Run::unstated() };
     let remote = crate::platform::run::Run { remote: true, ..local.clone() };
     let command = browser_command(Some(48123), &local).unwrap();
     assert_eq!(command.get_args().collect::<Vec<_>>(), ["url.dll,FileProtocolHandler", "http://127.0.0.1:48123/"]);

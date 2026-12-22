@@ -157,7 +157,6 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let usage = events.clone();
     let member = l.name.to_owned();
     let forward = l.hub.map(|hub| hub.personal_mcp.clone()).unwrap_or_default();
-    crate::platform::run::inherit(&mut cmd);
     cmd.current_dir(&cwd).env("COLLAB_MEMBER", l.name).stderr(Stdio::null());
     own_env(&mut cmd, l.paths, l.name);
     let opts = acp::Options {

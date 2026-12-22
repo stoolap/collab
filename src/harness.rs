@@ -537,7 +537,7 @@ pub(crate) fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
 /// data: a trial on one member, such as a shorter prompt cache; a shell's `export X=1` and `X = 1` read as X=1.
 pub(crate) fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
     let vars = vars_in(&paths.data, name);
-    if let Some(dir) = member_target(&paths.data, name, &vars, crate::platform::run::var_os(TARGET_VAR).is_some()) {
+    if let Some(dir) = member_target(&paths.data, name, &vars, std::env::var_os(TARGET_VAR).is_some()) {
         cmd.env(TARGET_VAR, dir);
     }
     for (k, v) in vars {
@@ -553,7 +553,7 @@ pub(crate) const TARGET_VAR: &str = "CARGO_TARGET_DIR";
 /// or collab's (`inherited`) names one, as that is the person's choice,
 /// or with no usable setting.
 fn member_target(data: &Path, name: &str, vars: &[(String, String)], inherited: bool) -> Option<PathBuf> {
-    if inherited || vars.iter().any(|(k, _)| crate::platform::run::env_key(k.as_ref(), TARGET_VAR)) {
+    if inherited || vars.iter().any(|(k, _)| crate::platform::run::env_key(k, TARGET_VAR)) {
         return None;
     }
     crate::platform::scratch::member_build(data, name)

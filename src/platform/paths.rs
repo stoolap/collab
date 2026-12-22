@@ -57,8 +57,8 @@ impl Paths {
         let root = canonical(dir)?;
         let id = project_id(&root);
         let data = home_data(&root)?;
-        let sock = match (super::run::var_os("COLLAB_HOME"), super::run::var_os("XDG_RUNTIME_DIR")) {
-            (None, Some(run)) => super::run::app_path(PathBuf::from(run))?.join(format!("collab-{id:016x}.sock")),
+        let sock = match (std::env::var_os("COLLAB_HOME"), std::env::var_os("XDG_RUNTIME_DIR")) {
+            (None, Some(run)) => PathBuf::from(run).join(format!("collab-{id:016x}.sock")),
             _ => data.join("sock"),
         };
         let dsn = format!("file://{}", data.join("db").display());
@@ -368,11 +368,10 @@ pub(crate) fn project_id(root: &Path) -> u64 {
 
 /// collab's home: COLLAB_HOME, else `~/.collab`.
 pub fn collab_home() -> io::Result<PathBuf> {
-    let home = match super::run::var_os("COLLAB_HOME") {
-        Some(h) => PathBuf::from(h),
-        None => user_home().ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab"),
-    };
-    super::run::app_path(home)
+    match std::env::var_os("COLLAB_HOME") {
+        Some(h) => Ok(PathBuf::from(h)),
+        None => Ok(user_home().ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab")),
+    }
 }
 
 /// Replaces a credential file without changing the old file on failure.
@@ -462,17 +461,13 @@ pub(super) fn make_private_dir(dir: &Path, recursive: bool) -> io::Result<()> {
 /// The user's home from the environment only: HOME, else Windows'
 /// USERPROFILE.
 pub fn user_home() -> Option<PathBuf> {
-    home_of(super::run::var_os, || None)
+    home_of(|name| std::env::var_os(name), || None)
 }
 
 /// The account's home, as `std::env::home_dir` finds it (on Unix HOME,
 /// else the passwd entry). On Windows `home_dir` reads no HOME, so HOME
 /// and USERPROFILE come first there.
 pub fn account_home() -> Option<PathBuf> {
-    super::run::account_home()
-}
-
-pub(super) fn account_home_from_env() -> Option<PathBuf> {
     if cfg!(windows) { home_of(|v| std::env::var_os(v), std::env::home_dir) } else { std::env::home_dir() }
 }
 
@@ -484,7 +479,7 @@ fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account: impl FnOnc
 /// where its native installer puts it, ~/.local/bin, which a shell (as
 /// Windows' by default) may not have on PATH.
 pub fn claude() -> PathBuf {
-    claude_in(&super::run::var_os("PATH").unwrap_or_default(), user_home(), cfg!(windows))
+    claude_in(&std::env::var_os("PATH").unwrap_or_default(), user_home(), cfg!(windows))
 }
 
 /// npm on Windows puts a claude.cmd on PATH. A batch file takes no argument
