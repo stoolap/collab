@@ -103,15 +103,24 @@ case $left in
 "$tmp/out/remote-check-mac-$(git rev-parse --short=8 HEAD)."*"/stage.$killed") test -e "$left/run.ps1" || fail 'the bundle was not made' ;;
 *) fail "the bundle of the killed run is in '$left'" ;;
 esac
-live=$tmp/out/remote-check-mac-00000000.live/stage.$$
-mkdir -p "$live"
+# Kept too: names no run makes, and a bundle behind a link. $killed names no process now.
+live=$tmp/out/remote-check-mac-00000000.live00/stage.$$
+other=$tmp/out/remote-check-mac-00000000.live00/stage.backup
+notes=$tmp/out/remote-check-mac-notes/stage.$killed
+linked=$tmp/linked/stage.$killed
+mkdir -p "$live" "$other" "$notes" "$linked"
+ln -s "$tmp/linked" "$tmp/out/remote-check-mac-00000000.link00"
 
 run pass
 test $status = 0 || fail 'a passing commit'
 summary | head -1 | grep -qx '[0-9a-f]\{8\} · mac · test · passed · [0-9]*s · removed' || fail 'the summary line'
 remote_gone
-test "$(bundles)" = "$live" || fail 'the bundles after a killed and a passing run'
-rm -r "${live%/*}"
+test ! -e "$left" || fail 'the bundle of the killed run is left'
+for kept in "$live" "$other" "$notes" "$linked"; do
+    test -d "$kept" || fail "the next run removed $kept"
+done
+rm -r "${live%/*}" "${notes%/*}" "$tmp/linked" "$tmp/out/remote-check-mac-00000000.link00"
+test -z "$(bundles)" || fail 'the bundle of a passing run'
 
 run fail+hang --limit 25
 test $status = 1 || fail 'a failure and a hang'

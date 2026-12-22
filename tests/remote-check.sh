@@ -137,8 +137,12 @@ short=${sha:0:8}
 base=${COLLAB_SCRATCH:-${TMPDIR:-/tmp}}
 mkdir -p "$base"
 # A killed run leaves its bundle (about 400 MB). Its name ends in the run's process id.
+# $base can be the shared /tmp: take only this user's real directories with a run's exact names.
 for old in "$base/remote-check-$host-"*/stage.*; do
-    [ ! -d "$old" ] || kill -0 "${old##*.}" 2>/dev/null || rm -rf -- "$old"
+    run=${old%/*}
+    [[ ${run##*/} =~ ^remote-check-$host-[0-9a-f]{8}\.[A-Za-z0-9]{6}$ && ${old##*/} =~ ^stage\.[1-9][0-9]*$ ]] || continue
+    [ ! -L "$run" ] && [ ! -L "$old" ] && [ -d "$old" ] && [ -O "$run" ] && [ -O "$old" ] || continue
+    kill -0 "${old##*.}" 2>/dev/null || rm -rf -- "$old"
 done
 out=$(mktemp -d "$base/remote-check-$host-$short.XXXXXX")
 stage_dir=$out/stage.$$
