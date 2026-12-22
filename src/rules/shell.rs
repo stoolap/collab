@@ -359,3 +359,47 @@ pub(super) fn read_group(words: &[Word], mut read: impl FnMut(&[&str], Option<(&
     }
     closed.then_some(words.len())
 }
+/// The literal argv of a single lock call. Leave expansions and compound
+/// commands to the shell; a caller may run this argv without a shell.
+pub(crate) fn direct_lock(command: &str) -> Option<Vec<String>> {
+    let mut quote = None;
+    for c in command.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some('"') if matches!(c, '$' | '`' | '\\') => return None,
+            Some(_) => {}
+            None if matches!(c, '\'' | '"') => quote = Some(c),
+            None if c.is_ascii_alphanumeric() || " \t/._-:=+,@%".contains(c) => {}
+            None => return None,
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    let argv = shell_words(command)
+        .into_iter()
+        .map(|word| match word {
+            Word::Text(s, _) => Some(s),
+            Word::Op(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let [program, lock, name, separator, command, ..] = argv.as_slice() else { return None };
+    (program == "collab" && lock == "lock" && crate::names::valid_lock_name(name) && separator == "--" && !command.is_empty()).then_some(argv)
+}
+
+#[test]
+fn direct_lock_calls_keep_quoted_arguments_and_leave_shell_syntax_alone() {
+    assert_eq!(
+        direct_lock("collab lock win -- bash -c 'do_a; do_b' \"two words\"").unwrap(),
+        ["collab", "lock", "win", "--", "bash", "-c", "do_a; do_b", "two words"]
+    );
+    for command in [
+        "echo a; collab lock win -- b",
+        "collab lock win -- b && c",
+        "collab lock win -- b \"$var\"",
+        "collab lock win -- b *.log",
+        "collab lock win -- b 'unfinished",
+    ] {
+        assert!(direct_lock(command).is_none(), "{command}");
+    }
+}

@@ -38,6 +38,7 @@ mod platform {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod platform {
     use super::*;
+    use crate::platform::lock_job::Notice;
     use crate::platform::paths::{self, Paths};
     use crate::platform::proc::{cloexec, exec, started_at};
     use serde::{Deserialize, Serialize};
@@ -145,6 +146,7 @@ mod platform {
     }
 
     pub(super) fn run(name: &str, command: &OsString, args: &[OsString]) -> io::Result<()> {
+        let mut job = Notice::open();
         let dir = paths::collab_home()?.join(DIR);
         paths::make_dir(&dir)?;
         let project = project()?;
@@ -157,7 +159,10 @@ mod platform {
                 Err(e) if matches!(e.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) => {}
                 Err(e) => return Err(e),
             }
-            waiting.get_or_insert_with(Instant::now);
+            waiting.get_or_insert_with(|| {
+                job.waiting();
+                Instant::now()
+            });
             let Some(pid) = holder(&f)? else { continue };
             if last != Some(pid) {
                 last = Some(pid);
@@ -173,7 +178,10 @@ mod platform {
         // invalidate the lock, and a record from a different holder is ignored.
         let _ = Owner::publish(&dir, name, &project, command, args);
         cloexec(f.as_raw_fd(), false)?;
-        Err(exec(Command::new(command).args(args)))
+        let mut cmd = Command::new(command);
+        cmd.args(args);
+        job.ready(&mut cmd);
+        Err(exec(&mut cmd))
     }
 
     pub(super) fn list() -> io::Result<()> {

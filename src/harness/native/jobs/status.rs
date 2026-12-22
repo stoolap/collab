@@ -34,9 +34,9 @@ impl Jobs {
             return Err("the background job ID is invalid.".into());
         }
         let running = cancellable_lock(&self.0.running, stop)?;
-        let elapsed = running.iter().find(|r| r.id == id).map(|r| millis(r.since.elapsed()));
-        let state = if let Some(ms) = elapsed {
-            format!("Running. Elapsed: {ms} ms.")
+        let state = if let Some(job) = running.iter().find(|r| r.id == id) {
+            let state = if lock(&job.lock_wait).waiting() { "Waiting for lock." } else { "Running." };
+            format!("{state} Elapsed: {} ms.", millis(job.since.elapsed()))
         } else {
             let kept = cancellable_lock(&self.0.store, stop)?;
             let details = kept.db.job_end(&kept.session, id).map_err(|e| format!("collab cannot read the job: {e}"))?.ok_or_else(unknown)?;

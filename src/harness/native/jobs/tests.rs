@@ -150,6 +150,85 @@ fn job_status_distinguishes_running_success_stopped_and_timeout() {
     assert!(shown.contains("Ended. Exit code: 0.") && shown.ends_with("Lines in file: 1.\ndone\n"), "{shown}");
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn lock_job_fixture() {
+    let Ok(script) = std::env::var("LOCK_JOB_FIXTURE") else { return };
+    let argv = ["example", "--", "sh", "-c", &script].map(std::ffi::OsString::from);
+    crate::cli::locks::run(&argv).unwrap();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn held_lock_does_not_charge_its_wait_and_remains_cancellable() {
+    struct Holder(Child);
+    impl Drop for Holder {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn command(f: &Fixture, script: &str) -> std::process::Command {
+        let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+        let test = concat!(module_path!(), "::lock_job_fixture").strip_prefix("collab::").unwrap();
+        cmd.args(["--exact", test, "--nocapture"]).env("COLLAB_HOME", f.work.path().join("home")).env("LOCK_JOB_FIXTURE", script).current_dir(f.work.path());
+        cmd
+    }
+    fn until(mut check: impl FnMut() -> bool) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while !check() {
+            assert!(Instant::now() < end, "fixture did not reach the expected state");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let f = fixture();
+    let stop = AtomicBool::new(false);
+    let limit = Duration::from_millis(750);
+    let mut holder = Holder(command(&f, "touch holder; exec sleep 30").stdout(Stdio::null()).spawn().unwrap());
+    until(|| f.work.path().join("holder").exists());
+    let wait = || {
+        let mut cmd = command(&f, "touch ran; exec sleep 30");
+        let watch = lock_wait::Wait::attach(&mut cmd).unwrap();
+        let (id, _) = f.jobs.start_command("collab lock example -- sh", f.work.path(), limit, &stop, (cmd, watch, true)).unwrap();
+        until(|| f.jobs.status(&id, None, &stop).is_ok_and(|s| s.contains("Waiting for lock.")));
+        id
+    };
+
+    let id = wait();
+    f.jobs.stop(&id, Why::Member).unwrap();
+    f.ended();
+    assert!(f.one().text.contains("you stopped it"));
+    let id = wait();
+    std::thread::sleep(limit + Duration::from_millis(100));
+    assert!(f.jobs.status(&id, None, &stop).unwrap().contains("Waiting for lock."));
+    assert!(!f.work.path().join("ran").exists());
+    holder.0.kill().unwrap();
+    holder.0.wait().unwrap();
+    let released = Instant::now();
+    f.ended();
+    assert!(released.elapsed() >= limit);
+    assert!(f.work.path().join("ran").exists());
+    let text = f.one().text;
+    assert!(text.contains("Lock wait:") && text.contains("Run time:"), "{text}");
+
+    let _holder = Holder(command(&f, "touch holder-again; exec sleep 30").stdout(Stdio::null()).spawn().unwrap());
+    until(|| f.work.path().join("holder-again").exists());
+    std::fs::remove_file(f.work.path().join("ran")).unwrap();
+    let id = wait();
+    f.jobs.stop_all();
+    assert!(f.jobs.join());
+    assert!(f.jobs.status(&id, None, &stop).unwrap().contains("Stopped."));
+    assert!(!f.work.path().join("ran").exists());
+}
+
+#[test]
+fn printing_lock_messages_does_not_suspend_the_job_timeout() {
+    let f = fixture();
+    f.start("printf 'W\\nWaits for lock example: held by fake.\\n'; sleep 30", Duration::from_millis(100));
+    f.ended();
+    assert!(f.one().text.contains("it reached its time limit"));
+}
+
 #[test]
 fn stop_interrupts_job_status_before_it_starts_and_while_waiting_on_jobs() {
     let f = fixture();
@@ -513,7 +592,7 @@ fn a_line_longer_than_the_kept_end_shows_its_end_marked_cut() {
     for end in ["", "\n"] {
         let mut tail = Tail { total: 10_000, ..Tail::default() };
         tail.last.extend(std::iter::repeat_n(b'a', TAIL - end.len()).chain(end.bytes()));
-        let (text, _) = said("b1", "gen", path, End::Exited(Some(0)), Duration::ZERO, &tail);
+        let (text, _) = said("b1", "gen", path, End::Exited(Some(0)), Duration::ZERO, None, &tail);
         assert!(text.ends_with(&format!(":\n…{}", "a".repeat(TAIL - end.len()))), "{end:?}: {}", &text[..200]);
     }
     let f = fixture();

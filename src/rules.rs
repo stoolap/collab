@@ -50,7 +50,7 @@ use paths::{
     ASK_HINT, CREDENTIAL_NAMES, CREDENTIALS, HOLDS_CREDENTIALS, closed, collab_name, credential, credential_glob, credentials, lexical, mcp_settings_message,
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
-pub(crate) use shell::{Word, shell_words};
+pub(crate) use shell::{Word, direct_lock, shell_words};
 use shell::{command_slice, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts, substitutions};
 
 pub const FILE: &str = "rules";

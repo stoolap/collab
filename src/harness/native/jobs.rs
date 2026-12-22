@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 
 use super::shell::{Env, Held};
 use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
+use crate::platform::lock_job as lock_wait;
 use crate::platform::proc;
 use crate::runtime::member::{AgentEvent, JobOutcome, JobResult, JobSource, NativeJob};
 use crate::store::Session;
@@ -105,6 +106,7 @@ struct Running {
     since: Instant,
     pid: u32,
     stop: Arc<Mutex<Option<Why>>>,
+    lock_wait: Arc<Mutex<lock_wait::Wait>>,
     /// Its output file, and its end.
     sink: Arc<Mutex<Sink>>,
 }
@@ -205,6 +207,24 @@ impl Jobs {
     /// None starts once `stop` (the turn's /stop) is set
     /// or the member ends. Its id and output file, or why not.
     pub fn start(&self, command: &str, dir: &Path, env: Env<'_>, limit: Duration, stop: &AtomicBool) -> Result<(String, PathBuf), String> {
+        let direct = crate::rules::direct_lock(command).and_then(|argv| lock_wait::Wait::launch(&argv[1..], dir, &env.var("PATH")?, |cmd| env.apply(cmd)));
+        let merge_errors = direct.is_some();
+        let (cmd, wait) = direct.unwrap_or_else(|| {
+            let mut cmd = crate::platform::command_shell::merged(command);
+            env.apply(&mut cmd);
+            (cmd, lock_wait::Wait::default())
+        });
+        self.start_command(command, dir, limit, stop, (cmd, wait, merge_errors))
+    }
+
+    fn start_command(
+        &self,
+        command: &str,
+        dir: &Path,
+        limit: Duration,
+        stop: &AtomicBool,
+        (mut cmd, lock_wait, merge_errors): (std::process::Command, lock_wait::Wait, bool),
+    ) -> Result<(String, PathBuf), String> {
         let running = lock(&self.0.running);
         if self.0.closed.load(Ordering::SeqCst) {
             return Err("collab is ending this member, so the job did not start.".into());
@@ -225,9 +245,8 @@ impl Jobs {
             why
         };
         let (read, write) = io::pipe().map_err(|e| failed(e.to_string()))?;
-        let mut cmd = crate::platform::command_shell::merged(command);
-        cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(write)).stderr(Stdio::null());
-        env.apply(&mut cmd);
+        let errors = if merge_errors { Stdio::from(write.try_clone().map_err(|e| failed(e.to_string()))?) } else { Stdio::null() };
+        cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(write)).stderr(errors);
         let mut child = proc::spawn_tied(&mut cmd).map_err(|e| failed(e.to_string()))?;
         // its write end closes here: the pipe ends with the group
         drop(cmd);
@@ -249,7 +268,7 @@ impl Jobs {
             }
         };
         drop(kept);
-        match self.watch(running, &id, command, &path, child, capture, Instant::now(), limit) {
+        match self.watch(running, &id, command, &path, child, capture, Instant::now(), limit, lock_wait) {
             Ok(()) => Ok((id, path)),
             Err(why) => {
                 let kept = lock(&self.0.store);
@@ -311,7 +330,7 @@ impl Jobs {
         }
         held.capture.hand();
         let Held { child, capture } = held;
-        if let Err(why) = self.watch(running, &id, command, &path, child, capture, since, limit) {
+        if let Err(why) = self.watch(running, &id, command, &path, child, capture, since, limit, lock_wait::Wait::default()) {
             // the call says the job runs: its end says why it does not
             let text = not_started(&id, &why);
             let kept = lock(&self.0.store);
@@ -336,16 +355,27 @@ impl Jobs {
         capture: Capture,
         since: Instant,
         limit: Duration,
+        lock_wait: lock_wait::Wait,
     ) -> Result<(), String> {
         let pid = child.id();
-        let job = Running { id: id.to_owned(), command: command.to_owned(), path: path.to_owned(), since, pid, stop: Arc::default(), sink: capture.sink() };
+        let lock_wait = Arc::new(Mutex::new(lock_wait));
+        let job = Running {
+            id: id.to_owned(),
+            command: command.to_owned(),
+            path: path.to_owned(),
+            since,
+            pid,
+            stop: Arc::default(),
+            lock_wait: lock_wait.clone(),
+            sink: capture.sink(),
+        };
         let stop = job.stop.clone();
         let inner = self.0.clone();
         let watched = id.to_owned();
         let (send, start) = mpsc::channel();
         let worker = match crate::platform::log::spawn(std::thread::Builder::new().name(format!("job-{id}")), move || {
             if let Ok((child, capture)) = start.recv() {
-                watch(&inner, &watched, child, since, limit, &stop, capture);
+                watch(&inner, &watched, child, since, limit, (&stop, &lock_wait), capture);
             }
         }) {
             Ok(worker) => worker,
@@ -391,7 +421,7 @@ impl Jobs {
             .map(|job| {
                 lock(&job.stop).get_or_insert(Why::Closed);
                 let ran = job.since.elapsed();
-                (ended(job, End::Stopped(Why::Closed), ran).0, ran)
+                (ended(job, End::Stopped(Why::Closed), ran, None).0, ran)
             })
             .collect();
         let kept = lock(&self.0.store);
@@ -549,7 +579,15 @@ fn finish_child(child: &mut Child, capture: Capture) {
 
 /// Waits for job `id`'s end, its time from `start` or a stop; ends its
 /// group, and keeps and tells its end.
-fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: Duration, stop: &Mutex<Option<Why>>, capture: Capture) {
+fn watch(
+    inner: &Arc<Inner>,
+    id: &str,
+    mut child: Child,
+    start: Instant,
+    limit: Duration,
+    (stop, lock_wait): (&Mutex<Option<Why>>, &Mutex<lock_wait::Wait>),
+    capture: Capture,
+) {
     let end = loop {
         match child.try_wait() {
             Ok(Some(status)) => break End::Exited(status.code()),
@@ -559,7 +597,9 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
         if let Some(why) = *lock(stop) {
             break End::Stopped(why);
         }
-        if start.elapsed() >= limit {
+        let now = Instant::now();
+        let (waiting, ready) = lock(lock_wait).sample(now);
+        if !waiting && now.duration_since(ready.map_or(start, |(ready, _)| ready)) >= limit {
             break End::TimedOut(u64::try_from(limit.as_millis()).unwrap_or(u64::MAX));
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -569,6 +609,10 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
     let end = match (end, *lock(stop)) {
         (End::Exited(None), Some(why)) => End::Stopped(why),
         (end, _) => end,
+    };
+    let timeout_at = match end {
+        End::TimedOut(_) => Some(Instant::now()),
+        _ => None,
     };
     finish_child(&mut child, capture);
     let mut running = lock(&inner.running);
@@ -580,7 +624,7 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
         return;
     }
     let ran = start.elapsed();
-    let (text, log) = ended(&job, end, ran);
+    let (text, log) = ended(&job, end, ran, timeout_at);
     let is_error = end != End::Exited(Some(0));
     let result = if matches!(end, End::Stopped(_)) {
         JobResult::Stopped
@@ -609,9 +653,10 @@ fn took(d: Duration) -> String {
 }
 
 /// What the member reads of `job`'s end, told if its file stopped short.
-fn ended(job: &Running, end: End, ran: Duration) -> (String, String) {
+fn ended(job: &Running, end: End, ran: Duration, timeout_at: Option<Instant>) -> (String, String) {
+    let timing = timeout_at.and_then(|at| lock(&job.lock_wait).times_at(at));
     let sink = capture::lock(&job.sink);
-    let (mut text, log) = said(&job.id, &job.command, &job.path, end, ran, sink.tail());
+    let (mut text, log) = said(&job.id, &job.command, &job.path, end, ran, timing, sink.tail());
     if let Some(why) = sink.failed() {
         text.push_str(&format!("\n[The file misses the output after this error: {why}. The lines above are the command's last.]"));
     }
@@ -619,11 +664,14 @@ fn ended(job: &Running, end: End, ran: Duration) -> (String, String) {
 }
 
 /// What the member reads of job `id`'s end.
-fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, tail: &Tail) -> (String, String) {
+fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, timing: Option<(Duration, Duration)>, tail: &Tail) -> (String, String) {
     let ran = took(ran);
     let how = match end {
         End::Exited(Some(c)) => format!("ended with exit code {c} after {ran}."),
         End::Exited(None) => format!("ended by a signal after {ran}."),
+        End::TimedOut(_) if let Some((waited, worked)) = timing => {
+            format!("timed out. Lock wait: {}. Run time: {}. Increase timeout_ms.", took(waited), took(worked))
+        }
         End::TimedOut(ms) => {
             format!("was stopped after {}: it reached its time limit. Give a larger timeout_ms to run it longer.", took(Duration::from_millis(ms)))
         }
