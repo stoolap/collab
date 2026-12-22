@@ -34,16 +34,24 @@ pub enum ShellPath {
     Found,
     /// This file has the line now.
     Added(PathBuf),
-    /// Nothing was written. The person can add this line.
+    /// Nothing was written. The person can add this.
     Manual(Manual),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Manual {
+    /// The line to add, or the folder alone if we do not know the shell's
+    /// syntax.
     pub text: String,
     /// The settings file that needs it, if we know the shell and it answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<PathBuf>,
+}
+
+impl Manual {
+    pub fn is_folder(&self) -> bool {
+        Path::new(&self.text).is_absolute()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -102,10 +110,12 @@ impl Shell {
         manual(Some(added.file))
     }
 
+    /// What finds the folder. No file gets the text of an unknown shell.
     fn line(&self) -> String {
         match self.kind {
             Kind::Fish => format!("set -gx PATH \"$HOME/{}\" $PATH {SIGN}", self.folder),
-            _ => format!("export PATH=\"$HOME/{}:$PATH\" {SIGN}", self.folder),
+            Kind::Zsh | Kind::Bash => format!("export PATH=\"$HOME/{}:$PATH\" {SIGN}", self.folder),
+            Kind::Other => self.home.join(self.folder).to_string_lossy().into_owned(),
         }
     }
 
@@ -420,7 +430,18 @@ mod tests {
         }
         let home = tempfile::tempdir().unwrap();
         let shell = Shell::new("/bin/tcsh".into(), home.path(), FOLDER);
-        assert_eq!(add(&shell), (manual(&shell, None), None));
+        let folder = Manual { text: home.path().join(FOLDER).to_str().unwrap().into(), file: None };
+        assert!(folder.is_folder());
+        assert_eq!(add(&shell), (ShellPath::Manual(folder), None));
+        for (name, line) in [
+            ("zsh", "export PATH=\"$HOME/.local/bin:$PATH\""),
+            ("bash", "export PATH=\"$HOME/.local/bin:$PATH\""),
+            ("fish", "set -gx PATH \"$HOME/.local/bin\" $PATH"),
+        ] {
+            let text = Shell::new(name.into(), home.path(), FOLDER).line();
+            assert_eq!(text, format!("{line} # added by Collab"));
+            assert!(!Manual { text, file: None }.is_folder());
+        }
     }
 
     #[test]

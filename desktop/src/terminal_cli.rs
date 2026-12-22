@@ -24,7 +24,7 @@ pub(super) struct Card {
     key: Option<String>,
     title: String,
     lines: Vec<String>,
-    /// A line to copy into a settings file.
+    /// A line or a folder to copy into a settings file.
     code: Option<String>,
     /// How to use the packaged CLI, behind a button.
     detail: Option<String>,
@@ -251,7 +251,8 @@ impl Setup {
         let first = first(self.login.as_deref(), &self.command, shell);
         if let Some(line) = &linked.line {
             let place = line.file.as_deref().map_or_else(|| "your shell’s settings".into(), |file| self.name(file));
-            lines.push(format!("Add this line to {place}, then open a new terminal and type `collab`:"));
+            let what = if line.is_folder() { "folder to PATH in" } else { "line to" };
+            lines.push(format!("Add this {what} {place}, then open a new terminal and type `collab`:"));
         } else if let Some(First::Other(other)) = &first {
             lines.push(format!("A terminal still runs {}, because its folder comes first on your PATH.", self.name(other)));
         } else if first.is_some() {

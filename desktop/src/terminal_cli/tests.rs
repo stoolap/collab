@@ -4,6 +4,8 @@ use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
 
+use collab::platform::terminal_command::Manual;
+
 fn program(path: &Path) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, b"same build").unwrap();
@@ -209,8 +211,11 @@ fn the_card_names_a_takeover_a_manual_line_and_a_problem() {
     let home = dir.path();
     let setup = setup(home, Some("/bin/tcsh"), &[".local/bin"]);
     let card = go(&setup);
-    assert_eq!(card.code.unwrap(), "export PATH=\"$HOME/.local/bin:$PATH\" # added by Collab");
-    assert_eq!(card.lines[1], "Add this line to your shell’s settings, then open a new terminal and type `collab`:");
+    assert_eq!(Path::new(&card.code.unwrap()), setup.command.command().parent().unwrap());
+    assert_eq!(card.lines[1], "Add this folder to PATH in your shell’s settings, then open a new terminal and type `collab`:");
+    let line = Some(Manual { text: "export PATH=…".into(), file: Some(home.join(".zshrc")) });
+    let card = setup.linked(&Linked { since: 1, backup: None, settings: None, line }, None);
+    assert_eq!(card.lines[1], "Add this line to `~/.zshrc`, then open a new terminal and type `collab`:");
 
     let linked = Linked { since: 1, backup: Some(setup.command.backup()), settings: Some(home.join(".zshrc")), line: None };
     assert_eq!(

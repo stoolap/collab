@@ -119,8 +119,8 @@ fn installed(app: &tauri::AppHandle, window: &WebviewWindow, dir: &Path, bundle:
     screenshot(window, "terminal-outside", &shown("Move Collab to Applications"));
 
     start("manual", Some("/bin/tcsh"), Place::Installed, false);
-    page_shows(window, "terminal-manual", &shown("export PATH="));
-    screenshot(window, "terminal-manual", &shown("export PATH="));
+    page_shows(window, "terminal-manual", &shown("Add this folder to PATH"));
+    screenshot(window, "terminal-manual", &shown("Add this folder to PATH"));
 
     let linked = start("linked", Some("/usr/bin/zsh"), Place::Installed, false);
     let ready = shown("Open a new terminal and type collab.");

@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-pub use super::shell_path::ShellPath;
-use super::shell_path::{self, Added, Manual, Shell};
+use super::shell_path::{self, Added, Shell};
+pub use super::shell_path::{Manual, ShellPath};
 use super::version::{self, Version};
 use super::{files, package, paths, proc};
 
