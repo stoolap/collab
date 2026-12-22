@@ -82,6 +82,55 @@ fn buttons_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     app.exit(0);
 }
 
+#[test]
+fn every_start_dialog_dims_the_page_behind_it() {
+    address_cases::run("lifecycle::tests::start_button_cases::every_start_dialog_dims_the_page_behind_it", 0, backdrop_case);
+}
+
+/// A start page with the card that a Mac shows for an app outside Applications.
+const FULL: &str = r##"
+rows.replaceChildren(...[['orders', 'running'], ['billing', 'stopped'], ['docs', 'stopped']].map(([name, state]) =>
+    item({ id: name, name, path: `~/work/${name}`, state, status: state === 'running' ? 'Running' : 'Stopped', can_stop: state === 'running' })));
+rows.hidden = false;
+empty.hidden = true;
+document.getElementById('open-ssh').hidden = false;
+cliAsked = true;
+cli = { title: 'Move Collab to Applications', lines: ['Collab runs from a folder that can go away. Move it to Applications, then open it again.'] };
+renderCli();
+"##;
+
+fn backdrop_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    page_shows(start, "backdrop-start", "!document.getElementById('project-empty').hidden");
+    if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+        start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+    }
+    for (name, button) in [("address", "#open-address"), ("ssh", "#open-ssh"), ("stop", ".stop-project")] {
+        // The page's own refresh can take the rows away.
+        start.eval(format!("{FULL} document.querySelector('{button}').click()")).unwrap();
+        let open = format!("document.getElementById('{name}-dialog').open");
+        screenshot(start, &format!("dialog-{name}"), &open);
+        for (mark, color) in
+            [("", "color-mix(in srgb, var(--theme-page) 60%, transparent)"), ("macos", "var(--theme-native-frame)"), ("windows", "var(--theme-native-frame)")]
+        {
+            let dims = format!(
+                "{open} && (() => {{
+                    if ('{mark}') document.documentElement.dataset.windowBackdrop = '{mark}';
+                    const probe = document.body.appendChild(document.createElement('i'));
+                    probe.style.backgroundColor = '{color}';
+                    const wanted = getComputedStyle(probe).backgroundColor;
+                    probe.remove();
+                    const drawn = getComputedStyle(document.getElementById('{name}-dialog'), '::backdrop').backgroundColor;
+                    document.documentElement.removeAttribute('data-window-backdrop');
+                    return wanted !== 'rgba(0, 0, 0, 0)' && drawn === wanted;
+                }})()"
+            );
+            page_shows(start, &format!("dims-{name}-{mark}"), &dims);
+        }
+        start.eval(format!("document.getElementById('{name}-dialog').close()")).unwrap();
+    }
+    app.exit(0);
+}
+
 /// Choose a button and return a point in it, or none after the last one.
 fn pick(start: &WebviewWindow, part: usize, index: usize) -> Option<(i32, i32)> {
     start.eval(format!("checks.pick({part}, {index})")).unwrap();

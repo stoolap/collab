@@ -147,6 +147,9 @@ body:has(.projects) {
   background: var(--theme-panel);
   color: var(--theme-text);
 }
+.start-dialog::backdrop { background: color-mix(in srgb, var(--theme-page) 60%, transparent); }
+/* The frame's own tint keeps the page and the window's frame one surface. */
+:root[data-window-backdrop] .start-dialog::backdrop { background: var(--theme-native-frame); }
 .start-dialog .project-actions { justify-content: end; }
 .start-dialog h2 { margin: 0; overflow-wrap: anywhere; }
 .start-dialog label { font-weight: var(--theme-semibold); }
