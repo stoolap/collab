@@ -454,6 +454,9 @@ fn antigravity_fake_agent() {
     let reply = |w: &mut _, request: &Value, result| put(w, json!({"jsonrpc":"2.0", "id":request["id"], "result":result}));
     let init = read(&mut r);
     assert_eq!(init["method"], "initialize");
+    if matches!(case.as_str(), "missing" | "wrong" | "refuse-load" | "no-extension" | "no-id" | "moved-twice" | "moved-mismatch") {
+        wait_for_sent(&marker);
+    }
     let mut caps =
         json!({"loadSession":true, "sessionCapabilities":{"additionalDirectories":{}, "fork":{}}, "_meta":{"antigravity":{"systemPrompt":{"append":true}}}});
     if case == "moved-no-fork" {
@@ -569,6 +572,7 @@ fn antigravity_fake_agent() {
             assert_eq!(mode["params"]["modeId"], "plan");
             if case == "plan-refused" {
                 std::fs::write(&marker, "plan refused").unwrap();
+                wait_for_sent(&marker);
                 put(&mut w, json!({"jsonrpc":"2.0", "id":mode["id"], "error":{"code":-32602,"message":"plan mode refused"}}));
                 wait_for_close(&mut r);
                 return;
@@ -723,6 +727,22 @@ fn antigravity_fake_agent() {
     reply(&mut w, &next, json!({"stopReason":"end_turn"}));
 }
 
+/// The file that says the test has queued its message.
+#[cfg(unix)]
+fn sent(marker: &Path) -> PathBuf {
+    marker.with_extension("sent")
+}
+
+/// Before a refusal that ends the client: a message queued after it fails.
+#[cfg(unix)]
+fn wait_for_sent(marker: &Path) {
+    let until = std::time::Instant::now() + WAIT;
+    while !sent(marker).is_file() {
+        assert!(std::time::Instant::now() < until, "the test sent no message");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[cfg(unix)]
 fn wait_for_close(r: &mut impl BufRead) {
     let mut line = String::new();
@@ -783,9 +803,12 @@ fn moved_agent(case: &str, marker: &Path, r: &mut impl BufRead, w: &mut impl Wri
         "moved-twice" => run(old, REOPENED),
         _ => run(cwd, REOPENED),
     }
+    if case == "moved-twice" {
+        // before the reply: collab refuses the session at it and kills this agent
+        std::fs::write(marker, "moved twice").unwrap();
+    }
     reply(w, &probe, json!({"stopReason":"end_turn"}));
     if case == "moved-twice" {
-        std::fs::write(marker, "moved twice").unwrap();
         wait_for_close(r);
         return;
     }
@@ -935,6 +958,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             }
             assert!(agent.remember_antigravity_plan(&paths));
             client.send("write the plan", &Turn { planning: agent.planning, ..TURN }).unwrap();
+            std::fs::write(sent(&marker), "").unwrap();
             let until = std::time::Instant::now() + WAIT;
             let phase = match case {
                 "plan-refused" => "plan refused",
@@ -987,6 +1011,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         }
         // sent before the start check: held until the session it goes to is checked
         client.send("first user turn", &TURN).unwrap();
+        std::fs::write(sent(&marker), "").unwrap();
         match case {
             "moved" | "moved-no-fork" => {
                 if case == "moved-no-fork" {
@@ -1079,7 +1104,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                     _ => "did not prove",
                 };
                 assert!(matches!(next(), AgentEvent::LaunchFailed(why) if why.contains(reason)));
-                assert!(marker.is_file());
+                assert!(marker.is_file(), "{case}");
             }
         }
         assert!(client.wait());
