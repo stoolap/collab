@@ -35,15 +35,14 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(str::trim_start)
         .find(|line| line.starts_with("<link rel=\"stylesheet\"") && line.contains("href=\"/assets/live-"))
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
-    for (name, page) in [("shell.html", include_str!("shell.html")), ("lost.html", include_str!("lost.html"))] {
+    for (name, page) in [("shell.html", include_str!("shell.html")), ("lost.html", include_str!("lost.html")), ("projects.html", include_str!("projects.html"))]
+    {
         let page = page.replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
         write_changed(&web.join(name), page.as_bytes())?;
     }
     write_changed(&web.join("lost.js"), include_bytes!("lost.js"))?;
     write_changed(&web.join("shell.css"), include_bytes!("shell.css"))?;
     write_changed(&web.join("shell.js"), include_bytes!("shell.js"))?;
-    let projects = include_str!("projects.html").replace("<!-- live-styles -->", stylesheet);
-    write_changed(&web.join("projects.html"), projects.as_bytes())?;
     write_changed(&web.join("projects.css"), include_bytes!("projects.css"))?;
     write_changed(&web.join("projects.js"), include_bytes!("projects.js"))?;
 

@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/projects.css">
 <script defer src="/projects.js"></script>
 <header class="projects-caption"><div id="window-caption" aria-hidden="true" data-tauri-drag-region></div>Collab <span id="app-version"></span></header>
+<div class="projects-scroll">
 <main class="projects">
   <div class="projects-intro">
     <div>
@@ -66,6 +67,7 @@
   </section>
   <button id="terminal-cli-show" type="button" hidden>Terminal command…</button>
 </main>
+</div>
 <dialog id="address-dialog" class="start-dialog" aria-labelledby="address-title" aria-describedby="address-detail">
   <form method="dialog">
     <h2 id="address-title">Open an address</h2>
@@ -82,7 +84,10 @@
 </dialog>
 <dialog id="ssh-dialog" class="start-dialog" aria-labelledby="ssh-title" aria-describedby="ssh-detail">
   <form method="dialog">
-    <h2 id="ssh-title"></h2>
+    <div class="ssh-head">
+      <div class="connection-logo" data-turn data-steps="busy opening" aria-hidden="true"><!-- collab-logo --></div>
+      <h2 id="ssh-title"></h2>
+    </div>
     <p id="ssh-detail" role="status"></p>
     <pre id="ssh-prompt" data-steps="secret host_key confirm"></pre>
     <label for="ssh-host" data-steps="host">Host</label>

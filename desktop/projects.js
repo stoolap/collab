@@ -320,8 +320,8 @@ addressForm.addEventListener("submit", async event => {
 let ssh;
 const sshSteps = {
   host: { title: () => "Connect over SSH", detail: "Open a group that runs on another computer.", next: "Connect", focus: sshHost },
-  busy: { title: () => `Connecting to ${ssh.host}…`, detail: "", focus: sshCancel },
-  opening: { title: () => `Opening ${ssh.folder}…`, detail: "", focus: sshCancel },
+  busy: { title: () => "Connecting…", place: () => ssh.host, focus: sshCancel },
+  opening: { title: () => "Opening…", place: () => ssh.folder, focus: sshCancel },
   secret: { title: () => `Sign in to ${ssh.host}`, detail: "SSH asks this. Collab gives the answer to SSH and does not save it.", next: "Continue", focus: sshSecret },
   host_key: { title: () => `Trust ${ssh.host}?`, detail: "SSH does not know this computer yet. Compare the fingerprint with one that you trust.", next: "Trust and connect", focus: sshCancel },
   confirm: { title: () => `SSH asks about ${ssh.host}`, detail: "", next: "Allow", focus: sshCancel },
@@ -334,8 +334,10 @@ function showSsh(name) {
   for (const part of sshDialog.querySelectorAll("[data-steps]")) part.hidden = !part.dataset.steps.split(" ").includes(name);
   document.getElementById("ssh-title").textContent = step.title();
   const detail = document.getElementById("ssh-detail");
-  detail.textContent = step.detail;
-  detail.hidden = !step.detail;
+  // The place can be longer than its two lines.
+  detail.title = step.place?.() ?? "";
+  detail.textContent = detail.title || step.detail;
+  detail.hidden = !detail.textContent;
   sshNext.textContent = step.next ?? "";
   sshSecret.value = "";
   sshError.hidden = true;

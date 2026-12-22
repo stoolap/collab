@@ -107,6 +107,59 @@ fn ssh_ends_with_its_dialog_and_with_the_start_window() {
     });
 }
 
+#[test]
+fn the_start_page_keeps_its_caption_and_names_the_host_it_waits_for() {
+    run_ssh("lifecycle::tests::ssh_cases::the_start_page_keeps_its_caption_and_names_the_host_it_waits_for", |app, start, _| {
+        // The page's own rows. The caption and the scrolled list never share a line, also with the buttons of macOS.
+        start
+            .eval(
+                "document.documentElement.dataset.windowControls = 'left';
+                 document.getElementById('project-empty').hidden = true; rows.hidden = false;
+                 rows.replaceChildren(...Array.from({ length: 12 }, (_, i) =>
+                     item({ id: String(i), name: `project-${i + 1}`, path: `~/src/project-${i + 1}`, state: 'stopped', status: 'Stopped' })));
+                 document.querySelector('.projects-scroll').scrollTo(0, 1e6);",
+            )
+            .unwrap();
+        const SCROLLED: &str =
+            "(list => { const caption = document.querySelector('.projects-caption').getBoundingClientRect(), page = document.documentElement;
+            return list.scrollTop > 0 && list.scrollTop + list.clientHeight >= list.scrollHeight - 1 && caption.top === 0 && caption.height > 0
+                && list.getBoundingClientRect().top === caption.bottom && page.scrollHeight === page.clientHeight
+                && document.elementFromPoint(innerWidth / 2, caption.bottom - 2).closest('.projects-caption')
+                && document.elementFromPoint(innerWidth / 2, caption.bottom + 2).closest('.projects-scroll'); })(document.querySelector('.projects-scroll'))";
+        page_shows(start, "start-scrolled", SCROLLED);
+        screenshot(start, "start-scrolled", SCROLLED);
+
+        for (scene, host) in [("ssh-busy", "robin@ultra"), ("ssh-busy-long", LONG_HOST)] {
+            // No ssh runs: the page alone draws the wait.
+            start
+                .eval(format!("if (!sshDialog.open) sshDialog.showModal(); ssh = {{ attempt: 0, host: {}, questions: [] }}; showSsh('busy');", json!(host)))
+                .unwrap();
+            let shown = format!(
+                "(() => {{ const box = part => part.getBoundingClientRect(), id = name => document.getElementById(name);
+                    const title = id('ssh-title'), detail = id('ssh-detail'), cancel = box(sshCancel), line = parseFloat(getComputedStyle(detail).lineHeight);
+                    return title.textContent === 'Connecting…' && box(title).height < 1.5 * parseFloat(getComputedStyle(title).lineHeight)
+                        && detail.textContent === {host} && detail.title === {host} && Math.round(box(detail).height / line) === {lines}
+                        && document.querySelector('.ssh-head .connection-logo svg').checkVisibility()
+                        && cancel.top > box(detail).bottom && Math.abs(box(sshDialog).right - cancel.right - 25) < 1; }})()",
+                host = json!(host),
+                lines = if host == LONG_HOST { 2 } else { 1 }
+            );
+            page_shows(start, scene, &shown);
+            screenshot(start, scene, &shown);
+        }
+        start.eval("showSsh('host')").unwrap();
+        page_shows(
+            start,
+            "ssh-not-busy",
+            "!document.querySelector('.ssh-head .connection-logo').checkVisibility() && document.getElementById('ssh-detail').title === ''",
+        );
+        app.exit(0);
+    });
+}
+
+/// 60 characters.
+const LONG_HOST: &str = "robin@build-server-with-a-long-name.internal.example.invalid";
+
 fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &WebviewWindow, &Server)) {
     if std::env::var_os("COLLAB_DESKTOP_TEST_DIR").is_none() {
         // SAFETY: nextest runs each test in its own process, and this one has no other thread yet.

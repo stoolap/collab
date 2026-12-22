@@ -3,8 +3,12 @@ body:has(.projects) {
   color: var(--theme-text);
   background: var(--theme-page);
   font: var(--theme-ui-size)/var(--theme-ui-line) var(--theme-sans);
-  overflow: auto;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  height: 100dvh;
 }
+/* The caption stays: macOS draws the window's buttons over it. */
+.projects-scroll { overflow: auto; }
 .projects-caption {
   position: relative;
   display: flex;
@@ -173,6 +177,19 @@ body:has(.projects) {
 .start-dialog #address-open:disabled { opacity: .6; }
 /* The width of a SHA256 fingerprint in one line. */
 #ssh-dialog { width: 484px; max-width: min(484px, calc(100% - 40px)); }
+.ssh-head { --connection-logo-size: var(--theme-space-20); display: flex; align-items: center; gap: var(--theme-space-10); }
+/* Lit and turning, as on the group's page while it checks a code. */
+.ssh-head circle { fill: var(--theme-brand); }
+/* The host or the folder that the dialog waits for. */
+#ssh-dialog:is([data-step="busy"], [data-step="opening"]) #ssh-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--theme-muted);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
+  overflow-wrap: anywhere;
+}
 /* The text of ssh is as long as ssh wants. */
 #ssh-prompt {
   max-height: 40vh;
