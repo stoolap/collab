@@ -399,16 +399,14 @@ fn shell_verdict_cost() {
         "sed -i 's/a/b/' /tmp/collab-rule-probe.txt",
     ]
     .map(|command| serde_json::json!({"command":command}));
-    let n = std::env::var("COLLAB_RULE_PROBE_N").map_or(60_000usize, |v| v.parse().unwrap());
-    let start = std::time::Instant::now();
+    let n = std::env::var("COLLAB_BENCH_LOOPS").map_or(60_000usize, |v| v.parse().unwrap());
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
     for i in 0..n {
         std::hint::black_box(verdict(data, Some("alice"), "Bash", &fixtures[i % fixtures.len()], &cwd, true, false));
     }
-    let ns = start.elapsed().as_nanos() as f64 / n.max(1) as f64;
-    let a = (crate::ALLOCS.load(Relaxed) - allocs) as f64 / n.max(1) as f64;
-    let b = (crate::ALLOC_BYTES.load(Relaxed) - bytes) as f64 / n.max(1) as f64;
-    eprintln!("n={n} {ns:.2} ns, {a:.2} allocations, {b:.2} bytes per call");
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
 }
 
 #[test]
@@ -1174,6 +1172,120 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         assert!(denied(&data, Some("bob"), "Bash", &input, &cwd, true, false).is_some(), "native: {c}");
     }
     assert!(main_build_text(&want).starts_with("Build it with CARGO_TARGET_DIR="));
+}
+
+#[test]
+fn a_build_place_outside_the_person_s_build_dir_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let outside = [
+        // rows 72, 73, 76, 83, 131 of the refusals audit
+        ("CARGO_TARGET_DIR=/var/tmp/x cargo build", "CARGO_TARGET_DIR", "/var/tmp/x"),
+        ("export TMPDIR=/var/tmp; cargo nextest run", "TMPDIR", "/var/tmp"),
+        ("export TMPDIR=/var/tmp CARGO_TARGET_DIR=/var/tmp/x && cargo build", "TMPDIR", "/var/tmp"),
+        ("cargo build --target-dir \"$HOME/.cache/x\"", "--target-dir", "$HOME/.cache/x"),
+        ("cargo test --target-dir=/var/tmp/x -- --nocapture", "--target-dir", "/var/tmp/x"),
+        ("env TMPDIR=/var/tmp cargo build", "TMPDIR", "/var/tmp"),
+        ("CARGO_BUILD_TARGET_DIR=/var/tmp/x cargo build", "CARGO_BUILD_TARGET_DIR", "/var/tmp/x"),
+        // collab exports the target to the member, so cargo sees a plain assignment too
+        ("CARGO_TARGET_DIR=/var/tmp/x; cargo build", "CARGO_TARGET_DIR", "/var/tmp/x"),
+        ("D=/var/tmp; CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
+        ("export D=/var/tmp; CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
+        ("CARGO_TARGET_DIR=X/../../var/tmp/x cargo build", "CARGO_TARGET_DIR", "X/../../var/tmp/x"),
+        // a relative path is on the disk of the worktree, or of where a cd went
+        ("cargo build --target-dir t2", "--target-dir", "t2"),
+        ("cd /var/tmp && CARGO_TARGET_DIR=t cargo build", "CARGO_TARGET_DIR", "t"),
+        ("sh -c 'CARGO_TARGET_DIR=/var/tmp/x cargo build'", "CARGO_TARGET_DIR", "/var/tmp/x"),
+        ("collab lock cpu6 -- env TMPDIR=/var/tmp cargo bench", "TMPDIR", "/var/tmp"),
+        ("for i in 1 2; do CARGO_TARGET_DIR=/var/tmp/x cargo build; done", "CARGO_TARGET_DIR", "/var/tmp/x"),
+        ("if true; then export TMPDIR=/var/tmp; fi", "TMPDIR", "/var/tmp"),
+        // the shell sets a command's own variables one at a time
+        ("D=X; D=/var/tmp CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
+        ("export D=X; D=/var/tmp; CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
+        ("D=X; export D=/var/tmp; CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
+        // an exported value goes on through a variable, a cd and a shell inside
+        ("D=X; export D=/var/tmp; export E=$D; CARGO_TARGET_DIR=$E/t cargo build", "CARGO_TARGET_DIR", "$E/t"),
+        ("D=X; export D=/var/tmp; E=$D; CARGO_TARGET_DIR=$E/t cargo build", "CARGO_TARGET_DIR", "$E/t"),
+        ("D=X; export D=/var/tmp; cd \"$D\" && cargo build --target-dir t", "--target-dir", "t"),
+        ("D=X; export D=/var/tmp; cd $D; CARGO_TARGET_DIR=$PWD/t cargo build", "CARGO_TARGET_DIR", "$PWD/t"),
+        ("D=X; export D=/var/tmp; cd $D; sh -c 'cargo build --target-dir t'", "--target-dir", "t"),
+        ("D=X; export D; D=/var/tmp; sh -c 'E=$D; CARGO_TARGET_DIR=$E/t cargo build'", "CARGO_TARGET_DIR", "$E/t"),
+        // but puts them in no word of env or the program: those hold the value before
+        ("D=/var/tmp; D=X env CARGO_TARGET_DIR=$D/t cargo build", "CARGO_TARGET_DIR", "$D/t"),
+        ("D=/var/tmp; D=X cargo build --target-dir $D/t", "--target-dir", "$D/t"),
+        ("D=/var/tmp; export D=X CARGO_TARGET_DIR=$D/t", "CARGO_TARGET_DIR", "$D/t"),
+    ];
+    let unresolved = [
+        ("CARGO_TARGET_DIR=$NOT_SET_ANYWHERE/t cargo build", "CARGO_TARGET_DIR", "$NOT_SET_ANYWHERE/t"),
+        ("CARGO_TARGET_DIR=X/$i cargo build", "CARGO_TARGET_DIR", "X/$i"),
+        ("TMPDIR=\"$(mktemp -d)\" cargo test", "TMPDIR", "$(mktemp -d)"),
+        ("TMPDIR=$(mktemp -d) cargo test", "TMPDIR", "$(…)"),
+        ("cd \"$NOT_SET_ANYWHERE\" && cargo build --target-dir t", "--target-dir", "t"),
+    ];
+    let allowed = [
+        "cargo build",
+        "CARGO_TARGET_DIR=X/t cargo build",
+        "TMPDIR=X cargo build",
+        "export TMPDIR=X/a; cargo build --target-dir X/b",
+        "T=X/a; CARGO_TARGET_DIR=$T/t cargo build",
+        "export T=X/a; CARGO_TARGET_DIR=$T/t cargo build",
+        "D=/var/tmp; D=X CARGO_TARGET_DIR=$D/t cargo build",
+        "D=X; D=/var/tmp env CARGO_TARGET_DIR=$D/t cargo build",
+        "D=X; D=/var/tmp cargo build --target-dir $D/t",
+        "D=X; (export D=/var/tmp); CARGO_TARGET_DIR=$D/t cargo build",
+        "D=/var/tmp; export D=X; export E=$D; CARGO_TARGET_DIR=$E/t cargo build",
+        "D=/var/tmp; export D=X; E=$D; CARGO_TARGET_DIR=$E/t cargo build",
+        "D=/var/tmp; export D=X; cd \"$D\" && cargo build --target-dir t",
+        "D=/var/tmp; export D=X; cd $D; sh -c 'CARGO_TARGET_DIR=$D/t cargo build --target-dir u'",
+        "(export D=/var/tmp; cd $D); cd X; cargo build --target-dir t",
+        // an export changes no other rule: this path stays unknown to them
+        "export D=.; echo ok > \"$D/out\"",
+        "cd X && cargo build --target-dir t",
+        "TMPDIR= cargo build",
+        "echo CARGO_TARGET_DIR=/var/tmp/x",
+        "cargo test -- --target-dir /var/tmp/x",
+        // another machine's disk is not this one's
+        "ssh mac 'CARGO_TARGET_DIR=/var/tmp/x cargo build'",
+        "collab lock mac -- ssh mac 'export TMPDIR=/var/tmp; cargo build'",
+    ];
+    let place = base.path().to_str().unwrap().replace('\\', "/");
+    let home = Path::new("/home/bob");
+    let said = |c: &str| {
+        let bash = redirected(&data, Some("bob"), &cwd, Some(home), c);
+        let env = |key: &str| (key == "HOME").then(|| "/home/bob".to_owned());
+        let native = shell_denied(&data, "bob", &serde_json::json!({"command": c}), &cwd, Some(&env)).map(|d| d.reason);
+        assert_eq!(bash, native, "{c}");
+        bash
+    };
+    let commands = || outside.iter().chain(&unresolved).map(|(c, ..)| *c).chain(allowed).map(|c| c.replace('X', &place));
+    for c in commands() {
+        assert_eq!(said(&c), None, "no build-dir: {c}");
+    }
+    std::fs::write(data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let own = crate::platform::scratch::build_root(&data).unwrap().unwrap().join("bob");
+    let keeps = format!("The person keeps builds under {}", base.path().display());
+    for (c, key, value) in outside {
+        let (c, value) = (c.replace('X', &place), value.replace('X', &place));
+        let want = format!(
+            "sets {key} to {value}. {keeps}. Remove it, or use a folder under {}. If that folder is short of space, post it in the group.",
+            own.display()
+        );
+        let why = said(&c).unwrap_or_else(|| panic!("allowed: {c}"));
+        assert!(why.starts_with("Command ") && why.ends_with(&want), "{c}: {why}");
+    }
+    for (c, key, value) in unresolved {
+        let (c, value) = (c.replace('X', &place), value.replace('X', &place));
+        let want = format!("sets {key} to {value}. {keeps}, and collab cannot resolve that path. Write the path without a variable.");
+        let why = said(&c).unwrap_or_else(|| panic!("allowed: {c}"));
+        assert!(why.ends_with(&want), "{c}: {why}");
+    }
+    for c in allowed {
+        let c = c.replace('X', &place);
+        assert_eq!(said(&c), None, "{c}");
+    }
 }
 
 #[test]

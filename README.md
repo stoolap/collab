@@ -934,7 +934,9 @@ Collab then gives each member `CARGO_TARGET_DIR` in
 `/tmp/collab-<uid>/<project>-<id>/<member>/target` from its next start,
 and the check builds in `…/check-target` there. A member builds collab's
 main copy in `…/<member>/main-target`. A `CARGO_TARGET_DIR` in
-your environment or in `env/<name>` still wins. Each directory takes
+your environment or in `env/<name>` still wins. Collab refuses a member's
+command that sets `CARGO_TARGET_DIR`, `--target-dir` or `TMPDIR` to a
+place outside the `build-dir` path. Each directory takes
 about 2 GB. Once a member's work merges and it holds no other task, its
 builds there go. Before a check, if the disk has too little room for it,
 the builds of members with no task and no running turn go, the oldest

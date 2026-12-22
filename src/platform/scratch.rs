@@ -121,6 +121,11 @@ pub const BUILD_FILE: &str = "build-dir";
 /// scratch root). None with no setting; an error says why the setting
 /// cannot be used, and builds then stay in the data.
 pub fn build_root(data: &Path) -> Option<Result<PathBuf, String>> {
+    Some(build_base(data)?.and_then(|base| root_in(&base, data)))
+}
+
+/// The directory the person's `build-dir` names, as `build_root` reads it.
+pub fn build_base(data: &Path) -> Option<Result<PathBuf, String>> {
     let path = data.join(BUILD_FILE);
     // a FIFO with no writer would block the read, and /stop with it
     let text = match super::files::read_file(&path) {
@@ -143,7 +148,7 @@ pub fn build_root(data: &Path) -> Option<Result<PathBuf, String>> {
     if !base.is_dir() {
         return Some(Err(format!("{BUILD_FILE} names {}, which is not a directory", base.display())));
     }
-    Some(root_in(base, data))
+    Some(Ok(base.to_path_buf()))
 }
 
 /// Where a build named `name` (a member's, "check-target", "main-target")

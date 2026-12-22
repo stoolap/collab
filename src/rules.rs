@@ -795,7 +795,7 @@ type ShellVar<'a> = Option<&'a dyn Fn(&str) -> Option<String>>;
 fn shell_write(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str, env: ShellVar<'_>) -> Option<(String, Option<String>)> {
     let own = own_tree(data, name, cwd);
     let shell_home = env.and_then(|var| var("HOME").or_else(|| cfg!(windows).then(|| var("USERPROFILE")).flatten())).map(PathBuf::from);
-    writes(data, own.as_deref(), cwd, shell_home.as_deref().or(home), Some(cwd.to_path_buf()), command, 0, env)
+    writes(data, own.as_deref(), cwd, shell_home.as_deref().or(home), Some(cwd.to_path_buf()), command, 0, env, None)
 }
 
 #[cfg(test)]
@@ -845,6 +845,23 @@ fn drive(t: String) -> String {
     }
 }
 
+/// The variables and the directory of a command that exported one. Only
+/// the build rule reads them: to the other rules an export is unknown.
+#[derive(Clone)]
+struct Exported {
+    vars: Vec<(String, Option<String>)>,
+    here: Option<PathBuf>,
+    names: Vec<String>,
+}
+
+impl Exported {
+    /// What a command inside gets: the exported variables only.
+    fn child(&self) -> Self {
+        let vars = self.vars.iter().filter(|(name, _)| self.names.contains(name)).cloned().collect();
+        Self { vars, here: self.here.clone(), names: self.names.clone() }
+    }
+}
+
 /// `shell_write` for `command` run from `here`: none after a cd to where
 /// this cannot tell ($dir, ~, -).
 #[allow(clippy::too_many_arguments)]
@@ -857,6 +874,7 @@ fn writes(
     command: &str,
     depth: u32,
     env: ShellVar<'_>,
+    mut exported: Option<Exported>,
 ) -> Option<(String, Option<String>)> {
     // the variables the command set so far (A=../../rules; rm $A), and
     // where its cd took $PWD and $OLDPWD; before one, $PWD is `here`
@@ -928,6 +946,54 @@ fn writes(
             hint(at)
         )
     };
+    // why a build set to go to `value` (by variable or option `key`) is
+    // refused: it is outside what the person's build-dir names
+    let misplaced = |step: usize, here: &Option<PathBuf>, key: &str, value: &str, vars: &[(String, Option<String>)]| {
+        if !BUILD_PLACES.contains(&key) || value.is_empty() {
+            return None;
+        }
+        let member = own?.file_name()?;
+        let (base, root) = crate::platform::scratch::build_base(data)?.ok().zip(crate::platform::scratch::build_root(data)?.ok())?;
+        let to = expand(value, vars, home, here.as_deref(), env)
+            .filter(|v| !v.contains(['$', '`']))
+            .map(PathBuf::from)
+            .and_then(|v| if v.is_absolute() { Some(v) } else { here.as_ref().map(|h| h.join(v)) });
+        if to.as_ref().is_some_and(|to| under(&lexical(to), &lexical(&base))) {
+            return None;
+        }
+        // an unquoted $(…) is split off: only its $ is left here
+        let value = if value.ends_with('$') { format!("{value}(…)") } else { value.to_owned() };
+        let way = match to {
+            Some(_) => {
+                format!(". Remove it, or use a folder under {}. If that folder is short of space, post it in the group.", root.join(member).display())
+            }
+            None => ", and collab cannot resolve that path. Write the path without a variable.".into(),
+        };
+        Some(format!("Command {step} sets {key} to {value}. The person keeps builds under {}{way}", base.display()))
+    };
+    // the same for each place a command's words `args` set
+    let misplaced_in = |step: usize, here: &Option<PathBuf>, args: &[&str], vars: &[(String, Option<String>)], exported: &Option<Exported>| {
+        if !args.iter().any(|a| BUILD_PLACES.iter().any(|place| a.starts_with(place))) {
+            return None;
+        }
+        let args = past_keywords(args);
+        let at = lock_command_at(args, command_at(args)).ok()?;
+        let (name, rest) = args.get(at..)?.split_first().map_or(("", &[][..]), |(first, rest)| (program(first), rest));
+        let (here, mut known) = exported.as_ref().map_or((here, vars.to_vec()), |e| (&e.here, e.vars.clone()));
+        // the shell puts variables in the words first, and in the
+        // assignments before them after that, one at a time
+        let own = args[..at].iter().take_while(|a| a.contains('=') && !a.starts_with('-')).count();
+        let words = args[own..at].iter().chain(if sets_variables(name) { rest } else { &[] }).filter_map(|a| a.split_once('='));
+        let target = if name == "cargo" { option_value(rest, "--target-dir") } else { None };
+        words.chain(target.map(|t| ("--target-dir", t))).find_map(|(key, value)| misplaced(step, here, key, value, &known)).or_else(|| {
+            args[..own].iter().filter_map(|a| a.split_once('=')).find_map(|(key, value)| {
+                let why = misplaced(step, here, key, value, &known);
+                let value = expand(value, &known, home, here.as_deref(), env);
+                known.push((key.to_owned(), value));
+                why
+            })
+        })
+    };
     let words = shell_words(command);
     let mut remaining = words.as_slice();
     let mut step = 0;
@@ -937,11 +1003,12 @@ fn writes(
     let mut paren = None;
     while !remaining.is_empty() {
         match paren.take() {
-            Some("(") => outer.push((here.clone(), vars.len(), inside)),
+            Some("(") => outer.push((here.clone(), vars.len(), exported.clone(), inside)),
             Some(_) => {
-                if let Some((h, n, i)) = outer.pop() {
+                if let Some((h, n, e, i)) = outer.pop() {
                     (here, inside) = (h, i);
                     vars.truncate(n);
+                    exported = e;
                 }
             }
             None => {}
@@ -996,7 +1063,7 @@ fn writes(
                         step + 1
                     ));
                 }
-                if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), body, depth + 1, env) {
+                if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), body, depth + 1, env, exported.as_ref().map(Exported::child)) {
                     return Some((reason, focus.or_else(|| Some(body.trim().to_owned()))));
                 }
             }
@@ -1024,7 +1091,7 @@ fn writes(
         let args = texts(cmd);
         // what env -S runs is held as a shell's -c is
         if let Some(inner) = split_env(&args).filter(|_| depth < 3) {
-            if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1, env) {
+            if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1, env, exported.as_ref().map(Exported::child)) {
                 return Some((reason, focus.or_else(source)));
             }
             continue;
@@ -1032,7 +1099,15 @@ fn writes(
         let start = command_at(&args);
         // only assignments: what a later $NAME is
         if start == args.len() {
+            // collab gives a member the target exported, so cargo sees this one
+            if let Some(why) = misplaced_in(step + 1, &here, &args, &vars, &exported) {
+                return deny(why);
+            }
             for (n, v) in args.iter().filter_map(|a| a.split_once('=')) {
+                if let Some(e) = &mut exported {
+                    let v = expand(v, &e.vars, home, e.here.as_deref(), env);
+                    e.vars.push((n.to_owned(), v));
+                }
                 // D=~/.collab/p: what ~ or $HOME is, as the shell puts it in
                 let v = expand(v, &vars, home, here.as_deref(), env).unwrap_or_else(|| v.to_owned());
                 vars.push((n.to_owned(), Some(v)));
@@ -1135,10 +1210,34 @@ fn writes(
                 None
             }
         };
+        if let Some(why) = misplaced_in(step, &here, &args, &vars, &exported) {
+            return deny(why);
+        }
+        if let [first, rest @ ..] = past_keywords(&args)
+            && sets_variables(first)
+        {
+            let e = exported.get_or_insert_with(|| Exported { vars: vars.clone(), here: here.clone(), names: Vec::new() });
+            // the shell puts variables in all the words before it sets one
+            let set = rest.iter().filter_map(|a| a.split_once('='));
+            let set: Vec<_> = set.map(|(key, value)| (key.to_owned(), expand(value, &e.vars, home, e.here.as_deref(), env))).collect();
+            e.names.extend(rest.iter().map(|a| a.split_once('=').map_or(*a, |(key, _)| key).to_owned()));
+            e.vars.extend(set);
+        }
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" if start == executable => {
-                let to = rest.first().map_or(home.map(Path::to_path_buf), |t| if t.starts_with('-') { None } else { at(&here, t, &vars) });
+                let went = |here: &Option<PathBuf>, vars: &[(String, Option<String>)]| match rest.first() {
+                    Some(t) if t.starts_with('-') => None,
+                    Some(t) => at(here, t, vars),
+                    None => home.map(Path::to_path_buf),
+                };
+                if let Some(e) = &mut exported {
+                    let to = went(&e.here, &e.vars);
+                    e.vars.push(("OLDPWD".into(), shown(&e.here)));
+                    e.vars.push(("PWD".into(), shown(&to)));
+                    e.here = to;
+                }
+                let to = went(&here, &vars);
                 vars.push(("OLDPWD".into(), shown(&here)));
                 vars.push(("PWD".into(), shown(&to)));
                 inside = held(&to);
@@ -1212,7 +1311,8 @@ fn writes(
                     })
                 }) => {}
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
-                if let Some((reason, focus)) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1, env)) {
+                let exported = exported.as_ref().map(Exported::child);
+                if let Some((reason, focus)) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1, env, exported)) {
                     return Some((reason, focus.or_else(source)));
                 }
             }
@@ -1690,6 +1790,20 @@ fn option_value<'a>(rest: &[&'a str], option: &str) -> Option<&'a str> {
         }
     }
     value
+}
+
+/// The variables and cargo's option that say where a build writes.
+const BUILD_PLACES: [&str; 4] = ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR", "TMPDIR", "--target-dir"];
+
+/// Whether the shell's own `name` sets the variables its words name.
+fn sets_variables(name: &str) -> bool {
+    matches!(name, "export" | "declare" | "typeset" | "readonly" | "local")
+}
+
+/// A command's words `args` past the shell's keywords before it (`do`, `!`).
+fn past_keywords<'a, 'b>(args: &'a [&'b str]) -> &'a [&'b str] {
+    let keyword = |w: &&str| matches!(*w, "do" | "then" | "else" | "elif" | "if" | "while" | "until" | "time" | "{" | "!");
+    &args[args.iter().take_while(|w| keyword(w)).count()..]
 }
 
 /// Where member tree `own`'s builds of collab's main copy go with the
