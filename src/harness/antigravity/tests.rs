@@ -33,7 +33,9 @@ fn rule_call(cwd: &Path, tool: &str, args: Value) -> Value {
 
 #[test]
 fn an_antigravity_member_s_brief_names_only_what_it_can_call() {
-    let b = crate::runtime::mcp::tests::check_workflow(brief, "eeb9aa6de2bbd9a88dd67dd7cf383a2390a51a540cee6a334e16f99d8aefdacb");
+    use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
+    check_workflow(|name| brief(name, false), "eeb9aa6de2bbd9a88dd67dd7cf383a2390a51a540cee6a334e16f99d8aefdacb");
+    let b = check_managed_workflow(|name| brief(name, true), "4e992bea60f7bceeca29342b46e5fb5bdaddf773310e0e6ca401e7c56792e3f7");
     for gone in ["EnterPlanMode", "ExitPlanMode", "Edit and Write", "Claude Code agents", "move_lines", "COLLAB_TOOLS", "call `wait`"] {
         assert!(!b.contains(gone), "{gone}");
     }
@@ -484,6 +486,7 @@ fn antigravity_fake_agent() {
     assert_eq!(p["mcpServers"][0]["args"][4] == "--compare-shots", !load);
     let system = p["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap();
     assert!(system.ends_with("Fixture member place.") && system.contains("Change files with edit_file and write_file,"));
+    assert_eq!(system.contains(crate::runtime::mcp::PERSONAL_COMMAND), !load);
     let cwd = Path::new(p["cwd"].as_str().unwrap());
     let workspace = Path::new(p["additionalDirectories"][0].as_str().unwrap());
     let receipt = workspace.parent().unwrap();

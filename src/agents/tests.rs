@@ -395,7 +395,7 @@ fn a_side_question_forks_the_members_session_with_no_tools() {
     // the brief whole in the system prompt, not cut at 4096 as the
     // server's instructions are
     let system = &args[args.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
-    assert!(system.starts_with(&claude::brief("ann")) && system.contains("collab: the user is @robin"), "{system}");
+    assert!(system.starts_with(&claude::brief("ann", false)) && system.contains("collab: the user is @robin"), "{system}");
     // whose server joins nothing: the member's slot, tasks and reviews stay
     let mcp = &args[args.iter().position(|x| x == "--mcp-config").unwrap() + 1];
     assert!(mcp.contains(r#""--btw""#) && !mcp.contains("--managed"), "{mcp}");
@@ -517,9 +517,11 @@ fn members_start_with_the_commands_they_did_before_the_split() {
     let exe = crate::platform::paths::exe().unwrap().to_string_lossy().into_owned();
     // Check the exact brief in each command without storing it three times.
     // claude::tests pins its bytes for this member.
-    let brief = claude::brief("ann");
+    let new_brief = claude::brief("ann", true);
+    let old_brief = claude::brief("ann", false);
     let shown = |cmd: &Command| {
-        let mut args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().replace(&exe, "<exe>").replace(&brief, "<brief>")).collect();
+        let mut args: Vec<String> =
+            cmd.get_args().map(|s| s.to_string_lossy().replace(&exe, "<exe>").replace(&new_brief, "<brief>").replace(&old_brief, "<brief>")).collect();
         if let Some(i) = args.iter().position(|s| s == "--tools") {
             args.drain(i..i + 2);
         }

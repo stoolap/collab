@@ -10,11 +10,54 @@ use crate::harness::{Harness, Turn};
 
 #[test]
 fn the_brief_names_the_edit_and_plan_tools() {
-    let b = crate::runtime::mcp::tests::check_workflow(brief, "30f201e37b5b2fa263af1b43f538cef3c5316a3398cfbc7c4b38814d63564aed");
+    use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
+    check_workflow(|name| brief(name).replace(crate::runtime::mcp::PERSONAL_COMMAND, ""), "30f201e37b5b2fa263af1b43f538cef3c5316a3398cfbc7c4b38814d63564aed");
+    let b = check_managed_workflow(brief, "69bd704c830acdbf96bf8f917066286b2f12fcf14f0fdfe61db0797e26a240a3");
     assert!(b.contains("Change files with apply_patch,") && b.contains("call `plan_mode`"));
     assert!(b.contains("long test run with run_in_background, as a plain command. Do not send its output to /dev/null or a pipe"));
     assert!(b.contains("several coding agents") && !b.contains("Codex"));
     assert!(b.contains("end your turn: collab sends you"));
+}
+
+#[test]
+fn a_session_saved_before_personal_commands_keeps_its_request_prefix() {
+    use super::super::turn::tests::{answer, server_on};
+    const SESSION: &str = "before-personal-commands";
+    const PRIOR: &str = r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"Check the tests."}]}"#;
+    let fresh = brief("ann");
+    let legacy = fresh.replace(crate::runtime::mcp::PERSONAL_COMMAND, "");
+    let specs = tools(true, false);
+    let request = |available: &str| {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        store.prompt_set(SESSION, &legacy, Some(specs.get())).unwrap();
+        let items = [RawValue::from_string(PRIOR.into()).unwrap()];
+        store.items_add(SESSION, &items).unwrap();
+        let (instructions, kept, _) = prompt(&store, SESSION, &items, || (available.into(), specs.clone())).unwrap();
+        assert_eq!(instructions, legacy);
+        assert_eq!(kept.get(), specs.get());
+        let (url, got) = server_on(vec![Some(answer("on it"))], true);
+        let (mut member, events, _dir, go) = member_on_session(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), SESSION);
+        drop(go);
+        member.send("Do the next step.", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        got.lock().unwrap()[0]["_raw"].as_str().unwrap().to_owned()
+    };
+    let before = request(&legacy);
+    let after = request(&fresh);
+    assert_eq!(before, after, "the first request after resume changed");
+    // Count the saved instructions and history as the eligible prefix. The
+    // fake server proves byte reuse, not a provider's cache hit or token count.
+    let body: std::collections::HashMap<String, &RawValue> = serde_json::from_str(&after).unwrap();
+    assert_eq!(body["prompt_cache_key"].get(), format!("\"{SESSION}\""));
+    assert_eq!(body["tools"].get(), specs.get());
+    let input: Vec<&RawValue> = serde_json::from_str(body["input"].get()).unwrap();
+    assert_eq!(input.len(), 3);
+    assert_eq!(input[1].get(), PRIOR);
+    let eligible = input[0].get().len() + input[1].get().len();
+    let total: usize = input.iter().map(|item| item.get().len()).sum();
+    eprintln!("Before and after: {eligible}/{total} input item bytes ({:.2}%) can reuse the prefix", 100.0 * eligible as f64 / total as f64);
 }
 
 /// The first request of a new member, as collab sends it: its bytes stay

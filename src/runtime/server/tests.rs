@@ -1587,6 +1587,25 @@ fn a_query_reads_the_refusals_kept_since_the_last() {
     assert_eq!(text, "member | provider | rule | sample\nbob | claude | in-place | sed -i s/a/b/ f");
 }
 
+#[test]
+fn a_member_outside_the_shell_audience_can_query_the_result() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
+    hub.shell_result("user", "One line of output", true).unwrap();
+    let stop = AtomicBool::new(false);
+    let (text, err) = bob.call("read", None, "c1", &stop);
+    assert!(!err && !text.contains("One line of output"), "{text}");
+    let sql = RawValue::from_string(r#"{"sql":"SELECT body FROM messages WHERE kind = 'shell'"}"#.into()).unwrap();
+    let (text, err) = bob.call("query", Some(&sql), "c2", &stop);
+    assert!(!err, "{text}");
+    assert_eq!(text, "body\nOne line of output");
+}
+
 /// What a wake read before its program wrote it is not the connection's
 /// read: a read of its own after the write failed has the messages, and a
 /// leave while a write waits does not store them.

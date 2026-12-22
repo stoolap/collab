@@ -153,14 +153,13 @@ const TOOL_SETS: [(&str, &str); 6] = [
 
 /// The tool set `l`'s conversation began with: none before the ask tool,
 /// else its suffix and server flag; a new conversation takes the newest.
-fn tool_set(l: &Launch) -> Option<(&'static str, &'static str)> {
+fn tool_set(l: &Launch, kept: &str) -> Option<(&'static str, &'static str)> {
     if l.origin.is_some() {
         return None;
     }
     if l.session.is_none() {
         return TOOL_SETS.last().copied();
     }
-    let kept = std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()?;
     TOOL_SETS.into_iter().find(|(suffix, _)| kept.ends_with(suffix))
 }
 
@@ -174,7 +173,7 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
     }
 }
 
-pub(crate) fn brief(name: &str) -> String {
+pub(crate) fn brief(name: &str, personal_command: bool) -> String {
     use crate::runtime::mcp::{Brief, Idle, JOINED};
     // its background jobs show the user a progress readout, as a native
     // member's do (native::prompt::brief)
@@ -182,7 +181,7 @@ pub(crate) fn brief(name: &str) -> String {
 starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. Start a CI watch or a long \
 test run in the background as a plain command. Do not send its output to /dev/null or a pipe: collab shows the \
 user its progress from that output. ";
-    Brief { moves: true, idle: Idle::EndTurn(CLAUDE_CODE), ..JOINED }.render(name)
+    Brief { moves: true, idle: Idle::EndTurn(CLAUDE_CODE), ..JOINED }.render(name, personal_command)
 }
 
 /// Claude Code as member `l` runs: its collab server, the group's hook,
@@ -193,7 +192,8 @@ user its progress from that output. ";
 /// tool list, not its model, effort or what is only shown.
 pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, Option<Blocked>)> {
     let exe = crate::platform::run::get().cli()?;
-    let set = tool_set(l);
+    let kept = l.session.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
+    let set = tool_set(l, &kept);
     let questions = set.is_some();
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!(server)];
     if let Some((_, flag)) = set {
@@ -222,7 +222,8 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
     // the brief in the system prompt, where nothing cuts it, and not in
     // the server's instructions, which Claude Code cuts at 4096 chars
     // (16 KB came whole)
-    let system = format!("{}\n\n{}", brief(l.name), l.place);
+    let personal_command = (l.session.is_none() && l.origin.is_none() && server != "--btw") || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
+    let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
     let asked = std::env::var("COLLAB_TOOLS").ok();
     let tools = tools(asked.as_deref());
     let fresh_tools;
@@ -1864,6 +1865,7 @@ mod tests {
             let arg = cmd.get_args().skip_while(|a| *a != "--mcp-config").nth(1).unwrap();
             serde_json::from_str::<Value>(arg.to_str().unwrap()).unwrap()["mcpServers"]["collab"]["args"].clone()
         };
+        let system = |cmd: &Command| cmd.get_args().skip_while(|a| *a != "--append-system-prompt").nth(1).unwrap().to_str().unwrap().to_owned();
         let (fresh, prompt, _) = member(&l).unwrap();
         assert_eq!(&mcp_args(&fresh).as_array().unwrap()[3..5], ["--managed", "--hold-reply"]);
         assert!(contains(&fresh, "--disallowedTools") && contains(&fresh, "AskUserQuestion") && contains(&fresh, "plan"));
@@ -1872,6 +1874,9 @@ mod tests {
         l.session = Some("old");
         l.mode = "auto";
         let (old, _, _) = member(&l).unwrap();
+        let rule = crate::runtime::mcp::PERSONAL_COMMAND;
+        assert!(system(&fresh).contains(rule));
+        assert_eq!(system(&old), system(&fresh).replace(rule, ""));
         for launched in [&fresh, &old] {
             assert!(launched.get_envs().any(|(key, value)| key == "COLLAB_MEMBER" && value.is_some_and(|value| value == "alice")));
         }
@@ -1894,6 +1899,8 @@ mod tests {
         assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--hold-reply"]);
         assert!(contains(&resumed, "--resume") && contains(&resumed, "new") && contains(&resumed, "--disallowedTools"));
         assert_eq!(same, prompt);
+        assert_eq!(system(&resumed), system(&fresh));
+        assert_eq!(system(&command(&l, "--btw").unwrap().0), system(&fresh));
         crate::runtime::worktree::rename_tree(&paths, "alice", "newname").unwrap();
         l.name = "newname";
         assert_eq!(mcp_args(&member(&l).unwrap().0)[4], "--hold-reply");
@@ -1912,6 +1919,12 @@ mod tests {
             assert!(contains(&older, "--disallowedTools"));
             assert_eq!(same, before);
         }
+        let before = prompt.replace(rule, "");
+        std::fs::write(prompt_file(&paths, "alice"), &before).unwrap();
+        let (resumed, same, _) = member(&l).unwrap();
+        assert_eq!(same, before);
+        assert_eq!(system(&resumed), system(&old));
+        assert_eq!(mcp_args(&resumed), mcp_args(&fresh));
     }
 
     /// The keys of a tree's sources, one hex string each.
@@ -2073,7 +2086,9 @@ mod tests {
 
     #[test]
     fn the_brief_names_the_default_edit_and_plan_tools() {
-        let b = crate::runtime::mcp::tests::check_workflow(brief, "aef6b5cc30e0d6fc21f1dd7b3e258b068e26a7533f69354c3af2c784392541d9");
+        use crate::runtime::mcp::tests::{check_managed_workflow, check_workflow};
+        check_workflow(|name| brief(name, false), "aef6b5cc30e0d6fc21f1dd7b3e258b068e26a7533f69354c3af2c784392541d9");
+        let b = check_managed_workflow(|name| brief(name, true), "5236d1b4577eca1de12591e0b2334e268cf37a7c4640a43d7fa8d059646d63ee");
         for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
             assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
         }

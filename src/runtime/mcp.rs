@@ -99,6 +99,14 @@ pub const SERVER_INFO: &str = concat!(r#"{"name":"collab","version":""#, env!("C
 /// rest is cut to "… [truncated]" (measured on this brief).
 pub const INSTRUCTIONS_MAX: usize = 4096;
 
+/// New managed conversations only. Leave the joined instructions and the
+/// prompt of a conversation that began without this rule unchanged.
+pub(crate) const PERSONAL_COMMAND: &str = "\n- If only the user can run a command (it needs their password, their account or a system-wide install), \
+put it in a code block that holds only one line starting with `$ `. Say what the command does in one sentence. \
+The user can paste the line into collab to run it. The command gets no input except a password window. \
+Give a form that asks no other question. The result wakes no member. The advisor receives it with its next message, \
+or all members do if no advisor runs. If you do not receive it, use `query` on `messages` with `kind = 'shell'`.";
+
 /// The parts of the brief that depend on the member's tools.
 pub(crate) struct Brief<'a> {
     pub agents: &'static str,
@@ -127,13 +135,14 @@ collab posts it, a member reviews it, the user approves it, and collab takes you
 
 /// The brief of member `name` that joined on its own.
 pub fn joined_brief(name: &str) -> String {
-    JOINED.render(name)
+    JOINED.render(name, false)
 }
 
 impl Brief<'_> {
-    pub(crate) fn render(self, name: &str) -> String {
+    pub(crate) fn render(self, name: &str, personal_command: bool) -> String {
         let Self { agents, plan, edits, moves, idle } = self;
         let moves = if moves { " Move a block of lines with `move_lines`: collab moves the bytes, you do not write them again." } else { "" };
+        let shell = if personal_command { PERSONAL_COMMAND } else { "" };
         // collab holds the `task` of a member it runs until its plan's
         // approval; a member that joined on its own keeps the short line,
         // under Claude Code's cut
@@ -187,7 +196,7 @@ and identifiers stay as the project has them.
 - Only mentions wake an idle member: write @name (or @all) for who must act, and no one else.
 - Your work done and nothing on the board for you: if a standing decision the user keeps \
 is a goal, add the next step toward it with `task` and claim it, and invent no other work. With \
-no goal kept (a rule is not one), end your turn.
+no goal kept (a rule is not one), end your turn.{shell}
 - A pull request you open names no member nor collab (more in `done`'s pr).
 - When you see nothing worth doing, or are blocked on someone, {idle}{tools}{later}"
         )
@@ -376,13 +385,29 @@ pub(crate) mod tests {
         brief
     }
 
+    pub(crate) fn check_managed_workflow(render: fn(&str) -> String, sha256: &str) -> String {
+        let brief = check_workflow(render, sha256);
+        for rule in [
+            "only the user can run a command",
+            "a code block that holds only one line starting with `$ `",
+            "Say what the command does in one sentence.",
+            "The command gets no input except a password window.",
+            "The result wakes no member.",
+            "The advisor receives it with its next message, or all members do if no advisor runs.",
+            &format!("use `query` on `messages` with `kind = '{}'`", crate::store::SHELL),
+        ] {
+            assert!(brief.contains(rule), "missing: {rule}");
+        }
+        brief
+    }
+
     #[test]
     fn a_member_that_joined_on_its_own_calls_wait() {
         let brief = check_workflow(joined_brief, "b017381b013770d285549d355d2db0152e11111fc08307819f47532a3c84289f");
         for kept in ["Edit and Write", "EnterPlanMode", "ExitPlanMode", "call `wait`"] {
             assert!(brief.contains(kept), "{kept}");
         }
-        for gone in ["COLLAB_TOOLS", "move_lines", "plan_mode", "end your turn: collab sends you"] {
+        for gone in ["COLLAB_TOOLS", "move_lines", "plan_mode", "end your turn: collab sends you", PERSONAL_COMMAND] {
             assert!(!brief.contains(gone), "{gone}");
         }
         // collab does not see its plan: the short line, under Claude Code's cut

@@ -128,6 +128,9 @@ command in your terminal. On Linux and macOS, Collab asks you when `sudo`,
 `ssh` or `git` in the command needs a password; in a script, write
 `sudo -A`. Members' commands cannot ask.
 
+When only you can run a command, members in new managed conversations give
+it as a single `$ ` line in a code block that you can paste into collab.
+
 The advisor reads the command, how it ended and up to 4 KiB of its output
 with its next message; with no advisor running, every member does. The
 result wakes no one. It stays in the group's history, where any member can

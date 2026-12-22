@@ -115,10 +115,11 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let data = l.paths.data.canonicalize()?;
     let fixed_plan = l.hub.is_some_and(|hub| hub.fixed_acp_plan());
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
-    let system = format!("{}\n\n{}", brief(l.name), l.place);
     const TASK_EDITS: &str = "\ncollab tool set: task edits";
     const COMPARE_SHOTS: &str = "\ncollab tool set: task edits compare shots";
     let kept = previous.and_then(|_| std::fs::read_to_string(prompt_file(l.paths, l.name)).ok()).unwrap_or_default();
+    let personal_command = previous.is_none() || kept.contains(crate::runtime::mcp::PERSONAL_COMMAND);
+    let system = format!("{}\n\n{}", brief(l.name, personal_command), l.place);
     let compare_shots = previous.is_none() || kept.ends_with(COMPARE_SHOTS);
     let task_edits = kept.ends_with(TASK_EDITS);
     let mut args = vec![json!("mcp"), json!("--as"), json!(l.name), json!("--acp")];
@@ -223,7 +224,7 @@ pub(crate) const PLAN_TURN: &str =
 
 /// The brief as member `name` reads it: Antigravity's own edit tools and
 /// plan submission. Its hook refuses `move_lines`.
-fn brief(name: &str) -> String {
+fn brief(name: &str, personal_command: bool) -> String {
     use crate::runtime::mcp::{Brief, Idle};
     Brief {
         agents: "several coding agents",
@@ -233,7 +234,7 @@ Submit the plan with `post` kind `plan`. End your turn and wait for the user's a
         moves: false,
         idle: Idle::EndTurn(""),
     }
-    .render(name)
+    .render(name, personal_command)
 }
 
 fn tokens(usage: &Value) -> [u64; 4] {

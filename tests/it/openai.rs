@@ -330,6 +330,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(said[1].contains(r#"Reply with PONG.""#) && !said[1].contains("Standing decisions"), "{said:?}");
     let told = instructions(&first);
     assert!(!told.contains("no sed in the worktree"));
+    assert!(told.contains("a code block that holds only one line starting with `$ `"));
     assert!(told.ends_with(r#"CLAUDE.md):\n\nFake user rule."}]}"#), "{told}");
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));

@@ -62,7 +62,7 @@ user approves it, and collab takes you out of plan mode.",
         moves: true,
         idle: Idle::EndTurn(JOBS),
     }
-    .render(name)
+    .render(name, true)
 }
 
 /// How a native member runs a long command: as Claude Code's brief says it.
