@@ -36,7 +36,7 @@ import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
-import { verifyTasksPanel } from "./tasks-browser.mjs";
+import { verifyTaskProgress, verifyTasksPanel } from "./tasks-browser.mjs";
 import { verifyBackgroundDetail } from "./background-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 import { verifyToolCopy } from "./tool-copy-browser.mjs";
@@ -286,6 +286,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
+    if (run("layout")) await verifyTaskProgress(ctx, gestures);
     if (run("styles")) await verifyInboxSearchKeys(ctx, gestures);
     if (run("layout")) await verifySignalCards(ctx, gestures);
     if (run("layout") || run("files")) await verifyProjectFiles(ctx, gestures);

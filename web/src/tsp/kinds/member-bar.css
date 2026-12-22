@@ -165,6 +165,10 @@
 .cb-member-edge-mark i::before { content: ""; position: absolute; inset: 0; background: var(--member-ink); }
 .cb-member-bar > :is(.cb-checklist, .cb-member-task) { grid-column: 3; }
 .cb-member-bar > .cb-checklist { position: static; }
+.cb-member-bar > .cb-checklist:has(.cb-member-task-bars[data-grouped]) {
+  /* Keep the count on the right when the segments need part of the empty middle column. */
+  justify-self: end; inline-size: 100%; min-inline-size: min-content;
+}
 .cb-member-bar .cb-member-task {
   display: flex; align-items: center; gap: var(--theme-space-6); inline-size: 100%; min-inline-size: 0;
   padding: var(--theme-space-4) var(--theme-space-8); white-space: nowrap; color: var(--theme-muted);
@@ -177,6 +181,8 @@
 .cb-member-task .n { flex: none; font-variant-numeric: var(--theme-numbers); }
 .cb-member-task-bars { display: flex; flex: 1; min-width: 0; gap: var(--theme-space-2); overflow: hidden; }
 .cb-member-task-bars i { flex: 1 1 0; height: var(--theme-space-3); border-radius: var(--theme-radius-round); background: var(--theme-border); }
+.cb-member-task-bars[data-grouped] { min-width: var(--theme-space-24); }
+.cb-member-task-bars[data-grouped] i { min-width: 2px; }
 .cb-member-task-bars i[data-state="done"] { background: var(--theme-success); }
 .cb-member-task-bars i[data-state="active"] { background: var(--theme-accent); }
 .cb-member-bar .cb-member-checklist {

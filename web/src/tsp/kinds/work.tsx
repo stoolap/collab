@@ -10,6 +10,7 @@ import { useClipboard } from "./clipboard";
 import { HiddenDiff } from "./diff";
 import { FileLink } from "./file-link";
 import { markdownBlocks } from "./markdown";
+import { ProgressBars } from "./progress-bars";
 import { ReviewCapsule } from "./review";
 import { useSecondClock } from "./second-clock";
 import { spans } from "./text";
@@ -513,8 +514,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     onPointerLeave={top ? () => { hoverEnd.current = window.setTimeout(() => setHoverTarget(null), 160); } : undefined}>
     {anchored ? <><button ref={pill} className={top ? "cb-member-task" : "cb-ck-pill"} type="button" aria-expanded={open}
       aria-label={top ? `Tasks, ${completed}/${tasks.length}` : undefined} {...hud}>
-      {top ? <><Icon name="list-checks" /><span className="cb-member-task-bars" aria-hidden="true">{tasks.map(item =>
-        <i key={text(item.id)} data-state={text(item.status)} />)}</span></> : <><Ring done={done} total={items.length} />
+      {top ? <><Icon name="list-checks" /><ProgressBars states={tasks.map(item => text(item.status))} /></> : <><Ring done={done} total={items.length} />
         <span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span></>}
       <span className="n">{completed}/{top ? tasks.length : items.length}</span></button>
       {/* Paint the list outside the dock's clip. */}

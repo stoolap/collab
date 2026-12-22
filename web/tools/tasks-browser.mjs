@@ -1,6 +1,68 @@
 import assert from "node:assert/strict";
 import { visibleContrast } from "./theme-browser.mjs";
 
+export async function verifyTaskProgress({ evaluate, send, capture, shots }, { clickKind }) {
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  const measure = selector => evaluate(`(() => {
+    const button = ${root}.querySelector(${JSON.stringify(selector)});
+    const bar = button.querySelector('.cb-member-task-bars'), edge = bar.getBoundingClientRect();
+    return { label: button.textContent.trim(), width: edge.width, parts: [...bar.children].map(part => {
+      const { left, right } = part.getBoundingClientRect();
+      return [part.dataset.state, Math.max(0, Math.min(edge.right, right) - left)];
+    }) };
+  })()`);
+  const results = [];
+  try {
+    for (const [width, done, active, pending] of [[1440, 10, 0, 1], [1440, 70, 3, 14], [390, 70, 3, 14],
+      [1440, 0, 0, 1], [1440, 20, 1, 3], [1440, 20, 1, 4], [1440, 298, 1, 1]]) {
+      await viewport(width);
+      const items = [...Array(pending).fill("pending"), ...Array(active).fill("active"), ...Array(done).fill("done")]
+        .map((status, i) => ({ id: String(i + 1), text: `Task ${i + 1}`, status }));
+      const records = [{ dir: "out", verb: "o", body: { id: "s", mode: "inline" } },
+        { dir: "out", verb: "f", body: { sf: "s", s: 1, ops: [
+          ["add", "main", "s", null, { id: "main", k: "col", c: [{ id: "main.jobs", k: "background-jobs", p: { states: "p".repeat(12) + "r".repeat(16) + "ff" } }] }],
+          ["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "bar", k: "col", p: { role: "collab.member-bar" }, c: [
+            { id: "bar.tasks", k: "checklist", p: { mode: "topbar", taskLinks: true, phases: [{ id: "tasks", items }] } },
+          ] }] }],
+        ] } }];
+      await evaluate(`drawKind(${JSON.stringify(records)}, false, 0, { reader: true, liveMemberBar: true })`);
+      // Give the task column the room it has when the reader is beside a panel.
+      if (width === 1440) await evaluate(`${root}.querySelector('.cb-reader').style.setProperty('--cb-reader-left', '240px')`);
+      const total = items.length;
+      const actual = await measure(".cb-member-task");
+      const visible = actual.parts.filter(([, px]) => px > 0);
+      const painted = visible.reduce((sum, [, px]) => sum + px, 0);
+      console.log(`Chromium: ${width}px, ${done}/${total}: ${actual.width.toFixed(2)}px slot, ${visible.length}/${actual.parts.length} visible, ${painted.toFixed(2)}px painted`);
+      if (shots && [11, 87].includes(total)) await capture(`task-progress-${total}-${width}-light`, { x: 0, y: 0, width, height: 150, scale: 1 });
+      if (total === 87 && width === 1440) {
+        await clickKind(".cb-member-task");
+        assert.equal(await evaluate(`${root}.querySelectorAll('.cb-member-checklist .cb-ck-item').length`), total);
+      }
+      results.push({ actual, total, width, done, active, pending });
+    }
+    const jobs = await measure(".cb-background-mark");
+    console.log(`Chromium: 30 jobs: ${jobs.parts.filter(([, px]) => px > 0).map(([state, px]) => `${state} ${px.toFixed(2)}px`).join(', ')}`);
+    for (const { actual, total, width, done, active, pending } of results) {
+      const at = `${total} tasks at ${width}px`;
+      const states = [["done", done], ["active", active], ["pending", pending]].filter(([, count]) => count);
+      assert.equal(actual.label, `${done}/${total}`, at);
+      assert.deepEqual(actual.parts.map(([state]) => state), states.flatMap(([state, count]) => Array(total <= 24 ? count : 1).fill(state)), at);
+      assert.ok(actual.parts.every(([, px]) => px >= (total > 24 ? 1.99 : Number.EPSILON)), at);
+      if (total === 87) {
+        const painted = actual.parts.reduce((sum, [, px]) => sum + px, 0);
+        assert.ok(Math.abs(actual.parts[0][1] - painted * 70 / 87) <= 2, `${at}: ${JSON.stringify(actual.parts)}`);
+        console.log(`Chromium: ${at}: ${actual.parts.map(([state, px]) => `${state} ${px.toFixed(2)}px`).join(', ')}`);
+      }
+    }
+    assert.equal(jobs.label, "30 background · 2 failed");
+    assert.deepEqual(jobs.parts.map(([state]) => state), ["done", "active", "failed"]);
+    assert.ok(jobs.parts.every(([, px]) => px >= 1.99));
+  } finally {
+    await viewport(1000);
+  }
+}
+
 export async function verifyTasksPanel({ evaluate, send, capture, shots }, { clickKind, harness }) {
   const sf = "tasks", layer = "layer", sheet = `${layer}.board`, panel = `${sheet}.tasks`;
   const at = Math.floor(Date.now() / 1000) - 1200;

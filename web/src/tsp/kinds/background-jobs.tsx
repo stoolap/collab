@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { classes, localButton, text, type NodeView } from "../common";
 import { opener, returnFocus } from "../input/return-focus";
 import { useStore } from "../view";
+import { ProgressBars } from "./progress-bars";
 import { Icon } from "./symbols";
 
 const closeDelay = 160;
@@ -122,16 +123,16 @@ export function BackgroundJobs({ node, attrs, children, canAct, emit }: NodeView
     };
   }, [surface]);
   let failed = 0;
-  const bars = Array.from(segments, (state, i) => {
+  const bars = Array.from(segments, state => {
     if (state === "f") failed++;
-    return <i key={i} data-state={states[state as keyof typeof states]} />;
+    return states[state as keyof typeof states];
   });
   return <div {...attrs}>
     <button ref={button} className="cb-background-mark" type="button"
       aria-expanded={!!open} aria-controls={open ? popupId : undefined}
       onPointerEnter={event => { enter(); if (event.pointerType === "mouse" && !mode.current) change("hover"); }}
       onPointerLeave={depart} {...localButton(() => change(mode.current === "pinned" ? null : "pinned"))}>
-      <Icon name="list-checks" /><span className="cb-member-task-bars" aria-hidden="true">{bars}</span>
+      <Icon name="list-checks" /><ProgressBars states={bars} />
       <span>{segments.length} background{failed > 0 && <span className="cb-background-failure-label"> · <span className="cb-background-failures">{failed} failed</span></span>}</span>
     </button>
     {surface && createPortal(<div ref={popup} id={popupId} className="cb-checklist cb-ck-pop cb-background-pop" role="group" aria-label="Background jobs"
