@@ -264,7 +264,13 @@ mod tests {
         for (version, bytes, valid) in [("1.0.0", PACKAGE, true), ("1.0.0", &b"damaged"[..], false), ("2.0.0", PACKAGE, false)] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let origin = format!("http://{}", listener.local_addr().unwrap());
-            let manifest = serde_json::json!({ "version": version, "url": format!("{origin}/package"), "signature": SIGNATURE }).to_string();
+            // A release's latest.json names one package for each platform.
+            let os = if cfg!(target_os = "macos") { "darwin" } else { std::env::consts::OS };
+            let manifest = serde_json::json!({ "version": version, "platforms": {
+                format!("{os}-{}", std::env::consts::ARCH): { "url": format!("{origin}/package"), "signature": SIGNATURE },
+                "other-platform": { "url": format!("{origin}/other"), "signature": "" },
+            } })
+            .to_string();
             let server = std::thread::spawn(move || {
                 for (path, body) in [("/update", manifest.as_bytes()), ("/package", bytes)] {
                     let (mut socket, _) = listener.accept().unwrap();

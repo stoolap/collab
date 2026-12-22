@@ -48,6 +48,17 @@ PATH="$PWD/desktop/target/bundler/node_modules/.bin:$PATH" sh desktop/package-ma
 
 The result is `desktop/target/macos/release/bundle/macos/Collab.app`. It has an ad hoc signature for local use, not a distribution signature or notarization ticket. The bundle contains `Contents/MacOS/collab-desktop` and its private `Contents/MacOS/collab` CLI. Its icon, `Contents/Resources/Collab.icns`, is drawn from the Collab logo on Apple's 1024 px grid: an 824 px tile with a clear margin. The script takes it from the build script output of the same `cargo build`. To open a specific project and see startup errors, run `Collab.app/Contents/MacOS/collab-desktop PROJECT` from the bundle's parent directory.
 
+### macOS release package
+
+`--release` builds `Collab.app` with the updater turned on, a `.dmg` for the first installation, and `Collab.app.tar.gz` with its `.sig` for updates. The update address and public key are in `desktop/updater.conf.json`. The script stops before the build while the key is empty. It takes the Developer ID identity, the Apple notary account and the update key from Tauri's environment variables: `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Set `APPLE_CERTIFICATE` and `APPLE_CERTIFICATE_PASSWORD` when the certificate is not in the keychain.
+
+```sh
+sh desktop/package-macos.sh --release &&
+sh desktop/verify-macos.sh VERSION "$APPLE_TEAM_ID"
+```
+
+`verify-macos.sh` checks that the app, its CLI, the `.dmg` and the updater package hold the same version, that the update signature matches the public key and that version, and that both binaries have the team's Developer ID signature, the hardened runtime and a notarization ticket.
+
 ## Windows native build
 
 Use the native Rust MSVC toolchain, the Windows SDK, Node.js 22.12+, 24.x, or 26 and later, and npm on `PATH`. `ring` also needs LLVM's `clang` on `PATH` when building for Windows ARM64.

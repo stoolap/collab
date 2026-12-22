@@ -21,6 +21,13 @@ fn the_desktop_and_cli_use_the_same_collab_and_shared_dependency_versions() {
 }
 
 #[test]
+fn the_desktop_updates_from_the_cli_repository() {
+    let config: serde_json::Value = serde_json::from_str(include_str!("../updater.conf.json")).unwrap();
+    let latest = format!("{}/releases/latest/download/latest.json", collab::update::REPO);
+    assert_eq!(config["plugins"]["updater"]["endpoints"], serde_json::json!([latest]));
+}
+
+#[test]
 fn tauri_javascript_and_rust_use_the_same_minor_version() {
     let js: serde_json::Value = serde_json::from_str(include_str!("../../web/package-lock.json")).unwrap();
     let js_version = js["packages"]["node_modules/@tauri-apps/api"]["version"].as_str().unwrap();

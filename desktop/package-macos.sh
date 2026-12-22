@@ -1,15 +1,44 @@
 #!/bin/sh
-# Build a local .app without a signing certificate or notarization.
+# Build a local .app with an ad hoc signature, or with --release the signed app, its .dmg and its updater package.
 set -eu
-[ "$#" -eq 0 ] || { echo 'Usage: sh desktop/package-macos.sh' >&2; exit 2; }
-[ "$(uname -s)" = Darwin ] || { echo 'Run this command on macOS.' >&2; exit 1; }
-[ "$(tauri --version)" = 'tauri-cli 2.12.6' ] || { echo 'Install @tauri-apps/cli 2.12.6 and put tauri on PATH.' >&2; exit 1; }
-cd "$(dirname "$0")"
+usage() { echo 'Usage: sh desktop/package-macos.sh [--release [UPDATER_CONFIG]]' >&2; exit 2; }
+fail() { echo "$1" >&2; exit 1; }
+release=false
+if [ "$#" -gt 0 ]; then
+    [ "$1" = --release ] && [ "$#" -le 2 ] || usage
+    release=true
+fi
+[ "$(uname -s)" = Darwin ] || fail 'Run this command on macOS.'
+[ "$(tauri --version)" = 'tauri-cli 2.12.6' ] || fail 'Install @tauri-apps/cli 2.12.6 and put tauri on PATH.'
+here=$(cd "$(dirname "$0")" && pwd)
+if "$release"; then
+    config=${2:-$here/updater.conf.json}
+    case $config in /*) ;; *) config=$PWD/$config ;; esac
+    node -e '
+const {pubkey, endpoints} = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).plugins.updater;
+if (!pubkey || !endpoints.length) process.exit(1);' "$config" || fail "Add the update public key and address to $config."
+    TAURI_CONFIG=$(cat "$config")
+    export TAURI_CONFIG
+    needed='TAURI_SIGNING_PRIVATE_KEY APPLE_SIGNING_IDENTITY'
+    # The identity "-" makes an ad hoc trial package. verify-macos.sh rejects it for a release.
+    [ "${APPLE_SIGNING_IDENTITY:-}" = - ] || needed="$needed APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID"
+    for name in $needed; do
+        eval "[ -n \"\${$name:-}\" ]" || fail "Set $name."
+    done
+else
+    unset TAURI_CONFIG
+fi
+cd "$here"
 export CARGO_TARGET_DIR="$PWD/target/macos"
+# Build scripts do not need the signing secrets.
+build() {
+    env -u TAURI_SIGNING_PRIVATE_KEY -u TAURI_SIGNING_PRIVATE_KEY_PASSWORD -u APPLE_CERTIFICATE -u APPLE_CERTIFICATE_PASSWORD \
+        -u APPLE_ID -u APPLE_PASSWORD -u APPLE_API_ISSUER -u APPLE_API_KEY -u APPLE_API_KEY_PATH cargo build --release --locked "$@"
+}
 target=$(rustc --print host-tuple)
-cargo build --release --locked --manifest-path ../Cargo.toml --bin collab --features packaged-cli
+build --manifest-path ../Cargo.toml --bin collab --features packaged-cli
 messages="$CARGO_TARGET_DIR/collab-desktop-build.json"
-cargo build --release --locked --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
+build --bin collab-desktop --features packaged --message-format=json-render-diagnostics > "$messages"
 mkdir -p "$CARGO_TARGET_DIR/sidecars"
 install -m 755 "$CARGO_TARGET_DIR/release/collab" "$CARGO_TARGET_DIR/sidecars/collab-$target"
 # The Dock and notifications show the bundle's icon. Take the one this build's script drew, not an older build's.
@@ -18,9 +47,15 @@ const lines = require("fs").readFileSync(process.argv[1], "utf8").split("\n").fi
 const app = lines.find(m => m.reason === "compiler-artifact" && m.target.name === "collab-desktop" && m.executable);
 const build = app && lines.find(m => m.reason === "build-script-executed" && m.package_id === app.package_id);
 if (!build) process.exit(1);
-console.log(build.out_dir);' "$messages") || { echo 'The desktop build reported no build script output.' >&2; exit 1; }
+console.log(build.out_dir);' "$messages") || fail 'The desktop build reported no build script output.'
 # icns keeps a 1024 px image only as 512 pt at 2x. The bundler reads the scale from the @2x name.
 install -m 644 "$out/icon-macos.png" "$CARGO_TARGET_DIR/icon@2x.png"
-unset APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
-unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
-tauri bundle --bundles app --ci --no-binary-patching
+# An older build's packages must not pass for this one's.
+rm -rf "$CARGO_TARGET_DIR/release/bundle"
+if "$release"; then
+    tauri bundle --bundles app,dmg --config "$config" --ci --no-binary-patching
+else
+    unset APPLE_SIGNING_IDENTITY APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
+    unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID APPLE_API_ISSUER APPLE_API_KEY APPLE_API_KEY_PATH
+    tauri bundle --bundles app --ci --no-binary-patching
+fi
