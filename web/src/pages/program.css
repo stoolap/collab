@@ -19,26 +19,127 @@
 /* A notice's preferred width must not move the welcome past the conversation column. */
 .cb-host [data-role="collab.welcome"] { max-inline-size: 100%; }
 
-/* The start screens (setup, first commit, trust) as one centred column. Tern keeps collab.css's layout. */
-.cb-host [data-role="collab.setup"] { font-family: var(--theme-sans); }
-.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] { width: min(26rem, calc(100% - 24px)); }
-.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] > .cb-text { max-width: none; text-align: center; }
-.cb-host [data-role="collab.setup.project"] { color: var(--theme-muted); font-family: var(--theme-mono); overflow-wrap: anywhere; }
-.cb-host [data-role="collab.setup.rows"] { align-self: stretch; }
-.cb-host [data-role="collab.setup.rows"] > .cb-button {
-  align-self: stretch; justify-content: space-between; height: auto; min-height: var(--theme-button-height); text-align: start; white-space: normal;
+/* The start screens (setup, sign-in, first commit, Git identity, trust) are one card. Its lines share
+ * one left edge. A tall card scrolls its body and keeps its actions in view. Tern keeps collab.css's layout. */
+.cb-host .cb-main-content:has(> .cb-main > [data-role="collab.setup"]) { height: 100%; }
+.cb-host .cb-main:has(> [data-role="collab.setup"]) { min-height: 0; }
+/* The card is short: draw it whole. A skipped row cuts a field's focus ring, and WebKit can leave it unpainted. */
+.cb-host [data-role="collab.setup"], .cb-host [data-role="collab.setup"] .cb { content-visibility: visible; }
+/* In a window with a system backdrop, the start card stands in place of the whole surface's card. */
+.cb-host .cb-surface[data-mode="screen"]:has([data-role="collab.setup"]) {
+  margin-inline: 0;
+  background-color: var(--cb-window-frame, var(--page));
+  box-shadow: none;
 }
-/* A form's text starts at the edge, not in the column's centre. The scrolling body would clip a ring drawn outside the field. */
-.cb-host [data-role="collab.setup"] .cb-input {
+.cb-host [data-role="collab.setup"] {
+  --start-inset: var(--theme-space-24);
+  flex: 0 1 auto;
+  /* The surface's own inset counts as part of the 12 px around the card. */
+  width: min(var(--start-width, var(--theme-start-card-width)), calc(100% - var(--theme-space-24) + 2 * var(--cb-pane-inset)));
+  min-height: 0;
+  max-height: 100%;
+  margin: auto;
+  padding-block-end: calc(var(--start-inset) - var(--theme-focus-spread));
+  border-radius: var(--theme-radius-card);
+  background: var(--theme-card-fill);
+  box-shadow: var(--theme-card-line), var(--theme-composer-shadow);
+  font: var(--theme-stream-activity-size)/var(--theme-stream-activity-line) var(--theme-sans);
   text-align: start;
-  &.focused { box-shadow: inset 0 0 0 1px var(--cb-c-accent); }
-  &:not(.focused) .cb-caret { display: none; }
+  &[data-id$=".repository-trust"] { --start-width: var(--theme-start-card-wide); }
 }
-/* The full trust list reads from the left. Its answers stay in view while it scrolls. */
-.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"]:has(> [data-role="collab.trust.place"]) {
-  width: min(38rem, calc(100% - 24px));
-  > .cb-text:not([data-role="collab.setup.title"], [data-role="collab.setup.project"]) { text-align: start; }
-  > [data-role="collab.setup.actions"] { position: sticky; inset-block-end: 0; align-self: stretch; padding-block: var(--theme-space-8); background: var(--page); }
+.cb-host [data-theme="dark"] [data-role="collab.setup"] { box-shadow: var(--theme-card-line), var(--theme-composer-shadow-dark); }
+.cb-host [data-role="collab.setup.brand"] {
+  position: static;
+  flex: none;
+  flex-direction: row;
+  gap: var(--theme-space-8);
+  padding: var(--start-inset) var(--start-inset) var(--theme-space-20);
+  & > [data-role="collab.logo"] { width: var(--theme-start-logo); height: auto; margin: 0; }
+  & > [data-role="collab.word"] { font-size: var(--theme-start-word-size); line-height: var(--theme-compose-line); }
+  & > [data-role="collab.version"] { margin-inline-start: auto; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); opacity: 1; }
+}
+.cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"] {
+  position: static;
+  flex: 0 1 auto;
+  /* Buttons outside an actions row (sign-in) share one row too. */
+  flex-flow: row wrap;
+  align-items: center;
+  gap: 0 var(--theme-space-8);
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  /* Room for a focus ring inside the scrolled box. */
+  padding: 0 var(--start-inset) var(--theme-focus-spread);
+  /* An actions row holds this room itself, so that it can stick to the box's very end. */
+  &:has(> [data-role="collab.setup.actions"]) { padding-block-end: 0; }
+  & > :where(:not(.cb-button)) { flex: 0 0 100%; min-width: 0; margin-block-start: var(--theme-space-6); }
+  & > :where(:first-child) { margin-block-start: 0; }
+  & > .cb-text { max-width: none; text-align: start; }
+  & > .cb-row { justify-content: flex-start; }
+  & > :is([data-role="collab.setup.title"], [data-role="collab.setup.project"]) + :is(.cb-text, [data-role="collab.setup.rows"]) { margin-block-start: var(--theme-space-12); }
+  & > [data-role="collab.setup.title"] { margin-block-start: 0; font-size: var(--theme-start-title-size); line-height: var(--theme-compose-line); }
+  & > [data-role="collab.setup.title"] + [data-role="collab.setup.project"] {
+    margin-block-start: var(--theme-space-2);
+    color: var(--theme-muted); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
+  }
+  & > .cb-button { margin-block-start: var(--theme-space-20); }
+  & > [data-role="collab.setup.note"], & > [data-role="collab.setup.rows"] + .cb-text {
+    margin-block-start: var(--theme-space-12);
+    color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); opacity: 1;
+  }
+}
+/* Actions: one row from the left edge. The last one leaves the screen: quiet, at the row's end. */
+.cb-host [data-role="collab.setup"] [data-role="collab.setup.actions"] {
+  position: sticky;
+  inset-block-end: 0;
+  justify-content: flex-start;
+  gap: var(--theme-space-8);
+  margin-block-start: var(--theme-space-12);
+  padding-block: var(--theme-space-8) var(--theme-focus-spread);
+  background: var(--theme-card-fill);
+}
+.cb-host [data-role="collab.setup"] :is([data-role="collab.setup.actions"], [data-role="collab.brand.body"]) > .cb-button {
+  height: auto; min-height: var(--theme-button-height); padding-block: var(--theme-space-4); text-align: start; white-space: normal;
+  &:last-child { margin-inline-start: auto; color: var(--theme-muted); background: none; }
+  &:last-child:hover { color: var(--theme-text); background: var(--theme-hover-fill); }
+}
+/* The providers: one bordered list. The bar marks the row that Enter opens. */
+.cb-host [data-role="collab.setup.rows"] {
+  gap: 0;
+  & > .cb-button {
+    align-self: stretch; justify-content: space-between; gap: var(--theme-space-12); height: auto; min-height: var(--theme-start-row-height);
+    padding: var(--theme-space-8) var(--theme-space-12); border: var(--theme-panel-divider); border-block-end-width: 0; border-radius: 0;
+    font: inherit; text-align: start; white-space: normal; color: var(--theme-text); background: none;
+    &:hover { background: var(--theme-hover-fill); }
+    &:active { scale: none; }
+    &[data-variant="primary"] { background: var(--theme-hover-fill); box-shadow: inset var(--theme-space-2) 0 0 var(--theme-accent); }
+    &[data-variant="primary"] .cb-kbd { color: var(--theme-muted); }
+  }
+  & > .cb-text + .cb-button { margin-block-start: var(--theme-space-16); border-start-start-radius: var(--theme-inbox-row-radius); border-start-end-radius: var(--theme-inbox-row-radius); }
+  & > .cb-button:not(:has(+ .cb-button)) { border-block-end-width: var(--theme-space-1);border-end-start-radius: var(--theme-inbox-row-radius); border-end-end-radius: var(--theme-inbox-row-radius); }
+  & > .cb-button + .cb-text { margin-block-start: var(--theme-space-12); }
+}
+.cb-host [data-role="collab.setup"] .cb-field {
+  margin-block-start: var(--theme-space-14);
+  & > .cb-field-lbl { font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); font-weight: var(--theme-semibold); }
+  & .cb-input {
+    height: var(--theme-start-field-height); padding-inline: var(--theme-space-10);
+    border: var(--theme-panel-divider); background: none; box-shadow: none; text-align: start;
+    &.focused { border-color: var(--theme-accent); box-shadow: 0 0 0 var(--theme-focus-spread) color-mix(in srgb, var(--theme-accent) 18%, transparent); }
+    &:not(.focused) .cb-caret { display: none; }
+  }
+}
+/* Trust: the summary is a list of lines; the details are commands under their place. */
+.cb-host [data-role="collab.setup"][data-id$=".repository-trust"] {
+  & [data-id*=".body.summary-"] { margin-block-start: 0; padding-block: var(--theme-space-6); border-block-end: var(--theme-panel-divider); }
+  & :not([data-id*=".body.summary-"]) + [data-id*=".body.summary-"] { margin-block-start: var(--theme-space-12); border-block-start: var(--theme-panel-divider); }
+  & [data-id*=".body.summary-"] + :not([data-id*=".body.summary-"], [data-role="collab.setup.actions"]) { margin-block-start: var(--theme-space-12); }
+  & [data-id$=".body.when"] { font-weight: var(--theme-semibold); }
+  & [data-role="collab.trust.place"] { margin-block-start: var(--theme-space-12); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+  & [data-role="collab.trust.place"] + .cb-text { margin-block-start: var(--theme-space-4); font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono); }
+  & [data-role="collab.trust.place"] + .cb-text + [data-id$=".body.decline"] { margin-block-start: var(--theme-space-12); }
+  & [data-role="collab.setup.actions"] { padding-block-start: var(--theme-space-12); border-block-start: var(--theme-panel-divider); }
 }
 
 .cb-picker[data-role="collab.branch"] .cb-picker-fact.c0 { font-family: var(--theme-mono); color: var(--theme-muted); }

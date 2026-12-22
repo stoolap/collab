@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 // Draw the same SDK scenes in both themes, then inspect the role layout, not its CSS text.
 export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
+  await verifyStartCards({ corpus, send, evaluate, capture });
   await verifyStartFields({ corpus, send, evaluate, capture });
   const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "browser-task-diff", "spend"];
   for (const scene of scenes) {
@@ -114,6 +115,57 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
   console.log("Chromium: SDK role layouts at 1100 and 360 pixels in both themes");
 }
 
+// A start screen is one card: one left edge, its width, one filled button at most, and its actions in view.
+async function verifyStartCards({ corpus, send, evaluate, capture }) {
+  const wide = ["trust", "trust-details"];
+  // This page has no live.css; the marked document needs its rule for the window's card.
+  const [backdrop] = readFileSync(new URL("../src/pages/live.css", import.meta.url), "utf8").match(/^:root\[data-window-backdrop\] \{[^}]+\}/m);
+  for (const scene of ["setup", "setup-api-key", "first-commit", "missing-git", "git-identity", ...wide]) {
+    const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+    for (const [width, height] of [[1280, 800], [390, 844], [1280, 420]]) for (const marked of [false, true]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const card = await evaluate(`(async () => {
+        const mark = document.createElement('style');
+        mark.textContent = ${JSON.stringify(marked ? backdrop : "")};
+        document.head.append(mark);
+        document.documentElement.toggleAttribute('data-window-backdrop', ${marked});
+        await window.drawRecording(${JSON.stringify(records)}, null, ${marked});
+        // The page's first scene can still take the new window size.
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const root = document.querySelector('main .tsp-surface').shadowRoot;
+        const setup = root.querySelector('[data-role="collab.setup"]'), body = setup.querySelector('[data-role="collab.brand.body"]');
+        const box = setup.getBoundingClientRect(), style = getComputedStyle(setup), surface = getComputedStyle(root.querySelector('.cb-surface'));
+        const text = node => { const range = document.createRange(); range.selectNodeContents(node); return range.getBoundingClientRect(); };
+        const seen = selector => [...body.querySelectorAll(selector)].find(node => node.checkVisibility());
+        const lefts = {};
+        for (const [name, node, edge] of [["title", seen('[data-role="collab.setup.title"]'), text], ["line", seen(':scope > .cb-text:not([data-role])'), text],
+          ["rows", seen('[data-role="collab.setup.rows"]'), node => node.getBoundingClientRect()], ["field", seen('.cb-input'), node => node.getBoundingClientRect()],
+          ["button", [...body.querySelectorAll('.cb-button')].find(node => !node.closest('[data-role="collab.setup.rows"]')), node => node.getBoundingClientRect()]]) {
+          if (node) lefts[name] = edge(node).left - box.left;
+        }
+        const buttons = [...body.querySelectorAll('.cb-button')].filter(node => !node.closest('[data-role="collab.setup.rows"]'));
+        const inside = rect => rect.left >= box.left && rect.right <= box.right && rect.bottom <= Math.min(box.bottom, innerHeight);
+        // Nothing shows below actions that stick: a tall body scrolls behind them.
+        const actions = body.querySelector('[data-role="collab.setup.actions"]'), scrolls = body.scrollHeight > body.clientHeight;
+        const stuck = !scrolls || !actions || Math.abs(actions.getBoundingClientRect().bottom - body.getBoundingClientRect().bottom) < 0.5;
+        const result = { lefts, stuck, scrolls, width: box.width, whole: box.top >= 0 && box.bottom <= innerHeight, outside: buttons.filter(node => !inside(node.getBoundingClientRect()) || !inside(text(node))).map(node => [node.outerHTML, JSON.stringify(text(node))]),
+          filled: buttons.filter(node => node.dataset.variant === 'primary').length, opaque: !/, 0\\)|transparent/.test(style.backgroundColor),
+          outer: surface.boxShadow !== 'none' || /, 0\\)|transparent/.test(surface.backgroundColor) !== ${marked} };
+        return result;
+      })()`);
+      await capture(`start-card-${scene}-${width}x${height}${marked ? "-marked" : ""}`);
+      await evaluate(`document.documentElement.removeAttribute('data-window-backdrop'); document.head.lastElementChild.remove()`);
+      const said = `${scene} start card, ${width}x${height}, marked=${marked}: ${JSON.stringify(card)}`;
+      const lefts = Object.values(card.lefts);
+      assert.ok(lefts.length > 1 && Math.max(...lefts) - Math.min(...lefts) < 0.5, said);
+      assert.equal(card.width, width === 390 ? 366 : wide.includes(scene) ? 640 : 480, said);
+      assert.ok(card.stuck && (card.scrolls || scene !== "trust-details" || height > 420), said);
+      assert.ok(card.whole &&!card.outside.length && card.opaque && !card.outer, said);
+      assert.ok(card.filled <= (wide.includes(scene) ? 0 : 1), said);
+    }
+  }
+}
+
 // A start form's fields: text and caret from the left edge, a whole ring in the scrolling body, one caret.
 async function verifyStartFields({ corpus, send, evaluate, capture }) {
   const read = scene => readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim();
@@ -134,13 +186,14 @@ async function verifyStartFields({ corpus, send, evaluate, capture }) {
       const body = root.querySelector('[data-role="collab.brand.body"]').getBoundingClientRect();
       const fields = [...root.querySelectorAll('.cb-input')].map(input => {
         const box = input.getBoundingClientRect(), style = getComputedStyle(input);
-        const ring = style.boxShadow.includes('inset') ? 0 : 1;
+        const ring = style.boxShadow === 'none' || style.boxShadow.includes('inset') ? 0 : parseFloat(style.boxShadow.split(' ').at(-1));
         const text = document.createRange();
         text.selectNodeContents(input.querySelector('.cb-ed-text'));
         const caret = input.querySelector('.cb-caret'), drawn = text.getBoundingClientRect();
         return { focused: input.classList.contains('focused'), textStart: drawn.width ? drawn.left - box.left : null,
           caret: !!caret?.checkVisibility(), caretStart: caret ? caret.getBoundingClientRect().left - box.left : 0,
-          whole: box.left - ring >= body.left && box.right + ring <= body.right && box.top - ring >= body.top && box.bottom + ring <= body.bottom };
+          // content-visibility clips the ring to the field's own box
+          whole: (!ring || getComputedStyle(input.closest('.cb-field')).contentVisibility === 'visible') && box.left - ring >= body.left && box.right + ring <= body.right && box.top - ring >= body.top && box.bottom + ring <= body.bottom };
       });
       return { fields };
     })()`);

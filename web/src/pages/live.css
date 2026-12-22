@@ -34,8 +34,8 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
  * Custom properties carry the frame and card through the reader's shadow root. */
 :root[data-window-backdrop] {
   --cb-window-frame: transparent;
-  --cb-window-card: var(--theme-page);
-  --cb-window-card-line: inset 0 0 0 1px var(--theme-line);
+  --cb-window-card: var(--theme-card-fill);
+  --cb-window-card-line: var(--theme-card-line);
   --cb-window-card-radius: var(--theme-radius-card);
   --cb-window-card-edge: var(--theme-space-12);
   --cb-window-card-top: max(var(--cb-window-card-edge), var(--cb-window-caption-height, 0px));

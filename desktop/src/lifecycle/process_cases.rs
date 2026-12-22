@@ -98,7 +98,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     marked_backdrop(
         &first,
         "backdrop-setup",
-        &format!("{shadow}?.querySelector('.cb-surface[data-mode=screen]')"),
+        &format!("{shadow}?.querySelector('[data-role=\"collab.setup\"]')"),
         "document.documentElement.scrollHeight === document.documentElement.clientHeight",
     );
     first.eval("document.body.dataset.oldPage = '1'; location.reload()").unwrap();

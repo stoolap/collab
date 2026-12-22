@@ -106,6 +106,14 @@
   --theme-fold-icon: var(--theme-space-14);
   --theme-fold-dot: var(--theme-space-6);
   --theme-work-name-space: 80px;
+  /* The card of a start screen (setup, sign-in, first commit, Git identity); trust has the wide one. */
+  --theme-start-card-width: 480px;
+  --theme-start-card-wide: 640px;
+  --theme-start-logo: 28px;
+  --theme-start-word-size: 20px;
+  --theme-start-title-size: 18px;
+  --theme-start-row-height: 40px;
+  --theme-start-field-height: 32px;
   --theme-connection-gutter: 1rem;
   --theme-connection-name-size: 32px;
   --theme-connection-name-size-short: 24px;
@@ -299,6 +307,9 @@
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
   --theme-composer-tray: light-dark(var(--theme-floating), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
   --theme-composer-radius: var(--theme-radius-raised);
+  /* A content card on the page or on a window's backdrop: always opaque, with one hairline. */
+  --theme-card-fill: var(--theme-page);
+  --theme-card-line: inset 0 0 0 1px var(--theme-line);
   --theme-composer-shadow: 0 2px 8px rgb(0 0 0 / 4%), 0 4px 16px rgb(0 0 0 / 2.5%);
   --theme-composer-shadow-dark: inset 0 0 1px var(--theme-highlight);
   /* The darkest pixel of a raised surface's shadow, not a line: it darkens the page around it. */
