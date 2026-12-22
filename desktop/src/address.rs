@@ -16,7 +16,7 @@ use crate::projects::Projects;
 use crate::{files, transport, unsaved};
 
 #[cfg(any(test, target_os = "macos"))]
-mod caption;
+pub(crate) mod caption;
 pub(crate) mod saved;
 
 const REACH: Duration = Duration::from_secs(3);
@@ -73,7 +73,17 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
         return Err(format!("Nothing answers at {origin}. Start the SSH forward or the group, then try again."));
     }
     let name = url.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
-    let window = load(app, Site { home: url.clone(), name, ssh_title: None, rule: |_, _, _| None })?;
+    let window = load(
+        app,
+        Site {
+            home: url.clone(),
+            name,
+            ssh_title: None,
+            rule: |_, _, _| None,
+            #[cfg(target_os = "macos")]
+            caption: caption::State::default(),
+        },
+    )?;
     if cancelled() {
         let _ = window.destroy();
         return Ok(());
@@ -92,6 +102,8 @@ pub(crate) struct Site {
     pub ssh_title: Option<String>,
     /// Whether the window may go to a page, or None when only the page's site decides.
     pub rule: fn(&AppHandle, &str, &Url) -> Option<bool>,
+    #[cfg(target_os = "macos")]
+    pub caption: caption::State,
 }
 
 /// A hidden window whose page is there. A failure leaves no window.
@@ -150,7 +162,9 @@ fn address_title(host: &str, title: &str) -> String {
 }
 
 pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<WebviewWindow> {
-    let Site { home, name, ssh_title, rule } = site;
+    #[cfg(target_os = "macos")]
+    let caption = site.caption;
+    let Site { home, name, ssh_title, rule, .. } = site;
     let host = match (home.host_str(), home.port_or_known_default()) {
         (Some(host), Some(port)) => format!("{host}:{port}"),
         _ => name.clone(),
@@ -160,10 +174,10 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
     config.url = WebviewUrl::External(home.clone());
     config.visible = false;
     config.title.clone_from(ssh_title.as_ref().unwrap_or(&host));
+    #[cfg(target_os = "macos")]
+    let (title_state, title_home) = (caption.clone(), home.clone());
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, from_window) = (app.clone(), label.to_owned());
-    #[cfg(target_os = "macos")]
-    let caption = caption::State::default();
     #[cfg(target_os = "macos")]
     let (navigation, document) = (caption.clone(), caption.clone());
     let builder = WebviewWindowBuilder::from_config(app, &config)?.initialization_script(include_str!("../address-notice.js"));
@@ -215,7 +229,13 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
         builder
     } else {
         builder.on_document_title_changed(move |window, title| {
-            if let Err(error) = window.set_title(&address_title(&host, &title)) {
+            let title = address_title(&host, &title);
+            let renamed = window.set_title(&title);
+            #[cfg(target_os = "macos")]
+            if renamed.is_ok() {
+                title_state.publish(&window, &title_home, &title);
+            }
+            if let Err(error) = renamed {
                 eprintln!("Could not name the Collab address window: {error}");
             }
         })

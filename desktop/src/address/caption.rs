@@ -71,10 +71,16 @@ impl Document {
         *last = Some(now);
         true
     }
+
+    fn title(&self, current: &Url, home: &Url, title: &str) -> Option<String> {
+        (matches!(self.phase, Phase::Overlay) && super::same_site(current, home)).then(|| crate::projects::caption_title_script(title, 512))
+    }
 }
 
 #[cfg(target_os = "macos")]
-pub(super) use mac::{State, finished, signal, started};
+pub(crate) use mac::State;
+#[cfg(target_os = "macos")]
+pub(super) use mac::{finished, signal, started};
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -101,6 +107,13 @@ mod mac {
         pub(crate) fn active(&self) -> bool {
             matches!(self.lock().phase, Phase::Overlay)
         }
+
+        pub(crate) fn publish(&self, view: &WebviewWindow, home: &Url, title: &str) {
+            let script = view.url().ok().and_then(|current| self.lock().title(&current, home, title));
+            if let Some(script) = script {
+                let _ = view.eval(script);
+            }
+        }
     }
 
     pub(crate) fn started(state: &State, view: &WebviewWindow) {
@@ -126,6 +139,9 @@ mod mac {
                         eprintln!("Could not install the address title strip: {error}");
                     } else {
                         state.lock().phase = Phase::Overlay;
+                        if let Ok(title) = view.title() {
+                            state.publish(&view, &url, &title);
+                        }
                     }
                 }
                 let _ = load.send(Ok(()));
@@ -183,6 +199,30 @@ mod tests {
         for url in ["collab-caption://ready/", "collab-caption://drag/?x=1", "collab-caption://zoom/#main", "collab-caption://other@drag/", "https://drag/"] {
             assert_eq!(parse(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn only_a_marked_same_site_document_gets_its_clean_window_title() {
+        let home = Url::parse("http://127.0.0.1:8040/").unwrap();
+        let lost = Url::parse("tauri://localhost/lost.html").unwrap();
+        let title = "fold\"er</script>\u{202e} — ho\"st</script>\n\u{2067} (Disconnected)";
+        let now = Instant::now();
+        let mut doc = Document::default();
+        let generation = doc.probe(now).unwrap();
+        assert_eq!(doc.settle(generation, "", now), Some(false));
+        assert!(doc.title(&home, &home, title).is_none());
+        doc.phase = Phase::Overlay;
+        assert!(doc.title(&lost, &home, title).is_none());
+        let script = doc.title(&home, &home, title).unwrap();
+        let value = script
+            .strip_prefix("document.documentElement.setAttribute('data-window-title',")
+            .unwrap()
+            .strip_suffix(");window.dispatchEvent(new Event('window-controls-change'))")
+            .unwrap();
+        assert_eq!(serde_json::from_str::<String>(value).unwrap(), "fold\"er</script> — ho\"st</script> (Disconnected)");
+        assert_eq!(doc.title(&home, &home, &"x".repeat(600)), doc.title(&home, &home, &"x".repeat(512)));
+        assert!(doc.start());
+        assert!(doc.title(&home, &home, title).is_none());
     }
 
     #[test]

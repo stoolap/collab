@@ -218,7 +218,7 @@ impl Projects {
 
     #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn caption_title_script(&self, label: &str) -> Option<String> {
-        self.project_name(label).as_deref().map(caption_title_script)
+        self.project_name(label).as_deref().map(|name| caption_title_script(name, usize::MAX))
     }
 
     /// Return false after raising the existing project instead of claiming it.
@@ -458,8 +458,8 @@ impl Projects {
 }
 
 #[cfg(any(test, target_os = "macos"))]
-fn caption_title_script(name: &str) -> String {
-    let name = collab::text::plain(name, usize::MAX).replace('\n', "");
+pub(crate) fn caption_title_script(name: &str, limit: usize) -> String {
+    let name = collab::text::plain(name, limit).replace('\n', "");
     let name = serde_json::json!(name);
     format!("document.documentElement.setAttribute('data-window-title',{name});window.dispatchEvent(new Event('window-controls-change'))")
 }
@@ -532,7 +532,7 @@ fn a_caption_gets_only_its_assigned_project_at_load_and_after_the_chooser() {
     assert!(projects.caption_title_script(label).is_none(), "the chooser has no project title");
     let name = "first\nproject";
     projects.state().windows.push((PathBuf::from(name), label.into()));
-    assert_eq!(projects.caption_title_script(label), Some(caption_title_script(name)));
+    assert_eq!(projects.caption_title_script(label), Some(caption_title_script(name, usize::MAX)));
     assert!(projects.caption_title_script("project-2").is_none());
     assert_eq!(projects.project_name(label).as_deref(), Some(name), "keep the original stored name");
 }
@@ -540,7 +540,7 @@ fn a_caption_gets_only_its_assigned_project_at_load_and_after_the_chooser() {
 #[cfg(test)]
 #[test]
 fn a_caption_writes_json_encoded_plain_text_on_one_line() {
-    let script = caption_title_script("quote\" </script>\nname\u{202e}");
+    let script = caption_title_script("quote\" </script>\nname\u{202e}", usize::MAX);
     let value = script
         .strip_prefix("document.documentElement.setAttribute('data-window-title',")
         .unwrap()

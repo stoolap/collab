@@ -331,7 +331,16 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     }
     let code = connection.open(id).map_err(|failure| failure.text(&place.host))?;
     let home = Url::parse(&connection.origin()).map_err(|error| detail(error.to_string()))?;
-    let site = address::Site { home: home.clone(), name: format!("{} · {}", place.host, place.folder_name()), ssh_title: Some(place.title()), rule: goes };
+    #[cfg(target_os = "macos")]
+    let caption = address::caption::State::default();
+    let site = address::Site {
+        home: home.clone(),
+        name: format!("{} · {}", place.host, place.folder_name()),
+        ssh_title: Some(place.title()),
+        rule: goes,
+        #[cfg(target_os = "macos")]
+        caption: caption.clone(),
+    };
     let window = address::load(app, site).map_err(detail)?;
     // The code goes to no window that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {
@@ -343,7 +352,14 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     let older = remote.lost(app, &place);
     remote.lock().windows.insert(label.clone(), Shown { place: place.clone(), state: State::Connected });
     let ui = app.clone();
-    app.state::<Hosts>().hold(&label.clone(), connection, move || ended(&ui, &label));
+    #[cfg(target_os = "macos")]
+    let refresh_title = move |window: &WebviewWindow, title: String| {
+        let view = window.clone();
+        let _ = window.run_on_main_thread(move || caption.publish(&view, &home, &title));
+    };
+    #[cfg(not(target_os = "macos"))]
+    let refresh_title = |_: &WebviewWindow, _: String| {};
+    app.state::<Hosts>().hold(&label.clone(), connection, move || ended(&ui, &label, refresh_title));
     // The page is there, so a record that cannot be written must not fail the opening.
     if let Err(error) = collab_home().and_then(|home| saved::opened(&home, &place, port)) {
         eprintln!("Could not save an SSH host: {error}");
@@ -382,17 +398,19 @@ const CUT: &str = "{
 const KEEP: &str = "dispatchEvent(new Event('collab-lost'))";
 
 /// The host's page has lost its forward. Another program can get the port, so nothing loads from it again.
-fn ended(app: &AppHandle, label: &str) {
+fn ended(app: &AppHandle, label: &str, refresh_title: impl FnOnce(&WebviewWindow, String)) {
     let title = app.state::<Remote>().lock().windows.get_mut(label).map(|shown| {
         shown.state = State::Kept;
         shown.place.title()
     });
     let (Some(title), Some(window)) = (title, app.get_webview_window(label)) else { return };
     let _ = window.eval(CUT);
-    let _ = window.set_title(&format!("{title} (Disconnected)"));
+    let title = format!("{title} (Disconnected)");
+    let _ = window.set_title(&title);
     if unsaved::unsaved(vec![window.clone()]).is_empty() {
         lose(app, &window);
     } else {
+        refresh_title(&window, title);
         let _ = window.eval(KEEP);
     }
 }
