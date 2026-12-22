@@ -5,6 +5,8 @@ use syn::punctuated::Punctuated;
 use syn::visit::{self, Visit};
 use syn::{Attribute, Item, Meta, Token, UseTree};
 
+#[path = "desktop.rs"]
+mod desktop;
 #[path = "terminal.rs"]
 mod terminal;
 
@@ -13,6 +15,7 @@ struct Inventory {
     upward: BTreeSet<(String, String)>,
     platform: BTreeMap<String, usize>,
     terminal: BTreeSet<(String, &'static str)>,
+    desktop: BTreeSet<String>,
 }
 
 impl Inventory {
@@ -82,7 +85,9 @@ pub(super) fn check(files: &BTreeMap<PathBuf, syn::File>) {
     assert_eq!(modules, order.keys().cloned().collect(), "List each production module of src/lib.rs once in rust-layers.txt.");
     let mut found = scan(files, &order, &[lib, main]);
     // The desktop has no crate-layer order or platform exception list.
-    found.terminal.extend(scan(files, &BTreeMap::new(), &[Path::new("desktop/src/main.rs")]).terminal);
+    let desktop = scan(files, &BTreeMap::new(), &[Path::new("desktop/src/main.rs")]);
+    found.terminal.extend(desktop.terminal);
+    desktop::check(&desktop.desktop);
     let errors = found.differences(&expected);
     assert!(errors.is_empty(), "Rust layer inventory:\n{}", errors.join("\n"));
 }
@@ -270,6 +275,9 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if self.file.starts_with("desktop/src") {
+            desktop::imports(&item.tree, &mut Vec::new(), &mut self.found.desktop);
+        }
         terminal::imports(&item.tree, None, &mut |root, next| self.terminal(root, next));
         if item.leading_colon.is_none() {
             self.use_tree(&item.tree, self.depth, true);
@@ -283,6 +291,9 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_path(&mut self, path: &'ast syn::Path) {
+        if self.file.starts_with("desktop/src") {
+            desktop::record(path.segments.iter().map(|segment| &segment.ident), &mut self.found.desktop);
+        }
         let mut parts = path.segments.iter().map(|segment| &segment.ident).peekable();
         if let Some(first) = parts.peek().copied()
             && let Some(second) = parts.clone().nth(1)

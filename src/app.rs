@@ -88,8 +88,8 @@ pub(crate) use preview::staged;
 pub use program_resume::ResumeToken;
 pub(crate) use screen_data::*;
 pub use session::{
-    BrowserOptions, Control, Decisions, FileEvent, FirstCommitDecision, FirstCommitMissing, Instance, InstanceScreen, NeedsDecision, Outcome, Prepared,
-    ProjectStatus, SetupDecision, StatusEvent, TrustDecision, TrustItem, TrustReview, TrustRow, WaitKind, Waiting,
+    BrowserOptions, Control, FileEvent, FirstCommitMissing, Instance, InstanceScreen, Outcome, Prepared, ProjectStatus, SetupDecision, StatusEvent,
+    TrustReview, WaitKind, Waiting,
 };
 use spend::*;
 use startup::*;
@@ -152,8 +152,6 @@ pub(crate) enum Panel {
 pub(crate) enum Ev {
     Key(KeyEvent),
     KeyReadFailed(io::Error),
-    #[cfg(test)]
-    RuntimePanic,
     Paste(String),
     /// A left click in the terminal, at its column and row.
     #[cfg(test)]

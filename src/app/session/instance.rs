@@ -1,7 +1,7 @@
-//! A project runtime, started by the CLI or by an embedding app:
+//! A project runtime, started by the CLI in a terminal or a desktop worker:
 //! prepare, start, attach, wait and stop.
 
-use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc::Sender};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, mpsc::Sender};
 
 use tern_sdk::term::Terminal;
 
@@ -110,16 +110,11 @@ pub struct Control(Arc<Shared>);
 struct Shared {
     stop: AtomicBool,
     failed: OnceLock<String>,
-    forced_at: OnceLock<Instant>,
-    cleaning: Mutex<bool>,
-    cleaned: Condvar,
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
     local_files: OnceLock<LocalFiles>,
     status: Mutex<ProjectStatus>,
     watch: OnceLock<Box<dyn Fn(StatusEvent) + Send + Sync>>,
-    #[cfg(test)]
-    checkpoint: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 impl Control {
@@ -137,36 +132,8 @@ impl Control {
         })
     }
 
-    pub(super) fn runtime<T>(&self, run: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(run)) {
-            Ok(result) => result,
-            Err(panic) => {
-                let message = format!("Collab runtime panicked: {}", crate::platform::log::panic_text(&*panic));
-                self.fail(message.clone());
-                Err(io::Error::other(message))
-            }
-        }
-    }
-
     pub(super) fn failure(&self) -> Option<io::Error> {
         self.0.failed.get().map(|message| io::Error::other(message.clone()))
-    }
-
-    fn wake(&self, wake: Arc<dyn Fn() + Send + Sync>, fallback: Option<tern_sdk::term::Waker>) -> Arc<dyn Fn() + Send + Sync> {
-        let shared = Arc::downgrade(&self.0);
-        let failed = AtomicBool::new(false);
-        Arc::new(move || {
-            if !failed.load(Ordering::Acquire) {
-                let Err(panic) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| wake())) else { return };
-                failed.store(true, Ordering::Release);
-                if let Some(shared) = shared.upgrade() {
-                    Control(shared).fail(format!("Screen wake panicked: {}", crate::platform::log::panic_text(&*panic)));
-                }
-            }
-            if let Some(fallback) = &fallback {
-                fallback.wake();
-            }
-        })
     }
 
     /// Give the plain screen a transport. A later attach replaces it.
@@ -176,10 +143,9 @@ impl Control {
         if self.0.stop.load(Ordering::Acquire) {
             return false;
         }
-        let Ok(fallback) = self.runtime(|| Ok(terminal.waker())) else { return false };
         let inbox = &self.0.inbox;
         let generation = inbox.reserve();
-        !self.0.stop.load(Ordering::Acquire) && inbox.attach(generation, terminal, self.wake(wake, fallback))
+        !self.0.stop.load(Ordering::Acquire) && inbox.attach(generation, terminal, wake)
     }
 
     /// Cancel the start, or end the screen loop as /quit does. `wait`
@@ -190,34 +156,6 @@ impl Control {
         if let Some(events) = &*events {
             let _ = events.send(Ev::Stop);
         }
-    }
-
-    /// Bound the wait to five seconds. Cleanup still owns the project and
-    /// continues if the caller gets a timeout.
-    pub fn force_stop(&self) {
-        self.0.forced_at.get_or_init(Instant::now);
-        self.stop();
-    }
-
-    pub(crate) fn force_deadline(&self) -> Option<Instant> {
-        self.0.forced_at.get().map(|at| *at + Duration::from_secs(5))
-    }
-
-    pub(crate) fn cleaning(&self) -> Cleanup {
-        *self.0.cleaning.lock().unwrap_or_else(PoisonError::into_inner) = true;
-        Cleanup(self.clone())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn take_checkpoint(&self) -> Option<Box<dyn FnOnce() + Send>> {
-        self.0.checkpoint.lock().unwrap().take()
-    }
-
-    /// After a forced-close timeout, wait for the remaining cleanup before
-    /// the host quits. This does not imply that cleanup succeeded.
-    pub fn wait_for_cleanup(&self) {
-        let cleaning = self.0.cleaning.lock().unwrap_or_else(PoisonError::into_inner);
-        drop(self.0.cleaned.wait_while(cleaning, |cleaning| *cleaning).unwrap_or_else(PoisonError::into_inner));
     }
 
     pub fn project_files(&self) -> Option<Arc<ProjectFiles>> {
@@ -239,10 +177,7 @@ impl Control {
             {
                 return;
             }
-            let _ = self.runtime(|| {
-                (local.emit)(event);
-                Ok(())
-            });
+            (local.emit)(event);
         }
     }
 
@@ -257,10 +192,7 @@ impl Control {
 
     fn emit(&self, event: StatusEvent) {
         if let Some(watch) = self.0.watch.get() {
-            let _ = self.runtime(|| {
-                watch(event);
-                Ok(())
-            });
+            watch(event);
         }
     }
 
@@ -373,23 +305,10 @@ impl App {
     }
 }
 
-pub(crate) struct Cleanup(Control);
-
-impl Drop for Cleanup {
-    fn drop(&mut self) {
-        let Control(shared) = &self.0;
-        *shared.cleaning.lock().unwrap_or_else(PoisonError::into_inner) = false;
-        shared.cleaned.notify_all();
-    }
-}
-
 /// How the instance shows the group and takes its start decisions.
 pub enum Screen<'a> {
-    /// No terminal, Tern or HTTP server. A missing decision ends the start
-    /// with a `NeedsDecision` error; `attach` supplies the screen.
-    Plain(Decisions<'a>),
-    /// As `Plain`, but the attached page asks the person each missing
-    /// decision. Attach through `Prepared::control` from another thread;
+    /// The page asks each decision without an HTTP listener.
+    /// Attach through `Prepared::control` from another thread;
     /// `Control::stop` cancels a decision that waits.
     Page,
     /// A local page whose owner must reveal it when a decision is needed.
@@ -414,8 +333,8 @@ pub struct Instance<'a> {
 
 /// How the group ended.
 pub struct Outcome {
-    /// Reopen this project after cleanup. The CLI restarts the process;
-    /// an embedding app can start a new instance for the project.
+    /// Reopen this project after cleanup. A desktop worker reports the
+    /// outcome so its supervisor can wait for exit before opening it again.
     pub restart: bool,
     /// The browser connection to hand to the restarted program.
     pub web: Option<crate::web::RestartGuard>,
@@ -427,12 +346,9 @@ impl Instance<'_> {
         Prepared { paths, names, opts, setup, control: Control::default() }
     }
 
-    pub fn control(&self) -> Control {
+    #[cfg(test)]
+    fn control(&self) -> Control {
         self.control.clone()
-    }
-
-    pub fn attach(&self, terminal: Box<dyn Terminal + Send>, wake: Arc<dyn Fn() + Send + Sync>) -> bool {
-        self.control.attach(terminal, wake)
     }
 
     /// Run the screen loop until the person quits or `Control::stop`, then
@@ -445,11 +361,6 @@ impl Instance<'_> {
         let result = started.run(self.resume);
         self.control.retire();
         if let Some(error) = self.control.failure() {
-            if let Err(timeout) = &result
-                && timeout.kind() == io::ErrorKind::TimedOut
-            {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{timeout} {error}")));
-            }
             return Err(error);
         }
         let (restart, web) = result?;
@@ -493,15 +404,10 @@ impl Prepared {
         let Self { paths, names, opts, setup, control } = self;
         let stop = &control.0.stop;
         let input = match screen {
-            Screen::Plain(decisions) => decisions::Input::Values { decisions, stop },
             Screen::Page => decisions::Input::Page { inbox: &control.0.inbox, stop, pending: None },
             Screen::LocalPage(pending) => decisions::Input::Page { inbox: &control.0.inbox, stop, pending: Some(pending) },
         };
-        let started =
-            control.runtime(|| begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control)).map_err(|error| {
-                control.retire();
-                control.failure().unwrap_or(error)
-            })?;
+        let started = begin(paths, names, opts, setup, super::Screen::Plain(control.0.inbox.clone()), input, &control).inspect_err(|_| control.retire())?;
         Ok(Instance { started, resume: None, control })
     }
 

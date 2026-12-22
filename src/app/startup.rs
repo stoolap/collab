@@ -176,22 +176,6 @@ impl Closing {
         self.finish(self.result.recv().map_err(io::Error::other).and_then(|r| r))
     }
 
-    pub(super) fn wait_project(self, control: Option<&Control>) -> io::Result<()> {
-        let Some(control) = control else { return self.wait() };
-        loop {
-            let tick = Duration::from_millis(50);
-            let wait = control.force_deadline().map_or(tick, |at| at.saturating_duration_since(Instant::now()).min(tick));
-            match self.result.recv_timeout(wait) {
-                Ok(result) => return self.finish(result),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return self.finish(Err(io::Error::other("The project close worker ended without a result"))),
-                Err(mpsc::RecvTimeoutError::Timeout) if control.force_deadline().is_some_and(|at| Instant::now() >= at) => {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "The project did not close within five seconds. Cleanup is still running."));
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-        }
-    }
-
     pub(crate) fn poll(&self) -> Option<io::Result<()>> {
         match self.result.try_recv() {
             Ok(result) => Some(self.finish(result)),
@@ -216,10 +200,6 @@ impl App {
     }
 
     pub(crate) fn begin_close(&mut self, server: server::Server) -> io::Result<Closing> {
-        #[cfg(test)]
-        if let Some(checkpoint) = self.project_control.as_ref().and_then(Control::take_checkpoint) {
-            return self.begin_close_with(server, checkpoint);
-        }
         self.begin_close_with(server, || ())
     }
 
@@ -297,9 +277,7 @@ impl App {
         let worker = phase.clone();
         let events = self.tx.clone();
         let mut event_workers = std::mem::take(&mut self.event_workers);
-        let cleanup = self.project_control.as_ref().map(Control::cleaning);
         let handle = crate::platform::log::spawn(thread::Builder::new().name("close".into()), move || {
-            let cleanup = cleanup;
             let stop = server.stop();
             for (_, process) in &mut processes {
                 process.kill();
@@ -359,7 +337,6 @@ impl App {
                 },
             );
             worker.fetch_or(FINISHED, Ordering::Release);
-            drop(cleanup);
             let waited = if all_waited { Ok(()) } else { Err(io::Error::other("Could not wait for all project children")) };
             let _ = tx.send(stop.and(close).and(waited));
             if let Some(events) = events {

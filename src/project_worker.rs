@@ -92,6 +92,7 @@ type WriterEnd = mpsc::Receiver<io::Result<()>>;
 fn serve(input: File, output: File) -> io::Result<()> {
     let queue = Queue::default();
     let (input, writing) = handshake(input, output, &queue, HELLO_TIMEOUT)?;
+    collab::platform::proc::raise_file_limit();
 
     let paths = Paths::for_dir(&std::env::current_dir()?)?;
     let names = paths.members();
@@ -181,7 +182,7 @@ fn receive(mut input: Reader<File>, control: &Control, out: &Queue, active: &Act
                 let _ = stopped.try_send(());
                 close_page(active, false);
                 files.retire();
-                if record.kind == Kind::ForceStop { control.force_stop() } else { control.stop() }
+                control.stop();
             }
             Kind::Attach if record.page > latest => {
                 close_page(active, false);

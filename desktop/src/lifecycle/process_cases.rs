@@ -14,7 +14,7 @@ fn two_supervised_projects_keep_their_own_pages_and_quit() {
         pair(Path::new(&project), &cli, &dir);
         fs::write(dir.join("returned"), []).unwrap();
     } else {
-        run_case("process-pair", &build_cli(), "lifecycle::tests::process_cases::two_supervised_projects_keep_their_own_pages_and_quit");
+        run_pair(&build_cli(), "lifecycle::tests::process_cases::two_supervised_projects_keep_their_own_pages_and_quit");
     }
 }
 
@@ -71,10 +71,21 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     let setup = "document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$=row-0]')";
     let empty = dir.join("pending startup");
     fs::create_dir(&empty).unwrap();
-    reopen(app, &empty);
-    let waiting = || app.state::<Projects>().project_window(app, &empty);
-    until(|| waiting().is_some());
-    let pending = waiting().unwrap();
+    let (send, pending) = channel();
+    let ui = app.clone();
+    app.run_on_main_thread(move || {
+        let lifecycle = Lifecycle::default();
+        let window = transport::worker_window(&ui, "pending", lifecycle.clone()).unwrap();
+        ui.state::<Projects>().hide(&window).unwrap();
+        send.send((window, lifecycle)).unwrap();
+    })
+    .unwrap();
+    let (pending, lifecycle) = pending.recv_timeout(Duration::from_secs(5)).unwrap();
+    until(|| !pending.is_visible().unwrap());
+    let window = pending.clone();
+    let path = empty.clone();
+    app.run_on_main_thread(move || lifecycle.open(&window, Ok(Some(path)))).unwrap();
+    until(|| pending.is_visible().unwrap());
     page_shows(&pending, "worker-startup-before-close", setup);
     pending.close().unwrap();
     until(|| app.get_webview_window(pending.label()).is_none());
@@ -109,6 +120,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         let id = transport::workspace(window).unwrap().transport.lock().id;
         file_cases::check_own_file(window, text, id);
     }
+    assert!(tcp_listeners(std::process::id()).is_empty());
+    assert!(tcp_listeners(worker_pid(&one)).is_empty());
+    assert!(tcp_listeners(worker_pid(&two)).is_empty());
+    file_cases::exercise(&first, &projects[0], dir);
     submit(&first, "@alice first project");
     submit(&second, "@alice second project");
     until(|| fs::read_to_string(dir.join("starts")).is_ok_and(|starts| starts.lines().count() == 2));
@@ -140,6 +155,9 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
 
     assert_eq!(Notifications::waiting(&first, 0), 0);
     first.close().unwrap();
+    until(|| warning_dialog(app, Some(gtk::ResponseType::Cancel)));
+    assert!(first.is_visible().unwrap() && one.is_running());
+    first.close().unwrap();
     until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
     until(|| !first.is_visible().unwrap());
     fs::write(dir.join("emit"), []).unwrap();
@@ -150,22 +168,11 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
     let bundled = &app.state::<TestCli>().0;
     assert_eq!(&fs::read_link(format!("/proc/{supervisor}/exe")).unwrap(), bundled);
-    let (reached, restarting) = channel();
-    let (release, resume) = channel();
-    one.lock().before_restart = Some(Box::new(move || {
-        reached.send(()).unwrap();
-        resume.recv_timeout(Duration::from_secs(5)).unwrap();
-    }));
+    let old = workspace.transport.lock().id;
     submit(&first, "/restart");
-    restarting.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(!process_is_alive(supervisor), "the old process still owned the project at restart");
-    let target = first.clone();
-    app.run_on_main_thread(move || target.state::<Projects>().hide(&target).unwrap()).unwrap();
-    until(|| !first.is_visible().unwrap());
-    release.send(()).unwrap();
-    until(|| first.is_visible().unwrap());
     let skip = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="actions.skip"]')"#;
     page_shows(&first, "worker-restart-needs-trust", skip);
+    assert!(!process_is_alive(supervisor), "the old process still owned the project at restart");
     first.eval(format!("({skip}).click()")).unwrap();
     until(|| {
         let state = one.lock();
@@ -174,11 +181,11 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     page_shows(&first, "worker-restarted-in-place", DOCK);
     screenshot(&first, "worker-restarted-in-place", DOCK);
     assert!(two.is_running());
+    file_cases::check_restarted_files(&first, &projects[0].root, old);
 
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
     assert_eq!(&fs::read_link(format!("/proc/{supervisor}/exe")).unwrap(), bundled);
-    let children = format!("/proc/{supervisor}/task/{supervisor}/children");
-    let worker: u32 = fs::read_to_string(children).unwrap().trim().parse().unwrap();
+    let worker = worker_pid(&one);
     assert_eq!(&fs::read_link(format!("/proc/{worker}/exe")).unwrap(), bundled);
     assert_eq!(fs::read_link(format!("/proc/{worker}/cwd")).unwrap(), projects[0].root);
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
@@ -192,6 +199,11 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     screenshot(&first, "worker-quit-force", "true");
     assert!(project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker));
+}
+
+fn worker_pid(lifecycle: &Lifecycle) -> u32 {
+    let supervisor = lifecycle.lock().worker.as_ref().unwrap().pid;
+    fs::read_to_string(format!("/proc/{supervisor}/task/{supervisor}/children")).unwrap().trim().parse().unwrap()
 }
 
 fn end_child_page(transport: &transport::Transport) -> u64 {

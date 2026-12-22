@@ -40,7 +40,6 @@ shared src/tui/render.rs:DOTS
 shared src/tui/render.rs:SPACES
 
 # test: allocator instrumentation, fixtures, and fault injection
-test desktop/src/files.rs:BARRIER
 test src/harness/claude.rs:FAIL_IO_SPAWN
 test src/http.rs:LIVE
 test src/http.rs:POOL

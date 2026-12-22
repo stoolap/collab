@@ -3,7 +3,7 @@
 use collab::platform::ipc::project::{Kind, Message, Parts, Queue, Record, SLOTS};
 
 use super::{Canceled, Connected, Limits, Responder, Stamp, Transport, fail, respond};
-use super::{FileOperation, ProjectFiles, WebviewWindow, io};
+use super::{FileOperation, WebviewWindow, io};
 
 #[derive(Default)]
 struct Slot {
@@ -32,7 +32,7 @@ impl Slots {
 }
 
 pub(crate) fn connected_child(id: u64) -> Connected {
-    Connected { id, files: Some(Limits { text: ProjectFiles::text_limit(), image: ProjectFiles::image_limit() }) }
+    Connected { id, files: Limits { text: FileOperation::text_limit(), image: FileOperation::image_limit() } }
 }
 
 pub(super) fn send(transport: &Transport, index: usize, stamp: Stamp, operation: FileOperation, body: Vec<u8>, responder: Responder) {
@@ -92,7 +92,7 @@ pub(super) fn cancel(transport: &Transport, index: usize, stamp: Stamp) {
 
 pub(crate) fn child_reply(window: &WebviewWindow, parts: &mut Parts, record: Record) -> io::Result<()> {
     let index = usize::from(record.slot);
-    let limit = (ProjectFiles::image_limit() as usize).max(8 << 20);
+    let limit = (FileOperation::image_limit() as usize).max(8 << 20);
     if let Some(reply) = parts.push(record, limit)?
         && let Some(workspace) = crate::transport::workspace(window)
     {

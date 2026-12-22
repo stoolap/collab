@@ -33,6 +33,14 @@ impl FileOperation {
             _ => preview::REQUEST_MAX,
         }
     }
+
+    pub fn text_limit() -> u64 {
+        tree::FILE_MAX
+    }
+
+    pub fn image_limit() -> u64 {
+        IMAGE_MAX
+    }
 }
 
 /// The directories of one running project. The caller owns authorization and cancellation.
@@ -45,21 +53,13 @@ pub struct ProjectFiles {
 
 impl ProjectFiles {
     /// Open the project at `root`. Attachments go to a private directory in `data`.
-    pub fn prepare(root: &Path, data: &Path) -> io::Result<Self> {
+    pub(crate) fn prepare(root: &Path, data: &Path) -> io::Result<Self> {
         Ok(Self { root: root.canonicalize()?, attachments: attachment::prepare(data)?, closed: AtomicBool::new(false), write: Mutex::new(()) })
     }
 
     pub(crate) fn close(&self) -> bool {
         let _write = self.write.lock().unwrap_or_else(PoisonError::into_inner);
         !self.closed.swap(true, Ordering::AcqRel)
-    }
-
-    pub fn text_limit() -> u64 {
-        tree::FILE_MAX
-    }
-
-    pub fn image_limit() -> u64 {
-        IMAGE_MAX
     }
 
     pub(crate) fn is_attachment(&self, path: &Path) -> bool {

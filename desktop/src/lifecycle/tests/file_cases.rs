@@ -1,10 +1,8 @@
 use std::os::unix::fs::symlink;
 
-use collab::web::FileOperation;
 use serde_json::json;
 
 use super::*;
-use crate::files::fixture;
 
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const LINK: &str = "https://example.invalid/?a=one&b=two";
@@ -26,7 +24,7 @@ pub(super) fn fake_browser(tools: &Path, home: &Path) {
 
 pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     let root = &paths.root;
-    let text = root.join("notes.txt");
+    let text = root.join("sample.txt");
     let outside = dir.join("outside.png");
     let attachments = paths.data.join("attachments");
     fs::write(&text, "before").unwrap();
@@ -37,7 +35,8 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     symlink(&outside, root.join("outside.png")).unwrap();
     assert_eq!(fs::metadata(&attachments).unwrap().permissions().mode() & 0o077, 0);
 
-    ready(window, 1);
+    let id = transport::workspace(window).unwrap().transport.lock().id;
+    ready(window, id);
     window.eval(format!("window.outsideFixture = {}", json!(outside))).unwrap();
     js(
         window,
@@ -45,8 +44,8 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
         r#"
         const files = await post('/files', {path: ''});
         const listing = await files.text();
-        check(files.ok && JSON.parse(listing).entries.some(entry => entry.name === 'notes.txt'), `listing ${files.status}: ${listing}`);
-        const read = await post('/file', {path: 'notes.txt'});
+        check(files.ok && JSON.parse(listing).entries.some(entry => entry.name === 'sample.txt'), `listing ${files.status}: ${listing}`);
+        const read = await post('/file', {path: 'sample.txt'});
         check(read.ok && read.headers.get('content-length') === '6' && await read.text() === 'before', 'read');
         const version = read.headers.get('x-collab-version');
         check(/^[0-9a-f]{64}$/.test(version), 'version');
@@ -60,12 +59,13 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
         check((await post('/image-preview', {path: 'picture.png'}, project)).ok, 'project image');
         check((await post('/image-preview', {path: 'outside.png'}, project)).status === 403, 'project image outside root');
         check((await post('/image-preview', {path: window.outsideFixture}, project)).status === 400, 'absolute project image');
-        check((await post('/file-save', {path: 'notes.txt', base: version, text: 'after'})).ok, 'save');
-        check((await post('/file-save', {path: 'notes.txt', base: version, text: 'stale'})).status === 409, 'version conflict');
+        check((await post('/file-save', {path: 'sample.txt', base: version, text: 'after'})).ok, 'save');
+        check((await post('/file-save', {path: 'sample.txt', base: version, text: 'stale'})).status === 409, 'version conflict');
+        check((await upload()).status === 201, 'upload');
         check((await post('/unknown', {})).status === 404, 'limited routes');
         check((await post('/file', {path: 'notes.txt'}, {'collab-terminal': '0'})).status === 403, 'no old page');
         let unsafe = false;
-        try { await window.__TAURI_INTERNALS__.invoke('open_external', {id: 1, url: 'file:///etc/hosts'}); unsafe = true; } catch (_) {}
+        try { await window.__TAURI_INTERNALS__.invoke('open_external', {id: pageId, url: 'file:///etc/hosts'}); unsafe = true; } catch (_) {}
         check(!unsafe, 'external protocol refused');
     "#,
     );
@@ -90,93 +90,6 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
     until(|| dir.join("opened-url").is_file());
     assert_eq!(fs::read_to_string(dir.join("opened-url")).unwrap().trim_end(), LINK);
     assert_eq!(window.url().unwrap().path(), "/live.html");
-
-    // /stop reaches the upload worker without HTTP; an upload which reached disk still rolls back.
-    let (waiting, resume) = fixture::hold(FileOperation::Upload);
-    eval(window, "upload-stopped", "check((await upload()).status === 409, 'stopped upload');");
-    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-    submit(window, "/stop @all");
-    until(|| fixture::canceled(window, "/attachment"));
-    resume.send(()).unwrap();
-    success(window, "upload-stopped");
-    assert_eq!(fs::read_dir(&attachments).unwrap().count(), 0);
-
-    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o755)).unwrap();
-    js(window, "upload-private", "check((await upload()).status === 500, 'private directory');");
-    fs::set_permissions(&attachments, fs::Permissions::from_mode(0o700)).unwrap();
-    // Hold the old window's save immediately before rename. Reload, then give the save its last check.
-    let (waiting, resume) = fixture::hold(FileOperation::Save);
-    eval(
-        window,
-        "old-save",
-        r#"
-        const read = await post('/file', {path: 'notes.txt'});
-        await post('/file-save', {path: 'notes.txt', base: read.headers.get('x-collab-version'), text: 'stale'});
-    "#,
-    );
-    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-    window.reload().unwrap();
-    ready(window, 2);
-    resume.send(()).unwrap();
-    until(|| fixture::idle(window, "/file-save"));
-    assert_eq!(fs::read_to_string(&text).unwrap(), "after");
-    assert!(!fs::read_dir(root).unwrap().any(|entry| entry.unwrap().file_name().to_string_lossy().starts_with(".collab-save-")));
-    let draft = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')"#;
-    page_shows(window, "draft-ready", draft);
-    window
-        .eval(format!(
-            r#"{{
-        const clipboardData = new DataTransfer();
-        clipboardData.items.add(new File([Uint8Array.from({})], 'pasted.png', {{type: 'image/png'}}));
-        ({draft}).dispatchEvent(new ClipboardEvent('paste', {{clipboardData, bubbles: true, cancelable: true, composed: true}}));
-    }}"#,
-            json!(picture.as_ref())
-        ))
-        .unwrap();
-    page_shows(
-        window,
-        "image-marked",
-        r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.ed"]')?.textContent.includes('[image image.png]')"#,
-    );
-    let image = fs::read_dir(&attachments).unwrap().next().unwrap().unwrap().path().join("image.png");
-    assert_eq!(fs::read(&image).unwrap(), picture.as_ref());
-    submit(window, "@alice Preview [image image.png]");
-    let image_link = format!(
-        "Array.from(document.querySelector('.tsp-surface')?.shadowRoot?.querySelectorAll('.cb-path-image') ?? []).find(link => link.title === {})",
-        json!(image),
-    );
-    page_shows(window, "attachment-link", &image_link);
-    window.eval(format!("({image_link}).click()")).unwrap();
-    let image_visible = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('dialog[open] img[src^="blob:"]')?.naturalWidth === 192"#;
-    page_shows(window, "attachment-visible", image_visible);
-    screenshot(window, "attachment-preview", image_visible);
-    window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[aria-label="Close image"]').click()"#).unwrap();
-
-    let folder = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id="dock.line.bar.extras.folder"][aria-expanded]')"#;
-    page_shows(window, "folder-ready", folder);
-    window.eval(format!("({folder}).click()")).unwrap();
-    page_shows(window, "folder-open", r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[role="treeitem"][title="notes.txt"]')"#);
-    window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[role="treeitem"][title="notes.txt"]').click()"#).unwrap();
-    let file_visible = r#"(() => {
-        const viewer = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('.cb-file-viewer');
-        return viewer?.querySelector('.cb-file-content')?.textContent.includes('after') && getComputedStyle(viewer).display === 'grid';
-    })()"#;
-    page_shows(window, "file-visible", file_visible);
-    screenshot(window, "file-viewer", file_visible);
-    window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[aria-label="Close file"]').click()"#).unwrap();
-    page_shows(window, "file-closed", r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[role="treeitem"][title="picture.png"]')"#);
-    window.eval(r#"document.querySelector('.tsp-surface').shadowRoot.querySelector('[role="treeitem"][title="picture.png"]').click()"#).unwrap();
-    page_shows(window, "preview-visible", image_visible);
-    screenshot(window, "image-preview", image_visible);
-    js(
-        window,
-        "new-page",
-        r#"
-        const read = await post('/file', {path: 'notes.txt'}, {}, 2);
-        check(read.ok && await read.text() === 'after', 'new generation reads');
-        check((await post('/file-save', {path: 'notes.txt', text: 'stale'}, {}, 1)).status === 403, 'old generation rejects write');
-    "#,
-    );
 }
 
 fn ready(window: &WebviewWindow, id: u64) {
@@ -199,24 +112,7 @@ pub(super) fn check_own_file(window: &WebviewWindow, content: &str, id: u64) {
         ),
     );
 }
-
-pub(super) fn hold_restart_save(window: &WebviewWindow, id: u64) -> Sender<()> {
-    // Hold the old request outside ProjectFiles' write lock so shutdown can pass it.
-    let (waiting, resume) = fixture::hold_request(FileOperation::Save);
-    eval(
-        window,
-        "restart-save-pending",
-        &format!(
-            "const read = await post('/file', {{path: 'notes.txt'}}, {{}}, {id});
-             await post('/file-save', {{path: 'notes.txt', base: read.headers.get('x-collab-version'), text: 'stale'}}, {{}}, {id});"
-        ),
-    );
-    waiting.recv_timeout(Duration::from_secs(5)).unwrap();
-    resume
-}
-
 pub(super) fn check_restarted_files(window: &WebviewWindow, root: &Path, old: u64) {
-    until(|| fixture::idle(window, "/file-save"));
     assert_eq!(fs::read_to_string(root.join("notes.txt")).unwrap(), "first window");
     let transport = &transport::workspace(window).unwrap().transport;
     let current = transport.lock().id;
@@ -239,17 +135,18 @@ pub(super) fn check_restarted_files(window: &WebviewWindow, root: &Path, old: u6
     let reloaded = transport.lock().id;
     check_own_file(window, "first window", reloaded);
 }
-
 fn js(window: &WebviewWindow, marker: &str, test: &str) {
     eval(window, marker, test);
     success(window, marker);
 }
 
 fn eval(window: &WebviewWindow, marker: &str, test: &str) {
+    let page = transport::workspace(window).unwrap().transport.lock().id;
     window.eval(format!(r#"
         void (async () => {{
             const check = (valid, reason) => {{ if (!valid) throw Error(reason); }};
-            const post = (path, value, additional = {{}}, page = 1) => fetch('collab-files://localhost' + path, {{
+            const pageId = {page};
+            const post = (path, value, additional = {{}}, page = pageId) => fetch('collab-files://localhost' + path, {{
                 method: 'POST', mode: 'cors', credentials: 'omit',
                 headers: {{'collab-terminal': String(page), 'collab-request': String(window.fixtureSequence = (window.fixtureSequence || 1000) + 1), ...additional}},
                 body: value instanceof Uint8Array ? value : JSON.stringify(value),

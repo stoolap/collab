@@ -92,8 +92,6 @@ impl App {
                 self.events.key_error = Some(io::Error::new(error.kind(), format!("could not read terminal input: {error}")));
                 self.quit = true;
             }
-            #[cfg(test)]
-            Ev::RuntimePanic => panic!("fixture runtime panic"),
             Ev::Stop => self.quit = true,
             Ev::SignedOut(provider, got) => self.signed_out_ended(provider, got),
             Ev::ExternalModels(job, result) => self.external_models_ready(job, result),

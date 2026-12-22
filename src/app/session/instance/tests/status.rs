@@ -10,7 +10,7 @@ fn watched(paths: &Paths) -> (Instance<'static>, Receiver<StatusEvent>) {
         .with_status(move |event| {
             let _ = tx.send(event);
         })
-        .start(InstanceScreen::Plain(Decisions::default()))
+        .start(InstanceScreen::Page)
         .unwrap();
     (instance, rx)
 }
@@ -210,8 +210,7 @@ fn publish_cost(watch: bool) {
     use std::sync::atomic::Ordering::Relaxed;
     let (_tmp, paths) = paths();
     start(&paths).0.stop().unwrap();
-    let (mut instance, _events) =
-        if watch { watched(&paths) } else { (prepare(&paths).start(InstanceScreen::Plain(Decisions::default())).unwrap(), mpsc::channel().1) };
+    let (mut instance, _events) = if watch { watched(&paths) } else { (prepare(&paths).start(InstanceScreen::Page).unwrap(), mpsc::channel().1) };
     let a = app(&mut instance);
     a.agents[0].status = Status::Working;
     let input = serde_json::json!({ "command": "ls" });

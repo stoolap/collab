@@ -3,10 +3,15 @@ use super::*;
 #[test]
 fn the_start_window_shows_a_terminal_cli_without_waiting_for_it() {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
-        run_case(
-            "terminal-cli",
-            &std::env::current_exe().unwrap(),
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir(&home).unwrap();
+        run_window_test(
             "lifecycle::tests::terminal_cli_cases::the_start_window_shows_a_terminal_cli_without_waiting_for_it",
+            dir.path(),
+            &home,
+            dir.path(),
+            None,
         );
         return;
     };

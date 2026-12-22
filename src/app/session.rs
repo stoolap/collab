@@ -2,7 +2,7 @@ use super::*;
 
 mod decisions;
 mod instance;
-pub use decisions::{Decisions, FirstCommitDecision, FirstCommitMissing, NeedsDecision, SetupDecision, TrustDecision, TrustItem, TrustReview, TrustRow};
+pub use decisions::{FirstCommitMissing, SetupDecision, TrustReview};
 pub(super) use instance::StatusFeed;
 pub use instance::{Control, FileEvent, Instance, Outcome, Prepared, ProjectStatus, Screen as InstanceScreen, StatusEvent, WaitKind, Waiting};
 
@@ -433,11 +433,7 @@ impl Started {
         let project = app.project_control.clone();
         let result = if web.is_some() {
             app.surface.wire = wire.unwrap_or_default();
-            let run = || app.run_tsp_screens(tsp, web, rx, server, &mut forced, resume);
-            match &project {
-                Some(control) => control.runtime(run),
-                None => run(),
-            }
+            app.run_tsp_screens(tsp, web, rx, server, &mut forced, resume)
         } else if let Some(session) = tsp {
             app.surface.wire = wire.unwrap_or_default();
             app.run_tsp(session, rx, server, &mut forced, resume)
@@ -453,12 +449,7 @@ impl Started {
             let _ = io::stdout().flush();
         }
         // An input or rendering error may leave through a different path.
-        let result = if let Some(server) = server.take() {
-            let close = app.begin_close(server).and_then(|closing| closing.wait_project(project.as_ref()));
-            if close.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::TimedOut) { close } else { result.and(close) }
-        } else {
-            result
-        };
+        let result = if let Some(server) = server.take() { result.and(app.begin_close(server).and_then(|closing| closing.wait())) } else { result };
         if forced {
             // The terminal is already restored and the restart marker is not set.
             exit_without_waiting();

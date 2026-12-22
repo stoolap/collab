@@ -6,19 +6,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
+use crate::{files, lifecycle::Lifecycle, projects, recent};
 use collab::platform::ipc::project::{Kind, Queue, Record};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{Manager, Url, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
-use tern_sdk::term::Terminal;
-
-use crate::startup::View;
-use crate::terminal::{ChannelTerminal, Peer, Wake};
-use crate::{files, lifecycle::Lifecycle, projects, recent};
 
 const CLOSED: &str = "Desktop terminal is closed";
 const RELOAD: &str = "Reload project page";
-pub type Attach = Box<dyn Fn(Box<dyn Terminal + Send>, Wake) -> bool + Send + Sync>;
 
 #[derive(Default)]
 struct Windows(RwLock<HashMap<String, Arc<Workspace>>>);
@@ -27,7 +22,6 @@ pub(crate) struct Workspace {
     pub(crate) lifecycle: Lifecycle,
     pub(crate) transport: Arc<Transport>,
     recent: Option<Arc<RecentPage>>,
-    pub(crate) process: bool,
 }
 
 #[derive(Default)]
@@ -50,7 +44,6 @@ pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
 
 #[derive(Default)]
 pub(crate) struct Transport {
-    attach: Option<Attach>,
     current: Mutex<Current>,
 }
 
@@ -58,8 +51,6 @@ pub(crate) struct Transport {
 pub(crate) struct Current {
     pub(crate) id: u64,
     generation: u64,
-    connection: Option<Connection>,
-    abandoned_bytes: usize,
     pub(crate) files: files::State,
     pub(crate) child: Option<Queue>,
     pub(crate) running: bool,
@@ -77,15 +68,10 @@ impl Current {
             let _ = out.send(Record::new(Kind::Detach, self.id, Vec::new()));
         }
         self.files.retire();
-        if let Some(connection) = self.connection.take() {
-            self.abandoned_bytes = self.abandoned_bytes.saturating_add(connection.peer.close());
-        }
     }
 
     pub(crate) fn live(&self, id: u64) -> bool {
-        self.id == id
-            && (self.remote.as_ref().is_some_and(|page| page.attached)
-                || self.connection.as_ref().is_some_and(|connection| connection.pending.is_none() && connection.peer.is_open()))
+        self.id == id && self.remote.as_ref().is_some_and(|page| page.attached)
     }
 
     fn frame_channel(&mut self, id: u64) -> Option<Channel> {
@@ -143,12 +129,6 @@ struct RemotePage {
 }
 
 const DELIVERY: Duration = Duration::from_secs(5);
-
-struct Connection {
-    peer: Arc<Peer>,
-    pending: Option<(ChannelTerminal, Wake)>,
-    attachment_stopped: Channel<()>,
-}
 
 /// The transport lock. The fields drop in this order: the lock ends before the
 /// requests that its holder canceled get their answers.
@@ -219,31 +199,21 @@ fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static s
 fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
     let workspace = authorize(&window)?;
     let transport = &workspace.transport;
-    if transport.attach.is_none() && !workspace.process {
-        return Err(CLOSED.into());
-    }
     let mut state = transport.lock();
     // A late connect from the old page must not retire the new connection.
     if generation.unwrap_or("0").parse() != Ok(state.generation) {
         return Err(CLOSED.into());
     }
-    if workspace.process {
-        if state.page_ends.needs_reload() {
-            return Err(RELOAD.into());
-        }
-        if state.suspended || state.child.is_none() {
-            return Err(CLOSED.into());
-        }
-        state.retire();
-        state.id += 1;
-        state.remote = Some(RemotePage { channel, stopped: attachment_stopped, attached: false, credited: 0, sent: 0, deadline: None });
-        return Ok(files::connected_child(state.id));
+    if state.page_ends.needs_reload() {
+        return Err(RELOAD.into());
     }
-    let (peer, terminal, wake) = Peer::new(channel).map_err(|err| err.to_string())?;
+    if state.suspended || state.child.is_none() {
+        return Err(CLOSED.into());
+    }
     state.retire();
-    state.connection = Some(Connection { peer, pending: Some((terminal, wake)), attachment_stopped });
     state.id += 1;
-    Ok(state.files.connected(state.id))
+    state.remote = Some(RemotePage { channel, stopped: attachment_stopped, attached: false, credited: 0, sent: 0, deadline: None });
+    Ok(files::connected_child(state.id))
 }
 
 #[tauri::command]
@@ -256,34 +226,18 @@ fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'s
     if id != Some(state.id) {
         return Err(CLOSED);
     }
-    if workspace.process {
-        let out = state.child.clone().ok_or(CLOSED)?;
-        let id = state.id;
-        let page = state.remote.as_mut().ok_or(CLOSED)?;
-        if bytes.is_empty() {
-            return Ok(());
-        }
-        if !page.attached {
-            out.send(Record::new(Kind::Attach, id, Vec::new())).map_err(|_| CLOSED)?;
-            page.attached = true;
-        }
-        // The WebView has a bounded input queue. Never wait on the app thread.
-        if out.send_screen(Kind::Input, id, bytes.to_vec(), Duration::ZERO).is_err() {
-            state.retire();
-            return Err(CLOSED);
-        }
+    let out = state.child.clone().ok_or(CLOSED)?;
+    let id = state.id;
+    let page = state.remote.as_mut().ok_or(CLOSED)?;
+    if bytes.is_empty() {
         return Ok(());
     }
-    let connection = state.connection.as_mut().ok_or(CLOSED)?;
-    if !connection.peer.receive(bytes) {
-        state.retire();
-        return Err(CLOSED);
+    if !page.attached {
+        out.send(Record::new(Kind::Attach, id, Vec::new())).map_err(|_| CLOSED)?;
+        page.attached = true;
     }
-    // As with the WebSocket, the page sends its hello before the terminal attaches.
-    if !bytes.is_empty()
-        && let Some((terminal, wake)) = connection.pending.take()
-        && !transport.attach.as_ref().is_some_and(|attach| attach(Box::new(terminal), wake))
-    {
+    // The WebView has a bounded input queue. Never wait on the app thread.
+    if out.send_screen(Kind::Input, id, bytes.to_vec(), Duration::ZERO).is_err() {
         state.retire();
         return Err(CLOSED);
     }
@@ -294,24 +248,21 @@ fn terminal_input(window: WebviewWindow, request: Request<'_>) -> Result<(), &'s
 fn terminal_ack(window: WebviewWindow, id: u64, count: u64) -> Result<(), &'static str> {
     let workspace = authorize(&window)?;
     let mut state = workspace.transport.lock();
-    if workspace.process {
-        if id != state.id {
-            return Err(CLOSED);
-        }
-        let out = state.child.clone().ok_or(CLOSED)?;
-        let page = state.remote.as_mut().ok_or(CLOSED)?;
-        if count < page.credited || count > page.sent || page.deadline.is_some_and(|end| Instant::now() >= end) {
-            state.retire();
-            return Err(CLOSED);
-        }
-        if count != page.credited {
-            page.credited = count;
-            page.deadline = (page.sent != count).then(|| Instant::now() + DELIVERY);
-            out.send(Record::new(Kind::Credit, id, count.to_le_bytes().to_vec())).map_err(|_| CLOSED)?;
-        }
-        return Ok(());
+    if id != state.id {
+        return Err(CLOSED);
     }
-    if id == state.id && state.connection.as_ref().is_some_and(|connection| connection.peer.acknowledge(count)) { Ok(()) } else { Err(CLOSED) }
+    let out = state.child.clone().ok_or(CLOSED)?;
+    let page = state.remote.as_mut().ok_or(CLOSED)?;
+    if count < page.credited || count > page.sent || page.deadline.is_some_and(|end| Instant::now() >= end) {
+        state.retire();
+        return Err(CLOSED);
+    }
+    if count != page.credited {
+        page.credited = count;
+        page.deadline = (page.sent != count).then(|| Instant::now() + DELIVERY);
+        out.send(Record::new(Kind::Credit, id, count.to_le_bytes().to_vec())).map_err(|_| CLOSED)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -324,20 +275,17 @@ fn terminal_disconnect(window: WebviewWindow, id: u64) -> Result<(), &'static st
     Ok(())
 }
 
-pub(crate) fn file_event(window: &WebviewWindow, event: collab::app::FileEvent) {
+pub(crate) fn file_event(window: &WebviewWindow, close: bool) {
     let Some(workspace) = workspace(window) else { return };
     let channel = {
         let mut current = workspace.transport.lock();
         if let Some(out) = current.child.clone() {
             current.files.cancel_child(&out);
-        } else {
-            current.files.cancel_all();
         }
-        if matches!(event, collab::app::FileEvent::Close) {
-            current.files.service = None;
+        if close {
             current.running = false;
         }
-        current.remote.as_ref().map(|page| page.stopped.clone()).or_else(|| current.connection.as_ref().map(|connection| connection.attachment_stopped.clone()))
+        current.remote.as_ref().map(|page| page.stopped.clone())
     };
     if let Some(channel) = channel {
         let _ = channel.send(());
@@ -360,7 +308,7 @@ pub(crate) fn child_ready(window: &WebviewWindow) {
 }
 
 pub(crate) fn suspend(window: &WebviewWindow, suspended: bool) {
-    if let Some(workspace) = workspace(window).filter(|workspace| workspace.process) {
+    if let Some(workspace) = workspace(window) {
         let mut current = workspace.transport.lock();
         current.suspended = suspended;
         if suspended {
@@ -389,12 +337,6 @@ pub(crate) fn page_ended(window: &WebviewWindow, id: u64) {
     }
 }
 
-pub(crate) fn install_files(window: &WebviewWindow, files: Option<Arc<collab::web::ProjectFiles>>) {
-    if let Some(workspace) = workspace(window) {
-        workspace.transport.lock().files.service = files;
-    }
-}
-
 pub(crate) fn retire(window: &WebviewWindow) {
     if let Some(workspace) = workspace(window) {
         workspace.transport.lock().retire();
@@ -410,13 +352,8 @@ pub(crate) fn restart_page(window: &WebviewWindow, generation: u64) -> std::io::
 }
 
 #[tauri::command]
-fn startup_view(window: WebviewWindow) -> Result<Option<View>, &'static str> {
+fn startup_view(window: WebviewWindow) -> Result<Option<String>, &'static str> {
     Ok(page(&window, "/shell.html")?.lifecycle.view())
-}
-
-#[tauri::command]
-fn startup_answer(window: WebviewWindow, id: u64, code: &str) -> Result<(), &'static str> {
-    page(&window, "/shell.html")?.lifecycle.answer(id, code)
 }
 
 fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> {
@@ -624,7 +561,6 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             files::file_cancel,
             files::open_external,
             startup_view,
-            startup_answer,
             recent_watch,
             recent_list,
             recent_open,
@@ -635,27 +571,15 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         ])
 }
 
-#[cfg(all(test, target_os = "linux"))]
-pub fn project_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, attach: Option<Attach>) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, lifecycle, attach, None, false)
-}
-
 pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, lifecycle, None, None, true)
+    window_for(app, label, lifecycle, None)
 }
 
 pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, Lifecycle::default(), None, Some(RecentPage::default()), false)
+    window_for(app, label, Lifecycle::default(), Some(RecentPage::default()))
 }
 
-fn window_for(
-    app: &impl Manager<Wry>,
-    label: &str,
-    lifecycle: Lifecycle,
-    attach: Option<Attach>,
-    recent: Option<RecentPage>,
-    process: bool,
-) -> tauri::Result<WebviewWindow> {
+fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent: Option<RecentPage>) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
     if recent.is_some() {
@@ -664,8 +588,7 @@ fn window_for(
     #[cfg(target_os = "macos")]
     let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
-    let workspace =
-        Arc::new(Workspace { lifecycle, transport: Arc::new(Transport { attach, current: Mutex::default() }), recent: recent.map(Arc::new), process });
+    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::default(), recent: recent.map(Arc::new) });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
     {
@@ -708,9 +631,6 @@ fn window_for(
     crate::caption::install(&window)?;
     Ok(window)
 }
-
-#[cfg(all(test, target_os = "linux"))]
-mod webview_tests;
 
 #[cfg(test)]
 mod tests {

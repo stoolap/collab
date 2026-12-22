@@ -52,6 +52,16 @@ pub(super) struct Signal {
 }
 
 impl Signal {
+    pub(super) fn new(_pid: u32, owner: Option<Owner>) -> Self {
+        Self {
+            out: Queue::default(),
+            #[cfg(all(test, target_os = "linux"))]
+            pid: _pid,
+            owner: Mutex::new(owner),
+            forced: AtomicBool::new(false),
+        }
+    }
+
     pub(super) fn stop(&self) {
         let _ = self.out.send(Record::new(Kind::Stop, 0, Vec::new()));
     }
@@ -130,21 +140,16 @@ impl Worker {
             collab::platform::proc::spawn_project_worker
         };
         let (process, input, output) = project::start(&mut command, spawn)?;
+        #[cfg(unix)]
+        let mut process = process;
         let (send, records) = mpsc::sync_channel(1);
         let (stderr_done, stderr_wait) = mpsc::channel();
-        let signal = Arc::new(Signal {
-            out: Queue::default(),
-            #[cfg(all(test, target_os = "linux"))]
-            pid: process.id(),
-            owner: Mutex::new(None),
-            forced: AtomicBool::new(false),
-        });
-        let mut worker = Self { process, signal, records, stderr: Arc::default(), stderr_done: stderr_wait, exited: false };
         #[cfg(unix)]
-        let owner = worker.process.stdin.take();
+        let owner = process.stdin.take();
         #[cfg(windows)]
-        let owner = Some(worker.process.id());
-        *worker.signal.owner.lock().unwrap_or_else(PoisonError::into_inner) = owner;
+        let owner = Some(process.id());
+        let signal = Arc::new(Signal::new(process.id(), owner));
+        let mut worker = Self { process, signal, records, stderr: Arc::default(), stderr_done: stderr_wait, exited: false };
         if let Some(mut input) = worker.process.stderr.take() {
             let tail = worker.stderr.clone();
             thread::Builder::new().name("project-stderr".into()).spawn(move || {

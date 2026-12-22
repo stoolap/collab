@@ -1,4 +1,5 @@
 use std::io::Write;
+use std::os::unix::net::UnixStream;
 use std::process::{Child, ExitStatus, Output};
 
 use collab::app::{WaitKind, Waiting};

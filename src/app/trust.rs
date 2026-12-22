@@ -163,7 +163,6 @@ const OUTSIDE: &str = "Outside this repository";
 
 #[derive(Debug, Default)]
 pub struct Review {
-    root: PathBuf,
     keys: BTreeSet<Key>,
     pub(crate) outside: BTreeSet<String>,
     pub(crate) rows: Vec<Row>,
@@ -179,7 +178,7 @@ impl Review {
     }
 
     pub(super) fn needed_stoppable(paths: &Paths, check_stop: &dyn Fn() -> io::Result<()>) -> io::Result<Option<Self>> {
-        let mut review = Self { root: paths.root.clone(), ..Self::default() };
+        let mut review = Self::default();
         let trees = match worktrees(paths) {
             Ok(trees) => trees,
             Err(e) => {
@@ -262,14 +261,6 @@ impl Review {
 
     pub fn outside_paths(&self) -> impl Iterator<Item = &str> {
         self.outside.iter().map(String::as_str)
-    }
-
-    pub(super) fn matches(&self, approved: &Self) -> bool {
-        self.root == approved.root
-            && self.keys == approved.keys
-            && self.outside == approved.outside
-            && self.rows == approved.rows
-            && self.issue == approved.issue
     }
 
     /// A line for each platform: how many entries of each kind, no
