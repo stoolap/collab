@@ -1,3 +1,4 @@
+use collab::app::WaitKind;
 use collab::platform::ipc::project::{Kind, Record};
 use collab::runtime::server;
 
@@ -213,6 +214,8 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     assert!(two.is_running());
     file_cases::check_restarted_files(&first, &projects[0].root, old);
 
+    let first = isolate_project_actions(app, projects, &first, &second, &one, &two);
+    let one = transport::workspace(&first).unwrap().lifecycle.clone();
     let supervisor = one.lock().worker.as_ref().unwrap().pid;
     assert_eq!(&fs::read_link(format!("/proc/{supervisor}/exe")).unwrap(), bundled);
     let worker = worker_pid(&one);
@@ -229,6 +232,81 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     screenshot(&first, "worker-quit-force", "true");
     assert!(project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker));
+}
+
+fn isolate_project_actions(
+    app: &tauri::AppHandle,
+    projects: &[Paths; 2],
+    first: &WebviewWindow,
+    second: &WebviewWindow,
+    one: &Lifecycle,
+    two: &Lifecycle,
+) -> WebviewWindow {
+    let [a, b] = projects;
+    let b_worker = worker_pid(two);
+    until(|| matches!(Notifications::waiting_keys(second).as_slice(), [(WaitKind::Permission, _)]));
+    let pending = Notifications::waiting_keys(second);
+    submit(second, "$ printf '%s\\n' \"$$\" > call-running; while [ ! -e release-call ]; do sleep .05; done; touch call-ended");
+    let call = || fs::read_to_string(b.root.join("call-running")).ok()?.trim().parse::<u32>().ok();
+    until(|| call().is_some());
+    let call_pid = call().unwrap();
+    let isolated = |step: &str| {
+        assert!(two.is_running(), "{step}: B stopped");
+        assert_eq!(worker_pid(two), b_worker, "{step}: B changed workers");
+        assert_eq!(call(), Some(call_pid), "{step}: B changed calls");
+        assert!(process_is_alive(call_pid) && !b.root.join("call-ended").exists(), "{step}: B's call ended");
+        assert_eq!(Notifications::waiting_keys(second), pending, "{step}: B's waiting permission changed");
+    };
+    isolated("before A's actions");
+    submit(first, "/clear");
+    page_shows(
+        first,
+        "worker-cleared",
+        "document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes('Cleared: every member starts a new conversation')",
+    );
+    isolated("/clear");
+
+    assert!(one.stop(first));
+    until(|| app.get_webview_window(first.label()).is_none());
+    isolated("normal Stop");
+
+    let (forced, lifecycle) = reopen_ready(app, a);
+    let worker = worker_pid(&lifecycle);
+    assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
+    assert!(lifecycle.stop(&forced));
+    forced.close().unwrap();
+    let title = format!("Force stop {}?", a.root.file_name().unwrap().to_string_lossy());
+    until(|| project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
+    until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
+    isolated("Force stop");
+    assert!(server::start(a).is_ok(), "Force stop left A's project lock held");
+    forced.close().unwrap();
+    until(|| app.get_webview_window(forced.label()).is_none());
+
+    let (aborted, lifecycle) = reopen_ready(app, a);
+    let worker = worker_pid(&lifecycle);
+    assert!(Command::new("kill").args(["-ABRT", &worker.to_string()]).status().unwrap().success());
+    until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
+    isolated("abort");
+    aborted.close().unwrap();
+    until(|| app.get_webview_window(aborted.label()).is_none());
+
+    fs::write(b.root.join("release-call"), []).unwrap();
+    until(|| b.root.join("call-ended").exists());
+    reopen_ready(app, a).0
+}
+
+fn reopen_ready(app: &tauri::AppHandle, paths: &Paths) -> (WebviewWindow, Lifecycle) {
+    reopen(app, &paths.root);
+    until(|| app.state::<Projects>().project_window(app, &paths.root).is_some());
+    let window = app.state::<Projects>().project_window(app, &paths.root).unwrap();
+    let lifecycle = transport::workspace(&window).unwrap().lifecycle.clone();
+    let skip = r#"document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id$="actions.skip"]')"#;
+    page_shows(&window, "worker-reopened", &format!("({skip}) || ({DOCK})"));
+    window.eval(format!("({skip})?.click()")).unwrap();
+    page_shows(&window, "worker-reopened-ready", DOCK);
+    until(|| lifecycle.is_running());
+    (window, lifecycle)
 }
 
 fn local_commands(window: &WebviewWindow) {

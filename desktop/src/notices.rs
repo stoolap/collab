@@ -67,6 +67,13 @@ impl Notifications {
         window.try_state::<Self>().map_or(0, |state| state.notices.lock().unwrap_or_else(PoisonError::into_inner).waiting(window.label(), generation))
     }
 
+    #[cfg(all(test, target_os = "linux"))]
+    pub(crate) fn waiting_keys(window: &WebviewWindow) -> Vec<(WaitKind, i64)> {
+        let state = window.state::<Self>();
+        let notices = state.notices.lock().unwrap_or_else(PoisonError::into_inner);
+        notices.projects.get(window.label()).map_or_else(Vec::new, |project| project.waiting.iter().map(|(key, _)| *key).collect())
+    }
+
     #[cfg(not(target_os = "linux"))]
     pub fn update_ready(app: &AppHandle, version: &str) {
         #[cfg(target_os = "macos")]
