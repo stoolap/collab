@@ -22,7 +22,7 @@ An installed app keeps `collab` in a terminal on the CLI of the package, so that
 
 The start window shows what changed. **Undo** puts the earlier CLI back, or removes the link and the line, and later starts do not link it again. After you dismiss the card, **Terminal command…** in the start window opens it again. On Windows, the app does not change the terminal command.
 
-To remove Collab from a Mac, choose **Undo** first, quit Collab, and then move the app to the Trash. If you delete the app without **Undo**, `~/.local/bin/collab` points to a missing file. Then delete that link and the marked line yourself. To get the earlier CLI back, rename `~/.local/bin/collab.before-desktop` to `collab`. Your projects and settings stay in `~/.collab`.
+To remove Collab from a Mac, choose **Undo** first, quit Collab, and then move the app to the Trash. If you delete the app without **Undo**, `~/.local/bin/collab` points to a missing file. Then delete that link and the marked line yourself. To get the earlier CLI back, rename `~/.local/bin/collab.before-desktop` to `collab`. On Linux, also choose **Undo** before you remove the package if the app linked `~/.local/bin/collab`. Your projects and settings stay in `~/.collab`.
 
 ### Linux release package
 
