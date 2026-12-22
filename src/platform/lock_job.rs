@@ -2,7 +2,30 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+/// The lock a job's command takes, and whether it waits for it now.
+#[derive(Clone)]
+pub(crate) struct LockWait {
+    pub(crate) name: String,
+    wait: Arc<Mutex<Wait>>,
+}
+
+impl LockWait {
+    pub(crate) fn new(name: &str, wait: Arc<Mutex<Wait>>) -> Self {
+        Self { name: name.to_owned(), wait }
+    }
+
+    pub(crate) fn waiting(&self) -> bool {
+        self.wait.lock().unwrap_or_else(PoisonError::into_inner).waiting()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test(name: &str, waits: bool) -> Self {
+        Self::new(name, Arc::new(Mutex::new(Wait { since: waits.then(Instant::now), ..Wait::default() })))
+    }
+}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 const JOB_LOCK_FD: &str = "COLLAB_JOB_LOCK_FD";

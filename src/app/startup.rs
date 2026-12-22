@@ -259,6 +259,9 @@ impl App {
         if self.restart && !self.input.is_empty() {
             let _ = std::fs::write(self.paths.data.join(DRAFT_FILE), self.input.text());
         }
+        if self.restart {
+            self.keep_stopped_jobs();
+        }
         // the stream too, also on /quit: the next start shows it again
         if let Err(e) = self.keep() {
             crate::log!("collab: keeping the stream: {e}");

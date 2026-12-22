@@ -369,6 +369,48 @@ fn a_background_job_s_end_wakes_the_member_once() {
     assert!(Session::new(db).unwrap().jobs_untold("s1").unwrap().is_empty());
 }
 
+/// The end of a job a restart stopped goes with the member's next
+/// message, kept before the request goes out: no turn of its own, and no
+/// second time after a stop or another restart.
+#[test]
+fn a_stopped_job_s_end_goes_once_with_the_next_message() {
+    use super::super::turn::tests::{STREAM, answer, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let (url, got) = server(vec![Some(format!("HOLD {STREAM}")), Some(answer("done"))]);
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, events) = mpsc::channel();
+    let jobs = || native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), "s1", Some(dir.path().to_path_buf()));
+    let untold = || Session::new(db.clone()).unwrap().jobs_untold("s1").unwrap().len();
+    let before = jobs();
+    before.start("sleep 30", dir.path(), Default::default(), Duration::from_secs(60), &AtomicBool::new(false)).unwrap();
+    before.stop_all();
+    assert_eq!(untold(), 1);
+    let after = jobs();
+    assert!(after.load());
+    let (own, items) = own_of(&url, Some("openai/gpt-test"), db.clone(), Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
+    let (mut n, go) = spawn_member(own, items, after, tx.clone());
+    drop(go);
+    n.send("go on", &NO_MODEL).unwrap();
+    asked(&got, 1);
+    let read = texts(&got.lock().unwrap()[0]).pop().unwrap();
+    assert!(read.starts_with("go on\n\n[collab] Background job b") && read.contains("collab closed or restarted while it ran"), "{read}");
+    assert_eq!(untold(), 0, "kept before its request is answered");
+    n.interrupt().unwrap();
+    turn_and_next(&events, Duration::ZERO);
+    // nothing left to read: no request
+    n.wake_jobs(&NO_MODEL).unwrap();
+    turn_and_next(&events, Duration::ZERO);
+    assert_eq!(got.lock().unwrap().len(), 1);
+    n.send("and now", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    let got = got.lock().unwrap();
+    let (first, second) = (got[0]["input"].as_array().unwrap(), got[1]["input"].as_array().unwrap());
+    assert_eq!(first[..], second[..first.len()], "the items before stay as they were");
+    assert_eq!(texts(&got[1]).iter().filter(|t| t.contains("[collab] Background job ")).count(), 1);
+    assert!(!jobs().load());
+}
+
 /// A job that ends while its member's turn runs is read in that turn's
 /// next request, after the call outputs; the wake after the turn sends
 /// nothing.

@@ -75,6 +75,7 @@ pub(crate) mod signin;
 mod skill_commands;
 pub(crate) mod spend;
 pub(crate) mod startup;
+mod stopped_jobs;
 pub(crate) mod testrun;
 pub(crate) mod trust;
 pub(crate) mod tsp;
@@ -905,6 +906,8 @@ pub(crate) struct App {
     job_reader: Option<mpsc::Sender<job_output::Request>>,
     job_readouts: HashMap<String, Option<job_output::Readout>>,
     completed_jobs: HashMap<String, job_output::Completed>,
+    /// The jobs a restart stopped, by owner, until the owner read them.
+    stopped_jobs: Vec<(String, Vec<String>)>,
     /// The post My messages shows whole (tern only), else its list.
     pub(crate) reading: Option<usize>,
     /// One next-message suggestion per member, in receipt order. The

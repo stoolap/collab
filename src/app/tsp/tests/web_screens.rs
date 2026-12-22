@@ -1663,7 +1663,7 @@ fn sdk_web_screen_corpus() {
         AgentEvent::NativeJobs(vec![NativeJob {
             id: "check".into(),
             label: "Check export".into(),
-            source: JobSource { command: "check export.json".into(), path: "/logs/check.log".into() },
+            source: JobSource { command: "check export.json".into(), path: "/logs/check.log".into(), lock: None },
         }]),
     );
     web.agent_event(

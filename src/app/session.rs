@@ -307,6 +307,7 @@ fn begin(
         job_reader: None,
         job_readouts: HashMap::new(),
         completed_jobs: HashMap::new(),
+        stopped_jobs: Vec::new(),
         reading: None,
         ghosts: Vec::new(),
         titles: HashMap::new(),
@@ -409,6 +410,7 @@ fn begin(
     // picker frame already has its rows
     app.query_external_models();
     app.refresh_antigravity_quota();
+    app.load_stopped_jobs();
     app.resume_held(asked.as_deref(), &waking);
     for (name, about, msg) in told {
         if let Some(i) = agents::find(&app.agents, &name) {

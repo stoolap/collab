@@ -672,6 +672,7 @@ impl App {
         }
         agents::keep_renamed(&self.paths, old, new);
         rename_context(&self.paths, old, new);
+        self.rename_stopped_jobs(old, new);
         if let Some(u) = self.usages.remove(old) {
             self.usages.insert(new.to_owned(), u);
         }

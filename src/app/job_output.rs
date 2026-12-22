@@ -316,6 +316,7 @@ impl App {
                 None => Job { id, what, source, web_log: String::new(), since: Instant::now(), show_progress: false },
             })
             .collect();
+        self.tell_jobs();
         if before.is_empty() {
             return;
         }
@@ -375,6 +376,7 @@ impl App {
     pub(super) fn member_jobs_exited(&mut self, i: usize) {
         self.finish_member_job_outputs(i);
         self.agents[i].jobs.clear();
+        self.tell_jobs();
         if !self.completed_jobs.is_empty() && !self.agents.iter().any(|a| !a.removed && !a.jobs.is_empty()) {
             self.clear_passed_jobs();
         }

@@ -1054,6 +1054,7 @@ impl App {
         self.restore_open_questions();
         self.surface.web_tasks.get_mut().clear();
         self.tell_pays();
+        self.tell_jobs();
     }
 
     /// Tells the hub how each member's turns are paid, for picking: called
@@ -1069,7 +1070,8 @@ impl App {
     /// tasks to take, one at least, to go on with the work rather than wait
     /// for the person; but not those `waking` already for what they were
     /// told while it waited, nor, with no open task, one that nobody has
-    /// said anything to since its read.
+    /// said anything to since its read. Each member whose background jobs
+    /// the restart stopped is told so, in the same wake or in one for it.
     ///
     /// First, what members that are not in the group any more held goes
     /// back: their tasks reopen, their reviews go to others (woken then).
@@ -1154,11 +1156,19 @@ impl App {
                     }
                 }
             }
+            let jobs = self.stopped_jobs_text(&name);
             if !lines.is_empty() && !task_wakes.contains(&name) {
-                let text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nGo on where you left off.");
+                let mut text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nGo on where you left off.");
+                if let Some(jobs) = jobs {
+                    text.push_str("\n\n");
+                    text.push_str(&jobs);
+                }
                 // with its read, as a message's wake
                 self.agents[i].read_due = true;
                 self.tell(i, 0, text);
+            } else if let Some(jobs) = jobs {
+                self.agents[i].read_due = true;
+                self.tell(i, 0, format!("[collab] collab started again. {jobs}"));
             } else if let Some(who) = asked.filter(|_| !waiting_owner && !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0)
                 // an empty board, and no goal kept or nothing said since its read: a wake would find nothing
                 && (open > 0 || (!kept.is_empty() && self.said_since_read(&name)))

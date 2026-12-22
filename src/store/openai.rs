@@ -184,12 +184,10 @@ impl Session {
             return Ok(());
         }
         self.db.execute("BEGIN", ())?;
-        let added = items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)).and_then(|()| {
-            told.iter().try_for_each(|&call| match self.job_told.execute((session, call))? {
-                1 => Ok(()),
-                _ => Err(stoolap::Error::internal(format!("background job {call} is not kept in session {session}"))),
-            })
-        });
+        let added = items
+            .iter()
+            .try_for_each(|i| self.item_add.execute((session, i.get())).map(drop))
+            .and_then(|()| told.iter().try_for_each(|&call| super::job_told(self.job_told.execute((session, call))?, session, call)));
         match added {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {

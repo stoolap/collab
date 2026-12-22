@@ -884,6 +884,11 @@ fn overlapping_reads_keep_what_was_written() {
     assert_eq!((hub.kept_at(slot), stored(&hub)), (before, before));
 }
 
+/// Background job `id` of conversation `s1`, ended and not told.
+fn ended_job(hub: &Hub, id: &str) {
+    hub.read(|s| s.job_started("s1", id, "make", "/tmp/out").and_then(|()| s.job_done("s1", id, "ended", false, "{}"))).unwrap();
+}
+
 /// Native OpenAI keeps the user item and the read in one transaction: a
 /// stale read keeps the item alone; a failed one keeps neither and leaves
 /// the messages unread.
@@ -897,15 +902,25 @@ fn a_native_wake_keeps_its_item_and_read_together() {
         out.len()
     };
     let first = hub.post("bob", "say", "@ann first").unwrap();
-    assert!(hub.mark_seen(slot, hub.seen_at(slot), first).keep_native("s1", &item, || false).unwrap());
+    assert!(hub.mark_seen(slot, hub.seen_at(slot), first).keep_native("s1", &item, &[], || false).unwrap());
     assert_eq!((items(&hub), stored(&hub)), (1, first));
     let second = hub.post("bob", "say", "@ann second").unwrap();
     let stale = hub.mark_seen(slot, hub.seen_at(slot), second);
     hub.rewind_to("ann", first);
-    assert!(stale.keep_native("s1", &item, || false).unwrap());
+    assert!(stale.keep_native("s1", &item, &[], || false).unwrap());
     assert_eq!((items(&hub), stored(&hub)), (2, first));
+    // a background job's end it gives is told with it; one the store does
+    // not know keeps nothing
+    ended_job(&hub, "b1");
+    assert!(hub.mark_seen(slot, hub.seen_at(slot), second).keep_native("s1", &item, &["b1", "b2"], || false).is_err());
+    assert_eq!((items(&hub), stored(&hub), hub.read(|s| s.jobs_untold("s1")).unwrap().len()), (2, first, 1));
+    let third = hub.post("bob", "say", "@ann third").unwrap();
+    assert!(hub.mark_seen(slot, hub.seen_at(slot), third).keep_native("s1", &item, &["b1"], || false).unwrap());
+    assert_eq!((items(&hub), stored(&hub), hub.read(|s| s.jobs_untold("s1")).unwrap().len()), (3, third, 0));
+    let first = third;
+    let second = hub.post("bob", "say", "@ann fourth").unwrap();
     hub.read(|s| s.exec("DROP TABLE openai_items")).unwrap();
-    assert!(hub.mark_seen(slot, hub.seen_at(slot), second).keep_native("s1", &item, || false).is_err());
+    assert!(hub.mark_seen(slot, hub.seen_at(slot), second).keep_native("s1", &item, &[], || false).is_err());
     assert_eq!((hub.seen_at(slot), stored(&hub)), (first, first));
 }
 
@@ -930,20 +945,24 @@ fn a_native_answer_wake_keeps_its_read_in_the_same_transaction() {
         out.len()
     };
     let news = hub.post("bob", "say", "@ann news").unwrap();
+    // and the end of a background job
+    ended_job(&hub, "b1");
+    let untold = |hub: &Hub| hub.read(|s| s.jobs_untold("s1")).unwrap().len();
     // the transaction fails: nothing is kept
     hub.read(|s| s.exec("ALTER TABLE openai_items RENAME TO gone")).unwrap();
     let wake = QuestionWake::new(&hub, "ann", vec![answer]);
-    assert!(wake.keep_native("s1", &item, Some(hub.mark_seen(slot, hub.seen_at(slot), news)), || false).is_err());
+    assert!(wake.keep_native("s1", &item, &["b1"], Some(hub.mark_seen(slot, hub.seen_at(slot), news)), || false).is_err());
     assert_eq!(hub.read(Session::question_deliveries).unwrap().len(), 1);
     assert!(hub.seen_at(slot) < answer && stored(&hub) < answer);
+    assert_eq!(untold(&hub), 1);
     hub.read(|s| s.exec("ALTER TABLE gone RENAME TO openai_items")).unwrap();
-    // kept: the item, the delivery and the read together
-    assert!(wake.keep_native("s1", &item, Some(hub.mark_seen(slot, hub.seen_at(slot), news)), || false).unwrap());
+    // kept: the item, the delivery, the job's end and the read together
+    assert!(wake.keep_native("s1", &item, &["b1"], Some(hub.mark_seen(slot, hub.seen_at(slot), news)), || false).unwrap());
     assert!(hub.read(Session::question_deliveries).unwrap().is_empty());
-    assert_eq!((items(&hub), hub.seen_at(slot), stored(&hub)), (1, news, news));
+    assert_eq!((items(&hub), hub.seen_at(slot), stored(&hub), untold(&hub)), (1, news, news, 0));
     // the answer was kept before: the news after it stays unread
     let later = hub.post("bob", "say", "@ann later").unwrap();
-    assert!(!wake.keep_native("s1", &item, Some(hub.mark_seen(slot, hub.seen_at(slot), later)), || false).unwrap());
+    assert!(!wake.keep_native("s1", &item, &["b1"], Some(hub.mark_seen(slot, hub.seen_at(slot), later)), || false).unwrap());
     assert_eq!((items(&hub), hub.seen_at(slot), stored(&hub)), (1, news, news));
 }
 
@@ -973,7 +992,7 @@ fn a_native_wake_stopped_while_the_lock_is_held_keeps_nothing() {
     let (kept, is_kept) = std::sync::mpsc::channel();
     let keeper = {
         let stop = stop.clone();
-        std::thread::spawn(move || kept.send(mark.keep_native("s1", &item, || stop.load(Ordering::Acquire)).unwrap()).unwrap())
+        std::thread::spawn(move || kept.send(mark.keep_native("s1", &item, &[], || stop.load(Ordering::Acquire)).unwrap()).unwrap())
     };
     std::thread::sleep(std::time::Duration::from_millis(50));
     stop.store(true, Ordering::Release);

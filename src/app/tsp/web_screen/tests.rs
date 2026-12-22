@@ -683,7 +683,7 @@ fn web_background_detail_sends_only_selected_data_and_does_not_resend_the_log_wi
     let job = || NativeJob {
         id: "check".into(),
         label: "Run export checks".into(),
-        source: JobSource { command: "Run export checks\nwith distinct fixture arguments".into(), path: "/logs/check.log".into() },
+        source: JobSource { command: "Run export checks\nwith distinct fixture arguments".into(), path: "/logs/check.log".into(), lock: None },
     };
     app.agent_event(3, AgentEvent::NativeJobs(vec![job()]));
     app.agents[3].jobs[0].since = now;
@@ -950,7 +950,7 @@ fn paper_kite_background_detail_scenes() {
         let job = |id: &str, command: &str| NativeJob {
             id: id.into(),
             label: "Check the export".into(),
-            source: JobSource { command: command.into(), path: format!("/logs/{id}.log").into() },
+            source: JobSource { command: command.into(), path: format!("/logs/{id}.log").into(), lock: None },
         };
         let command = "cargo nextest run --workspace --no-fail-fast --locked --all-targets --test integration --features report,export,verify,fixture";
         app.agent_event(3, AgentEvent::NativeJobs(vec![job("check", command), job("keep", "Watch another check")]));

@@ -492,6 +492,9 @@ impl App {
             self.agents[i].fail_status = None;
         }
         let name = self.agents[i].name.clone();
+        if matches!(e, AgentEvent::TurnEnd { is_error: false, .. }) && !self.agents[i].resuming {
+            self.jobs_told(&name);
+        }
         // a turn collab did not start, as Claude Code's own on a background
         // shell's end: it works, and what comes for it waits for the turn's end
         let a = &mut self.agents[i];

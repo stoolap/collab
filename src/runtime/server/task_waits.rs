@@ -238,7 +238,7 @@ mod tests {
         let rendered = crate::runtime::wake::woken(&[(saved.id, raw)], "No new messages.");
         assert!(rendered.contains("Task 2 is no longer waiting. Task 1 was dropped."));
         let item = serde_json::value::to_raw_value(&json!({"type":"message", "content":rendered})).unwrap();
-        assert!(wake.keep_native("resume", &item, None, || false).unwrap());
+        assert!(wake.keep_native("resume", &item, &[], None, || false).unwrap());
         drop(wake);
         assert!(!call(&mut bob, "claim", json!({"id":2})).1);
         drop((_ann, bob));
@@ -345,7 +345,7 @@ mod tests {
         assert!(call(&mut bob, "task_wait", json!({"id":1})).1);
         let wake = crate::runtime::hub::QuestionWake::new(&hub, "ann", vec![saved[0].id]);
         let item = serde_json::value::to_raw_value(&json!({"type":"message", "content":saved[0].body})).unwrap();
-        assert!(wake.keep_native("resume", &item, None, || false).unwrap());
+        assert!(wake.keep_native("resume", &item, &[], None, || false).unwrap());
         drop(wake);
         drop((ann, bob));
         server.close().unwrap();

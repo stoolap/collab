@@ -65,14 +65,16 @@ impl QuestionWake {
         st.session.question_write_done(&self.ids)
     }
 
-    /// Keeps the wake's user `item` in conversation `session`, and the
-    /// read position of `read`, the ordinary news it carries, in the same
-    /// transaction. False: an answer was kept or cancelled before, or
-    /// `stop` or the wake's cancel came first; `read` is then unread again.
+    /// Keeps the wake's user `item` in conversation `session`, the
+    /// background jobs `told` as taken by it, and the read position of
+    /// `read`, the ordinary news it carries, in the same transaction.
+    /// False: an answer was kept or cancelled before, or `stop` or the
+    /// wake's cancel came first; `read` is then unread again.
     pub(crate) fn keep_native(
         &self,
         session: &str,
         item: &serde_json::value::RawValue,
+        told: &[&str],
         read: Option<ReadMark>,
         stop: impl Fn() -> bool,
     ) -> stoolap::Result<bool> {
@@ -83,12 +85,12 @@ impl QuestionWake {
             return Ok(false);
         }
         let st = &mut *st;
-        let Some(r) = &read else { return st.session.keep_question_wake(session, item, &self.ids, None) };
+        let Some(r) = &read else { return st.session.keep_question_wake(session, item, told, &self.ids, None) };
         let s = &mut st.agents[r.slot];
         let to = r.current(s);
         // not kept: `read`, an argument, drops after the lock and sets the
         // position back
-        if !st.session.keep_question_wake(session, item, &self.ids, to.map(|to| (s.name.as_str(), to)))? {
+        if !st.session.keep_question_wake(session, item, told, &self.ids, to.map(|to| (s.name.as_str(), to)))? {
             return Ok(false);
         }
         if let Some(read) = read {

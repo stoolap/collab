@@ -48,6 +48,8 @@ pub struct NativeJob {
 pub struct JobSource {
     pub command: String,
     pub path: PathBuf,
+    /// The lock its command waits for or holds, when collab sees it.
+    pub(crate) lock: Option<crate::platform::lock_job::LockWait>,
 }
 
 pub enum JobResult {

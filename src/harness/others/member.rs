@@ -431,14 +431,11 @@ fn run(
             emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
             continue;
         }
-        // a wake for jobs' ends reads them; none left (a turn took them),
-        // it ends with no request
-        let waiting = if for_jobs { jobs::waiting(&own.live) } else { Vec::new() };
-        if for_jobs && waiting.is_empty() {
+        // a wake for jobs' ends with none left ends with no request
+        let Some((text, waiting)) = jobs::with_ends(&own.live, text, for_jobs) else {
             emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
             continue;
-        }
-        let text = if for_jobs { Some(jobs::message(&waiting)) } else { text };
+        };
         let model = model.or_else(|| own.model.clone()).unwrap_or_default();
         let told = jobs::ids(&waiting);
         let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, (text.as_deref(), wake.as_ref(), read), &told, &model, &mut items, answers, stop, emit)));
@@ -624,8 +621,8 @@ impl Turn<'_> {
         // /stop while it waits keeps neither
         let stop = || self.stop.load(Ordering::Relaxed);
         let kept = match (wake, read) {
-            (Some(wake), read) => wake.keep_native(&self.own.session, &user, read, stop),
-            (None, Some(read)) => read.keep_native(&self.own.session, &user, stop),
+            (Some(wake), read) => wake.keep_native(&self.own.session, &user, told, read, stop),
+            (None, Some(read)) => read.keep_native(&self.own.session, &user, told, stop),
             (None, None) => self.own.store.items_add_told(&self.own.session, std::slice::from_ref(&user), told).map(|()| true),
         };
         match kept {

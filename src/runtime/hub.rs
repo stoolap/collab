@@ -41,6 +41,8 @@ mod held_calls;
 #[cfg(test)]
 pub(crate) use questions::saved_test_answer;
 mod idle_tasks;
+mod jobs;
+pub(crate) use jobs::{RunningJob, job_name};
 mod report;
 mod review;
 mod task_edit;
@@ -205,6 +207,7 @@ struct State {
     paused: bool,
     /// A restart waits for every member's turn to end: a wait ends at once.
     restarting: bool,
+    jobs: jobs::Jobs,
     cancelled_plan_turns: Vec<(String, Instant)>,
     report: report::Reports,
     /// Each task's measurements by name, in task and name order: read
@@ -275,10 +278,11 @@ impl ReadMark {
     }
 
     /// Native OpenAI: keeps the wake's user `item` in conversation
-    /// `session` and the read position in one transaction. A stale mark
-    /// keeps the item alone. False: `stop` came first, and nothing is kept.
-    /// A false or failed keep leaves the messages unread.
-    pub(crate) fn keep_native(self, session: &str, item: &serde_json::value::RawValue, stop: impl Fn() -> bool) -> stoolap::Result<bool> {
+    /// `session`, the background jobs `told` as taken by it, and the read
+    /// position in one transaction. A stale mark keeps no position. False:
+    /// `stop` came first, and nothing is kept. A false or failed keep
+    /// leaves the messages unread.
+    pub(crate) fn keep_native(self, session: &str, item: &serde_json::value::RawValue, told: &[&str], stop: impl Fn() -> bool) -> stoolap::Result<bool> {
         let hub = self.hub.clone();
         let Some(mut st) = hub.marks_until(&stop) else { return Ok(false) };
         if stop() || hub.is_stopping() {
@@ -287,7 +291,7 @@ impl ReadMark {
         let st = &mut *st;
         let s = &mut st.agents[self.slot];
         let to = self.current(s);
-        st.session.keep_item_seen(session, item, to.map(|to| (s.name.as_str(), to)))?;
+        st.session.keep_item_seen(session, item, told, to.map(|to| (s.name.as_str(), to)))?;
         self.kept(s, to);
         Ok(true)
     }
@@ -497,6 +501,7 @@ impl Hub {
                 unread: Vec::new(),
                 paused: false,
                 restarting: false,
+                jobs: Default::default(),
                 cancelled_plan_turns: Vec::new(),
                 report,
                 measured: None,

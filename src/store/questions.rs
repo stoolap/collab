@@ -210,11 +210,13 @@ impl Session {
 
     /// Accept a wake into the native conversation without recording another
     /// user item if an answer was already accepted or cancelled. The same
-    /// transaction stores the wake's read position `seen` when it has one.
+    /// transaction keeps the background jobs `told` as taken by it and
+    /// stores the wake's read position `seen` when it has one.
     pub(crate) fn keep_question_wake(
         &self,
         session: &str,
         item: &serde_json::value::RawValue,
+        told: &[&str],
         ids: &[i64],
         seen: Option<(&str, i64)>,
     ) -> stoolap::Result<bool> {
@@ -224,7 +226,7 @@ impl Session {
                 return Ok(false);
             }
         }
-        super::item_seen(&mut tx, session, item, seen)?;
+        super::item_seen(&mut tx, session, item, told, seen)?;
         tx.commit()?;
         Ok(true)
     }
@@ -457,10 +459,10 @@ mod tests {
         s.init_question_deliveries().unwrap();
         settle(&s, 1, true);
         let input = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user","content":[]}"#.into()).unwrap();
-        assert!(!s.keep_question_wake("native", &input, &[2, 99], None).unwrap());
+        assert!(!s.keep_question_wake("native", &input, &[], &[2, 99], None).unwrap());
         assert_eq!(s.question_deliveries().unwrap().len(), 1);
-        assert!(s.keep_question_wake("native", &input, &[2], None).unwrap());
-        assert!(!s.keep_question_wake("native", &input, &[2], None).unwrap());
+        assert!(s.keep_question_wake("native", &input, &[], &[2], None).unwrap());
+        assert!(!s.keep_question_wake("native", &input, &[], &[2], None).unwrap());
         assert!(s.question_deliveries().unwrap().is_empty());
         let mut items = Vec::new();
         s.items_of("native", &mut items).unwrap();

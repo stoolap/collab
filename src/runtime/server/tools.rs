@@ -888,6 +888,10 @@ impl Conn {
                 if reason.is_empty() {
                     return Err("reason is empty: say why".into());
                 }
+                if let Some(jobs) = self.hub.restart_stops(&self.name, std::time::Instant::now()) {
+                    b.text.push_str(&jobs);
+                    return Ok(Some(true));
+                }
                 b.scratch.clear();
                 let _ = write!(b.scratch, "@{} asks collab to restart: {reason}", self.name);
                 let about = About::of(&self.name, None, Some("restart.ask"));

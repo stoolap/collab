@@ -500,6 +500,22 @@ pub fn message(ended: &[Ended]) -> String {
     ended.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n\n")
 }
 
+/// What a turn sends and the ends it takes: `text` with the ends that
+/// wait after it, so none needs a turn of its own; for a wake for the
+/// ends (`wake`) those alone. None: a wake finds none left, as a turn
+/// took them.
+pub fn with_ends(live: &super::run::Live, text: Option<String>, wake: bool) -> Option<(Option<String>, Vec<Ended>)> {
+    // a /compact has no text: they wait for the next turn
+    let ended = if wake || text.is_some() { waiting(live) } else { Vec::new() };
+    let text = match text {
+        _ if wake && ended.is_empty() => return None,
+        _ if wake => Some(message(&ended)),
+        Some(text) if !ended.is_empty() => Some(format!("{text}\n\n{}", message(&ended))),
+        text => text,
+    };
+    Some((text, ended))
+}
+
 /// The ids of `ended`, as `items_add_told` takes them.
 pub fn ids(ended: &[Ended]) -> Vec<&str> {
     ended.iter().map(|e| e.id.as_str()).collect()
@@ -512,7 +528,11 @@ fn not_started(id: &str, why: &str) -> String {
 fn listed(running: &[Running]) -> Vec<NativeJob> {
     running
         .iter()
-        .map(|r| NativeJob { id: r.id.clone(), label: first_line(&r.command, SHOWN), source: JobSource { command: r.command.clone(), path: r.path.clone() } })
+        .map(|r| {
+            let lock = crate::rules::direct_lock(&r.command).map(|argv| lock_wait::LockWait::new(&argv[2], r.lock_wait.clone()));
+            let source = JobSource { command: r.command.clone(), path: r.path.clone(), lock };
+            NativeJob { id: r.id.clone(), label: first_line(&r.command, SHOWN), source }
+        })
         .collect()
 }
 

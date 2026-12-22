@@ -850,14 +850,11 @@ fn run(
             emit(own.login.stopped());
             continue;
         }
-        // a wake for jobs' ends reads them; none left (a turn took them),
-        // it ends with no request
-        let waiting = if jobs { native::jobs::waiting(&own.live) } else { Vec::new() };
-        if jobs && waiting.is_empty() {
+        // a wake for jobs' ends with none left ends with no request
+        let Some((text, waiting)) = native::jobs::with_ends(&own.live, text, jobs) else {
             emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
             continue;
-        }
-        let text = if jobs { Some(native::jobs::message(&waiting)) } else { text };
+        };
         let model = model.or_else(|| own.model.clone());
         let effort = effort.or_else(|| own.effort.clone());
         // the turn borrows `own` whole: the mode is its own; plan mode over

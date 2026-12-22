@@ -120,6 +120,7 @@ impl App {
             job_reader: None,
             job_readouts: HashMap::new(),
             completed_jobs: HashMap::new(),
+            stopped_jobs: Vec::new(),
             reading: None,
             ghosts: Vec::new(),
             titles: HashMap::new(),

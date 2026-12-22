@@ -679,9 +679,7 @@ impl Session {
             call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3, is_error = $4 WHERE session = $1 AND call = $2 AND status = 'started'")?,
             calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
             job_start: db.prepare("INSERT INTO calls (session, call, tool, status, result) VALUES ($1, $2, 'job', 'started', $3)")?,
-            // a job whose end was not kept done (the store failed) is told
-            // from started: no restart's sweep says it ended again
-            job_told: db.prepare("UPDATE calls SET status = 'told' WHERE session = $1 AND call = $2 AND tool = 'job' AND status IN ('started', 'done')")?,
+            job_told: db.prepare(JOB_TOLD)?,
             jobs_move: db.prepare("UPDATE calls SET session = $1 WHERE session = $2 AND tool = 'job'")?,
             jobs_left: db.prepare("UPDATE calls SET status = 'told' WHERE session = $1 AND tool = 'job' AND status IN ('started', 'done')")?,
             jobs_untold: db.prepare("SELECT call, result FROM calls WHERE session = $1 AND tool = 'job' AND status = 'done' ORDER BY id")?,
@@ -1175,10 +1173,11 @@ impl Session {
     }
 
     /// Keeps a native wake's user `item` in conversation `session` and, in
-    /// the same transaction, its read position `seen` when it has one.
-    pub(crate) fn keep_item_seen(&self, session: &str, item: &serde_json::value::RawValue, seen: Option<(&str, i64)>) -> Result<()> {
+    /// the same transaction, the background jobs `told` as taken by it and
+    /// its read position `seen` when it has one.
+    pub(crate) fn keep_item_seen(&self, session: &str, item: &serde_json::value::RawValue, told: &[&str], seen: Option<(&str, i64)>) -> Result<()> {
         let mut tx = self.db.begin()?;
-        item_seen(&mut tx, session, item, seen)?;
+        item_seen(&mut tx, session, item, told, seen)?;
         tx.commit()
     }
 
@@ -1763,10 +1762,27 @@ fn sums(mut rows: Rows) -> Result<[u64; 4]> {
     rows.error().map_or(Ok(sums), Err)
 }
 
-/// Adds a native wake's user `item` to conversation `session` and stores
-/// its read position `seen`, if any, never back, in transaction `tx`.
-fn item_seen(tx: &mut stoolap::ApiTransaction, session: &str, item: &serde_json::value::RawValue, seen: Option<(&str, i64)>) -> Result<()> {
+/// A background job's end goes in its member's conversation. One whose
+/// end was not kept done (the store failed) is told from started: no
+/// restart's sweep says it ended again.
+const JOB_TOLD: &str = "UPDATE calls SET status = 'told' WHERE session = $1 AND call = $2 AND tool = 'job' AND status IN ('started', 'done')";
+
+/// Whether `JOB_TOLD` changed job `call`'s row, `rows` of them.
+fn job_told(rows: i64, session: &str, call: &str) -> Result<()> {
+    match rows {
+        1 => Ok(()),
+        _ => Err(stoolap::Error::internal(format!("background job {call} is not kept in session {session}"))),
+    }
+}
+
+/// Adds a native wake's user `item` to conversation `session`, keeps the
+/// background jobs `told` as taken by it and stores its read position
+/// `seen`, if any, never back, in transaction `tx`.
+fn item_seen(tx: &mut stoolap::ApiTransaction, session: &str, item: &serde_json::value::RawValue, told: &[&str], seen: Option<(&str, i64)>) -> Result<()> {
     tx.execute("INSERT INTO openai_items (session, item) VALUES ($1, $2)", (session, item.get()))?;
+    for &call in told {
+        job_told(tx.execute(JOB_TOLD, (session, call))?, session, call)?;
+    }
     if let Some((name, seen)) = seen {
         tx.execute("UPDATE agents SET seen = $1 WHERE name = $2 AND seen < $1", (seen, name))?;
     }

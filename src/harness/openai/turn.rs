@@ -519,8 +519,8 @@ impl Member<'_> {
         // one transaction; /stop while it waits keeps none of them
         let stop = || self.stop.load(Ordering::Relaxed);
         let kept = match (wake, read) {
-            (Some(wake), read) => wake.keep_native(&self.session, &user, read, stop),
-            (None, Some(read)) => read.keep_native(&self.session, &user, stop),
+            (Some(wake), read) => wake.keep_native(&self.session, &user, told, read, stop),
+            (None, Some(read)) => read.keep_native(&self.session, &user, told, stop),
             (None, None) => self.store.items_add_told(&self.session, std::slice::from_ref(&user), told).map(|()| true),
         };
         match kept {
