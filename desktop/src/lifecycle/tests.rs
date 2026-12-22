@@ -17,6 +17,8 @@ mod placement_cases;
 mod process_cases;
 #[path = "round_trip_tests.rs"]
 mod round_trip_tests;
+#[path = "start_button_cases.rs"]
+mod start_button_cases;
 #[path = "terminal_cli_cases.rs"]
 mod terminal_cli_cases;
 #[path = "update_cases.rs"]

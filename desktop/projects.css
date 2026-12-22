@@ -46,8 +46,12 @@ body:has(.projects) {
 }
 .projects-intro p, #project-empty p { margin-top: var(--theme-space-6); color: var(--theme-muted); }
 :is(.projects, .start-dialog) button { font: inherit; cursor: pointer; }
-.projects button:disabled { cursor: default; }
-.projects button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.projects, .start-dialog) button:disabled { cursor: default; }
+:is(.projects, .start-dialog) button:enabled:not(.project-row):hover { background-image: linear-gradient(var(--theme-hover-fill), var(--theme-hover-fill)); }
+/* The gap keeps the ring visible on an accent fill, which has the ring's colour in the light theme. */
+:is(.projects, .start-dialog) button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The list's card cuts what is outside a row. */
+.projects .project-row:focus-visible { outline-offset: -2px; }
 .projects-section-head { display: flex; align-items: baseline; justify-content: space-between; }
 #projects-count { color: var(--theme-muted); font-size: var(--theme-detail-size); }
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8); }
@@ -132,9 +136,8 @@ body:has(.projects) {
   stroke-linejoin: round;
   vertical-align: middle;
 }
-#quit-collab, #open-address, .start-dialog button, .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background: var(--theme-inline-code-fill); }
+#quit-collab, #open-address, .start-dialog button, .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
 .projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
-.projects :is(.remove-project, .stop-project):hover { background-image: linear-gradient(var(--theme-hover-fill), var(--theme-hover-fill)); }
 .stop-project, li > .remove-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }
 .start-dialog {
@@ -161,7 +164,7 @@ body:has(.projects) {
 .start-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
 #address-forms { margin-top: 0; color: var(--theme-muted); font-size: var(--theme-detail-size); }
 #address-error { color: var(--theme-error-on-tint); overflow-wrap: anywhere; }
-.start-dialog #address-open { color: var(--theme-on-accent); background: var(--theme-accent-fill); }
+.start-dialog #address-open { color: var(--theme-on-accent); background-color: var(--theme-accent-fill); }
 .start-dialog #address-open:disabled { opacity: .6; }
 #project-empty:not([hidden]) {
   display: grid;
@@ -201,7 +204,7 @@ body:has(.projects) {
   border-radius: var(--theme-inbox-row-radius);
   padding: var(--theme-space-3) var(--theme-space-8);
   color: var(--theme-text);
-  background: var(--theme-inline-code-fill);
+  background-color: var(--theme-inline-code-fill);
 }
 @media (max-width: 485px) {
   .project-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--theme-space-6); }

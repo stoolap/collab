@@ -23,7 +23,7 @@ fn a_saved_address_opens_from_its_row_until_it_is_removed() {
     run("lifecycle::tests::address_cases::a_saved_address_opens_from_its_row_until_it_is_removed", 0, saved_case);
 }
 
-fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWindow)) {
+pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWindow)) {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
