@@ -62,8 +62,8 @@ const ctl = (...args) => request("tern", ["ctl", "--control", control, ...args],
 const offline = () => {
   try { return request(collab, ["status"]).startsWith("collab is not running"); }
   catch (error) {
-    // a group that is closing can still hold its database or reset the status connection
-    if (/group database is locked|Connection reset by peer/.test(error.stderr ?? "")) return false;
+    // a group that is closing can still hold its database or drop the status connection
+    if (/group database is locked|Connection reset by peer|Broken pipe/.test(error.stderr ?? "")) return false;
     throw error;
   }
 };
@@ -109,6 +109,7 @@ const startTern = async () => {
 let chrome, send, disconnects = 0;
 let inviteInBrowser = false;
 const faults = [];
+let expectedFault;
 let pairingCode;
 async function dom(expression) {
   const response = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -415,6 +416,8 @@ ${build}`);
   }
 
   ternSend("/quit");
+  // The next group has the same address. A tab that has not seen the end keeps its key and gets no pairing form.
+  if (!compatibility) await until("the page shows that the group ended", () => dom(`document.querySelector('#status')?.textContent.includes('ended')`));
   await until("Tern group ended", offline);
   ctl("quit");
   await tern.exited;
@@ -942,6 +945,8 @@ async function manualUpdates(baseline, live) {
     return Boolean(img?.complete && img.naturalWidth && img.src.startsWith("blob:")); })()`), 20000);
   await shot("web-delivery-picture");
   writeFileSync(installedPage, badPage);
+  // The page tries again, and this group does not come back.
+  expectedFault = `network error: WebSocket connection to '${ready[1].replace("http", "ws")}live' failed: Error in connection establishment: net::ERR_CONNECTION_REFUSED`;
   await enter("/restart");
   await until("failed restart reports the bad package", () => (damaged.err + damaged.out).includes(badDigest));
   await until("failed restart ends the process", () => damaged.proc.exitCode !== null);
@@ -972,12 +977,15 @@ try {
     writeFileSync(join(repo, "example.rs"), "fn main() {}\n");
     request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
   }
+  // A headless Tern pane has an empty home. Without an identity in the repository, Collab asks for one there first.
+  request("git", ["config", "user.name", "Fixture"]);
+  request("git", ["config", "user.email", "fixture@example.invalid"]);
   const browserEnv = { ...process.env, COLLAB_WEB_TEST_OWNER: dir };
   chrome = launchChromium({ profileRoot: dir, profilePrefix: "browser-", env: browserEnv, timeout: 5000, onEvent(reply) {
     if (reply.method === "Network.webSocketClosed") disconnects++;
     const fault = pageFault(reply);
     // The compatibility tag for installed iOS web apps is not a page failure.
-    if (fault && fault !== 'other warning: <meta name="apple-mobile-web-app-capable" content="yes"> is deprecated. Please include <meta name="mobile-web-app-capable" content="yes">') faults.push(fault);
+    if (fault && fault !== expectedFault && fault !== 'other warning: <meta name="apple-mobile-web-app-capable" content="yes"> is deprecated. Please include <meta name="mobile-web-app-capable" content="yes">') faults.push(fault);
     if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
       const bytes = Buffer.from(reply.params.response.payloadData, "base64");
       inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
