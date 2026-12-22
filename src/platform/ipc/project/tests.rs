@@ -188,7 +188,7 @@ fn a_stop_and_a_status_pass_a_file_and_a_full_screen() {
     assert!(stop <= 2, "{kinds:?}");
     assert_eq!(kinds[stop + 1], Kind::Status);
     assert_eq!(got[stop + 1].body, [CONTROLS as u8 + 4], "the last status is the one that counts");
-    queue.close();
+    // The queue still has records, so the writer meets the closed output.
     drop(allow);
     assert_eq!(writer.join().unwrap().unwrap_err().kind(), io::ErrorKind::BrokenPipe);
 }
