@@ -544,10 +544,10 @@ fn a_new_attachment_names_the_image_tool_only_if_the_session_has_it() {
 /// conversation does not keep the ask: the next turn sends none.
 #[test]
 fn a_turn_the_person_started_ends_with_a_guess_at_their_next_message() {
-    use super::super::turn::tests::{answer, server};
+    use super::super::turn::tests::{answer, same_cache_prefix, server_on};
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
-    let (url, got) = server(vec![Some(answer("The tests pass.")), Some(answer("  run clippy too\nand more")), Some(answer("ok"))]);
+    let (url, got) = server_on(vec![Some(answer("The tests pass.")), Some(answer("  run clippy too\nand more")), Some(answer("ok"))], true);
     let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
     drop(go);
     n.send("check the tests", &FROM_ROBIN).unwrap();
@@ -561,10 +561,7 @@ fn a_turn_the_person_started_ends_with_a_guess_at_their_next_message() {
     let got = got.lock().unwrap();
     assert_eq!(got.len(), 3);
     let (main, guess, next) = (&got[0], &got[1], &got[2]);
-    for key in ["_instructions", "tools", "prompt_cache_key", "model"] {
-        assert_eq!(main[key], guess[key], "{key}");
-    }
-    assert_eq!(guess["tool_choice"], "none");
+    same_cache_prefix(main, guess);
     // the conversation, its answer, then the ask
     let mut asked = texts(guess);
     let ask = asked.pop().unwrap();

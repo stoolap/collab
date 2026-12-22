@@ -213,7 +213,7 @@ pub fn aside_capped(
         input: Input { instructions, items: input, rejected_images: &rejected_images },
         tools,
         tool_choice: "none",
-        parallel_tool_calls: false,
+        parallel_tool_calls: true,
         reasoning: Reasoning { effort, summary: "auto" },
         store: false,
         stream: true,

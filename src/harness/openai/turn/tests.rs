@@ -25,6 +25,26 @@ const HOLD: &str = "HOLD ";
 /// A 200 stream's head.
 pub(in super::super) const STREAM: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
 
+pub(in super::super) fn same_cache_prefix(main: &Value, aside: &Value) {
+    fn split(request: &Value) -> (std::collections::BTreeMap<String, Box<RawValue>>, Vec<Box<RawValue>>) {
+        let mut fields: std::collections::BTreeMap<String, Box<RawValue>> = serde_json::from_str(request["_raw"].as_str().unwrap()).unwrap();
+        let input = serde_json::from_str(fields.remove("input").unwrap().get()).unwrap();
+        fields.remove("tool_choice");
+        (fields, input)
+    }
+    let (main_fields, main_input) = split(main);
+    let (aside_fields, aside_input) = split(aside);
+    assert_eq!(aside["tool_choice"], "none");
+    assert_eq!(main_fields.keys().collect::<Vec<_>>(), aside_fields.keys().collect::<Vec<_>>());
+    for (key, raw) in main_fields {
+        assert_eq!(raw.get(), aside_fields[&key].get(), "{key}");
+    }
+    assert!(aside_input.len() > main_input.len(), "the aside appends its request");
+    for (i, (main, aside)) in main_input.iter().zip(&aside_input).enumerate() {
+        assert_eq!(main.get(), aside.get(), "input item {i}");
+    }
+}
+
 pub(in super::super) fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
     server_on(answers, false)
 }
@@ -617,11 +637,14 @@ fn a_full_context_is_compacted_before_the_next_request() {
         serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": serde_json::json!({"command": "echo hi"}).to_string()});
     let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
     let thought = serde_json::json!({"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "ENC"});
-    let (url, got) = server(vec![
-        Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])),
-        Some(summed(&[serde_json::json!({"type": "response.output_item.done", "item": thought})], "the work so far")),
-        Some(answer("ok")),
-    ]);
+    let (url, got) = server_on(
+        vec![
+            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])),
+            Some(summed(&[serde_json::json!({"type": "response.output_item.done", "item": thought})], "the work so far")),
+            Some(answer("ok")),
+        ],
+        true,
+    );
     // a decision the user keeps comes back beside the summary
     store.post(90_001, "robin", "say", "no sed", &store::About::default()).unwrap();
     store.toggle_kept(90_001).unwrap();
@@ -633,7 +656,7 @@ fn a_full_context_is_compacted_before_the_next_request() {
     let reqs = got.lock().unwrap();
     // the compaction's request: the whole conversation, the ask last,
     // with the member's instructions, tools and cache key
-    assert_eq!(reqs[1]["parallel_tool_calls"], false);
+    same_cache_prefix(&reqs[0], &reqs[1]);
     let input = reqs[1]["input"].as_array().unwrap();
     let ask = input.last().unwrap()["content"][0]["text"].as_str().unwrap();
     assert_eq!(ask, SUMMARIZE);
@@ -641,9 +664,6 @@ fn a_full_context_is_compacted_before_the_next_request() {
     assert!(ask.contains("Give each absolute path with one line on what it holds."));
     assert!(ask.contains("List the questions that you asked and that have no answer, by message ID."));
     assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
-    for key in ["_instructions", "tools", "prompt_cache_key"] {
-        assert_eq!(reqs[1][key], reqs[0][key], "{key}");
-    }
     // each request, the compaction's too, names the session as codex does
     for req in reqs.iter() {
         session_named(req, "s1");
@@ -801,7 +821,9 @@ fn a_compaction_with_no_summary_is_asked_once_more_then_ends_auto_compaction() {
     assert!(failed && why.contains("called a tool") && why.contains("/compact"), "{why}");
     // its end is said too: the member is not left compacting
     assert_eq!(compactions(&r.events), ["start", "end"]);
-    assert_eq!(got.lock().unwrap().len(), 3, "the turn's request, then the compaction's two");
+    let got = got.lock().unwrap();
+    assert_eq!(got.len(), 3, "the turn's request, then the compaction's two");
+    assert!(got[1..].iter().all(|req| req["tool_choice"] == "none"));
     assert!(r.ran.is_empty() && !r.auto);
     assert_eq!(r.items.len(), 3, "the message, the call and its output");
     assert_eq!(kept(&store), texts(&r.items));
@@ -1037,7 +1059,7 @@ fn a_side_question_calls_no_tool_and_keeps_nothing() {
     // the member's tools and cache key, so the prompt cache serves it;
     // no tool may be used, the service's web search neither
     assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
-    assert_eq!(req["parallel_tool_calls"], false);
+    assert_eq!(req["parallel_tool_calls"], true);
     assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 4);
     assert_eq!(req["tools"][1]["type"], "web_search");
     assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
