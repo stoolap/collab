@@ -29,7 +29,7 @@ impl Package {
     }
 
     fn in_home(home: &Path, cli: &Path) -> Self {
-        let dir = home.join(".collab").join("desktop-install");
+        let dir = records(home);
         let name = if cfg!(windows) { "windows.lock".into() } else { format!("{:016x}.lock", paths::project_id(cli)) };
         let translocated = cfg!(target_os = "macos") && cli.components().any(|part| part.as_os_str() == "AppTranslocation");
         Self { lock: dir.join(name), translocated }
@@ -103,10 +103,15 @@ impl Package {
     }
 }
 
+/// The private directory of what a package installation keeps in an account.
+pub(super) fn records(home: &Path) -> PathBuf {
+    home.join(".collab").join("desktop-install")
+}
+
 // All processes of this account must use the same directory, even with a
 // different HOME, USERPROFILE or COLLAB_HOME in a terminal or test.
 #[cfg(unix)]
-fn account_profile() -> io::Result<PathBuf> {
+pub(super) fn account_profile() -> io::Result<PathBuf> {
     use std::ffi::{CStr, OsStr};
     use std::mem::MaybeUninit;
     use std::os::unix::ffi::OsStrExt;
@@ -133,7 +138,7 @@ fn account_profile() -> io::Result<PathBuf> {
                 return Ok(home.to_owned());
             }
         }
-        return Err(io::Error::other("Could not find the account directory for the Collab package lock"));
+        return Err(io::Error::other("Could not find the account's home directory"));
     }
 }
 

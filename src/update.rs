@@ -20,6 +20,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub use crate::platform::version::{Version, current, parse};
+
 /// Where releases are tagged.
 pub const REPO: &str = "https://github.com/stoolap/collab";
 const LOOKUP: Duration = Duration::from_secs(15);
@@ -27,21 +29,6 @@ const DOWNLOAD: Duration = Duration::from_secs(120);
 const METADATA_LIMIT: usize = 4096;
 const UPDATE_KEYS: &str = include_str!("../release/update-keys");
 const TEST_KEY: &str = include_str!("../tests/fixtures/update-test.pub");
-
-/// A version as its numbers, to compare.
-pub type Version = (u64, u64, u64);
-
-/// "1.2.3" (or "v1.2.3") as its numbers.
-pub fn parse(v: &str) -> Option<Version> {
-    let mut n = v.strip_prefix('v').unwrap_or(v).split('.').map(|p| p.parse().ok());
-    let v = (n.next()??, n.next()??, n.next()??);
-    n.next().is_none().then_some(v)
-}
-
-/// This build's version.
-pub fn current() -> Version {
-    parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
-}
 
 fn published_version(url: &[u8]) -> Result<Version, String> {
     std::str::from_utf8(url)

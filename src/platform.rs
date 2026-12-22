@@ -29,3 +29,6 @@ pub mod proc;
 pub mod run;
 pub mod scratch;
 pub mod search_path;
+#[cfg(unix)]
+pub mod terminal_command;
+pub(crate) mod version;
