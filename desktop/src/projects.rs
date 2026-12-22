@@ -105,12 +105,12 @@ impl Projects {
     }
 
     /// An address window is no project: Quit does not wait for it and the tray does not list it.
-    pub fn open_address(&self, app: &AppHandle, url: &Url, load: Sender<Result<(), String>>) -> tauri::Result<WebviewWindow> {
+    pub fn open_address(&self, app: &AppHandle, site: address::Site, load: Sender<Result<(), String>>) -> tauri::Result<WebviewWindow> {
         if self.quitting() {
             return Err(io::Error::other("Collab is quitting").into());
         }
         let label = self.label(ADDRESS)?;
-        address::window(app, &label, url, load)
+        address::window(app, &label, site, load)
     }
 
     /// Until now a second attempt must not find the hidden window: a cancelled first one destroys it.

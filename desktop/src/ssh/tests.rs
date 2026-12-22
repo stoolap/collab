@@ -115,7 +115,7 @@ esac"#
 }
 
 fn connect(hosts: &Hosts, host: &str) -> Result<Connection, Failure> {
-    hosts.connect(&Host::parse(host).unwrap(), &hosts.attempt(), |_| panic!("no question was expected"))
+    hosts.connect(&Host::parse(host).unwrap(), &Ports::default(), &hosts.attempt(), |_| panic!("no question was expected"))
 }
 
 fn failure(hosts: &Hosts, host: &str) -> Failure {
@@ -220,7 +220,7 @@ fn only_this_ssh_asks_and_the_answer_goes_nowhere_else() {
     let (host, attempt) = (Host::parse("asks").unwrap(), hosts.attempt());
     let (ask, prompts) = asked();
     thread::scope(|scope| {
-        let connecting = scope.spawn(|| hosts.connect(&host, &attempt, ask));
+        let connecting = scope.spawn(|| hosts.connect(&host, &Ports::default(), &attempt, ask));
         secret(&prompts, "robin@asks's password:").send("wrong".into());
         let answer = secret(&prompts, "password:");
 
@@ -255,14 +255,14 @@ fn cancel_ends_the_question_and_ssh() {
         let (host, attempt) = (Host::parse("asks").unwrap(), hosts.attempt());
         let (ask, prompts) = asked();
         thread::scope(|scope| {
-            let connecting = scope.spawn(|| hosts.connect(&host, &attempt, ask));
+            let connecting = scope.spawn(|| hosts.connect(&host, &Ports::default(), &attempt, ask));
             let answer = secret(&prompts, "password:");
             stop(&hosts);
             assert_eq!(connecting.join().unwrap().err(), Some(Failure::Cancelled));
             answer.send("late".into());
         });
         until(|| !processes().contains(&trial.dir.path().display().to_string()));
-        assert_eq!(hosts.connect(&host, &attempt, |_| ()).err(), Some(Failure::Cancelled), "a cancelled attempt starts nothing");
+        assert_eq!(hosts.connect(&host, &Ports::default(), &attempt, |_| ()).err(), Some(Failure::Cancelled), "a cancelled attempt starts nothing");
         assert!(prompts.try_recv().is_err(), "it asked again");
     }
 }
@@ -292,8 +292,10 @@ pub(crate) struct Server {
     port: u16,
 }
 
-const CODE: &str = "493817";
-const PHRASE: &str = "fake-phrase-3278";
+pub(crate) const CODE: &str = "493817";
+pub(crate) const PHRASE: &str = "fake-phrase-3278";
+/// The `/late.js` of each group: it keeps each code that the app gives the page.
+const LATE: &str = "window.codes = []; addEventListener('collab-pair', event => codes.push(event.detail));";
 
 impl Server {
     /// None where no `sshd` is installed.
@@ -349,7 +351,7 @@ impl Server {
     }
 
     /// ssh knows the host's key and asks for no passphrase.
-    fn known(&self) {
+    pub(crate) fn known(&self) {
         let key = fs::read_to_string(self.trial.path("host.pub")).unwrap();
         fs::write(self.trial.path("known"), format!("[127.0.0.1]:{} {key}", self.port)).unwrap();
         let open =
@@ -359,8 +361,12 @@ impl Server {
 
     /// A group whose page answers with `body`. It returns the group's folder.
     fn group(&self, body: &'static str) -> PathBuf {
+        self.group_in("first", body, json!({ "web": true, "connected": false }))
+    }
+
+    pub(crate) fn group_in(&self, name: &str, body: &'static str, web: Value) -> PathBuf {
         let home = self.trial.dir.path().canonicalize().unwrap().join("data");
-        let root = home.join("projects/first");
+        let root = home.join("projects").join(name);
         fs::create_dir_all(&root).unwrap();
         // SAFETY: nextest runs each test in its own process, and no thread reads the environment now.
         unsafe { std::env::set_var("COLLAB_HOME", &home) };
@@ -372,8 +378,15 @@ impl Server {
         thread::spawn(move || {
             for stream in page.incoming() {
                 let mut stream = stream.unwrap();
-                let _ = stream.read(&mut [0; 4096]);
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let mut request = [0; 4096];
+                let length = stream.read(&mut request).unwrap_or(0);
+                let (kind, body) = if request[..length].starts_with(b"GET /late.js ") {
+                    thread::sleep(Duration::from_millis(300));
+                    ("text/javascript", LATE)
+                } else {
+                    ("text/html", body)
+                };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             }
         });
         let socket = UnixListener::bind(&paths.sock).unwrap();
@@ -383,7 +396,7 @@ impl Server {
                 let mut line = String::new();
                 let _ = BufReader::new(&stream).read_line(&mut line);
                 let answer = match line.split(' ').nth(2) {
-                    Some("web") => json!({ "web": true, "connected": false }),
+                    Some("web") => web.clone(),
                     Some("pair") => json!({ "code": CODE, "port": port }),
                     _ => continue,
                 };
@@ -411,21 +424,28 @@ impl Server {
         });
     }
 
-    /// A group that is open in a window's place.
+    /// Ends each ssh of this trial, as a lost network does.
     #[cfg(target_os = "linux")]
-    pub(crate) fn opened(&self, hosts: &Hosts, body: &'static str) -> Connection {
-        self.known();
-        self.group(body);
-        let mut connection = connect(hosts, "trial").unwrap_or_else(|failure| panic!("{failure:?}"));
-        let id = connection.groups().unwrap().rows[0].id.clone();
-        connection.open(&id).unwrap_or_else(|failure| panic!("{failure:?}"));
-        connection
+    pub(crate) fn kill_ssh(&self) {
+        let mine = self.trial.dir.path().canonicalize().unwrap().join("client").display().to_string();
+        assert!(Command::new("pkill").args(["-9", "-f", &format!("ssh -F {mine}")]).status().unwrap().success());
     }
 
-    /// Checks the end of all that `opened` started, after `end`.
+    /// Whether a file of the trial or of the app's own folder holds `secret`.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn holds(&self, secret: &str) -> bool {
+        holds(self.trial.dir.path(), secret) || std::env::var_os("HOME").is_some_and(|home| holds(Path::new(&home), secret))
+    }
+
+    /// Checks the end of all that the connections started, after `end`.
     pub(crate) fn ends(&self, end: impl FnOnce()) {
+        assert!(self.folders().iter().all(|folder| folder.exists()));
+        self.leaves_nothing(end);
+    }
+
+    /// The same for an ssh that has not signed in yet.
+    pub(crate) fn leaves_nothing(&self, end: impl FnOnce()) {
         let folders = self.folders();
-        assert!(folders.iter().all(|folder| folder.exists()));
         end();
         self.nothing_left(&folders);
     }
@@ -457,7 +477,7 @@ fn one_sign_in_carries_the_list_the_code_and_the_page() {
     let hosts = server.hosts();
     let (ask, prompts) = asked();
     let mut connection = thread::scope(|scope| {
-        let connecting = scope.spawn(|| hosts.connect(&Host::parse("trial").unwrap(), &hosts.attempt(), ask));
+        let connecting = scope.spawn(|| hosts.connect(&Host::parse("trial").unwrap(), &Ports::default(), &hosts.attempt(), ask));
         yes_no(&prompts, "SHA256:").send(true);
         secret(&prompts, "Enter passphrase for key").send(PHRASE.into());
         connecting.join().unwrap().unwrap_or_else(|failure| panic!("{failure:?} {}", fs::read_to_string(server.trial.path("sshd.log")).unwrap()))
@@ -472,7 +492,7 @@ fn one_sign_in_carries_the_list_the_code_and_the_page() {
     assert!(prompts.try_recv().is_err(), "it asked more than once");
 
     let origin = connection.origin();
-    hosts.hold("address-1", connection);
+    hosts.hold("address-1", connection, || panic!("the window closed first"));
     server.ends(|| hosts.closed("address-1"));
     assert!(TcpStream::connect(origin.strip_prefix("http://").unwrap()).is_err());
     for secret in [CODE, PHRASE] {
@@ -486,7 +506,7 @@ fn a_host_key_is_trusted_only_by_a_yes_and_a_changed_one_never() {
     let hosts = server.hosts();
     let (ask, prompts) = asked();
     thread::scope(|scope| {
-        let connecting = scope.spawn(|| hosts.connect(&Host::parse("trial").unwrap(), &hosts.attempt(), ask));
+        let connecting = scope.spawn(|| hosts.connect(&Host::parse("trial").unwrap(), &Ports::default(), &hosts.attempt(), ask));
         yes_no(&prompts, "authenticity of host").send(false);
         assert_eq!(connecting.join().unwrap().err(), Some(Failure::NotTrusted));
     });
@@ -546,7 +566,14 @@ fn a_foreign_listener_gets_no_byte_and_no_code() {
     assert_eq!(hosts.connect_at(&host, port, &attempt, Arc::new(|_| ())).err(), Some(Failure::PortTaken));
     assert!(seen.join().unwrap().is_empty());
     // The same attempt goes on with another port.
-    assert!(hosts.connect(&host, &attempt, |_| ()).is_ok());
+    let ports = |own| Ports { own: Some(own), others: Vec::new() };
+    let saved = free_port();
+    assert_eq!(hosts.connect(&host, &ports(saved), &attempt, |_| ()).unwrap().port(), saved);
+    // A listener that waits on the host's saved port is not even asked.
+    let foreign = TcpListener::bind(("127.0.0.1", saved)).unwrap();
+    foreign.set_nonblocking(true).unwrap();
+    assert_ne!(hosts.connect(&host, &ports(saved), &attempt, |_| ()).unwrap().port(), saved);
+    assert_eq!(foreign.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
 }
 
 #[test]

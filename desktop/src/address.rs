@@ -69,22 +69,43 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
     if !reached {
         return Err(format!("Nothing answers at {origin}. Start the SSH forward or the group, then try again."));
     }
+    let name = url.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
+    let window = load(app, Site { home: url.clone(), name, rule: |_, _, _| None })?;
+    if cancelled() {
+        let _ = window.destroy();
+        return Ok(());
+    }
+    projects.address_loaded(url, &window);
+    keep(app, &origin);
+    projects.focus(&window).map_err(|error| error.to_string())
+}
+
+/// What an address window shows.
+pub(crate) struct Site {
+    pub home: Url,
+    /// The window's title starts with it.
+    pub name: String,
+    /// Whether the window may go to a page, or None when only the page's site decides.
+    pub rule: fn(&AppHandle, &str, &Url) -> Option<bool>,
+}
+
+/// A hidden window whose page is there. A failure leaves no window.
+pub(crate) fn load(app: &AppHandle, site: Site) -> Result<WebviewWindow, String> {
+    let origin = site.home.origin().ascii_serialization();
     let (load, loaded) = channel();
     let (send, built) = channel();
-    let (ui, home) = (app.clone(), url.clone());
+    let ui = app.clone();
     app.run_on_main_thread(move || {
-        let _ = send.send(ui.state::<Projects>().open_address(&ui, &home, load));
+        let _ = send.send(ui.state::<Projects>().open_address(&ui, site, load));
     })
     .map_err(|error| error.to_string())?;
     let window = built.recv().map_err(|_| "Collab is quitting")?.map_err(|error| error.to_string())?;
     let loaded = loaded.recv_timeout(LOAD).unwrap_or_else(|_| Err(format!("The page at {origin} did not load. Try again.")));
-    if loaded.is_ok() && !cancelled() {
-        projects.address_loaded(url, &window);
-        keep(app, &origin);
-        return projects.focus(&window).map_err(|error| error.to_string());
+    if let Err(error) = loaded {
+        let _ = window.destroy();
+        return Err(error);
     }
-    let _ = window.destroy();
-    loaded
+    Ok(window)
 }
 
 /// The page is there, so a record that cannot be written must not fail the opening.
@@ -111,14 +132,14 @@ fn same_site(url: &Url, home: &Url) -> bool {
     url.scheme() == home.scheme() && url.origin() == home.origin()
 }
 
-pub(crate) fn window(app: &AppHandle, label: &str, home: &Url, load: Sender<Loaded>) -> tauri::Result<WebviewWindow> {
+pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<WebviewWindow> {
+    let Site { home, name: site, rule } = site;
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     config.visible = false;
-    let site = home.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
     config.title.clone_from(&site);
-    let (denied, origin, page) = (load.clone(), home.clone(), home.clone());
+    let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, from_window, from_site) = (app.clone(), label.to_owned(), site.clone());
     let window = WebviewWindowBuilder::from_config(app, &config)?
         .initialization_script(include_str!("../address-notice.js"))
@@ -126,6 +147,9 @@ pub(crate) fn window(app: &AppHandle, label: &str, home: &Url, load: Sender<Load
             if url.scheme() == notices::SCHEME {
                 Notifications::page(&ui, &from_window, &from_site, url);
                 return false;
+            }
+            if let Some(goes) = rule(&ui, &from_window, url) {
+                return goes;
             }
             let stays = same_site(url, &origin);
             if !stays {

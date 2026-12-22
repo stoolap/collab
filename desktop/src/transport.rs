@@ -191,7 +191,7 @@ const fn app_origin(windows: bool, use_https_scheme: bool) -> &'static str {
     }
 }
 
-fn is_app(url: &Url, origin: &str) -> bool {
+pub(crate) fn is_app(url: &Url, origin: &str) -> bool {
     url.as_str().strip_prefix(origin).is_some_and(|path| path.starts_with('/'))
 }
 
@@ -516,6 +516,8 @@ pub fn project_menu(app: &tauri::AppHandle) -> std::io::Result<Vec<(String, Stri
 struct RecentList {
     projects: Vec<recent::Row>,
     addresses: Vec<String>,
+    #[cfg(unix)]
+    ssh: crate::remote::List,
     version: &'static str,
     show_quit: bool,
     terminal_cli: Option<crate::terminal_cli::Card>,
@@ -526,6 +528,8 @@ struct RecentList {
 #[tauri::command]
 fn recent_watch(window: WebviewWindow, updates: Channel<()>) -> Result<(), &'static str> {
     *recent_page(&window)?.updates() = RecentUpdates { channel: Some(updates), pending: false };
+    #[cfg(unix)]
+    window.state::<crate::remote::Remote>().page_started();
     Ok(())
 }
 
@@ -547,6 +551,8 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
     Ok(RecentList {
         projects,
         addresses,
+        #[cfg(unix)]
+        ssh: crate::remote::list(app),
         version: env!("CARGO_PKG_VERSION"),
         show_quit: !cfg!(target_os = "macos"),
         terminal_cli,
@@ -672,6 +678,8 @@ fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, Folde
 }
 
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    #[cfg(unix)]
+    let builder = builder.manage(crate::remote::Remote::default());
     builder
         .manage(Windows::default())
         .manage(crate::terminal_cli::Terminal::default())
@@ -701,6 +709,16 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::address::address_open,
             crate::address::address_cancel,
             crate::address::address_remove,
+            #[cfg(unix)]
+            crate::remote::ssh_connect,
+            #[cfg(unix)]
+            crate::remote::ssh_answer,
+            #[cfg(unix)]
+            crate::remote::ssh_open,
+            #[cfg(unix)]
+            crate::remote::ssh_cancel,
+            #[cfg(unix)]
+            crate::remote::ssh_remove,
             startup_view,
             recent_watch,
             recent_list,

@@ -24,14 +24,24 @@ fn canonical(address: &str) -> bool {
     collab::web::address(address).is_ok_and(|origin| origin == address)
 }
 
-/// The last opened address comes first. A row that this app did not write so is left out alone.
-fn read(home: &Path) -> io::Result<Vec<Saved>> {
-    let bytes = match fs::read(home.join(FILE)) {
+/// The rows of a record in `home`. One that is no `T` is left out alone.
+pub(crate) fn rows<T: serde::de::DeserializeOwned>(home: &Path, file: &str) -> io::Result<Vec<T>> {
+    let bytes = match fs::read(home.join(file)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         bytes => bytes?,
     };
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap_or_default();
-    let mut all: Vec<Saved> = rows.into_iter().filter_map(|row| serde_json::from_value(row).ok()).filter(|row: &Saved| canonical(&row.address)).collect();
+    Ok(rows.into_iter().filter_map(|row| serde_json::from_value(row).ok()).collect())
+}
+
+pub(crate) fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// The last opened address comes first. A row that this app did not write so is left out alone.
+fn read(home: &Path) -> io::Result<Vec<Saved>> {
+    let mut all: Vec<Saved> = rows(home, FILE)?;
+    all.retain(|row| canonical(&row.address));
     all.sort_by_key(|row| std::cmp::Reverse(row.last_opened));
     let mut seen = std::collections::HashSet::new();
     all.retain(|row| seen.insert(row.address.clone()));
@@ -53,8 +63,7 @@ fn update(home: &Path, address: &str, opened: Option<u64>) -> io::Result<()> {
 }
 
 pub(super) fn opened(home: &Path, origin: &str) -> io::Result<()> {
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs());
-    update(home, origin, Some(now))
+    update(home, origin, Some(now()))
 }
 
 pub(super) fn remove(home: &Path, address: &str) -> io::Result<()> {

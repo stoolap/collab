@@ -169,8 +169,10 @@ function Breadcrumbs({ path, root, heading, headingRef, reveal }: {
   </nav>;
 }
 
-export function FileViewer({ path, line, returnFocus, provider, store, close, guard, root, back, forward, reveal }: FileRequest & {
+export function FileViewer({ path, line, returnFocus, provider, store, close, guard, root, back, forward, reveal, reconnect }: FileRequest & {
   provider: ProjectFiles; store: ViewStore; close(): void;
+  /** Set once the connection ended for good: nothing can be saved from here. */
+  reconnect?: () => void;
   /** Set while the viewer is open: asks before its unsaved changes are left; false keeps the viewer. */
   guard: RefObject<(() => Promise<boolean>) | undefined>;
   root: string; back?: () => void; forward?: () => void; reveal(path: string): void;
@@ -254,7 +256,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       setSaving(false);
     }
   };
-  const saveNow = () => { if (loaded?.version && dirty && !saving) void save(loaded.version); };
+  const saveNow = () => { if (loaded?.version && dirty && !saving && !reconnect) void save(loaded.version); };
   // Set in an effect so the guard asks with this render's draft state.
   useEffect(() => {
     guard.current = dirty ? ask : undefined;
@@ -269,12 +271,15 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
 
   // A save that finds the file changed closes the question and keeps the viewer: the bar then says why.
   const questions = asking && <FileQuestion store={store} title="Save changes?" body={`${name} has unsaved changes.`} choices={[
-    { label: "Save", primary: true, focus: true, act: () => { const pending = asking; setAsking(undefined); void (loaded?.version ? save(loaded.version) : Promise.resolve(false)).then(pending.answer); } },
+    ...(reconnect ? [] : [{ label: "Save", primary: true, focus: true, act: () => { const pending = asking; setAsking(undefined); void (loaded?.version ? save(loaded.version) : Promise.resolve(false)).then(pending.answer); } }]),
     { label: "Don't Save", act: () => answer(true) },
-    { label: "Cancel", act: () => answer(false) },
+    { label: "Cancel", focus: !!reconnect, act: () => answer(false) },
   ]} />;
   // The bar never takes the focus: the text stays where the user types, and Tab reaches its buttons.
-  const conflictBar = conflict && <div className="cb-file-conflict" role="alert">
+  const bar = reconnect ? <div className="cb-file-conflict" role="alert">
+    <Icon name="warning" /><span>Connection ended. Copy your changes.</span>
+    <span className="cb-file-conflict-acts"><button type="button" {...localButton(reconnect)}>Reconnect</button></span>
+  </div> : conflict && <div className="cb-file-conflict" role="alert">
     <Icon name="warning" /><span>Changed on disk since you edited it.</span>
     <span className="cb-file-conflict-acts">
       <button type="button" {...localButton(() => { if (!saving) void save(conflict); })}>Keep mine</button>
@@ -303,14 +308,14 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
         {markdown && loaded && !editing && <button type="button" className="cb-file-mode" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
         {editable && !editing && (ends === "mixed" ? <span className="cb-file-save-note">Mixed line endings: editing is off for this file.</span>
           : <button type="button" aria-label="Edit" title="Edit" {...localButton(() => { setRaw(true); setEditing(true); })}><Icon name="pen" /></button>)}
-        {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
+        {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving || !!reconnect}
           {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
         <button type="button" aria-label="Close file" title="Close (Esc)" data-autofocus {...localButton(close)}><Icon name="x" /></button>
       </div>
     </header>
     <div className={editing ? "cb-file-content editing" : "cb-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
-        : editing ? <>{conflictBar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent} syntax={syntax}
+        : editing ? <>{bar}<FileEditor key={generation} initial={draft.current ?? shown} path={path} label={`Edit ${name}`} indent={indent} syntax={syntax}
           onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} /></>
           : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
             : <Source source={result.source} lines={lines} path={path} line={line} syntax={syntax} />}
@@ -319,7 +324,10 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
   </Modal>;
 }
 
-export type FileViewOptions = { folder: string; provider: ProjectFiles };
+/** The end of a connection that does not come back by itself. An open file stays until the person leaves it. */
+export type FileViewEnding = { subscribe(notify: () => void): () => void; over(): boolean; reconnect(): void; leave(): void };
+export type FileViewOptions = { folder: string; provider: ProjectFiles; ending?: FileViewEnding };
+const never = { subscribe: () => () => {}, over: () => false };
 type History = { root: string; entries: ProjectPath[]; index: number };
 
 export function FileViewHost({ options, store, children }: { options: FileViewOptions; store: ViewStore; children: ReactNode }) {
@@ -332,7 +340,9 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
   const [file, select] = useState<{ root: string; request: FileRequest }>();
   const [history, setHistory] = useState<History>();
   const [known, rememberEntries] = useState<ProjectEntries>();
-  const { provider } = options;
+  const { provider, ending } = options;
+  const over = useSyncExternalStore((ending ?? never).subscribe, (ending ?? never).over);
+  useEffect(() => { if (over && !file) ending?.leave(); }, [over, file, ending]);
   useEffect(() => {
     if (!root) return;
     const stop = new AbortController();
@@ -383,7 +393,7 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
   };
   return <FileTreeNavigation.Provider value={tree}><FileLinks.Provider value={links}>{children}
     {root && file?.root === root && <FileViewer key={`${file.request.path}:${file.request.line ?? 0}`} {...file.request}
-      provider={options.provider} store={store} close={() => void close()} guard={guard} root={root} back={move(-1)} forward={move(1)}
+      provider={options.provider} store={store} reconnect={over ? ending?.reconnect : undefined} close={() => void close()} guard={guard} root={root} back={move(-1)} forward={move(1)}
       reveal={async path => {
         if (await close()) {
           file.request.leaveForFolder?.();

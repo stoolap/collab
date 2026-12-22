@@ -3,6 +3,7 @@ app desktop/src/address/saved.rs:RECORD
 app desktop/src/lifecycle/child.rs:SEARCH_PATH
 app desktop/src/macos_backdrop.rs:SIDEBARS
 app desktop/src/recent.rs:RECORD
+app desktop/src/remote/saved.rs:RECORD
 app desktop/src/terminate.rs:APP
 app src/update.rs:INSTALLED
 app src/update.rs:SAID
@@ -43,6 +44,8 @@ shared src/tui/render.rs:DOTS
 shared src/tui/render.rs:SPACES
 
 # test: allocator instrumentation, fixtures, and fault injection
+test desktop/src/lifecycle/ssh_cases.rs:CASE
+test desktop/src/lifecycle/ssh_cases.rs:MARKERS
 test src/harness/claude.rs:FAIL_IO_SPAWN
 test src/http.rs:LIVE
 test src/http.rs:POOL

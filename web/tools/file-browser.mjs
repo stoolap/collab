@@ -93,7 +93,13 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     window.cutSave = false;
     window.existingImage = async path => { projectCalls.push('existing-image:' + path); throw new Error('Fixture image'); };
     window.projectRoles = { 'fixture.project-folder': projectFolder(provider, 'project-files-test') };
-    window.projectView = { folder: 'folder', provider };
+    const watchers = new Set();
+    const setOver = over => { ending.isOver = over; for (const notify of watchers) notify(); };
+    const ending = window.projectEnding = { isOver: false, calls: [], over: () => ending.isOver,
+      subscribe(notify) { watchers.add(notify); return () => watchers.delete(notify); },
+      reconnect() { ending.calls.push('reconnect'); }, leave() { ending.calls.push('leave'); },
+      end: () => setOver(true), reset() { setOver(false); ending.calls = []; } };
+    window.projectView = { folder: 'folder', provider, ending };
     localStorage.removeItem(${JSON.stringify(key)});
   })()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
@@ -854,6 +860,35 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await wait(question);
     await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
     await wait(`!${node(".cb-file-viewer")}`);
+    // The connection ended for good: the text stays to copy, nothing is saved, and leaving the file leaves the page.
+    await openFile("notes.txt");
+    await edit();
+    await typeAtEnd("kept");
+    await evaluate("projectEnding.end()");
+    await wait(`${bar}?.textContent.includes('Connection ended. Copy your changes.')`);
+    saves = await evaluate("projectSaves.length");
+    await harness("key", "Meta+s");
+    await harness("key", "Meta+a");
+    assert.deepEqual(await evaluate(`[projectSaves.length, ${focused} === ${area}, ${area}.value.slice(${area}.selectionStart, ${area}.selectionEnd).endsWith('kept'),
+      [...${node(".cb-file-viewer .cb-changes-bar")}.querySelectorAll('button')].find(b => b.textContent === 'Save').disabled]`), [saves, true, true, true]);
+    if (shots) {
+      await capture(`project-file-ended-${name}`);
+      await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
+      await wait(`${bar}.scrollWidth <= ${bar}.clientWidth`);
+      await capture(`project-file-ended-360-${dark ? "dark" : "light"}`);
+      await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+    }
+    await click("Reconnect");
+    await harness("key", "Escape");
+    await harness("key", "Escape");
+    await wait(question);
+    assert.deepEqual(await evaluate(`[[...${question}.querySelectorAll('button')].map(b => b.textContent), ${focused}.textContent, projectEnding.calls]`),
+      [["Don't Save", "Cancel"], "Cancel", ["reconnect"]]);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+    await wait(`!${node(".cb-file-viewer")} && projectEnding.calls.length === 2`);
+    assert.deepEqual(await evaluate("[projectEnding.calls, projectSaves.length]"), [["reconnect", "leave"], saves]);
+    await evaluate("projectEnding.reset()");
+
     await openFile("mixed.txt");
     assert.deepEqual(await evaluate(`[...${node(".cb-file-viewer .cb-file-actions")}.querySelectorAll('button, .cb-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
       ["Mixed line endings: editing is off for this file."]);

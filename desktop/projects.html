@@ -18,6 +18,7 @@
     <div class="project-actions">
       <button id="quit-collab" type="button" hidden>Quit Collab</button>
       <button id="open-address" type="button">Open Address…</button>
+      <button id="open-ssh" type="button" hidden>Connect over SSH…</button>
       <button class="open-folder" type="button">Open Folder…</button>
     </div>
   </div>
@@ -44,7 +45,11 @@
       <p>Folders you open in Collab will appear here.</p>
     </div>
   </section>
-  <section id="saved-addresses" aria-labelledby="saved-title" hidden>
+  <section id="saved-hosts" aria-labelledby="hosts-title" hidden>
+    <h2 id="hosts-title">Groups over SSH</h2>
+    <ul id="host-rows" class="start-rows"></ul>
+  </section>
+  <section id="saved-addresses"aria-labelledby="saved-title" hidden>
     <h2 id="saved-title">Saved addresses</h2>
     <ul id="address-rows" class="start-rows"></ul>
   </section>
@@ -75,7 +80,25 @@
     </div>
   </form>
 </dialog>
-<dialog id="stop-dialog" class="start-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
+<dialog id="ssh-dialog" class="start-dialog" aria-labelledby="ssh-title" aria-describedby="ssh-detail">
+  <form method="dialog">
+    <h2 id="ssh-title"></h2>
+    <p id="ssh-detail" role="status"></p>
+    <pre id="ssh-prompt" data-steps="secret host_key confirm"></pre>
+    <label for="ssh-host" data-steps="host">Host</label>
+    <input id="ssh-host" data-steps="host" type="text" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="user@host" aria-describedby="ssh-forms ssh-error">
+    <p id="ssh-forms" data-steps="host">Type it as for <code>ssh</code>. A name from your SSH settings works too.</p>
+    <input id="ssh-secret" data-steps="secret" type="password" autocapitalize="off" autocomplete="off" spellcheck="false" aria-labelledby="ssh-prompt">
+    <ul id="ssh-groups" class="start-rows" data-steps="groups"></ul>
+    <p id="ssh-more" data-steps="groups"></p>
+    <p id="ssh-error" role="alert" hidden></p>
+    <div class="project-actions">
+      <button type="button" id="ssh-cancel">Cancel</button>
+      <button type="submit" id="ssh-next" data-steps="host secret host_key confirm"></button>
+    </div>
+  </form>
+</dialog>
+<dialog id="stop-dialog"class="start-dialog" aria-labelledby="stop-title" aria-describedby="stop-detail">
   <form method="dialog">
     <h2 id="stop-title"></h2>
     <p id="stop-detail">Collab will stop this project’s members and close its window. Other projects keep running.</p>

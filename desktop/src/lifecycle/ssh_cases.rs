@@ -1,0 +1,284 @@
+//! `Connect over SSH…` through its own dialog, with a real `ssh` and a private `sshd`.
+
+use serde_json::json;
+
+use super::address_cases::{addresses, opened, run};
+use super::*;
+use crate::ssh::tests::{CODE, PHRASE, Server};
+
+/// Like the real page, it listens for the code from a module that comes after the page's text.
+const PAGE: &str = "<!doctype html><title>over-ssh</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
+const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
+const LOST: &str = "document.getElementById('connection-title')?.textContent === 'The connection to trial ended'";
+
+#[test]
+fn a_group_opens_over_ssh_and_reconnects() {
+    run_ssh("lifecycle::tests::ssh_cases::a_group_opens_over_ssh_and_reconnects", open_case);
+}
+
+#[test]
+fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
+    run_ssh("lifecycle::tests::ssh_cases::a_lost_connection_keeps_unsaved_text_and_loads_nothing", |app, start, server| {
+        let window = remote_window(app, start, server);
+        edit(&window);
+        let port = window.url().unwrap().port().unwrap();
+        // The real page goes back to its address by itself, and its editor can save there.
+        window
+            .eval(
+                "window.tries = 0; window.lost = 0; addEventListener('collab-lost', () => lost++);
+                 setInterval(() => {
+                    tries++;
+                    try { new WebSocket(`ws://${location.host}/live`); } catch {}
+                    fetch('/file-save', { method: 'POST', body: 'text' }).catch(() => {});
+                    import(`/late.js?${tries}`).catch(() => {});
+                    new Image().src = `/image?${tries}`;
+                 }, 50);",
+            )
+            .unwrap();
+        server.ends(|| server.kill_ssh());
+        until(|| window.title().unwrap() == "trial · first — Disconnected");
+        // `page_shows` would be a navigation, which this page may not do any more.
+        let kept = |mark: &str| {
+            window.eval(format!("document.title = document.getElementById('remote') ? '{mark}' : 'gone'")).unwrap();
+            until(|| window.title().unwrap() == format!("trial · first — {mark}"));
+        };
+        kept("one");
+        let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        foreign.set_nonblocking(true).unwrap();
+        window.eval("window.from = tries; setInterval(() => { if (lost === 1 && tries > from + 20) document.title = 'tried'; }, 50)").unwrap();
+        until(|| window.title().unwrap() == "trial · first — tried");
+        assert_eq!(foreign.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(foreign);
+        window.eval("window.from = Infinity").unwrap();
+        // `Reconnect` opens a new window, and the text stays in this one.
+        window.eval("location.href = 'collab-reconnect://group/'").unwrap();
+        until(|| addresses(app).iter().any(|new| new.label() != window.label() && new.is_visible().unwrap()));
+        let again = addresses(app).into_iter().find(|new| new.label() != window.label()).unwrap();
+        page_shows(&again, "again", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
+        server.ends(|| again.close().unwrap());
+        assert!(!project_dialog(app, crate::unsaved::TITLE, None));
+        // The page cannot load again, so it asks before its text goes.
+        window.eval("location.reload()").unwrap();
+        until(|| project_dialog(app, crate::unsaved::TITLE, Some(gtk::ResponseType::Cancel)));
+        until(|| !project_dialog(app, crate::unsaved::TITLE, None));
+        kept("two");
+        window.eval("location.reload()").unwrap();
+        until(|| project_dialog(app, crate::unsaved::TITLE, Some(gtk::ResponseType::Reject)));
+        page_shows(&window, "dropped", LOST);
+        app.exit(0);
+    });
+}
+
+#[test]
+fn ssh_ends_with_its_window() {
+    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_window", |app, start, server| {
+        let window = remote_window(app, start, server);
+        server.ends(|| window.close().unwrap());
+        app.exit(0);
+    });
+}
+
+#[test]
+fn ssh_ends_with_quit() {
+    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_quit", |app, start, server| {
+        remote_window(app, start, server);
+        server.ends(|| app.exit(0));
+    });
+}
+
+#[test]
+fn ssh_ends_with_its_dialog_and_with_the_start_window() {
+    run_ssh("lifecycle::tests::ssh_cases::ssh_ends_with_its_dialog_and_with_the_start_window", |app, start, server| {
+        server.group_in("first", PAGE, json!({ "web": true, "connected": true }));
+        type_host(start, "trial");
+        step(start, "host_key");
+        server.leaves_nothing(|| start.eval("document.getElementById('ssh-cancel').click()").unwrap());
+        page_shows(start, "cancelled", CLOSED);
+        server.known();
+        type_host(start, "trial");
+        step(start, "groups");
+        server.ends(|| start.eval("document.getElementById('ssh-cancel').click()").unwrap());
+        page_shows(start, "list-cancelled", CLOSED);
+        type_host(start, "trial");
+        step(start, "groups");
+        assert!(addresses(app).is_empty());
+        // The app ends with its last window.
+        server.ends(|| start.close().unwrap());
+    });
+}
+
+fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &WebviewWindow, &Server)) {
+    if std::env::var_os("COLLAB_DESKTOP_TEST_DIR").is_none() {
+        // SAFETY: nextest runs each test in its own process, and this one has no other thread yet.
+        unsafe { std::env::set_var("COLLAB_DESKTOP_TEST_CLI", build_cli()) };
+    }
+    CASE.set(case).unwrap();
+    run(test, 0, |app, start| {
+        let Some(server) = Server::start("sh", "") else { return app.exit(0) };
+        app.manage(server.hosts());
+        page_shows(start, "ssh-start", "!document.getElementById('open-ssh').hidden");
+        if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+            start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+        }
+        CASE.get().unwrap()(app, start, &server);
+    });
+}
+
+type Case = fn(&tauri::AppHandle, &WebviewWindow, &Server);
+static CASE: std::sync::OnceLock<Case> = std::sync::OnceLock::new();
+
+fn type_host(start: &WebviewWindow, host: &str) {
+    let host = json!(host);
+    start
+        .eval(format!(
+            "if (!document.getElementById('ssh-dialog').open) document.getElementById('open-ssh').click();
+             document.getElementById('ssh-host').value = {host};
+             document.getElementById('ssh-next').click();"
+        ))
+        .unwrap();
+}
+
+/// The dialog is at this step.
+#[track_caller]
+fn step(start: &WebviewWindow, name: &str) {
+    let marker = format!("ssh-{name}-{}", MARKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    page_shows(start, &marker, &format!("document.getElementById('ssh-dialog').dataset.step === '{name}'"));
+}
+
+static MARKERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn answer(start: &WebviewWindow, secret: &str) {
+    let secret = json!(secret);
+    start.eval(format!("document.getElementById('ssh-secret').value = {secret}; document.getElementById('ssh-next').click();")).unwrap();
+}
+
+fn failed(start: &WebviewWindow, marker: &str, text: &str) {
+    let text = json!(text);
+    let shown = format!("(error => !error.hidden && error.textContent.includes({text}))(document.getElementById('ssh-error'))");
+    page_shows(start, marker, &shown);
+    screenshot(start, marker, &shown);
+}
+
+/// The group's page in a window of its own, through the dialog.
+fn remote_window(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) -> WebviewWindow {
+    server.known();
+    server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
+    type_host(start, "trial");
+    step(start, "groups");
+    start.eval("document.querySelector('#ssh-groups button').click()").unwrap();
+    let window = opened(app);
+    page_shows(start, "ssh-opened", CLOSED);
+    window
+}
+
+/// The rows of `desktop-hosts.json`.
+fn saved() -> Vec<serde_json::Value> {
+    let file = collab::platform::paths::collab_home().unwrap().join("desktop-hosts.json");
+    fs::read(file).map_or_else(|_| Vec::new(), |bytes| serde_json::from_slice(&bytes).unwrap())
+}
+
+fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
+    server.group_in("orders", "never", json!({ "web": true, "connected": true }));
+    server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
+    server.group_in("terminal", "never", json!({ "web": false, "connected": false, "why": "This group runs in a terminal without Web." }));
+    screenshot(start, "ssh-page", "!document.getElementById('open-ssh').hidden");
+    start.eval("document.getElementById('open-ssh').click()").unwrap();
+    screenshot(start, "ssh-host", "document.getElementById('ssh-dialog').dataset.step === 'host'");
+    type_host(start, "-oProxyCommand=true");
+    failed(start, "ssh-bad-host", "Type a host as for `ssh`");
+
+    type_host(start, "trial");
+    const KEY: &str = "document.getElementById('ssh-prompt').textContent.includes('SHA256:') && document.getElementById('ssh-secret').hidden
+        && document.getElementById('ssh-title').textContent === 'Trust trial?' && document.getElementById('ssh-next').textContent === 'Trust and connect'
+        && document.activeElement.id === 'ssh-cancel'";
+    step(start, "host_key");
+    page_shows(start, "ssh-key", KEY);
+    screenshot(start, "ssh-key", KEY);
+    start.eval("document.getElementById('ssh-next').click()").unwrap();
+
+    const SECRET: &str = "document.getElementById('ssh-prompt').textContent.startsWith('Enter passphrase for key')
+        && document.getElementById('ssh-secret').type === 'password' && document.getElementById('ssh-secret').value === ''
+        && document.getElementById('ssh-title').textContent === 'Sign in to trial' && document.activeElement.id === 'ssh-secret'";
+    page_shows(start, "ssh-secret", SECRET);
+    screenshot(start, "ssh-secret", SECRET);
+    // ssh asks three times. Each question is a new one.
+    for i in 1..=3 {
+        page_shows(start, &format!("ssh-try-{i}"), &format!("ssh?.questions[0]?.question === {}", i + 1));
+        answer(start, "wrong");
+    }
+    failed(start, "ssh-denied", "trial did not accept the sign-in.");
+
+    type_host(start, "trial");
+    step(start, "secret");
+    answer(start, PHRASE);
+    const GROUPS: &str = "document.getElementById('ssh-title').textContent === 'Groups on trial'
+        && document.querySelectorAll('#ssh-groups button').length === 2 && document.querySelectorAll('#ssh-groups div').length === 1
+        && document.getElementById('ssh-groups').textContent.includes('Opening it here disconnects that one.')
+        && document.getElementById('ssh-groups').textContent.includes('This group runs in a terminal without Web.')";
+    page_shows(start, "ssh-groups", GROUPS);
+    screenshot(start, "ssh-groups", GROUPS);
+    let wide = start.inner_size().unwrap();
+    start.set_size(tauri::PhysicalSize::new(390, 700)).unwrap();
+    let narrow = "innerWidth <= 390 && document.documentElement.scrollWidth <= innerWidth
+        && [...document.querySelectorAll('.projects-intro button:not([hidden]), #ssh-dialog, #ssh-dialog button:not([hidden])')]
+            .every(part => { const box = part.getBoundingClientRect(); return box.left >= 0 && box.right <= innerWidth; })";
+    page_shows(start, "ssh-narrow", narrow);
+    screenshot(start, "ssh-narrow", narrow);
+    start.set_size(wide).unwrap();
+    assert!(saved().is_empty() && addresses(app).is_empty());
+    let row = |name: &str| format!("[...document.querySelectorAll('#ssh-groups button')].find(row => row.textContent.startsWith('{name}'))");
+    start.eval(format!("{}.click()", row("first"))).unwrap();
+    let window = opened(app);
+    page_shows(start, "ssh-closed", &format!("{CLOSED} && document.getElementById('ssh-secret').value === ''"));
+    until(|| window.title().unwrap() == "trial · first — over-ssh");
+    page_shows(&window, "ssh-paired", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
+    screenshot(&window, "ssh-window", "document.getElementById('remote')");
+    let url = window.url().unwrap();
+    assert!(!url.as_str().contains(CODE), "{url}");
+    let port = url.port().unwrap();
+    let rows = saved();
+    assert_eq!((rows.len(), rows[0]["host"].as_str(), rows[0]["port"].as_u64()), (1, Some("trial"), Some(port.into())));
+    let folder = rows[0]["folder"].as_str().unwrap().to_owned();
+
+    const ROW: &str = "document.querySelector('#host-rows .project-row')";
+    let listed = format!("{ROW}?.textContent.includes('trial') && {ROW}.textContent.includes({})", json!(folder));
+    page_shows(start, "ssh-row", &listed);
+    // The window is still connected, so its row raises it.
+    window.hide().unwrap();
+    screenshot(start, "ssh-row", &listed);
+    start.eval(format!("{ROW}.click()")).unwrap();
+    until(|| window.is_visible().unwrap());
+    page_shows(start, "ssh-raised", CLOSED);
+
+    server.ends(|| server.kill_ssh());
+    page_shows(&window, "ssh-lost", LOST);
+    screenshot(&window, "ssh-lost", LOST);
+    until(|| window.title().unwrap() == "trial · first — Disconnected");
+    // Another program has the port now, and no page asks it for anything.
+    let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    foreign.set_nonblocking(true).unwrap();
+    window.eval(format!("location.href = 'http://127.0.0.1:{port}/'")).unwrap();
+    window.eval("history.back()").unwrap();
+    page_shows(&window, "ssh-still-lost", LOST);
+    assert_eq!(foreign.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+    drop(foreign);
+
+    // Reconnect asks ssh's question again and opens the same group on the same port.
+    window.eval("document.getElementById('connection-reload').click()").unwrap();
+    step(start, "secret");
+    answer(start, PHRASE);
+    until(|| matches!(&addresses(app)[..], [new] if new.label() != window.label() && new.is_visible().unwrap()));
+    let window = addresses(app).remove(0);
+    page_shows(&window, "ssh-again", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
+    assert_eq!(window.url().unwrap().port(), Some(port));
+    page_shows(start, "ssh-again-closed", CLOSED);
+
+    start.eval("document.querySelector('#host-rows .remove-project').click()").unwrap();
+    page_shows(start, "ssh-removed", "document.getElementById('saved-hosts').hidden");
+    assert!(saved().is_empty() && addresses(app).len() == 1);
+    server.ends(|| window.close().unwrap());
+    for secret in [CODE, PHRASE] {
+        assert!(!server.holds(secret), "{secret} is in a file");
+    }
+    app.exit(0);
+}

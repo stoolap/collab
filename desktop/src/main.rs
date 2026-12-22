@@ -14,8 +14,10 @@ mod notices;
 mod placement;
 mod projects;
 mod recent;
+// The start page offers `Connect over SSH…` where this module is.
 #[cfg(unix)]
-#[cfg_attr(not(test), expect(dead_code, reason = "the start screen's dialog, #3279, is its caller"))]
+mod remote;
+#[cfg(unix)]
 mod ssh;
 mod terminal_cli;
 #[cfg(target_os = "macos")]
@@ -114,7 +116,7 @@ fn main() -> tauri::Result<()> {
             notices::Notifications::retire(app, &label);
             app.state::<projects::Projects>().destroyed(&label);
             #[cfg(unix)]
-            app.state::<ssh::Hosts>().closed(&label);
+            remote::destroyed(app, &label);
         }
         RunEvent::ExitRequested { code, api, .. } => {
             #[cfg(any(test, not(target_os = "linux")))]

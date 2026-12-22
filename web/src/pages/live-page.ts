@@ -12,7 +12,7 @@ import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
 import { legacyNotifyRoles, notifySwitch } from "./notify-switch";
 import { ThemeSwitch } from "./theme-switch";
-import { connectionLogo, connectionPanel } from "./connection";
+import { connectionLogo, connectionPanel, withoutAsking } from "./connection";
 import { workingMark } from "./working-mark";
 import programCss from "./program.css?inline";
 
@@ -239,6 +239,26 @@ try { saved = sessionStorage.getItem(storage); } catch { /* The active link can 
 const connection = connectionPanel(panel, value => link.pair(value), () => location.reload());
 // Collab Desktop sends the code it got over SSH after the page loads, often before the form waits for one.
 addEventListener("collab-pair", event => connection.offer((event as CustomEvent<unknown>).detail));
+// Collab Desktop sends this event when its SSH connection ended while this page has unsaved text.
+// Another program can get the port now, so the page stops for good and only keeps the text on screen.
+let over = false;
+const overWatchers = new Set<() => void>();
+const ending = {
+  subscribe(notify: () => void) { overWatchers.add(notify); return () => { overWatchers.delete(notify); }; },
+  over: () => over,
+  // The app reads this address, opens the group in a new window and keeps this page.
+  reconnect: () => withoutAsking(() => { location.href = "collab-reconnect://group/"; }),
+  // The app refuses the load and shows its own page.
+  leave: () => location.reload(),
+};
+addEventListener("collab-lost", () => {
+  over = true;
+  link.dispose();
+  stopTransport();
+  if (reconnect.open) unlockSurface();
+  hideOffer();
+  for (const notify of overWatchers) notify();
+});
 const link = liveLink(endpoint, saved, {
   status(state, text) {
     if (displayed && state === "retrying") { lockSurface(); return; }
@@ -281,7 +301,7 @@ const link = liveLink(endpoint, saved, {
         notificationSwitch: notifySwitch(notices, hideOffer), themeSwitch: ThemeSwitch },
       panelWidthKey: "collab-web.1 panel widths",
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
-      fileView: provider && { folder: projectFolderNode, provider },
+      fileView: provider && { folder: projectFolderNode, provider, ending },
       files: {
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
         add(target, files) {
@@ -358,5 +378,5 @@ for (const type of ["dragover", "drop"] as const) {
 }
 
 window.addEventListener("pagehide", () => { link.dispose(); closeSurface(); connection.clear(); });
-window.addEventListener("pageshow", () => link.connect());
+window.addEventListener("pageshow", () => { if (!over) link.connect(); });
 link.connect();

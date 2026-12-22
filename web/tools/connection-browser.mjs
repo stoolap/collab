@@ -208,6 +208,22 @@ export async function verifyPairedTitle(base, browser) {
     await peers[1].close({ code: 4001 });
     await page.locator('#connection[data-state="ended"]').waitFor();
     assert.equal(await page.title(), `${renamed} · collab`, "the disconnected tab retains its known title");
+
+    // Collab Desktop ends the page's retries after its SSH connection ended, and the view stays to copy from.
+    await page.reload();
+    await page.locator("#code").fill("123456");
+    await message.waitFor();
+    await peers.at(-1).close({ code: 4002 });
+    await page.locator("#reconnect").waitFor();
+    await page.locator(".live-view[data-staging]").waitFor({ state: "attached" });
+    await page.evaluate(() => dispatchEvent(new Event("collab-lost")));
+    await page.locator("#reconnect").waitFor({ state: "hidden" });
+    const tried = peers.length;
+    assert.deepEqual(await page.evaluate(() => [document.querySelector("#surface").inert, document.querySelectorAll(".live-view").length]), [false, 1]);
+    await page.evaluate(() => dispatchEvent(new PageTransitionEvent("pageshow")));
+    await page.waitForTimeout(2500); // The longest pause between two retries is 2 s.
+    assert.equal(peers.length, tried, "the page does not connect again");
+    assert.ok(await message.isVisible());
   } finally {
     await page.close();
   }

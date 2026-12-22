@@ -54,7 +54,8 @@ fn message(windows: usize) -> String {
     }
 }
 
-fn unsaved(windows: Vec<WebviewWindow>) -> Vec<WebviewWindow> {
+/// The windows whose page holds unsaved text. It waits for the pages, so not on the app thread.
+pub(crate) fn unsaved(windows: Vec<WebviewWindow>) -> Vec<WebviewWindow> {
     let (send, answers) = channel();
     let asked = windows
         .iter()

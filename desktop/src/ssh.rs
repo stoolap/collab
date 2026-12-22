@@ -29,7 +29,7 @@ mod wire;
 
 pub use failure::Failure;
 pub use host::Host;
-pub use wire::{Code, Groups};
+pub use wire::{Code, Group, Groups};
 
 /// The host's login shell reads this, fish too: no backslash and no single
 /// quote inside. An SSH command's PATH often has no `~/.local/bin`, where
@@ -126,8 +126,27 @@ pub struct Hosts {
     askpass: Arc<Askpass>,
     listener: Mutex<Option<Questions>>,
     attempts: Mutex<Vec<Weak<Attempt>>>,
-    windows: Mutex<HashMap<String, Connection>>,
+    windows: Arc<Mutex<HashMap<String, Connection>>>,
     stopped: AtomicBool,
+}
+
+/// The local ports of the saved hosts. A page keeps its settings by its port.
+#[derive(Default)]
+pub struct Ports {
+    /// The one of this host.
+    pub own: Option<u16>,
+    pub others: Vec<u16>,
+}
+
+impl Ports {
+    fn free(&self) -> io::Result<u16> {
+        loop {
+            let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+            if !self.others.contains(&port) {
+                return Ok(port);
+            }
+        }
+    }
 }
 
 impl Hosts {
@@ -148,7 +167,7 @@ impl Hosts {
             askpass: Arc::default(),
             listener: Mutex::default(),
             attempts: Mutex::default(),
-            windows: Mutex::default(),
+            windows: Arc::default(),
             stopped: AtomicBool::new(false),
         }
     }
@@ -167,10 +186,12 @@ impl Hosts {
 
     /// Signs in to `host` and starts collab there. It waits for the person
     /// as long as a question is open.
-    pub fn connect(&self, host: &Host, attempt: &Arc<Attempt>, asked: impl Fn(Prompt) + Send + Sync + 'static) -> Result<Connection, Failure> {
+    pub fn connect(&self, host: &Host, ports: &Ports, attempt: &Arc<Attempt>, asked: impl Fn(Prompt) + Send + Sync + 'static) -> Result<Connection, Failure> {
         let asked = Arc::new(asked);
+        // A port that is taken now would only cost a sign-in.
+        let mut own = ports.own.filter(|&port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
         for _ in 0..PORTS {
-            let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?.local_addr()?.port();
+            let port = own.take().map_or_else(|| ports.free(), Ok)?;
             match self.connect_at(host, port, attempt, asked.clone()) {
                 Err(Failure::PortTaken) => {}
                 result => return result,
@@ -216,12 +237,26 @@ impl Hosts {
         Ok(path)
     }
 
-    /// The connection ends with this window.
-    pub fn hold(&self, window: &str, connection: Connection) {
-        let mut windows = lock(&self.windows);
-        if !self.stopped.load(Ordering::Acquire) {
+    /// The connection ends with this window. `ended` runs when it ends before.
+    pub fn hold(&self, window: &str, mut connection: Connection, ended: impl FnOnce() + Send + 'static) {
+        let answers = std::mem::replace(&mut connection.answers, sync_channel(0).1);
+        {
+            let mut windows = lock(&self.windows);
+            if self.stopped.load(Ordering::Acquire) {
+                return;
+            }
             windows.insert(window.to_owned(), connection);
         }
+        let (windows, window) = (self.windows.clone(), window.to_owned());
+        thread::spawn(move || {
+            // Nothing is asked any more, so a line is an end too.
+            let _ = answers.recv();
+            let connection = lock(&windows).remove(&window);
+            if let Some(connection) = connection {
+                drop(connection);
+                ended();
+            }
+        });
     }
 
     pub fn closed(&self, window: &str) {
@@ -503,6 +538,10 @@ impl Connection {
     /// Where the group's page is, after `open` gave a code.
     pub fn origin(&self) -> String {
         format!("http://127.0.0.1:{}", self.port)
+    }
+
+    pub fn port(&self) -> u16 {
+        self.port
     }
 
     /// The running groups of the host. It changes nothing there.

@@ -57,7 +57,7 @@ body:has(.projects) {
 .project-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--theme-space-8); }
 /* In a narrow window the last button, Open Folder…, goes to the top line. */
 .projects-intro .project-actions { flex-wrap: wrap-reverse; }
-.open-folder, .remove-project, .stop-project, #quit-collab, #open-address, .start-dialog button {
+.open-folder, .remove-project, .stop-project, #quit-collab, #open-address, #open-ssh, .start-dialog button:not(.project-row) {
   align-items: center;
   gap: var(--theme-space-8);
   padding: var(--theme-space-8) var(--theme-space-14);
@@ -136,7 +136,7 @@ body:has(.projects) {
   stroke-linejoin: round;
   vertical-align: middle;
 }
-#quit-collab, #open-address, .start-dialog button, .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
+#quit-collab, #open-address, #open-ssh, .start-dialog button:not(.project-row), .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background-color: var(--theme-inline-code-fill); }
 .projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
 .stop-project, li > .remove-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }
@@ -162,10 +162,30 @@ body:has(.projects) {
   font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
 }
 .start-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
-#address-forms { margin-top: 0; color: var(--theme-muted); font-size: var(--theme-detail-size); }
-#address-error { color: var(--theme-error-on-tint); overflow-wrap: anywhere; }
-.start-dialog #address-open { color: var(--theme-on-accent); background-color: var(--theme-accent-fill); }
+:is(#address-forms, #ssh-forms, #ssh-more) { margin-top: 0; color: var(--theme-muted); font-size: var(--theme-detail-size); }
+:is(#address-error, #ssh-error) { color: var(--theme-error-on-tint); overflow-wrap: anywhere; }
+.start-dialog button:is(#address-open, #ssh-next) { color: var(--theme-on-accent); background-color: var(--theme-accent-fill); }
 .start-dialog #address-open:disabled { opacity: .6; }
+#ssh-dialog { width: 440px; max-width: min(440px, calc(100% - 64px)); }
+/* The text of ssh is as long as ssh wants. */
+#ssh-prompt {
+  max-height: 40vh;
+  margin-block: var(--theme-space-8);
+  padding: var(--theme-space-8) var(--theme-space-10);
+  border-radius: var(--theme-inbox-row-radius);
+  background: var(--theme-inline-code-fill);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--theme-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+#ssh-secret { margin-bottom: var(--theme-space-12); }
+#ssh-groups { max-height: 50vh; margin-block: var(--theme-space-12); overflow-y: auto; }
+#ssh-groups .project-row { grid-template-columns: minmax(0, 1fr) auto; }
+#ssh-groups .project-row:focus-visible { outline-offset: -2px; }
+#ssh-groups div.project-row .project-name { color: var(--theme-muted); }
+.group-note { display: block; margin-top: var(--theme-space-3); font-size: var(--theme-detail-size); }
+#ssh-more:empty { display: none; }
 #project-empty:not([hidden]) {
   display: grid;
   justify-items: center;
@@ -186,7 +206,7 @@ body:has(.projects) {
   background: var(--theme-panel);
   overflow-wrap: anywhere;
 }
-#terminal-cli, #saved-addresses { margin-top: var(--theme-space-20); }
+#terminal-cli, #saved-hosts, #saved-addresses { margin-top: var(--theme-space-20); }
 #desktop-update { margin-bottom: var(--theme-space-20); }
 :is(#terminal-cli, #desktop-update) :is(p, .project-actions) { margin-top: var(--theme-space-8); }
 #desktop-update .project-actions:not(:has(button:not([hidden]))) { display: none; }

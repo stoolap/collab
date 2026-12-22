@@ -3,48 +3,7 @@ use std::net::TcpListener;
 
 use super::*;
 use crate::notices::Notifications;
-use crate::ssh::{Hosts, tests::Server};
-
-const REMOTE_PAGE: &str = "<!doctype html><title>over-ssh</title><p id=remote>A group's own page";
-
-#[test]
-fn ssh_ends_with_its_window() {
-    run_ssh("lifecycle::tests::address_cases::ssh_ends_with_its_window", |app, start| {
-        let Some(server) = Server::start("sh", "") else { return app.exit(0) };
-        let window = remote_window(app, start, &server);
-        server.ends(|| window.close().unwrap());
-        app.exit(0);
-    });
-}
-
-#[test]
-fn ssh_ends_with_quit() {
-    run_ssh("lifecycle::tests::address_cases::ssh_ends_with_quit", |app, start| {
-        let Some(server) = Server::start("sh", "") else { return app.exit(0) };
-        remote_window(app, start, &server);
-        server.ends(|| app.exit(0));
-    });
-}
-
-fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &WebviewWindow)) {
-    if std::env::var_os("COLLAB_DESKTOP_TEST_DIR").is_none() {
-        // SAFETY: nextest runs each test in its own process, and this one has no other thread yet.
-        unsafe { std::env::set_var("COLLAB_DESKTOP_TEST_CLI", build_cli()) };
-    }
-    run(test, 0, case);
-}
-
-/// The group's page in a window of its own, through a real `ssh`.
-fn remote_window(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) -> WebviewWindow {
-    page_shows(start, "address-start", LISTED);
-    let hosts = server.hosts();
-    let connection = server.opened(&hosts, REMOTE_PAGE);
-    enter(start, &connection.origin());
-    let window = opened(app);
-    hosts.hold(window.label(), connection);
-    app.manage(hosts);
-    window
-}
+use crate::ssh::Hosts;
 
 #[test]
 fn an_address_window_shows_only_its_own_site_and_stops_nothing() {
@@ -93,8 +52,8 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWin
         tauri::RunEvent::ExitRequested { code, api, .. } => app.state::<Projects>().exit_requested(app, code, &api),
         tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
             app.state::<Projects>().destroyed(&label);
-            if let Some(hosts) = app.try_state::<Hosts>() {
-                hosts.closed(&label);
+            if app.try_state::<Hosts>().is_some() {
+                crate::remote::destroyed(app, &label);
             }
         }
         tauri::RunEvent::Exit => {
@@ -162,11 +121,11 @@ fn refused(start: &WebviewWindow, marker: &str, text: &str) {
     screenshot(start, marker, &shown);
 }
 
-fn addresses(app: &tauri::AppHandle) -> Vec<WebviewWindow> {
+pub(super) fn addresses(app: &tauri::AppHandle) -> Vec<WebviewWindow> {
     app.webview_windows().into_values().filter(|window| window.label().starts_with("address-")).collect()
 }
 
-fn opened(app: &tauri::AppHandle) -> WebviewWindow {
+pub(super) fn opened(app: &tauri::AppHandle) -> WebviewWindow {
     until(|| matches!(&addresses(app)[..], [window] if window.is_visible().unwrap()));
     addresses(app).remove(0)
 }
@@ -204,11 +163,13 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     // The tray and the menu bar list the claimed projects.
     assert!(app.state::<Projects>().claimed().is_empty());
     assert!(transport::project_menu(app).unwrap().is_empty());
-    for command in ["recent_list", "address_open", "address_cancel", "address_remove", "terminal_command", "quit_app", "plugin:window|set_title"] {
+    let ssh = ["ssh_connect", "ssh_answer", "ssh_open", "ssh_cancel", "ssh_remove"];
+    let others = ["recent_list", "address_open", "address_cancel", "address_remove", "terminal_command", "quit_app", "plugin:window|set_title"];
+    for command in others.into_iter().chain(ssh) {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
         window
             .eval(format!(
-                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, action: 'undo', value: 'x' }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
+                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, action: 'undo', value: 'x', host: 'x', steps: '__CHANNEL__:1', question: 1, answer: true, id: 'x', place: {{ host: 'x', folder: 'x' }} }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
             ))
             .unwrap();
         page_shows(&window, &marker, &format!("window.answered === '{marker}'"));

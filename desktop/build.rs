@@ -15,6 +15,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=shell.html");
     println!("cargo:rerun-if-changed=shell.css");
     println!("cargo:rerun-if-changed=shell.js");
+    println!("cargo:rerun-if-changed=lost.html");
+    println!("cargo:rerun-if-changed=lost.js");
     println!("cargo:rerun-if-changed=projects.html");
     println!("cargo:rerun-if-changed=projects.css");
     println!("cargo:rerun-if-changed=projects.js");
@@ -33,8 +35,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(str::trim_start)
         .find(|line| line.starts_with("<link rel=\"stylesheet\"") && line.contains("href=\"/assets/live-"))
         .ok_or_else(|| io::Error::other("Missing live stylesheet"))?;
-    let shell = include_str!("shell.html").replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
-    write_changed(&web.join("shell.html"), shell.as_bytes())?;
+    for (name, page) in [("shell.html", include_str!("shell.html")), ("lost.html", include_str!("lost.html"))] {
+        let page = page.replace("<!-- live-styles -->", stylesheet).replace("<!-- collab-logo -->", include_str!("../src/app/logo.svg"));
+        write_changed(&web.join(name), page.as_bytes())?;
+    }
+    write_changed(&web.join("lost.js"), include_bytes!("lost.js"))?;
     write_changed(&web.join("shell.css"), include_bytes!("shell.css"))?;
     write_changed(&web.join("shell.js"), include_bytes!("shell.js"))?;
     let projects = include_str!("projects.html").replace("<!-- live-styles -->", stylesheet);

@@ -10,6 +10,14 @@ export function connectionLogo(logo: HTMLElement) {
   };
 }
 
+/** Runs a navigation that Collab Desktop reads and refuses. The page stays, so it does not ask about unsaved text.
+ * Windows asks while the address is set. A close right after this must ask again. */
+export function withoutAsking(go: () => void) {
+  const quiet = (event: Event) => event.stopImmediatePropagation();
+  addEventListener("beforeunload", quiet, true);
+  try { go(); } finally { removeEventListener("beforeunload", quiet, true); }
+}
+
 export function connectionPanel(panel: HTMLElement, submit: (code: string) => void, reload: () => void) {
   const logo = panel.querySelector<HTMLElement>(".connection-logo")!;
   const drawLogo = connectionLogo(logo);

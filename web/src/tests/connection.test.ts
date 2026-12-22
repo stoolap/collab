@@ -1,7 +1,24 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
-import { connectionPanel } from "../pages/connection";
+import { connectionPanel, withoutAsking } from "../pages/connection";
+
+test("only the navigation itself is silent about unsaved text", () => {
+  const warn = (event: Event) => event.preventDefault();
+  addEventListener("beforeunload", warn);
+  const asks = () => !dispatchEvent(new Event("beforeunload", { cancelable: true }));
+  try {
+    expect(asks()).toBe(true);
+    let during: boolean | undefined;
+    withoutAsking(() => { during = asks(); });
+    expect(during).toBe(false);
+    expect(asks()).toBe(true);
+    expect(() => withoutAsking(() => { throw new Error("refused"); })).toThrow("refused");
+    expect(asks()).toBe(true);
+  } finally {
+    removeEventListener("beforeunload", warn);
+  }
+});
 
 function scene() {
   const logo = readFileSync(process.env.COLLAB_WEB_LOGO ?? "../src/app/logo.svg", "utf8");
