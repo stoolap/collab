@@ -98,6 +98,17 @@ fn wait_for_exit(pid: u32) -> io::Result<()> {
         // SAFETY: info points to writable storage. Leave the owned PID in
         // place until the supervisor finishes signalling its group.
         if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, info.as_mut_ptr(), libc::WEXITED | libc::WNOWAIT) } == 0 {
+            #[cfg(target_os = "macos")]
+            {
+                // macOS can report CLD_STOPPED even with WEXITED. WNOWAIT
+                // can return that same event until the worker changes state.
+                // SAFETY: a successful blocking waitid initialized info.
+                let code = unsafe { info.assume_init_ref() }.si_code;
+                if !matches!(code, libc::CLD_EXITED | libc::CLD_KILLED | libc::CLD_DUMPED) {
+                    thread::sleep(std::time::Duration::from_millis(25));
+                    continue;
+                }
+            }
             return Ok(());
         }
         let error = io::Error::last_os_error();

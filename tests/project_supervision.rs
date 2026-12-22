@@ -1,4 +1,4 @@
-#![cfg(target_os = "linux")]
+#![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use std::fs::{self, File};
 use std::io::Write;
@@ -49,10 +49,14 @@ fn signal(pid: i32, signal: i32) {
     assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
 }
 
+fn process_gone(pid: i32) -> bool {
+    // SAFETY: signal zero only checks whether the trial PID exists.
+    unsafe { libc::kill(pid, 0) == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
+}
+
 fn gone(root: &Path, pids: [i32; 2]) {
-    for pid in pids {
-        assert!(!Path::new("/proc").join(pid.to_string()).exists(), "project process {pid} remains");
-    }
+    // On macOS launchd reaps the detached member, not the supervisor.
+    wait(|| pids.into_iter().all(process_gone).then_some(()));
     File::open(root.join("lock")).unwrap().try_lock().unwrap();
 }
 
@@ -123,7 +127,7 @@ fn force_stop_reaps_a_and_releases_lock_while_b_runs() {
     let began = Instant::now();
     owner_a.write_all(&[ARM_FORCE]).unwrap();
     assert_eq!(status(&mut guardian_a).code(), Some(128 + libc::SIGKILL));
-    assert!(began.elapsed() >= PROJECT_FORCE_GRACE);
+    assert!(began.elapsed() >= PROJECT_FORCE_GRACE, "the worker died before the Force stop deadline");
     gone(a.path(), pids_a);
     assert!(guardian_b.try_wait().unwrap().is_none());
     assert!(File::open(b.path().join("lock")).unwrap().try_lock().is_err());
@@ -134,6 +138,7 @@ fn force_stop_reaps_a_and_releases_lock_while_b_runs() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
 fn abort_reaps_only_its_project() {
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
@@ -183,7 +188,6 @@ fn desktop_death_reaps_both_projects_with_a_stopped_worker() {
     signal(pids_a[0], libc::SIGSTOP);
     desktop.kill().unwrap();
     assert_eq!(status(&mut desktop).signal(), Some(libc::SIGKILL));
-    wait(|| pids_a.into_iter().chain(pids_b).all(|pid| !Path::new("/proc").join(pid.to_string()).exists()).then_some(()));
     gone(&a, pids_a);
     gone(&b, pids_b);
 }
