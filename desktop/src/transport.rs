@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
-use crate::{files, lifecycle::Lifecycle, projects, recent};
+use crate::{files, lifecycle::Lifecycle, placement::Placement, projects, recent};
 use collab::platform::ipc::project::{Kind, Queue, Record};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
@@ -625,32 +625,40 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         ])
 }
 
-pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, lifecycle, None)
+pub fn worker_window(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, place: Option<Placement>) -> tauri::Result<WebviewWindow> {
+    window_for(app, label, lifecycle, None, place)
 }
 
 pub fn start_window(app: &impl Manager<Wry>, label: &str) -> tauri::Result<WebviewWindow> {
-    window_for(app, label, Lifecycle::default(), Some(RecentPage::default()))
+    window_for(app, label, Lifecycle::default(), Some(RecentPage::default()), None)
 }
 
-fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent: Option<RecentPage>) -> tauri::Result<WebviewWindow> {
+fn window_for(
+    app: &impl Manager<Wry>,
+    label: &str,
+    lifecycle: Lifecycle,
+    recent: Option<RecentPage>,
+    place: Option<Placement>,
+) -> tauri::Result<WebviewWindow> {
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
+    // A window shown before it has its saved size opens at the default size and then jumps.
+    config.visible = place.is_none();
     if recent.is_some() {
         config.url = tauri::WebviewUrl::App("projects.html".into());
     }
     #[cfg(target_os = "macos")]
     let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
     #[cfg(windows)]
-    let (visible, transparent, mica) = {
-        let visible = config.visible;
+    let (transparent, mica) = {
         let transparent = crate::mica::supported();
         if transparent {
             config.visible = false;
             config.transparent = true;
         }
-        (visible, transparent, Arc::new(std::sync::atomic::AtomicBool::new(false)))
+        (transparent, Arc::new(std::sync::atomic::AtomicBool::new(false)))
     };
+    let hidden = !config.visible;
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
     #[cfg(windows)]
     let builder = builder.initialization_script(include_str!("../window-theme.js"));
@@ -695,14 +703,17 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
     #[cfg(target_os = "macos")]
     crate::caption::install(&window)?;
     #[cfg(windows)]
-    if transparent {
-        if crate::mica::install(&window) {
-            mica.store(true, std::sync::atomic::Ordering::Release);
-            crate::mica::mark(window.as_ref());
-        }
-        if visible {
-            window.show()?;
-        }
+    if transparent && crate::mica::install(&window) {
+        mica.store(true, std::sync::atomic::Ordering::Release);
+        crate::mica::mark(window.as_ref());
+    }
+    if let Some(place) = place
+        && let Err(error) = place.apply(&window)
+    {
+        eprintln!("Could not restore the Collab project window's place: {error}");
+    }
+    if hidden {
+        window.show()?;
     }
     Ok(window)
 }

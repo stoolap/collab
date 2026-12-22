@@ -75,7 +75,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     let ui = app.clone();
     app.run_on_main_thread(move || {
         let lifecycle = Lifecycle::default();
-        let window = transport::worker_window(&ui, "pending", lifecycle.clone()).unwrap();
+        let window = transport::worker_window(&ui, "pending", lifecycle.clone(), None).unwrap();
         ui.state::<Projects>().hide(&window).unwrap();
         send.send((window, lifecycle)).unwrap();
     })

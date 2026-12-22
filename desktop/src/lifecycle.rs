@@ -341,6 +341,10 @@ impl Lifecycle {
                     if let Err(error) = crate::recent::opened(paths) {
                         eprintln!("Could not save the recent Collab project: {error}");
                     }
+                    // On a first open, the user can move the window before the record exists.
+                    if let Some(keeper) = window.try_state::<Projects>().and_then(|projects| projects.keeper(window.label())) {
+                        keeper.write();
+                    }
                     let mut state = self.lock();
                     if state.phase != Phase::Stopping {
                         state.phase = Phase::Running;

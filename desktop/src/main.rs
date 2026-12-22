@@ -8,6 +8,7 @@ mod lifecycle;
 #[cfg(any(windows, test))]
 mod mica;
 mod notices;
+mod placement;
 mod projects;
 mod recent;
 mod terminal_cli;

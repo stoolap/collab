@@ -1,5 +1,6 @@
 # app: one CLI or desktop application owner, not a project
 app desktop/src/lifecycle/child.rs:SEARCH_PATH
+app desktop/src/recent.rs:RECORD
 app desktop/src/terminate.rs:APP
 app src/update.rs:INSTALLED
 app src/update.rs:SAID

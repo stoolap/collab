@@ -9,6 +9,8 @@ use super::unit_tests::until;
 use super::*;
 
 mod file_cases;
+#[path = "placement_cases.rs"]
+mod placement_cases;
 #[path = "process_cases.rs"]
 mod process_cases;
 #[path = "round_trip_tests.rs"]
@@ -39,7 +41,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
     let lifecycle = Lifecycle::default();
     let shell = lifecycle.clone();
     let app = transport::builder(tauri::Builder::default().any_thread())
-        .setup(move |app| transport::worker_window(app, "main", shell).map(|_| ()).map_err(Into::into))
+        .setup(move |app| transport::worker_window(app, "main", shell, None).map(|_| ()).map_err(Into::into))
         .build(tauri::tauri_build_context!())
         .unwrap();
     let (send, result) = channel();

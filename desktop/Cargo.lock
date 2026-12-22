@@ -454,6 +454,7 @@ version = "0.8.0"
 dependencies = [
  "block2",
  "collab",
+ "dispatch2",
  "getrandom 0.4.3",
  "gtk",
  "objc2",

@@ -1,14 +1,14 @@
 //! Route each project to one window on the app thread.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use collab::platform::paths::Paths;
 use tauri::{AppHandle, Manager, WebviewWindow};
 
-use crate::{lifecycle::Lifecycle, transport};
+use crate::{lifecycle::Lifecycle, placement::Keeper, transport};
 
 #[derive(Default)]
 pub struct Projects(Mutex<State>);
@@ -20,6 +20,7 @@ struct State {
     // Keep a claim until the runtime cleans up, independently of window destruction.
     windows: Vec<(PathBuf, String)>,
     hidden: HashSet<String>,
+    keepers: HashMap<String, Arc<Keeper>>,
     warning: Option<String>,
     warned: bool,
     exit_code: Option<i32>,
@@ -81,9 +82,24 @@ impl Projects {
             return window.set_focus();
         }
         let lifecycle = Lifecycle::default();
-        let window = transport::worker_window(app, &label, lifecycle.clone())?;
+        let keeper = paths.as_ref().ok().and_then(Option::as_ref).map(|paths| Keeper::new(paths.data.clone()));
+        let window = transport::worker_window(app, &label, lifecycle.clone(), keeper.as_ref().and_then(|keeper| keeper.placement()))?;
+        if let Some(keeper) = keeper {
+            keeper.watch(&window);
+            self.state().keepers.insert(label, keeper);
+        }
         lifecycle.open_paths(&window, paths);
         Ok(())
+    }
+
+    pub fn keeper(&self, label: &str) -> Option<Arc<Keeper>> {
+        self.state().keepers.get(label).cloned()
+    }
+
+    fn save_place(&self, window: &WebviewWindow) {
+        if let Some(keeper) = self.keeper(window.label()) {
+            keeper.save(window);
+        }
     }
 
     pub fn project_window(&self, app: &AppHandle, root: &Path) -> Option<WebviewWindow> {
@@ -146,6 +162,7 @@ impl Projects {
             state.chooser = None;
         }
         state.hidden.remove(label);
+        state.keepers.remove(label);
         if state.warning.as_deref() == Some(label) {
             state.warning = None;
         }
@@ -187,6 +204,7 @@ impl Projects {
     }
 
     pub fn hide(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        self.save_place(window);
         window.hide()?;
         self.state().hidden.insert(window.label().to_owned());
         transport::suspend(window, true);
@@ -215,6 +233,9 @@ impl Projects {
     }
 
     pub fn exit_requested(&self, app: &AppHandle, code: Option<i32>, api: &tauri::ExitRequestApi) {
+        if code.is_some() && !self.quitting() {
+            app.webview_windows().values().for_each(|window| self.save_place(window));
+        }
         let repeat = {
             let mut state = self.state();
             let Some(code) = code else {

@@ -162,7 +162,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
         .manage(Notifications::default())
         .manage(TestCli(cli.to_owned()))
         .setup(move |app| {
-            let window = crate::transport::worker_window(app, "main", view.clone())?;
+            let window = crate::transport::worker_window(app, "main", view.clone(), None)?;
             view.open(&window, Ok(Some(project.clone())));
             Ok(())
         })

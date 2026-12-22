@@ -3,12 +3,18 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use collab::platform::paths::{Paths, write_secret};
 use serde::{Deserialize, Serialize};
 
+use crate::placement::Placement;
+
 const FILE: &str = "desktop-recent.json";
+
+/// Held from read to write, so that no writer drops another's field.
+static RECORD: Mutex<()> = Mutex::new(());
 
 pub(super) fn display_path(path: &Path, home: Option<&Path>) -> String {
     home.and_then(|home| path.strip_prefix(home).ok())
@@ -19,11 +25,20 @@ pub(super) fn display_path(path: &Path, home: Option<&Path>) -> String {
 struct Recent {
     last_opened: Option<u64>,
     removed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<Placement>,
 }
 
 impl Recent {
     fn read(data: &Path) -> Self {
         fs::read(data.join(FILE)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+    }
+
+    fn update(data: &Path, change: impl FnOnce(&mut Self)) -> io::Result<()> {
+        let _record = RECORD.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut recent = Self::read(data);
+        change(&mut recent);
+        write_secret(data, FILE, &recent)
     }
 }
 
@@ -171,14 +186,28 @@ impl Project {
             return Err(io::Error::other("Only missing folders can be removed from the list"));
         }
         let data = self.data.as_ref().ok_or_else(|| io::Error::other("This project has no recent record"))?;
-        let recent = Recent { removed: true, ..Recent::read(data) };
-        write_secret(data, FILE, &recent)
+        Recent::update(data, |recent| recent.removed = true)
     }
+}
+
+pub(super) fn window(data: &Path) -> Option<Placement> {
+    Recent::read(data).window
+}
+
+/// Return false for a project that has not run yet. Its data directory must not appear before it does.
+pub(super) fn keep_window(data: &Path, window: Placement) -> io::Result<bool> {
+    if !data.join(FILE).is_file() {
+        return Ok(false);
+    }
+    Recent::update(data, |recent| recent.window = Some(window)).map(|()| true)
 }
 
 pub(super) fn opened(paths: &Paths) -> io::Result<()> {
     let last_opened = SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|elapsed| elapsed.as_secs());
-    write_secret(&paths.data, FILE, &Recent { last_opened, removed: false })
+    Recent::update(&paths.data, |recent| {
+        recent.last_opened = last_opened;
+        recent.removed = false;
+    })
 }
 
 pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
@@ -193,7 +222,7 @@ pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
         for data in entries.filter_map(directory) {
             let Ok(root) = fs::read_to_string(data.join("root")) else { continue };
             let Some(root) = root.strip_suffix('\n').map(PathBuf::from).filter(|root| root.is_absolute()) else { continue };
-            let Recent { last_opened, removed } = Recent::read(&data);
+            let Recent { last_opened, removed, .. } = Recent::read(&data);
             if !removed {
                 projects.push(Project { root, data: Some(data), last_opened });
             }
@@ -217,9 +246,42 @@ mod tests {
         fs::create_dir_all(&data).unwrap();
         fs::write(data.join("root"), format!("{}\n", root.display())).unwrap();
         if let Some(last_opened) = last_opened {
-            write_secret(&data, FILE, &Recent { last_opened: Some(last_opened), removed: false }).unwrap();
+            write_secret(&data, FILE, &Recent { last_opened: Some(last_opened), ..Recent::default() }).unwrap();
         }
         data
+    }
+
+    #[test]
+    fn each_writer_keeps_the_other_writers_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let (home, root) = (dir.path().join("home"), dir.path().join("project"));
+        let place = Placement { x: 40.0, y: 60.0, width: 802.4, height: 520.0, maximized: true };
+        let data = record(&home, &root, None);
+        assert!(!keep_window(&data, place).unwrap());
+        assert!(!data.join(FILE).exists(), "a window alone must not make a record");
+        assert!(!keep_window(&home.join("absent"), place).unwrap());
+        assert!(!home.join("absent").exists());
+
+        fs::write(data.join(FILE), br#"{"last_opened":7,"removed":false}"#).unwrap();
+        assert_eq!(window(&data), None, "an old record has no window");
+        assert!(keep_window(&data, place).unwrap());
+        assert_eq!(window(&data), Some(place));
+        assert_eq!(Recent::read(&data).last_opened, Some(7));
+
+        list(&home).unwrap().pop().unwrap().remove().unwrap();
+        assert_eq!(window(&data), Some(place), "removal dropped the window");
+        assert!(keep_window(&data, Placement { maximized: false, ..place }).unwrap());
+        assert!(Recent::read(&data).removed, "a window write put a removed project back in the list");
+
+        fs::create_dir(&root).unwrap();
+        opened(&Paths { data: data.clone(), ..Paths::new(root, dir.path().join("sock")) }).unwrap();
+        let recent = Recent::read(&data);
+        assert!(!recent.removed && recent.last_opened > Some(7));
+        assert_eq!(recent.window, Some(Placement { maximized: false, ..place }), "an open dropped the window");
+
+        fs::write(data.join(FILE), br#"{"last_opened":7,"remo"#).unwrap();
+        assert_eq!(window(&data), None);
+        assert_eq!(list(&home).unwrap().len(), 1, "a cut record hid the project");
     }
 
     #[test]
