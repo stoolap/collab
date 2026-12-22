@@ -1,3 +1,4 @@
+/// <reference types="vitest/config" />
 import { readFileSync, writeFileSync } from "node:fs";
 import { defaultClientConditions, defineConfig } from "vite";
 import { installColors, installIcons, installMacosIcon, installManifest, installThemeMeta, manifestPath } from "./tools/install.ts";
@@ -75,6 +76,8 @@ export default defineConfig({
       },
     },
   ],
+  // Each check runs in a new directory, so it never reuses an entry, and the shared node_modules grows.
+  test: { fsModuleCache: false },
   build: {
     assetsInlineLimit: liveOnly ? 0 : undefined,
     rollupOptions: {
