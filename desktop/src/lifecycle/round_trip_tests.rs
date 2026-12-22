@@ -265,7 +265,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
 }
 
 fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Path) {
-    assert_eq!(running.title().unwrap(), "project · Collab");
+    assert_eq!(running.title().unwrap(), "project");
     let idle = dir.join("home/Storage performance and cross-platform benchmark fixtures");
     fs::create_dir(&idle).unwrap();
     let known = |root: &Path| {
@@ -284,6 +284,8 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     };
     fs::write(paths.data.join("saved"), b"keep this").unwrap();
 
+    submit(running, "/rename Kite 2");
+    until(|| running.title().unwrap() == "Kite 2");
     running.close().unwrap();
     until(|| warning_dialog(app, Some(gtk::ResponseType::Accept)));
     until(|| !running.is_visible().unwrap());
@@ -311,6 +313,21 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
         "!document.getElementById('quit-collab').hidden && document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')",
     );
     fits_every_width(&start);
+    // The open list follows a changed name, and the row's path stays. A hidden project has no page to type /rename in.
+    let data = Paths::for_dir(&dir.join("project")).unwrap().data;
+    for (marker, name) in [("start-row", "Kite 2"), ("start-row-renamed", "Paper Kite")] {
+        let row = "document.querySelector('.project-row')";
+        page_shows(
+            &start,
+            marker,
+            &format!(
+                "{row}?.querySelector('.project-name')?.textContent === '{name}' && {row}.querySelector('.project-path')?.textContent.endsWith('project')"
+            ),
+        );
+        let target = running.clone();
+        fs::write(data.join("name"), "Paper Kite").unwrap();
+        app.run_on_main_thread(move || target.state::<Projects>().rename(&target, Some("Paper Kite".into()))).unwrap();
+    }
     let pending = "document.querySelector('.project-status')?.textContent === '2 waiting' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
     let target = running.clone();
     app.run_on_main_thread(move || {

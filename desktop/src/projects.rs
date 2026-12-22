@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use collab::platform::paths::Paths;
+use collab::platform::paths::{Paths, session_name};
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
 use crate::{address, lifecycle::Lifecycle, placement::Keeper, transport, unsaved};
@@ -23,6 +23,8 @@ struct State {
     chooser: Option<String>,
     // Keep a claim until the runtime cleans up, independently of window destruction.
     windows: Vec<(PathBuf, String)>,
+    /// The person's `/rename` name of a project, by its window's label.
+    names: HashMap<String, String>,
     hidden: HashSet<String>,
     #[cfg(any(test, target_os = "macos"))]
     leaving: Leaving,
@@ -214,10 +216,41 @@ impl Projects {
         app.get_webview_window(&label)
     }
 
+    /// What each title, menu row and notice calls the project in `label`.
     pub fn project_name(&self, label: &str) -> Option<String> {
         let state = self.state();
         let (root, _) = state.windows.iter().find(|(_, current)| current == label)?;
-        Some(root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned())
+        Some(shown_name(state.names.get(label).map(String::as_str), root))
+    }
+
+    /// The person's `/rename` name of the project in `window` is now `name`. Call it on the main thread.
+    pub fn rename(&self, window: &WebviewWindow, name: Option<String>) {
+        if self.set_name(window.label(), name) {
+            self.show_name(window);
+            transport::recent_changed(window.app_handle());
+        }
+    }
+
+    /// Return false when the project has that name already, or the window has no project.
+    fn set_name(&self, label: &str, name: Option<String>) -> bool {
+        let mut state = self.state();
+        if state.names.get(label) == name.as_ref() || !state.windows.iter().any(|(_, current)| current == label) {
+            return false;
+        }
+        match name {
+            Some(name) => state.names.insert(label.to_owned(), name),
+            None => state.names.remove(label),
+        };
+        true
+    }
+
+    fn show_name(&self, window: &WebviewWindow) {
+        if let Some(name) = self.project_name(window.label())
+            && let Err(error) = window.set_title(&name)
+        {
+            eprintln!("Could not name the Collab project window: {error}");
+        }
+        self.publish_title(window);
     }
 
     pub(crate) fn caption_title_script(&self, label: &str) -> Option<String> {
@@ -251,12 +284,8 @@ impl Projects {
         }
         state.windows.push((paths.root.clone(), current.to_owned()));
         drop(state);
-        if let Some(name) = paths.root.file_name()
-            && let Err(error) = window.set_title(&format!("{} · Collab", name.to_string_lossy()))
-        {
-            eprintln!("Could not name the Collab project window: {error}");
-        }
-        self.publish_title(window);
+        self.set_name(current, session_name(&paths.data));
+        self.show_name(window);
         true
     }
 
@@ -281,6 +310,7 @@ impl Projects {
             let mut state = self.state();
             let had_projects = !state.windows.is_empty();
             state.windows.retain(|(_, label)| label != window.label());
+            state.names.remove(window.label());
             state.exit_code.filter(|_| had_projects && state.windows.is_empty())
         };
         transport::recent_changed(window.app_handle());
@@ -465,6 +495,12 @@ impl Projects {
     }
 }
 
+/// What the app calls the project in `root`: its `/rename` name, else its folder.
+/// A folder with no visible name, as `/`, shows its path, cleaned the same way.
+pub(crate) fn shown_name(name: Option<&str>, root: &Path) -> String {
+    collab::text::window_name(name, root).unwrap_or_else(|| collab::text::plain(&root.to_string_lossy(), usize::MAX).replace('\n', ""))
+}
+
 pub(crate) fn caption_title_script(name: &str, limit: usize) -> String {
     let name = collab::text::plain(name, limit).replace('\n', "");
     let name = serde_json::json!(name);
@@ -541,7 +577,34 @@ fn a_caption_gets_only_its_assigned_project_at_load_and_after_the_chooser() {
     projects.state().windows.push((PathBuf::from(name), label.into()));
     assert_eq!(projects.caption_title_script(label), Some(caption_title_script(name, usize::MAX)));
     assert!(projects.caption_title_script("project-2").is_none());
-    assert_eq!(projects.project_name(label).as_deref(), Some(name), "keep the original stored name");
+    assert_eq!(projects.project_name(label).as_deref(), Some("firstproject"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_project_shows_its_given_name_until_it_is_cleared_and_no_other_window_gets_it() {
+    let projects = Projects::default();
+    projects.state().windows.extend([("/work/kite", "project-1"), ("/work/orders", "project-2")].map(|(root, label)| (root.into(), label.into())));
+    let names = || ["project-1", "project-2"].map(|label| projects.project_name(label).unwrap());
+    assert!(projects.set_name("project-1", Some("Paper \"</script>\u{202e}\nKite".into())));
+    assert_eq!(names(), ["Paper \"</script>Kite", "orders"]);
+    assert_eq!(projects.caption_title_script("project-1"), Some(caption_title_script("Paper \"</script>Kite", usize::MAX)));
+    assert!(!projects.set_name("project-1", Some("Paper \"</script>\u{202e}\nKite".into())), "the same name is no change");
+    assert!(projects.set_name("project-1", Some("n".repeat(300))));
+    assert_eq!(names()[0].len(), 40);
+    assert!(projects.set_name("project-1", None) && !projects.set_name("project-1", None));
+    assert_eq!(names(), ["kite", "orders"]);
+    assert!(!projects.set_name("project-3", Some("late".into())), "a window with no project gets no name");
+}
+
+#[cfg(test)]
+#[test]
+fn a_folder_with_no_visible_name_shows_its_path_without_hidden_characters() {
+    for (root, shown) in [("/", "/"), ("/work/\u{202e}", "/work/"), ("/wo\nrk\u{202e}/\u{200b}\n", "/work/")] {
+        for name in [None, Some("\u{202e}")] {
+            assert_eq!(shown_name(name, Path::new(root)), shown, "{root:?}");
+        }
+    }
 }
 
 #[cfg(test)]

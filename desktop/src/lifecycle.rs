@@ -322,7 +322,6 @@ impl Lifecycle {
             return Err(error);
         }
         let mut parts = Parts::default();
-        let name = paths.root.file_name().unwrap_or(paths.root.as_os_str()).to_string_lossy();
         let result = worker.wait(|record| {
             match record.kind {
                 Kind::StartupPending => {
@@ -364,12 +363,11 @@ impl Lifecycle {
                 Kind::Reply => crate::files::child_reply(window, &mut parts, record)?,
                 Kind::FilesEnded => transport::file_event(window, record.body == [1]),
                 Kind::Status => {
-                    let status: ProjectStatus = serde_json::from_slice(&record.body)?;
-                    self.worker_notice(window, generation, &name, StatusEvent::Changed, status);
+                    self.worker_notice(window, generation, StatusEvent::Changed, serde_json::from_slice(&record.body)?);
                 }
                 Kind::TaskFinished => {
                     let (id, title) = serde_json::from_slice(&record.body)?;
-                    self.worker_notice(window, generation, &name, StatusEvent::TaskFinished { id, title }, ProjectStatus::default());
+                    self.worker_notice(window, generation, StatusEvent::TaskFinished { id, title }, ProjectStatus::default());
                 }
                 Kind::Outcome => {}
                 _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "Unexpected project record")),
@@ -380,17 +378,21 @@ impl Lifecycle {
         result
     }
 
-    fn worker_notice(&self, window: &WebviewWindow, generation: u64, name: &str, event: StatusEvent, status: ProjectStatus) {
-        if window.try_state::<Notifications>().is_some() {
-            let lifecycle = self.clone();
-            let target = window.clone();
-            let name = name.to_owned();
-            let _ = window.run_on_main_thread(move || {
-                if lifecycle.accepts_notice(generation) {
-                    Notifications::change(&target, generation, &name, event, &status.waiting);
-                }
-            });
-        }
+    fn worker_notice(&self, window: &WebviewWindow, generation: u64, event: StatusEvent, status: ProjectStatus) {
+        let lifecycle = self.clone();
+        let target = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Some(projects) = target.try_state::<Projects>().filter(|_| lifecycle.accepts_notice(generation)) else { return };
+            // A finished task brings no status, so it has no name to read.
+            if event == StatusEvent::Changed {
+                projects.rename(&target, status.name);
+            }
+            if target.try_state::<Notifications>().is_some()
+                && let Some(name) = projects.project_name(target.label())
+            {
+                Notifications::change(&target, generation, &name, event, &status.waiting);
+            }
+        });
     }
 
     fn finish(&self, window: &WebviewWindow, result: io::Result<()>) {

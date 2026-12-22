@@ -130,12 +130,6 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
 
     let button = "document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('.cb-project-switcher')";
     page_shows(&first, "worker-project-switcher", &format!("({button})?.matches(':not([hidden])') && ({button}).title === 'project <not-html>'"));
-    if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
-        second.hide().unwrap();
-        first.set_focus().unwrap();
-        switcher_shots(&first, button);
-        second.show().unwrap();
-    }
 
     let order = || crate::switcher::rows(app).into_iter().map(|(label, _)| label).collect::<Vec<_>>();
     assert_eq!(order(), [first.label(), second.label()]);
@@ -146,6 +140,28 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     until(|| first.is_visible().unwrap());
     assert_eq!(order(), [first.label(), second.label()]);
     crate::switcher::raise(app, "project-999999").unwrap();
+
+    let folders = projects.each_ref().map(|paths| paths.root.file_name().unwrap().to_str().unwrap().to_owned());
+    let shown = || {
+        let rows = crate::switcher::rows(app).into_iter().map(|(_, row)| row.rsplit_once(" — ").unwrap().0.to_owned());
+        ([&first, &second].map(|window| window.title().unwrap()), rows.collect::<Vec<_>>())
+    };
+    for name in ["Paper \"Kite\"", "Kite 2", folders[0].as_str()] {
+        submit(&first, &format!("/rename {}", if name == folders[0] { "-" } else { name }));
+        let names = [name.to_owned(), folders[1].clone()];
+        until(|| shown() == (names.clone(), names.to_vec()));
+        page_shows(&first, &format!("button-{}", name.len()), &format!("({button}).title === '{name}'"));
+    }
+    // It stays over the restart below.
+    submit(&first, "/rename Paper Kite");
+    until(|| first.title().unwrap() == "Paper Kite");
+    page_shows(&second, "button-other", &format!("({button}).title === '{}'", folders[1]));
+    if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
+        second.hide().unwrap();
+        first.set_focus().unwrap();
+        switcher_shots(&first, button);
+        second.show().unwrap();
+    }
 
     for (window, text) in [(&first, "first window"), (&second, "second window")] {
         let id = transport::workspace(window).unwrap().transport.lock().id;
@@ -229,6 +245,7 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         state.generation == 1 && state.phase == Phase::Running
     });
     page_shows(&first, "worker-restarted-in-place", DOCK);
+    assert_eq!(first.title().unwrap(), "Paper Kite");
     screenshot(&first, "worker-restarted-in-place", DOCK);
     assert!(two.is_running());
     file_cases::check_restarted_files(&first, &projects[0].root, old);
@@ -250,11 +267,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     until(|| two.lock().phase == Phase::Stopped);
     assert!(!projects[1].sock.exists(), "B did not finish cleanly");
     assert!(process_is_alive(worker), "A stopped without Force stop");
-    let name = projects[0].root.file_name().unwrap().to_string_lossy();
-    let title = format!("Force stop {name}?");
-    until(|| project_dialog_text(app, &title, Some(format!("Project: {name}\n")), None));
+    let title = "Force stop Paper Kite?";
+    until(|| project_dialog_text(app, title, Some("Project: Paper Kite\n".into()), None));
     screenshot(&first, "worker-quit-force", "true");
-    assert!(project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
+    assert!(project_dialog(app, title, Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker));
 }
 
@@ -303,7 +319,7 @@ fn switcher_popup_shot(window: &WebviewWindow, button: &str) {
     let input = |args: &[&str]| assert!(Command::new("xdotool").args(args).status().unwrap().success());
     input(&["mousemove", &x.to_string(), &y.to_string()]);
     screenshot(window, "switcher-hover", &format!("({button}).matches(':hover') && getComputedStyle({button}).textDecorationLine === 'none'"));
-    input(&["search", "--name", "^project <not-html>", "windowfocus"]);
+    input(&["search", "--name", "^Paper Kite$", "windowfocus"]);
     window.eval(format!("({button}).focus()")).unwrap();
     page_shows(window, "switcher-keyboard-ready", &format!("document.hasFocus() && ({button}).matches(':focus')"));
     input(&["key", "Return"]);
@@ -367,8 +383,7 @@ fn isolate_project_actions(
     assert!(Command::new("kill").args(["-STOP", &worker.to_string()]).status().unwrap().success());
     assert!(lifecycle.stop(&forced));
     forced.close().unwrap();
-    let title = format!("Force stop {}?", a.root.file_name().unwrap().to_string_lossy());
-    until(|| project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
+    until(|| project_dialog(app, "Force stop Paper Kite?", Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker) && lifecycle.lock().phase == Phase::Stopped);
     isolated("Force stop");
     assert!(server::start(a).is_ok(), "Force stop left A's project lock held");

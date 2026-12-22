@@ -25,6 +25,9 @@ pub struct ProjectStatus {
     pub working: Vec<String>,
     /// Oldest first in each kind: permissions, questions, plans, then polls.
     pub waiting: Vec<Waiting>,
+    /// The person's `/rename` name, as typed. Never the members' title.
+    #[serde(default)]
+    pub name: Option<String>,
 }
 
 /// One item that waits for the person's answer.
@@ -84,11 +87,12 @@ impl ProjectStatus {
     /// Make this the given items. Allocates only when they differ: true then.
     fn set<'a, 'b>(
         &mut self,
+        name: Option<&str>,
         working: impl Iterator<Item = &'a str> + Clone,
         waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
     ) -> bool {
         let mut now = working.clone();
-        let mut same = self.working.iter().all(|name| now.next() == Some(name.as_str())) && now.next().is_none();
+        let mut same = self.name.as_deref() == name && self.working.iter().all(|name| now.next() == Some(name.as_str())) && now.next().is_none();
         if same {
             let mut now = waiting.clone();
             same = self.waiting.iter().all(|w| now.next() == Some((w.kind, w.key, w.member.as_str(), w.text.as_str()))) && now.next().is_none();
@@ -96,6 +100,7 @@ impl ProjectStatus {
         if same {
             return false;
         }
+        self.name = name.map(str::to_owned);
         self.working = working.map(str::to_owned).collect();
         self.waiting = waiting.map(|(kind, key, member, text)| Waiting { kind, key, member: member.into(), text: text.into() }).collect();
         true
@@ -162,7 +167,7 @@ impl Control {
         }
     }
 
-    /// The latest published status; empty before the start and after the close.
+    /// The latest published status; empty before the start, and only a name after the close.
     pub fn status(&self) -> ProjectStatus {
         self.0.status.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -180,10 +185,11 @@ impl Control {
     /// Store the status: true if it changed.
     fn set_status<'a, 'b>(
         &self,
+        name: Option<&str>,
         working: impl Iterator<Item = &'a str> + Clone,
         waiting: impl Iterator<Item = (WaitKind, i64, &'b str, &'b str)> + Clone,
     ) -> bool {
-        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(working, waiting)
+        self.0.status.lock().unwrap_or_else(PoisonError::into_inner).set(name, working, waiting)
     }
 
     /// Tell a changed status and each task that became done. The caller
@@ -207,8 +213,14 @@ impl Control {
         self.0.events.lock().unwrap_or_else(PoisonError::into_inner).take();
         self.0.inbox.reserve();
         self.file_event(FileEvent::Close);
-        let had = std::mem::take(&mut *self.0.status.lock().unwrap_or_else(PoisonError::into_inner));
-        if had != ProjectStatus::default() {
+        // The project keeps its name while it closes or restarts.
+        let changed = {
+            let mut status = self.0.status.lock().unwrap_or_else(PoisonError::into_inner);
+            let name = status.name.take();
+            let had = std::mem::replace(&mut *status, ProjectStatus { name, ..ProjectStatus::default() });
+            !had.working.is_empty() || !had.waiting.is_empty()
+        };
+        if changed {
             self.emit(StatusEvent::Changed);
         }
     }
@@ -277,7 +289,7 @@ impl App {
             .iter()
             .map(|q| (WaitKind::Question, q.id, q.member.as_str(), q.questions.first().map_or("", |q| q.question.lines().next().unwrap_or(""))));
         let kept = kept.iter().map(|(kind, key, who, text)| (*kind, *key, who.as_str(), text.as_str()));
-        let changed = control.set_status(working, permissions.chain(questions).chain(kept));
+        let changed = control.set_status(self.opts.name.as_deref(), working, permissions.chain(questions).chain(kept));
         let done = |id| match hub.read(|s| s.task(id)) {
             Ok(Some((status, _, title, _))) if status == "done" => Some(title),
             _ => None,

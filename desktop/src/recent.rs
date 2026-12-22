@@ -6,10 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use collab::platform::paths::{Paths, write_secret};
+use collab::platform::paths::{Paths, session_name, write_secret};
 use serde::{Deserialize, Serialize};
 
 use crate::placement::Placement;
+use crate::projects::shown_name;
 
 const FILE: &str = "desktop-recent.json";
 
@@ -45,6 +46,8 @@ impl Recent {
 pub(super) struct Project {
     pub root: PathBuf,
     data: Option<PathBuf>,
+    /// The person's `/rename` name, which the data folder keeps while the project is stopped too.
+    name: Option<String>,
     last_opened: Option<u64>,
 }
 
@@ -116,7 +119,7 @@ impl Snapshot {
         let generation = self.generation.checked_add(1).ok_or_else(|| io::Error::other("No Collab project list IDs remain"))?;
         for root in active.keys() {
             if !projects.iter().any(|project| project.root == *root) {
-                projects.push(Project { root: root.clone(), data: None, last_opened: None });
+                projects.push(Project { root: root.clone(), data: None, name: None, last_opened: None });
             }
         }
         let mut projects: Vec<_> = projects
@@ -133,7 +136,7 @@ impl Snapshot {
         self.projects.clear();
         for (index, (project, state, active)) in projects.into_iter().enumerate() {
             let path = display_path(&project.root, home);
-            let name = project.root.file_name().unwrap_or(project.root.as_os_str()).to_string_lossy().into_owned();
+            let name = shown_name(project.name.as_deref(), &project.root);
             let id = format!("{generation}:{index}");
             rows.push(Row {
                 id: id.clone(),
@@ -204,7 +207,7 @@ pub(super) fn list(home: &Path) -> io::Result<Vec<Project>> {
     for (root, data) in collab::platform::paths::groups(home)? {
         let Recent { last_opened, removed, .. } = Recent::read(&data);
         if !removed {
-            projects.push(Project { root, data: Some(data), last_opened });
+            projects.push(Project { root, name: session_name(&data), data: Some(data), last_opened });
         }
     }
     projects.sort_unstable_by(|a, b| b.last_opened.cmp(&a.last_opened).then_with(|| a.root.cmp(&b.root)));
@@ -326,6 +329,28 @@ mod tests {
         snapshot.refresh(list(&home).unwrap(), Default::default(), None).unwrap();
         assert!(snapshot.get(id).is_err());
         assert!(snapshot.active(id).is_none());
+    }
+
+    #[test]
+    fn a_running_a_stopped_and_a_missing_project_show_their_given_names_over_their_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let roots = ["running", "stopped", "missing", "plain"].map(|name| dir.path().join(name));
+        for (root, name) in roots.iter().zip([Some("Paper Kite"), Some("Orders\u{202e}\n2"), Some("Old notes"), None]) {
+            let data = record(&home, root, Some(7));
+            // The members' title names no row.
+            fs::write(data.join("title"), "Fix the lexer").unwrap();
+            if let Some(name) = name {
+                fs::write(data.join("name"), name).unwrap();
+            }
+            if !root.ends_with("missing") {
+                fs::create_dir(root).unwrap();
+            }
+        }
+        let running = Active { label: "project-1".into(), generation: 0, state: Status::Running, waiting: 0 };
+        let rows = Snapshot::default().refresh(list(&home).unwrap(), [(roots[0].clone(), running)].into(), Some(dir.path())).unwrap();
+        let shown: Vec<_> = rows.iter().map(|row| (&*row.name, row.path.rsplit(std::path::MAIN_SEPARATOR).next().unwrap())).collect();
+        assert_eq!(shown, [("Paper Kite", "running"), ("plain", "plain"), ("Orders2", "stopped"), ("Old notes", "missing")]);
     }
 
     #[test]

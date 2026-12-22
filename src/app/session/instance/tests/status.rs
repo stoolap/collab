@@ -204,6 +204,49 @@ fn a_vote_from_the_board_or_the_command_ends_the_wait_while_the_poll_stays_open(
     instance.stop().unwrap();
 }
 
+#[test]
+fn the_status_follows_rename_and_the_close_keeps_the_name() {
+    let (_tmp, paths) = paths();
+    start(&paths).0.stop().unwrap();
+    // The members' title is no name.
+    std::fs::write(paths.data.join("title"), "Fix the lexer").unwrap();
+    let (mut instance, events) = watched(&paths);
+    let control = instance.control();
+    batch(&mut instance);
+    assert_eq!(control.status().name, None);
+    app(&mut instance).submit("/rename Paper Kite");
+    batch(&mut instance);
+    assert_eq!(control.status().name.as_deref(), Some("Paper Kite"));
+    batch(&mut instance);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed], "the same name tells nothing");
+    app(&mut instance).submit("/rename -");
+    batch(&mut instance);
+    assert_eq!(control.status().name, None);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [StatusEvent::Changed]);
+
+    let a = app(&mut instance);
+    a.submit("/rename Kite 2");
+    a.agents[0].status = Status::Working;
+    batch(&mut instance);
+    app(&mut instance).agents[0].status = Status::Idle;
+    instance.stop().unwrap();
+    assert_eq!(control.status(), ProjectStatus { name: Some("Kite 2".into()), ..ProjectStatus::default() });
+}
+
+#[test]
+fn an_older_and_a_newer_project_process_can_read_each_others_status() {
+    #[derive(serde::Deserialize)]
+    struct Older {
+        working: Vec<String>,
+        waiting: Vec<Waiting>,
+    }
+    let status = ProjectStatus { working: vec!["ann".into()], name: Some("Kite".into()), ..ProjectStatus::default() };
+    let older: Older = serde_json::from_str(&serde_json::to_string(&status).unwrap()).unwrap();
+    assert!(older.working == ["ann"] && older.waiting.is_empty());
+    let newer: ProjectStatus = serde_json::from_str(r#"{"working":["ann"],"waiting":[]}"#).unwrap();
+    assert_eq!(newer, ProjectStatus { name: None, ..status });
+}
+
 /// One batch's publish with a member at work, a permission card, a plan
 /// and a poll that stay as they are: the steady state of each batch.
 fn publish_cost(watch: bool) {

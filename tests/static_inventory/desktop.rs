@@ -19,6 +19,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::terminal_command", "the terminal's link to the packaged CLI"),
     ("runtime::askpass", "password questions of the app's ssh"),
     ("text::plain", "text of a remote page or host"),
+    ("text::window_name", "name of a project's window and rows"),
     ("web::FileOperation", "file operation sent to the worker"),
     ("web::address", "address forms the Web server accepts"),
 ];
