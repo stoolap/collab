@@ -19,6 +19,22 @@ pub(crate) fn build_cli() -> PathBuf {
     target.join("debug/collab").canonicalize().expect("Cargo did not build the CLI")
 }
 
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn only_a_pressed_button_is_a_choice() {
+    use rfd::MessageDialogResult::{Cancel, Custom, No, Ok, Yes};
+
+    let questions: [&[DialogChoice]; 3] = [&[DialogChoice::Discard], &[DialogChoice::Force], &[DialogChoice::KeepRunning, DialogChoice::Stop]];
+    for actions in questions {
+        for &action in actions {
+            assert!(pressed(actions, &Custom(action.label().into()).into()) == action);
+        }
+        for other in [Custom("Cancel".into()), Custom("Another".into()), Cancel, Yes, No, Ok] {
+            assert!(pressed(actions, &other.into()) == DialogChoice::Cancel);
+        }
+    }
+}
+
 #[test]
 fn packaged_cli_uses_platform_specific_candidates() {
     let dir = tempfile::tempdir().unwrap();

@@ -564,19 +564,32 @@ pub(crate) fn close_dialog(
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
 
     let app = window.app_handle().clone();
+    let answer = move |result: MessageDialogResult| {
+        let choice = pressed(actions, &result);
+        let _ = app.run_on_main_thread(move || complete(choice));
+    };
     let cancel = DialogChoice::Cancel.label().into();
     let buttons = match actions {
+        [DialogChoice::Discard] => {
+            // With Cancel first, Enter presses it on Windows and nothing on macOS. The plugin reports Esc and
+            // the close box as the second button, so its library `rfd` is asked: it tells them from a press.
+            let buttons = rfd::MessageButtons::OkCancelCustom(cancel, DialogChoice::Discard.label().into());
+            let dialog = rfd::AsyncMessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(title).set_description(message);
+            let shown = dialog.set_buttons(buttons).set_parent(window).show();
+            std::thread::spawn(move || answer(tauri::async_runtime::block_on(shown).into()));
+            return;
+        }
         [first, second] => MessageDialogButtons::YesNoCancelCustom(first.label().into(), second.label().into(), cancel),
         [first] => MessageDialogButtons::OkCancelCustom(first.label().into(), cancel),
         _ => unreachable!(),
     };
-    window.dialog().message(message).title(title).parent(window).buttons(buttons).show_with_result(move |result| {
-        let choice = match result {
-            MessageDialogResult::Custom(label) => actions.iter().copied().find(|choice| choice.label() == label).unwrap_or(DialogChoice::Cancel),
-            _ => DialogChoice::Cancel,
-        };
-        let _ = app.run_on_main_thread(move || complete(choice));
-    });
+    window.dialog().message(message).title(title).parent(window).buttons(buttons).show_with_result(answer);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pressed(actions: &[DialogChoice], result: &tauri_plugin_dialog::MessageDialogResult) -> DialogChoice {
+    let tauri_plugin_dialog::MessageDialogResult::Custom(label) = result else { return DialogChoice::Cancel };
+    actions.iter().copied().find(|choice| choice.label() == label).unwrap_or(DialogChoice::Cancel)
 }
 
 fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
