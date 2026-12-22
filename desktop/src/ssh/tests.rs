@@ -538,9 +538,16 @@ fn each_login_shell_reads_the_command() {
 
 #[test]
 fn a_server_that_allows_no_forward_is_named() {
-    for limit in ["AllowTcpForwarding no", "PermitOpen 127.0.0.1:1"] {
+    for limit in ["AllowTcpForwarding no", "AllowStreamLocalForwarding no", "DisableForwarding yes", "PermitOpen 127.0.0.1:1"] {
         let Some(server) = Server::start("sh", limit) else { return };
         server.known();
+        assert_eq!(failure(&server.hosts(), "trial"), Failure::ForwardRefused, "{limit}");
+    }
+    let Some(server) = Server::start("sh", "") else { return };
+    server.known();
+    let key = fs::read_to_string(server.trial.path("id.pub")).unwrap();
+    for limit in ["restrict", "no-port-forwarding"] {
+        fs::write(server.trial.path("id.pub"), format!("{limit} {key}")).unwrap();
         assert_eq!(failure(&server.hosts(), "trial"), Failure::ForwardRefused, "{limit}");
     }
 }

@@ -190,7 +190,9 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     type_host(start, "trial");
     const KEY: &str = "document.getElementById('ssh-prompt').textContent.includes('SHA256:') && document.getElementById('ssh-secret').hidden
         && document.getElementById('ssh-title').textContent === 'Trust trial?' && document.getElementById('ssh-next').textContent === 'Trust and connect'
-        && document.activeElement.id === 'ssh-cancel'";
+        && document.activeElement.id === 'ssh-cancel'
+        && (line => line.textContent.startsWith('SHA256:') && line.offsetHeight < 1.5 * parseFloat(getComputedStyle(line).lineHeight))
+            (document.querySelector('#ssh-prompt span'))";
     step(start, "host_key");
     page_shows(start, "ssh-key", KEY);
     screenshot(start, "ssh-key", KEY);

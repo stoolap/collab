@@ -85,8 +85,8 @@ impl Failure {
             ),
             Self::NotTrusted => format!("Collab did not connect, because the host key of {host} is not trusted."),
             Self::ForwardRefused => format!(
-                "The SSH server of {host} does not allow forwarding. Its administrator must allow it: `AllowTcpForwarding` must not be `no`, and \
-                 `PermitOpen` must not limit it. A forward that you make with `ssh -L` fails in the same way."
+                "The SSH server of {host} does not allow the forward that Collab needs. Its administrator can check `AllowTcpForwarding`, \
+                 `AllowStreamLocalForwarding`, `DisableForwarding`, `PermitOpen` and the limits of your key in `authorized_keys`."
             ),
             Self::NotFound => format!("Collab was not found on {host}. Install Collab {NEEDS} or later there, then try again."),
             Self::TooOld => format!("Collab on {host} is too old. Collab {NEEDS} or later is needed. Run `collab update` there, then try again."),

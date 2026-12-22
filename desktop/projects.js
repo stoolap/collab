@@ -341,7 +341,13 @@ function showSsh(name) {
 function askSsh() {
   const [question] = ssh.questions;
   if (!question) return showSsh("busy");
-  document.getElementById("ssh-prompt").textContent = question.text;
+  // A fingerprint is one part, so that the person can compare it in one line.
+  document.getElementById("ssh-prompt").replaceChildren(...question.text.split(/(SHA256:\S+)/).map((text, i) => {
+    if (i % 2 === 0) return text;
+    const fingerprint = document.createElement("span");
+    fingerprint.textContent = text;
+    return fingerprint;
+  }));
   showSsh(question.step);
 }
 
