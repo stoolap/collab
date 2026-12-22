@@ -245,6 +245,7 @@ fn begin(
         shells: Vec::new(),
         shell_workers: HashMap::new(),
         latest_shell: None,
+        shell_seen: None,
         askpass: Default::default(),
         commands: commands::State::with_web(link, local_files),
         asks: VecDeque::new(),

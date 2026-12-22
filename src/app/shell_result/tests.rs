@@ -84,6 +84,48 @@ fn every_member_reads_the_result_when_no_advisor_runs() {
 }
 
 #[test]
+fn the_person_sees_who_gets_the_result() {
+    const ADVISOR: &str = "Advisor sees this result";
+    const MEMBERS: &str = "Members see this result";
+    let (mut app, events) = group();
+    let seen = |app: &TerminalApp| app.personal_shell_result(Instant::now()).unwrap().seen;
+    let drawn = |app: &TerminalApp, height: u16| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(90, height)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        crate::tui::buffer_text(term.backend().buffer(), false)
+    };
+    // one that runs says who would get it now
+    app.submit("$ echo first; sleep 30");
+    assert_eq!(seen(&app), Some(MEMBERS));
+    app.hub.set_role("ann", Some(Role::Advisor));
+    assert_eq!(seen(&app), Some(ADVISOR));
+
+    // the end of an older command says nothing of the newer one
+    app.submit("$ echo second; sleep 30");
+    let older = app.shells[0];
+    app.stop_shell_group(&[older]);
+    app.handle(events.recv_timeout(Duration::from_secs(20)).expect("the older command ends"));
+    assert!(app.shells.len() == 1 && app.shell_seen.is_none());
+    app.submit("/stop $");
+    app.handle(events.recv_timeout(Duration::from_secs(20)).expect("the newer command ends"));
+
+    // one that ended keeps who got it
+    app.hub.set_role("ann", None);
+    assert_eq!(seen(&app), Some(ADVISOR));
+    let screen = drawn(&app, 24);
+    let at = |text: &str| screen.lines().position(|line| line.contains(text)).unwrap_or_else(|| panic!("no {text}: {screen}"));
+    assert_eq!(at(ADVISOR), at("Stopped  echo second") + 1, "{screen}");
+    // a low terminal keeps the output instead
+    let screen = drawn(&app, 8);
+    assert!(screen.contains("second") && !screen.contains(ADVISOR), "{screen}");
+    app.tern = true;
+    assert!(app.view().regions()[1].unwrap().to_json().to_string().contains(ADVISOR));
+
+    run(&mut app, &events, "true");
+    assert_eq!(seen(&app), Some(MEMBERS));
+}
+
+#[test]
 fn a_result_for_an_advisor_that_left_goes_to_no_one() {
     let (mut app, events) = group();
     app.hub.set_role("ann", Some(Role::Advisor));

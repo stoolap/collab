@@ -29,7 +29,11 @@ fn shell_draft_hint_matches_what_submit_does() {
         let bar = app.composer_line(120).0.to_string();
         assert_eq!(bar.contains(">_ Shell"), command.is_some(), "{draft}: {bar}");
         if command.is_some() {
-            assert!(bar.contains("No member sees it.") && !bar.contains("→ everyone"), "{bar}");
+            assert!(bar.contains("Members see it.") && !bar.contains("→ everyone"), "{bar}");
+            app.hub.set_role("alice", Some(crate::runtime::hub::Role::Advisor));
+            let bar = app.composer_line(120).0.to_string();
+            assert!(bar.contains("Advisor sees it."), "{bar}");
+            app.hub.set_role("alice", None);
         }
         app.submit_input(true);
         match command {

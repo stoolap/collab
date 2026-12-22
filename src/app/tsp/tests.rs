@@ -8729,11 +8729,11 @@ fn the_shell_draft_replaces_the_address_in_tern_and_web() {
         app.surface.browser = browser;
         app.input.set("$ echo @bob".into());
         let chip = dock(&app);
-        assert!(chip.contains("composer.to.name") && chip.contains("Shell") && chip.contains("No member sees it."), "{chip}");
+        assert!(chip.contains("composer.to.name") && chip.contains("Shell") && chip.contains("Members see it."), "{chip}");
         assert!(!chip.contains("→ @bob") && !chip.contains("Clear address"), "{chip}");
         app.input.set("@bob hello".into());
         let address = dock(&app);
-        assert!(address.contains("Clear address") && !address.contains("No member sees it."), "{address}");
+        assert!(address.contains("Clear address") && !address.contains("see it."), "{address}");
     }
 }
 

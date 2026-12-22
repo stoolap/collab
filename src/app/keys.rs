@@ -577,7 +577,8 @@ impl App {
     pub(crate) fn shell_draft_hint(&self, text: &str) -> Option<String> {
         super::commands::shell_command(&self.draft_preview(text))?;
         let folder = self.paths.root.file_name().map_or_else(|| "the project folder".into(), |name| name.to_string_lossy());
-        Some(format!("Runs in {folder} as your own command. No member sees it."))
+        let seen = if self.advised() { "Advisor sees it." } else { "Members see it." };
+        Some(format!("Runs in {folder} as your own command. {seen}"))
     }
 
     /// Who the message being written goes to, as the rule above it says:

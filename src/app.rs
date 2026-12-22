@@ -786,6 +786,8 @@ pub(crate) struct App {
     shell_workers: HashMap<u32, (thread::JoinHandle<bool>, String)>,
     /// The newest personal shell entry in this session. Never restored.
     latest_shell: Option<usize>,
+    /// Who sees its result, once it ended and was kept for them.
+    shell_seen: Option<&'static str>,
     /// The questions for a password their programs ask.
     askpass: askpass::State,
     pub(crate) commands: commands::State,

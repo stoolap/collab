@@ -25,6 +25,9 @@ pub(crate) struct PersonalShellResult<'a> {
     pub(crate) status: Cow<'static, str>,
     pub(crate) output: &'a str,
     pub(crate) running: bool,
+    pub(crate) failed: bool,
+    /// Who sees it. None when a result that ended reached no one.
+    pub(crate) seen: Option<&'static str>,
     pub(super) elapsed: Duration,
 }
 
@@ -304,7 +307,11 @@ impl App {
             },
             _ => return None,
         };
-        Some(PersonalShellResult { serial: entry.serial, command, status, output, running: entry.kind == Kind::Tool(ToolState::Running), elapsed })
+        let running = entry.kind == Kind::Tool(ToolState::Running);
+        let failed = entry.kind == Kind::Tool(ToolState::Failed);
+        // whoever reads it is chosen as it ends
+        let seen = if running { Some(shell_result::seen_by(self.advised())) } else { self.shell_seen };
+        Some(PersonalShellResult { serial: entry.serial, command, status, output, running, failed, seen, elapsed })
     }
 
     pub(super) fn dismiss_personal_shell(&mut self, expected: Option<u64>) -> bool {
@@ -324,6 +331,7 @@ impl App {
         let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
         let ix = self.entry(&human, None, Kind::Tool(ToolState::Running), format!("Bash {cmd}"), detail);
         self.latest_shell = Some(ix);
+        self.shell_seen = None;
         let Some(tx) = self.tx.clone() else { return };
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started
@@ -390,7 +398,7 @@ impl App {
 
     fn shell_not_started(&mut self, ix: usize, cmd: &str, why: &str) {
         self.tool_ended(ix, true, why);
-        self.share_shell(cmd, false, why);
+        self.shell_seen = self.share_shell(cmd, false, why);
     }
 
     /// Stop only the live command that the result dock showed.

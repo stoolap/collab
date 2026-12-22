@@ -34,12 +34,21 @@ const TICKS: usize = 32;
 impl App {
     /// Keeps the result of the person's command `line` for whom a message
     /// to no one goes to: the advisors that run, else every member. They
-    /// read it in their next read; no turn starts for it.
-    pub(super) fn share_shell(&self, line: &str, ok: bool, result: &str) {
-        if let Err(e) = self.hub.shell_result(&self.opts.human, &message(line, ok, result), self.advised()) {
+    /// read it in their next read; no turn starts for it. Gives what the
+    /// person is told of it, or None when it was not kept.
+    pub(super) fn share_shell(&self, line: &str, ok: bool, result: &str) -> Option<&'static str> {
+        let advisor = self.advised();
+        if let Err(e) = self.hub.shell_result(&self.opts.human, &message(line, ok, result), advisor) {
             crate::log!("collab: keeping the result of a `$` command: {e}");
+            return None;
         }
+        Some(seen_by(advisor))
     }
+}
+
+/// Who gets the result of a `$` command, for the person.
+pub(super) fn seen_by(advisor: bool) -> &'static str {
+    if advisor { "Advisor sees this result" } else { "Members see this result" }
 }
 
 /// `result` is the output, after a line that says how it ended when not `ok`.

@@ -241,10 +241,11 @@ impl App {
                     text = format!("stopped\n{output}");
                 }
                 let ok = ok && !stopped;
-                if let Some(line) = line {
-                    self.share_shell(&line, ok, &text);
-                }
+                let seen = line.and_then(|line| self.share_shell(&line, ok, &text));
                 if let Some(ix) = self.tools.remove(&id) {
+                    if self.latest_shell == Some(ix) {
+                        self.shell_seen = seen;
+                    }
                     self.tool_ended(ix, !ok, &text);
                 }
             }

@@ -37,6 +37,11 @@ fn body_width(width: u16) -> usize {
     width.saturating_sub(4) as usize
 }
 
+/// The line that says who sees the result, when `height` has room for it and a line of output.
+fn seen(shell: &PersonalShellResult<'_>, height: u16) -> Option<&'static str> {
+    shell.seen.filter(|_| height > 1 + u16::from(!shell.output.is_empty()))
+}
+
 impl Rows {
     fn index(&mut self, serial: u64, width: usize, output: &str) {
         if self.key == Some((serial, width)) {
@@ -68,12 +73,13 @@ impl Rows {
 impl Dock {
     pub(super) fn height(&self, shell: Option<&PersonalShellResult<'_>>, width: u16, cap: u16) -> usize {
         let Some(shell) = shell.filter(|_| cap != 0 && width >= 24) else { return 0 };
+        let head = 1 + usize::from(seen(shell, cap).is_some());
         if shell.output.is_empty() || cap == 1 {
-            return 1;
+            return head;
         }
         let mut rows = self.rows.borrow_mut();
         rows.index(shell.serial, body_width(width), shell.output);
-        (rows.spans.len() + 1).min(cap as usize)
+        (rows.spans.len() + head).min(cap as usize)
     }
 
     pub(super) fn draw(&self, f: &mut Frame, area: Rect, shell: Option<PersonalShellResult<'_>>, hit: impl Fn(Rect, tsp::Msg)) {
@@ -91,12 +97,19 @@ impl Dock {
             hit(rect, action);
         }
 
-        let head = Style::default().add_modifier(Modifier::BOLD);
+        let seen = seen(&shell, area.height);
+        // a failed end has the colours of a failed call in the stream
+        let head = if shell.failed { Style::default().fg(Color::Black).bg(Color::Red) } else { Style::default().add_modifier(Modifier::BOLD) };
         f.render_widget(
             Line::from(vec![Span::styled(" $ ", button), Span::styled(shell.status, head), Span::raw("  "), Span::raw(shell.command)]),
             Rect::new(area.x, area.y, x - area.x, 1),
         );
-        let height = area.height as usize - 1;
+        let mut top = area.y + 1;
+        if let Some(seen) = seen {
+            f.render_widget(Line::styled(seen, Style::default().fg(Color::DarkGray)), Rect::new(area.x + 3, top, body_width(area.width) as u16, 1));
+            top += 1;
+        }
+        let height = (area.bottom() - top) as usize;
         let rows = self.rows.borrow();
         let output = (!shell.output.is_empty() && height > 0).then_some(rows.plain.as_deref().unwrap_or(shell.output));
         let end = if output.is_some() { rows.spans.len() } else { 0 };
@@ -109,10 +122,10 @@ impl Dock {
             let stop = end - offset;
             let start = stop.saturating_sub(height);
             for (y, span) in rows.spans[start..stop].iter().enumerate() {
-                f.render_widget(Line::raw(&output[span.clone()]), Rect::new(area.x + 3, area.y + 1 + y as u16, body_width(area.width) as u16, 1));
+                f.render_widget(Line::raw(&output[span.clone()]), Rect::new(area.x + 3, top + y as u16, body_width(area.width) as u16, 1));
             }
             if max > 0 {
-                let body = Rect::new(area.x, area.y + 1, area.width, height as u16);
+                let body = Rect::new(area.x, top, area.width, height as u16);
                 let mut bar = ScrollbarState::new(end).position(start).viewport_content_length(height);
                 f.render_stateful_widget(Scrollbar::new(ScrollbarOrientation::VerticalRight).style(Style::default().fg(Color::DarkGray)), body, &mut bar);
             }

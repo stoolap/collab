@@ -1202,6 +1202,7 @@ impl App {
         }
         head = head.child(ui::button("Close").key("close").on_click(Msg::ClosePersonalShell(serial)));
         let mut card = ui::col().key(format!("shell{serial}")).role(screen_role!(browser, "shell.result")).child(head);
+        card = card.children(result.seen.map(|seen| ui::text(ui::span(seen).style(ui::Token::Muted)).key("seen")));
         if !result.output.is_empty() {
             let text = ui::text(result.output.to_owned()).key("text").role(screen_role!(browser, "shell.result.output"));
             card = card.child(ui::scroll().key("output").max(ui::Bound::h(ui::Extent::Lines(7.))).stick(ui::Stick::End).child(text));
