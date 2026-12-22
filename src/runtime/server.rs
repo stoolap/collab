@@ -904,11 +904,11 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
     // a say speaks as the person: one from a process collab started is a
     // member's, which posts with its own tool. Where the kernel does not
     // name the process, the client's own check stays the only one
-    if cmd == "say" && ipc::peer_pid(&stream).is_some_and(crate::platform::proc::is_own_descendant) {
-        return stream.write_all(b"error: a member cannot say as the person: use the post tool");
-    }
-    if cmd == "say" && hub::valid_name(&person) {
+    let from_member = cmd == "say" && ipc::peer_pid(&stream).is_some_and(crate::platform::proc::is_own_descendant);
+    if cmd == "say" {
         // Read outside admission. An incomplete body must not hold the DB open.
+        // Read it before a refusal too: a close with unread bytes resets the
+        // connection, and the client loses the reason.
         match arg.parse::<u64>() {
             Ok(n) if n > FRAME_MAX as u64 => return write!(stream, "error: {FRAME_TOO_LONG}"),
             Ok(n) => _ = reader.by_ref().take(n).read_to_string(&mut body)?,
@@ -921,6 +921,9 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
                 body = String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
             }
         }
+    }
+    if from_member {
+        return stream.write_all(b"error: a member cannot say as the person: use the post tool");
     }
     let Some(work) = hub.admit() else { return stream.write_all(b"error: collab is closing") };
     let done = match cmd {

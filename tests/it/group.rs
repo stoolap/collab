@@ -3115,13 +3115,16 @@ fn a_member_leaving_during_shutdown_does_not_close_a_poll() {
     db.close().unwrap();
 }
 
+const LONG_SAY: usize = 100 << 10;
+
 /// The say a process collab started sends, as a member's shell would, to
 /// the socket in COLLAB_TEST_SAY; its answer on stdout. Without it, nothing.
 #[test]
 fn say_from_a_child() {
     let Some(sock) = std::env::var_os("COLLAB_TEST_SAY") else { return };
     let mut s = ipc::connect(Path::new(&sock)).unwrap();
-    s.write_all(b"collab-cli robin say 2\nhi").unwrap();
+    // More than the server reads at once: a close before the rest is read loses the answer.
+    s.write_all(format!("collab-cli robin say {LONG_SAY}\n{}", "x".repeat(LONG_SAY)).as_bytes()).unwrap();
     let mut out = String::new();
     std::io::Read::read_to_string(&mut s, &mut out).unwrap();
     print!("ANSWER {out}");
@@ -3144,6 +3147,13 @@ fn a_process_collab_started_cannot_say_as_the_person() {
     assert_eq!(shim::ask(&g.paths, "robin", "say", "", "hi").unwrap(), "#1");
     let said = shim::ask(&g.paths, "robin", "read", "", "").unwrap();
     assert_eq!(said, "#1 robin [say] hi\n", "the member's say was not posted");
+}
+
+#[test]
+fn a_long_say_under_a_bad_name_gets_the_reason() {
+    let g = group();
+    let error = shim::ask(&g.paths, "Bad!", "say", "", &"x".repeat(LONG_SAY)).unwrap_err();
+    assert!(error.to_string().contains("\"Bad!\" is not a name"), "{error}");
 }
 
 #[test]
