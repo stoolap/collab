@@ -216,6 +216,11 @@ impl Projects {
         Some(root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned())
     }
 
+    #[cfg(any(test, target_os = "macos"))]
+    pub(crate) fn caption_title_script(&self, label: &str) -> Option<String> {
+        self.project_name(label).as_deref().map(caption_title_script)
+    }
+
     /// Return false after raising the existing project instead of claiming it.
     pub fn claim(&self, window: &WebviewWindow, paths: &Paths) -> bool {
         if self.quitting() {
@@ -242,6 +247,8 @@ impl Projects {
         {
             eprintln!("Could not name the Collab project window: {error}");
         }
+        #[cfg(target_os = "macos")]
+        crate::caption::project_title(window, self);
         true
     }
 
@@ -450,6 +457,13 @@ impl Projects {
     }
 }
 
+#[cfg(any(test, target_os = "macos"))]
+fn caption_title_script(name: &str) -> String {
+    let name = collab::text::plain(name, usize::MAX).replace('\n', "");
+    let name = serde_json::json!(name);
+    format!("document.documentElement.setAttribute('data-window-title',{name});window.dispatchEvent(new Event('window-controls-change'))")
+}
+
 pub fn resolve(path: &Path) -> io::Result<Paths> {
     let path = std::path::absolute(path)?;
     if !path.metadata().map_err(|error| folder_error(&path, error, cfg!(target_os = "macos")))?.is_dir() {
@@ -508,6 +522,31 @@ fn a_window_hides_once_after_fullscreen_or_after_the_limit() {
     assert!(!leaving.time_out("project-2", late));
     assert!(leaving.time_out("project-1", late), "no exit came");
     assert!(!leaving.end("project-1"), "a late exit does not hide it again");
+}
+
+#[cfg(test)]
+#[test]
+fn a_caption_gets_only_its_assigned_project_at_load_and_after_the_chooser() {
+    let projects = Projects::default();
+    let label = "project-1";
+    assert!(projects.caption_title_script(label).is_none(), "the chooser has no project title");
+    let name = "first\nproject";
+    projects.state().windows.push((PathBuf::from(name), label.into()));
+    assert_eq!(projects.caption_title_script(label), Some(caption_title_script(name)));
+    assert!(projects.caption_title_script("project-2").is_none());
+    assert_eq!(projects.project_name(label).as_deref(), Some(name), "keep the original stored name");
+}
+
+#[cfg(test)]
+#[test]
+fn a_caption_writes_json_encoded_plain_text_on_one_line() {
+    let script = caption_title_script("quote\" </script>\nname\u{202e}");
+    let value = script
+        .strip_prefix("document.documentElement.setAttribute('data-window-title',")
+        .unwrap()
+        .strip_suffix(");window.dispatchEvent(new Event('window-controls-change'))")
+        .unwrap();
+    assert_eq!(serde_json::from_str::<String>(value).unwrap(), "quote\" </script>name");
 }
 
 #[cfg(test)]

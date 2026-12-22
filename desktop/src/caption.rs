@@ -5,7 +5,9 @@ use std::cell::Cell;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSToolbar, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle};
 use objc2_foundation::ns_string;
-use tauri::{TitleBarStyle, WebviewWindow, WindowEvent};
+use tauri::{Manager, TitleBarStyle, WebviewWindow, WindowEvent};
+
+use crate::projects::Projects;
 
 fn native_window(window: &WebviewWindow, _main: MainThreadMarker) -> tauri::Result<&NSWindow> {
     // The WebviewWindow owns this NSWindow. Borrow it only on the main thread.
@@ -80,6 +82,13 @@ pub(crate) fn watch(window: &WebviewWindow, active: impl Fn() -> bool + Send + '
 pub fn page_started(view: &WebviewWindow) {
     if let Ok(fullscreen) = view.is_fullscreen() {
         let _ = view.eval(script(fullscreen));
+    }
+    project_title(view, &view.state::<Projects>());
+}
+
+pub(crate) fn project_title(view: &WebviewWindow, projects: &Projects) {
+    if let Some(script) = projects.caption_title_script(view.label()) {
+        let _ = view.eval(script);
     }
 }
 
