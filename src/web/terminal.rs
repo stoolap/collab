@@ -11,9 +11,13 @@ use tern_sdk::term::Terminal;
 
 use super::wire::{self, BINARY, CLOSE, Frame};
 
-const LIMIT: usize = 8 << 20;
+pub(super) const LIMIT: usize = 8 << 20;
 const MAX_ITEMS: usize = 1024;
 pub(super) const SLOW: u16 = 4005;
+/// How long a browser may take no byte before its connection ends.
+const STALL: Duration = if cfg!(test) { Duration::from_millis(800) } else { Duration::from_secs(10) };
+/// How long a frame may go on after another tab took the place of this one.
+const REPLACED_WAIT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct State {
@@ -32,19 +36,42 @@ pub(super) struct Peer {
     state: Mutex<State>,
     input_ready: Condvar,
     output_ready: Condvar,
+    /// The writer took a frame, or the peer closed.
+    room: Condvar,
     waker: Waker,
 }
 
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
 
-struct Deadline<'a>(&'a mut TcpStream, Instant);
+/// Writes one frame. A slow link may take as long as it needs while bytes go
+/// out. The end comes after `STALL` with none, or soon after the peer closed.
+struct Progress<'a> {
+    peer: &'a Peer,
+    stream: &'a mut TcpStream,
+    moved: Instant,
+    end: Option<Instant>,
+}
 
-impl Write for Deadline<'_> {
+impl Write for Progress<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if Instant::now() >= self.1 {
-            return Err(io::ErrorKind::TimedOut.into());
+        loop {
+            let now = Instant::now();
+            if self.end.is_none() {
+                let state = self.peer.lock();
+                self.end = state.closed.map(|_| state.drain_until.unwrap_or(now + REPLACED_WAIT));
+            }
+            if now >= self.end.unwrap_or(self.moved + STALL) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            // The socket's write timeout is `IO_TICK`: a full socket returns here to look again.
+            match self.stream.write(bytes) {
+                Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                written => {
+                    self.moved = Instant::now();
+                    return written;
+                }
+            }
         }
-        self.0.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -54,7 +81,13 @@ impl Write for Deadline<'_> {
 
 impl Peer {
     pub fn new() -> io::Result<Arc<Self>> {
-        Ok(Arc::new(Self { state: Mutex::new(State::default()), input_ready: Condvar::new(), output_ready: Condvar::new(), waker: Waker::new()? }))
+        Ok(Arc::new(Self {
+            state: Mutex::new(State::default()),
+            input_ready: Condvar::new(),
+            output_ready: Condvar::new(),
+            room: Condvar::new(),
+            waker: Waker::new()?,
+        }))
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -83,6 +116,7 @@ impl Peer {
         *state = State { closed: Some(code), ..State::default() };
         self.input_ready.notify_all();
         self.output_ready.notify_all();
+        self.room.notify_all();
     }
 
     /// The first close reason wins, including when an unclaimed terminal is superseded.
@@ -115,6 +149,7 @@ impl Peer {
         state.in_bytes = 0;
         self.input_ready.notify_all();
         self.output_ready.notify_all();
+        self.room.notify_all();
     }
 
     pub fn receive(&self, bytes: Vec<u8>) -> bool {
@@ -135,8 +170,24 @@ impl Peer {
         true
     }
 
+    /// The network thread's small messages. Never waits.
     pub fn send(&self, opcode: u8, bytes: &[u8]) -> io::Result<()> {
+        self.push(self.lock(), opcode, bytes)
+    }
+
+    /// The screen's output. A full queue waits for the browser: images and a
+    /// scene can be more than the queue holds. The writer ends a wait for a
+    /// browser that takes nothing.
+    fn screen(&self, bytes: &[u8]) -> io::Result<()> {
+        let full = |s: &mut State| s.closed.is_none() && (s.output.len() >= MAX_ITEMS || bytes.len() > LIMIT - s.out_bytes);
         let mut state = self.lock();
+        if bytes.len() <= LIMIT {
+            state = self.room.wait_while(state, full).unwrap_or_else(PoisonError::into_inner);
+        }
+        self.push(state, BINARY, bytes)
+    }
+
+    fn push(&self, mut state: MutexGuard<'_, State>, opcode: u8, bytes: &[u8]) -> io::Result<()> {
         if state.closed.is_some() {
             return Err(io::ErrorKind::BrokenPipe.into());
         }
@@ -153,7 +204,7 @@ impl Peer {
     /// Runs only on the network writer thread. The caller sets a socket write timeout.
     pub fn write_to(&self, mut stream: TcpStream) {
         loop {
-            let (data, until) = {
+            let data = {
                 let state = self.lock();
                 let mut state = self.output_ready.wait_while(state, |s| s.closed.is_none() && s.output.is_empty()).unwrap_or_else(PoisonError::into_inner);
                 let now = Instant::now();
@@ -161,19 +212,22 @@ impl Peer {
                     && (state.output.is_empty() || state.drain_until.is_none_or(|until| now >= until))
                 {
                     drop(state);
-                    let _ = wire::write_frame(&mut Deadline(&mut stream, now + wire::IO_TICK), CLOSE, &code.to_be_bytes());
+                    let mut close = Progress { peer: self, stream: &mut stream, moved: now, end: Some(now + wire::IO_TICK) };
+                    let _ = wire::write_frame(&mut close, CLOSE, &code.to_be_bytes());
                     break;
                 }
-                (state.output.pop_front(), state.drain_until.unwrap_or(now + Duration::from_secs(1)))
+                state.output.pop_front()
             };
             let Some(frame) = data else { continue };
-            if wire::write_frame(&mut Deadline(&mut stream, until), frame.opcode, &frame.data).is_err() {
+            let mut progress = Progress { peer: self, stream: &mut stream, moved: Instant::now(), end: None };
+            if wire::write_frame(&mut progress, frame.opcode, &frame.data).is_err() {
                 self.close(SLOW);
                 break;
             }
             let mut state = self.lock();
             if state.closed.is_none() || state.drain_until.is_some() {
                 state.out_bytes -= frame.data.len();
+                self.room.notify_all();
             }
         }
         let _ = stream.shutdown(Shutdown::Both);
@@ -190,7 +244,7 @@ impl Drop for SocketTerminal {
 
 impl Terminal for SocketTerminal {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        self.0.send(BINARY, bytes)
+        self.0.screen(bytes)
     }
 
     fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
@@ -252,6 +306,21 @@ mod tests {
     }
 
     #[test]
+    fn a_close_ends_a_screen_write_that_waits_for_room() {
+        for end in [Peer::close, Peer::finish] {
+            let peer = Peer::new().unwrap();
+            let (mut term, _) = peer.terminal();
+            term.write(&vec![1; LIMIT]).unwrap();
+            let (result, done) = std::sync::mpsc::channel();
+            let writer = std::thread::spawn(move || result.send(term.write(b"next").is_err()).unwrap());
+            assert!(done.recv_timeout(Duration::from_millis(100)).is_err(), "a full queue waits");
+            end(&peer, 4002);
+            assert!(done.recv_timeout(Duration::from_secs(1)).unwrap());
+            writer.join().unwrap();
+        }
+    }
+
+    #[test]
     fn writes_are_bounded_and_closed_inputs_do_not_deliver_stale_bytes() {
         let peer = Peer::new().unwrap();
         let (mut term, _) = peer.terminal();
@@ -260,7 +329,7 @@ mod tests {
         assert_eq!(term.read(&mut buf, None).unwrap(), Some(2));
         assert_eq!(&buf, b"ol");
         term.write(&vec![1; LIMIT]).unwrap();
-        assert!(term.write(b"full").is_err());
+        assert!(peer.send(BINARY, b"full").is_err());
         assert_eq!(term.read(&mut buf, None).unwrap(), Some(0));
         assert!(!peer.receive(b"new".to_vec()));
         assert_eq!(peer.lock().closed, Some(SLOW));

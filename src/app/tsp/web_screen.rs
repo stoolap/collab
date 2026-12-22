@@ -15,6 +15,7 @@
 //! Connect authenticated browser transports to the TSP loop. The network
 //! side owns authentication and closing a superseded socket.
 
+use std::collections::VecDeque;
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -170,7 +171,8 @@ pub(super) enum Notice {
 
 pub(super) struct Scene {
     pub(super) view: View<Msg>,
-    pub(super) blobs: Vec<Vec<u8>>,
+    /// The image that `view` shows for the first time.
+    pub(super) shot: Option<Vec<u8>>,
     pub(super) reveal: Option<String>,
     pub(super) focus: Option<String>,
 }
@@ -274,6 +276,11 @@ struct Drive {
     receive: Receiver<Command>,
 }
 
+/// The largest image file a card shows. A transport takes no message over
+/// 8 MiB, and an image goes as base64, 4/3 of its file.
+const SHOT_BYTES: u64 = 5 << 20;
+/// The image files of the cards that arrive together, a new tab's among them.
+const SHOTS_BYTES: u64 = 8 << 20;
 const CLOSE_WAIT: Duration = Duration::from_millis(250);
 /// How often a worker with a full queue looks again.
 const NOTICE_RETRY: Duration = Duration::from_millis(2);
@@ -352,9 +359,9 @@ impl Drive {
                 }
                 match command {
                     Command::Scene(scene) => {
-                        let Scene { view, blobs, focus, reveal } = *scene;
-                        for blob in blobs {
-                            session.blob(blob, Some("image/png"))?;
+                        let Scene { view, shot, focus, reveal } = *scene;
+                        if let Some(shot) = shot {
+                            session.blob(shot, Some("image/png"))?;
                         }
                         watch.rendering(frames.seen(&surface));
                         session.render(sf, view)?;
@@ -431,6 +438,11 @@ pub(super) struct Browser {
     dirty: bool,
     last_ack: u64,
     scanned: usize,
+    /// The images this tab still gets, the next one first.
+    shots: VecDeque<String>,
+    /// The next image goes after the tab acked this frame: the first scene,
+    /// or the one with the last image.
+    shot_after: u64,
     caret: Option<&'static str>,
     reveal: Option<u64>,
     /// The OSC 7501 status this tab has, as sent: empty for a new tab.
@@ -464,6 +476,8 @@ impl Browser {
             dirty: false,
             last_ack: 0,
             scanned: 0,
+            shots: VecDeque::new(),
+            shot_after: 1,
             caret: None,
             reveal: None,
             status: String::new(),
@@ -552,6 +566,8 @@ impl Browser {
             self.worker = Some(worker);
             self.last_ack = 0;
             self.scanned = 0;
+            self.shots.clear();
+            self.shot_after = 1;
             self.caret = app.window_field().or_else(|| Some(app.editor_focus()));
             self.reveal = None;
             self.status.clear();
@@ -625,6 +641,7 @@ impl Browser {
         let stop = app.surface.performance_stop;
         changed |= app.surface.performance.tick(open, revision, stop, &app.hub, &app.opts.human, &self.notify);
         std::mem::swap(&mut app.surface.screen, &mut self.state);
+        self.dirty |= self.wants_ticks() && self.shot_due();
         if worker.ended() {
             self.disconnect();
         }
@@ -650,11 +667,17 @@ impl Browser {
             return false;
         }
         self.dirty = false;
+        // An image is an extra: the scene goes first, then one image at a time.
+        let shot_due = self.shot_due();
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         self.caret = app.open_returned(None).or(self.caret);
         self.caret = app.check_caret(self.caret);
-        let blobs = self.shots(app);
+        self.line_up_shots(app);
+        let shot = if shot_due { self.next_shot(app) } else { None };
         let before = app.surface.wire.seen(&self.surface);
+        if shot.is_some() {
+            self.shot_after = before.map_or(1, |seen| seen.written + 1);
+        }
         let view = app.view_for_web(before, now, &self.bar);
         app.note_background_rows(&view);
         app.surface.replies.submitted(Instant::now(), Some(before.map_or(1, |s| s.written + 1)));
@@ -673,7 +696,7 @@ impl Browser {
         };
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox)) {
-            worker.send(Command::Scene(Box::new(Scene { view, blobs, reveal, focus })))
+            worker.send(Command::Scene(Box::new(Scene { view, shot, reveal, focus })))
         } else {
             false
         }
@@ -682,7 +705,7 @@ impl Browser {
     pub(super) fn closing(&mut self, app: &App) {
         if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox) && worker.take_credit()) {
             let view = app.browser_close_view(self.state.logo.as_ref(), "Closing Collab…");
-            worker.send(Command::Scene(Box::new(Scene { view, blobs: Vec::new(), reveal: None, focus: None })));
+            worker.send(Command::Scene(Box::new(Scene { view, shot: None, reveal: None, focus: None })));
         }
     }
 
@@ -693,39 +716,53 @@ impl Browser {
         }
     }
 
-    fn shots(&mut self, app: &mut App) -> Vec<Vec<u8>> {
-        // Keep a frame's attachments bounded even when many new done cards
-        // arrive together. Oversized images keep the card's normal fallback.
-        let mut left = 8 * 1024 * 1024;
-        let mut blobs = Vec::new();
+    /// An image is in line, and the tab has the first scene and the last image.
+    fn shot_due(&self) -> bool {
+        !self.shots.is_empty() && self.state.wire.seen(&self.surface).is_some_and(|seen| seen.acked >= self.shot_after)
+    }
+
+    /// Puts the images of new done cards in line, the newest first. Keep the
+    /// load bounded even when many cards arrive together. An image that does
+    /// not fit keeps the card's normal fallback.
+    fn line_up_shots(&mut self, app: &mut App) {
+        let mut left = SHOTS_BYTES;
         let new = app.entries.len().checked_sub(self.scanned).unwrap_or(app.entries.len());
         self.scanned = app.entries.len();
-        for entry in app.entries.iter().rev().take(new.min(super::SHOWN)) {
-            if let Some(path) = super::shot_of(entry)
-                && !app.surface.shots.contains_key(path)
-            {
-                let shot = (|| {
-                    use std::io::Read;
-                    let file = std::fs::File::open(path).ok()?;
-                    if file.metadata().ok()?.len() > left as u64 {
-                        return None;
-                    }
-                    let mut bytes = Vec::new();
-                    file.take(left as u64 + 1).read_to_end(&mut bytes).ok()?;
-                    if bytes.len() > left {
-                        return None;
-                    }
-                    let (w, h) = super::png_size(&bytes)?;
-                    let (w, h) = super::shot_preview_size(w, h);
-                    let id = tern_sdk::wire::blob_id(&bytes);
-                    left -= bytes.len();
-                    blobs.push(bytes);
-                    Some((id, w, h))
-                })();
-                app.surface.shots.insert(path.to_owned(), shot);
+        let mut line = Vec::new();
+        for path in app.entries.iter().rev().take(new.min(super::SHOWN)).filter_map(super::shot_of) {
+            if app.surface.shots.contains_key(path) {
+                continue;
+            }
+            // None until the tab has the image: the card draws without it.
+            app.surface.shots.insert(path.to_owned(), None);
+            let size = std::fs::metadata(path).map_or(u64::MAX, |file| file.len());
+            if size <= SHOT_BYTES.min(left) {
+                left -= size;
+                line.push(path.to_owned());
             }
         }
-        blobs
+        for path in line.into_iter().rev() {
+            self.shots.push_front(path);
+        }
+    }
+
+    /// The next image, for the scene that shows it in its card.
+    fn next_shot(&mut self, app: &mut App) -> Option<Vec<u8>> {
+        use std::io::Read;
+        while let Some(path) = self.shots.pop_front() {
+            let read = || {
+                let mut bytes = Vec::new();
+                std::fs::File::open(&path).ok()?.take(SHOT_BYTES + 1).read_to_end(&mut bytes).ok()?;
+                let (w, h) = super::png_size(&bytes).filter(|_| bytes.len() as u64 <= SHOT_BYTES)?;
+                let (w, h) = super::shot_preview_size(w, h);
+                Some(((tern_sdk::wire::blob_id(&bytes), w, h), bytes))
+            };
+            if let Some((shot, bytes)) = read() {
+                app.surface.shots.insert(path, Some(shot));
+                return Some(bytes);
+            }
+        }
+        None
     }
 }
 

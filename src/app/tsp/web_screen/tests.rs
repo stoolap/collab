@@ -1580,6 +1580,60 @@ fn a_long_typed_insert_waits_for_the_loop_and_keeps_the_connection() {
     assert!(browser.wants_ticks());
 }
 
+/// The first scene comes with no image. Then the images that fit come one at
+/// a time, the newest first, each after the ack of the one before it.
+#[test]
+fn a_new_tab_gets_the_scene_first_and_then_one_image_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    let large = SHOT_BYTES as usize;
+    let rest = SHOTS_BYTES as usize - large;
+    for (name, size) in [("no-room", 64), ("older", rest), ("too-large", large + 1), ("newest", large)] {
+        let path = dir.path().join(format!("{name}.png"));
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x08\0\0\0\x08".to_vec();
+        png.extend_from_slice(name.as_bytes());
+        png.resize(size, 0);
+        std::fs::write(&path, png).unwrap();
+        let text = format!("@bob finished task 90 ({name}); @claude reviews it\nshot: {}", path.display());
+        let i = app.entry("collab", None, crate::app::Kind::Notice, text, String::new());
+        app.entries[i].topic = "done".into();
+    }
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    // The images sent before the next frame with `text`, and that frame.
+    let next = |text: &str| {
+        let mut images = 0;
+        loop {
+            // A debug build takes seconds to hash and encode the largest image.
+            let bytes = tab.output.recv_timeout(WAIT * 10).unwrap();
+            images += usize::from(bytes.len() > rest);
+            let packet = String::from_utf8_lossy(&bytes);
+            if let Some(frame) = packet.strip_prefix("\x1b_tsp;f;").filter(|frame| frame.contains(text)) {
+                break (images, serde_json::from_str::<Value>(frame.strip_suffix("\x1b\\").unwrap()).unwrap());
+            }
+        }
+    };
+    let (images, mut frame) = next(EDITOR);
+    assert_eq!(images, 0, "the first scene waits for no image");
+    assert!(!frame.to_string().contains("collab.shot"));
+    for name in ["newest", "older"] {
+        // With no ack of the frame before it, a draw sends no image.
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+        assert!(!browser.dirty && !browser.shot_due());
+        tab.ack(&frame);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.dirty);
+        assert!(browser.draw(&mut app, false, Instant::now()));
+        let images;
+        (images, frame) = next(&format!("{name}.png"));
+        assert_eq!(images, 1, "{name}");
+    }
+    assert!(browser.shots.is_empty(), "the large image and the one with no room left keep their cards without an image");
+}
+
 /// A worker waiting for room in a full queue stops when the screen does.
 #[test]
 fn a_worker_waiting_for_the_loop_stops_with_the_screen() {

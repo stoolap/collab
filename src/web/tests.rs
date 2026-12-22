@@ -989,6 +989,77 @@ fn a_browser_that_does_not_read_cannot_delay_group_end() {
     drop(tab);
 }
 
+/// The first view is one frame, and a remote link needs more than a second for a large one.
+#[test]
+fn a_slow_link_gets_the_whole_first_view() {
+    let (server, inbox) = test_server();
+    let mut tab = Client::connect(server.port().unwrap());
+    tab.code(&server.pairing_code().unwrap());
+    tab.send(BINARY, FIRST);
+    let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let view = vec![7; 7 << 20];
+    terminal.write(&view).unwrap();
+    let mut head = [0; 10];
+    tab.wire.read_exact(&mut head).unwrap();
+    assert_eq!((head[0], head[1]), (0x80 | BINARY, 127));
+    let mut got = 0;
+    let mut part = vec![0; 1 << 20];
+    // Each pause is longer than the socket's write tick, and all of them take over two seconds.
+    while got < view.len() {
+        thread::sleep(Duration::from_millis(350));
+        tab.wire.read_exact(&mut part).unwrap_or_else(|e| panic!("The server closed after {got} bytes: {e}"));
+        got += part.len();
+    }
+    terminal.write(b"next").unwrap();
+    assert_eq!(tab.recv(BINARY), b"next");
+}
+
+/// Two large images in one queue closed every new connection.
+#[test]
+fn images_over_the_queue_limit_do_not_close_the_connection() {
+    let (server, inbox) = test_server();
+    let mut tab = Client::connect(server.port().unwrap());
+    tab.code(&server.pairing_code().unwrap());
+    tab.send(BINARY, FIRST);
+    let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    // Each fits the queue. Two of them do not.
+    let sizes = [terminal::LIMIT / 3 * 2, terminal::LIMIT / 2, terminal::LIMIT / 10];
+    let screen = thread::spawn(move || {
+        for size in sizes {
+            terminal.write(&vec![7; size]).unwrap();
+        }
+        terminal
+    });
+    for size in sizes {
+        // The writer is still on the first image when the second one comes.
+        thread::sleep(Duration::from_millis(300));
+        let mut head = [0; 10];
+        tab.wire.read_exact(&mut head).unwrap();
+        assert_eq!((head[0], u64::from_be_bytes(head[2..].try_into().unwrap())), (0x80 | BINARY, size as u64));
+        tab.wire.read_exact(&mut vec![0; size]).unwrap();
+    }
+    drop(screen.join().unwrap());
+}
+
+#[test]
+fn a_browser_that_takes_no_byte_loses_its_connection() {
+    let (server, inbox) = test_server();
+    let mut tab = Client::connect(server.port().unwrap());
+    tab.code(&server.pairing_code().unwrap());
+    tab.send(BINARY, FIRST);
+    let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let start = Instant::now();
+    // The socket's own buffers take a part of this. The rest waits for the browser.
+    while terminal.write(&vec![0; 7 << 20]).is_ok() {
+        assert!(start.elapsed() < Duration::from_secs(5), "The server waits for a browser that does not read");
+    }
+    let until = Instant::now() + Duration::from_secs(2);
+    while server.connected() {
+        assert!(Instant::now() < until, "The slot is still taken");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 #[test]
 fn old_proof_and_queued_input_are_discarded_and_pending_open_gets_4000() {
     let (server, inbox) = test_server();
