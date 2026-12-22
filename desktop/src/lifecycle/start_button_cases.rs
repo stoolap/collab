@@ -131,6 +131,40 @@ fn backdrop_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     app.exit(0);
 }
 
+#[test]
+fn an_error_of_ssh_draws_only_the_apps_own_marks_as_code() {
+    address_cases::run("lifecycle::tests::start_button_cases::an_error_of_ssh_draws_only_the_apps_own_marks_as_code", 0, error_case);
+}
+
+fn error_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    use crate::ssh::Failure;
+    page_shows(start, "error-start", "!document.getElementById('project-empty').hidden");
+    if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+        start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+    }
+    start.eval(format!("{FULL} document.getElementById('open-ssh').click()")).unwrap();
+    let foreign = "<b>no</b> &lt; `one` `two";
+    for (name, failure, code) in [
+        ("too-old", Failure::TooOld, &["collab update"][..]),
+        ("forward", Failure::ForwardRefused, &["AllowTcpForwarding", "AllowStreamLocalForwarding", "DisableForwarding", "PermitOpen", "authorized_keys"]),
+        ("no-group", Failure::NoGroup, &["collab web serve DIR"]),
+        ("foreign", Failure::Ssh(foreign.into()), &["ssh"]),
+    ] {
+        let (text, detail) = failure.text("ultra").unwrap();
+        let shown = serde_json::json!(text.replace('`', "") + &detail);
+        let (text, detail, code) = (serde_json::json!(text), serde_json::json!(detail), serde_json::json!(code));
+        start.eval(format!("ssh = {{ attempt: 1, host: 'ultra', questions: [] }}; failSsh(1, {text}, {detail})")).unwrap();
+        let drawn = format!(
+            "(error => !error.hidden && error.textContent === {shown} && error.scrollWidth <= error.clientWidth
+                && [...error.children].every(part => part.localName === 'code' && getComputedStyle(part).fontFamily !== getComputedStyle(error).fontFamily)
+                && JSON.stringify([...error.children].map(part => part.textContent)) === JSON.stringify({code}))(document.getElementById('ssh-error'))"
+        );
+        page_shows(start, &format!("error-{name}"), &drawn);
+        screenshot(start, &format!("error-{name}"), &drawn);
+    }
+    app.exit(0);
+}
+
 /// Choose a button and return a point in it, or none after the last one.
 fn pick(start: &WebviewWindow, part: usize, index: usize) -> Option<(i32, i32)> {
     start.eval(format!("checks.pick({part}, {index})")).unwrap();

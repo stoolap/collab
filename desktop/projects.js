@@ -55,6 +55,11 @@ function node(tag, className, text = "") {
   return element;
 }
 
+// The words between two backticks are code. The rest shows as it is.
+function coded(text) {
+  return text.split(/`([^`]+)`/).map((part, i) => i % 2 ? node("code", "", part) : part);
+}
+
 function lineIcon(outline) {
   const ns = "http://www.w3.org/2000/svg";
   const svg = document.createElementNS(ns, "svg");
@@ -196,7 +201,7 @@ function renderCli() {
     lines.dataset.text = text;
     lines.replaceChildren(...cli.lines.map(line => {
       const p = document.createElement("p");
-      p.append(...line.split("`").map((part, i) => i % 2 ? node("code", "", part) : part));
+      p.append(...coded(line));
       return p;
     }));
   }
@@ -393,11 +398,12 @@ function showGroups({ groups, more }) {
   (document.querySelector("#ssh-groups button") ?? sshCancel).focus();
 }
 
-function failSsh(attempt, text) {
+// `detail` is not the app's own text, so it marks no code.
+function failSsh(attempt, text, detail = "") {
   if (ssh?.attempt !== attempt) return;
   ssh = undefined;
   showSsh("host");
-  sshError.textContent = text;
+  sshError.replaceChildren(...coded(text), detail);
   sshError.hidden = false;
 }
 
@@ -414,7 +420,7 @@ function connectSsh(host, folder, again = false) {
   showSsh("busy");
   const steps = `__CHANNEL__:${transformCallback(({ message, end }) => {
     if (end || ssh?.attempt !== attempt) return;
-    if (message.step === "failed") return failSsh(attempt, message.text);
+    if (message.step === "failed") return failSsh(attempt, message.text, message.detail);
     if (message.step === "opened") {
       ssh = undefined;
       return sshDialog.close();

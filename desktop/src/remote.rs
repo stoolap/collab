@@ -42,12 +42,28 @@ impl Place {
 #[derive(Clone, Serialize)]
 #[serde(tag = "step", rename_all = "snake_case")]
 pub(crate) enum Step {
-    Secret { question: u64, text: String },
-    HostKey { question: u64, text: String },
-    Confirm { question: u64, text: String },
-    Groups { groups: Vec<Row>, more: u64 },
+    Secret {
+        question: u64,
+        text: String,
+    },
+    HostKey {
+        question: u64,
+        text: String,
+    },
+    Confirm {
+        question: u64,
+        text: String,
+    },
+    Groups {
+        groups: Vec<Row>,
+        more: u64,
+    },
     Opened,
-    Failed { text: String },
+    /// `text` is the app's own and marks code with backticks. `detail` comes from ssh, the host or the system.
+    Failed {
+        text: String,
+        detail: String,
+    },
 }
 
 #[derive(Clone, Serialize)]
@@ -203,9 +219,9 @@ pub(crate) fn ssh_connect(window: WebviewWindow, host: String, folder: Option<St
     Ok(())
 }
 
-fn fail(app: &AppHandle, number: u64, text: Option<String>) {
-    if let (Some(dialog), Some(text)) = (app.state::<Remote>().finish(number), text) {
-        let _ = dialog.steps.send(Step::Failed { text });
+fn fail(app: &AppHandle, number: u64, text: Option<(String, String)>) {
+    if let (Some(dialog), Some((text, detail))) = (app.state::<Remote>().finish(number), text) {
+        let _ = dialog.steps.send(Step::Failed { text, detail });
     }
 }
 
@@ -292,18 +308,19 @@ pub(crate) fn ssh_open(window: WebviewWindow, attempt: u64, id: String) -> Resul
     Ok(())
 }
 
-fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, place: Place) -> Result<(), Option<String>> {
+fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, place: Place) -> Result<(), Option<(String, String)>> {
     let (remote, projects) = (app.state::<Remote>(), app.state::<Projects>());
+    let detail = |error: String| Some((String::new(), error));
     let shown = |window: &WebviewWindow, dialog: &Dialog| {
         let _ = dialog.steps.send(Step::Opened);
-        projects.focus(window).map_err(|error| Some(error.to_string()))
+        projects.focus(window).map_err(|error| detail(error.to_string()))
     };
     if let Some(window) = remote.window(app, &place) {
         return remote.finish(number).map_or(Ok(()), |dialog| shown(&window, &dialog));
     }
     let code = connection.open(id).map_err(|failure| failure.text(&place.host))?;
-    let home = Url::parse(&connection.origin()).map_err(|error| Some(error.to_string()))?;
-    let window = address::load(app, address::Site { home: home.clone(), name: place.name(), rule: goes }).map_err(Some)?;
+    let home = Url::parse(&connection.origin()).map_err(|error| detail(error.to_string()))?;
+    let window = address::load(app, address::Site { home: home.clone(), name: place.name(), rule: goes }).map_err(detail)?;
     // The code goes to no window that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {
         let _ = window.destroy();

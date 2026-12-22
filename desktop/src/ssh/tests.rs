@@ -146,8 +146,15 @@ fn each_end_of_ssh_has_its_own_text() {
     ] {
         let got = failure(&hosts, host);
         assert_eq!(got, expected, "{host}");
-        texts.push(got.text(host).unwrap());
-        assert!(texts.last().unwrap().contains(host), "{texts:?}");
+        let (text, detail) = got.text(host).unwrap();
+        assert!(text.contains(host), "{text}");
+        let foreign = match got {
+            Failure::Ssh(foreign) | Failure::Refused(foreign) => foreign,
+            _ => String::new(),
+        };
+        assert_eq!(detail, foreign);
+        assert!(foreign.is_empty() || !text.contains(&foreign), "{text}");
+        texts.push((text, detail));
     }
     texts.extend([Failure::ForwardRefused, Failure::NoGroup].map(|failure| failure.text("ultra").unwrap()));
     texts.sort_unstable();

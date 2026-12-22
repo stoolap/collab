@@ -185,7 +185,7 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     start.eval("document.getElementById('open-ssh').click()").unwrap();
     screenshot(start, "ssh-host", "document.getElementById('ssh-dialog').dataset.step === 'host'");
     type_host(start, "-oProxyCommand=true");
-    failed(start, "ssh-bad-host", "Type a host as for `ssh`");
+    failed(start, "ssh-bad-host", "Type a host as for ssh");
 
     type_host(start, "trial");
     const KEY: &str = "document.getElementById('ssh-prompt').textContent.includes('SHA256:') && document.getElementById('ssh-secret').hidden

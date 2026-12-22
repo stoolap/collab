@@ -70,9 +70,15 @@ impl Failure {
         Self::Ssh(said.lines().map(|line| plain(line, DETAIL)).rfind(|line| !line.is_empty()).unwrap_or_default())
     }
 
-    /// A short text with the host's name. None when the person cancelled.
-    pub fn text(&self, host: &str) -> Option<String> {
-        Some(match self {
+    /// A short text with the host's name, which marks code with backticks, and
+    /// the text of ssh, the host or the system that follows it. None when the
+    /// person cancelled.
+    pub fn text(&self, host: &str) -> Option<(String, String)> {
+        let detail = match self {
+            Self::Refused(text) | Self::Ssh(text) | Self::Local(text) => text.clone(),
+            _ => String::new(),
+        };
+        let text = match self {
             Self::Cancelled => return None,
             Self::Unknown => format!("No host named {host} was found. Check the name."),
             Self::ConnectionRefused => format!("{host} refused the connection. Check that its SSH server runs and that the port is right."),
@@ -94,11 +100,12 @@ impl Failure {
             Self::NoGroup => format!("No group runs on {host}. Start one there with `collab web serve DIR`, then try again."),
             Self::PortTaken => "Another program took each local port that Collab picked. Try again.".into(),
             Self::Answer => format!("Collab could not read the answer of {host}. Try again."),
-            Self::Refused(text) => format!("Collab on {host} could not do this: {text}"),
+            Self::Refused(_) => format!("Collab on {host} could not do this: "),
             Self::Lost => format!("The connection to {host} ended."),
             Self::Ssh(text) if text.is_empty() => format!("`ssh` could not connect to {host}."),
-            Self::Ssh(text) => format!("`ssh` could not connect to {host}: {text}"),
-            Self::Local(error) => format!("Collab could not start the connection: {error}"),
-        })
+            Self::Ssh(_) => format!("`ssh` could not connect to {host}: "),
+            Self::Local(_) => "Collab could not start the connection: ".into(),
+        };
+        Some((text, detail))
     }
 }
