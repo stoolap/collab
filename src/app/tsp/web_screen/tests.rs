@@ -1521,9 +1521,10 @@ fn browser_renders_only_on_credit_and_recovers_on_an_ack_without_input() {
     tab.ack(&first);
     let focus = tab.frame_with("\"focus\"");
     tab.ack(&focus);
-    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    // The credit can come after an update that has read only the first ack.
+    let seq = focus["s"].as_u64().unwrap();
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks() && b.last_ack == seq);
     assert!(browser.draw(&mut app, false, Instant::now()));
-    assert_eq!(browser.last_ack, focus["s"].as_u64().unwrap());
     assert_eq!(app.surface.wire.seen("s1"), None);
 }
 
