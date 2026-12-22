@@ -304,7 +304,7 @@ impl App {
                         self.command_reply(format!("@{name}'s program does not say what fills its context, only how much: see its facts"))
                     }
                     _ => {
-                        if let Err(e) = self.agents[i].ask_context() {
+                        if let Err(e) = self.agents[i].ask_context(agents::ContextFor::Person) {
                             self.error(format!("could not reach @{name}: {e}"));
                         }
                     }

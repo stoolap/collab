@@ -550,10 +550,11 @@ impl App {
             AgentEvent::Delta(_) if self.agents[i].context_asked => {}
             // a /context's table goes to the sheet, not the stream
             AgentEvent::CommandReply(t) => {
+                let asked = self.agents[i].context_replies.pop_front();
                 let Some(u) = usage(&t) else {
                     // one collab cannot read: as it came to the person who
                     // asked, and to the log when collab asked by itself
-                    if self.agents[i].context_own && (self.agents[i].context_asked || t.starts_with(member_types::CONTEXT_HEADING)) {
+                    if asked == Some(agents::ContextFor::Collab) {
                         let line = secrets::mask(t.lines().next().unwrap_or_default());
                         crate::log!("collab: @{name}'s /context reply has no table collab can read: {line}");
                         return;

@@ -634,7 +634,7 @@ impl App {
         if !ask || !a.harness.features().context || a.context_waits() {
             return;
         }
-        if let Err(e) = a.ask_context() {
+        if let Err(e) = a.ask_context(crate::agents::ContextFor::Person) {
             self.error(format!("could not reach @{name}: {e}"));
         }
     }

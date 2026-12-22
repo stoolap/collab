@@ -1007,14 +1007,27 @@ fn a_process_that_ends_on_its_own_crashed_and_one_stopped_did_not() {
 fn a_context_asked_mid_turn_waits_for_its_end() {
     let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
     // not running: no context to ask about
-    assert!(a.ask_context().is_ok() && !a.context_due && !a.context_asked);
+    assert!(a.ask_context(ContextFor::Person).is_ok() && !a.context_waits());
     a.status = Status::Working;
-    a.ask_context().unwrap();
-    assert!(a.context_due && !a.context_asked);
+    a.ask_context(ContextFor::Collab).unwrap();
+    assert!(a.context_due == Some(ContextFor::Collab) && !a.context_asked);
+    // the person asks too: it is theirs, and collab's next ask leaves it so
+    a.ask_context(ContextFor::Person).unwrap();
+    a.ask_context(ContextFor::Collab).unwrap();
+    assert_eq!(a.context_due, Some(ContextFor::Person));
     // the turn ends: it goes then (here no process takes it)
     a.on_turn_end(None, 0);
     assert!(a.flush(0, || None).is_err());
-    assert!(!a.context_due);
+    assert!(!a.context_waits() && a.context_replies.is_empty());
+    // sent for collab: the person asking before its reply makes it theirs
+    a.status = Status::Working;
+    a.context_asked = true;
+    a.context_replies.push_back(ContextFor::Collab);
+    a.ask_context(ContextFor::Person).unwrap();
+    assert!(a.context_due.is_none() && a.context_replies == [ContextFor::Person]);
+    // a process that ended answers none
+    a.on_exit();
+    assert!(a.context_replies.is_empty());
 }
 
 #[test]

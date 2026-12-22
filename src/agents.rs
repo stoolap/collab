@@ -20,7 +20,7 @@
 //! permission answers, interrupts) is written from the UI thread.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -69,6 +69,14 @@ pub struct Options {
     pub name: Option<String>,
     /// The group's hub, for a member in collab's own process (OpenAI).
     pub hub: Option<Arc<Hub>>,
+}
+
+/// Who asked for a /context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextFor {
+    Person,
+    /// Collab by itself.
+    Collab,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -273,13 +281,14 @@ pub struct Agent {
     /// An advisor's designs that woke it and wait for an answer: id and
     /// author. Kept in memory only: a restart forgets them.
     pub designs: Vec<(i64, String)>,
-    /// A /context waits for the turn running to end.
-    context_due: bool,
-    /// Its turn is a /context the person asked for: its reply is read into
-    /// the sheet, not the stream.
+    /// A /context waits for the turn running to end, and for whom.
+    context_due: Option<ContextFor>,
+    /// Its turn is a /context: its reply is read into the sheet, not the
+    /// stream.
     pub context_asked: bool,
-    /// Collab asked for that /context by itself, not the person.
-    pub context_own: bool,
+    /// Whom each /context sent and not yet answered is for, oldest first. A
+    /// turn's end leaves them: a reply can come after it.
+    pub context_replies: VecDeque<ContextFor>,
     /// Its turn was interrupted (/stop, a steer): its end is no failure.
     pub stopped: bool,
     /// Its plan from plan mode waits for its review and the user's
@@ -362,9 +371,9 @@ impl Agent {
             prompt_stale: false,
             prompt: String::new(),
             designs: Vec::new(),
-            context_due: false,
+            context_due: None,
             context_asked: false,
-            context_own: false,
+            context_replies: VecDeque::new(),
             stopped: false,
             planning: false,
             cancelled_plan_turn: None,
@@ -545,8 +554,8 @@ impl Agent {
         if std::mem::take(&mut self.compact_due) {
             return self.request_compaction();
         }
-        if std::mem::take(&mut self.context_due) {
-            return self.ask_context();
+        if let Some(who) = self.context_due.take() {
+            return self.ask_context(who);
         }
         let mut fresh = std::mem::take(&mut self.queue);
         let suggest = self.asker(|id| fresh.iter().any(|(q, _)| *q == id), seen);
@@ -658,26 +667,29 @@ impl Agent {
 
     /// Whether a /context it was asked waits for its reply.
     pub fn context_waits(&self) -> bool {
-        self.context_due || self.context_asked
+        self.context_due.is_some() || self.context_asked
     }
 
     /// Asks Claude Code what fills its context: now if it is idle, else once
     /// its turn ends (not again when that turn is the /context). A member
-    /// not running has no context.
-    pub fn ask_context(&mut self) -> io::Result<()> {
-        self.context_own = false;
+    /// not running has no context. One the person asks for too is theirs.
+    pub fn ask_context(&mut self, who: ContextFor) -> io::Result<()> {
         if !self.harness.features().context && self.proc.is_some() {
             return Err(io::Error::other("this member's program does not support /context"));
         }
         match self.status {
             Status::Working | Status::Asking => {
-                self.context_due = !self.context_asked;
+                let waiting = if self.context_asked { self.context_replies.back_mut() } else { Some(self.context_due.get_or_insert(who)) };
+                if let (Some(asked), ContextFor::Person) = (waiting, who) {
+                    *asked = who;
+                }
                 Ok(())
             }
             Status::Idle => {
                 running(&mut self.proc)?.ask_context()?;
                 self.works();
                 self.context_asked = true;
+                self.context_replies.push_back(who);
                 self.begin_turn();
                 Ok(())
             }
@@ -831,7 +843,7 @@ impl Agent {
         self.context = 0;
         (self.floor, self.floor_due) = (None, false);
         self.compact_due = false;
-        self.context_due = false;
+        self.context_due = None;
         self.turns.clear();
         self.last_reply.clear();
         true
@@ -996,6 +1008,7 @@ impl Agent {
         // would refuse a compaction and read its first reply as a sheet
         self.compacting = false;
         self.context_asked = false;
+        self.context_replies.clear();
     }
 
     /// A side question to this member (/btw): one answer from a fork of its

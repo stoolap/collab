@@ -1,4 +1,5 @@
 use super::*;
+use crate::agents::ContextFor;
 
 #[test]
 fn codex_context_is_not_requested_after_a_turn_or_from_the_picker() {
@@ -89,7 +90,8 @@ fn a_context_collab_asks_after_a_restart_stays_out_of_the_stream() {
             // no process here takes it: as a sent /context leaves the member
             if ends == 1 {
                 let a = &mut app.agents[0];
-                (a.status, a.context_asked, a.context_own) = (Status::Working, true, true);
+                (a.status, a.context_asked) = (Status::Working, true);
+                a.context_replies.push_back(ContextFor::Collab);
             }
         }
     }
@@ -102,15 +104,32 @@ fn a_context_collab_asks_after_a_restart_stays_out_of_the_stream() {
 
 #[test]
 fn a_context_reply_collab_cannot_read_shows_only_to_the_person_who_asked() {
-    for (own, shown) in [(true, 0), (false, 1)] {
+    // no process here takes it: as a sent /context leaves the member
+    let sent = |app: &mut App, who| {
+        let a = &mut app.agents[0];
+        (a.status, a.context_asked) = (Status::Working, true);
+        a.context_replies.push_back(who);
+    };
+    let reply = |app: &mut App, text: &str| app.agent_event(0, AgentEvent::CommandReply(text.into()));
+    let said = |app: &App| app.entries.iter().filter(|e| e.kind == Kind::Text).map(|e| e.text.clone()).collect::<Vec<_>>();
+    // the turn's end can come before the reply
+    for late in [false, true] {
         let mut app = app();
-        app.agents[0].status = Status::Working;
-        (app.agents[0].context_asked, app.agents[0].context_own) = (true, own);
-        app.agent_event(0, AgentEvent::CommandReply("Context: a form collab does not know".into()));
-        assert_eq!(app.entries.len(), shown, "own: {own}");
+        sent(&mut app, ContextFor::Collab);
+        if late {
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+            assert!(!app.agents[0].context_asked);
+        }
+        // the person asks before collab's own is answered: each has its reply
+        sent(&mut app, ContextFor::Person);
+        reply(&mut app, "Context: a form collab does not know");
+        assert!(said(&app).is_empty(), "late: {late}");
         // the member's own words are never held back
         app.agent_event(0, AgentEvent::Text("The tests passed.".into()));
-        assert_eq!(app.entries.len(), shown + 1, "own: {own}");
+        reply(&mut app, "Context: the person's");
+        // nor is another command's reply
+        reply(&mut app, "Another command's reply");
+        assert_eq!(said(&app), ["The tests passed.", "Context: the person's", "Another command's reply"], "late: {late}");
     }
 }
 

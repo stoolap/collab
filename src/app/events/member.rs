@@ -585,11 +585,9 @@ impl App {
             && !self.usages.contains_key(&name)
             && !self.agents[i].context_waits()
             && self.events.context_auto.insert(name.clone())
+            && let Err(e) = self.agents[i].ask_context(agents::ContextFor::Collab)
         {
-            match self.agents[i].ask_context() {
-                Ok(()) => self.agents[i].context_own = true,
-                Err(e) => self.error(format!("could not reach @{name}: {e}")),
-            }
+            self.error(format!("could not reach @{name}: {e}"));
         }
         if record {
             self.keep_turn(i, api, reported);

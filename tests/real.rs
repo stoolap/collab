@@ -30,7 +30,7 @@ use collab::cli::shim;
 use collab::platform::paths::Paths;
 use collab::runtime::server;
 use collab::{
-    agents::{Agent, Options},
+    agents::{Agent, ContextFor, Options},
     runtime::member::AgentEvent,
 };
 use serde_json::Value;
@@ -92,7 +92,7 @@ fn turn(a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>, mut each: impl FnMut(
         each(a, &e);
         match e {
             AgentEvent::Session(id) => a.session = Some(id),
-            AgentEvent::Text(t) => text.push_str(&t),
+            AgentEvent::Text(t) | AgentEvent::CommandReply(t) => text.push_str(&t),
             AgentEvent::TurnEnd { is_error, cost, window, .. } => {
                 a.on_turn_end(cost, window);
                 return (text, is_error);
@@ -127,7 +127,7 @@ fn smoke() {
 
     // /context: a local command, its reply a table collab reads (the
     // Context picker's); a change of its text in Claude Code shows here
-    a.ask_context().unwrap();
+    a.ask_context(ContextFor::Person).unwrap();
     let (text, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(!failed, "context: {text:?}");
     let u = collab::app::usage(&text).unwrap_or_else(|| panic!("an unread /context reply: {text:?}"));
