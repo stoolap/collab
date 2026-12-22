@@ -111,7 +111,11 @@ for scenario do
   git -C "$repo" init -q
   echo hello > "$repo/a.txt"
   git -C "$repo" add a.txt
-  git -C "$repo" -c user.name=shot -c user.email=shot@example.invalid commit -q -m init
+  # kept in the repo: tern's bare environment finds no identity of the
+  # person, and collab would ask for one before the scene
+  git -C "$repo" config user.name shot
+  git -C "$repo" config user.email shot@example.invalid
+  git -C "$repo" commit -q -m init
   setup=
   # tern's run gives the command a bare environment: what it needs goes in by name
   # the shot's data and socket stay in its own collab home, removed with it
