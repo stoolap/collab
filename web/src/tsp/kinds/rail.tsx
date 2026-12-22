@@ -111,7 +111,9 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     const el = surface.current, start = from.current;
     from.current = undefined;
     const rail = el?.querySelector<HTMLElement>(".cb-rail");
-    if (!el || !start || !rail) return;
+    const sync = width === open ? (el?.ownerDocument.defaultView as (Window & { collabMacRail?: (expanded: boolean) => void }) | null)?.collabMacRail : undefined;
+    sync?.(true);
+    if (!el || !start || !rail) return sync && (() => sync(false));
     const timing = sheetTiming(el, "slide");
     const moving = [clipRail(rail, start.rail, width),
       ...start.main ? slideReader(el, start.main, timing) : [],
@@ -122,6 +124,7 @@ export function useRailWidth(surface: RefObject<HTMLElement | null>, storageKey?
     return () => {
       moving.forEach(motion => motion.cancel());
       delete rail.dataset.moving;
+      sync?.(false);
     };
   }, [surface, width]);
   return { width, expanded: width === open, canExpand: max === open, toggle() {

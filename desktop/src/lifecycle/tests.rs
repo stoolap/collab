@@ -274,6 +274,8 @@ fn marked_backdrop(window: &WebviewWindow, scene: &str, card: &str, frame: &str)
     );
     page_shows(window, scene, &check);
     screenshot(window, scene, &check);
+    window.eval("document.documentElement.setAttribute('data-window-backdrop', 'macos')").unwrap();
+    page_shows(window, "macos-frame-tinted", &format!("({check}) && getComputedStyle(document.documentElement).backgroundColor !== 'rgba(0, 0, 0, 0)'"));
     window.eval("document.documentElement.removeAttribute('data-window-backdrop')").unwrap();
     page_shows(window, "backdrop-removed", "getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'");
 }

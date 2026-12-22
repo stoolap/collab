@@ -42,6 +42,11 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
 }
 :root[data-window-backdrop],
 :root[data-window-backdrop] #surface { background-color: var(--cb-window-frame); }
+/* Tint the native material once. Keep intervening page and rail surfaces clear. */
+:root[data-window-backdrop="macos"] { background-color: var(--theme-macos-frame); }
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-window-backdrop="macos"] { background-color: var(--theme-docked-panel); }
+}
 #reconnect {
   --connection-logo-size: 24px;
   inset: calc(var(--theme-member-bar-height) + var(--theme-space-12)) 0 auto;

@@ -6,6 +6,8 @@ mod caption;
 mod files;
 mod launch;
 mod lifecycle;
+#[cfg(any(target_os = "macos", test))]
+mod macos_backdrop;
 #[cfg(any(windows, test))]
 mod mica;
 mod notices;

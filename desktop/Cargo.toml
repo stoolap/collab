@@ -22,8 +22,8 @@ gtk = "0.18.2"
 block2 = "0.6.2"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std", "objc2"] }
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSDockTile", "NSResponder", "NSToolbar", "NSWindow"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSBundle", "NSNotification", "NSOperation", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAnimation", "NSAnimationContext", "NSAppearance", "NSApplication", "NSColor", "NSDockTile", "NSGraphics", "NSResponder", "NSSplitView", "NSSplitViewController", "NSSplitViewItem", "NSToolbar", "NSView", "NSViewController", "NSWindow", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSBundle", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSURL"] }
 objc2-user-notifications = { version = "0.3.2", default-features = false, features = ["std", "block2", "UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationSettings", "UNNotificationTrigger", "UNUserNotificationCenter"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

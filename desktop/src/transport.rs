@@ -210,6 +210,40 @@ fn page(window: &WebviewWindow, path: &str) -> Result<Arc<Workspace>, &'static s
     Err("Command requires its local Collab page")
 }
 
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn macos_rail(window: WebviewWindow, expanded: bool, animate: bool) -> Result<(), String> {
+    authorize(&window)?;
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if authorize(&target).is_ok() {
+                crate::macos_backdrop::rail(target.label(), expanded, animate);
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn macos_appearance(window: WebviewWindow, dark: Option<bool>) -> Result<(), String> {
+    fn allowed(window: &WebviewWindow) -> bool {
+        window.url().is_ok_and(|url| is_app(&url, APP_ORIGIN) && matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
+            && workspace(window).is_some()
+    }
+    if !allowed(&window) {
+        return Err("Command requires its local Collab page".into());
+    }
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if allowed(&target) {
+                crate::macos_backdrop::appearance(&target, dark);
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
 #[tauri::command]
 fn terminal_connect(window: WebviewWindow, channel: Channel, attachment_stopped: Channel<()>, generation: Option<&str>) -> Result<files::Connected, String> {
     let workspace = authorize(&window)?;
@@ -605,6 +639,13 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .manage(crate::terminal_cli::Seen::default())
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
+                #[cfg(target_os = "macos")]
+                if objc2::MainThreadMarker::new().is_some() {
+                    crate::macos_backdrop::forget(window.label());
+                } else {
+                    let label = window.label().to_owned();
+                    let _ = window.run_on_main_thread(move || crate::macos_backdrop::forget(&label));
+                }
                 let workspace = window.state::<Windows>().0.write().unwrap_or_else(PoisonError::into_inner).remove(window.label());
                 if let Some(workspace) = workspace {
                     workspace.end_page();
@@ -629,6 +670,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             recent_stop,
             recent_remove,
             recent_pick,
+            #[cfg(target_os = "macos")]
+            macos_rail,
+            #[cfg(target_os = "macos")]
+            macos_appearance,
             #[cfg(any(test, not(target_os = "linux")))]
             desktop_update,
             quit_app
@@ -658,22 +703,29 @@ fn window_for(
         config.url = tauri::WebviewUrl::App("projects.html".into());
     }
     #[cfg(target_os = "macos")]
-    let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
+    {
+        config.title_bar_style = tauri::TitleBarStyle::Overlay;
+        config.hidden_title = true;
+        config.visible = false;
+        config.transparent = true;
+    }
     #[cfg(windows)]
-    let (transparent, mica) = {
-        let transparent = crate::mica::supported();
-        if transparent {
-            config.visible = false;
-            config.transparent = true;
-        }
-        (transparent, Arc::new(std::sync::atomic::AtomicBool::new(false)))
-    };
+    let transparent = crate::mica::supported();
+    #[cfg(windows)]
+    if transparent {
+        config.visible = false;
+        config.transparent = true;
+    }
+    #[cfg(any(windows, target_os = "macos"))]
+    let backdrop = Arc::new(AtomicBool::new(false));
     let hidden = !config.visible;
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
     #[cfg(windows)]
     let builder = builder.initialization_script(include_str!("../window-theme.js"));
-    #[cfg(windows)]
-    let page_mica = mica.clone();
+    #[cfg(target_os = "macos")]
+    let builder = builder.initialization_script(include_str!("../macos-theme.js"));
+    #[cfg(any(windows, target_os = "macos"))]
+    let page_backdrop = backdrop.clone();
     let workspace = Arc::new(Workspace { lifecycle, transport: Arc::default(), recent: recent.map(Arc::new) });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
@@ -693,13 +745,20 @@ fn window_for(
             if payload.event() == PageLoadEvent::Started {
                 workspace.end_page();
                 #[cfg(target_os = "macos")]
-                if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
-                    crate::caption::page_started(&_window);
+                {
+                    crate::macos_backdrop::collapse(_window.label());
+                    if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
+                        crate::caption::page_started(&_window);
+                    }
                 }
             }
             #[cfg(windows)]
-            if payload.event() == PageLoadEvent::Finished && page_mica.load(std::sync::atomic::Ordering::Acquire) {
+            if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
                 crate::mica::mark(_window.as_ref());
+            }
+            #[cfg(target_os = "macos")]
+            if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
+                crate::macos_backdrop::mark(&_window);
             }
         })
         .build();
@@ -714,8 +773,15 @@ fn window_for(
     crate::caption::install(&window)?;
     #[cfg(windows)]
     if transparent && crate::mica::install(&window) {
-        mica.store(true, std::sync::atomic::Ordering::Release);
+        backdrop.store(true, Ordering::Release);
         crate::mica::mark(window.as_ref());
+    }
+    #[cfg(target_os = "macos")]
+    if crate::macos_backdrop::install(&window) {
+        backdrop.store(true, Ordering::Release);
+        crate::macos_backdrop::mark(&window);
+    } else {
+        let _ = window.as_ref().set_background_color(Some(tauri::window::Color(255, 255, 255, 255)));
     }
     if let Some(place) = place
         && let Err(error) = place.apply(&window)
