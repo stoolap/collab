@@ -6,7 +6,6 @@
 {"ev":"action","id":"dock.tray","act":"tray.peek","value":"","sf":"s1"}
 {"ev":"action","id":"dock.tray","act":"tray.open","value":"pebble/a3","sf":"s1"}
 {"ev":"action","id":"dock.tray","act":"tray.peek","value":"done","sf":"s1"}
-{"ev":"action","id":"dock.tray.finch.acts.retry","act":"tray.retry","value":"finch","sf":"s1"}
 {"ev":"action","id":"dock.tray.peek.head.close","act":"tray.peek","value":"","sf":"s1"}
 {"ev":"action","id":"dock.line.focus.exit","act":"view.main","sf":"s1"}
 {"ev":"action","id":"dock.tray","act":"fleet.tape","value":"on","sf":"s1"}

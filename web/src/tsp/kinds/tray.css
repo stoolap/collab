@@ -174,10 +174,6 @@
 .cb-reader .cb-tray-card :is(.cb-tray-word, [data-role="collab.view.tray.why"]) { color: var(--theme-muted); }
 /* A failed card's reason takes its line's place. */
 .cb-tray .cb-tray-card:has(> [data-role="collab.view.tray.why"]) > :is([data-role="collab.view.tray.doing"], [data-role="collab.view.tray.out"]) { display: none; }
-.cb-tray .cb-tray-card:has(> [data-role="collab.view.tray.acts"]) > [data-role="collab.view.tray.meta"] { display: none; }
-.cb-tray [data-role="collab.view.tray.acts"] { flex: none; align-items: center; gap: var(--theme-space-5); height: 15px; min-width: 0; }
-.cb-tray [data-role="collab.view.tray.acts"] > .cb-button { flex: none; height: auto; min-height: var(--theme-badge-line); padding: 0 var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); color: var(--t2); background: var(--fill-2); box-shadow: none; }
-.cb-tray [data-role="collab.view.tray.acts"] > .cb-button:first-child { color: var(--fleet-ink); background: color-mix(in srgb, var(--fleet-c) 12%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fleet-c) 28%, transparent); }
 .cb-tray [data-role="collab.view.tray.meta"] { flex: none; gap: var(--theme-space-8); min-width: 0; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); font-variant-numeric: var(--theme-numbers); color: var(--t3); }
 .cb-tray [data-role="collab.view.tray.model"] { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .cb-tray [data-role="collab.view.tray.stats"] { flex: none; margin-left: auto; color: var(--t4); }
@@ -248,8 +244,6 @@
 .cb-tray.tier-row .cb-tray-card [data-role="collab.view.tray.name"] { flex: 0 1 auto; max-width: 45%; }
 .cb-tray.tier-row .cb-tray-card :is([data-role="collab.view.tray.doing"], [data-role="collab.view.tray.why"]) { flex: 1000 1 0; height: auto; }
 .cb-tray.tier-row .cb-tray-card .cb-tray-word { order: 0; margin-left: 0; }
-.cb-tray.tier-row .cb-tray-card [data-role="collab.view.tray.acts"] { order: 2; margin: 0; }
-.cb-tray.tier-row .cb-tray-card [data-role="collab.view.tray.acts"] > :not(:first-child) { display: none; }
 .cb-tray.tier-row .cb-tray-card .cb-tray-kill { top: var(--theme-space-4); bottom: auto; left: auto; right: var(--theme-space-6); width: auto; }
 .cb-tray.tier-row .cb-tray-card [data-role="collab.view.tray.id"] { display: none; }
 .cb-tray.tier-row .cb-tray-card [data-role="collab.view.tray.time"] { order: 1; margin-left: auto; display: block; line-height: var(--theme-ui-line); }

@@ -3,7 +3,6 @@ click dock.tray.finch
 dblclick dock.tray.moss
 click dock.tray.pebble/a3
 click dock.tray.done
-click dock.tray.finch.acts.retry
 click dock.tray.peek.head.close
 click .sf-tray-main
 click .sf-tray-tape
