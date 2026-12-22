@@ -147,15 +147,7 @@ fn serve(input: File, output: File) -> io::Result<()> {
         Ok(())
     };
     let restart = match prepared.start(InstanceScreen::LocalPage(&startup)) {
-        Ok(instance) => {
-            if control.project_files().is_some()
-                && let Err(error) = queue.send(Record::new(Kind::Running, 0, Vec::new())).and_then(|()| publish(&queue, Kind::Status, &control.status()))
-            {
-                instance.stop()?;
-                return Err(error);
-            }
-            instance.wait()?.restart
-        }
+        Ok(instance) => run(instance, &control, &queue)?,
         Err(error) if error.kind() == io::ErrorKind::Interrupted && stopping.try_recv().is_ok() => false,
         Err(error) => return Err(error),
     };
@@ -163,6 +155,17 @@ fn serve(input: File, output: File) -> io::Result<()> {
     queue.send(Record::new(Kind::Outcome, 0, vec![u8::from(restart)]))?;
     queue.finish();
     writing.recv_timeout(HELLO_TIMEOUT).map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "The project could not report its outcome"))?
+}
+
+/// Report the open project, then run it to its end. True: restart it.
+fn run(instance: Instance<'_>, control: &Control, out: &Queue) -> io::Result<bool> {
+    if control.project_files().is_some()
+        && let Err(error) = out.send(Record::new(Kind::Running, 0, Vec::new())).and_then(|()| publish(out, Kind::Status, &control.status()))
+    {
+        instance.stop()?;
+        return Err(error);
+    }
+    Ok(instance.wait()?.restart)
 }
 
 type ActivePage = Mutex<Option<Arc<Page>>>;
@@ -240,7 +243,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{Queue, handshake};
+    use super::{Instance, InstanceScreen, Options, Paths, Queue, handshake, run};
 
     fn hello() -> Cursor<Vec<u8>> {
         let queue = Queue::default();
@@ -283,6 +286,38 @@ mod tests {
         let result = handshake(hello(), Held(held), &Queue::default(), Duration::from_millis(20));
         drop(release);
         assert!(matches!(result, Err(error) if error.kind() == io::ErrorKind::TimedOut));
+    }
+
+    #[test]
+    fn a_project_that_cannot_report_its_start_closes_the_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("project");
+        std::fs::create_dir(&root).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.name", "Fixture"],
+            &["config", "user.email", "test@example.invalid"],
+            &["-c", "commit.gpgSign=false", "commit", "--allow-empty", "-qm", "Start"],
+        ] {
+            assert!(Command::new("git").args(args).current_dir(&root).status().unwrap().success());
+        }
+        let paths = Paths { data: dir.path().join("data"), ..Paths::new(root, dir.path().join("sock")) };
+        let start = || {
+            let opts = Options { model: None, permission_mode: None, human: "person".into(), resume: Vec::new(), name: None, hub: None };
+            let prepared = Instance::prepare(paths.clone(), vec!["alice".into()], opts, false).with_local_files(|_| ());
+            let control = prepared.control();
+            (prepared.start(InstanceScreen::Page).unwrap(), control)
+        };
+        let (instance, control) = start();
+        assert!(control.project_files().is_some());
+        // The desktop's end of the pipe went away while the project opened.
+        let out = Queue::default();
+        out.close();
+        let Err(error) = run(instance, &control, &out) else { panic!("the project runs with nobody to report to") };
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+        // Only the close of the group writes the conversation. Dropping the instance releases the lock too.
+        assert!(paths.data.join("stream").exists(), "the group did not close");
+        start().0.stop().unwrap();
     }
 
     #[test]
