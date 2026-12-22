@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { parse } from "postcss";
 import { expect, test } from "vitest";
 import agent from "../../fixtures/kinds/agent.jsonl?raw";
 import block from "../../fixtures/kinds/block.jsonl?raw";
@@ -123,6 +125,25 @@ test("a standalone approval with an actor keeps its decision controls", () => {
   frame(2, [["set", "main.card", { actor: { text: "cedar", seed: "cedar", variant: "pixel", palette: 4 } }]]);
   expect(within(node("main.card")).getByRole("button", { name: "Allow once" })).toBeTruthy();
   expect(within(node("main.card")).getByRole("button", { name: "Deny" })).toBeTruthy();
+});
+
+test("the decision head has a divider only while its body has content", () => {
+  const { node, frame } = fixture(tool);
+  const id = "main.card";
+  const permission = { member: "ann", request: "wants to run a command" };
+  const selectors: string[] = [];
+  parse(readFileSync("src/tsp/kinds/work.css", "utf8")).walkDecls("border-block-end", decl => {
+    const rule = decl.parent;
+    if (rule?.type === "rule" && rule.selector.includes(".cb-decision-head") && decl.value === "1px solid var(--theme-line)") selectors.push(rule.selector);
+  });
+  expect(selectors).not.toHaveLength(0);
+  const divided = () => node(id).querySelector(selectors.join(","));
+  frame(2, [["set", id, { permission }]]);
+  expect(divided()).toBeNull();
+  frame(3, [["set", id, { permission: { ...permission, literal: "printf 'hello'" } }]]);
+  expect(divided()).toBe(node(id).querySelector(".cb-decision-head"));
+  frame(4, [["set", id, { permission }]]);
+  expect(divided()).toBeNull();
 });
 
 test("Web permission has one decision band with scoped actions and shortcut titles", async () => {
