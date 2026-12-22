@@ -49,7 +49,7 @@ impl Backend {
     }
 
     fn show(&self, app: &AppHandle, bus: DBusConnection, notice: Notice) {
-        if !Notifications::window(app, notice.id).is_some_and(|window| !window.is_focused().unwrap_or(true) || !window.is_visible().unwrap_or(true)) {
+        if !Notifications::window(app, notice.id).is_some_and(|window| !super::in_front(&window)) {
             self.state().ids.remove(&notice.id);
             return;
         }

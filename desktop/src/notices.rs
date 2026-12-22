@@ -35,6 +35,16 @@ pub(crate) struct Notifications {
     windows: windows::Backend,
 }
 
+/// Whether the person works in `window`: its events then need no notification.
+fn in_front(window: &WebviewWindow) -> bool {
+    // On Windows the page holds the keyboard focus, not its window, and a minimized window can still report focus.
+    #[cfg(windows)]
+    let focused = window.hwnd().map(|window| window.0 == unsafe { ::windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() }.0);
+    #[cfg(not(windows))]
+    let focused = window.is_focused();
+    focused.unwrap_or(true) && window.is_visible().unwrap_or(true)
+}
+
 impl Notifications {
     #[cfg(not(target_os = "linux"))]
     pub fn setup(app: &AppHandle) {
@@ -56,11 +66,10 @@ impl Notifications {
             return;
         }
         let state = app.state::<Self>();
-        let focused = || window.is_focused().unwrap_or(true) && window.is_visible().unwrap_or(true);
         #[cfg(windows)]
-        let focused = state.windows.session().is_none() || focused();
+        let focused = state.windows.session().is_none() || in_front(window);
         #[cfg(not(windows))]
-        let focused = focused();
+        let focused = in_front(window);
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).change(window.label(), generation, name, focused, event, waiting);
         // Only this project's wait count can change the badge in this update.
         if changes.badge.is_some() {
@@ -76,7 +85,7 @@ impl Notifications {
         }
         let (Some(request), Some(window)) = (Request::read(url), app.get_webview_window(label)) else { return };
         let state = app.state::<Self>();
-        let focused = window.is_focused().unwrap_or(true) && window.is_visible().unwrap_or(true);
+        let focused = in_front(&window);
         let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
         state.apply(app, changes);
     }
