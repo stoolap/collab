@@ -143,8 +143,10 @@ function drawLogo() {
 }
 
 const store = (get: () => Storage) => { try { return get(); } catch { return undefined; } };
+const desktop = packagedPage();
 const notices = new SystemNotices({
   Notification: "Notification" in window ? Notification : undefined,
+  native: desktop,
   document,
   local: store(() => localStorage),
   session: store(() => sessionStorage),
@@ -255,9 +257,8 @@ const link = liveLink(endpoint, saved, {
     surface.append(host);
     let forward = link.send.bind(link);
     let hellos = 0;
-    const desktop = packagedPage();
     const images = attachments = new Attachments(access, showNotice);
-    drawLogo();
+    if (!desktop) drawLogo();
     const roles: Record<string, Renderers[string]> = {
       ...legacyNotifyRoles, "collab.spin": passiveImage, "collab.member-bar": memberBar,
       "collab.view.working.mark": workMark,

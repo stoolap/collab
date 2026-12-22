@@ -6,8 +6,9 @@ import type { SystemNotices } from "./notify";
 // Old recordings used a local notification slot in the Help body.
 export const legacyNotifyRoles = { "collab.notify": { props: [], View: () => null } } satisfies Renderers;
 
-/** The bell changes browser state without sending an action to Collab. */
+/** The bell changes browser state without sending an action to Collab. A page of the desktop app has none. */
 export function notifySwitch(notices: SystemNotices, enabled: () => void) {
+  if (notices.native) return undefined;
   const subscribe = (changed: () => void) => {
     const stop = notices.subscribe(changed);
     const controller = new AbortController();

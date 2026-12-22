@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import type { ProgramStatus } from "../link/terminal";
 import { SystemNotices, texts } from "../pages/notify";
+import { notifySwitch } from "../pages/notify-switch";
 
 class Memory {
   values = new Map<string, string>();
@@ -176,6 +177,22 @@ test("the offer comes once, on the first return after a missed event, while the 
   notices.status(failed);
   page.hidden = false;
   expect(notices.back()).toBe(false);
+});
+
+test("a page of the desktop app has no bell, no offer and no notification of its own", () => {
+  for (const [permission, choice] of [["default", null], ["granted", "on"]] as const) {
+    const { env, page, shown } = fixture({ permission, choice });
+    for (const native of [false, true]) {
+      const notices = new SystemNotices({ ...env, session: new Memory(), native });
+      page.focused = false;
+      notices.status(ask);
+      page.hidden = false;
+      page.focused = true;
+      expect(notices.back()).toBe(!native && permission === "default");
+      expect(shown.length).toBe(permission === "granted" ? 1 : 0);
+      expect(notifySwitch(notices, () => {}) === undefined).toBe(native);
+    }
+  }
 });
 
 test("the switch asks the browser only when turned on, and says why it stays off", async () => {

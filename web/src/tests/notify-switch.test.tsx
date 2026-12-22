@@ -17,7 +17,7 @@ function fixture(permission?: NotificationPermission, answer: NotificationPermis
   const notices = new SystemNotices({ Notification: permission === undefined ? undefined : FakeNotice as unknown as typeof Notification,
     document, local, focus() {}, returned() {} });
   const enabled = vi.fn();
-  const Switch = notifySwitch(notices, enabled);
+  const Switch = notifySwitch(notices, enabled)!;
   const view = render(<Switch />);
   const toggle = view.getByRole("switch", { name: "System notifications" });
   return { toggle, local, FakeNotice, enabled, description: () => document.getElementById(toggle.getAttribute("aria-describedby")!)! };

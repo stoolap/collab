@@ -17,6 +17,8 @@ export const texts = {
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 export type NotifyEnv = {
   Notification?: Pick<typeof Notification, "permission" | "requestPermission"> & (new (title: string, options?: NotificationOptions) => Notification);
+  /** The desktop app sends the notifications of this page itself. */
+  native?: boolean;
   document: Pick<Document, "hidden" | "hasFocus">;
   local?: Store;
   session?: Store;
@@ -44,7 +46,8 @@ export class SystemNotices {
 
   constructor(private readonly env: NotifyEnv) {}
 
-  get supported() { return !!this.env.Notification; }
+  get native() { return !!this.env.native; }
+  get supported() { return !this.native && !!this.env.Notification; }
   get on() { return this.supported && this.env.Notification!.permission === "granted" && read(this.env.local, choiceKey) === "on"; }
   get unavailable() {
     const N = this.env.Notification;
