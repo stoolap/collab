@@ -116,6 +116,8 @@ fn round_trip(dir: &Path, cli: &Path, stage: &str) {
         check_saved(dir, &paths, &[DESKTOP_POST]);
         let mut terminal = terminal(dir);
         ready(dir, &paths);
+        terminal.0.stdin.as_mut().unwrap().write_all(b"/web\r").unwrap();
+        until(|| cli_log(dir).contains("To use a browser"));
         assert!(history(cli).contains(DESKTOP_POST));
         say(cli, CLI_POST);
         until(|| starts(dir).lines().count() == 2);

@@ -61,6 +61,10 @@ pub(super) enum Window {
 
 impl App {
     pub(super) fn request_browser(&mut self) {
+        if self.commands.local_files.is_some() {
+            self.surface.show_notice("This project is open in Collab Desktop.", "This session does not accept browser connections.".into());
+            return;
+        }
         if self.surface.browser {
             self.surface.show_notice(
                 "This browser is connected.",

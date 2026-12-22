@@ -123,6 +123,11 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     assert!(tcp_listeners(std::process::id()).is_empty());
     assert!(tcp_listeners(worker_pid(&one)).is_empty());
     assert!(tcp_listeners(worker_pid(&two)).is_empty());
+    local_commands(&first);
+    assert!(!dir.join("starts").exists(), "a command without a selected member started one");
+    assert!(tcp_listeners(std::process::id()).is_empty());
+    assert!(tcp_listeners(worker_pid(&one)).is_empty());
+    assert!(tcp_listeners(worker_pid(&two)).is_empty());
     file_cases::exercise(&first, &projects[0], dir);
     submit(&first, "@alice first project");
     submit(&second, "@alice second project");
@@ -204,6 +209,32 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     screenshot(&first, "worker-quit-force", "true");
     assert!(project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker));
+}
+
+fn local_commands(window: &WebviewWindow) {
+    const SURFACE: &str = "document.querySelector('.tsp-surface')?.shadowRoot";
+    for (command, reply) in [
+        ("/model", "/model @name MODEL"),
+        ("/stop", "/stop @name or /stop @all"),
+        ("/compact", "/compact @name or /compact @all"),
+        ("/rewind", "/rewind @name: that member's messages"),
+    ] {
+        submit(window, command);
+        let reply = serde_json::to_string(reply).unwrap();
+        page_shows(window, &format!("worker-command-{}", &command[1..]), &format!("{SURFACE}?.textContent.includes({reply})"));
+    }
+    submit(window, "/context @alice");
+    let close = format!("{SURFACE}?.querySelector('[data-role=\"collab.context\"] button[data-v=\"close\"]')");
+    page_shows(window, "worker-command-context", &close);
+    window.eval(format!("({close}).click()")).unwrap();
+    page_shows(window, "worker-command-context-closed", &format!("!({close}) && ({DOCK})"));
+
+    submit(window, "/web");
+    page_shows(
+        window,
+        "worker-command-web",
+        &format!("{SURFACE}?.textContent.includes('This project is open in Collab Desktop.') && !{SURFACE}?.textContent.includes('collab web serve')"),
+    );
 }
 
 fn worker_pid(lifecycle: &Lifecycle) -> u32 {
