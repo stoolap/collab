@@ -17,7 +17,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -422,11 +422,35 @@ impl Drive {
     }
 }
 
+/// The project's folder. The page takes its title from `name`, the person's
+/// `/rename` name, else from `project`, the folder's.
+fn folder(root: &Path, name: Option<&str>) -> Node<Msg> {
+    let path = root.display().to_string();
+    let mut folder = ui::seg(path.clone())
+        .key("folder")
+        .prop("role", "collab.project-folder")
+        .prop("icon", "folder")
+        .prop("priority", -1)
+        .prop("max", serde_json::json!({"w": "28ch"}))
+        .prop("title", format!("Copy path: {path}"))
+        .on_click(Msg::CopyProjectPath);
+    if let Some(project) = crate::web::project_name(root) {
+        folder = folder.prop("project", project);
+    }
+    if let Some(name) = name.and_then(crate::text::given_name) {
+        folder = folder.prop("name", name);
+    }
+    folder.into()
+}
+
 /// The main-loop half of the browser screen. It owns only display state;
 /// the worker routes input using the tree that it actually sent.
 pub(super) struct Browser {
     inbox: WebScreenInbox,
     notify: Wake,
+    root: PathBuf,
+    /// The `/rename` name that `bar` has.
+    named: Option<String>,
     /// The browser's project folder in the composer bar.
     bar: [Node<Msg>; 1],
     worker: Option<Worker>,
@@ -454,20 +478,12 @@ pub(super) struct Browser {
 impl Browser {
     pub(super) fn new(inbox: WebScreenInbox, notify: Wake, root: &Path, tern_hour12: Option<bool>) -> Self {
         inbox.notify(Some(notify.clone()));
-        let path = root.display().to_string();
-        let folder = ui::seg(path.clone())
-            .key("folder")
-            .prop("role", "collab.project-folder")
-            .prop("icon", "folder")
-            .prop("priority", -1)
-            .prop("max", serde_json::json!({"w": "28ch"}))
-            .prop("title", format!("Copy path: {path}"))
-            .on_click(Msg::CopyProjectPath);
-        let folder = if let Some(name) = crate::web::project_name(root) { folder.prop("project", name) } else { folder };
         Self {
             inbox,
             notify,
-            bar: [folder.into()],
+            root: root.to_owned(),
+            named: None,
+            bar: [folder(root, None)],
             worker: None,
             state: ScreenState::default(),
             tern_hour12,
@@ -667,6 +683,10 @@ impl Browser {
             return false;
         }
         self.dirty = false;
+        if self.named != app.opts.name {
+            self.named.clone_from(&app.opts.name);
+            self.bar = [folder(&self.root, self.named.as_deref())];
+        }
         // An image is an extra: the scene goes first, then one image at a time.
         let shot_due = self.shot_due();
         std::mem::swap(&mut app.surface.screen, &mut self.state);

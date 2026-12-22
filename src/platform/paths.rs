@@ -288,6 +288,13 @@ pub(crate) const NAME_FILE: &str = "name";
 /// its work, when the person gave it no name.
 pub(crate) const TITLE_FILE: &str = "title";
 
+/// The name that the person gave the session of the project data `data` with
+/// `/rename`, never the members' title.
+pub fn session_name(data: &Path) -> Option<String> {
+    let name = std::fs::read_to_string(data.join(NAME_FILE)).ok()?;
+    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+}
+
 /// Writes `text` to `path` whole or not at all: a stop mid-write leaves
 /// the old file, not a cut one.
 pub(crate) fn whole(path: &Path, text: &str) -> io::Result<()> {

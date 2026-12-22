@@ -159,7 +159,7 @@ export async function verifyPairedTitle(base, browser) {
       const url = new URL(route.request().url());
       await route.fulfill({ response: await route.fetch({ url: new URL(url.pathname + url.search, base).href }) });
     });
-    await page.routeWebSocket("wss://titles.test/live", socket => {
+    await page.routeWebSocket(/\/live$/, socket => {
       peers.push(socket);
       const reply = message => socket.send(JSON.stringify(message));
       socket.onMessage(value => {
@@ -207,12 +207,25 @@ export async function verifyPairedTitle(base, browser) {
     peers[1].send(frame(2, [["set", folder, { project: renamed }]]));
     await page.waitForFunction(name => document.title === `${name} · collab`, renamed);
     assert.equal(await page.evaluate(() => window.titleWrites), 2, "a different name writes the title once");
+    const given = 'Paper "</title>" Kite';
+    peers[1].send(frame(3, [["set", folder, { name: given }]]));
+    await page.waitForFunction(name => document.title === `${name} · collab`, given);
+    assert.equal(await page.locator(`[data-id="${folder}"]`).textContent(), "/private/kite", "the row keeps the folder");
+    peers[1].send(frame(4, [["set", folder, { name: null }]]));
+    await page.waitForFunction(name => document.title === `${name} · collab`, renamed);
     await peers[1].close({ code: 4001 });
     await page.locator('#connection[data-state="ended"]').waitFor();
     assert.equal(await page.title(), `${renamed} · collab`, "the disconnected tab retains its known title");
 
+    // On loopback the served title can be right already, but it must follow /rename as well.
+    await page.goto(new URL("/live.html", base).href);
+    await page.locator("#code").fill("123456");
+    await message.waitFor();
+    peers.at(-1).send(frame(2, [["set", folder, { project, name: given }]]));
+    await page.waitForFunction(name => document.title === `${name} · collab`, given);
+
     // Collab Desktop ends the page's retries after its SSH connection ended, and the view stays to copy from.
-    await page.reload();
+    await page.goto(`${address}/live.html`);
     await page.locator("#code").fill("123456");
     await message.waitFor();
     await peers.at(-1).close({ code: 4002 });
@@ -245,7 +258,7 @@ export async function verifyPairedTitle(base, browser) {
   } finally {
     await page.close();
   }
-  console.log("Chromium: the HTTPS tab takes its project name only after pairing and keeps it across reconnect and close");
+  console.log("Chromium: the HTTPS tab takes its project name only after pairing and keeps it across reconnect and close; every tab follows /rename");
   console.log("Chromium: Reconnect beside unsaved text opens no leave question, and the next navigation does");
 }
 

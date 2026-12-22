@@ -787,8 +787,8 @@ impl Conn {
                 if title.is_empty() || title.contains('\n') {
                     return Err("title is empty or more than one line".into());
                 }
-                if let Some(name) = std::fs::read_to_string(self.data.join(crate::platform::paths::NAME_FILE)).ok().filter(|n| !n.trim().is_empty()) {
-                    let _ = write!(b.text, "the user named this session \"{}\" with /rename: it keeps that name", name.trim());
+                if let Some(name) = crate::platform::paths::session_name(&self.data) {
+                    let _ = write!(b.text, "the user named this session \"{name}\" with /rename: it keeps that name");
                     return Ok(Some(false));
                 }
                 std::fs::write(self.data.join(crate::platform::paths::TITLE_FILE), title).map_err(|e| e.to_string())?;

@@ -49,6 +49,46 @@ pub fn plain(text: &str, limit: usize) -> String {
     text.chars().filter(|&c| c == '\n' || !hidden(c)).take(limit).collect::<String>().trim().to_owned()
 }
 
+/// The most characters of a `/rename` name that a title or a list row shows.
+pub(crate) const NAME_CHARS: usize = 40;
+
+/// The person's `/rename` name as a title shows it: one line, with no hidden
+/// character. None when nothing of it shows.
+pub(crate) fn given_name(name: &str) -> Option<String> {
+    clean_name(name, NAME_CHARS)
+}
+
+/// What a title or a list calls the project in `root`: the person's `/rename`
+/// name, else the folder's. None for a folder with no name, as `/`.
+pub fn window_name(name: Option<&str>, root: &std::path::Path) -> Option<String> {
+    name.and_then(given_name).or_else(|| clean_name(&root.file_name()?.to_string_lossy(), usize::MAX))
+}
+
+fn clean_name(name: &str, limit: usize) -> Option<String> {
+    let name: String = name.chars().filter(|&c| !hidden(c)).collect();
+    let name: String = name.trim().chars().take(limit).collect();
+    Some(name.trim_end().to_owned()).filter(|name| !name.is_empty())
+}
+
+#[cfg(test)]
+#[test]
+fn a_window_name_is_the_given_name_on_one_clean_line_else_the_folder() {
+    let root = std::path::Path::new("/work/kite\u{202e}");
+    for (name, shown) in [
+        (None, "kite"),
+        (Some("Paper Kite"), "Paper Kite"),
+        (Some("  a\"</script>\n\u{202e}b\t "), "a\"</script>b"),
+        (Some(" \u{200b}\u{202e}\n"), "kite"),
+        (Some(""), "kite"),
+    ] {
+        assert_eq!(window_name(name, root).as_deref(), Some(shown), "{name:?}");
+    }
+    assert_eq!(window_name(Some(&"é".repeat(300)), root), Some("é".repeat(NAME_CHARS)));
+    let folder = "f".repeat(60);
+    assert_eq!(window_name(None, &std::path::Path::new("/work").join(&folder)), Some(folder), "a long folder name stays whole");
+    assert_eq!(window_name(None, std::path::Path::new("/")), None);
+}
+
 /// A control character, or one that shows nothing or turns the text around it.
 pub(crate) fn hidden(c: char) -> bool {
     c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')

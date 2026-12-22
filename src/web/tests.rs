@@ -231,6 +231,41 @@ fn the_install_manifest_names_only_the_local_project_before_pairing() {
     }
 }
 
+#[test]
+fn each_load_of_the_page_has_the_rename_name_and_the_installed_app_keeps_the_folder() {
+    let template = br#"{"name":"collab","short_name":"collab"}"#;
+    let path = assets::INSTALL_MANIFEST.trim_start_matches('/');
+    let files: [(&str, &[u8]); 3] = [(path, template), ("licenses.txt", b"License"), ("live.html", include_bytes!("../../web/live.html"))];
+    let hashes: String =
+        files.iter().map(|(path, bytes)| format!("{}  {path}\n", auth::hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref()))).collect();
+    let data = tempfile::tempdir().unwrap();
+    let (send, _inbox) = mpsc::channel();
+    let server = Server::start_with_origin(
+        Assets::embedded(hashes.as_bytes(), &files).unwrap(),
+        Arc::new(TestInbox(Mutex::new(0), send)),
+        Some(data.path()),
+        Path::new("/private/kite"),
+        Some(AllowedOrigin::parse(HTTPS_ORIGIN).unwrap()),
+        None,
+    )
+    .unwrap();
+    let port = server.port().unwrap();
+    // The members' title never names the page.
+    std::fs::write(data.path().join("title"), "Fix the lexer").unwrap();
+    for (name, title) in [(None, "kite"), (Some("Paper \"</title>\u{202e}\nKite"), "Paper \"&lt;/title&gt;Kite"), (Some(" \n"), "kite")] {
+        if let Some(name) = name {
+            std::fs::write(data.path().join("name"), name).unwrap();
+        }
+        let html = String::from_utf8(get(port, "/").1).unwrap();
+        assert!(html.contains(&format!("<title>{title} · collab</title>")), "{name:?}");
+        assert!(html.contains("<meta name=\"apple-mobile-web-app-title\" content=\"kite · collab\">"));
+        let manifest: serde_json::Value = serde_json::from_slice(&get(port, assets::INSTALL_MANIFEST).1).unwrap();
+        assert_eq!(manifest["name"], "kite · collab");
+        let proxy = files_response(proxy_head(port, "GET", "/", HTTPS_HOST, None, "")).1;
+        assert!(String::from_utf8(proxy).unwrap().contains("<title>collab</title>"), "no name before pairing");
+    }
+}
+
 impl Client {
     fn connect(port: u16) -> Self {
         let host = format!("127.0.0.1:{port}");

@@ -125,7 +125,7 @@ fn begin(
     if use_setup {
         setup::apply(&paths, &names, start)?;
     }
-    opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+    opts.name = crate::platform::paths::session_name(&paths.data);
     let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
     let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
     let _log = server.log.enter();

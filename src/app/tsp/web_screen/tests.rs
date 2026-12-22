@@ -1330,6 +1330,17 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
     assert_eq!(folder["p"]["icon"], "folder");
     assert_eq!(folder["p"]["title"], format!("Copy path: {PROJECT}"));
     assert_eq!(segments.iter().filter(|v| v["id"] == FOLDER).count(), 1);
+    assert!(folder["p"].get("name").is_none(), "no /rename name");
+
+    // The next frame has a changed name; the row's text stays the path.
+    for (given, sent) in [(Some("Kite \"</script>\u{202e}\n2"), json!("Kite \"</script>2")), (None, Value::Null)] {
+        app.opts.name = given.map(str::to_owned);
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+        assert!(browser.draw(&mut app, true, Instant::now()));
+        let frame = tab.frame_with(FOLDER);
+        let set = frame["ops"].as_array().unwrap().iter().find(|op| op[0] == "set" && op[1] == FOLDER).unwrap();
+        assert_eq!(set[2], json!({ "name": sent }));
+    }
 
     tab.event(json!({"ev":"action","sf":"s1","id":FOLDER,"act":"click"}));
     wake_loop(&mut browser, &mut app, &events, |b, _| b.state.copied.is_some());

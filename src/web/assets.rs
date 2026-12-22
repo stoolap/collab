@@ -3,10 +3,12 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
+use std::path::Path;
 
 use ring::digest;
 
 use super::auth::{hex, unhex};
+use crate::text::{NAME_CHARS, window_name};
 
 const MAX_FILES: usize = 256;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
@@ -23,30 +25,34 @@ pub struct Assets {
     files: BTreeMap<String, Vec<u8>>,
 }
 
-pub(crate) fn project_name(root: &std::path::Path) -> Option<String> {
-    let name = root.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
-    let name: String = name.trim().chars().filter(|ch| !ch.is_control()).take(40).collect();
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
+/// The folder's name, cut to the width of a title.
+pub(crate) fn project_name(root: &Path) -> Option<String> {
+    short_name(None, root)
 }
 
-pub(super) fn app_name(root: &std::path::Path) -> String {
-    project_name(root).map_or_else(|| APP_NAME.into(), |name| format!("{name} · {APP_NAME}"))
+fn short_name(name: Option<&str>, root: &Path) -> Option<String> {
+    window_name(name, root).map(|name| name.chars().take(NAME_CHARS).collect::<String>().trim_end().to_owned())
 }
 
-/// Fill the two naming slots in live.html without changing the verified package bytes.
-pub(super) fn live_page<'a>(bytes: &'a [u8], name: &str) -> Cow<'a, [u8]> {
+/// The title of the project in `root` with the person's `/rename` name. An
+/// installed app gets no `name`: it keeps the folder's.
+pub(super) fn app_name(name: Option<&str>, root: &Path) -> String {
+    short_name(name, root).map_or_else(|| APP_NAME.into(), |name| format!("{name} · {APP_NAME}"))
+}
+
+/// Fill the title and the install name in live.html without changing the verified package bytes.
+pub(super) fn live_page<'a>(bytes: &'a [u8], title: &str, install: &str) -> Cow<'a, [u8]> {
     let Ok(html) = std::str::from_utf8(bytes) else { return Cow::Borrowed(bytes) };
-    if name == APP_NAME {
+    if title == APP_NAME && install == APP_NAME {
         return Cow::Borrowed(bytes);
     }
-    let text = name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let attr = text.replace('"', "&quot;");
+    let escape = |name: &str| name.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let (title, install) = (escape(title), escape(install).replace('"', "&quot;"));
     Cow::Owned(
-        html.replacen("<title>collab</title>", &format!("<title>{text}</title>"), 1)
+        html.replacen("<title>collab</title>", &format!("<title>{title}</title>"), 1)
             .replacen(
                 "<meta name=\"apple-mobile-web-app-title\" content=\"collab\">",
-                &format!("<meta name=\"apple-mobile-web-app-title\" content=\"{attr}\">"),
+                &format!("<meta name=\"apple-mobile-web-app-title\" content=\"{install}\">"),
                 1,
             )
             .into_bytes(),
@@ -213,10 +219,10 @@ pub(super) mod tests {
 
     #[test]
     fn install_names_drop_controls_and_bound_the_project_name() {
-        assert_eq!(app_name(std::path::Path::new("/")), "collab");
-        assert_eq!(app_name(std::path::Path::new("/private/\t\u{7f}")), "collab");
+        assert_eq!(app_name(None, Path::new("/")), "collab");
+        assert_eq!(app_name(None, Path::new("/private/\t\u{7f}")), "collab");
         let name = "é".repeat(42);
-        assert_eq!(app_name(std::path::Path::new(&format!("/private/a\tb{name}"))), format!("ab{} · collab", "é".repeat(38)));
+        assert_eq!(app_name(None, Path::new(&format!("/private/a\tb{name}"))), format!("ab{} · collab", "é".repeat(38)));
     }
 
     pub(in crate::web) fn fixture() -> (String, [(&'static str, &'static [u8]); 2]) {

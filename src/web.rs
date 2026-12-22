@@ -71,7 +71,10 @@ struct Shared {
     state: Mutex<State>,
     inbox: Arc<dyn Inbox>,
     attachments: Option<PathBuf>,
-    app_name: String,
+    /// The group's data folder, where `/rename` keeps the session's name.
+    data: Option<PathBuf>,
+    /// The project folder as given, which names the page and the installed app.
+    folder: PathBuf,
     allowed: Option<AllowedOrigin>,
     /// The project folder, canonical, that /files and /file serve; none when it cannot be resolved.
     root: Option<PathBuf>,
@@ -190,7 +193,8 @@ impl Server {
             }),
             inbox,
             attachments: data.map(attachment::prepare).transpose()?,
-            app_name: assets::app_name(root),
+            data: data.map(Path::to_owned),
+            folder: root.to_owned(),
             allowed,
             root: root.canonicalize().ok(),
         });
@@ -374,14 +378,16 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     }
     let assets = shared.lock().assets.clone();
     if request.path != "/live" {
-        let name = if wire::loopback_host(&request.host) { &shared.app_name } else { assets::APP_NAME };
+        // Before pairing, only a loopback address tells the project's name.
+        let name = |given: Option<&str>| if wire::loopback_host(&request.host) { assets::app_name(given, &shared.folder) } else { assets::APP_NAME.into() };
         if request.path == assets::INSTALL_MANIFEST {
-            if let Some(body) = assets.install_manifest(name) {
+            if let Some(body) = assets.install_manifest(&name(None)) {
                 return wire::response(input.get_mut(), "200 OK", assets::MANIFEST_MIME, request.site(), &body);
             }
         } else if let Some((mime, bytes)) = assets.serve(&request.path) {
             if matches!(request.path.as_str(), "/" | "/live.html") {
-                let body = assets::live_page(bytes, name);
+                let given = shared.data.as_deref().and_then(crate::platform::paths::session_name);
+                let body = assets::live_page(bytes, &name(given.as_deref()), &name(None));
                 return wire::response(input.get_mut(), "200 OK", mime, request.site(), &body);
             }
             return wire::response(input.get_mut(), "200 OK", mime, request.site(), bytes);

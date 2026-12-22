@@ -99,6 +99,6 @@ export function Segment({ attrs, node, children, useNodeValue, canAct, emit, ele
 export const chrome = {
   status: { View: Status, props: ["transparent"] },
   // `hovercard` is taken and not drawn: the web shows no card over a reference chip.
-  seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority", "hovercard", "project", "count"] },
+  seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority", "hovercard", "project", "name", "count"] },
   toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label", "signal", "time"] },
 } satisfies Renderers;

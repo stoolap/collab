@@ -231,17 +231,18 @@ function closeSurface() {
 
 const endpoint = new URL("/live", location.href);
 endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
-const initialTitle = document.title;
 // The proxy serves a generic title until the authenticated project folder arrives.
+// `name` is the user's /rename name; an older group sends only `project`, the folder's name.
 function pairedTitle(folder: Renderer): Renderer {
   const Folder = folder.View;
   return { ...folder, View: view => {
-    const { id, props: { project } } = view.node;
+    const { id, props: { name, project } } = view.node;
     useEffect(() => {
       if (id !== projectFolderNode) return;
-      const title = typeof project === "string" && project ? `${project} · collab` : initialTitle;
+      const shown = [name, project].find(value => typeof value === "string" && value);
+      const title = shown ? `${shown} · collab` : "collab";
       if (document.title !== title) document.title = title;
-    }, [id, project]);
+    }, [id, name, project]);
     return createElement(Folder, view);
   } };
 }
@@ -303,7 +304,7 @@ const link = liveLink(endpoint, saved, {
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;
     const folder = provider ? projectFolder(provider, "collab-web.1 project files") : rendererFamilies.chrome.seg;
-    if (provider || endpoint.protocol === "wss:") roles[projectFolderRole] = endpoint.protocol === "wss:" ? pairedTitle(folder) : folder;
+    roles[projectFolderRole] = pairedTitle(folder);
     const term = mountTsp(host, { position, reader: true, roles, css: programCss, dark: theme.snapshot().dark,
       firstDraw: replacing ? () => {
         disposeView(displayed);
