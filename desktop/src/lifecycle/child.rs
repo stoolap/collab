@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use collab::platform::ipc::project::{self, Kind, Queue, Reader, Record};
 use collab::platform::proc::PROJECT_FORCE_GRACE;
-use collab::platform::search_path::{Search, SearchPath};
+use collab::platform::search_path::{Found, Search, SearchPath};
 
 #[cfg(unix)]
 type Owner = std::process::ChildStdin;
@@ -26,8 +26,12 @@ const ERROR_BYTES: usize = 4096;
 static SEARCH_PATH: OnceLock<OsString> = OnceLock::new();
 
 /// Start to find it. The app stops the search when it ends.
-pub(super) fn find_search_path(found: impl FnOnce(&OsStr) + Send + 'static) -> io::Result<Search> {
-    SearchPath::from_env().find(move |path| found(SEARCH_PATH.get_or_init(|| path)))
+pub(super) fn find_search_path(done: impl FnOnce(&Found, &AtomicBool) + Send + 'static) -> io::Result<Search> {
+    SearchPath::from_env().find(move |found, stopped| {
+        // first: projects wait for it
+        let _ = SEARCH_PATH.set(found.path.clone());
+        done(&found, stopped);
+    })
 }
 
 /// Wait for it; none once `stopped`.

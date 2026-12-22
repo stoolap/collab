@@ -15,11 +15,16 @@ const addressOpen = document.getElementById("address-open");
 const cliNotice = document.getElementById("terminal-cli");
 const cliHelp = document.getElementById("terminal-cli-help");
 const cliDetail = document.getElementById("terminal-cli-detail");
+const cliAction = document.getElementById("terminal-cli-action");
+const cliDismiss = document.getElementById("terminal-cli-dismiss");
+const cliShow = document.getElementById("terminal-cli-show");
 const updateCard = document.getElementById("desktop-update");
 const updateDetail = document.getElementById("update-detail");
 const updateButtons = Array.from(updateCard.querySelectorAll("[data-update]"));
 const cliPreference = "collab.desktop.dismissed-cli";
+const cliActions = { undo: "Undo", set_up: "Set up again" };
 let cli;
+let cliAsked = false;
 let dismissedCli;
 try { dismissedCli = localStorage.getItem(cliPreference); } catch { /* The notice still works in this window. */ }
 const states = {
@@ -148,17 +153,38 @@ function renderUpdate(update) {
   }
 }
 
+// A card with no key shows only when the person asks for it.
+function renderCli() {
+  cliNotice.hidden = !cli || !(cliAsked || (cli.key && cli.key !== dismissedCli));
+  cliShow.hidden = !cli || !cliNotice.hidden;
+  if (cliNotice.hidden) return;
+  document.getElementById("terminal-cli-title").textContent = cli.title;
+  const lines = document.getElementById("terminal-cli-lines");
+  const text = cli.lines.join("\n");
+  // The window reads a changed text aloud, so keep an equal one.
+  if (lines.dataset.text !== text) {
+    lines.dataset.text = text;
+    lines.replaceChildren(...cli.lines.map(line => {
+      const p = document.createElement("p");
+      p.append(...line.split("`").map((part, i) => i % 2 ? node("code", "", part) : part));
+      return p;
+    }));
+  }
+  const code = document.getElementById("terminal-cli-code");
+  code.hidden = !cli.code;
+  code.textContent = cli.code ?? "";
+  cliAction.hidden = !cli.action;
+  cliAction.textContent = cliActions[cli.action] ?? "";
+  cliHelp.hidden = !cli.detail;
+  cliDetail.textContent = cli.detail ?? "";
+  if (!cli.detail) cliDetail.hidden = true;
+}
+
 async function refresh() {
   const { projects, addresses, version, show_quit, terminal_cli, update } = await invoke("recent_list");
   renderUpdate(update);
   cli = terminal_cli;
-  cliNotice.hidden = !cli || cli.resolved === dismissedCli;
-  if (!cliNotice.hidden) {
-    document.getElementById("terminal-cli-found").textContent = cli.found;
-    cliDetail.textContent = cli.bundled
-      ? `To use the packaged CLI without changing your terminal setup, run the executable at ${cli.bundled}.`
-      : "Move Collab to Applications and reopen it before using its CLI from the terminal.";
-  }
+  renderCli();
   rows.replaceChildren(...projects.map(item));
   document.getElementById("app-version").textContent = `v${version}`;
   quit.hidden = !show_quit;
@@ -254,10 +280,27 @@ cliHelp.addEventListener("click", () => {
   cliDetail.hidden = !cliDetail.hidden;
   cliHelp.setAttribute("aria-expanded", String(!cliDetail.hidden));
 });
-document.getElementById("terminal-cli-dismiss").addEventListener("click", () => {
-  dismissedCli = cli.resolved;
-  try { localStorage.setItem(cliPreference, dismissedCli); } catch { /* Keep this window dismissed. */ }
-  cliNotice.hidden = true;
-  open.focus();
+cliDismiss.addEventListener("click", () => {
+  cliAsked = false;
+  if (cli.key) {
+    dismissedCli = cli.key;
+    try { localStorage.setItem(cliPreference, dismissedCli); } catch { /* Keep this window dismissed. */ }
+  }
+  renderCli();
+  cliShow.focus();
+});
+cliShow.addEventListener("click", () => {
+  cliAsked = true;
+  renderCli();
+  cliDismiss.focus();
+});
+cliAction.addEventListener("click", async () => {
+  if (busy) return;
+  // The result shows also when its card has no key. The shell can take seconds.
+  cliAsked = true;
+  cliAction.disabled = true;
+  await act("terminal_command", { action: cli.action });
+  cliAction.disabled = false;
+  cliAction.focus();
 });
 void act("recent_watch", { updates });

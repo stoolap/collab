@@ -35,6 +35,13 @@ pub struct SearchPath {
     shell: Option<PathBuf>,
 }
 
+pub struct Found {
+    /// What project processes get.
+    pub path: OsString,
+    /// The login shell's own part, if it answered.
+    pub login: Option<OsString>,
+}
+
 impl SearchPath {
     /// Read the environment only: no process starts.
     pub fn from_env() -> Self {
@@ -48,13 +55,14 @@ impl SearchPath {
 
     /// Build it on a thread of its own, as it can wait for the login shell.
     /// Do not deliver a result if the search stops before delivery starts.
-    pub fn find(self, found: impl FnOnce(OsString) + Send + 'static) -> io::Result<Search> {
+    /// `found` runs on that thread and must end soon after the flag is set.
+    pub fn find(self, found: impl FnOnce(Found, &AtomicBool) + Send + 'static) -> io::Result<Search> {
         let stopped = Arc::new(AtomicBool::new(false));
         let stop = stopped.clone();
         let thread = thread::Builder::new().name("search-path".into()).spawn(move || {
             let path = self.full(&stop);
             if !stop.load(Ordering::Relaxed) {
-                found(path);
+                found(path, &stop);
             }
         })?;
         Ok(Search { stopped, thread: Mutex::new(Some(thread)) })
@@ -62,12 +70,12 @@ impl SearchPath {
 
     /// The login shell's PATH, then the app's own, then the install folders.
     #[cfg_attr(windows, expect(unused_variables, reason = "no shell to stop"))]
-    fn full(&self, stopped: &AtomicBool) -> OsString {
+    fn full(&self, stopped: &AtomicBool) -> Found {
         #[cfg(unix)]
-        let shell = self.shell.as_deref().and_then(|shell| login_path(shell, self.home.as_deref(), SHELL_WAIT, stopped)).unwrap_or_default();
+        let login = self.shell.as_deref().and_then(|shell| login_path(shell, self.home.as_deref(), SHELL_WAIT, stopped));
         #[cfg(windows)]
-        let shell = OsString::new();
-        join(&[&shell, &self.app], self.install_dirs())
+        let login: Option<OsString> = None;
+        Found { path: join(&[login.as_deref().unwrap_or_default(), &self.app], self.install_dirs()), login }
     }
 
     /// Folders that need not exist yet: a tool installed while the app runs
@@ -214,8 +222,9 @@ mod tests {
             let search = |shell| SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) };
             let fails = script(dir.path(), "PATH=/from/shell:/usr/bin\neval \"$3\"\nexit 1");
             for shell in [fails, dir.path().join("none")] {
-                let path = search(shell).full(&AtomicBool::new(false));
-                let dirs: Vec<_> = std::env::split_paths(&path).collect();
+                let found = search(shell).full(&AtomicBool::new(false));
+                assert_eq!(found.login, None);
+                let dirs: Vec<_> = std::env::split_paths(&found.path).collect();
                 assert_eq!(dirs[..2], [PathBuf::from("/usr/bin"), dir.path().join(".local/bin")]);
                 assert!(dirs.contains(&"/opt/homebrew/bin".into()));
             }
@@ -254,8 +263,9 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let shell = script(dir.path(), HANGS);
             let (tx, rx) = channel();
-            let search =
-                SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) }.find(move |path| tx.send(path).unwrap()).unwrap();
+            let search = SearchPath { app: "/usr/bin".into(), home: Some(dir.path().into()), shell: Some(shell) }
+                .find(move |found, _| tx.send(found.path).unwrap())
+                .unwrap();
             until("the shell did not start", || dir.path().join("child").exists());
             let stop = Instant::now();
             drop(search);
@@ -270,8 +280,9 @@ mod tests {
             let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].map(PathBuf::from).into_iter().find(|zsh| zsh.exists()) else { return };
             let dir = tempfile::tempdir().unwrap();
             std::fs::write(dir.path().join(".zshrc"), "PATH=$HOME/.local/bin:$PATH\n").unwrap();
-            let path = SearchPath { app: "/usr/bin:/bin".into(), home: Some(dir.path().into()), shell: Some(zsh) }.full(&AtomicBool::new(false));
-            assert!(std::env::split_paths(&path).any(|entry| entry == dir.path().join(".local/bin")));
+            let found = SearchPath { app: "/usr/bin:/bin".into(), home: Some(dir.path().into()), shell: Some(zsh) }.full(&AtomicBool::new(false));
+            let has = |path: &OsStr| std::env::split_paths(path).any(|entry| entry == dir.path().join(".local/bin"));
+            assert!(has(&found.path) && !has(&found.login.unwrap()));
         }
     }
 }

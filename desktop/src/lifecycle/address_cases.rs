@@ -145,11 +145,11 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     // The tray and the menu bar list the claimed projects.
     assert!(app.state::<Projects>().claimed().is_empty());
     assert!(transport::project_menu(app).unwrap().is_empty());
-    for command in ["recent_list", "address_open", "address_cancel", "address_remove", "quit_app", "plugin:window|set_title"] {
+    for command in ["recent_list", "address_open", "address_cancel", "address_remove", "terminal_command", "quit_app", "plugin:window|set_title"] {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
         window
             .eval(format!(
-                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, value: 'x' }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
+                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, action: 'undo', value: 'x' }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
             ))
             .unwrap();
         page_shows(&window, &marker, &format!("window.answered === '{marker}'"));

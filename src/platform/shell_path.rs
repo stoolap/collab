@@ -35,7 +35,15 @@ pub enum ShellPath {
     /// This file has the line now.
     Added(PathBuf),
     /// Nothing was written. The person can add this line.
-    Manual(String),
+    Manual(Manual),
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct Manual {
+    pub text: String,
+    /// The settings file that needs it, if we know the shell and it answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -69,12 +77,18 @@ impl Shell {
     /// Make a new terminal find the folder. `store` keeps what to undo. An
     /// error if it is stopped: then nothing stays written.
     pub fn add(&self, stopped: &AtomicBool, mut store: impl FnMut(Option<&Added>) -> io::Result<()>) -> io::Result<ShellPath> {
-        let manual = || if stopped.load(Ordering::Relaxed) { Err(io::ErrorKind::Interrupted.into()) } else { Ok(ShellPath::Manual(self.line())) };
-        let Some((found, settings)) = self.ask(stopped) else { return manual() };
+        let manual = |file| {
+            if stopped.load(Ordering::Relaxed) {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            Ok(ShellPath::Manual(Manual { text: self.line(), file }))
+        };
+        let Some((found, settings)) = self.ask(stopped) else { return manual(None) };
         if found {
             return Ok(ShellPath::Found);
         }
-        let Some(added) = self.file(&settings).and_then(|file| self.prepare(file)) else { return manual() };
+        let Some(file) = self.file(&settings) else { return manual(None) };
+        let Some(added) = self.allows(&file).then(|| self.prepare(file.clone())).flatten() else { return manual(Some(file)) };
         store(Some(&added))?;
         let written = append(&added).is_ok();
         // The answer after the write counts: a settings file can end early
@@ -85,7 +99,7 @@ impl Shell {
         if !written || remove(&self.home, &added)? {
             store(None)?;
         }
-        manual()
+        manual(Some(added.file))
     }
 
     fn line(&self) -> String {
@@ -133,11 +147,16 @@ impl Shell {
             Kind::Fish => settings.join("conf.d").join("collab.fish"),
             Kind::Other => return None,
         };
-        let allowed = match file.symlink_metadata() {
-            Ok(_) => regular_file(&self.home, &file).is_some(),
+        file.is_absolute().then_some(file)
+    }
+
+    /// Whether we write to it: a regular file below the home directory, or a
+    /// new one there.
+    fn allows(&self, file: &Path) -> bool {
+        match file.symlink_metadata() {
+            Ok(_) => regular_file(&self.home, file).is_some(),
             Err(_) => file.ancestors().skip(1).find_map(|dir| paths::canonical(dir).ok()).is_some_and(|dir| is_below(&self.home, &dir)),
-        };
-        (allowed && file.is_absolute()).then_some(file)
+        }
     }
 
     fn prepare(&self, file: PathBuf) -> Option<Added> {
@@ -214,8 +233,10 @@ pub(super) fn remove(home: &Path, line: &Added) -> io::Result<bool> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::proc;
     use super::*;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    use std::process::Stdio;
 
     const FOLDER: &str = ".local/bin";
 
@@ -246,6 +267,10 @@ mod tests {
             Ok(())
         });
         (result.unwrap(), stored)
+    }
+
+    fn manual(shell: &Shell, file: Option<&PathBuf>) -> ShellPath {
+        ShellPath::Manual(Manual { text: shell.line(), file: file.cloned() })
     }
 
     /// A program with a shell's name that does what `body` says.
@@ -279,8 +304,12 @@ mod tests {
             fs::create_dir_all(&bin).unwrap();
             fs::write(bin.join("collab"), "#!/bin/sh\necho trial\n").unwrap();
             fs::set_permissions(bin.join("collab"), fs::Permissions::from_mode(0o755)).unwrap();
-            let out = Command::new(&program).env("HOME", home.path()).env("PATH", "/usr/bin:/bin").args(["-l", "-i", "-c", "collab"]).output().unwrap();
-            assert_eq!(String::from_utf8_lossy(&out.stdout), "trial\n", "{program:?}");
+            // started as `ask` starts it: an interactive shell can stop at the
+            // terminal of the person who runs the tests
+            let mut cmd = Command::new(&program);
+            cmd.env("HOME", home.path()).env("PATH", "/usr/bin:/bin").args(["-l", "-i", "-c", "collab"]).stderr(Stdio::null());
+            let (out, _) = proc::run_command(&mut cmd, &|| false).unwrap().unwrap();
+            assert_eq!(String::from_utf8_lossy(&out), "trial\n", "{program:?}");
 
             assert_eq!(add(&shell), (ShellPath::Found, None), "{program:?}");
             assert_eq!(fs::read_to_string(&file).unwrap(), text);
@@ -333,8 +362,9 @@ mod tests {
         // outside the home directory
         let other = tempfile::tempdir().unwrap();
         fs::write(home.path().join(".zshenv"), format!("ZDOTDIR={}\n", other.path().display())).unwrap();
-        assert_eq!(add(&shell), (ShellPath::Manual(shell.line()), None));
-        assert!(!other.path().join(".zshrc").exists());
+        let file = other.path().join(".zshrc");
+        assert_eq!(add(&shell), (manual(&shell, Some(&file)), None));
+        assert!(!file.exists());
     }
 
     #[test]
@@ -358,7 +388,7 @@ mod tests {
             let other = tempfile::NamedTempFile::new().unwrap();
             fs::remove_file(&file).unwrap();
             symlink(other.path(), &file).unwrap();
-            assert_eq!(add(&shell), (ShellPath::Manual(shell.line()), None), "{program:?}");
+            assert_eq!(add(&shell), (manual(&shell, Some(&file)), None), "{program:?}");
             assert_eq!(other.path().metadata().unwrap().len(), 0);
         }
     }
@@ -377,12 +407,13 @@ mod tests {
                 continue;
             }
             let (result, _) = add(&shell);
-            assert_eq!(result, ShellPath::Manual(shell.line()), "{old:?}");
+            let ends_early = old == "exec true\n";
+            assert_eq!(result, manual(&shell, (!ends_early).then_some(&file)), "{old:?}");
             assert_eq!(fs::read_to_string(&file).unwrap(), old);
         }
         let home = tempfile::tempdir().unwrap();
         let shell = Shell::new("/bin/tcsh".into(), home.path(), FOLDER);
-        assert_eq!(add(&shell), (ShellPath::Manual(shell.line()), None));
+        assert_eq!(add(&shell), (manual(&shell, None), None));
     }
 
     #[test]
@@ -458,7 +489,7 @@ mod tests {
         let never = |line: Option<&Added>| panic!("{line:?} was stored");
         let mut shell = Shell::new(fake(home.path(), "sleep 60"), home.path(), FOLDER);
         shell.wait = Duration::from_millis(200);
-        assert_eq!(shell.add(&AtomicBool::new(false), never).unwrap(), ShellPath::Manual(shell.line()));
+        assert_eq!(shell.add(&AtomicBool::new(false), never).unwrap(), manual(&shell, None));
 
         shell.wait = Duration::from_secs(60);
         let stopped = AtomicBool::new(false);

@@ -489,7 +489,7 @@ struct RecentList {
     addresses: Vec<String>,
     version: &'static str,
     show_quit: bool,
-    terminal_cli: Option<crate::terminal_cli::Notice>,
+    terminal_cli: Option<crate::terminal_cli::Card>,
     #[cfg(any(test, not(target_os = "linux")))]
     update: Option<crate::update::View>,
 }
@@ -514,7 +514,7 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
         eprintln!("Could not read the saved Collab addresses: {error}");
         Vec::new()
     });
-    let terminal_cli = app.state::<crate::terminal_cli::Seen>().0.get().cloned();
+    let terminal_cli = app.state::<crate::terminal_cli::Terminal>().card();
     Ok(RecentList {
         projects,
         addresses,
@@ -596,6 +596,14 @@ fn recent_pick(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn terminal_command(window: WebviewWindow, action: crate::terminal_cli::Action) -> Result<(), String> {
+    recent_page(&window)?;
+    let app = window.app_handle().clone();
+    let change = move || app.state::<crate::terminal_cli::Terminal>().act(action);
+    tauri::async_runtime::spawn_blocking(change).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 fn quit_app(window: WebviewWindow) -> Result<(), &'static str> {
     recent_page(&window)?;
     window.app_handle().exit(0);
@@ -636,7 +644,7 @@ fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, Folde
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder
         .manage(Windows::default())
-        .manage(crate::terminal_cli::Seen::default())
+        .manage(crate::terminal_cli::Terminal::default())
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
                 #[cfg(target_os = "macos")]
@@ -670,6 +678,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             recent_stop,
             recent_remove,
             recent_pick,
+            terminal_command,
             #[cfg(target_os = "macos")]
             macos_rail,
             #[cfg(target_os = "macos")]

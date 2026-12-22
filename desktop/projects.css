@@ -186,7 +186,16 @@ body:has(.projects) {
 :is(#terminal-cli, #desktop-update) :is(p, .project-actions) { margin-top: var(--theme-space-8); }
 :is(#terminal-cli, #desktop-update) .project-actions { flex-wrap: wrap; }
 #desktop-update .project-actions:not(:has(button:not([hidden]))) { display: none; }
-:is(#terminal-cli, #desktop-update) button {
+#terminal-cli-code {
+  margin-top: var(--theme-space-8);
+  padding: var(--theme-space-8);
+  border-radius: var(--theme-inbox-row-radius);
+  background: var(--theme-inline-code-fill);
+  white-space: pre-wrap;
+  user-select: text;
+}
+#terminal-cli-show { margin-top: var(--theme-space-20); }
+:is(#terminal-cli, #desktop-update) button, #terminal-cli-show {
   border: 0;
   border-radius: var(--theme-inbox-row-radius);
   padding: var(--theme-space-3) var(--theme-space-8);

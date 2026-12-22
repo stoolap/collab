@@ -48,15 +48,18 @@
     <h2 id="saved-title">Saved addresses</h2>
     <ul id="address-rows" class="start-rows"></ul>
   </section>
-  <section id="terminal-cli"aria-labelledby="terminal-cli-title" hidden>
-    <h2 id="terminal-cli-title">Another Collab CLI was found</h2>
-    <p>Found at <code id="terminal-cli-found"></code>. Desktop updates do not replace it.</p>
+  <section id="terminal-cli" aria-labelledby="terminal-cli-title" hidden>
+    <h2 id="terminal-cli-title"></h2>
+    <div id="terminal-cli-lines" role="status"></div>
+    <pre id="terminal-cli-code" hidden></pre>
     <div class="project-actions">
+      <button id="terminal-cli-action" type="button"></button>
       <button id="terminal-cli-help" type="button" aria-controls="terminal-cli-detail" aria-expanded="false">Show how to use the packaged CLI</button>
       <button id="terminal-cli-dismiss" type="button">Dismiss</button>
     </div>
     <p id="terminal-cli-detail" hidden></p>
   </section>
+  <button id="terminal-cli-show" type="button" hidden>Terminal command…</button>
 </main>
 <dialog id="address-dialog" class="start-dialog" aria-labelledby="address-title" aria-describedby="address-detail">
   <form method="dialog">

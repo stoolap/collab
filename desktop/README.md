@@ -10,14 +10,19 @@ xvfb-run -a cargo nextest run --locked --manifest-path desktop/Cargo.toml
 sh desktop/package.sh /tmp/collab-desktop.deb
 ```
 
-The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. It does not replace an installed `collab` command. If you want the packaged CLI on your `PATH`, choose a directory on your `PATH` where `collab` does not exist. For example, if you use `~/.local/bin`:
+The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. If `/usr/bin/collab` does not exist, the package links it to that CLI, so `collab` works in a new terminal.
 
-```sh
-mkdir -p "$HOME/.local/bin"
-ln -sT /usr/lib/collab-desktop/collab "$HOME/.local/bin/collab"
-```
+### The terminal command
 
-The link command fails if the destination already exists. An earlier standalone `collab` on `PATH` still takes precedence.
+An installed app keeps `collab` in a terminal on the CLI of the package, so that both use one version. It checks this at each start:
+
+- On macOS, an app in `/Applications` or `~/Applications` links `~/.local/bin/collab` to its CLI. If a new terminal does not have that folder on `PATH`, Collab adds one line, marked `# added by Collab`, to the settings file of your zsh, bash or fish. An app in another place changes nothing and asks you to move it.
+- On Linux, the app replaces `~/.local/bin/collab` only if a Collab CLI from `install.sh` is there, because that file comes before `/usr/bin/collab`.
+- The earlier CLI stays beside the link as `collab.before-desktop`. A newer CLI, a file that is not from Collab and your own link stay as they are.
+
+The start window shows what changed. **Undo** puts the earlier CLI back, or removes the link and the line, and later starts do not link it again. After you dismiss the card, **Terminal command…** in the start window opens it again. On Windows, the app does not change the terminal command.
+
+To remove Collab from a Mac, choose **Undo** first, quit Collab, and then move the app to the Trash. If you delete the app without **Undo**, `~/.local/bin/collab` points to a missing file. Then delete that link and the marked line yourself. To get the earlier CLI back, rename `~/.local/bin/collab.before-desktop` to `collab`. Your projects and settings stay in `~/.collab`.
 
 ### Linux release package
 

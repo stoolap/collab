@@ -13,6 +13,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::paths", "project paths and desktop data directories"),
     ("platform::proc", "worker supervision and Windows UI job"),
     ("platform::search_path", "desktop tool search and child PATH"),
+    ("platform::terminal_command", "the terminal's link to the packaged CLI"),
     ("web::FileOperation", "file operation sent to the worker"),
     ("web::address", "address forms the Web server accepts"),
 ];

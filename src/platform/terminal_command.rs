@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use super::shell_path::{self, Added, Shell, ShellPath};
+pub use super::shell_path::ShellPath;
+use super::shell_path::{self, Added, Manual, Shell};
 use super::version::{self, Version};
 use super::{files, package, paths, proc};
 
@@ -41,6 +42,13 @@ struct Record {
     /// The line in a shell's settings file that we wrote.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     path_line: Option<Added>,
+    /// When the link was made or repaired, in Unix seconds. A start that
+    /// finds it right does not change this: it names what the person saw.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<i64>,
+    /// The line that the person must add. Never together with `path_line`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line: Option<Manual>,
     /// Fields of another part or version stay as they are.
     #[serde(flatten)]
     more: serde_json::Map<String, serde_json::Value>,
@@ -70,6 +78,18 @@ pub enum Undo {
     Removed,
     /// Our link is not there any more. What is there and the backup stay.
     Kept,
+}
+
+/// What our link changed, for the person to read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Linked {
+    pub since: i64,
+    /// The standalone CLI that Undo puts back.
+    pub backup: Option<PathBuf>,
+    /// The settings file that has our PATH line.
+    pub settings: Option<PathBuf>,
+    /// The PATH line that we could not write.
+    pub line: Option<Manual>,
 }
 
 enum Found {
@@ -108,6 +128,15 @@ impl TerminalCommand {
         Ok(Self { home: home.into(), records: package::records(home), bin: home.join(FOLDER), cli: paths::canonical(cli)?, shell })
     }
 
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    /// The package's own CLI.
+    pub fn cli(&self) -> &Path {
+        &self.cli
+    }
+
     pub fn command(&self) -> PathBuf {
         self.bin.join("collab")
     }
@@ -143,7 +172,10 @@ impl TerminalCommand {
                 return Ok((State::Linked, path));
             }
             Found::Ours(target) if target == self.cli => {
-                self.remember(&mut record)?;
+                // else a start was cut short after it repaired the link
+                if record.link.as_ref() != Some(&target) {
+                    self.remember(&mut record)?;
+                }
                 State::Ready
             }
             // The record names the old target until the link has the new one:
@@ -179,7 +211,44 @@ impl TerminalCommand {
             record.path_line = line.cloned();
             self.write(record)
         };
-        shell.add(stopped, store).map(Some)
+        let path = shell.add(stopped, store)?;
+        let line = match &path {
+            ShellPath::Manual(line) if record.path_line.is_none() => Some(line.clone()),
+            _ => None,
+        };
+        if record.line != line {
+            record.line = line;
+            self.write(record)?;
+        }
+        Ok(Some(path))
+    }
+
+    /// What our link changed. None if the command is not our link: a person's
+    /// own link to the package is not in the record.
+    pub fn linked(&self) -> io::Result<Option<Linked>> {
+        let record = self.read()?;
+        if record.undone || !matches!(self.find(&record)?, Found::Ours(_)) {
+            return Ok(None);
+        }
+        Ok(Some(Linked {
+            since: record.since.unwrap_or_default(),
+            backup: standalone(&self.backup()).map(|_| self.backup()),
+            settings: record.path_line.map(|line| line.file),
+            line: record.line,
+        }))
+    }
+
+    /// The person takes Undo back. This is the only way to clear the choice.
+    pub fn link_again(&self, stopped: &AtomicBool) -> io::Result<(State, Option<ShellPath>)> {
+        let mut record = self.read()?;
+        if record.undone {
+            if record.link.is_some() {
+                self.finish_undo(&mut record)?;
+            }
+            record.undone = false;
+            self.write(&record)?;
+        }
+        self.apply(stopped)
     }
 
     /// Give the command back. The choice is stored first, so that the next
@@ -210,6 +279,8 @@ impl TerminalCommand {
             Found::Nothing | Found::Standalone(_) | Found::Foreign => Undo::Kept,
         };
         record.link = None;
+        record.since = None;
+        record.line = None;
         self.write(record)?;
         Ok((undo, left))
     }
@@ -223,7 +294,8 @@ impl TerminalCommand {
         };
         if meta.is_symlink() {
             let target = fs::read_link(&command)?;
-            let ours = target == self.cli || record.link.as_ref() == Some(&target);
+            // With no record it is the person's own link, also to the package.
+            let ours = record.link.as_ref().is_some_and(|link| *link == target || target == self.cli);
             return Ok(if ours { Found::Ours(target) } else { Found::Foreign });
         }
         Ok(standalone(&command).map_or(Found::Foreign, Found::Standalone))
@@ -256,10 +328,8 @@ impl TerminalCommand {
     }
 
     fn remember(&self, record: &mut Record) -> io::Result<()> {
-        if record.link.as_ref() == Some(&self.cli) {
-            return Ok(());
-        }
         record.link = Some(self.cli.clone());
+        record.since = Some(chrono::Utc::now().timestamp());
         self.write(record)
     }
 
@@ -497,6 +567,69 @@ mod tests {
     }
 
     #[test]
+    fn the_persons_own_link_to_the_package_gets_no_record_undo_or_repair() {
+        let account = Account::new();
+        let terminal = &account.terminal;
+        fs::create_dir_all(&terminal.bin).unwrap();
+        symlink(&terminal.cli, terminal.command()).unwrap();
+        assert_eq!(terminal.start(not_run).unwrap(), State::Ready);
+        assert_eq!(terminal.linked().unwrap(), None);
+        assert!(!terminal.records.join(RECORD).exists());
+        let moved = account.moved();
+        assert_eq!(moved.start(not_run).unwrap(), State::Kept);
+        assert_eq!(moved.undo().unwrap().0, Undo::Kept);
+        assert_eq!(fs::read_link(moved.command()).unwrap(), terminal.cli);
+    }
+
+    #[test]
+    fn only_a_new_or_repaired_link_changes_its_time() {
+        let account = Account::with(&cli("old"));
+        let terminal = &account.terminal;
+        terminal.start(same).unwrap();
+        let linked = terminal.linked().unwrap().unwrap();
+        assert!(linked.since > 0);
+        assert_eq!((linked.backup, linked.settings, linked.line), (Some(terminal.backup()), None, None));
+
+        let long_ago = |terminal: &TerminalCommand| {
+            let mut record = terminal.read().unwrap();
+            record.since = Some(5);
+            terminal.write(&record).unwrap();
+            file_id(&terminal.records.join(RECORD))
+        };
+        let file = long_ago(terminal);
+        assert_eq!(terminal.start(not_run).unwrap(), State::Ready);
+        assert_eq!(file_id(&terminal.records.join(RECORD)), file, "a start with nothing to do wrote the record");
+        assert_eq!(terminal.linked().unwrap().unwrap().since, 5);
+        let moved = account.moved();
+        moved.start(not_run).unwrap();
+        assert!(moved.linked().unwrap().unwrap().since > 5);
+        // the repaired link is there, but its record is not
+        let mut record = moved.read().unwrap();
+        record.link = Some(terminal.cli.clone());
+        moved.write(&record).unwrap();
+        long_ago(&moved);
+        assert_eq!(moved.start(not_run).unwrap(), State::Ready);
+        assert!(moved.linked().unwrap().unwrap().since > 5);
+    }
+
+    #[test]
+    fn only_the_person_takes_undo_back() {
+        let account = Account::with(&cli("old"));
+        let terminal = &account.terminal;
+        let stopped = AtomicBool::new(false);
+        terminal.start(same).unwrap();
+        terminal.undo().unwrap();
+        assert_eq!(terminal.linked().unwrap(), None);
+        // the restored CLI is no program here, so it stays
+        assert_eq!(terminal.link_again(&stopped).unwrap(), (State::Kept, None));
+        fs::remove_file(terminal.command()).unwrap();
+        assert_eq!(terminal.start(not_run).unwrap(), State::Linked);
+        terminal.undo().unwrap();
+        assert_eq!(terminal.link_again(&stopped).unwrap(), (State::Linked, None));
+        assert!(terminal.linked().unwrap().is_some());
+    }
+
+    #[test]
     fn undo_leaves_a_cli_that_replaced_the_link_and_its_backup() {
         let account = Account::with(&cli("old"));
         let terminal = &account.terminal;
@@ -627,6 +760,11 @@ mod tests {
         fs::remove_file(terminal.records.join(RECORD)).unwrap();
         terminal.shell = Some(Shell::new("/bin/tcsh".into(), account.home.path(), FOLDER));
         assert!(matches!(terminal.apply(&go).unwrap(), (State::Linked, Some(ShellPath::Manual(_)))));
+        let linked = terminal.linked().unwrap().unwrap();
+        assert!(linked.line.is_some() && linked.settings.is_none());
+        terminal.undo().unwrap();
+        let record = terminal.read().unwrap();
+        assert!(record.line.is_none() && record.since.is_none());
     }
 
     #[test]

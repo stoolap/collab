@@ -619,9 +619,9 @@ pub fn prepare_runtime() -> io::Result<()> {
 
 pub fn find_search_path(app: &tauri::AppHandle) -> io::Result<Search> {
     let app = app.clone();
-    child::find_search_path(move |path| {
+    child::find_search_path(move |found, stopped| {
         if let Ok(cli) = installed_cli() {
-            crate::terminal_cli::publish(&app, path, &cli);
+            crate::terminal_cli::publish(&app, found, &cli, stopped);
         }
     })
 }

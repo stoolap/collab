@@ -19,7 +19,7 @@ fn two_supervised_projects_keep_their_own_pages_and_quit() {
 }
 
 fn pair(project: &Path, cli: &Path, dir: &Path) {
-    let _search = child::find_search_path(|_| {}).unwrap();
+    let _search = child::find_search_path(|_, _| {}).unwrap();
     let roots = [project.to_owned(), project.with_file_name("other project")];
     let projects = roots.map(|root| Paths::near(&root).unwrap());
     let pair = projects.clone();
@@ -94,6 +94,10 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     first.set_focus().unwrap();
     page_shows(&first, "worker-setup", setup);
     screenshot(&first, "worker-setup", setup);
+    first
+        .eval("window.__TAURI_INTERNALS__.invoke('terminal_command', { action: 'undo' }).catch(error => { document.body.dataset.refused = String(error); })")
+        .unwrap();
+    page_shows(&first, "worker-has-no-terminal-command", "document.body.dataset.refused === 'Command requires its local Collab page'");
     let shadow = "document.querySelector('.tsp-surface')?.shadowRoot";
     marked_backdrop(
         &first,

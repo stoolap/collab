@@ -113,6 +113,7 @@ fn main() -> tauri::Result<()> {
             #[cfg(any(test, not(target_os = "linux")))]
             app.state::<update::Updates>().stop();
             app.state::<collab::platform::search_path::Search>().stop();
+            app.state::<terminal_cli::Terminal>().stop();
             notices::Notifications::stop(app);
         }
         #[cfg(target_os = "macos")]
