@@ -12,6 +12,8 @@ mod terminal_cli;
 #[cfg(target_os = "macos")]
 mod terminate;
 mod transport;
+#[cfg(any(test, not(target_os = "linux")))]
+mod update;
 
 use std::io;
 use std::path::PathBuf;
@@ -27,12 +29,18 @@ fn main() -> tauri::Result<()> {
         }
         return Ok(());
     }
-    let _package = if cfg!(feature = "packaged") {
+    let package = if cfg!(feature = "packaged") {
         // Do not hold the executable open with a dialog during installation.
-        Some(collab::platform::package::Package::at(&lifecycle::installed_cli()?)?.running()?)
+        let package = collab::platform::package::Package::at(&lifecycle::installed_cli()?)?;
+        let running = package.running()?;
+        Some((package, running))
     } else {
         None
     };
+    #[cfg(all(not(test), target_os = "linux"))]
+    let _package = package;
+    #[cfg(any(test, not(target_os = "linux")))]
+    let mut package = package;
     let project = lifecycle::project_argument();
     let path = match &project {
         Ok(path) => path.as_deref(),
@@ -56,10 +64,14 @@ fn main() -> tauri::Result<()> {
     let builder = tauri::Builder::default();
     #[cfg(not(target_os = "linux"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
+    #[cfg(any(test, not(target_os = "linux")))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     let app = transport::builder(builder)
         .manage(projects::Projects::default())
         .manage(notices::Notifications::default())
         .setup(move |app| {
+            #[cfg(any(test, not(target_os = "linux")))]
+            app.manage(update::Updates::new(package.take(), app.config()));
             let listener = set_up(app.handle(), owner)?;
             app.manage(lifecycle::find_search_path(app.handle())?);
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
@@ -79,12 +91,19 @@ fn main() -> tauri::Result<()> {
             app.state::<projects::Projects>().destroyed(&label);
         }
         RunEvent::ExitRequested { code, api, .. } => {
+            #[cfg(any(test, not(target_os = "linux")))]
+            if app.state::<update::Updates>().installing() {
+                api.prevent_exit();
+                return;
+            }
             if code.is_some() {
                 notices::Notifications::clear(app);
             }
             app.state::<projects::Projects>().exit_requested(app, code, &api);
         }
         RunEvent::Exit => {
+            #[cfg(any(test, not(target_os = "linux")))]
+            app.state::<update::Updates>().stop();
             app.state::<collab::platform::search_path::Search>().stop();
             notices::Notifications::stop(app);
         }

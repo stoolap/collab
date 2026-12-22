@@ -1,6 +1,7 @@
 {
   "productName": "Collab",
   "identifier": "com.stoolap.collab",
+  "plugins": { "updater": { "pubkey": "", "requireSignedVersion": true } },
   "app": {
     "windows": [{ "label": "main", "title": "Collab", "url": "shell.html", "width": 1000, "height": 700, "create": false }],
     "security": {

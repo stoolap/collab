@@ -55,6 +55,10 @@ impl Projects {
         if self.quitting() {
             return Err(io::Error::other("Collab is quitting").into());
         }
+        #[cfg(any(test, not(target_os = "linux")))]
+        if !matches!(project, Ok(None)) && app.try_state::<crate::update::Updates>().is_some_and(|updates| updates.blocks_projects()) {
+            return Err(io::Error::other("Collab is updating. Try again when installation finishes.").into());
+        }
         let paths = project.and_then(|project| project.as_deref().map(resolve).transpose());
         let existing = match &paths {
             Ok(None) => self.state().chooser.clone(),
@@ -89,6 +93,11 @@ impl Projects {
 
     pub fn claimed(&self) -> Vec<(PathBuf, String)> {
         self.state().windows.clone()
+    }
+
+    #[cfg(any(test, not(target_os = "linux")))]
+    pub fn has_projects(&self) -> bool {
+        !self.state().windows.is_empty()
     }
 
     pub fn chooser(&self, app: &AppHandle) -> Option<WebviewWindow> {

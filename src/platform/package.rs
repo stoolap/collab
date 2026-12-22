@@ -22,6 +22,12 @@ impl Package {
         Ok(Self::in_home(&home, cli))
     }
 
+    /// Use a disposable account directory in tests outside this crate.
+    #[cfg(feature = "package-lock-test")]
+    pub fn for_test(home: &Path) -> Self {
+        Self::in_home(home, &home.join("collab"))
+    }
+
     fn in_home(home: &Path, cli: &Path) -> Self {
         let dir = home.join(".collab").join("desktop-install");
         let name = if cfg!(windows) { "windows.lock".into() } else { format!("{:016x}.lock", paths::project_id(cli)) };
@@ -51,6 +57,20 @@ impl Package {
             Ok(()) => Ok(Some(file)),
             Err(TryLockError::WouldBlock) => Ok(None),
             Err(TryLockError::Error(error)) => Err(error),
+        }
+    }
+
+    /// Release the app's shared lock and try to take the installation lock.
+    /// If this returns without either handle, an installer may have won the
+    /// race. Do not start projects until `running` succeeds again.
+    pub fn try_handoff(&self, running: &mut Option<File>) -> io::Result<Option<File>> {
+        drop(running.take());
+        match self.try_install() {
+            Ok(Some(install)) => Ok(Some(install)),
+            result => {
+                *running = Some(self.running()?);
+                result
+            }
         }
     }
 
@@ -164,6 +184,28 @@ mod tests {
         drop(terminal);
         let install = package.try_install().unwrap().unwrap();
         assert!(package.try_install().unwrap().is_none());
+        assert_eq!(package.running().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        drop(install);
+        assert!(package.running().is_ok());
+    }
+
+    #[test]
+    fn the_app_recovers_shared_ownership_until_the_last_session_leaves() {
+        let home = tempfile::tempdir().unwrap();
+        let package = Package::in_home(home.path(), &home.path().join("package/collab"));
+        let mut desktop = Some(package.running().unwrap());
+        let projects = (package.running().unwrap(), package.running().unwrap());
+        let terminal = package.running().unwrap();
+
+        assert!(package.try_handoff(&mut desktop).unwrap().is_none());
+        assert!(desktop.is_some());
+        drop(projects);
+        assert!(package.try_handoff(&mut desktop).unwrap().is_none());
+        drop(terminal);
+        assert!(package.try_install().unwrap().is_none(), "the app lost its shared lock");
+
+        let install = package.try_handoff(&mut desktop).unwrap().unwrap();
+        assert!(desktop.is_none());
         assert_eq!(package.running().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         drop(install);
         assert!(package.running().is_ok());

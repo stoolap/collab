@@ -360,6 +360,21 @@ fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> 
     page(window, "/projects.html")?.recent.clone().ok_or("Command requires the Collab start window")
 }
 
+#[cfg(any(test, not(target_os = "linux")))]
+#[tauri::command]
+fn desktop_update_status(window: WebviewWindow) -> Result<crate::update::View, &'static str> {
+    recent_page(&window)?;
+    Ok(window.state::<crate::update::Updates>().view())
+}
+
+#[cfg(any(test, not(target_os = "linux")))]
+#[tauri::command]
+fn desktop_update(window: WebviewWindow, action: crate::update::Action) -> Result<(), String> {
+    recent_page(&window)?;
+    let app = window.app_handle().clone();
+    window.run_on_main_thread(move || crate::update::Updates::act(&app, action)).map_err(|error| error.to_string())
+}
+
 impl RecentPage {
     fn rows(&self) -> MutexGuard<'_, recent::Snapshot> {
         self.rows.lock().unwrap_or_else(PoisonError::into_inner)
@@ -567,6 +582,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             recent_stop,
             recent_remove,
             recent_pick,
+            #[cfg(any(test, not(target_os = "linux")))]
+            desktop_update_status,
+            #[cfg(any(test, not(target_os = "linux")))]
+            desktop_update,
             quit_app
         ])
 }

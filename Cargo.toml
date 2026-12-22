@@ -77,6 +77,8 @@ examples = []
 embedded-web = []
 # The desktop installer owns updates to this CLI, even outside the bundle.
 packaged-cli = []
+# Desktop tests use isolated package locks, not the account's locks.
+package-lock-test = []
 
 [[example]]
 name = "bench"
