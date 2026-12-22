@@ -641,9 +641,21 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
     }
     #[cfg(target_os = "macos")]
     let config = tauri::utils::config::WindowConfig { title_bar_style: tauri::TitleBarStyle::Overlay, hidden_title: true, ..config };
+    #[cfg(windows)]
+    let (visible, transparent, mica) = {
+        let visible = config.visible;
+        let transparent = crate::mica::supported();
+        if transparent {
+            config.visible = false;
+            config.transparent = true;
+        }
+        (visible, transparent, Arc::new(std::sync::atomic::AtomicBool::new(false)))
+    };
     let builder = WebviewWindowBuilder::from_config(app, &config)?;
     #[cfg(windows)]
     let builder = builder.initialization_script(include_str!("../window-theme.js"));
+    #[cfg(windows)]
+    let page_mica = mica.clone();
     let workspace = Arc::new(Workspace { lifecycle, transport: Arc::default(), recent: recent.map(Arc::new) });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
@@ -667,6 +679,10 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
                     crate::caption::page_started(&_window);
                 }
             }
+            #[cfg(windows)]
+            if payload.event() == PageLoadEvent::Finished && page_mica.load(std::sync::atomic::Ordering::Acquire) {
+                crate::mica::mark(_window.as_ref());
+            }
         })
         .build();
     let window = match window {
@@ -678,6 +694,16 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
     };
     #[cfg(target_os = "macos")]
     crate::caption::install(&window)?;
+    #[cfg(windows)]
+    if transparent {
+        if crate::mica::install(&window) {
+            mica.store(true, std::sync::atomic::Ordering::Release);
+            crate::mica::mark(window.as_ref());
+        }
+        if visible {
+            window.show()?;
+        }
+    }
     Ok(window)
 }
 

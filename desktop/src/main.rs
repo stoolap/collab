@@ -5,6 +5,8 @@ mod caption;
 mod files;
 mod launch;
 mod lifecycle;
+#[cfg(any(windows, test))]
+mod mica;
 mod notices;
 mod projects;
 mod recent;
