@@ -15,6 +15,8 @@ use crate::recent;
 mod macos;
 #[cfg(target_os = "macos")]
 use macos::maximize;
+#[cfg(target_os = "macos")]
+pub use macos::watch_fullscreen_exit;
 
 /// A drag sends an event per step. Save once it has stopped for this long.
 const SETTLE: Duration = Duration::from_millis(300);

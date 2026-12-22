@@ -24,6 +24,8 @@ struct State {
     // Keep a claim until the runtime cleans up, independently of window destruction.
     windows: Vec<(PathBuf, String)>,
     hidden: HashSet<String>,
+    #[cfg(any(test, target_os = "macos"))]
+    leaving: Leaving,
     keepers: HashMap<String, Arc<Keeper>>,
     /// Each address that is on screen and its window's label.
     addresses: HashMap<Url, String>,
@@ -35,6 +37,42 @@ struct State {
     warned: bool,
     exit_code: Option<i32>,
 }
+
+/// The windows that hide when they are out of fullscreen. macOS keeps the empty
+/// Space of a window that hides in fullscreen.
+#[cfg(any(test, target_os = "macos"))]
+#[derive(Default)]
+struct Leaving {
+    turn: u64,
+    windows: HashMap<String, u64>,
+}
+
+#[cfg(any(test, target_os = "macos"))]
+impl Leaving {
+    /// Return no turn for a window that already waits.
+    fn begin(&mut self, label: &str) -> Option<u64> {
+        if self.windows.contains_key(label) {
+            return None;
+        }
+        self.turn += 1;
+        self.windows.insert(label.to_owned(), self.turn);
+        Some(self.turn)
+    }
+
+    /// The window is out of fullscreen, or the person wants it back. Return whether it waited.
+    fn end(&mut self, label: &str) -> bool {
+        self.windows.remove(label).is_some()
+    }
+
+    /// The limit of one wait passed. Return whether that wait is still open.
+    fn time_out(&mut self, label: &str, turn: u64) -> bool {
+        self.windows.get(label) == Some(&turn) && self.end(label)
+    }
+}
+
+/// The exit animation takes less than a second.
+#[cfg(target_os = "macos")]
+const FULLSCREEN_EXIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 pub enum HideWarning {
     Needed,
@@ -90,6 +128,14 @@ impl Projects {
         let lifecycle = Lifecycle::default();
         let keeper = paths.as_ref().ok().and_then(Option::as_ref).map(|paths| Keeper::new(paths.data.clone()));
         let window = transport::worker_window(app, &label, lifecycle.clone(), keeper.as_ref().and_then(|keeper| keeper.placement()))?;
+        #[cfg(target_os = "macos")]
+        {
+            let target = window.clone();
+            let watched = crate::placement::watch_fullscreen_exit(&window, move || target.state::<Self>().left_fullscreen(&target));
+            if let Err(error) = watched {
+                eprintln!("Could not watch the Collab project window's fullscreen: {error}");
+            }
+        }
         if let Some(keeper) = keeper {
             keeper.watch(&window);
             self.state().keepers.insert(label, keeper);
@@ -205,6 +251,8 @@ impl Projects {
             state.chooser = None;
         }
         state.hidden.remove(label);
+        #[cfg(any(test, target_os = "macos"))]
+        state.leaving.end(label);
         state.questions.remove(label);
         state.keepers.remove(label);
         state.addresses.retain(|_, address| address != label);
@@ -249,14 +297,74 @@ impl Projects {
     }
 
     pub fn hide(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        #[cfg(target_os = "macos")]
+        if self.leave_fullscreen(window)? {
+            return Ok(());
+        }
         self.save_place(window);
+        self.conceal(window)
+    }
+
+    fn conceal(&self, window: &WebviewWindow) -> tauri::Result<()> {
         window.hide()?;
         self.state().hidden.insert(window.label().to_owned());
         transport::suspend(window, true);
         Ok(())
     }
 
+    /// Return whether the window hides later, when it is out of fullscreen.
+    #[cfg(target_os = "macos")]
+    fn leave_fullscreen(&self, window: &WebviewWindow) -> tauri::Result<bool> {
+        let label = window.label();
+        if self.state().leaving.windows.contains_key(label) {
+            return Ok(true);
+        }
+        if !window.is_fullscreen()? {
+            return Ok(false);
+        }
+        let Some(turn) = self.state().leaving.begin(label) else { return Ok(true) };
+        let target = window.clone();
+        let started = std::thread::Builder::new().name("fullscreen-exit".into()).spawn(move || {
+            std::thread::sleep(FULLSCREEN_EXIT);
+            let window = target.clone();
+            let _ = target.run_on_main_thread(move || {
+                let projects = window.state::<Self>();
+                let open = projects.state().leaving.time_out(window.label(), turn);
+                // The window can still have the bounds of the screen, so its place is not saved.
+                if open && let Err(error) = projects.conceal(&window) {
+                    eprintln!("Could not hide the Collab project window: {error}");
+                }
+            });
+        });
+        if let Err(error) = started.map_err(tauri::Error::from).and_then(|_| window.set_fullscreen(false)) {
+            eprintln!("Could not take the Collab project window out of fullscreen: {error}");
+            self.state().leaving.end(label);
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn left_fullscreen(&self, window: &WebviewWindow) {
+        let waited = self.state().leaving.end(window.label());
+        if waited {
+            self.save_place(window);
+            if let Err(error) = self.conceal(window) {
+                eprintln!("Could not hide the Collab project window: {error}");
+            }
+        }
+    }
+
+    /// The person wants the window, so it does not hide after fullscreen.
+    fn keep_shown(&self, window: &WebviewWindow) {
+        #[cfg(any(test, target_os = "macos"))]
+        self.state().leaving.end(window.label());
+        #[cfg(not(any(test, target_os = "macos")))]
+        let _ = window;
+    }
+
     pub fn show_if_hidden(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        self.keep_shown(window);
         if self.state().hidden.remove(window.label()) {
             transport::suspend(window, false);
             window.show()?;
@@ -265,6 +373,7 @@ impl Projects {
     }
 
     pub fn focus(&self, window: &WebviewWindow) -> tauri::Result<()> {
+        self.keep_shown(window);
         transport::suspend(window, false);
         window.show()?;
         self.state().hidden.remove(window.label());
@@ -382,6 +491,23 @@ fn only_a_mac_folder_refusal_gets_files_and_folders_help() {
     assert_eq!(folder_error(path, denied(), false).to_string(), "raw denial");
     let missing = io::Error::new(io::ErrorKind::NotFound, "missing folder");
     assert_eq!(folder_error(path, missing, true).to_string(), "missing folder");
+}
+
+#[test]
+fn a_window_hides_once_after_fullscreen_or_after_the_limit() {
+    let mut leaving = Leaving::default();
+    let first = leaving.begin("project-1").unwrap();
+    assert_eq!(leaving.begin("project-1"), None, "a second close starts no second wait");
+    assert!(leaving.end("project-1"), "the exit ended");
+    assert!(!leaving.end("project-1") && !leaving.time_out("project-1", first), "it hides once");
+
+    let shown = leaving.begin("project-1").unwrap();
+    assert!(leaving.end("project-1"), "the person opened it again");
+    let late = leaving.begin("project-1").unwrap();
+    assert!(!leaving.time_out("project-1", shown), "the limit of an old wait does not end a new one");
+    assert!(!leaving.time_out("project-2", late));
+    assert!(leaving.time_out("project-1", late), "no exit came");
+    assert!(!leaving.end("project-1"), "a late exit does not hide it again");
 }
 
 #[cfg(test)]

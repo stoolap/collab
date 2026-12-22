@@ -6,8 +6,8 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use dispatch2::MainThreadBound;
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSWindow, NSWindowDidEndLiveResizeNotification, NSWindowWillStartLiveResizeNotification};
-use objc2_foundation::{NSNotification, NSNotificationCenter};
+use objc2_app_kit::{NSWindow, NSWindowDidEndLiveResizeNotification, NSWindowDidExitFullScreenNotification, NSWindowWillStartLiveResizeNotification};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSNotificationName};
 use tauri::{WebviewWindow, WindowEvent};
 
 /// Call on the main thread, and do not keep the result past the window.
@@ -31,15 +31,22 @@ pub fn maximize(window: &WebviewWindow) -> tauri::Result<()> {
 
 /// Call `changed` when a live resize starts and when it ends, until the window is destroyed.
 pub fn watch_live_resize(window: &WebviewWindow, changed: impl Fn() + 'static) -> tauri::Result<()> {
+    watch(window, unsafe { [NSWindowWillStartLiveResizeNotification, NSWindowDidEndLiveResizeNotification] }, changed)
+}
+
+/// Call `ended` each time the window is out of fullscreen, until it is destroyed.
+/// Tauri has no event for this, and its `is_fullscreen` is false before the animation starts.
+pub fn watch_fullscreen_exit(window: &WebviewWindow, ended: impl Fn() + 'static) -> tauri::Result<()> {
+    watch(window, unsafe { [NSWindowDidExitFullScreenNotification] }, ended)
+}
+
+fn watch<const N: usize>(window: &WebviewWindow, names: [&'static NSNotificationName; N], happened: impl Fn() + 'static) -> tauri::Result<()> {
     let main = MainThreadMarker::new().ok_or_else(|| tauri::Error::Anyhow(std::io::Error::other("The window place requires the main thread").into()))?;
     let native = native(window)?;
-    let block = RcBlock::new(move |_: NonNull<NSNotification>| changed());
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| happened());
     let center = NSNotificationCenter::defaultCenter();
-    // AppKit posts both on the main thread, and no queue moves them off it.
-    let observers = unsafe {
-        [NSWindowWillStartLiveResizeNotification, NSWindowDidEndLiveResizeNotification]
-            .map(|name| center.addObserverForName_object_queue_usingBlock(Some(name), Some(native), None, &block))
-    };
+    // AppKit posts these on the main thread, and no queue moves them off it.
+    let observers = unsafe { names.map(|name| center.addObserverForName_object_queue_usingBlock(Some(name), Some(native), None, &block)) };
     let observers = MainThreadBound::new(observers, main);
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed)
