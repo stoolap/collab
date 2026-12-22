@@ -377,13 +377,6 @@ fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'static str> 
 
 #[cfg(any(test, not(target_os = "linux")))]
 #[tauri::command]
-fn desktop_update_status(window: WebviewWindow) -> Result<crate::update::View, &'static str> {
-    recent_page(&window)?;
-    Ok(window.state::<crate::update::Updates>().view())
-}
-
-#[cfg(any(test, not(target_os = "linux")))]
-#[tauri::command]
 fn desktop_update(window: WebviewWindow, action: crate::update::Action) -> Result<(), String> {
     recent_page(&window)?;
     let app = window.app_handle().clone();
@@ -434,6 +427,8 @@ struct RecentList {
     version: &'static str,
     show_quit: bool,
     terminal_cli: Option<crate::terminal_cli::Notice>,
+    #[cfg(any(test, not(target_os = "linux")))]
+    update: Option<crate::update::View>,
 }
 
 #[tauri::command]
@@ -447,6 +442,8 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
     let recent = recent_page(&window)?;
     recent.updates().pending = false;
     let app = window.app_handle();
+    #[cfg(any(test, not(target_os = "linux")))]
+    let update = app.try_state::<crate::update::Updates>().map(|updates| updates.view());
     let projects = app.state::<projects::Projects>();
     let known = collab::platform::paths::collab_home().and_then(|home| recent::list(&home)).map_err(|error| error.to_string())?;
     let active = projects
@@ -460,7 +457,14 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
         .collect();
     let projects = recent.rows().refresh(known, active, collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
     let terminal_cli = app.state::<crate::terminal_cli::Seen>().0.get().cloned();
-    Ok(RecentList { projects, version: env!("CARGO_PKG_VERSION"), show_quit: !cfg!(target_os = "macos"), terminal_cli })
+    Ok(RecentList {
+        projects,
+        version: env!("CARGO_PKG_VERSION"),
+        show_quit: !cfg!(target_os = "macos"),
+        terminal_cli,
+        #[cfg(any(test, not(target_os = "linux")))]
+        update,
+    })
 }
 
 #[tauri::command]
@@ -597,8 +601,6 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             recent_stop,
             recent_remove,
             recent_pick,
-            #[cfg(any(test, not(target_os = "linux")))]
-            desktop_update_status,
             #[cfg(any(test, not(target_os = "linux")))]
             desktop_update,
             quit_app

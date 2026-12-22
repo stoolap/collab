@@ -7,8 +7,8 @@ use objc2::{AnyThread, DefinedClass, MainThreadMarker, define_class, msg_send};
 use objc2_app_kit::NSApplication;
 use objc2_foundation::{NSArray, NSBundle, NSError, NSObject, NSObjectProtocol, NSString, ns_string};
 use objc2_user_notifications::{
-    UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNUserNotificationCenter, UNUserNotificationCenterDelegate,
+    UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification, UNNotificationPresentationOptions, UNNotificationRequest,
+    UNNotificationResponse, UNNotificationSettings, UNUserNotificationCenter, UNUserNotificationCenterDelegate,
 };
 use tauri::{AppHandle, Manager};
 
@@ -65,12 +65,8 @@ impl Backend {
             if changes.show.is_empty() || !bundled() {
                 return;
             }
-            let delegate: Retained<Delegate> = unsafe { msg_send![super(Delegate::alloc().set_ivars(app.clone())), init] };
             let native = UNUserNotificationCenter::currentNotificationCenter();
-            native.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            native.removeAllPendingNotificationRequests();
-            native.removeAllDeliveredNotifications();
-            *center = Some(Center { _delegate: delegate, permission: Permission::Asking(changes.show) });
+            *center = Some(center_with(app, &native, Permission::Asking(changes.show)));
             drop(center);
             request_permission(app, &native);
             return;
@@ -100,9 +96,50 @@ impl Backend {
     }
 }
 
+fn center_with(app: &AppHandle, native: &UNUserNotificationCenter, permission: Permission) -> Center {
+    let delegate: Retained<Delegate> = unsafe { msg_send![super(Delegate::alloc().set_ivars(app.clone())), init] };
+    native.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    native.removeAllPendingNotificationRequests();
+    native.removeAllDeliveredNotifications();
+    Center { _delegate: delegate, permission }
+}
+
 fn bundled() -> bool {
     let bundle = NSBundle::mainBundle();
     bundle.bundleIdentifier().as_deref() == Some(ns_string!("com.stoolap.collab")) && bundle.bundleURL().pathExtension().as_deref() == Some(ns_string!("app"))
+}
+
+pub(super) fn update_ready(app: &AppHandle, version: &str) {
+    if !bundled() {
+        return;
+    }
+    let app = app.clone();
+    let version = version.to_owned();
+    let completion = RcBlock::new(move |settings: std::ptr::NonNull<UNNotificationSettings>| {
+        // The notification center supplies a live settings object for this callback.
+        let status = unsafe { settings.as_ref() }.authorizationStatus();
+        if !matches!(status, UNAuthorizationStatus::Authorized | UNAuthorizationStatus::Provisional) {
+            return;
+        }
+        let (handle, version) = (app.clone(), version.clone());
+        let _ = app.run_on_main_thread(move || {
+            let updates = handle.state::<crate::update::Updates>();
+            if !updates.ready_for(&version) {
+                return;
+            }
+            {
+                let state = handle.state::<Notifications>();
+                let mut center = state.macos.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let native = UNUserNotificationCenter::currentNotificationCenter();
+                let center = center.get_or_insert_with(|| center_with(&handle, &native, Permission::Allowed));
+                if matches!(center.permission, Permission::Denied) {
+                    center.permission = Permission::Allowed;
+                }
+            }
+            Notifications::show_update(&handle, &version);
+        });
+    });
+    UNUserNotificationCenter::currentNotificationCenter().getNotificationSettingsWithCompletionHandler(&completion);
 }
 
 fn request_permission(app: &AppHandle, native: &UNUserNotificationCenter) {
@@ -128,7 +165,9 @@ fn request_permission(app: &AppHandle, native: &UNUserNotificationCenter) {
 
 fn show(app: &AppHandle, native: &UNUserNotificationCenter, notices: Vec<Notice>) {
     for notice in notices {
-        if !Notifications::window(app, notice.id).is_some_and(|window| !window.is_focused().unwrap_or(true) || !window.is_visible().unwrap_or(true)) {
+        if !Notifications::is_update(app, notice.id)
+            && !Notifications::window(app, notice.id).is_some_and(|window| !window.is_focused().unwrap_or(true) || !window.is_visible().unwrap_or(true))
+        {
             continue;
         }
         let content = UNMutableNotificationContent::new();

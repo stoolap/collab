@@ -7,12 +7,14 @@ use std::time::Duration;
 use tauri::{AppHandle, Runtime};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+#[cfg(target_os = "macos")]
+pub mod menu;
 mod service;
 pub use service::Updates;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Status {
+pub(crate) enum Status {
     Disabled,
     Idle,
     Checking,

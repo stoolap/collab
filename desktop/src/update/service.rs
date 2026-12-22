@@ -43,6 +43,23 @@ impl Updates {
         self.state().flow.view()
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn ready_for(&self, version: &str) -> bool {
+        let state = self.state();
+        state.flow.status == Status::Ready && state.flow.version.as_deref() == Some(version)
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn show_fixture(app: &AppHandle, status: Status, version: &str) {
+        {
+            let updates = app.state::<Self>();
+            let mut state = updates.state();
+            state.flow.status = status;
+            state.flow.version = Some(version.into());
+        }
+        refresh(app);
+    }
+
     pub fn blocks_projects(&self) -> bool {
         let state = self.state();
         state.package.is_some() && state.running.is_none()
@@ -83,15 +100,28 @@ impl Updates {
                                 Err(())
                             }
                         };
-                        {
-                            let updates = app.state::<Self>();
-                            let mut state = updates.state();
-                            if state.flow.check == check {
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            let view = {
+                                let updates = handle.state::<Self>();
+                                let mut state = updates.state();
+                                if state.flow.check != check || state.flow.status != Status::Checking {
+                                    return;
+                                }
                                 state.check = None;
+                                state.flow.checked(check, result);
+                                state.flow.view()
+                            };
+                            #[cfg(not(target_os = "linux"))]
+                            if view.status == Status::Ready
+                                && let Some(version) = view.version.as_deref()
+                            {
+                                crate::notices::Notifications::update_ready(&handle, version);
                             }
-                            state.flow.checked(check, result);
-                        }
-                        transport::recent_changed(&app);
+                            #[cfg(target_os = "linux")]
+                            let _ = view;
+                            refresh(&handle);
+                        });
                     }));
                 }
             }
@@ -119,7 +149,7 @@ impl Updates {
             }
         }
         drop(state);
-        transport::recent_changed(app);
+        refresh(app);
     }
 
     fn install(app: &AppHandle, verified: Verified, exclusive: File) {
@@ -130,7 +160,7 @@ impl Updates {
         if installed {
             Self::relaunch(app);
         } else {
-            transport::recent_changed(app);
+            refresh(app);
         }
     }
 
@@ -139,11 +169,17 @@ impl Updates {
         if let Err(error) = relaunch_bundle() {
             eprintln!("Could not relaunch the updated Collab app: {error}");
             app.state::<Self>().state().flow.status = Status::RelaunchFailed;
-            transport::recent_changed(app);
+            refresh(app);
             return;
         }
         app.exit(0);
     }
+}
+
+fn refresh(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    super::menu::refresh(app);
+    transport::recent_changed(app);
 }
 
 impl State {

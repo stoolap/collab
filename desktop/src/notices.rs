@@ -60,6 +60,35 @@ impl Notifications {
         window.try_state::<Self>().map_or(0, |state| state.notices.lock().unwrap_or_else(PoisonError::into_inner).waiting(window.label(), generation))
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub fn update_ready(app: &AppHandle, version: &str) {
+        #[cfg(target_os = "macos")]
+        macos::update_ready(app, version);
+        #[cfg(windows)]
+        if app.state::<Self>().windows.session().is_some() {
+            Self::show_update(app, version);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn show_update(app: &AppHandle, version: &str) {
+        let projects = app.state::<Projects>();
+        if projects.quitting() {
+            return;
+        }
+        let state = app.state::<Self>();
+        let visible = projects.chooser(app).is_some_and(|window| window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false));
+        let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).update_ready(version, visible);
+        if !changes.show.is_empty() {
+            state.apply(app, changes);
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn is_update(app: &AppHandle, id: u64) -> bool {
+        app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).update == Some(id)
+    }
+
     pub fn retire(app: &AppHandle, label: &str) {
         if let Some(state) = app.try_state::<Self>() {
             let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).retire(label);
@@ -95,6 +124,11 @@ impl Notifications {
     }
 
     fn activate(app: &AppHandle, id: u64) {
+        #[cfg(not(target_os = "linux"))]
+        if Self::is_update(app, id) {
+            crate::show_project(app, Ok(None));
+            return;
+        }
         if let Some(window) = Self::window(app, id)
             && let Err(error) = app.state::<Projects>().focus(&window)
         {
@@ -130,6 +164,10 @@ impl Notifications {
 pub(super) struct Notices {
     next: u64,
     projects: HashMap<String, Project>,
+    #[cfg(any(test, not(target_os = "linux")))]
+    announced_updates: HashSet<String>,
+    #[cfg(any(test, not(target_os = "linux")))]
+    update: Option<u64>,
 }
 
 struct Project {
@@ -159,6 +197,20 @@ pub(super) struct Notice {
 }
 
 impl Notices {
+    #[cfg(any(test, not(target_os = "linux")))]
+    fn update_ready(&mut self, version: &str, chooser_visible: bool) -> Changes {
+        if chooser_visible || !self.announced_updates.insert(version.to_owned()) {
+            return Changes::default();
+        }
+        self.next += 1;
+        let id = self.next;
+        Changes {
+            show: vec![Notice { id, project: "Updates".into(), text: format!("Collab {version} is ready. Open Collab to review the update.") }],
+            close: self.update.replace(id).into_iter().collect(),
+            badge: None,
+        }
+    }
+
     fn waiting(&self, label: &str, generation: u64) -> usize {
         self.projects.get(label).filter(|project| project.generation == generation).map_or(0, |project| project.waiting.len())
     }
@@ -230,8 +282,10 @@ impl Notices {
 
     fn clear(&mut self) -> Changes {
         let badge = (self.total() != 0).then_some(0);
-        let close = self.projects.drain().flat_map(|(_, project)| project.waiting.into_iter().filter_map(|(_, id)| id).chain(project.finished)).collect();
-        Changes { show: Vec::new(), close, badge }
+        let close = self.projects.drain().flat_map(|(_, project)| project.waiting.into_iter().filter_map(|(_, id)| id).chain(project.finished));
+        #[cfg(any(test, not(target_os = "linux")))]
+        let close = close.chain(self.update.take());
+        Changes { show: Vec::new(), close: close.collect(), badge }
     }
 
     fn remove(&mut self, label: &str, changes: &mut Changes) {

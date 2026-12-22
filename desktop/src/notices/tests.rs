@@ -5,6 +5,23 @@ fn waiting(kind: WaitKind, key: i64) -> Waiting {
 }
 
 #[test]
+fn an_update_notifies_once_per_version_only_without_a_visible_chooser() {
+    let mut notices = Notices::default();
+    assert!(notices.update_ready("1.2.0", true).show.is_empty());
+    let first = notices.update_ready("1.2.0", false);
+    let id = first.show[0].id;
+    assert!(first.show[0].text.contains("1.2.0"));
+    assert_eq!(first.badge, None);
+    assert_eq!(notices.update, Some(id));
+    assert_eq!(notices.target(id), None);
+    assert!(notices.update_ready("1.2.0", false).show.is_empty());
+    let next = notices.update_ready("1.2.1", false);
+    assert_eq!(next.close, vec![id]);
+    assert_eq!(notices.clear().close, vec![next.show[0].id]);
+    assert_eq!(notices.update, None);
+}
+
+#[test]
 fn notices_follow_two_projects_without_replaying_focused_or_answered_items() {
     let mut notices = Notices::default();
     let permission = waiting(WaitKind::Permission, 1);

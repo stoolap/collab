@@ -72,6 +72,8 @@ fn main() -> tauri::Result<()> {
         .setup(move |app| {
             #[cfg(any(test, not(target_os = "linux")))]
             app.manage(update::Updates::new(package.take(), app.config()));
+            #[cfg(target_os = "macos")]
+            update::menu::setup(app.handle())?;
             let listener = set_up(app.handle(), owner)?;
             app.manage(lifecycle::find_search_path(app.handle())?);
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);

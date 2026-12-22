@@ -10,6 +10,9 @@ const stopDialog = document.getElementById("stop-dialog");
 const cliNotice = document.getElementById("terminal-cli");
 const cliHelp = document.getElementById("terminal-cli-help");
 const cliDetail = document.getElementById("terminal-cli-detail");
+const updateCard = document.getElementById("desktop-update");
+const updateDetail = document.getElementById("update-detail");
+const updateButtons = Array.from(updateCard.querySelectorAll("[data-update]"));
 const cliPreference = "collab.desktop.dismissed-cli";
 let cli;
 let dismissedCli;
@@ -89,8 +92,35 @@ function item({ id, name, path, state, waiting, can_stop }) {
   return li;
 }
 
+function renderUpdate(update) {
+  const active = document.activeElement;
+  updateCard.hidden = !update || update.status === "disabled";
+  if (updateCard.hidden) return;
+  const release = update.version ? `Collab ${update.version}` : "Collab";
+  const messages = {
+    idle: "Check whether a new version of Collab is available.",
+    checking: "Checking for and verifying an update…",
+    current: "Collab is up to date.",
+    ready: `${release} is ready to install.`,
+    waiting_for_projects: `Stop running projects before installing ${release}, then try again.`,
+    waiting_for_terminal: `Close terminal sessions using the packaged Collab CLI before installing ${release}, then try again.`,
+    cancelled: "Update cancelled. Nothing was installed.",
+    failed: update.version ? `Could not install ${release}. Check for an update to try again.` : "Could not check for an update. Try again.",
+    installing: `Installing ${release}…`,
+    relaunching: `Reopening ${release}…`,
+    relaunch_failed: `${release} was installed but could not reopen.`,
+  };
+  const message = messages[update.status];
+  if (updateDetail.textContent !== message) updateDetail.textContent = message;
+  for (const button of updateButtons) button.hidden = !update.actions.includes(button.dataset.update);
+  if (updateButtons.includes(active) && active.hidden) {
+    (updateButtons.find(button => !button.hidden) ?? open).focus();
+  }
+}
+
 async function refresh() {
-  const { projects, version, show_quit, terminal_cli } = await invoke("recent_list");
+  const { projects, version, show_quit, terminal_cli, update } = await invoke("recent_list");
+  renderUpdate(update);
   cli = terminal_cli;
   cliNotice.hidden = !cli || cli.resolved === dismissedCli;
   if (!cliNotice.hidden) {
@@ -138,6 +168,9 @@ open.prepend(icon.cloneNode(true));
 empty.querySelector(".project-tile").append(icon.cloneNode(true));
 open.addEventListener("click", () => act("recent_pick"));
 quit.addEventListener("click", () => act("quit_app"));
+for (const button of updateButtons) {
+  button.addEventListener("click", () => act("desktop_update", { action: button.dataset.update }));
+}
 stopDialog.addEventListener("close", () => {
   if (stopDialog.returnValue === "stop") void act("recent_stop", { id: stopDialog.dataset.id });
 });
