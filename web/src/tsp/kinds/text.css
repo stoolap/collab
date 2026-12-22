@@ -111,16 +111,17 @@
 .cb-md .sev.high { color: var(--cb-ink-error); }
 .cb-md .sev.medium { color: var(--cb-ink-warning); }
 .cb-md .sev.low { color: var(--cb-ink-success); }
-.cb-md .code { position: relative; background: var(--theme-inset-fill); border-radius: var(--theme-radius-small); }
+.cb-md .code { background: var(--theme-inset-fill); border-radius: var(--theme-radius-small); }
 .cb-md pre { padding: var(--theme-space-8) var(--theme-space-10); white-space: pre-wrap; font-size: var(--cb-md-code-size, var(--theme-code-size)); line-height: var(--cb-md-code-line, var(--theme-code-line)); }
-.cb-md .code-head { position: absolute; inset-block-start: 0; inset-inline-end: 0; opacity: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); padding: var(--theme-space-3) var(--theme-space-6); background: var(--theme-inset-fill); color: var(--cb-ink-muted); font: var(--theme-medium) var(--theme-detail-size)/var(--theme-detail-line) var(--cb-sans); }
+/* Reserve the control row even when it is hidden, so a hover cannot cover or move the code. */
+.cb-md .code-head { opacity: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); padding: var(--theme-space-3) var(--theme-space-6); user-select: none; color: var(--cb-ink-muted); font: var(--theme-medium) var(--theme-detail-size)/var(--theme-detail-line) var(--cb-sans); }
 .cb-md .code-head button { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .cb-md .code-head button:hover { color: var(--t1); }
 .cb-md .code:hover > .code-head, .cb-md .code:focus-within > .code-head, .cb-md .head-shown > .code-head, .cb-md .code-head:has(> .code-copy:is(.copied, .failed)) { opacity: 1; }
 .cb-md .code-head .code-copy.copied { color: var(--cb-ink-success); }
 .cb-md .code-head .code-copy.failed { color: var(--cb-ink-error); }
-.cb-md .head-shown > .code-head { position: static; border-bottom: 1px solid var(--theme-line); }
-@media (hover: none) { .cb-md .code-head { position: static; opacity: 1; border-bottom: 1px solid var(--theme-line); } }
+.cb-md .head-shown > .code-head { border-bottom: 1px solid var(--theme-line); }
+@media (hover: none) { .cb-md .code-head { opacity: 1; border-bottom: 1px solid var(--theme-line); } }
 .cb-md .callout { display: flex; gap: var(--theme-space-6); background: var(--card); border-inline-start: 2px solid var(--cb-c-accent); padding: var(--theme-space-6) var(--theme-space-10); }
 .cb-md .co-title { font-weight: var(--theme-semibold); }
 .cb-md .md-html { white-space: pre-wrap; }

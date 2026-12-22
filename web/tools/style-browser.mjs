@@ -220,12 +220,76 @@ async function verifyInteractionFills({ evaluate, send }, { harness }) {
   console.log("Chromium: status hover and press use 6% and 10%; work rows stay clear, and warnings and focus remain readable");
 }
 
+async function verifyFenceControls({ evaluate, send, shots, capture }, { harness }) {
+  const line = "$ printf 'one\\n'";
+  const records = readKind("md").filter(({ verb }) => verb === "o" || verb === "f").slice(0, 2);
+  records[0].body.mode = "inline";
+  const draw = (dark, code = line) => {
+    records[1].body.ops[0][4].c = [{ id: "fence", k: "md", p: { text: `\`\`\`sh\n${code}\n\`\`\`` } }];
+    return evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true })`);
+  };
+  const move = point => send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+  const mouse = (type, point) => send("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+  const size = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`window.fence = () => document.querySelector('.tsp-surface').shadowRoot;
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+      writeText: async text => { window.fenceClipboard = text; },
+    } });`);
+  try {
+    for (const width of [1100, 390]) {
+      await size(width);
+      for (const dark of [false, true]) {
+        await move({ x: width - 1, y: 699 });
+        await draw(dark);
+        const code = () => evaluate(`fence().querySelector('.code pre').getBoundingClientRect().toJSON()`);
+        const rest = await code();
+        const button = await evaluate(`centerOf('.code-copy')`);
+        await move(button);
+        assert.equal(await evaluate(`getComputedStyle(fence().querySelector('.code-head')).opacity`), "1");
+        assert.ok(await evaluate(`fence().querySelector('.code-head').getBoundingClientRect().bottom <= ${rest.top}`),
+          "the control row ends before the selectable code starts");
+        assert.deepEqual(await code(), rest, "hover does not move the code");
+        await evaluate(`window.fenceClipboard = null`);
+        await mouse("mousePressed", button);
+        await mouse("mouseReleased", button);
+        assert.equal(await evaluate(`fenceClipboard`), line);
+        if (shots) await capture(`fence-copy-${width}-${dark ? "dark" : "light"}`);
+      }
+    }
+    await move({ x: 389, y: 699 });
+    await draw(false);
+    await evaluate(`fence().querySelector('.cb-main-viewport').focus()`);
+    await harness("key", "Tab");
+    assert.equal(await evaluate(`fence().activeElement?.matches('.code-copy:focus-visible')`), true, "Tab reaches Copy");
+    assert.equal(await evaluate(`getComputedStyle(fence().querySelector('.code-head')).opacity`), "1");
+    await evaluate(`window.fenceClipboard = null`);
+    await harness("key", "Enter");
+    assert.equal(await evaluate(`fenceClipboard`), line);
+
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    const long = `${line} ${"argument ".repeat(10)}last`;
+    await draw(true, long);
+    assert.equal(await evaluate(`getComputedStyle(fence().querySelector('.code-head')).opacity`), "1");
+    await evaluate(`window.fenceClipboard = null`);
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [await evaluate(`centerOf('.code-copy')`)] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    assert.equal(await evaluate(`fenceClipboard`), long);
+    if (shots) await capture("fence-copy-390-touch-dark");
+  } finally {
+    await evaluate(`delete navigator.clipboard`);
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await size(1000);
+  }
+  console.log("Chromium: Markdown copy controls leave the code clear and work by mouse, keyboard and touch");
+}
+
 export async function verifyKindStyles(ctx, gestures) {
   const { evaluate, send, requests } = ctx;
   await verifyAccentFills(ctx, gestures);
   await verifyThoughtTitles(ctx, gestures);
   await verifyInteractionFills(ctx, gestures);
   await verifyTypography({ evaluate, send });
+  await verifyFenceControls(ctx, gestures);
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {
     const records = readKind("el");
