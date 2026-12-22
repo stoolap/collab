@@ -17,6 +17,12 @@
 .cb-ln.mk { box-shadow: inset var(--theme-space-2) 0 var(--tc, var(--accent)); }
 .cb-ln.mk:not([data-tone="accent"]) { background: color-mix(in srgb, var(--tc, var(--accent)) 13%, transparent); }
 .cb-ln.mk .cb-gut { color: var(--tc, var(--accent)); }
+.cb-ln.mk[data-tone="info"] .cb-gut,
+.cb-code[data-tone="success"] .cb-ln.mk[data-tone="accent"] .cb-gut { color: var(--theme-accent-on-tint); }
+.cb-ln.mk[data-tone="success"] .cb-gut { color: var(--theme-success-on-tint); }
+.cb-ln.mk[data-tone="warning"] .cb-gut { color: var(--theme-warning-on-tint); }
+.cb-ln.mk[data-tone="error"] .cb-gut { color: var(--theme-error-on-tint); }
+.cb-ln.mk[data-tone="user"] .cb-gut { color: var(--theme-purple-on-tint); }
 /* Code in the success tone is added lines: a diff's green ground and + mark. */
 .cb-code[data-tone="success"] .cb-ln { background: color-mix(in srgb, var(--tc) 12%, transparent); }
 .cb-code[data-tone="success"] .cb-ln::after { content: "+"; order: 1; color: var(--theme-success-on-tint); user-select: none; }
