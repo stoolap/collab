@@ -629,4 +629,4 @@ pub fn find_search_path(app: &tauri::AppHandle) -> io::Result<Search> {
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 #[cfg(test)]
-mod unit_tests;
+pub(crate) mod unit_tests;

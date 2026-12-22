@@ -64,8 +64,15 @@ fn only_a_running_command_s_session_gets_a_question() {
         let got = s.spawn(|| ask(Some(pid)));
         let question = asked.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!((question.shell, question.prompt.as_str()), (pid, "Pass"));
+        assert!(!question.confirm);
         question.answer.send("fake".into()).unwrap();
         assert_eq!(got.join().unwrap(), Ok("fake".into()));
+        for wrong in [&b"4 other\n"[..], b"4 confirm more\n", b"5000\n", b"\n"] {
+            assert_eq!(askpass.ask(wrong, &b"Pass"[..], Some(pid), || false), Err(OLD_COLLAB));
+        }
+        let got = s.spawn(|| askpass.ask(b"4 confirm\n", &b"Sure"[..], Some(pid), || false));
+        assert!(asked.recv_timeout(Duration::from_secs(5)).unwrap().confirm);
+        assert_eq!(got.join().unwrap(), Err(NO_ANSWER));
 
         // A dropped question, its command's end and collab's end are a no.
         let got = s.spawn(|| ask(Some(pid)));

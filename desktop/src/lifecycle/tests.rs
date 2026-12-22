@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use super::unit_tests::until;
+use super::unit_tests::{build_cli, until};
 use super::*;
 
 #[path = "address_cases.rs"]
@@ -23,15 +23,6 @@ mod start_button_cases;
 mod terminal_cli_cases;
 #[path = "update_cases.rs"]
 mod update_cases;
-
-fn build_cli() -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let target = std::env::current_dir().unwrap().join(target);
-    let status = Command::new(env!("CARGO")).current_dir(root).args(["build", "--locked", "--bin", "collab", "--target-dir"]).arg(&target).status().unwrap();
-    assert!(status.success(), "could not build the CLI for the desktop tests: {status}");
-    target.join("debug").join(format!("collab{}", std::env::consts::EXE_SUFFIX)).canonicalize().expect("Cargo did not build the CLI")
-}
 
 #[test]
 fn the_shell_centers_status_and_wraps_long_errors() {

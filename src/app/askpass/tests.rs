@@ -16,7 +16,7 @@ fn fake_program() {
     let Some(times) = std::env::var("ASK").ok().and_then(|n| n.parse::<u32>().ok()) else { return };
     let socket = std::env::var_os("COLLAB_ASKPASS_SOCKET").unwrap();
     for _ in 0..times {
-        match askpass::request(std::path::Path::new(&socket), "[fake] password:") {
+        match askpass::request(std::path::Path::new(&socket), "[fake] password:", false) {
             Ok(answer) if answer == b"right" => return println!("got right"),
             Ok(_) => println!("got wrong"),
             Err(e) => return println!("got none: {e}"),

@@ -14,6 +14,9 @@ mod notices;
 mod placement;
 mod projects;
 mod recent;
+#[cfg(unix)]
+#[cfg_attr(not(test), expect(dead_code, reason = "the start screen's dialog, #3279, is its caller"))]
+mod ssh;
 mod terminal_cli;
 #[cfg(target_os = "macos")]
 mod terminate;
@@ -28,6 +31,16 @@ use std::sync::{Arc, Mutex, PoisonError};
 use tauri::{AppHandle, Manager, RunEvent, WindowEvent};
 
 fn main() -> tauri::Result<()> {
+    #[cfg(unix)]
+    {
+        use collab::runtime::askpass;
+        let mut args = std::env::args_os();
+        if askpass::is_helper(args.next().as_deref()) {
+            let prompt = args.next().unwrap_or_default();
+            let answered = askpass::helper(&prompt.to_string_lossy(), true);
+            std::process::exit(i32::from(answered != std::process::ExitCode::SUCCESS));
+        }
+    }
     #[cfg(windows)]
     if let Some(click) = launch::NoticeClick::argument(std::env::args_os().skip(1)) {
         if let Some(click) = click {
@@ -81,6 +94,8 @@ fn main() -> tauri::Result<()> {
             #[cfg(target_os = "macos")]
             update::menu::setup(app.handle())?;
             let listener = set_up(app.handle(), owner)?;
+            #[cfg(unix)]
+            app.manage(ssh::Hosts::new()?);
             app.manage(lifecycle::find_search_path(app.handle())?);
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())
@@ -97,6 +112,8 @@ fn main() -> tauri::Result<()> {
         RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
             notices::Notifications::retire(app, &label);
             app.state::<projects::Projects>().destroyed(&label);
+            #[cfg(unix)]
+            app.state::<ssh::Hosts>().closed(&label);
         }
         RunEvent::ExitRequested { code, api, .. } => {
             #[cfg(any(test, not(target_os = "linux")))]
@@ -114,6 +131,8 @@ fn main() -> tauri::Result<()> {
             app.state::<update::Updates>().stop();
             app.state::<collab::platform::search_path::Search>().stop();
             app.state::<terminal_cli::Terminal>().stop();
+            #[cfg(unix)]
+            app.state::<ssh::Hosts>().stop();
             notices::Notifications::stop(app);
         }
         #[cfg(target_os = "macos")]

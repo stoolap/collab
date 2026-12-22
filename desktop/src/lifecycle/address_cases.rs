@@ -3,6 +3,48 @@ use std::net::TcpListener;
 
 use super::*;
 use crate::notices::Notifications;
+use crate::ssh::{Hosts, tests::Server};
+
+const REMOTE_PAGE: &str = "<!doctype html><title>over-ssh</title><p id=remote>A group's own page";
+
+#[test]
+fn ssh_ends_with_its_window() {
+    run_ssh("lifecycle::tests::address_cases::ssh_ends_with_its_window", |app, start| {
+        let Some(server) = Server::start("sh", "") else { return app.exit(0) };
+        let window = remote_window(app, start, &server);
+        server.ends(|| window.close().unwrap());
+        app.exit(0);
+    });
+}
+
+#[test]
+fn ssh_ends_with_quit() {
+    run_ssh("lifecycle::tests::address_cases::ssh_ends_with_quit", |app, start| {
+        let Some(server) = Server::start("sh", "") else { return app.exit(0) };
+        remote_window(app, start, &server);
+        server.ends(|| app.exit(0));
+    });
+}
+
+fn run_ssh(test: &str, case: fn(&tauri::AppHandle, &WebviewWindow)) {
+    if std::env::var_os("COLLAB_DESKTOP_TEST_DIR").is_none() {
+        // SAFETY: nextest runs each test in its own process, and this one has no other thread yet.
+        unsafe { std::env::set_var("COLLAB_DESKTOP_TEST_CLI", build_cli()) };
+    }
+    run(test, 0, case);
+}
+
+/// The group's page in a window of its own, through a real `ssh`.
+fn remote_window(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) -> WebviewWindow {
+    page_shows(start, "address-start", LISTED);
+    let hosts = server.hosts();
+    let connection = server.opened(&hosts, REMOTE_PAGE);
+    enter(start, &connection.origin());
+    let window = opened(app);
+    hosts.hold(window.label(), connection);
+    app.manage(hosts);
+    window
+}
 
 #[test]
 fn an_address_window_shows_only_its_own_site_and_stops_nothing() {
@@ -44,7 +86,17 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWin
     let (send, result) = channel();
     let code = app.run_return(move |app, event| match event {
         tauri::RunEvent::ExitRequested { code, api, .. } => app.state::<Projects>().exit_requested(app, code, &api),
-        tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => app.state::<Projects>().destroyed(&label),
+        tauri::RunEvent::WindowEvent { label, event: WindowEvent::Destroyed, .. } => {
+            app.state::<Projects>().destroyed(&label);
+            if let Some(hosts) = app.try_state::<Hosts>() {
+                hosts.closed(&label);
+            }
+        }
+        tauri::RunEvent::Exit => {
+            if let Some(hosts) = app.try_state::<Hosts>() {
+                hosts.stop();
+            }
+        }
         tauri::RunEvent::Ready => {
             let start = app.state::<Projects>().chooser(app).unwrap();
             let (app, send) = (app.clone(), send.clone());

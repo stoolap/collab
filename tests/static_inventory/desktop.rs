@@ -7,6 +7,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("app::StatusEvent", "project status and task records"),
     ("app::WaitKind", "notification category"),
     ("app::Waiting", "notification contents"),
+    ("platform::ipc::bind", "socket of the ssh password helper"),
     ("platform::ipc::desktop", "single desktop instance and launch forwarding"),
     ("platform::ipc::project", "worker pipe and records"),
     ("platform::package", "package use and installation exclusion"),
@@ -14,7 +15,8 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::proc", "worker supervision and Windows UI job"),
     ("platform::search_path", "desktop tool search and child PATH"),
     ("platform::terminal_command", "the terminal's link to the packaged CLI"),
-    ("text::plain", "text of a remote page in a notification"),
+    ("runtime::askpass", "password questions of the app's ssh"),
+    ("text::plain", "text of a remote page or host"),
     ("web::FileOperation", "file operation sent to the worker"),
     ("web::address", "address forms the Web server accepts"),
 ];

@@ -4,6 +4,21 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
+#[cfg(unix)]
+pub(crate) fn build_cli() -> PathBuf {
+    // A window test's own process has another home, where cargo finds no toolchain.
+    if let Some(cli) = std::env::var_os("COLLAB_DESKTOP_TEST_CLI") {
+        return cli.into();
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    let target = std::env::current_dir().unwrap().join(target);
+    let mut build = std::process::Command::new(env!("CARGO"));
+    let status = build.current_dir(root).args(["build", "--locked", "--bin", "collab", "--target-dir"]).arg(&target).status().unwrap();
+    assert!(status.success(), "could not build the CLI for the desktop tests: {status}");
+    target.join("debug/collab").canonicalize().expect("Cargo did not build the CLI")
+}
+
 #[test]
 fn packaged_cli_uses_platform_specific_candidates() {
     let dir = tempfile::tempdir().unwrap();

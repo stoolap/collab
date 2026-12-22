@@ -5,6 +5,8 @@
 //! process asks: only one in the session of a running `$` command gets a
 //! question, so a member's command gets none. The answer goes from the
 //! person's screen through memory to the helper's output, and nowhere else.
+//! Collab Desktop asks in the same way for the `ssh` of its connections, on
+//! a socket of its own and with its own binary as the helper.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, Read, Write};
@@ -21,8 +23,13 @@ use crate::text::plain;
 /// The helper's file name, which selects this mode of the binary: the
 /// programs give it nothing but the prompt.
 pub const HELPER: &str = "collab-askpass";
-/// The first line of the helper's request: this and the prompt's length.
+/// The first line of the helper's request: this and the prompt's length,
+/// then ` confirm` if ssh said that it wants only a yes or a no.
 pub(crate) const HELLO: &[u8] = b"collab-askpass ";
+const CONFIRM: &str = "confirm";
+const HELLO_BYTES: u64 = 64;
+/// How long a connection of the desktop's socket has to say its first line.
+const HELLO_WAIT: Duration = Duration::from_secs(5);
 const ANSWER: &[u8] = b"answer\n";
 /// The helper's variable for the project's socket.
 const SOCKET: &str = "COLLAB_ASKPASS_SOCKET";
@@ -37,19 +44,21 @@ const NO_ANSWER: &str = "No password was given in Collab.";
 const OLD_COLLAB: &str = "The running Collab is older than this program and cannot ask for a password. Restart Collab, then try again.";
 
 /// One question for the person. A dropped `answer` tells the program no.
-pub(crate) struct Question {
+pub struct Question {
     /// The `$` command, by its process.
     pub shell: u32,
     pub caller: Option<Caller>,
     /// The program's own text, with no control character.
     pub prompt: String,
+    /// ssh wants only a yes or a no. Only the desktop's helper says so.
+    pub confirm: bool,
     pub answer: mpsc::Sender<String>,
 }
 
 type Ask = Arc<dyn Fn(Question) + Send + Sync>;
 
 #[derive(Default)]
-pub(crate) struct Askpass(Mutex<State>);
+pub struct Askpass(Mutex<State>);
 
 #[derive(Default)]
 struct State {
@@ -100,10 +109,22 @@ impl Askpass {
         Ok((shell, ask, Waiting(self)))
     }
 
-    /// Serves one helper whose first line had `length` after `HELLO`.
-    pub fn serve(&self, length: &[u8], reader: impl BufRead, mut stream: Stream, stopping: impl Fn() -> bool) -> io::Result<()> {
+    /// Serves one connection of a socket that only helpers use.
+    pub fn serve_helper(&self, stream: Stream, stopping: impl Fn() -> bool) -> io::Result<()> {
+        ipc::read_timeout(&stream, Some(HELLO_WAIT))?;
+        let mut reader = io::BufReader::new(ipc::clone(&stream)?);
+        let mut line = Vec::new();
+        reader.by_ref().take(HELLO_BYTES).read_until(b'\n', &mut line)?;
+        match line.strip_prefix(HELLO) {
+            Some(request) => self.serve(request, reader, stream, stopping),
+            None => Ok(()),
+        }
+    }
+
+    /// Serves one helper whose first line had `request` after `HELLO`.
+    pub(crate) fn serve(&self, request: &[u8], reader: impl BufRead, mut stream: Stream, stopping: impl Fn() -> bool) -> io::Result<()> {
         let caller = ipc::peer_pid(&stream);
-        match self.ask(length, reader, caller, stopping) {
+        match self.ask(request, reader, caller, stopping) {
             Ok(answer) => {
                 stream.write_all(ANSWER)?;
                 stream.write_all(answer.as_bytes())
@@ -112,13 +133,18 @@ impl Askpass {
         }
     }
 
-    fn ask(&self, length: &[u8], reader: impl BufRead, helper: Option<u32>, stopping: impl Fn() -> bool) -> Result<String, &'static str> {
+    fn ask(&self, request: &[u8], reader: impl BufRead, helper: Option<u32>, stopping: impl Fn() -> bool) -> Result<String, &'static str> {
         let (shell, ask, _waiting) = self.admit(helper.and_then(proc::session_of))?;
-        let length = std::str::from_utf8(length).ok().and_then(|n| n.trim_end().parse::<usize>().ok()).filter(|&n| n <= PROMPT_BYTES).ok_or(OLD_COLLAB)?;
+        let request = std::str::from_utf8(request).map_err(|_| OLD_COLLAB)?.trim_end();
+        let (length, confirm) = match request.split_once(' ') {
+            Some((length, CONFIRM)) => (length, true),
+            _ => (request, false),
+        };
+        let length = length.parse::<usize>().ok().filter(|&n| n <= PROMPT_BYTES).ok_or(OLD_COLLAB)?;
         let mut prompt = Vec::with_capacity(length);
         reader.take(length as u64).read_to_end(&mut prompt).map_err(|_| NO_ANSWER)?;
         let (answer, answered) = mpsc::channel();
-        ask(Question { shell, caller: helper.and_then(proc::caller_of), prompt: plain(&String::from_utf8_lossy(&prompt), PROMPT_CHARS), answer });
+        ask(Question { shell, caller: helper.and_then(proc::caller_of), prompt: plain(&String::from_utf8_lossy(&prompt), PROMPT_CHARS), confirm, answer });
         loop {
             match answered.recv_timeout(Duration::from_millis(200)) {
                 Ok(answer) => return Ok(answer),
@@ -130,7 +156,7 @@ impl Askpass {
 }
 
 /// Lets `command`'s programs start the helper, kept in `data`.
-pub(crate) fn offer(command: &mut Command, data: &Path, socket: &Path, program: &Path) -> io::Result<()> {
+pub fn offer(command: &mut Command, data: &Path, socket: &Path, program: &Path) -> io::Result<()> {
     command.env(SOCKET, socket);
     command_shell::askpass(command, &data.join(HELPER), program)
 }
@@ -140,14 +166,17 @@ pub fn is_helper(program: Option<&std::ffi::OsStr>) -> bool {
     program.is_some_and(|program| Path::new(program).file_name().is_some_and(|name| name == HELPER))
 }
 
-/// The helper: the prompt is its argument, the answer its output.
-pub fn helper(prompt: &str) -> ExitCode {
-    // ssh only tells something, or asks for a yes with no text: collab does neither.
-    if std::env::var_os("SSH_ASKPASS_PROMPT").is_some_and(|hint| !hint.is_empty()) {
+/// The helper: the prompt is its argument, the answer its output. `confirms`
+/// when its collab can ask for a yes or a no.
+pub fn helper(prompt: &str, confirms: bool) -> ExitCode {
+    let hint = std::env::var_os("SSH_ASKPASS_PROMPT").filter(|hint| !hint.is_empty());
+    let confirm = hint.as_ref().is_some_and(|hint| hint == CONFIRM);
+    // With another hint, ssh only tells something and reads no answer.
+    if hint.is_some() && !(confirms && confirm) {
         return ExitCode::FAILURE;
     }
     let answer = match std::env::var_os(SOCKET) {
-        Some(socket) => request(Path::new(&socket), prompt),
+        Some(socket) => request(Path::new(&socket), prompt, confirm),
         None => Err(io::Error::other(NOT_YOURS)),
     };
     let written = answer.and_then(|mut answer| {
@@ -163,11 +192,12 @@ pub fn helper(prompt: &str) -> ExitCode {
     }
 }
 
-pub(crate) fn request(socket: &Path, prompt: &str) -> io::Result<Vec<u8>> {
+pub(crate) fn request(socket: &Path, prompt: &str, confirm: bool) -> io::Result<Vec<u8>> {
     let mut stream = ipc::connect(socket).map_err(|e| io::Error::new(e.kind(), format!("Collab does not answer: {e}")))?;
     let prompt = &prompt[..prompt.floor_char_boundary(PROMPT_BYTES)];
     stream.write_all(HELLO)?;
-    stream.write_all(format!("{}\n{prompt}", prompt.len()).as_bytes())?;
+    let hint = if confirm { format!(" {CONFIRM}") } else { String::new() };
+    stream.write_all(format!("{}{hint}\n{prompt}", prompt.len()).as_bytes())?;
     let mut reply = Vec::new();
     // An older collab closes with the prompt unread, which can be a reset.
     let _ = stream.read_to_end(&mut reply);
