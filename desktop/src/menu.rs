@@ -1,10 +1,11 @@
 //! The macOS menu bar. Predefined items keep their AppKit actions.
 
 use tauri::AppHandle;
-use tauri::menu::{AboutMetadata, MenuBuilder, MenuItem, SubmenuBuilder, WINDOW_SUBMENU_ID};
+use tauri::menu::{AboutMetadata, HELP_SUBMENU_ID, MenuBuilder, MenuItem, SubmenuBuilder, WINDOW_SUBMENU_ID};
 
 const PROJECTS: &str = "collab-menu-projects";
-const HELP: &str = "collab-help-menu";
+const HELP: &str = "collab-menu-help";
+const RELEASES: &str = "collab-menu-releases";
 
 pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
     let package = app.package_info();
@@ -42,11 +43,20 @@ pub(crate) fn setup(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .bring_all_to_front()
         .build()?;
-    let help = SubmenuBuilder::with_id(app, HELP, "Help").build()?;
+    let documentation = MenuItem::with_id(app, HELP, "Collab Help", true, Some("CmdOrCtrl+Shift+/"))?;
+    let releases = MenuItem::with_id(app, RELEASES, "What's New in Collab?", true, None::<&str>)?;
+    // Tauri registers this ID with AppKit so the menu has a command search field.
+    let help = SubmenuBuilder::with_id(app, HELP_SUBMENU_ID, "Help").item(&documentation).separator().item(&releases).build()?;
     app.set_menu(MenuBuilder::new(app).items(&[&application, &file, &edit, &view, &window, &help]).build()?)?;
     app.on_menu_event(|app, event| {
-        if event.id().as_ref() == PROJECTS {
-            crate::show_project(app, Ok(None));
+        let result = match event.id().as_ref() {
+            PROJECTS => return crate::show_project(app, Ok(None)),
+            HELP => crate::files::collab_help(),
+            RELEASES => crate::files::collab_releases(),
+            _ => return,
+        };
+        if let Err(error) = result {
+            eprintln!("Could not open Collab Help in the browser: {error}");
         }
     });
     Ok(())

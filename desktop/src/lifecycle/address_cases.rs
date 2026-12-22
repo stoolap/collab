@@ -170,7 +170,17 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     crate::switcher::raise(app, window.label()).unwrap();
     until(|| window.is_visible().unwrap());
     let ssh = ["ssh_connect", "ssh_answer", "ssh_open", "ssh_cancel", "ssh_remove"];
-    let others = ["recent_list", "address_open", "address_cancel", "address_remove", "terminal_command", "quit_app", "plugin:window|set_title"];
+    let others = [
+        "recent_list",
+        "address_open",
+        "address_cancel",
+        "address_remove",
+        "terminal_command",
+        "quit_app",
+        "start_help",
+        "start_releases",
+        "plugin:window|set_title",
+    ];
     for command in others.into_iter().chain(ssh) {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
         window

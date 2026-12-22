@@ -6,6 +6,7 @@ const error = document.getElementById("projects-error");
 const open = document.querySelector(".open-folder");
 const icon = document.getElementById("folder-icon").content;
 const quit = document.getElementById("quit-collab");
+const help = document.getElementById("start-help");
 const stopDialog = document.getElementById("stop-dialog");
 const addressDialog = document.getElementById("address-dialog");
 const addressForm = addressDialog.querySelector("form");
@@ -216,13 +217,14 @@ function renderCli() {
 }
 
 async function refresh() {
-  const { projects, addresses, ssh: hosts, version,show_quit, terminal_cli, update } = await invoke("recent_list");
+  const { projects, addresses, ssh: hosts, version, show_quit, show_help, terminal_cli, update } = await invoke("recent_list");
   renderUpdate(update);
   cli = terminal_cli;
   renderCli();
   rows.replaceChildren(...projects.map(item));
   document.getElementById("app-version").textContent = `v${version}`;
   quit.hidden = !show_quit;
+  help.hidden = !show_help;
   rows.hidden = projects.length === 0;
   empty.hidden = !rows.hidden;
   count.hidden = rows.hidden;
@@ -269,6 +271,8 @@ open.prepend(icon.cloneNode(true));
 empty.querySelector(".project-tile").append(icon.cloneNode(true));
 open.addEventListener("click", () => act("recent_pick"));
 quit.addEventListener("click", () => act("quit_app"));
+document.getElementById("open-help").addEventListener("click", () => act("start_help"));
+document.getElementById("open-releases").addEventListener("click", () => act("start_releases"));
 for (const button of updateButtons) {
   button.addEventListener("click", () => act("desktop_update", { action: button.dataset.update }));
 }

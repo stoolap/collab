@@ -147,6 +147,17 @@ pub(crate) fn open_external(window: WebviewWindow, id: u64, url: &str) -> Result
     browse(url)
 }
 
+const COLLAB_HELP: &str = "https://github.com/stoolap/collab#readme";
+const COLLAB_RELEASES: &str = "https://github.com/stoolap/collab/releases";
+
+pub(crate) fn collab_help() -> Result<(), String> {
+    browse(COLLAB_HELP)
+}
+
+pub(crate) fn collab_releases() -> Result<(), String> {
+    browse(COLLAB_RELEASES)
+}
+
 pub(crate) fn browse(url: &str) -> Result<(), String> {
     let url = Url::parse(url).map_err(|_| "Invalid link")?;
     if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {

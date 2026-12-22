@@ -447,6 +447,20 @@ pub(crate) fn recent_page(window: &WebviewWindow) -> Result<Arc<RecentPage>, &'s
     page(window, "/projects.html")?.recent.clone().ok_or("Command requires the Collab start window")
 }
 
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn start_help(window: WebviewWindow) -> Result<(), String> {
+    recent_page(&window)?;
+    files::collab_help()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+fn start_releases(window: WebviewWindow) -> Result<(), String> {
+    recent_page(&window)?;
+    files::collab_releases()
+}
+
 #[cfg(any(test, not(target_os = "linux")))]
 #[tauri::command]
 fn desktop_update(window: WebviewWindow, action: crate::update::Action) -> Result<(), String> {
@@ -518,6 +532,7 @@ struct RecentList {
     ssh: crate::remote::List,
     version: &'static str,
     show_quit: bool,
+    show_help: bool,
     terminal_cli: Option<crate::terminal_cli::Card>,
     #[cfg(any(test, not(target_os = "linux")))]
     update: Option<crate::update::View>,
@@ -551,6 +566,7 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
         ssh: crate::remote::list(app),
         version: env!("CARGO_PKG_VERSION"),
         show_quit: !cfg!(target_os = "macos"),
+        show_help: !cfg!(target_os = "macos"),
         terminal_cli,
         #[cfg(any(test, not(target_os = "linux")))]
         update,
@@ -717,6 +733,10 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             recent_remove,
             recent_pick,
             terminal_command,
+            #[cfg(not(target_os = "macos"))]
+            start_help,
+            #[cfg(not(target_os = "macos"))]
+            start_releases,
             #[cfg(target_os = "macos")]
             macos_rail,
             #[cfg(target_os = "macos")]

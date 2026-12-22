@@ -31,7 +31,7 @@ window.checks = {
     },
     fill() {
         const own = getComputedStyle(this.button), row = getComputedStyle(this.button.parentElement);
-        return [own.backgroundColor, own.backgroundImage, own.textDecorationLine, this.button.matches('.project-row') && row.backgroundColor].join();
+        return [own.color, own.backgroundColor, own.backgroundImage, own.textDecorationLine, this.button.matches('.project-row') && row.backgroundColor].join();
     },
     hovered() { return this.button.matches(':hover') && this.fill() !== this.rest && getComputedStyle(this.button).textDecorationLine === 'none'; },
     left() { return !this.button.matches(':hover') && this.fill() === this.rest; },
@@ -72,13 +72,52 @@ fn buttons_case(app: &tauri::AppHandle, start: &WebviewWindow) {
                 page_shows(start, &format!("ringed-{name}"), "checks.ringed()");
             }
         }
-        assert_eq!(seen, 24, "the page has other buttons than this test knows");
+        assert_eq!(seen, 26, "the page has other buttons than this test knows");
     }
     // A disabled button stays as it is.
     start.eval("document.getElementById('address-open').disabled = true").unwrap();
     let (x, y) = pick(start, 1, 1).unwrap();
     point(start, x, y);
     page_shows(start, "disabled", "checks.button.id === 'address-open' && checks.button.matches(':hover') && checks.fill() === checks.rest");
+    app.exit(0);
+}
+
+#[test]
+fn start_help_opens_only_the_two_fixed_addresses_after_a_click() {
+    if let Some(dir) = std::env::var_os("COLLAB_DESKTOP_TEST_DIR") {
+        let dir = PathBuf::from(dir);
+        file_cases::fake_browser(&dir, &dir.join("home"));
+    }
+    address_cases::run("lifecycle::tests::start_button_cases::start_help_opens_only_the_two_fixed_addresses_after_a_click", 0, help_case);
+}
+
+fn help_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    let result = PathBuf::from(std::env::var_os("COLLAB_DESKTOP_TEST_DIR").unwrap()).join("opened-url");
+    let visible = "!document.getElementById('start-help').hidden";
+    page_shows(start, "help-ready", visible);
+    assert!(!result.exists(), "the start page opened a browser before a click");
+    if std::env::var("COLLAB_DESKTOP_SHOT_THEME").as_deref() == Ok("dark") {
+        start.eval("for (let i = 0; i < 3 && !collabTheme.snapshot().dark; i++) collabTheme.advance()").unwrap();
+        page_shows(start, "help-dark", "collabTheme.snapshot().dark");
+    }
+    start.eval("document.getElementById('start-help').scrollIntoView({block: 'end'})").unwrap();
+    screenshot(start, "start-footer-help", visible);
+    start.eval("document.getElementById('open-help').focus({focusVisible: true})").unwrap();
+    screenshot(start, "start-footer-help-focus", "document.getElementById('open-help').matches(':focus-visible')");
+    for (id, url) in [("open-help", "https://github.com/stoolap/collab#readme"), ("open-releases", "https://github.com/stoolap/collab/releases")] {
+        start.eval(format!("document.getElementById('{id}').click()")).unwrap();
+        until(|| fs::read_to_string(&result).is_ok_and(|opened| opened.trim_end() == url));
+        fs::remove_file(&result).unwrap();
+        page_shows(start, id, "!busy && document.getElementById('projects-error').hidden");
+    }
+    // The registered browser can no longer start. Report that in the existing page.
+    fs::remove_file(result.with_file_name("browser-fixture")).unwrap();
+    let windows = app.webview_windows().len();
+    start.eval("document.getElementById('open-help').click()").unwrap();
+    page_shows(start, "help-browser-error", "!busy && !error.hidden && error.textContent.length > 0");
+    assert!(!result.exists());
+    assert_eq!(app.webview_windows().len(), windows);
+    assert_eq!(start.url().unwrap().path(), "/projects.html");
     app.exit(0);
 }
 

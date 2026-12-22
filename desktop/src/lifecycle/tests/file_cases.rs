@@ -67,8 +67,13 @@ pub(super) fn exercise(window: &WebviewWindow, paths: &Paths, dir: &Path) {
         let unsafe = false;
         try { await window.__TAURI_INTERNALS__.invoke('open_external', {id: pageId, url: 'file:///etc/hosts'}); unsafe = true; } catch (_) {}
         check(!unsafe, 'external protocol refused');
+        for (const command of ['start_help', 'start_releases']) {
+            const result = await window.__TAURI_INTERNALS__.invoke(command).then(() => '', String);
+            check(result === 'Command requires its local Collab page', command + ' refused in a project');
+        }
     "#,
     );
+    assert!(!dir.join("opened-url").exists());
     assert_eq!(fs::read_to_string(&text).unwrap(), "after");
     window
         .eval(format!(

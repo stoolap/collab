@@ -250,6 +250,22 @@ body:has(.projects) {
   color: var(--theme-text);
   background-color: var(--theme-inline-code-fill);
 }
+#start-help:not([hidden]) {
+  display: flex;
+  gap: var(--theme-space-16);
+  margin-top: var(--theme-space-20);
+}
+#start-help button {
+  padding: 0;
+  border: 0;
+  color: var(--theme-muted);
+  background: transparent;
+  font-size: var(--theme-detail-size);
+}
+.projects #start-help button:hover {
+  color: var(--theme-text);
+  background-image: none;
+}
 @media (max-width: 485px) {
   .project-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--theme-space-6); }
   .project-row .project-tile { display: none; }
