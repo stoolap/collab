@@ -6,6 +6,7 @@
 // Set COLLAB_WEB_TEST_ATTACHMENTS=1 to test image attachments on the packaged page.
 // Set COLLAB_WEB_TEST_THOUGHT=1 to test thought streaming on the packaged page.
 // Set COLLAB_WEB_TEST_NOTIFY=1 to test system notifications with a fake browser Notification.
+// Set COLLAB_WEB_TEST_SHELL=after to test and capture the shell draft hint.
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -28,6 +29,7 @@ const source = join(dir, "source"), profile = compatibility ? "release" : "debug
 const attachments = process.env.COLLAB_WEB_TEST_ATTACHMENTS === "1";
 const thoughtOnly = process.env.COLLAB_WEB_TEST_THOUGHT === "1";
 const notify = process.env.COLLAB_WEB_TEST_NOTIFY === "1";
+const shellDraft = process.env.COLLAB_WEB_TEST_SHELL;
 const repo = automatic ? source : join(dir, "project-with-a-long-directory-name", "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const shots = output ? resolve(output) : join(dir, "shots");
 const fixtures = join(import.meta.dirname, "shots");
@@ -220,6 +222,52 @@ async function verifyFonts() {
   console.log("Live web: system fonts and shared typography; no font downloads.");
 }
 const shot = async name => writeFileSync(join(shots, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+
+async function verifyShellDraft() {
+  const before = shellDraft === "before";
+  const composer = `${root}.querySelector('[data-id="dock.line.ed"]')`;
+  const chip = `${root}.querySelector('[data-role="collab.view.composer.to"]')`;
+  const draft = before ? "$ ls" : "$ cargo nextest run";
+  if (!before) {
+    await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+    const hint = await until("the phone placeholder names shell commands", () => dom(`(() => {
+      const node = ${composer}.querySelector('.cb-ed-ph');
+      if (!node?.textContent.includes('$ shell')) return;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return { lines: range.getClientRects().length, width: range.getBoundingClientRect().width,
+        available: node.closest('.cb-ed-text').getBoundingClientRect().width };
+    })()`));
+    assert.equal(hint.lines, 1, "The placeholder fits one line at 390 px");
+    assert(hint.width <= hint.available, JSON.stringify(hint));
+    console.log(`Shell placeholder at 390 px: ${hint.width.toFixed(1)} px in ${hint.available.toFixed(1)} px.`);
+  }
+  await click(composer);
+  await send("Input.insertText", { text: draft });
+  await until("shell draft is typed", () => dom(`${composer}.querySelector('.cb-ed-text')?.textContent === ${JSON.stringify(draft)}`));
+  if (!before) await until("shell hint", () => dom(`${chip}?.textContent.includes('Shell')`));
+  else assert.equal(await dom(`Boolean(${chip})`), false);
+  for (const width of before ? [1440] : [1440, 390]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: width === 390 ? 844 : 900, deviceScaleFactor: 1, mobile: false });
+    for (const theme of ["light", "dark"]) {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+      await until("shell draft theme", () => dom(`${root}.querySelector('.cb-surface').dataset.theme === '${theme}'`));
+      if (!before) assert(await dom(`(() => {
+        const name = ${chip}.querySelector('[data-role="collab.view.composer.to.name"]');
+        return name.textContent === 'Shell' && name.scrollWidth <= name.clientWidth;
+      })()`), `The Shell label fits at ${width} px (${theme})`);
+      await shot(`shell-draft-${width}-${theme}`);
+    }
+  }
+  if (before) return;
+  await key("Home", 36);
+  await key("Delete", 46);
+  await until("the shell hint leaves without the dollar", () => dom(`${chip} === null`));
+  await key("a", 65, 2);
+  await send("Input.insertText", { text: "@cam hello" });
+  await until("the normal address returns", () => dom(`${chip}?.textContent.includes('@cam')`));
+}
+
 const traffic = () => readFileSync(join(home, "web-smoke.events"), "utf8").trim().split("\n");
 function killChildren() {
   for (const { proc } of children) if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
@@ -674,7 +722,7 @@ async function manualUpdates(baseline, live) {
   const code = pairingCode = await until("Tern pairing code", () => nodes('[data-role="collab.web.code"]')[0]?.text.match(/\d{3} \d{3}/)?.[0]);
   const group = join(home, "repo", readdirSync(join(home, "repo"))[0]);
   const installed = join(group, "web", baseline);
-  if (!thoughtOnly) {
+  if (!thoughtOnly && !shellDraft) {
     assert.equal(statSync(installed).mode & 0o777, 0o700);
     assert(!readFileSync(join(installed, "live.html"), "utf8").includes("fixture-update"), "Do not serve the dirty source tree");
   }
@@ -697,6 +745,7 @@ async function manualUpdates(baseline, live) {
     return;
   }
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
+  if (shellDraft) return verifyShellDraft();
   if (notify) {
     await verifyNotifications({ root, send, dom, click, key, until, shot,
       post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],

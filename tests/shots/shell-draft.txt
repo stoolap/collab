@@ -1,0 +1,4 @@
+type "$ cargo nextest run"
+split down
+run "sleep 1" done
+shot shell-draft

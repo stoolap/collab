@@ -654,9 +654,11 @@ fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
     assert!(app.commands.stopped.is_empty());
     app.submit("/stop $");
     assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
-    // "$" alone is a message
+    // "$" alone selects Shell but does not run or send anything.
+    let entries = app.entries.len();
     app.submit("$");
-    assert!(posted.try_recv().is_ok_and(|p| p.body == "$"));
+    assert_eq!(app.entries.len(), entries);
+    assert!(posted.try_recv().is_err());
 }
 
 /// A limit's reset names its time on the day it is now, its weekday within

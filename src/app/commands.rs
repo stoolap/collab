@@ -26,6 +26,13 @@ pub(super) fn task_criteria(text: &str) -> String {
     text.lines().map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
+/// A leading `$` and space opens the person's shell, not the group.
+/// A bare `$` shows the same mode but has nothing to run.
+pub(super) fn shell_command(text: &str) -> Option<&str> {
+    let text = text.trim();
+    if text == "$" { Some("") } else { text.strip_prefix("$ ").map(str::trim) }
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     /// The /btw threads still running when the group closes.
@@ -62,6 +69,13 @@ impl App {
         }
         if Provider::is_return_address(text) {
             self.error(harness::sign_in::CLOSED_ADDRESS.into());
+            return;
+        }
+        if let Some(command) = shell_command(text) {
+            if !command.is_empty() {
+                self.record_submission(text);
+                self.shell(command);
+            }
             return;
         }
         self.record_submission(text);
@@ -163,7 +177,6 @@ impl App {
                     self.refresh_git();
                 }
             }
-            "$" if !rest.is_empty() => self.shell(rest),
             // both screens list them in a panel
             "/help" => self.panel = Some((Panel::Keys, 0)),
             "/recap" => self.recap(true),

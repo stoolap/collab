@@ -1000,7 +1000,7 @@ fn the_tern_loop_redraws_when_suggestions_expire_without_input() {
         app.remember_suggestion("bob", "newest suggestion", old);
     });
     let (_, expired) = output.split_once("@bob newest suggestion").expect("show the suggestion first");
-    assert!(expired.contains("Message the group (@name for one member; / for commands)"), "normal hint was not restored");
+    assert!(expired.contains("@name · / menu · $ shell"), "normal hint was not restored");
     assert!(expired.contains(r#"["del","dock.next"]"#), "the older suggestion was not removed");
     assert!(app.ghosts.is_empty());
 }

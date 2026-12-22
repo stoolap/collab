@@ -1188,9 +1188,9 @@ impl App {
         } else if self.searching.is_some() {
             ed.placeholder("Search what you sent (Esc: your draft back)")
         } else if let Filter::Agent(i) = self.filter {
-            ed.placeholder(format!("Message @{} (@name for another member; / for commands)", self.agents[i].name))
+            ed.placeholder(format!("@{} · / commands · $ shell", self.agents[i].name))
         } else {
-            ed.placeholder("Message the group (@name for one member; / for commands)")
+            ed.placeholder("@name · / menu · $ shell")
         };
         if reviewing || replying || self.tern_question_editing() {
             ed = ed.readonly(true);
@@ -1216,7 +1216,14 @@ impl App {
         if !decor.is_empty() {
             ed = ed.decor(decor);
         }
-        let address = self.draft_address();
+        let browser = self.surface.browser || folder.is_some();
+        let shell = !secret_window && self.searching.is_none() && !self.tern_question_editing() && !self.task_verdict_open();
+        let mut chip = shell
+            .then(|| self.shell_draft_hint(text))
+            .flatten()
+            .map(|hint| Self::shell_chip(hint, browser))
+            .or_else(|| self.draft_address().map(|(name, member, _)| Self::address_chip(name, member, browser)));
+        let has_chip = chip.is_some();
         let web_filter = self.surface.browser && self.filter != Filter::All;
         // a watched member, as omp's viewing header: tern marks its card
         // and lights the tray's MAIN bar, which runs the exit's click
@@ -1228,7 +1235,7 @@ impl App {
                     .prop("align", "center")
                     .prop("gap", "sm")
                     .child(self.web_filter_pill())
-                    .children(address.map(|(name, member, _)| Self::address_chip(name, member, true))),
+                    .children(chip.take()),
             );
         } else if let Filter::Agent(i) = self.filter {
             let name = &self.agents[i].name;
@@ -1262,11 +1269,9 @@ impl App {
         {
             composer = composer.child(ui::text(ui::span(hint).style(ui::Token::Muted)).key("review-hint"));
         }
-        if let Some((name, member, _)) = address {
-            if !web_filter {
-                composer = composer.child(Self::address_chip(name, member, self.surface.browser || folder.is_some()));
-            }
-        } else if !secret_window {
+        if let Some(chip) = chip {
+            composer = composer.child(chip);
+        } else if !has_chip && !secret_window {
             // Tern 0.9.54 adds a blank lead when the editor is the first child of omp.editor.
             composer = composer.child(ui::col().key("lead").hidden(true));
         }
@@ -1291,7 +1296,7 @@ impl App {
                 dock.push(ui::col().key("next").prop("align", "center").child(chips).into());
             }
         }
-        composer = composer.child(self.composer_bar(address.is_none(), self.composer_facts(board, fresh, folder.is_some()), folder, in_bar));
+        composer = composer.child(self.composer_bar(!has_chip, self.composer_facts(board, fresh, folder.is_some()), folder, in_bar));
         if let Some(check) = self.project_check_card() {
             dock.push(check);
         }
@@ -1457,9 +1462,18 @@ impl App {
             .into()
     }
 
-    /// The composer's bar, as omp's: where the group works at the left
-    /// (Tern inserts its folder; Collab supplies the browser's); at the right Stop
-    /// while a member works, else the send key.
+    fn shell_chip(hint: String, browser: bool) -> Node<Msg> {
+        ui::row()
+            .key("address")
+            .role(screen_role!(browser, "composer.to"))
+            .prop("align", "center")
+            .prop("gap", "xs")
+            .child(ui::icon("terminal").key("icon"))
+            .child(ui::text("Shell").key("name").role(screen_role!(browser, "composer.to.name")).prop("wrap", "none").prop("shrink", 0))
+            .child(ui::text(ui::span(hint).style(ui::Token::Muted)).key("state").role(screen_role!(browser, "composer.to.doing")))
+            .into()
+    }
+
     fn address_chip(name: &str, member: Option<&Agent>, browser: bool) -> Node<Msg> {
         let mut row = ui::row()
             .key("address")
@@ -1492,6 +1506,9 @@ impl App {
         .into()
     }
 
+    /// The composer's bar, as omp's: where the group works at the left
+    /// (Tern inserts its folder; Collab supplies the browser's); at the right Stop
+    /// while a member works, else the send key.
     pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>, folder: Option<&[Node<Msg>]>, suggestions: Option<Node<Msg>>) -> Node<Msg> {
         let mut place = ui::status()
             .key("extras")

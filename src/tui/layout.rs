@@ -778,17 +778,20 @@ impl TerminalApp {
         }
         // a name that is no member's stands out before it is sent; not for
         // a reply, which goes to its post's writer
-        if !self.input.is_empty()
-            && self.replying().is_none()
-            && self.noting.is_none()
-            && let Some(to) = self.recipients()
-        {
-            let color = match to.as_str() {
-                t if t.starts_with("→ no one") => Color::Yellow,
-                t if t.starts_with("interrupts") => Color::Magenta,
-                _ => Color::Cyan,
-            };
-            left.push((Span::styled(to, Style::default().fg(color)), None));
+        if !self.input.is_empty() && self.replying().is_none() && self.noting.is_none() {
+            if self.searching.is_none()
+                && let Some(hint) = self.shell_draft_hint(self.input.text())
+            {
+                left.push((Span::styled(">_ Shell", Style::default().fg(Color::Cyan)), None));
+                left.push((Span::styled(hint, dim), None));
+            } else if let Some(to) = self.recipients() {
+                let color = match to.as_str() {
+                    t if t.starts_with("→ no one") => Color::Yellow,
+                    t if t.starts_with("interrupts") => Color::Magenta,
+                    _ => Color::Cyan,
+                };
+                left.push((Span::styled(to, Style::default().fg(color)), None));
+            }
         }
         let gh = self.gh_refs.borrow();
         for (_, _, scheme, n) in refs::tokens(if self.noting.is_some() { "" } else { self.input.text() }) {
@@ -936,6 +939,8 @@ impl TerminalApp {
             if let Some(g) = ghost {
                 let width = usize::from(area.width).saturating_sub(line.width());
                 line.spans.push(Span::styled(suggestion_placeholder(g, width), dim));
+            } else if self.replying().is_none() && self.noting.is_none() && self.panel.is_none() {
+                line.spans.push(Span::styled("@name · / menu · $ shell", dim));
             }
         }
         // the rest of a message sent before, dim after the caret: its line

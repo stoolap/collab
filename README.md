@@ -122,7 +122,9 @@ choice. Those members keep the model on restart. Run `collab help COMMAND`
 for command options.
 
 Use `!@name` to interrupt one member before writing to it. Enter
-`$ cargo nextest run` to run the check in the main checkout.
+`$ cargo nextest run` to run the check in the main checkout. The command
+gets no standard input. Use `/stop $` to stop it, or run an interactive
+command in your terminal.
 
 ### Follow a turn
 

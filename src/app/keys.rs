@@ -539,20 +539,30 @@ impl App {
 }
 
 impl App {
+    /// The draft preview expands the same paste marks as the send path.
+    fn draft_preview<'a>(&self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if self.pasted.iter().any(|(mark, _)| text.contains(mark.as_str())) { self.unmarked(text.to_owned()).into() } else { text.into() }
+    }
+
+    pub(crate) fn shell_draft_hint(&self, text: &str) -> Option<String> {
+        super::commands::shell_command(&self.draft_preview(text))?;
+        let folder = self.paths.root.file_name().map_or_else(|| "the project folder".into(), |name| name.to_string_lossy());
+        Some(format!("Runs in {folder} as your own command. No member sees it."))
+    }
+
     /// Who the message being written goes to, as the rule above it says:
     /// none for a command.
     pub(crate) fn recipients(&self) -> Option<String> {
         // what is sent: the pastes in the draft put back, then the watched
         // member's address. It runs each frame: the attachments' wrapping,
         // which reads the disk and names no one, is left to the send.
-        let draft = self.input.text().trim();
-        let pasted = self.pasted.iter().any(|(mark, _)| draft.contains(mark.as_str())).then(|| self.unmarked(draft.to_owned()));
-        let prepared = pasted.as_deref().map_or(draft, str::trim);
-        let watched = self.addressed_draft(prepared);
-        let text = watched.as_deref().unwrap_or(prepared);
-        if text.starts_with('/') {
+        let draft = self.draft_preview(self.input.text());
+        let prepared = draft.trim();
+        if prepared.starts_with('/') || super::commands::shell_command(prepared).is_some() {
             return None;
         }
+        let watched = self.addressed_draft(prepared);
+        let text = watched.as_deref().unwrap_or(prepared);
         let (urgent, body) = match text.strip_prefix('!') {
             Some(b) => (true, b),
             None => (false, text),
@@ -662,6 +672,9 @@ impl App {
     pub(crate) fn list(&self) -> Vec<(String, String)> {
         if self.searching.is_some() {
             return self.found().into_iter().map(|i| self.history_item(i)).collect();
+        }
+        if super::commands::shell_command(&self.draft_preview(self.input.text())).is_some() {
+            return Vec::new();
         }
         // a pull request or issue written out, not picked, gets its state's colour too
         if refs::on_github(self.input.text()) {

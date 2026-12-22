@@ -536,7 +536,7 @@ fn extras(app: &App) -> Value {
 fn only_the_empty_composer_shows_the_tab_suggestion() {
     let mut app = App::offline(&["ann"]);
     let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
-    assert!(dock(&app).contains(r#""placeholder":"Message the group (@name for one member; / for commands)""#));
+    assert!(dock(&app).contains(r#""placeholder":"@name · / menu · $ shell""#));
     app.agent_event(0, AgentEvent::Suggestion("Run the checks".into()));
     let normal = dock(&app);
     assert!(normal.contains(r#""placeholder":"⇥ Tab  @ann Run the checks""#));
@@ -8527,6 +8527,24 @@ fn the_composer_says_whom_the_message_goes_to() {
 }
 
 #[test]
+fn the_shell_draft_replaces_the_address_in_tern_and_web() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.filter = Filter::Agent(0);
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    for browser in [false, true] {
+        app.surface.browser = browser;
+        app.input.set("$ echo @bob".into());
+        let chip = dock(&app);
+        assert!(chip.contains("composer.to.name") && chip.contains("Shell") && chip.contains("No member sees it."), "{chip}");
+        assert!(!chip.contains("→ @bob") && !chip.contains("Clear address"), "{chip}");
+        app.input.set("@bob hello".into());
+        let address = dock(&app);
+        assert!(address.contains("Clear address") && !address.contains("No member sees it."), "{address}");
+    }
+}
+
+#[test]
 fn tern_address_chip_tracks_the_member_and_keeps_other_recipients_visible() {
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
@@ -12457,7 +12475,7 @@ fn opening_a_member_card_watches_it_and_main_brings_the_group_back() {
     app.info("collab is up".into());
     let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
     let group = dock(&app);
-    assert!(!group.contains("omp.composer.focus") && group.contains("Message the group"), "{group}");
+    assert!(!group.contains("omp.composer.focus") && group.contains("@name · / menu · $ shell"), "{group}");
     // a double click or ⏎ on bob's card: his stream, the header tern
     // marks his card by and lights MAIN for
     app.peek = Some("bob".into());
@@ -12467,7 +12485,7 @@ fn opening_a_member_card_watches_it_and_main_brings_the_group_back() {
     let watched = dock(&app);
     assert!(watched.contains("omp.composer.focus") && watched.contains("omp.composer.exit"), "{watched}");
     assert!(watched.contains(r#""text":"bob","key":"agent","role":"omp.composer.agent""#), "{watched}");
-    assert!(watched.contains("Message @bob") && !watched.contains("@bob only"), "{watched}");
+    assert!(watched.contains("@bob · / commands · $ shell") && !watched.contains("@bob only"), "{watched}");
     // MAIN runs the exit's click: the whole stream, the group's composer
     app.on_msg(Msg::ShowAll);
     assert!(app.filter == Filter::All);

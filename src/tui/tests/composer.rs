@@ -8,6 +8,42 @@ fn last_body(app: &App) -> String {
 }
 
 #[test]
+fn shell_draft_hint_matches_what_submit_does() {
+    let mut app = App::offline(&["alice", "bob"]);
+    for (draft, command) in [
+        ("$ ls", Some("ls")),
+        ("$ printf one\nprintf two", Some("printf one\nprintf two")),
+        ("$", Some("")),
+        ("costs $5", None),
+        (" text $ ls", None),
+        ("a message\n$ ls", None),
+        ("$ls", None),
+        ("$HOME", None),
+    ] {
+        let previous = last_body(&app);
+        let entries = app.entries.len();
+        app.input.set(draft.into());
+        let bar = app.composer_line(120).0.to_string();
+        assert_eq!(bar.contains(">_ Shell"), command.is_some(), "{draft}: {bar}");
+        if command.is_some() {
+            assert!(bar.contains("No member sees it.") && !bar.contains("→ everyone"), "{bar}");
+        }
+        app.submit_input(true);
+        match command {
+            Some("") => {
+                assert_eq!(last_body(&app), previous);
+                assert_eq!(app.entries.len(), entries);
+            }
+            Some(command) => {
+                assert_eq!(last_body(&app), previous);
+                assert_eq!(app.entries.last().unwrap().text, format!("Bash {command}"));
+            }
+            None => assert_eq!(last_body(&app), draft.trim()),
+        }
+    }
+}
+
+#[test]
 fn a_watched_member_gets_what_names_no_one_and_the_rest_goes_as_written() {
     let mut app = App::offline(&["alice", "bob"]);
     app.filter = Filter::Agent(1);
