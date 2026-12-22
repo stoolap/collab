@@ -1552,8 +1552,7 @@ fn the_browser_does_not_edit_the_draft_after_quit_in_the_same_batch() {
 fn a_blocked_browser_write_does_not_block_the_app_or_the_replacement() {
     let mut app = app();
     let inbox = WebScreenInbox::default();
-    let (browser, events) = browser(&inbox);
-    let mut browser = browser.join_on_close();
+    let (mut browser, events) = browser(&inbox);
     let (old, mut terminal, wake) = Tab::new("collab-web", 8, 80);
     let (release, stall) = mpsc::channel();
     terminal.blocked = Some(stall);
@@ -1568,7 +1567,8 @@ fn a_blocked_browser_write_does_not_block_the_app_or_the_replacement() {
     wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
     assert!(browser.draw(&mut app, true, Instant::now()));
     tab.frame_with(EDITOR);
-    assert_eq!(browser.retired.as_ref().unwrap().len(), 1);
+    // nor does the old tab's write hold up the end
+    drop(browser);
     release.send(()).unwrap();
 }
 

@@ -104,6 +104,9 @@ pub struct Server {
     pr_poll: Option<thread::JoinHandle<()>>,
     accept_wake: ipc::AcceptWake,
     _owner: Arc<ProjectOwner>,
+    /// Runs on the closing thread just before the database closes.
+    #[cfg(test)]
+    pub(crate) at_database: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Server {
@@ -137,6 +140,10 @@ impl Server {
         self.hub.drain_work();
         if !before_db(accept.is_ok() && due.is_ok()) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "database checkpoint cancelled"));
+        }
+        #[cfg(test)]
+        if let Some(at_database) = self.at_database.take() {
+            at_database();
         }
         let started = std::time::Instant::now();
         let closed = self.db.close().map_err(other);
@@ -188,18 +195,13 @@ impl Drop for ProjectOwner {
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
-    start_owned(paths, ProjectOwner::acquire(paths)?, None, None)
+    start_owned(paths, ProjectOwner::acquire(paths)?, None)
 }
 
-pub(crate) fn start_owned(
-    paths: &Paths,
-    owner: ProjectOwner,
-    stop: Option<&AtomicBool>,
-    worker_panic: Option<crate::platform::log::WorkerPanic>,
-) -> io::Result<(Arc<Hub>, Server)> {
+pub(crate) fn start_owned(paths: &Paths, owner: ProjectOwner, stop: Option<&AtomicBool>) -> io::Result<(Arc<Hub>, Server)> {
     use crate::platform::log;
 
-    let log = log::Target::open_project(&paths.data.join("collab.log"), worker_panic)?;
+    let log = log::Target::open(&paths.data.join("collab.log"))?;
     let _scope = log.enter();
     let db = open_stoppable(paths, || stop.is_some_and(|stop| stop.load(Ordering::Relaxed)))?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
@@ -304,7 +306,20 @@ pub(crate) fn start_owned(
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, log, socket: paths.sock.clone(), accept, due, pr_poll, accept_wake, _owner: owner }))
+    let server = Server {
+        hub: hub.clone(),
+        db,
+        log,
+        socket: paths.sock.clone(),
+        accept,
+        due,
+        pr_poll,
+        accept_wake,
+        _owner: owner,
+        #[cfg(test)]
+        at_database: None,
+    };
+    Ok((hub, server))
 }
 
 /// The longest `open` waits for a lock no running collab holds.

@@ -199,13 +199,10 @@ impl App {
         }
     }
 
-    pub(crate) fn begin_close(&mut self, server: server::Server) -> io::Result<Closing> {
-        self.begin_close_with(server, || ())
-    }
-
-    pub(super) fn begin_close_with(&mut self, mut server: server::Server, at_database: impl FnOnce() + Send + 'static) -> io::Result<Closing> {
+    pub(crate) fn begin_close(&mut self, mut server: server::Server) -> io::Result<Closing> {
         // what members hold stays theirs, to go on with when collab starts again
         if let Some(control) = &self.project_control {
+            // a page that comes during the close gets no screen and no files
             control.stop();
             control.file_event(FileEvent::Close);
         }
@@ -326,11 +323,7 @@ impl App {
             let close = server.close_with(
                 |mcp_stopped| {
                     let _ = report.send((close_screen::Step::Mcp, Outcome::Mcp { shell_signals, stopped: mcp_stopped && stop.is_ok() }));
-                    if worker.fetch_or(DATABASE, Ordering::AcqRel) & ABANDONED != 0 {
-                        return false;
-                    }
-                    at_database();
-                    true
+                    worker.fetch_or(DATABASE, Ordering::AcqRel) & ABANDONED == 0
                 },
                 |took, ok| {
                     let _ = report.send((close_screen::Step::Database, if ok { Outcome::Database(took) } else { Outcome::Failed }));

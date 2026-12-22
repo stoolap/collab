@@ -332,8 +332,8 @@ impl App {
     }
 
     pub(super) fn bell(&self) {
-        // a test does not ring the person's terminal
-        if self.preview.quiet || crate::platform::run::get().mode == crate::platform::run::Mode::Unstated {
+        // a desktop project has no terminal to ring
+        if self.preview.quiet || self.terminal_title.is_none() {
             return;
         }
         let mut out = io::stdout();

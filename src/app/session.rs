@@ -26,7 +26,7 @@ pub(crate) struct TerminalDriver {
 }
 
 enum Screen {
-    /// No terminal, Tern or HTTP server: the embedding app attaches the screen.
+    /// No terminal, Tern or HTTP server: the desktop attaches the screen.
     Plain(WebScreenInbox),
     Browser {
         headless: bool,
@@ -127,7 +127,7 @@ fn begin(
     }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     let project_control = matches!(&screen, Screen::Plain(_)).then(|| control.clone());
-    let (hub, server) = server::start_owned(&paths, owner, Some(stop), project_control.as_ref().map(Control::worker_panic))?;
+    let (hub, server) = server::start_owned(&paths, owner, Some(stop))?;
     let _log = server.log.enter();
     // a start that fails from here closes the database too
     let starting = Starting(Some(server));
@@ -430,7 +430,6 @@ impl Started {
         }
         let server = &mut starting.0;
         let mut forced = false;
-        let project = app.project_control.clone();
         let result = if web.is_some() {
             app.surface.wire = wire.unwrap_or_default();
             app.run_tsp_screens(tsp, web, rx, server, &mut forced, resume)
@@ -455,7 +454,7 @@ impl Started {
             exit_without_waiting();
         }
         drop(update);
-        if result.is_ok() && app.restart && project.as_ref().is_none_or(|control| control.failure().is_none()) {
+        if result.is_ok() && app.restart {
             let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
             worktree::clean_builds(&app.paths, worktree::BUILD_LIMIT);
             let web = app.commands.web.take().map(|link| link.handoff(&app.paths.data)).transpose()?.flatten();

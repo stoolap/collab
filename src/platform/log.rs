@@ -18,35 +18,23 @@ use std::cell::RefCell;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::marker::PhantomData;
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 
 #[derive(Clone)]
-pub struct Target(Arc<Project>);
-
-pub(crate) type WorkerPanic = Box<dyn Fn(String) + Send + Sync>;
-
-struct Project {
-    file: Mutex<File>,
-    worker_panic: Option<WorkerPanic>,
-}
+pub struct Target(Arc<Mutex<File>>);
 
 thread_local! {
     // A thread borrows a project's destination only during project work.
-    static TARGET: RefCell<Option<Weak<Project>>> = const { RefCell::new(None) };
+    static TARGET: RefCell<Option<Weak<Mutex<File>>>> = const { RefCell::new(None) };
 }
 
 impl Target {
     pub fn open(path: &Path) -> io::Result<Self> {
-        Self::open_project(path, None)
-    }
-
-    pub(crate) fn open_project(path: &Path, worker_panic: Option<WorkerPanic>) -> io::Result<Self> {
         let file = OpenOptions::new().create(true).append(true).open(path)?;
-        Ok(Self(Arc::new(Project { file: Mutex::new(file), worker_panic })))
+        Ok(Self(Arc::new(Mutex::new(file))))
     }
 
     pub fn enter(&self) -> Scope {
@@ -55,10 +43,10 @@ impl Target {
 }
 
 #[must_use = "keep the scope alive while writing project diagnostics"]
-pub struct Scope(Option<Weak<Project>>, PhantomData<Rc<()>>);
+pub struct Scope(Option<Weak<Mutex<File>>>, PhantomData<Rc<()>>);
 
 impl Scope {
-    fn enter(target: Option<Weak<Project>>) -> Self {
+    fn enter(target: Option<Weak<Mutex<File>>>) -> Self {
         Self(TARGET.replace(target), PhantomData)
     }
 }
@@ -77,28 +65,9 @@ pub(crate) fn spawn<T: Send + 'static>(builder: thread::Builder, work: impl FnOn
 pub(crate) fn inherit<T>(work: impl FnOnce() -> T + Send) -> impl FnOnce() -> T + Send {
     let target = TARGET.with(|slot| slot.borrow().clone());
     move || {
-        let _scope = Scope::enter(target.clone());
-        let owned = target.as_ref().and_then(Weak::upgrade).is_some_and(|project| project.worker_panic.is_some());
-        if !owned {
-            return work();
-        }
-        match catch_unwind(AssertUnwindSafe(work)) {
-            Ok(value) => value,
-            Err(panic) => {
-                if let Some(project) = target.as_ref().and_then(Weak::upgrade)
-                    && let Some(report) = &project.worker_panic
-                {
-                    let name = thread::current();
-                    report(format!("Worker '{}' panicked: {}", name.name().unwrap_or("unnamed"), panic_text(&*panic)));
-                }
-                resume_unwind(panic)
-            }
-        }
+        let _scope = Scope::enter(target);
+        work()
     }
-}
-
-pub(crate) fn panic_text(panic: &(dyn std::any::Any + Send)) -> &str {
-    panic.downcast_ref::<String>().map(String::as_str).or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("unknown panic")
 }
 
 /// Logs an offline command's detail without changing the process log destination.
@@ -113,7 +82,7 @@ pub fn line(args: std::fmt::Arguments) {
         Some(target) => {
             // A late worker must not keep the file open or write to stderr.
             if let Some(f) = target.upgrade() {
-                let _ = writeln!(f.file.lock().unwrap_or_else(|e| e.into_inner()), "{args}");
+                let _ = writeln!(f.lock().unwrap_or_else(|e| e.into_inner()), "{args}");
             }
         }
         None => eprintln!("{args}"),
@@ -122,6 +91,8 @@ pub fn line(args: std::fmt::Arguments) {
 
 #[test]
 fn a_panicking_scope_restores_the_callers_log() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
     let a = tempfile::tempdir().unwrap();
     let b = tempfile::tempdir().unwrap();
     let outer = Target::open(&a.path().join("collab.log")).unwrap();

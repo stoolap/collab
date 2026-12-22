@@ -218,7 +218,7 @@ pub(crate) enum Ev {
     Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<tsp::TaskReview>),
     /// What the merge worker tells: a merge runs long, or one ended.
     Merge(server::MergeNews),
-    /// The embedding app stopped the instance: close as /quit does.
+    /// The desktop stopped the project: close as /quit does.
     Stop,
 }
 
@@ -940,6 +940,7 @@ pub(crate) struct App {
     pub(crate) opened: Vec<usize>,
     /// tern draws the screen, not the terminal.
     pub(crate) tern: bool,
+    /// Sets the terminal's title; none with no terminal.
     pub(crate) terminal_title: Option<fn(&str)>,
     /// The member whose `restart` is under way: a failed build goes back
     /// to it.
@@ -978,8 +979,9 @@ pub(crate) struct App {
     preview: preview::State,
     recap: recap::State,
     pub(crate) event_workers: EventWorkers,
+    /// A desktop project's stop, files and status; none in the CLI.
     project_control: Option<Control>,
-    /// What the embedding app's status keeps between event batches.
+    /// What the desktop project's status keeps between event batches.
     status_feed: session::StatusFeed,
 }
 

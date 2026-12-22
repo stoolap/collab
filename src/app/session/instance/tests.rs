@@ -40,6 +40,32 @@ fn a_failure_after_opening_the_database_releases_project_ownership() {
     server::start(&paths).unwrap().1.close().unwrap();
 }
 
+#[test]
+fn a_failed_screen_loop_keeps_its_error_and_still_closes_the_group() {
+    const FAILING: TerminalDriver = TerminalDriver {
+        setup: || unreachable!(),
+        first_commit: |_, _, _| unreachable!(),
+        git_identity: |_, _| unreachable!(),
+        trust: |_, _| unreachable!(),
+        input: |_| unreachable!(),
+        title: |_| (),
+        run: |app, _, _, _| (app, Err(io::Error::new(io::ErrorKind::BrokenPipe, "the screen failed"))),
+    };
+    let (_tmp, paths) = paths();
+    let (mut instance, _) = start(&paths);
+    let started = instance.started.as_mut().unwrap();
+    (started.web, started.terminal) = (None, Some(&FAILING));
+    let (closing, closed) = mpsc::channel();
+    started.starting.0.as_mut().unwrap().at_database = Some(Box::new(move || closing.send(()).unwrap()));
+
+    let Err(error) = instance.wait() else { panic!("the screen's error is lost") };
+    assert_eq!((error.kind(), error.to_string().as_str()), (io::ErrorKind::BrokenPipe, "the screen failed"));
+    closed.try_recv().expect("the close reached the database before `wait` returned");
+    #[cfg(unix)]
+    assert!(!paths.sock.exists());
+    prepare(&paths).start(InstanceScreen::Page).unwrap().stop().unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn shared_start_and_reopen_refresh_without_running_the_apple_git_stub() {

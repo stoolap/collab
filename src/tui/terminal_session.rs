@@ -299,9 +299,9 @@ impl TerminalApp {
     }
 }
 /// Sets the terminal's title; not from tests, which run in someone's
-/// terminal, nor in an embedding app, which has none.
+/// terminal.
 fn set_title(t: &str) {
-    if !cfg!(test) && crate::platform::run::get().mode == crate::platform::run::Mode::Cli {
+    if !cfg!(test) {
         let _ = crossterm::execute!(io::stdout(), crossterm::terminal::SetTitle(t));
     }
 }

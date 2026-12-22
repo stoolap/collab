@@ -85,7 +85,7 @@ fn close_keeps_the_asks_still_queued() {
         return;
     }
     let mut app = app();
-    let (hub, server) = server::start(&app.paths).unwrap();
+    let (hub, mut server) = server::start(&app.paths).unwrap();
     app.hub = hub.clone();
     // the writer waits for the group's lock while the cards come and the
     // close begins; the lock is let go a while later
@@ -114,13 +114,12 @@ fn close_keeps_the_asks_still_queued() {
     app.agent_event(0, ask("open", "Write"));
     // just before the database closes: every row is in
     let (seen_tx, seen) = mpsc::channel();
-    let closing = app
-        .begin_close_with(server, move || {
-            let mut out = String::new();
-            let rows = hub.try_read(|s| s.query(KEPT, 10_000, &mut out).map(|_| out));
-            seen_tx.send(rows).unwrap();
-        })
-        .unwrap();
+    server.at_database = Some(Box::new(move || {
+        let mut out = String::new();
+        let rows = hub.try_read(|s| s.query(KEPT, 10_000, &mut out).map(|_| out));
+        seen_tx.send(rows).unwrap();
+    }));
+    let closing = app.begin_close(server).unwrap();
     closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     holder.join().unwrap();
     let seen = seen.recv().unwrap().map(Result::unwrap).unwrap_or_default();
@@ -154,18 +153,17 @@ fn a_slow_database_close_holds_the_last_dot_and_allows_force_exit() {
     use super::close_screen::{Dissolve, Outcome, Step};
 
     let mut app = app();
-    let (hub, server) = server::start(&app.paths).unwrap();
+    let (hub, mut server) = server::start(&app.paths).unwrap();
     app.hub = hub;
     let (entered, at_database) = mpsc::channel();
     let (release, held) = mpsc::channel();
-    let closing = app
-        .begin_close_with(server, move || {
-            stoolap::test_failpoints::after_close_began(move || {
-                entered.send(()).unwrap();
-                held.recv_timeout(Duration::from_secs(5)).unwrap();
-            });
-        })
-        .unwrap();
+    server.at_database = Some(Box::new(move || {
+        stoolap::test_failpoints::after_close_began(move || {
+            entered.send(()).unwrap();
+            held.recv_timeout(Duration::from_secs(5)).unwrap();
+        });
+    }));
+    let closing = app.begin_close(server).unwrap();
     at_database.recv_timeout(Duration::from_secs(5)).unwrap();
     let mut progress = closing.progress();
     closing.update(&mut progress);
@@ -290,7 +288,7 @@ fn force_exit_kills_children_and_recovers_commits() {
         let mut app = app();
         app.paths = Paths::new(root.clone(), root.join("sock"));
         app.paths.dsn.push_str("?sync=full");
-        let (hub, server) = server::start(&app.paths).unwrap();
+        let (hub, mut server) = server::start(&app.paths).unwrap();
         app.hub = hub.clone();
         hub.post("alice", "finding", "committed before forced exit").unwrap();
 
@@ -319,16 +317,15 @@ fn force_exit_kills_children_and_recovers_commits() {
         let stage = std::env::var(STAGE).unwrap();
         let work = matches!(stage.as_str(), "drain" | "spawn").then(|| hub.admit().unwrap());
         let (inside, reached) = mpsc::channel();
-        let closing = app
-            .begin_close_with(server, move || {
-                stoolap::test_failpoints::after_close_began(move || {
-                    inside.send(()).unwrap();
-                    loop {
-                        thread::park();
-                    }
-                });
-            })
-            .unwrap();
+        server.at_database = Some(Box::new(move || {
+            stoolap::test_failpoints::after_close_began(move || {
+                inside.send(()).unwrap();
+                loop {
+                    thread::park();
+                }
+            });
+        }));
+        let closing = app.begin_close(server).unwrap();
         if stage == "database" {
             reached.recv_timeout(Duration::from_secs(5)).unwrap();
             assert!(closing.line().starts_with("Closing the database"));

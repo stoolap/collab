@@ -952,10 +952,7 @@ impl App {
             }
         });
         let tern_hour12 = tern.as_ref().map(|_| self.surface.hour12);
-        let mut web = web.map(|inbox| {
-            let browser = web_screen::Browser::new(inbox, notify.clone(), &self.paths.root, tern_hour12);
-            if self.project_control.is_some() { browser.join_on_close() } else { browser }
-        });
+        let mut web = web.map(|inbox| web_screen::Browser::new(inbox, notify.clone(), &self.paths.root, tern_hour12));
         let (tx, events) = mpsc::channel();
         self.event_workers.forward_and_wake(rx, tx, |ev| ev, move || notify())?;
         // the status strip is part of the screen: no band of its own, the

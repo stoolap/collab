@@ -109,7 +109,6 @@ pub struct Control(Arc<Shared>);
 #[derive(Default)]
 struct Shared {
     stop: AtomicBool,
-    failed: OnceLock<String>,
     events: Mutex<Option<Sender<Ev>>>,
     inbox: WebScreenInbox,
     local_files: OnceLock<LocalFiles>,
@@ -118,24 +117,6 @@ struct Shared {
 }
 
 impl Control {
-    fn fail(&self, message: String) {
-        let _ = self.0.failed.set(message);
-        self.stop();
-    }
-
-    pub(super) fn worker_panic(&self) -> crate::platform::log::WorkerPanic {
-        let shared = Arc::downgrade(&self.0);
-        Box::new(move |message| {
-            if let Some(shared) = shared.upgrade() {
-                Control(shared).fail(message);
-            }
-        })
-    }
-
-    pub(super) fn failure(&self) -> Option<io::Error> {
-        self.0.failed.get().map(|message| io::Error::other(message.clone()))
-    }
-
     /// Give the plain screen a transport. A later attach replaces it.
     /// `wake` interrupts the terminal's read. Return false if a newer
     /// attach took its place first.
@@ -254,7 +235,7 @@ impl Control {
 }
 
 impl App {
-    /// After each event batch: the embedding app's status from the
+    /// After each event batch: the desktop project's status from the
     /// members, the permission cards, the saved questions, the plans and
     /// the open polls. Plans and polls are read again only after `stale`.
     pub(crate) fn publish_status(&mut self) {
@@ -360,9 +341,6 @@ impl Instance<'_> {
         };
         let result = started.run(self.resume);
         self.control.retire();
-        if let Some(error) = self.control.failure() {
-            return Err(error);
-        }
         let (restart, web) = result?;
         Ok(Outcome { restart, web })
     }

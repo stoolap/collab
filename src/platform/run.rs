@@ -7,17 +7,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
-    /// The `collab` command: a terminal, `collab web` or a desktop project.
-    Cli,
-    /// A process that states no run, such as a unit test.
-    Unstated,
-}
-
 #[derive(Clone)]
 pub struct Run {
-    pub mode: Mode,
     /// The `collab` command that hooks and member tools start; none when
     /// the CLI cannot find its own file.
     pub cli: Option<PathBuf>,
@@ -56,7 +47,6 @@ impl Run {
             && var("COLLAB_NO_UPDATE").is_none()
             && cli.as_ref().is_some_and(|cli| !cli.components().any(|c| c.as_os_str() == "target"));
         Self {
-            mode: Mode::Cli,
             display: cfg!(any(target_os = "macos", windows)) || var("DISPLAY").is_some() || var("WAYLAND_DISPLAY").is_some(),
             remote: ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"].into_iter().any(|key| var(key).is_some()),
             tern: var("TERM_PROGRAM").is_some_and(|t| t == "tern"),
@@ -73,7 +63,6 @@ impl Run {
     /// environment: a unit test's run.
     pub(crate) fn unstated() -> Self {
         Self {
-            mode: Mode::Unstated,
             cli: super::paths::exe().ok(),
             display: false,
             remote: false,
@@ -115,7 +104,6 @@ mod tests {
     #[test]
     fn an_unstated_run_neither_updates_nor_reads_a_terminal_nor_opens_a_page() {
         let run = get();
-        assert_eq!(run.mode, Mode::Unstated);
         assert!(!run.update && !run.tern && !run.tsp && !run.sdk_connect && !run.recording && !run.mouse && !run.remote && !run.display);
     }
 
