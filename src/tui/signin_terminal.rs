@@ -1,4 +1,4 @@
-use super::{selection, setup, setup_terminal};
+use super::{field_bar, selection, setup, setup_terminal};
 use crate::app::signin::*;
 
 impl Window {
@@ -73,11 +73,10 @@ impl Window {
         };
         let link = Style::default().fg(Color::Cyan);
         let field = |placeholder: &str, submitted| {
-            let bar = Style::default().bg(Color::DarkGray);
             let (text, count, style) = match self.shown() {
-                Some((shown, count)) => (shown, count, bar.fg(Color::White)),
-                None if submitted => (API_MASK.into(), String::new(), bar.fg(Color::White)),
-                None => (placeholder.into(), String::new(), bar.fg(Color::Gray).add_modifier(ratatui::style::Modifier::ITALIC)),
+                Some((shown, count)) => (shown, count, field_bar(false)),
+                None if submitted => (API_MASK.into(), String::new(), field_bar(false)),
+                None => (placeholder.into(), String::new(), field_bar(true)),
             };
             if self.api_key && !self.first_member {
                 return Line::from(vec![Span::styled(text, style), Span::raw(format!("  {count}"))]);

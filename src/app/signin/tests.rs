@@ -115,6 +115,33 @@ fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_af
 }
 
 #[test]
+fn a_terminal_field_uses_the_themes_own_text_and_page_colors() {
+    let mut key = Window::new(Provider::Codex, false);
+    key.opens_here = true;
+    key.act(Action::ApiKey);
+    let mut address = Window::new(Provider::Codex, false);
+    address.address = Some(("http://127.0.0.1:1455/authorize".into(), 1455));
+    for (mut window, hint, typed) in [(key, API_INPUT, "sk-fake"), (address, "Paste return address", "x")] {
+        for empty in [true, false] {
+            if !empty {
+                window.paste(typed.into());
+            }
+            let shown = if empty { hint.to_owned() } else { window.shown().unwrap().0 };
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+            term.draw(|frame| window.terminal(&[], frame, &mut Default::default(), |_, _| {})).unwrap();
+            let buffer = term.backend().buffer();
+            let frame = crate::tui::buffer_text(buffer, false);
+            let (x, y) = frame.lines().enumerate().find_map(|(y, line)| line.find(&shown).map(|x| (line[..x].chars().count() as u16, y as u16))).unwrap();
+            use ratatui::style::{Color, Modifier};
+            let cell = &buffer[(x, y)];
+            assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset), "{shown}");
+            assert!(cell.modifier.contains(Modifier::REVERSED), "{shown}");
+            assert_eq!(cell.modifier.contains(Modifier::ITALIC), empty, "{shown}");
+        }
+    }
+}
+
+#[test]
 fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
     let mut window = Window::new(Provider::Codex, false);
     window.opens_here = true;
@@ -144,6 +171,11 @@ fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
         selection.mouse(MouseEvent { kind, column, row, modifiers: crossterm::event::KeyModifiers::NONE });
     }
     assert_eq!(selection.text().as_deref(), Some(API_MASK));
+    let reversed =
+        |term: &ratatui::Terminal<ratatui::backend::TestBackend>| term.backend().buffer()[(x, row)].modifier.contains(ratatui::style::Modifier::REVERSED);
+    assert!(reversed(&term));
+    term.draw(|frame| window.terminal(&[], frame, &mut selection, |_, _| {})).unwrap();
+    assert!(!reversed(&term), "the selection does not show in the field");
 
     window.key(KeyEvent::from(KeyCode::Backspace));
     assert!(window.can_save_key());
@@ -220,7 +252,7 @@ fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
             let label = if api_key { "Enter or paste an API key" } else { "Sign in with ChatGPT [Enter]" };
             assert!(frame.contains(label), "{width}: {frame}");
             if api_key {
-                let field_width = term.backend().buffer().content.iter().filter(|cell| cell.bg == ratatui::style::Color::DarkGray).count();
+                let field_width = term.backend().buffer().content.iter().filter(|cell| cell.modifier.contains(ratatui::style::Modifier::REVERSED)).count();
                 assert_eq!(field_width, usize::from((width - 6).min(super::super::setup::BRAND_TEXT_WIDTH)), "{width}: {frame}");
             }
         }

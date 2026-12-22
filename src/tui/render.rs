@@ -340,6 +340,13 @@ pub(crate) fn hint(s: &str, w: u16) -> String {
     format!(" {s} ")
 }
 
+/// The bar of a window's text field, with its hint while it is empty.
+/// Reversed: gray on gray cannot be read in either theme.
+pub(crate) fn field_bar(empty: bool) -> Style {
+    let bar = Style::default().add_modifier(Modifier::REVERSED);
+    if empty { bar.add_modifier(Modifier::ITALIC) } else { bar }
+}
+
 /// A member's mark: a spinner while it works, else a dot colored by its state.
 pub(crate) fn dot(a: &Agent) -> (String, Color) {
     let (mark, color) = match a.status {

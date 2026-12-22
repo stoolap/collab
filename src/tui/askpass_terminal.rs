@@ -7,11 +7,9 @@ impl View<'_> {
         let width = screen.width.saturating_sub(4).min(80);
         let text = |text: &str, style| Text::from(text.lines().map(|line| Line::styled(line.to_owned(), style)).collect::<Vec<_>>());
         let (plain, muted, link) = (Style::default(), Style::default().fg(Color::DarkGray), Style::default().fg(Color::Cyan));
-        // Reversed: gray on gray cannot be read in a light theme.
-        let bar = plain.add_modifier(Modifier::REVERSED);
         let field = match &self.typed {
-            Some((mask, count)) => Line::from(vec![Span::styled(format!(" {mask} "), bar), Span::raw(format!("  {count}"))]),
-            None => Line::styled(format!(" {INPUT} "), bar.add_modifier(Modifier::ITALIC)),
+            Some((mask, count)) => Line::from(vec![Span::styled(format!(" {mask} "), field_bar(false)), Span::raw(format!("  {count}"))]),
+            None => Line::styled(format!(" {INPUT} "), field_bar(true)),
         };
         // The controls come first: a long prompt cannot push them off the screen.
         let mut rows = vec![

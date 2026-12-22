@@ -259,7 +259,10 @@ impl Region {
             if let Some((left, end, _)) = cells.next() {
                 let right = cells.last().map_or(end, |(_, end, _)| end);
                 let area = Rect::new(self.area.x + left as u16, self.area.y + y as u16, (right - left) as u16, 1);
-                f.buffer_mut().set_style(area, Style::default().add_modifier(Modifier::REVERSED));
+                // Toggled: the selection shows in a reversed field too.
+                for at in area.positions() {
+                    f.buffer_mut()[at].modifier.toggle(Modifier::REVERSED);
+                }
             }
         }
     }
