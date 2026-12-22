@@ -48,7 +48,7 @@
 .cb-button[data-variant="quiet"], :where(button.cb-el.quiet) { background: none; box-shadow: none; }
 .cb-button[data-variant="quiet"]:hover:where(:not(:disabled, [aria-disabled="true"])), :where(button.cb-el.quiet:enabled:hover) { background: var(--theme-hover-fill); }
 .cb-button[data-variant="quiet"]:active, :where(button.cb-el.quiet:active) { background: var(--theme-press-fill); }
-.cb-button[data-variant="danger"], :where(button.cb-el.danger) { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); box-shadow: none; }
+.cb-button[data-variant="danger"], :where(button.cb-el.danger) { color: var(--theme-error-on-tint); background: color-mix(in srgb, var(--bad) 9%, transparent); box-shadow: none; }
 .cb-button[data-variant="danger"]:hover:where(:not(:disabled, [aria-disabled="true"])), :where(button.cb-el.danger:enabled:hover) { background: color-mix(in srgb, var(--bad) 15%, transparent); }
 .cb-button.on { color: var(--theme-accent-on-tint); background: color-mix(in srgb, var(--cb-c-accent) 10%, transparent); }
 .cb-button.only-ic { width: var(--theme-button-height); padding: 0; justify-content: center; }

@@ -71,7 +71,7 @@
   flex: none; align-self: center; margin-left: var(--theme-space-8); padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-round);
   font: var(--theme-medium) var(--theme-badge-size) / var(--theme-badge-line) var(--cb-sans); color: var(--cb-faint); background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
-.cb-ed-mode[data-mode="insert"] { color: var(--cb-c-accent); background: color-mix(in srgb, var(--cb-c-accent) 12%, transparent); }
+.cb-ed-mode[data-mode="insert"] { color: var(--theme-accent-on-tint); background: color-mix(in srgb, var(--cb-c-accent) 12%, transparent); }
 
 /* The field look: kit's framed text field. */
 .cb-input[data-variant="field"], .cb-editor[data-variant="field"] {

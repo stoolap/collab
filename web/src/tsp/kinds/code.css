@@ -19,7 +19,7 @@
 .cb-ln.mk .cb-gut { color: var(--tc, var(--accent)); }
 /* Code in the success tone is added lines: a diff's green ground and + mark. */
 .cb-code[data-tone="success"] .cb-ln { background: color-mix(in srgb, var(--tc) 12%, transparent); }
-.cb-code[data-tone="success"] .cb-ln::after { content: "+"; order: 1; color: var(--tc); user-select: none; }
+.cb-code[data-tone="success"] .cb-ln::after { content: "+"; order: 1; color: var(--theme-success-on-tint); user-select: none; }
 .cb-code[data-tone="success"] .cb-lt { order: 2; }
 .cb-code.matches .cb-ln:not(.mk) .cb-lt { color: var(--theme-muted); }
 .cb-ln.mk .cb-em, .cb-dl .cb-em { background: color-mix(in srgb, var(--change, var(--tc, var(--accent))) 29%, transparent); }

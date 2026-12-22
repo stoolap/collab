@@ -6,7 +6,8 @@
 .cb-dl.del { --change: var(--bad, var(--cb-c-error, var(--theme-error))); }
 .cb-dl:is(.add, .del) { background: color-mix(in srgb, var(--change) 12%, transparent); box-shadow: inset var(--theme-space-3) 0 var(--change); }
 .cb-dl .cb-dg { margin-inline-start: calc(var(--theme-space-3) + var(--theme-space-4)); }
-.cb-dl:is(.add, .del) .cb-dm { color: var(--change); }
+.cb-dl.add .cb-dm { color: var(--theme-success-on-tint); }
+.cb-dl.del .cb-dm { color: var(--theme-error-on-tint); }
 .cb-count-add { color: var(--ok, var(--cb-c-success, var(--theme-success))); }
 .cb-count-del { color: var(--bad, var(--cb-c-error, var(--theme-error))); }
 .cb-dm, .cb-dsep, .cb-diff-empty { color: var(--t3, var(--out-muted)); }

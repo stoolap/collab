@@ -145,7 +145,7 @@ body { margin: 0; background-color: var(--cb-window-frame, var(--page)); }
 #connection[data-rejecting] .code-slots span {
   border-color: var(--theme-error);
   background: var(--theme-connection-error-fill);
-  color: var(--theme-error);
+  color: var(--theme-error-on-tint);
 }
 .code-entry:has(#code:focus:not([readonly])) [data-current] { outline: var(--code-focus) solid var(--accent); outline-offset: calc(-1 * var(--code-focus)); }
 #code { position: absolute; inset: 0; width: 100%; opacity: 0; font: inherit; font-size: var(--theme-code-digit); cursor: text; }

@@ -196,7 +196,7 @@
 /* Kill's second press, drawn over the card for three seconds. */
 .cb-tray .cb-tray-kill {
   position: absolute; left: var(--theme-space-10); right: var(--theme-space-10); bottom: var(--theme-space-4); z-index: 1; height: 20px; padding: 0 var(--theme-space-8); border: 0; border-radius: var(--theme-radius-small);
-  font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); text-align: left; color: var(--bad);
+  font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); text-align: left; color: var(--theme-error-on-tint);
   background: linear-gradient(var(--bad-tint), var(--bad-tint)), var(--page); animation: cb-tray-fade var(--theme-motion-quick) var(--tray-out);
 }
 .cb-tray .cb-tray-kill:hover { background: linear-gradient(var(--bad-tint-strong), var(--bad-tint-strong)), var(--page); }
