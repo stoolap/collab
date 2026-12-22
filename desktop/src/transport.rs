@@ -199,6 +199,15 @@ fn can_navigate(url: &Url, origin: &str, windows: bool) -> bool {
     is_app(url, origin) && (!windows || matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
 }
 
+pub(crate) fn window_config(app: &impl Manager<Wry>) -> tauri::utils::config::WindowConfig {
+    let mut config = app.config().app.windows[0].clone();
+    // Let the browser handle dropped files. WebKitGTK does not expose them as DOM files.
+    if cfg!(any(windows, target_os = "macos")) {
+        config.drag_drop_enabled = false;
+    }
+    config
+}
+
 pub(crate) fn authorize(window: &WebviewWindow) -> Result<Arc<Workspace>, &'static str> {
     page(window, "/live.html")
 }
@@ -735,7 +744,7 @@ fn window_for(
     recent: Option<RecentPage>,
     place: Option<Placement>,
 ) -> tauri::Result<WebviewWindow> {
-    let mut config = app.config().app.windows[0].clone();
+    let mut config = window_config(app);
     config.label = label.to_owned();
     // A window shown before it has its saved size opens at the default size and then jumps.
     config.visible = place.is_none();

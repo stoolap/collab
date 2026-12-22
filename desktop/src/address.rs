@@ -169,7 +169,7 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
         (Some(host), Some(port)) => format!("{host}:{port}"),
         _ => name.clone(),
     };
-    let mut config = app.config().app.windows[0].clone();
+    let mut config = transport::window_config(app);
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     config.visible = false;
@@ -192,6 +192,10 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
             }
             if url.scheme() == notices::SCHEME {
                 Notifications::page(&ui, &from_window, &name, url);
+                return false;
+            }
+            // A dropped file is not a redirect from the remote host.
+            if url.scheme() == "file" {
                 return false;
             }
             if let Some(goes) = rule(&ui, &from_window, url) {

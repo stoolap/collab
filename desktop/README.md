@@ -12,6 +12,8 @@ sh desktop/package.sh /tmp/collab-desktop.deb
 
 The unsigned local package adds **Collab** to your applications menu. It puts `collab-desktop` in `/usr/bin` and its private CLI in `/usr/lib/collab-desktop`. If `/usr/bin/collab` does not exist, the package links it to that CLI, so `collab` works in a new terminal.
 
+The Linux app does not attach dropped files; paste them into the composer instead.
+
 ### The terminal command
 
 An installed app keeps `collab` in a terminal on the CLI of the package, so that both use one version. It checks this at each start:
