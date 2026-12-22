@@ -24,13 +24,9 @@ pub(crate) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Resu
                 },
                 TermEvent::Paste(s) => Ev::Paste(s),
                 TermEvent::Resize(..) => Ev::TerminalResize,
-                TermEvent::Mouse(m) => match m.kind {
-                    MouseEventKind::ScrollUp => Ev::Scroll(-1),
-                    MouseEventKind::ScrollDown => Ev::Scroll(1),
-                    _ => match Pointer::from_terminal(m) {
-                        Some(pointer) => Ev::Mouse(pointer),
-                        None => continue,
-                    },
+                TermEvent::Mouse(m) => match Pointer::from_terminal(m) {
+                    Some(pointer) => Ev::Mouse(pointer),
+                    None => continue,
                 },
                 _ => continue,
             };
@@ -48,6 +44,8 @@ impl Pointer {
             MouseEventKind::Down(Left) => PointerPhase::Down,
             MouseEventKind::Drag(Left) => PointerPhase::Drag,
             MouseEventKind::Up(Left) => PointerPhase::Up,
+            MouseEventKind::ScrollUp => PointerPhase::Scroll(-1),
+            MouseEventKind::ScrollDown => PointerPhase::Scroll(1),
             _ => return None,
         };
         Some(Self { phase, column: event.column, row: event.row, modifiers: event.modifiers.bits() })
@@ -58,6 +56,13 @@ impl Pointer {
             PointerPhase::Down => MouseEventKind::Down(Left),
             PointerPhase::Drag => MouseEventKind::Drag(Left),
             PointerPhase::Up => MouseEventKind::Up(Left),
+            PointerPhase::Scroll(by) => {
+                if by < 0 {
+                    MouseEventKind::ScrollUp
+                } else {
+                    MouseEventKind::ScrollDown
+                }
+            }
         };
         MouseEvent { kind, column: self.column, row: self.row, modifiers: Mod::from_bits_retain(self.modifiers) }
     }

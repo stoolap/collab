@@ -87,6 +87,7 @@ mod web_package;
 pub(crate) use crate::platform::paths::{NAME_FILE, TITLE_FILE};
 pub(crate) use crate::text::base64;
 use context::*;
+pub(crate) use members::PersonalShellResult;
 pub(crate) use preview::staged;
 pub use program_resume::ResumeToken;
 pub(crate) use screen_data::*;
@@ -242,6 +243,7 @@ pub(crate) enum PointerPhase {
     Down,
     Drag,
     Up,
+    Scroll(isize),
 }
 
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.

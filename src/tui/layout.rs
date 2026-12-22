@@ -37,6 +37,7 @@ pub(crate) struct State {
     /// The / or @ list's first row shown, as last drawn: it moves only when
     /// the pick leaves the window.
     list_top: std::cell::Cell<usize>,
+    pub(super) shell: shell_terminal::Dock,
     /// The entry at the stream's end when last drawn. A click selects in place.
     pub(crate) view: std::cell::Cell<Option<usize>>,
 }
@@ -135,6 +136,8 @@ impl TerminalApp {
         let check_hint = self.check_hint();
         let check_open = self.check_terminal_open();
         let check_h = room(if check_open { 10 } else { usize::from(check_hint.is_some()) });
+        let shell = self.terminal_shell(now, card);
+        let shell_h = room(self.layout.shell.height(shell.as_ref(), f.area().width, h / 3));
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line, the status bar on it
         let [status, _, stream, _, working, tasks, queued, ask, auxiliary, input, rule] = Layout::vertical([
@@ -146,13 +149,14 @@ impl TerminalApp {
             Constraint::Length(board_h),
             Constraint::Length(queue_h),
             Constraint::Length(ask_h),
-            Constraint::Length(check_h + shown as u16),
+            Constraint::Length(check_h + shell_h + shown as u16),
             Constraint::Length(input_h),
             Constraint::Length(1),
         ])
         .areas(f.area());
         let check = Rect { height: check_h.min(auxiliary.height), ..auxiliary };
-        let list = Rect { y: check.bottom(), height: auxiliary.height - check.height, ..auxiliary };
+        let shell_area = Rect { y: check.bottom(), height: shell_h.min(auxiliary.height - check.height), ..auxiliary };
+        let list = Rect { y: shell_area.bottom(), height: auxiliary.height - check.height - shell_area.height, ..auxiliary };
         if let Some(hint) = check_hint {
             f.render_widget(Paragraph::new(hint), check);
         }
@@ -186,6 +190,7 @@ impl TerminalApp {
         }
         f.render_widget(Paragraph::new(queue.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), queued);
         let decision = self.draw_ask(f, ask);
+        self.layout.shell.draw(f, shell_area, shell, |r, m| self.hit(r, m));
         // the longest name sets the column, two spaces after it, so a
         // description never reads as part of a name
         let col = commands.iter().map(|(c, _)| c.chars().count()).max().unwrap_or(0) + 1;

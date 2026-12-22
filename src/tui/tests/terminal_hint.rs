@@ -175,8 +175,8 @@ fn input_reader_sends_left_gestures_and_wheel() {
             Ev::Mouse(Pointer { phase: PointerPhase::Drag, modifiers: 0, .. }),
             Ev::Mouse(Pointer { phase: PointerPhase::Drag, modifiers: shifted, .. }),
             Ev::Mouse(Pointer { phase: PointerPhase::Up, .. }),
-            Ev::Scroll(-1),
-            Ev::Scroll(1),
+            Ev::Mouse(Pointer { phase: PointerPhase::Scroll(-1), column: 3, row: 2, .. }),
+            Ev::Mouse(Pointer { phase: PointerPhase::Scroll(1), column: 3, row: 2, .. }),
             Ev::TerminalResize,
             Ev::KeyReadFailed(_)
         ] if *shifted == KeyModifiers::SHIFT.bits()

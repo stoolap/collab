@@ -50,7 +50,7 @@ pub fn plain(text: &str, limit: usize) -> String {
 }
 
 /// A control character, or one that shows nothing or turns the text around it.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
 }
 

@@ -244,6 +244,39 @@ fn a_question_waits_behind_a_sign_in_and_takes_a_paste_whole() {
 }
 
 #[test]
+fn terminal_personal_shell_stop_targets_the_drawn_command_and_askpass_takes_escape() {
+    use crate::app::tsp::Msg;
+    use ratatui::layout::Position;
+
+    let mut group = Group::new();
+    group.app.shell("sleep 20");
+    group.app.shell("sleep 21");
+    let older = group.app.shells[0];
+    let newest = group.app.shells[1];
+    let screen = group.screen();
+    assert!(screen.contains("Running") && screen.contains("sleep 21"));
+    let click = group.app.layout.hits.borrow().iter().find(|(_, msg)| matches!(msg, Msg::StopPersonalShell(_))).unwrap().0;
+    group.app.click(Position::new(click.x + 1, click.y));
+    while group.app.shells.contains(&newest) {
+        group.step();
+    }
+    let older_still_runs = group.app.shells == [older];
+    let stopped_still_shows = group.screen().contains("Stopped");
+    group.app.stop_shells();
+    group.until_ended();
+    assert!(older_still_runs && stopped_still_shows);
+
+    group.run(1);
+    group.until_asked(1);
+    let question = group.screen();
+    assert!(question.contains("Password for your command"));
+    assert!(!group.app.layout.hits.borrow().iter().any(|(_, msg)| matches!(msg, Msg::ClosePersonalShell(_) | Msg::StopPersonalShell(_))));
+    group.app.handle(Ev::Key(KeyCode::Esc.into()));
+    group.until_ended();
+    assert!(group.screen().contains("Stopped"));
+}
+
+#[test]
 fn a_command_has_no_terminal_and_its_line_and_exit_code_stay() {
     let mut group = Group::new();
     group.app.shell("(exec 3<>/dev/tty) 2>/dev/null && echo terminal || echo none; exit 7");

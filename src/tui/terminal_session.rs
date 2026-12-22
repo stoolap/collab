@@ -244,7 +244,16 @@ impl TerminalApp {
             let tick = drawn_at + Duration::from_millis(if bloom { 34 } else { 100 });
             // Recheck the local day even if Spend stays open with no active turns.
             let spend_redraw = matches!(self.panel, Some((Panel::Spend, _))).then(|| drawn_at + Duration::from_secs(30));
-            let wake = ticks.then_some(tick).into_iter().chain(spend_redraw).chain(recap.map(|left| now + left)).chain(suggestion).chain(job_expiry).min();
+            let shell_redraw = (!self.close_screen.confirming && self.layout.shell.running()).then(|| drawn_at + Duration::from_secs(1));
+            let wake = ticks
+                .then_some(tick)
+                .into_iter()
+                .chain(spend_redraw)
+                .chain(shell_redraw)
+                .chain(recap.map(|left| now + left))
+                .chain(suggestion)
+                .chain(job_expiry)
+                .min();
             let ev = if let Some(at) = wake {
                 match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                     Ok(ev) => ev,
@@ -287,7 +296,7 @@ impl TerminalApp {
             // Mouse cells refer to the previous frame. A scroll under a
             // held pointer needs its own frame before the next drag or up.
             let redraw_first = matches!(ev, Ev::TerminalResize)
-                || matches!(ev, Ev::Scroll(_))
+                || matches!(ev, Ev::Scroll(_) | Ev::Mouse(Pointer { phase: PointerPhase::Scroll(_), .. }))
                     && (self.layout.stream_selection.get_mut().pressed()
                         || self.layout.input_selection.get_mut().pressed()
                         || self.layout.overlay_selection.get_mut().pressed());

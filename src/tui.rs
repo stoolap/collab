@@ -52,6 +52,7 @@ mod question_terminal;
 pub(crate) mod render;
 pub(crate) mod selection;
 pub(crate) mod setup_terminal;
+mod shell_terminal;
 mod signin_terminal;
 mod stream;
 pub(crate) mod term;
@@ -168,6 +169,7 @@ fn help_split(heights: impl Iterator<Item = usize> + Clone) -> usize {
 const TERM_KEYS: &[(&str, &str)] = &[
     ("Shift+↑ ↓  PgUp PgDn", "select a line in the stream; Enter opens it; Esc goes back to the end"),
     ("← → Home End", "move in the message; Ctrl+W deletes a word, Ctrl+U the line"),
+    ("Alt+↑ ↓", "scroll the personal command result"),
     ("a click", "takes the button under it; Shift+drag selects text"),
     ("Ctrl+B", "show member branches, recent commits and pull requests, with the selected change"),
 ];

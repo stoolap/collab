@@ -11,6 +11,83 @@ mod waiting;
 mod web_roles;
 
 #[test]
+fn terminal_personal_shell_keeps_the_draft_and_scrolls_only_its_bounded_output() {
+    use crate::app::key::{KeyCode, KeyEvent, KeyModifiers};
+    use crate::app::{Ev, Pointer, PointerPhase};
+    use ratatui::{Terminal, backend::TestBackend};
+
+    let mut app = TerminalApp::offline(&["ann"]);
+    app.shell("seq 500");
+    let ix = app.latest_shell.unwrap();
+    let text = (1..=500).map(|n| format!("\u{1b}[31moutput row {n}\u{1b}[0m")).collect::<Vec<_>>().join("\n");
+    for _ in 0..10 {
+        app.entry("ann", Some(0), Kind::Text, "A later stream row".into(), String::new());
+    }
+    app.input.set("a draft".into());
+    let mut term = Terminal::new(TestBackend::new(82, 24)).unwrap();
+    let draw = |term: &mut Terminal<TestBackend>, app: &TerminalApp| {
+        term.draw(|f| app.draw(f)).unwrap();
+        crate::tui::buffer_text(term.backend().buffer(), false)
+    };
+    let close_at =
+        |app: &TerminalApp| app.layout.hits.borrow().iter().find(|(_, m)| matches!(m, Msg::ClosePersonalShell(_))).map(|(rect, _)| (rect.x + 2, rect.y));
+    assert!(draw(&mut term, &app).contains("Running"));
+    let cursor = term.get_cursor_position().unwrap();
+    app.tool_ended(ix, false, &text);
+    let tail = draw(&mut term, &app);
+    assert!(tail.contains("Exit 0") && tail.contains("output row 500") && !tail.contains("[31m"), "{tail}");
+    assert_eq!(term.get_cursor_position().unwrap(), cursor);
+    assert_eq!(tail.lines().filter(|line| line.contains("output row")).count(), 7, "{tail}");
+    let (column, row) = close_at(&app).unwrap();
+    app.handle_drawn(Ev::Mouse(Pointer { phase: PointerPhase::Scroll(-1), column, row: row + 1, modifiers: 0 }));
+    let up = draw(&mut term, &app);
+    assert!(up.contains("output row 497") && !up.contains("output row 500"));
+    assert_eq!(app.lift.get(), 0);
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Down, KeyModifiers::ALT)));
+    assert!(draw(&mut term, &app).contains("output row 500"));
+
+    app.detail = Some((ix, 0));
+    assert!(draw(&mut term, &app).contains("result") && close_at(&app).is_none());
+    app.handle(Ev::Key(KeyCode::Esc.into()));
+    assert!(draw(&mut term, &app).contains("output row 500"));
+    app.handle(Ev::Key(KeyCode::Esc.into()));
+    draw(&mut term, &app);
+    assert!(close_at(&app).is_none());
+    assert_eq!(app.input.text(), "a draft");
+
+    app.shell("exit 7");
+    let ix = app.latest_shell.unwrap();
+    app.tool_ended(ix, true, "Exit code 7\nfailed output");
+    let failed = draw(&mut term, &app);
+    assert!(failed.contains("Exit 7") && failed.contains("failed output"));
+
+    app.input.clear();
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "permit".into(),
+            tool: "Read".into(),
+            input: serde_json::json!({"file_path": "notes.txt"}),
+            suggestions: Value::Null,
+            why: String::new(),
+        },
+    );
+    term.draw(|f| app.draw_at(f, Instant::now() - Duration::from_secs(1))).unwrap();
+    assert_eq!(app.asks.len(), 1);
+    assert!(close_at(&app).is_none());
+    app.handle(Ev::Key(KeyCode::Esc.into()));
+    assert!(app.asks.is_empty());
+    app.input.set("a draft".into());
+    assert!(draw(&mut term, &app).contains("Exit 7"));
+
+    let (column, row) = close_at(&app).unwrap();
+    app.click(ratatui::layout::Position::new(column, row));
+    draw(&mut term, &app);
+    assert!(close_at(&app).is_none());
+    assert_eq!(app.input.text(), "a draft");
+}
+
+#[test]
 fn personal_shell_history_breaks_the_work_fold_and_restores_without_a_latest_command() {
     let mut app = App::offline(&["ann", "bob"]);
     app.entry("ann", Some(0), Kind::Tool(ToolState::Ok), "Bash member command".into(), String::new());

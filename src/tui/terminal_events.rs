@@ -53,6 +53,7 @@ impl TerminalApp {
             }
         }
         match ev {
+            Ev::Key(key) if self.terminal_shell_key(key) => {}
             Ev::Mouse(pointer) if !self.close_screen.confirming => {
                 self.terminal_pointer(pointer);
             }
@@ -214,6 +215,13 @@ impl TerminalApp {
     }
 
     pub(super) fn terminal_pointer(&mut self, pointer: Pointer) -> bool {
+        if let PointerPhase::Scroll(by) = pointer.phase {
+            let at = Position::new(pointer.column, pointer.row);
+            if !self.terminal_shell_allowed() || !self.layout.shell.scroll(by, Some(at)) {
+                self.handle(Ev::Scroll(by));
+            }
+            return true;
+        }
         let event = pointer.to_terminal();
         if self.layout.mouse_revision != self.entry_revision {
             self.layout.mouse.clear();
@@ -268,6 +276,16 @@ impl TerminalApp {
     fn click_target(&mut self, m: tsp::Msg) {
         if matches!(self.panel, Some((Panel::MemberCommand, _))) {
             return;
+        }
+        match m {
+            tsp::Msg::ClosePersonalShell(serial) => {
+                if self.terminal_shell_allowed() {
+                    self.layout.shell.dismiss(serial);
+                }
+                return;
+            }
+            tsp::Msg::StopPersonalShell(_) if !self.terminal_shell_allowed() => return,
+            _ => {}
         }
         if let Some(name) = tsp::button(&m) {
             self.used(&name);
