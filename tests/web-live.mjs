@@ -814,6 +814,20 @@ async function manualUpdates(baseline, live) {
   await click(copyRow);
   await until("OSC 52 copies the reply into Chromium's clipboard", async () => (await dom("navigator.clipboard.readText()")).includes("Web smoke: permission denied."));
   await key("Escape", 27);
+  // Chromium and WebView2 refuse a write while the page has no focus.
+  await dom(`(window.refusedCopies = [], navigator.clipboard.writeText = async text => {
+    refusedCopies.push(text);
+    throw new DOMException('Document is not focused.', 'NotAllowedError');
+  }, true)`);
+  await enter("/copy");
+  await until("copy picker opens again", () => dom(`(${copyRow})?.getAttribute('aria-selected') === 'true'`));
+  await click(copyRow);
+  await until("a refused copy shows a notice", () => dom("!document.querySelector('#notice').hidden && document.querySelector('#notice').textContent.startsWith('Could not copy to the clipboard.')"));
+  const refused = await dom("refusedCopies");
+  assert.equal(refused.length, 1, "One copy writes to the clipboard once");
+  assert(refused[0].includes("Web smoke: permission denied."));
+  await dom("delete navigator.clipboard.writeText && delete window.refusedCopies");
+  await key("Escape", 27);
 
   sourceGit("add", "web/live.html");
   sourceGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "Update the published page");
