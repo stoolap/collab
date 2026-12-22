@@ -185,15 +185,17 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
           const surface = root.querySelector('.cb-surface');
           const fill = getComputedStyle(root.querySelector(${JSON.stringify(floating ?? ".cb-surface")}));
           return { fill: fill.backgroundColor, edge: fill.boxShadow,
+            divider: fill.borderInlineStartWidth, dividerColor: fill.borderInlineStartColor,
             beside: surface.dataset.sheet === 'beside', dimmed: !!root.querySelector('.cb-ov-dim') };
         })()`);
-        assert.equal(style.fill, scene === "setup" && dark ? "rgb(13, 17, 23)" : panelFill(dark), `${name}: surface fill`);
-        if (floating) assert.match(style.edge, /1px/, `${name}: a visible edge separates the surface from the page`);
+        const fill = side && !dark ? "rgb(250, 250, 250)" : scene === "setup" && dark ? "rgb(13, 17, 23)" : panelFill(dark);
+        assert.equal(style.fill, fill, `${name}: surface fill`);
         if (side) {
           assert.ok(style.beside && !style.dimmed, `${name}: a side panel without dimming`);
+          assert.ok(style.divider === "1px" && style.dividerColor !== style.fill, `${name}: the docked panel has a divider`);
           if (!dark) assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.cb-dock > .cb-tray')).backgroundColor`),
             panelFill(false), "the light reader tray uses the same white fill");
-        }
+        } else if (floating) assert.match(style.edge, /1px/, `${name}: a visible edge separates the surface from the page`);
       }
       if (lifecycleText[scene]) {
         const selector = lifecycleText[scene].map(role => `[data-role="${role}"]`).join(",");
@@ -297,34 +299,53 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
     await capture(`palette-mark-${scheme}`);
   }
   for (const scheme of ["light", "dark"]) {
-    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }, { name: "prefers-reduced-motion", value: "reduce" }] });
     await send("Page.navigate", { url: `${base}/live.html` });
     const result = await evaluate(`(async () => {
       await document.fonts.ready;
-      // Vite has no live transport; expose the pairing form without a real connection code.
-      const form = document.querySelector('#pair');
-      form.hidden = false;
-      form.style.setProperty('display', 'grid', 'important');
-      const logo = document.querySelector('.connection-logo circle');
+      // Drive the real view without a live transport or a real pairing code.
+      await import('/src/pages/live-page.ts');
+      const { connectionPanel } = await import('/src/pages/connection.ts');
+      const live = document.querySelector('#connection'), panel = live.cloneNode(true);
+      live.replaceWith(panel);
+      connectionPanel(panel, () => {}, () => {}).status('code', 'Enter the connection code');
+      const input = panel.querySelector('#code');
+      input.value = '417';
+      input.setSelectionRange(3, 3);
+      input.dispatchEvent(new Event('input'));
+      const logo = panel.querySelector('.connection-logo circle[data-lit]');
       const mark = document.querySelector('#surface');
       return { ...(${contrast})(document), logoFill: getComputedStyle(logo).fill,
-        fills: [...document.querySelectorAll('.connection-card, #notice')].map(el => getComputedStyle(el).backgroundColor),
+        page: getComputedStyle(document.body).backgroundColor,
+        emptySlots: [...panel.querySelectorAll('.code-slots span:empty')].map(el => getComputedStyle(el).backgroundColor),
+        notice: getComputedStyle(document.querySelector('#notice')).backgroundColor,
         brand: getComputedStyle(mark).getPropertyValue('--collab-brand').trim() };
     })()`);
     assert.ok(result.checked >= 4, `connection-${scheme}: expected the pairing form and connection status`);
-    assert.deepEqual(result.fills, Array(2).fill(panelFill(scheme === "dark")), `connection-${scheme}: panel and notice fill`);
+    const page = scheme === "dark" ? "rgb(13, 17, 23)" : "rgb(255, 255, 255)";
+    assert.equal(result.page, page, `connection-${scheme}: page fill`);
+    assert.deepEqual(result.emptySlots, Array(3).fill(page), `connection-${scheme}: empty slots use the page fill`);
+    assert.equal(result.notice, panelFill(scheme === "dark"), `connection-${scheme}: notice fill`);
+    assert.ok(result.focus >= 3, `connection-${scheme}: focused slot must have 3:1 outline contrast, got ${result.focus}`);
     assert.equal(result.logoFill, "rgb(0, 180, 255)", `connection-${scheme}: mark uses the brand blue`);
     assert.equal(result.brand, '#00b4ff', `connection-${scheme}: the live surface inherits the mark color`);
     cases.push({ name: `connection-${scheme}`, ...result });
     await capture(`palette-connection-${scheme}`);
-  }
-  // The logo is 120px wide, smaller in a narrow or short window, and the card stays in view.
-  for (const [width, height, logo] of [[1000, 700, 120], [320, 640, 96], [1000, 560, 101], [320, 560, 96]]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
-    const fit = await evaluate(`(() => ({ logo: Math.round(document.querySelector('.connection-logo svg').getBoundingClientRect().width),
-      button: document.querySelector('#pair button').getBoundingClientRect().bottom <= innerHeight,
-      scroll: document.documentElement.scrollHeight > innerHeight }))()`);
-    assert.deepEqual(fit, { logo, button: true, scroll: false }, `connection ${width}x${height}`);
+    // The code and its hint stay in view. Only a short window reduces the logo.
+    for (const [width, height, logo] of [[1000, 700, 120], [320, 640, 120], [1000, 560, 120], [320, 560, 120], [320, 480, 80]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      const fit = await evaluate(`(() => {
+        const slots = document.querySelector('.code-slots').getBoundingClientRect();
+        const hint = document.querySelector('#connection-hint').getBoundingClientRect();
+        return { logo: document.querySelector('#connection .connection-logo svg').getBoundingClientRect().width,
+          slots: slots.width > 0 && slots.left >= 0 && slots.right <= innerWidth && slots.bottom <= innerHeight,
+          hint: hint.height > 0 && hint.bottom <= innerHeight,
+          scroll: document.documentElement.scrollWidth > innerWidth || document.documentElement.scrollHeight > innerHeight };
+      })()`);
+      assert.deepEqual(fit, { logo, slots: true, hint: true, scroll: false }, `connection-${scheme} ${width}x${height}`);
+    }
+    console.log(`Chromium: connection-${scheme} keeps the code and hint in view at all five sizes`);
+    await resize(1100);
   }
   await resize(1000);
   for (const { name, checked, low } of cases) console.log(`${name}: ${checked} text samples, ${low.length} below 4.5:1`);
