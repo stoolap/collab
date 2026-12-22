@@ -516,6 +516,8 @@ impl Kind {
 /// Runs `cmd` piped, its stderr to <name>.stderr in the data.
 fn spawn(mut cmd: Command, l: &Launch, what: &str) -> io::Result<(Child, ChildStdin, ChildStdout)> {
     let err = std::fs::File::create(l.paths.data.join(format!("{}.stderr", l.name)))?;
+    // Its hooks and MCP servers start in its session.
+    crate::platform::proc::own_session(&mut cmd);
     let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

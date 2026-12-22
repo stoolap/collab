@@ -1,6 +1,6 @@
 //! A command and what it starts, ended together. On Unix a
-//! command runs in a process group of its own, and a kill goes to the
-//! group; Claude Code's Bash commands leave the group, so a member's tree
+//! command runs in a session and process group of its own, and a kill goes
+//! to the group; Claude Code's Bash commands leave the group, so a member's tree
 //! is found by parent. On Windows a command runs in a Job Object of its
 //! own, which what it starts joins: `taskkill /T` follows parents, and Git
 //! Bash's `sleep 30 &` has none left, as the forks between have ended. A
@@ -46,8 +46,35 @@ pub(crate) fn cloexec(fd: i32, on: bool) -> io::Result<()> {
     if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
 }
 
-/// Starts `cmd` in a group of its own, for `kill_groups`; `ended` once it
-/// is waited for.
+/// Starts `cmd` in a session of its own on Unix, which is a group of its own
+/// too. The person's terminal and their sudo ticket belong to collab's
+/// session: `cmd` can use neither. A `cmd` with a process group set cannot
+/// start: a group's leader can lead no new session.
+pub(crate) fn own_session(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // A `cmd` started again has this hook twice: the child leads its
+        // session by the second. SAFETY: only setsid, getsid, getpid and
+        // errno in the child.
+        unsafe {
+            cmd.pre_exec(|| {
+                if libc::setsid() < 0 {
+                    let error = io::Error::last_os_error();
+                    if libc::getsid(0) != libc::getpid() {
+                        return Err(error);
+                    }
+                }
+                Ok(())
+            });
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = cmd;
+}
+
+/// Starts `cmd` in a group and a session (`own_session`) of its own, for
+/// `kill_groups`; `ended` once it is waited for.
 pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
     start_group(cmd, false)
 }
@@ -74,7 +101,8 @@ fn start_group(cmd: &mut Command, tied: bool) -> std::io::Result<Child> {
                 Ok(())
             });
         }
-        let mut child = cmd.process_group(0).spawn()?;
+        own_session(cmd);
+        let mut child = cmd.spawn()?;
         // No registry lock covers spawn or exec.
         {
             let mut groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
@@ -558,6 +586,62 @@ mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::thread;
+
+    const TERMINAL_OUT: &str = "COLLAB_TEST_TERMINAL_OUT";
+
+    /// Whether what `start` starts can open the terminal, as sudo does.
+    fn opens_terminal(start: impl FnOnce(&mut Command) -> Child) -> String {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "(exec 3<>/dev/tty) 2>/dev/null && echo terminal || echo none"]).stdin(Stdio::null()).stdout(Stdio::piped());
+        let child = start(&mut cmd);
+        let pid = child.id();
+        let out = child.wait_with_output().unwrap();
+        ended(pid);
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    }
+
+    /// Run by the test below as a collab in a terminal.
+    #[test]
+    #[ignore = "started by the test below"]
+    fn collab_in_a_terminal() {
+        use std::os::unix::process::CommandExt;
+        let Some(out) = std::env::var_os(TERMINAL_OUT) else { return };
+        let results = [
+            // As commands started before: a group in collab's session.
+            opens_terminal(|cmd| cmd.process_group(0).spawn().unwrap()),
+            opens_terminal(|cmd| spawn_group(cmd).unwrap()),
+            opens_terminal(|cmd| spawn_tied(cmd).unwrap()),
+            opens_terminal(|cmd| {
+                own_session(cmd);
+                cmd.spawn().unwrap()
+            }),
+        ];
+        std::fs::write(out, results.join(" ")).unwrap();
+    }
+
+    #[test]
+    fn a_member_s_command_cannot_open_the_person_s_terminal() {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out");
+        let (mut main, mut side) = (-1, -1);
+        // SAFETY: both descriptors are writable, and the optional pointers are null.
+        assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
+        // SAFETY: openpty gave these two descriptors, which nothing else owns.
+        let (_main, side) = unsafe { (OwnedFd::from_raw_fd(main), OwnedFd::from_raw_fd(side)) };
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "platform::proc::tests::collab_in_a_terminal", "--ignored"]).env(TERMINAL_OUT, &out);
+        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        own_session(&mut cmd);
+        let terminal = side.as_raw_fd();
+        // SAFETY: only an ioctl on a descriptor that stays open until the exec.
+        unsafe {
+            cmd.pre_exec(move || if libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
+        }
+        assert!(cmd.status().unwrap().success());
+        assert_eq!(std::fs::read_to_string(out).unwrap(), "terminal none none none");
+    }
 
     #[test]
     fn a_kill_ends_what_its_child_started_in_a_session_of_its_own() {
