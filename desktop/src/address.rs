@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use collab::platform::paths::collab_home;
+use collab::text::plain;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
 
@@ -70,7 +71,7 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
         return Err(format!("Nothing answers at {origin}. Start the SSH forward or the group, then try again."));
     }
     let name = url.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
-    let window = load(app, Site { home: url.clone(), name, rule: |_, _, _| None })?;
+    let window = load(app, Site { home: url.clone(), name, ssh_title: None, rule: |_, _, _| None })?;
     if cancelled() {
         let _ = window.destroy();
         return Ok(());
@@ -83,8 +84,10 @@ fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
 /// What an address window shows.
 pub(crate) struct Site {
     pub home: Url,
-    /// The window's title starts with it.
+    /// The site's name in notifications.
     pub name: String,
+    /// An SSH window uses its saved folder and host instead of the page's title.
+    pub ssh_title: Option<String>,
     /// Whether the window may go to a page, or None when only the page's site decides.
     pub rule: fn(&AppHandle, &str, &Url) -> Option<bool>,
 }
@@ -132,20 +135,36 @@ fn same_site(url: &Url, home: &Url) -> bool {
     url.scheme() == home.scheme() && url.origin() == home.origin()
 }
 
+fn address_title(host: &str, title: &str) -> String {
+    const TITLE_CHARS: usize = 120;
+    let title = title.trim();
+    // The group's initial title is a placeholder until the project arrives.
+    if title == "collab" {
+        return host.to_owned();
+    }
+    let project = plain(title.strip_suffix(" · collab").unwrap_or(title), TITLE_CHARS).replace('\n', "");
+    let project = project.trim();
+    if project.is_empty() { host.to_owned() } else { format!("{project} — {host}") }
+}
+
 pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Loaded>) -> tauri::Result<WebviewWindow> {
-    let Site { home, name: site, rule } = site;
+    let Site { home, name, ssh_title, rule } = site;
+    let host = match (home.host_str(), home.port_or_known_default()) {
+        (Some(host), Some(port)) => format!("{host}:{port}"),
+        _ => name.clone(),
+    };
     let mut config = app.config().app.windows[0].clone();
     config.label = label.to_owned();
     config.url = WebviewUrl::External(home.clone());
     config.visible = false;
-    config.title.clone_from(&site);
+    config.title.clone_from(ssh_title.as_ref().unwrap_or(&host));
     let (denied, origin, page) = (load.clone(), home.clone(), home);
-    let (ui, from_window, from_site) = (app.clone(), label.to_owned(), site.clone());
-    let window = WebviewWindowBuilder::from_config(app, &config)?
+    let (ui, from_window) = (app.clone(), label.to_owned());
+    let builder = WebviewWindowBuilder::from_config(app, &config)?
         .initialization_script(include_str!("../address-notice.js"))
         .on_navigation(move |url| {
             if url.scheme() == notices::SCHEME {
-                Notifications::page(&ui, &from_window, &from_site, url);
+                Notifications::page(&ui, &from_window, &name, url);
                 return false;
             }
             if let Some(goes) = rule(&ui, &from_window, url) {
@@ -171,14 +190,17 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
             if payload.event() == PageLoadEvent::Finished && same_site(payload.url(), &page) {
                 let _ = load.send(Ok(()));
             }
-        })
-        // The page writes its own title, so the address comes first.
-        .on_document_title_changed(move |window, title| {
-            if let Err(error) = window.set_title(&format!("{site} — {title}")) {
+        });
+    let builder = if ssh_title.is_some() {
+        builder
+    } else {
+        builder.on_document_title_changed(move |window, title| {
+            if let Err(error) = window.set_title(&address_title(&host, &title)) {
                 eprintln!("Could not name the Collab address window: {error}");
             }
         })
-        .build()?;
+    };
+    let window = builder.build()?;
     let closing = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
@@ -192,4 +214,20 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
         }
     });
     Ok(window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address_title;
+
+    #[test]
+    fn an_address_shows_only_the_project_and_host() {
+        let host = "localhost:8377";
+        assert_eq!(address_title(host, ""), host);
+        assert_eq!(address_title(host, "collab"), host);
+        assert_eq!(address_title(host, "collab · collab"), "collab — localhost:8377");
+        assert_eq!(address_title(host, "a\u{202e}\nb\r\u{1b} · collab"), "ab — localhost:8377");
+        assert_eq!(address_title(host, &format!("{} · collab", "ğ".repeat(118))), format!("{} — {host}", "ğ".repeat(118)));
+        assert_eq!(address_title(host, &"ğ".repeat(130)), format!("{} — {host}", "ğ".repeat(120)));
+    }
 }

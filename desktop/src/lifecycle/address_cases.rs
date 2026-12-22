@@ -99,7 +99,7 @@ fn site(answer: impl Fn() -> String + Send + 'static) -> String {
 }
 
 fn page() -> String {
-    let body = "<!doctype html><title>remote-project</title><p id=remote>A group's own page";
+    let body = "<!doctype html><title>collab</title><p id=remote>A group's own page";
     format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
 }
 
@@ -158,8 +158,11 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     let window = opened(app);
     page_shows(start, "address-dialog-closed", CLOSED);
     let host = remote.strip_prefix("http://").unwrap();
-    until(|| window.title().unwrap() == format!("{host} — remote-project"));
+    assert_eq!(window.title().unwrap(), host);
+    window.eval("document.title = 'remote-project · collab'").unwrap();
+    until(|| window.title().unwrap() == format!("remote-project — {host}"));
     page_shows(&window, "remote-page", "document.getElementById('remote')");
+    screenshot(&window, "address-window", "document.getElementById('remote')");
     // The tray and the menu bar list the claimed projects.
     assert!(app.state::<Projects>().claimed().is_empty());
     assert!(transport::project_menu(app).unwrap().is_empty());

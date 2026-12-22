@@ -32,10 +32,21 @@ pub(crate) struct Place {
 }
 
 impl Place {
-    fn name(&self) -> String {
-        let folder = self.folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&self.folder);
-        format!("{} · {folder}", self.host)
+    fn folder_name(&self) -> &str {
+        self.folder.trim_end_matches('/').rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or(&self.folder)
     }
+
+    fn title(&self) -> String {
+        format!("{} — {}", self.folder_name().replace('\n', " "), self.host)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn the_ssh_title_keeps_a_folder_with_a_line_break_on_one_line() {
+    let place = Place { host: "trial".to_owned(), folder: "/tmp/a\nb".to_owned() };
+    assert_eq!(place.title(), "a b — trial");
+    assert_eq!(place.folder_name(), "a\nb");
 }
 
 /// What the start page shows next. A question has the text of ssh, which is only data there.
@@ -320,7 +331,8 @@ fn open(app: &AppHandle, number: u64, mut connection: Connection, id: &str, plac
     }
     let code = connection.open(id).map_err(|failure| failure.text(&place.host))?;
     let home = Url::parse(&connection.origin()).map_err(|error| detail(error.to_string()))?;
-    let window = address::load(app, address::Site { home: home.clone(), name: place.name(), rule: goes }).map_err(detail)?;
+    let site = address::Site { home: home.clone(), name: format!("{} · {}", place.host, place.folder_name()), ssh_title: Some(place.title()), rule: goes };
+    let window = address::load(app, site).map_err(detail)?;
     // The code goes to no window that the person does not want any more.
     let Some(dialog) = remote.finish(number) else {
         let _ = window.destroy();
@@ -371,13 +383,13 @@ const KEEP: &str = "dispatchEvent(new Event('collab-lost'))";
 
 /// The host's page has lost its forward. Another program can get the port, so nothing loads from it again.
 fn ended(app: &AppHandle, label: &str) {
-    let name = app.state::<Remote>().lock().windows.get_mut(label).map(|shown| {
+    let title = app.state::<Remote>().lock().windows.get_mut(label).map(|shown| {
         shown.state = State::Kept;
-        shown.place.name()
+        shown.place.title()
     });
-    let (Some(name), Some(window)) = (name, app.get_webview_window(label)) else { return };
+    let (Some(title), Some(window)) = (title, app.get_webview_window(label)) else { return };
     let _ = window.eval(CUT);
-    let _ = window.set_title(&format!("{name} — Disconnected"));
+    let _ = window.set_title(&format!("{title} (Disconnected)"));
     if unsaved::unsaved(vec![window.clone()]).is_empty() {
         lose(app, &window);
     } else {

@@ -1,5 +1,6 @@
 //! `Connect over SSH…` through its own dialog, with a real `ssh` and a private `sshd`.
 
+use gtk::prelude::ObjectExt;
 use serde_json::json;
 
 use super::address_cases::{addresses, opened, run};
@@ -7,9 +8,16 @@ use super::*;
 use crate::ssh::tests::{CODE, PHRASE, Server};
 
 /// Like the real page, it listens for the code from a module that comes after the page's text.
-const PAGE: &str = "<!doctype html><title>over-ssh</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
+const PAGE: &str = "<!doctype html><title>collab · collab</title><p id=remote>A group's own page<script type=module src=/late.js></script>";
 const CLOSED: &str = "!document.getElementById('ssh-dialog').open";
 const LOST: &str = "document.getElementById('connection-title')?.textContent === 'The connection to trial ended'";
+
+/// The retained page cannot navigate, and its title is no longer the window's title.
+fn page_title(window: &WebviewWindow) -> Option<String> {
+    let (send, title) = channel();
+    window.with_webview(move |view| send.send(view.inner().property("title")).unwrap()).unwrap();
+    title.recv_timeout(Duration::from_secs(3)).unwrap()
+}
 
 #[test]
 fn a_group_opens_over_ssh_and_reconnects() {
@@ -36,17 +44,18 @@ fn a_lost_connection_keeps_unsaved_text_and_loads_nothing() {
             )
             .unwrap();
         server.ends(|| server.kill_ssh());
-        until(|| window.title().unwrap() == "trial · first — Disconnected");
-        // `page_shows` would be a navigation, which this page may not do any more.
+        until(|| window.title().unwrap() == "first — trial (Disconnected)");
         let kept = |mark: &str| {
             window.eval(format!("document.title = document.getElementById('remote') ? '{mark}' : 'gone'")).unwrap();
-            until(|| window.title().unwrap() == format!("trial · first — {mark}"));
+            until(|| page_title(&window).as_deref() == Some(mark));
+            assert_eq!(window.title().unwrap(), "first — trial (Disconnected)");
         };
         kept("one");
         let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
         foreign.set_nonblocking(true).unwrap();
         window.eval("window.from = tries; setInterval(() => { if (lost === 1 && tries > from + 20) document.title = 'tried'; }, 50)").unwrap();
-        until(|| window.title().unwrap() == "trial · first — tried");
+        until(|| page_title(&window).as_deref() == Some("tried"));
+        assert_eq!(window.title().unwrap(), "first — trial (Disconnected)");
         assert_eq!(foreign.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
         drop(foreign);
         window.eval("window.from = Infinity").unwrap();
@@ -232,7 +241,7 @@ fn saved() -> Vec<serde_json::Value> {
 
 fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     server.group_in("orders", "never", json!({ "web": true, "connected": true }));
-    server.group_in("first", PAGE, json!({ "web": true, "connected": false }));
+    server.group_in("collab", PAGE, json!({ "web": true, "connected": false }));
     server.group_in("terminal", "never", json!({ "web": false, "connected": false, "why": "This group runs in a terminal without Web." }));
     screenshot(start, "ssh-page", "!document.getElementById('open-ssh').hidden");
     start.eval("document.getElementById('open-ssh').click()").unwrap();
@@ -282,10 +291,10 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     start.set_size(wide).unwrap();
     assert!(saved().is_empty() && addresses(app).is_empty());
     let row = |name: &str| format!("[...document.querySelectorAll('#ssh-groups button')].find(row => row.textContent.startsWith('{name}'))");
-    start.eval(format!("{}.click()", row("first"))).unwrap();
+    start.eval(format!("{}.click()", row("collab"))).unwrap();
     let window = opened(app);
     page_shows(start, "ssh-closed", &format!("{CLOSED} && document.getElementById('ssh-secret').value === ''"));
-    until(|| window.title().unwrap() == "trial · first — over-ssh");
+    assert_eq!(window.title().unwrap(), "collab — trial");
     page_shows(&window, "ssh-paired", &format!("JSON.stringify(codes) === '[\"{CODE}\"]'"));
     screenshot(&window, "ssh-window", "document.getElementById('remote')");
     let url = window.url().unwrap();
@@ -308,7 +317,7 @@ fn open_case(app: &tauri::AppHandle, start: &WebviewWindow, server: &Server) {
     server.ends(|| server.kill_ssh());
     page_shows(&window, "ssh-lost", LOST);
     screenshot(&window, "ssh-lost", LOST);
-    until(|| window.title().unwrap() == "trial · first — Disconnected");
+    assert_eq!(window.title().unwrap(), "collab — trial (Disconnected)");
     // Another program has the port now, and no page asks it for anything.
     let foreign = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
     foreign.set_nonblocking(true).unwrap();
