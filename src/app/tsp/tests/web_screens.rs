@@ -1362,6 +1362,12 @@ fn sdk_web_screen_corpus() {
         }
     };
     save("paper-kite", record_day(&temp.path().join("day")), "fixture-check demo/fixtures/queue.json");
+    let mut shell = App::offline(&[]);
+    shell.surface.browser = true;
+    shell.shell("printf 'one\\ntwo\\nthree\\n'");
+    shell.tool_ended(shell.latest_shell.unwrap(), false, "one\ntwo\nthree\n");
+    let view = shell.view_for_web(None, Instant::now(), &[]);
+    save("browser-shell-result", record_view(&temp.path().join("browser-shell-result"), SurfaceOptions::inline(), view), "collab.view.shell.result");
     let (mut work, now) = stream_redesign_scene();
     work.surface.browser = true;
     save(

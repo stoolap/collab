@@ -19,6 +19,8 @@ fn personal_shell_history_breaks_the_work_fold_and_restores_without_a_latest_com
     app.tool_ended(ix, false, "the shell result");
     app.entry("bob", Some(1), Kind::Tool(ToolState::Ok), "Read the next file".into(), String::new());
     let check = |app: &mut App| {
+        let serial = app.entries.iter().find(|entry| app.is_personal_shell(entry)).unwrap().serial;
+        app.on_msg(Msg::Entry(serial, EntryAction::Unfold(true)));
         let now = Instant::now();
         for browser in [false, true] {
             app.surface.browser = browser;
@@ -61,6 +63,67 @@ fn personal_shell_latest_survives_trim_and_an_older_command_finishing() {
     assert!(entry.detail.ends_with("new result"));
     app.drop_oldest(app.entries.len());
     assert!(app.latest_shell.is_none());
+}
+
+#[test]
+fn personal_shell_dock_keeps_draft_and_dismisses_only_on_its_own_screen() {
+    let mut app = app();
+    app.tern = true;
+    app.shell("printf 'one\ntwo'");
+    let now = Instant::now();
+    let ix = app.latest_shell.unwrap();
+    let serial = app.entries[ix].serial;
+    assert!(app.personal_shell_result(now).unwrap().running);
+    app.tool_ended(ix, true, "Exit code 9\n<em>two</em>\n");
+    let result = app.personal_shell_result(now).unwrap();
+    assert_eq!((&*result.command, &*result.status, result.output), ("printf 'one\ntwo'", "Exit 9", "<em>two</em>\n"));
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    assert!(dock(&app).contains("omp.shell.result"));
+    app.input.set("keep this draft".into());
+    app.on_msg(Msg::Keys);
+    app.tern_key(KeyCode::Esc.into());
+    assert!(dock(&app).contains("omp.shell.result"));
+    app.tern_key(KeyCode::Esc.into());
+    assert!(!dock(&app).contains("omp.shell.result"));
+    assert_eq!(app.input.text(), "keep this draft");
+
+    let local = std::mem::take(&mut app.surface.screen);
+    app.surface.browser = true;
+    let web = |app: &App| app.view_for_web(None, now, &[]).regions()[1].unwrap().to_json().to_string();
+    assert!(web(&app).contains("collab.view.shell.result"));
+    app.on_msg(Msg::ClosePersonalShell(serial));
+    assert!(!web(&app).contains("collab.view.shell.result"));
+    app.shell("another command");
+    app.on_msg(Msg::ClosePersonalShell(serial));
+    assert!(web(&app).contains("another command"));
+    app.surface.screen = local;
+    assert!(dock(&app).contains("another command"));
+}
+
+#[test]
+fn personal_shell_stop_only_ends_the_command_named_by_the_latest_dock() {
+    let mut app = app();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.shell("sleep 30");
+    let old = app.personal_shell_result(Instant::now()).unwrap().serial;
+    let pid = app.shells[0];
+    app.shell("sleep 30");
+    let latest = app.personal_shell_result(Instant::now()).unwrap().serial;
+    let latest_id = format!("$ {}", app.shells[1]);
+    app.on_msg(Msg::StopPersonalShell(old));
+    let stale_was_ignored = app.commands.stopped.is_empty();
+    app.on_msg(Msg::StopPersonalShell(latest));
+    let scoped = app.commands.stopped.len() == 1 && app.commands.stopped.contains(&latest_id);
+    let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let stopped_latest = matches!(&ev, Ev::Shell(id, _, _) if id == &latest_id);
+    app.handle(ev);
+    let old_remained = app.shells == [pid];
+    app.stop_shells();
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert!(stale_was_ignored && scoped && stopped_latest && old_remained);
+    assert!(app.shells.is_empty());
+    assert_eq!(app.personal_shell_result(Instant::now()).unwrap().status, "Stopped");
 }
 
 #[test]

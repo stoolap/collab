@@ -650,6 +650,10 @@ impl App {
                 }
             }
             Msg::StopAll => self.stop_named(&["all".to_owned()]),
+            Msg::StopPersonalShell(serial) => self.stop_personal_shell(serial),
+            Msg::ClosePersonalShell(serial) => {
+                focus_editor = self.dismiss_personal_shell(Some(serial));
+            }
             // the terminal reads its queued clicks before it draws again: one
             // from a frame that watched another view sends nothing
             Msg::Submit(watched) => {

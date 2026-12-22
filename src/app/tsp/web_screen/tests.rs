@@ -1259,6 +1259,42 @@ fn paper_kite_frame(browser: &mut Browser, tab: &Tab, app: &mut App, now: Instan
 }
 
 #[test]
+fn personal_shell_dock_sends_output_once_while_member_rows_arrive() {
+    let (mut app, now) = paper_kite_scene(false);
+    let (mut browser, tab, events) = paper_kite_tab(&mut app, Path::new(PROJECT));
+    app.shell("seq 500");
+    let ix = app.latest_shell.unwrap();
+    let output: String = std::iter::once("shell output\n".to_owned()).chain((2..=500).map(|n| format!("{n}\n"))).collect();
+    let marker = "shell output";
+    let ack = |frame: &str, browser: &mut Browser, app: &mut App| {
+        let (_, frame) = frame.rsplit_once("\x1b_tsp;f;").unwrap();
+        let body: Value = serde_json::from_str(frame.strip_suffix("\x1b\\").unwrap()).unwrap();
+        let seq = body["s"].as_u64().unwrap();
+        tab.ack(&body);
+        wake_loop(browser, app, &events, |b, _| b.last_ack >= seq);
+        frame.len() + "\x1b_tsp;f;".len()
+    };
+    let start = paper_kite_frame(&mut browser, &tab, &mut app, now, "seq 500");
+    ack(&String::from_utf8_lossy(&start), &mut browser, &mut app);
+    app.tool_ended(ix, false, &output);
+    let finished = paper_kite_frame(&mut browser, &tab, &mut app, now, marker);
+    let finished = String::from_utf8_lossy(&finished);
+    assert_eq!(finished.matches(marker).count(), 1);
+    let complete_bytes = ack(&finished, &mut browser, &mut app);
+    let sizes: Vec<_> = (1..=10)
+        .map(|n| {
+            let row = format!("Member row {n}");
+            app.entry("finch", Some(0), crate::app::Kind::Text, row.clone(), String::new());
+            let frame = paper_kite_frame(&mut browser, &tab, &mut app, now, &row);
+            let frame = String::from_utf8_lossy(&frame);
+            assert!(!frame.contains(marker), "member row resent shell output: {frame}");
+            ack(&frame, &mut browser, &mut app)
+        })
+        .collect();
+    eprintln!("Shell completion: {complete_bytes} bytes; ten member frames: {sizes:?}");
+}
+
+#[test]
 fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path() {
     const EXTRAS: &str = "dock.line.bar.extras";
     const FOLDER: &str = "dock.line.bar.extras.folder";

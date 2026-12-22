@@ -121,6 +121,7 @@ pub(crate) struct ScreenState {
     cols: u32,
     web_cell_width: Option<f64>,
     no_tray: bool,
+    pub(super) shell_dismissed: Option<u64>,
     /// The Web member whose details this screen requested, and whether the receipt opened them.
     member_bar_peek: Option<(String, bool)>,
     member_day: std::cell::RefCell<member_day::Day>,
@@ -414,6 +415,8 @@ pub(crate) enum Msg {
     ProjectCheck(u64, super::project_check::Action),
     /// The composer's Stop: every member at work stops.
     StopAll,
+    StopPersonalShell(u64),
+    ClosePersonalShell(u64),
     /// The composer's send key: what is written goes, to the member watched
     /// in the frame it was clicked in when it names no one.
     Submit(Option<String>),
@@ -613,6 +616,8 @@ pub(crate) fn button(m: &Msg) -> Option<String> {
         Msg::Restart => "/restart",
         Msg::Resume => "/resume",
         Msg::StopAll => "/stop",
+        Msg::StopPersonalShell(_) => "StopPersonalShell",
+        Msg::ClosePersonalShell(_) => "ClosePersonalShell",
         Msg::Cast(_) => "/vote",
         Msg::BranchMerge => "/merge",
         Msg::PlanDelegation(..) => "/plan-delegate",

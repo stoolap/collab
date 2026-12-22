@@ -14,8 +14,19 @@
 
 //! A member's life: its process and shells, its role, rewind and rename.
 
+use std::borrow::Cow;
+
 use super::*;
 use crate::runtime::forward;
+
+pub(crate) struct PersonalShellResult<'a> {
+    pub(crate) serial: u64,
+    pub(crate) command: Cow<'a, str>,
+    pub(crate) status: Cow<'static, str>,
+    pub(crate) output: &'a str,
+    pub(crate) running: bool,
+    pub(super) elapsed: Duration,
+}
 
 /// What to do when sudo found no terminal: in a script the person's `$`
 /// command started, collab cannot add -A.
@@ -273,6 +284,38 @@ impl App {
         matches!(entry.kind, Kind::Tool(_)) && entry.agent.is_none() && entry.who == self.opts.human
     }
 
+    pub(crate) fn personal_shell_result(&self, now: Instant) -> Option<PersonalShellResult<'_>> {
+        #[derive(serde::Deserialize)]
+        struct Args<'a> {
+            #[serde(borrow)]
+            command: Cow<'a, str>,
+        }
+        let entry = self.entries.get(self.latest_shell?)?;
+        let (args, output) = entry.detail.split_once("\n\n── result ──\n").unwrap_or((&entry.detail, ""));
+        let command = serde_json::from_str::<Args<'_>>(args).map_or_else(|_| Cow::Borrowed(entry.text.as_str()), |args| args.command);
+        let elapsed = now.saturating_duration_since(entry.since);
+        let (status, output) = match entry.kind {
+            Kind::Tool(ToolState::Running) => (format!("Running · {}s", elapsed.as_secs()).into(), output),
+            Kind::Tool(ToolState::Ok) => ("Exit 0".into(), output),
+            Kind::Tool(ToolState::Failed) => match output.split_once('\n').unwrap_or((output, "")) {
+                ("stopped", rest) => ("Stopped".into(), rest),
+                (line, rest) if line.starts_with("Exit code ") => (line.replacen("Exit code ", "Exit ", 1).into(), rest),
+                _ => ("Failed".into(), output),
+            },
+            _ => return None,
+        };
+        Some(PersonalShellResult { serial: entry.serial, command, status, output, running: entry.kind == Kind::Tool(ToolState::Running), elapsed })
+    }
+
+    pub(super) fn dismiss_personal_shell(&mut self, expected: Option<u64>) -> bool {
+        let Some(serial) = self.latest_shell.map(|ix| self.entries[ix].serial) else { return false };
+        if self.surface.shell_dismissed == Some(serial) || expected.is_some_and(|expected| expected != serial) {
+            return false;
+        }
+        self.surface.shell_dismissed = Some(serial);
+        true
+    }
+
     /// `$ command`: the person's own shell command, run in the project.
     /// Keep its stream card and the index of the newest command. Its result
     /// wakes no member (`share_shell`).
@@ -348,6 +391,18 @@ impl App {
     fn shell_not_started(&mut self, ix: usize, cmd: &str, why: &str) {
         self.tool_ended(ix, true, why);
         self.share_shell(cmd, false, why);
+    }
+
+    /// Stop only the live command that the result dock showed.
+    pub(crate) fn stop_personal_shell(&mut self, serial: u64) {
+        let Some(ix) = self.latest_shell.filter(|&i| self.entries[i].serial == serial && self.entries[i].kind == Kind::Tool(ToolState::Running)) else {
+            return;
+        };
+        if let Some(pid) = self.tools.iter().find(|&(_, &i)| i == ix).and_then(|(call, _)| call.strip_prefix("$ ")?.parse::<u32>().ok())
+            && self.shells.contains(&pid)
+        {
+            self.stop_shell_group(&[pid]);
+        }
     }
 
     /// `/stop $`: the person's running `$` commands end, with what they

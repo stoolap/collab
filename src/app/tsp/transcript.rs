@@ -155,10 +155,10 @@ impl App {
         }
     }
 
-    /// A tool call's card carries its output: it is among the last
-    /// WITH_OUTPUT entries, or the person opened it.
+    /// Recent member calls carry their output. A personal command's history
+    /// sends it only when opened: the result dock already has the latest output.
     pub(super) fn carries(&self, i: usize) -> bool {
-        i + WITH_OUTPUT >= self.entries.len() || self.opened.contains(&i)
+        (i + WITH_OUTPUT >= self.entries.len() && !self.is_personal_shell(&self.entries[i])) || self.opened.contains(&i)
     }
 
     pub(super) fn browser_tool_waits_for_permission(&self, i: usize) -> bool {

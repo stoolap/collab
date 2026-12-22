@@ -180,7 +180,7 @@ impl App {
         // The SDK puts the pending view into the next frame, even if it
         // cannot send that frame until an ack releases credit.
         let written = before.map(|seen| seen.written).or_else(|| self.surface.wire.tracking().then_some(0));
-        self.screen(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)), link, folder)
+        self.screen(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)), now, link, folder)
     }
 
     /// The hidden frame borrows the selection until the person sees it.
@@ -199,10 +199,14 @@ impl App {
 
     #[cfg(test)]
     pub(super) fn view_for_frame(&self, frame: DecisionFrame) -> View<Msg> {
-        self.screen(frame, None, None)
+        let now = match frame {
+            DecisionFrame::Drawn(now) => now,
+            DecisionFrame::AwaitingAck(_) => Instant::now(),
+        };
+        self.screen(frame, now, None, None)
     }
 
-    fn screen(&self, frame: DecisionFrame, link: Option<&super::super::browser_link::Link>, folder: Option<&[Node<Msg>]>) -> View<Msg> {
+    fn screen(&self, frame: DecisionFrame, now: Instant, link: Option<&super::super::browser_link::Link>, folder: Option<&[Node<Msg>]>) -> View<Msg> {
         #[cfg(test)]
         // Some test scenes mix browser details with a Tern layout.
         let role_target = (folder.is_some() == self.surface.browser).then_some(self.surface.browser);
@@ -242,6 +246,7 @@ impl App {
         self.autocomplete_overlay(&mut layer);
         let mut stream_end = Vec::new();
         self.dock_status(&mut dock, &board, web.then_some(&mut stream_end));
+        dock.extend(self.shell_dock(now, web));
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width, folder);
         if self.tape {
             layer.push(if self.surface.browser { self.web_task_tape(&board) } else { self.tape() });
@@ -1170,6 +1175,35 @@ impl App {
             });
             dock.push(ui::col().key("queue").role(screen_role!(self.surface.browser || web, "queue")).children(items).into());
         }
+    }
+
+    fn shell_dock(&self, now: Instant, web: bool) -> Option<Node<Msg>> {
+        let result = self.personal_shell_result(now)?;
+        let serial = result.serial;
+        if self.surface.shell_dismissed == Some(serial) {
+            return None;
+        }
+        let browser = self.surface.browser || web;
+        let mut head = ui::row()
+            .key("head")
+            .gap(ui::Gap::Sm)
+            .align(ui::Align::Center)
+            .child(ui::text(result.command.into_owned()).key("command").grow(1.).wrap(ui::Wrap::None).truncate(ui::Truncate::End));
+        let mut status = ui::row().key("status").gap(ui::Gap::Sm);
+        if result.running {
+            status = status.child(ui::text("Running").key("text")).child(ui::node("elapsed").key("time").prop("age", result.elapsed.as_millis() as u64));
+            head = head.child(status);
+            head = head.child(ui::button("Stop").key("stop").on_click(Msg::StopPersonalShell(serial)));
+        } else {
+            head = head.child(status.child(ui::text(result.status.into_owned()).key("text").wrap(ui::Wrap::None)));
+        }
+        head = head.child(ui::button("Close").key("close").on_click(Msg::ClosePersonalShell(serial)));
+        let mut card = ui::col().key(format!("shell{serial}")).role(screen_role!(browser, "shell.result")).child(head);
+        if !result.output.is_empty() {
+            let text = ui::text(result.output.to_owned()).key("text").role(screen_role!(browser, "shell.result.output"));
+            card = card.child(ui::scroll().key("output").max(ui::Bound::h(ui::Extent::Lines(7.))).stick(ui::Stick::End).child(text));
+        }
+        Some(card.into())
     }
 
     fn dock_composer(&self, dock: &mut Vec<Node<Msg>>, board: &str, why_shown: bool, suggestion_width: usize, folder: Option<&[Node<Msg>]>) -> bool {

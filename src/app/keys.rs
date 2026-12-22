@@ -335,6 +335,18 @@ impl App {
                 // written
                 let picked = self.sel.take().is_some();
                 if self.lift.replace(0) == 0 && !picked && !(self.tern && self.clear_address(None)) {
+                    if (self.tern || self.surface.browser)
+                        && k.modifiers.is_empty()
+                        && self.latest_shell.is_some()
+                        && self.panel.is_none()
+                        && self.asks.is_empty()
+                        && !self.card()
+                        && self.question_card().is_none()
+                        && self.list().is_empty()
+                        && self.dismiss_personal_shell(None)
+                    {
+                        return;
+                    }
                     if self.tern && k.modifiers.is_empty() && self.panel.is_none() && self.input.is_empty() && self.pasted.is_empty() {
                         self.filter = Filter::All;
                     } else {
