@@ -187,6 +187,8 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const click = ownClick(press(current => current.props.disabled === true ? undefined : itemAction(current, "click") ?? "",
     act => send(act || undefined, "select")));
   const label = plain(p.label);
+  const dir = mode.files ? plain(p.detail) : "";
+  const path = dir ? `${dir}/${label}` : label;
   const icon = text(p.icon);
   const mark = !icon && object(p.mark) ? pixelMark(p.mark) : null;
   const inbox = object(p.inboxRow) ? p.inboxRow : undefined;
@@ -194,6 +196,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const diffRow = mode.diff ? disabled ? icon === "pen" ? "note" : "hunk" : "line" : undefined;
   const sign = diffRow === "line" ? label[0] : undefined;
   return <div {...attrs} {...click} id={mode.inbox ? node.id : undefined} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
+    aria-description={mode.files && dir ? path : undefined}
     data-plan-row={mode.plan ? planRow ? "line" : "note" : undefined}
     data-diff-row={diffRow}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", inbox && "cb-inbox-item",
@@ -217,8 +220,8 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
       <DiffCells at={plain(p.value)} mark={sign === " " ? "\u00a0" : sign ?? ""}>{label.slice(2)}</DiffCells>
       <span className="cb-review-hover-pen" aria-hidden="true"><Icon name="pen" /></span>
     </> : diffRow === "hunk" ? label : mode.files ? <>
-      <span className="cb-item-label" title={label}>{label}</span>
-      <span className="cb-item-detail" title={plain(p.detail)}>{plain(p.detail)}</span>
+      <span className="cb-item-label" title={path}><bdi>{label}</bdi></span>
+      <span className="cb-item-detail" title={dir}>{dir}</span>
       <span className="cb-item-value">{icon === "pen" && <span className="cb-review-file-dot" role="img" aria-label="Has notes" />}
         <DiffCounts value={plain(p.value)} /></span>
     </> : <>

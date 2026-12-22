@@ -165,6 +165,13 @@
   .cb-review-head { gap: var(--theme-space-6); padding-inline: var(--theme-space-8); }
   .cb-review-head .cb-review-subject, .cb-review-head .cb-review-counts { display: none; }
   .cb-review-subject-body { display: block; padding: var(--theme-space-8) var(--theme-space-14); overflow-wrap: anywhere; }
+  /* A recording can still carry the wide split. Stack it without a column resize handle. */
+  .cb-split[data-dir="row"] > .cb-split-box:has(> .cb-split-pane > .cb-split-body > .cb-review-files) {
+    flex-direction: column;
+    & > .cb-split-handle { display: none; }
+    & > .cb-split-pane:last-child { border-block-start: 1px solid var(--theme-line); }
+  }
+  .cb-review-files .cb-item-label { direction: rtl; text-align: left; }
   [data-role="collab.view.review.task"] [data-id="layer.diff.body.acts.step"] { flex-basis: 100%; }
   [data-role="collab.view.review.plan"] [data-id="layer.plan.body"] { grid-template-columns: minmax(0, 1fr) auto auto; }
   [data-role="collab.view.review.plan"] [data-id="layer.plan.body.step"] { grid-column: 1 / span 2; }

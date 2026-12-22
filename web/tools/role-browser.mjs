@@ -11,7 +11,7 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
     const help = scene.startsWith("help");
     for (const width of help ? [1440, 820, 390] : scene === "browser-task-diff" ? [1440, 390] : [1100, 360]) for (const dark of [false, true]) {
-      await send("Emulation.setDeviceMetricsOverride", { width, height: width === 1440 ? 900 : 700, deviceScaleFactor: 1, mobile: false });
+      await send("Emulation.setDeviceMetricsOverride", { width, height: width === 1440 ? 900 : scene === "browser-task-diff" ? 844 : 700, deviceScaleFactor: 1, mobile: false });
       const checks = await evaluate(`(async () => {
         await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
         const root = document.querySelector('main .tsp-surface').shadowRoot;
@@ -79,6 +79,16 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
           const approve = find('[data-id="layer.diff.body.acts.ok"]'), back = find('[data-id="layer.diff.body.acts.back"]');
           checked.reviewHead = visible(subject) && capsule.textContent === 'In review · finch' && box(capsule).right <= box(close).left;
           checked.reviewFiles = find('.cb-review-files-head').textContent === 'Files 3' && visible(find('.cb-review-file-dot'));
+          if (${width} === 390) {
+            const rows = [...panel.querySelectorAll('.cb-review-files [role="option"]')];
+            checked.reviewFileNames = rows.length === 3 && rows.every((row, i) => {
+              const label = row.querySelector('.cb-item-label');
+              const counts = row.querySelector('.cb-item-value');
+              return label.textContent === ['preview.ts', 'format.ts', 'preview.test.ts'][i] &&
+                visible(label) && label.scrollWidth <= label.clientWidth + 1 &&
+                counts.querySelector('.cb-count-add').textContent === '+1' && counts.querySelector('.cb-count-del').textContent === '−1';
+            });
+          }
           checked.reviewNote = noted.previousElementSibling === added && find('.cb-dl.sel').getAttribute('aria-selected') === 'true' &&
             target.textContent === 'src/preview.ts:4';
           checked.reviewWrap = code.scrollWidth <= code.clientWidth + 1 && box(code).height > box(added.querySelector('.cb-review-hover-pen')).height;
@@ -90,8 +100,11 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
         }
         return checked;
       })()`);
-      assert.ok(Object.values(checks).every(Boolean), `${scene}, ${width}px, dark=${dark}: ${JSON.stringify(checks)}`);
       await capture(`roles-${scene}-${width}-${dark ? "dark" : "light"}`);
+      assert.ok(Object.values(checks).every(Boolean), `${scene}, ${width}px, dark=${dark}: ${JSON.stringify(checks)}`);
+      if (scene === "browser-task-diff" && width === 390) {
+        await verifyLongReviewPath({ records, dark, evaluate, capture });
+      }
       if (scene === "help" && width === 1440 && !dark) {
         const button = await evaluate(`(() => {
           const root = document.querySelector('main .tsp-surface').shadowRoot;
@@ -113,6 +126,33 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: SDK role layouts at 1100 and 360 pixels in both themes");
+}
+
+async function verifyLongReviewPath({ records, dark, evaluate, capture }) {
+  const dir = "src/features/review/recordings";
+  const suffix = ".test.ts";
+  const name = `preview_${"long_section_".repeat(6)}${suffix}`;
+  const path = `${dir}/${name}`;
+  const long = JSON.stringify(records).replace('"label":"preview.ts"', `"label":${JSON.stringify(name)}`)
+    .replace('"detail":"src"', `"detail":${JSON.stringify(dir)}`);
+  const result = await evaluate(`(async () => {
+    await window.drawRecording(${long}, null, ${dark});
+    const root = document.querySelector('main .tsp-surface').shadowRoot;
+    const row = root.querySelector('.cb-review-files [role="option"]');
+    const label = row.querySelector('.cb-item-label');
+    const text = label.querySelector('bdi').firstChild;
+    const range = document.createRange();
+    range.setStart(text, text.length - ${suffix.length});
+    range.setEnd(text, text.length);
+    const edge = range.getBoundingClientRect(), clip = label.getBoundingClientRect();
+    const style = getComputedStyle(label);
+    return { title: label.title, description: row.getAttribute('aria-description'),
+      truncated: label.scrollWidth > label.clientWidth && style.textOverflow === 'ellipsis' && style.direction === 'rtl',
+      suffixVisible: edge.left >= clip.left && edge.right <= clip.right + 1,
+      counts: [...row.querySelectorAll('.cb-count-add, .cb-count-del')].map(node => node.textContent) };
+  })()`);
+  await capture(`roles-browser-task-diff-long-path-390-${dark ? "dark" : "light"}`);
+  assert.deepEqual(result, { title: path, description: path, truncated: true, suffixVisible: true, counts: ["+1", "−1"] });
 }
 
 // A start screen is one card: one left edge, its width, one filled button at most, and its actions in view.
