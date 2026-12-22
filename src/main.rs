@@ -573,7 +573,7 @@ fn hook(data: &str, name: Option<&str>) -> std::io::Result<()> {
     let _scope = log.as_ref().map(|log| log.enter());
     let mut event = String::new();
     let read = std::io::Read::read_to_string(&mut std::io::stdin(), &mut event).map(|_| event);
-    if let Some(out) = hook_answer(read, |event| collab::rules::hook(Path::new(data), name, event)) {
+    if let Some(out) = hook_answer(read, |event| collab::rules::hook_with_lock(Path::new(data), name, event, collab::cli::locks::held)) {
         // stdout gone: exit 2, which Claude Code takes as a refusal
         if std::io::Write::write_all(&mut std::io::stdout(), format!("{out}\n").as_bytes()).is_err() {
             std::process::exit(2);

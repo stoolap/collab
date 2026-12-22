@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::path::Path;
 
 pub use crate::names::{LOCK_NAME_ERROR as NAME_ERROR, valid_lock_name as valid_name};
 
@@ -22,6 +23,11 @@ pub fn list() -> io::Result<()> {
     platform::list()
 }
 
+/// The current holder, if the kernel reports one. This inspection never waits.
+pub fn held(name: &str, cwd: &Path) -> Option<String> {
+    valid_name(name).then(|| platform::held(name, cwd)).flatten()
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::*;
@@ -32,6 +38,10 @@ mod platform {
 
     pub(super) fn list() -> io::Result<()> {
         Err(io::Error::new(io::ErrorKind::Unsupported, "Resource locks need Linux or macOS."))
+    }
+
+    pub(super) fn held(_: &str, _: &Path) -> Option<String> {
+        None
     }
 }
 
@@ -45,7 +55,6 @@ mod platform {
     use std::fs::{self, File, OpenOptions};
     use std::io::{Read, Write};
     use std::os::fd::AsRawFd;
-    use std::path::Path;
     use std::process::Command;
     use std::time::{Duration, Instant};
 
@@ -88,10 +97,11 @@ mod platform {
             (owner.pid == pid && started_at(pid) == Some(owner.process_start)).then_some(owner)
         }
 
-        fn label(&self, project: &str) -> String {
+        fn label(&self, project: &str, show_command: bool) -> String {
             let age = age(chrono::Utc::now().timestamp().saturating_sub(self.locked_at).max(0) as u64);
             if self.project == project {
-                format!("{} for {age} ({})", line(&self.member), line(&self.preview))
+                let member = line(&self.member);
+                if show_command { format!("{member} for {age} ({})", line(&self.preview)) } else { format!("{member} for {age}") }
             } else {
                 let project_name = Path::new(&self.project).file_name().and_then(|s| s.to_str()).unwrap_or("another project");
                 format!("{}/{} for {age}", line(project_name), line(&self.member))
@@ -142,7 +152,18 @@ mod platform {
     }
 
     fn holder_label(dir: &Path, name: &str, pid: u32, project: &str) -> String {
-        Owner::read(dir, name, pid).map_or_else(|| "unknown".into(), |owner| owner.label(project))
+        Owner::read(dir, name, pid).map_or_else(|| "unknown".into(), |owner| owner.label(project, true))
+    }
+
+    pub(super) fn held(name: &str, cwd: &Path) -> Option<String> {
+        let dir = paths::collab_home().ok()?.join(DIR);
+        let file = open(&dir.join(format!("{name}.lock")), false).ok()?;
+        let pid = holder(&file).ok()??;
+        let project = Paths::near(cwd).ok();
+        if let Some(owner) = Owner::read(&dir, name, pid) {
+            return Some(owner.label(project.as_ref().and_then(|p| p.root.to_str()).unwrap_or_default(), false));
+        }
+        Some(format!("PID {pid} (hold time unknown)"))
     }
 
     pub(super) fn run(name: &str, command: &OsString, args: &[OsString]) -> io::Result<()> {

@@ -521,6 +521,75 @@ fn the_hook_refuses_a_tool_call_it_cannot_read_and_logs_why() {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn claude_background_lock_with_default_timeout_is_checked_before_start() {
+    use serde_json::{Value, json};
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    let data = temp.path().join("group");
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let command = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.current_dir(&cwd).env("COLLAB_HOME", &home);
+        cmd
+    };
+    let ask = |input: Value| {
+        let event = json!({
+            "hook_event_name": "PreToolUse", "session_id": "example", "tool_use_id": "toolu_test",
+            "tool_name": "Bash", "tool_input": input, "cwd": cwd, "permission_mode": "default",
+        });
+        let mut hook = command().arg("hook").arg(&data).arg("bob").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        write!(hook.stdin.take().unwrap(), "{event}").unwrap();
+        let result = hook.wait_with_output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        (!result.stdout.is_empty()).then(|| serde_json::from_slice::<Value>(&result.stdout).unwrap())
+    };
+    let bash = json!({"command":"collab lock example -- echo hello", "run_in_background":true});
+    assert!(ask(bash.clone()).is_none());
+
+    let mut holder = command()
+        .args(["lock", "example", "--", "sh", "-c", "echo ready; exec cat >/dev/null"])
+        .env("COLLAB_MEMBER", "tester")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    BufReader::new(holder.stdout.take().unwrap()).read_line(&mut ready).unwrap();
+    assert_eq!(ready, "ready\n");
+    let denied = ask(bash.clone()).unwrap();
+    let decision = &denied["hookSpecificOutput"];
+    assert_eq!(decision["permissionDecision"], "deny");
+    let reason = decision["permissionDecisionReason"].as_str().unwrap();
+    assert!(reason.starts_with("Lock example is held by tester for "), "{reason}");
+    assert!(reason.contains("Set timeout (ms)") && !reason.contains("echo ready"), "{reason}");
+    for next in [
+        json!({"command":bash["command"],"run_in_background":true,"timeout":1000}),
+        json!({"command":bash["command"],"run_in_background":false}),
+        json!({"command":"echo setup && collab lock example -- echo hello","run_in_background":true}),
+    ] {
+        assert!(ask(next).is_none());
+    }
+    let refused: Vec<_> = std::fs::read_dir(data.join("refusals")).unwrap().collect::<Result<_, _>>().unwrap();
+    assert_eq!(refused.len(), 1);
+    let refused: Value = serde_json::from_slice(&std::fs::read(refused[0].path()).unwrap()).unwrap();
+    assert_eq!(refused["rule"], "resource-lock-timeout");
+    assert_eq!(refused["provider"], "claude");
+
+    std::fs::write(data.join("rules"), "Bash | collab lock example | group rule wins\n").unwrap();
+    let denied = ask(bash.clone()).unwrap();
+    assert_eq!(denied["hookSpecificOutput"]["permissionDecisionReason"], "collab's rule: group rule wins");
+    std::fs::remove_file(data.join("rules")).unwrap();
+    drop(holder.stdin.take());
+    assert!(holder.wait().unwrap().success());
+    assert!(ask(bash).is_none());
+}
+
 #[cfg(unix)]
 #[test]
 fn the_hook_refuses_when_stdin_fails_stdout_fails_or_the_rules_cannot_be_read() {

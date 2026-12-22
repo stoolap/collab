@@ -2243,6 +2243,11 @@ pub(crate) const RULE_ASK: &str = "collab asks the person: ";
 /// person's is asked of the person in a main turn out of plan mode, and
 /// refused as before in a subagent or in plan mode.
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
+    hook_with_lock(data, name, event, |_, _| None)
+}
+
+/// The Claude hook with a nonblocking query for the current resource lock holder.
+pub fn hook_with_lock(data: &Path, name: Option<&str>, event: &str, held: impl FnOnce(&str, &Path) -> Option<String>) -> Option<String> {
     // each refusal of a member's call is kept (`refusals`)
     let keep = |tool: &str, input: &serde_json::Value, rule: &str, reason: &str| {
         if let Some(name) = name {
@@ -2287,7 +2292,18 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         }
         None if moving => ("ask", format!("{MOVE_ASK}{mode}")),
         None if forwarded => ("ask", format!("{MCP_ASK}{mode}")),
-        None => return None,
+        None => {
+            if name.is_none() || tool != "Bash" || e["hook_event_name"] != "PreToolUse" || input["run_in_background"] != true || input.get("timeout").is_some()
+            {
+                return None;
+            }
+            let argv = direct_lock(input["command"].as_str()?)?;
+            let lock = &argv[2];
+            let holder = held(lock, cwd)?;
+            let reason = format!("Lock {lock} is held by {holder}. Set timeout (ms) to your run budget plus the estimated wait. The release time is unknown.");
+            keep(tool, input, "resource-lock-timeout", &reason);
+            ("deny", reason)
+        }
     };
     Some(decided(decision, &reason))
 }
