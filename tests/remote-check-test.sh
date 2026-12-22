@@ -14,6 +14,8 @@ while [ "${1:0:1}" = - ]; do
 done
 test "$1" = mac || exit 255
 shift
+# FAKE_WAIT keeps a run at its first call to the machine, with its bundle made.
+test -z "${FAKE_WAIT:-}" || exec sleep 5
 exec bash -c "$*"
 EOF
 # The machine running this test builds other things: only FAKE_BUSY makes it busy.
@@ -83,11 +85,33 @@ remote_gone() {
     ps -axo command= | awk -v d="$TMPDIR/collab-check/" 'index($1, d) == 1 { found = 1 } END { exit found }' ||
         fail 'a process is left'
 }
+# bundles: the local bundle directories, of this and of earlier runs.
+bundles() { find "$tmp/out" "$tmp/remote" -maxdepth 2 \( -name 'stage.*' -o -name 'tmp.*' \); }
+
+# A killed run leaves its bundle in its own log directory. The next run on
+# that machine removes it, and keeps the bundle of a run that still lives.
+FAKE_WAIT=1 "$checker" mac HEAD >"$tmp/stdout" 2>&1 &
+killed=$!
+for _ in $(seq 100); do
+    left=$(bundles)
+    [ -z "$left" ] || [ ! -e "$left/run.ps1" ] || break
+    sleep 0.1
+done
+kill -KILL "$killed"
+wait "$killed" 2>/dev/null || true
+case $left in
+"$tmp/out/remote-check-mac-$(git rev-parse --short=8 HEAD)."*"/stage.$killed") test -e "$left/run.ps1" || fail 'the bundle was not made' ;;
+*) fail "the bundle of the killed run is in '$left'" ;;
+esac
+live=$tmp/out/remote-check-mac-00000000.live/stage.$$
+mkdir -p "$live"
 
 run pass
 test $status = 0 || fail 'a passing commit'
 summary | head -1 | grep -qx '[0-9a-f]\{8\} · mac · test · passed · [0-9]*s · removed' || fail 'the summary line'
 remote_gone
+test "$(bundles)" = "$live" || fail 'the bundles after a killed and a passing run'
+rm -r "${live%/*}"
 
 run fail+hang --limit 25
 test $status = 1 || fail 'a failure and a hang'
@@ -95,6 +119,7 @@ summary | grep -q '^  failed: fx fails$' || fail 'the failed test'
 summary | grep -q '^  timed out: fx hangs$' || fail 'the hung test'
 summary | grep -q '^test: failed in' || fail 'the test stage'
 remote_gone
+test -z "$(bundles)" || fail 'the bundle of a failed run'
 
 # A reader that names the remote directory and a program in a neighbour
 # directory are not the run's: cleanup leaves them running.

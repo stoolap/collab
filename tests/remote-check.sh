@@ -136,8 +136,13 @@ sha=$(git rev-parse --verify "$2^{commit}")
 short=${sha:0:8}
 base=${COLLAB_SCRATCH:-${TMPDIR:-/tmp}}
 mkdir -p "$base"
+# A killed run leaves its bundle (about 400 MB). Its name ends in the run's process id.
+for old in "$base/remote-check-$host-"*/stage.*; do
+    [ ! -d "$old" ] || kill -0 "${old##*.}" 2>/dev/null || rm -rf -- "$old"
+done
 out=$(mktemp -d "$base/remote-check-$host-$short.XXXXXX")
-stage_dir=$(mktemp -d)
+stage_dir=$out/stage.$$
+mkdir "$stage_dir"
 remote=''
 cleaned='none'
 ssh_opts=(-T -o LogLevel=ERROR -o BatchMode=yes -o ConnectTimeout=8 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
