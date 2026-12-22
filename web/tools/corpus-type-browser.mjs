@@ -14,6 +14,17 @@ function typeErrors(root) {
     // These glyphs and data cells use component-specific measures. Do not
     // exempt a whole message, tool, picker, chart, or code card around them.
     if (within('svg title, .av-face, .cb-picker-mark, .cb-tool-st, .cb-in-stepb, .cb-term-clip .tv-mini, .cb-md pre, .cb-code-lines, .cb-diff-lines')) return null;
+    // Match the start roles in program.css: start word/title, compose line,
+    // stream activity prose, and detail labels and values.
+    if (within('.cb-host [data-role="collab.setup"]')) {
+      const prose = [15, 22, 400];
+      if (within('[data-role="collab.word"]')) return [20, 24, 700];
+      if (within('[data-role="collab.setup.title"]')) return [18, 24, 600];
+      if (within('.cb-field-lbl, [data-role="collab.trust.place"]')) return weight(detail, 600);
+      if (within('[data-role="collab.version"], [data-role="collab.setup.project"], [data-role="collab.setup.note"], [data-role="collab.trust.place"] + .cb-text, [data-role="collab.setup.rows"] + .cb-text')) return detail;
+      if (within('[data-id$=".body.when"]')) return weight(prose, 600);
+      if (within(':is([data-role="collab.brand.body"], [data-role="collab.setup.rows"]) > .cb-text, [data-role="collab.setup.rows"] > .cb-button .cb-btn-label')) return prose;
+    }
     if (within('[data-role="collab.word"]')) return [48, 55.2, 700];
     if (within('[data-role="collab.help.caption"]')) return [11, 20, 400];
     if (within('[data-role="collab.help.title"]')) return [18, 24, 600];
