@@ -162,6 +162,8 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
   for (const each of new Set([old, box])) if (each) describe(each, names.filter(name => name.box === each).pop()?.field);
 }
 
+const pickerClose = "[data-picker-tab-close]";
+
 function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
   if (e.metaKey || e.ctrlKey || e.altKey) return false;
   const composerSuggestions = '[data-composer-part="suggestions"] button';
@@ -176,7 +178,7 @@ function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLEleme
   // Rows above the tray, the member bar, sheet heads with start actions and the Usage legend contain native controls.
   if (!panelJump && !area?.contains(target) && (!target.closest(".cb-reader > .cb-dock") ||
     target.closest(".cb-tray, [data-composer-part='composer']")) &&
-    !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}`)) return false;
+    !target.closest(`.cb-member-capsule, .cb-member-actions button, .cb-ov-head:has(> .cb-ov-start), [data-role="collab.view.context-legend"], [data-id="layer.branch-screen"] button, ${filterButton}, ${pickerClose}`)) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
   // Tab stays native if it can reach a control in this direction.
@@ -339,10 +341,12 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       return e.preventDefault(), keys();
     }
     if (isBox(target) && e.key === "Tab" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      const copy = root.querySelector<HTMLButtonElement>('[data-id="layer.branch-screen"] button[aria-label="Copy commit id"]');
-      if (copy?.checkVisibility() && !copy.closest("[inert]")) {
+      // A picker can offer Close as the first control when it does not use Tab itself.
+      const first = root.querySelector<HTMLButtonElement>(
+        `${pickerClose}, [data-id="layer.branch-screen"] button[aria-label="Copy commit id"]`);
+      if (first?.checkVisibility() && !first.closest("[inert]")) {
         e.preventDefault();
-        copy.focus();
+        first.focus();
         return;
       }
     }

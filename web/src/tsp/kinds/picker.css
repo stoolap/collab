@@ -40,6 +40,7 @@
 .cb-picker.narrow .cb-picker-scopebtn.has { display: inline-flex; }
 .cb-picker.narrow .cb-picker-title { max-width: 30%; }
 .cb-picker.narrow .cb-picker-title .sub, .cb-picker.pv-hide .cb-picker-count { display: none; }
+.cb-picker.pv-hide.no-query .cb-picker-title { flex: 1 1 auto; max-width: none; }
 .cb-picker-scopemenu { position: absolute; z-index: 5; top: var(--theme-picker-scope-menu-top); left: var(--theme-space-18); display: flex; flex-direction: column; gap: var(--theme-space-1); width: 220px; padding: var(--theme-space-6); border-radius: var(--theme-radius-card); background: var(--cb-glass); box-shadow: var(--theme-elevation-raised); }
 .cb-picker.sz-md.no-query .cb-picker-head { height: auto; min-height: 56px; padding: var(--theme-space-16) var(--theme-space-14) var(--theme-space-16) var(--theme-space-18); align-items: flex-start; }
 .cb-picker.sz-md.no-query .cb-picker-title { flex: 1 1 auto; max-width: none; flex-direction: column; align-items: stretch; gap: var(--theme-space-4); white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -346,6 +346,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
           `${total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)} ${(total ?? shown) === 1 ? singular(noun) : noun}`}</span>
         {headActions.length > 0 && <span className="cb-picker-hacts">{headActions.map(a => actionButton(a, "cb-picker-hact"))}</span>}
         {!actions.some(escapes) && <button type="button" className="cb-picker-esc cb-act" data-pk="act" data-v={escape} title="Close (Esc)"
+          data-picker-tab-close={query === undefined && !tabAction && !headActions.length && !scopes.length ? "" : undefined}
           aria-label="Close (Esc)" onClick={e => { e.stopPropagation(); action(escape); }}><Icon name="x" /></button>}
       </div>}
       {narrow && menu && <div className="cb-picker-scopemenu" role="menu">{scopeList()}</div>}

@@ -223,6 +223,10 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
     assert.ok(full.contents > full.listHeight, name);
     await shot("model-head-full");
 
+    await evaluate(`${root}.querySelector('textarea.cb-ime').focus()`);
+    await harness("key", "Tab");
+    assert.deepEqual(await evaluate("window.kindEvents.slice(-1)"), [{ k: "\t" }], "a picker with search leaves Tab with the program");
+
     await harness("type", "GPT");
     const filtered = { query: "GPT", items: models.slice(1, 4) };
     await evaluate(`(async () => {
@@ -259,4 +263,31 @@ export async function verifyMembersPicker({ capture, evaluate, send, shots }, { 
   await draw();
   assert.equal(await count(), "…");
   console.log("Chromium: picker spacing, counts, Close hover, narrow layout, rail and preview; picker actions unchanged");
+
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: false });
+  for (const [role, title] of [["rewind", "Rewind @cedar"], ["context", "Context"]]) for (const dark of [false, true]) {
+    const label = `${title} at 390 px (${dark ? "dark" : "light"})`;
+    members.p = { role: `collab.${role}`, title, items: [{ id: "one", label: "One result" }] };
+    members.c = [];
+    await draw(dark);
+    const close = `${root}.querySelector('.cb-picker-esc')`;
+    const geometry = await evaluate(`(() => {
+      const root = ${root}, el = ${close}, head = el.parentElement;
+      const title = head.querySelector('.cb-picker-title .t'), list = root.querySelector('.cb-picker-scroll');
+      const gap = head.getBoundingClientRect().right - el.getBoundingClientRect().right;
+      return { titleFits: title.scrollWidth === title.clientWidth, gap, listFits: list.clientWidth > 0 && list.scrollWidth <= list.clientWidth };
+    })()`);
+    assert.deepEqual(geometry, { titleFits: true, gap: 14, listFits: true }, label);
+    await evaluate(`${root}.querySelector('textarea.cb-ime').focus()`);
+    await harness("key", "Tab");
+    assert.ok(await evaluate(`${close}.matches(':focus-visible') && ${root}.activeElement === ${close}`), `${label}: Tab focuses Close`);
+    await harness("key", "Enter");
+    assert.deepEqual(await evaluate("window.kindEvents.slice(-1)"), [{ ev: "action", id: "members", act: "close", sf: "s" }], label);
+  }
+
+  members.p.actions = [{ id: "cycle", keys: ["tab"], label: "Cycle" }];
+  await draw();
+  await evaluate(`${root}.querySelector('textarea.cb-ime').focus()`);
+  await harness("key", "Tab");
+  assert.deepEqual(await evaluate("window.kindEvents.slice(-1)"), [{ k: "\t" }], "a picker with a Tab action leaves Tab with the program");
 }
