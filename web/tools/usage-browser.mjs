@@ -490,9 +490,10 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
       days: [3, 3, 1, 0, 0, 5, 0], medianMs: 2460000 }, usage: { retained: true, reportedUsd: 26 } },
     { name: "ash", role: "reviewer", mark: mark("ash"), work: { merged: 0, firstPass: 0, reviews: 74, reviewsBack: 0 }, usage: null },
   ];
+  const memberOfDay = { today: { name: "cedar", merged: 6, firstPass: 5 }, yesterday: { name: "maple", merged: 8, firstPass: 7 } };
   for (const colorScheme of ["light", "dark"]) {
     const appPage = await browser.newPage({ viewport: { width: 1100, height: 940 }, colorScheme, reducedMotion: "reduce", locale: "en-US", timezoneId: "America/New_York" });
-    let sequence = 1;
+    let sequence = 1, link;
     const asked = [];
     const send = (socket, ops) => socket.send(Buffer.from(`\x1b_tsp;f;${JSON.stringify({ sf: "s1", s: ++sequence, ops })}\x1b\\`));
     try {
@@ -517,6 +518,19 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
           assert.ok(contrast >= 3, `Performance band outline: ${contrast.toFixed(2)}:1`);
           console.log(`Chromium: Performance band star outline ${contrast.toFixed(2)}:1`);
         }
+        const band = section.locator(".cb-perf-winner"), heights = [];
+        for (const [width, height] of [[1440, 900], [390, 844]]) {
+          await page.setViewportSize({ width, height });
+          for (const state of ["open", "won"]) {
+            send(link, [["set", bar, { memberOfDay: state === "open" ? { ...memberOfDay, today: null } : memberOfDay }]]);
+            await band.getByText(state === "open" ? "No member of the day yet" : /^Member of the day/).waitFor();
+            heights.push((await band.boundingBox()).height);
+            assert.ok(await section.evaluate(el => el.scrollWidth === el.clientWidth));
+            await page.screenshot({ path: join(shots, `usage-performance-day-${state}-${colorScheme}-${width}.png`) });
+          }
+        }
+        assert.equal(heights[0], heights[1], "the row keeps its height when the day gets a winner");
+        await page.setViewportSize({ width: 1100, height: 940 });
         const passColor = name => section.locator(".cb-perf-member").filter({ hasText: name }).locator(".cb-perf-pass")
           .evaluate(el => getComputedStyle(el).getPropertyValue("--pass-color").trim());
         assert.equal(await passColor("birch"), "", "50% keeps the default color");
@@ -566,8 +580,9 @@ async function verifyUsagePerformance(base, browser, initial, shots) {
         assert.deepEqual(asked.map(value => value?.period ?? null), [7, 1, 30, 7, 7, null]);
         assert.equal(asked[4].until - asked[3].until, 24 * 3600000);
       }, colorScheme, 1, { appPage, onConnect(socket) {
+        link = socket;
         send(socket, [["add", data, id, null, { id: data, k: "col", p: { performance: { state: "idle" } } }],
-          ["set", bar, { memberOfDay: { today: { name: "cedar", merged: 6, firstPass: 5 }, yesterday: { name: "maple", merged: 8, firstPass: 7 } } }]]);
+          ["set", bar, { memberOfDay }]]);
       }, onAction(event, socket) {
         if (event.act === "performance-day") { assert.equal(event.id, bar); return; }
         assert.deepEqual([event.id, event.act], [id, "usage-performance"]);

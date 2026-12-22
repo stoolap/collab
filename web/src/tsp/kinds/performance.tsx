@@ -134,9 +134,10 @@ export function Performance({ id, period, setPeriod, useNodeValue, button }: {
         ["Tokens / task", tokens(team.tokensPerTask), team.cachedShare == null ? undefined : `${percent(team.cachedShare)} cached`],
         ["USD / task", dollars(team.usdPerTask), "Reporting members"],
       ]} />
-      {(winner || yesterday) && <div className="cb-perf-winner">
-        {winner && <><AwardStar /><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
-          <span>Member of the day · {count(today.merged)} tasks merged, {count(today.firstPass)} approved at first review</span></>}
+      {(winner || yesterday) && <div className="cb-perf-winner" data-empty={!winner || undefined}>
+        {winner ? <><AwardStar /><MemberName name={winner} mark={sorted.find(row => row.name === winner)?.mark ?? {}} />
+          <span>Member of the day · {count(today.merged)} tasks merged, {count(today.firstPass)} approved at first review</span></>
+          : <span>No member of the day yet</span>}
         {yesterday && <span className="cb-perf-yesterday">Yesterday: {yesterday}</span>}
       </div>}
       {sorted.length === 0 ? <p className="cb-perf-note">No member records for this period.</p> : <>

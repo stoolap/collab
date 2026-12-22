@@ -269,6 +269,19 @@ test("Performance requests only the selected period and keeps one member detail 
   expect(card().textContent).toContain("0.4 a day");
   draw(9, [["set", data, { performance: { ...reopened, state: "ready", team: { merged: 0 } } }]]);
   expect(card().textContent).toContain("0 a day");
+  const band = (s: number, memberOfDay: unknown) => {
+    draw(s, [["set", "layer.member-bar", { memberOfDay }]]);
+    return view.$(".cb-perf-winner");
+  };
+  const cedar = { name: "cedar", merged: 5, firstPass: 3 };
+  const open = band(10, { today: null, yesterday: cedar });
+  expect([...open.children].map(el => el.textContent)).toEqual(["No member of the day yet", "Yesterday: cedar"]);
+  expect(open.hasAttribute("data-empty")).toBe(true);
+  expect(open.querySelector("svg")).toBeNull();
+  const won = band(11, { today: cedar, yesterday: cedar });
+  expect(won.hasAttribute("data-empty")).toBe(false);
+  expect(won.textContent).not.toContain("No member of the day yet");
+  expect(band(12, { today: null, yesterday: null })).toBeNull();
   view.done();
 });
 

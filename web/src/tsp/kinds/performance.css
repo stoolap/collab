@@ -31,6 +31,8 @@
   border: 1px solid color-mix(in srgb, var(--theme-warning) 45%, transparent);
   background: color-mix(in srgb, var(--theme-warning) 12%, transparent);
 }
+/* No winner yet today: a plain row in the same place. */
+.cb-perf-winner[data-empty] { padding-inline: 0; border-color: transparent; background: none; color: var(--theme-muted); }
 .cb-perf-yesterday { margin-inline-start: auto; }
 .cb-perf-table { border: var(--theme-panel-divider); border-radius: var(--theme-radius-card); }
 .cb-perf-table table { width: 100%; border-collapse: collapse; font-variant-numeric: var(--theme-numbers); }
