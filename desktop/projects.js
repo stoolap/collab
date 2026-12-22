@@ -183,23 +183,37 @@ document.getElementById("open-address").addEventListener("click", () => {
   addressField.select();
 });
 document.getElementById("address-cancel").addEventListener("click", () => addressDialog.close());
+// The time names one attempt: a reloaded page must not use a number again.
+let addressAttempt;
+function addressPending(attempt) {
+  addressAttempt = attempt;
+  addressOpen.disabled = addressField.readOnly = attempt !== undefined;
+  addressOpen.textContent = attempt ? "Opening…" : "Open";
+}
+// Cancel and Escape both close the dialog.
+addressDialog.addEventListener("close", () => {
+  if (!addressAttempt) return;
+  void invoke("address_cancel", { attempt: addressAttempt });
+  addressPending();
+});
 addressDialog.querySelector("form").addEventListener("submit", async event => {
   event.preventDefault();
-  if (addressOpen.disabled) return;
-  addressOpen.disabled = true;
-  addressOpen.textContent = "Opening…";
+  if (addressAttempt) return;
+  const attempt = Date.now();
+  addressPending(attempt);
   addressError.hidden = true;
+  let failure;
   try {
-    await invoke("address_open", { address: addressField.value });
-    addressDialog.close();
+    await invoke("address_open", { address: addressField.value, attempt });
   } catch (problem) {
-    addressError.textContent = String(problem);
-    addressError.hidden = false;
-    addressField.focus();
-  } finally {
-    addressOpen.disabled = false;
-    addressOpen.textContent = "Open";
+    failure = String(problem);
   }
+  if (attempt !== addressAttempt) return;
+  addressPending();
+  if (failure === undefined) return addressDialog.close();
+  addressError.textContent = failure;
+  addressError.hidden = false;
+  addressField.focus();
 });
 window.addEventListener("focus", requestRefresh);
 cliHelp.addEventListener("click", () => {

@@ -25,8 +25,10 @@ struct State {
     windows: Vec<(PathBuf, String)>,
     hidden: HashSet<String>,
     keepers: HashMap<String, Arc<Keeper>>,
-    /// Each open address and its window's label.
+    /// Each address that is on screen and its window's label.
     addresses: HashMap<Url, String>,
+    /// The attempts to open an address that the person cancelled.
+    cancelled: HashSet<u64>,
     warning: Option<String>,
     warned: bool,
     exit_code: Option<i32>,
@@ -106,9 +108,24 @@ impl Projects {
             return Err(io::Error::other("Collab is quitting").into());
         }
         let label = self.label(ADDRESS)?;
-        let window = address::window(app, &label, url, load)?;
-        self.state().addresses.insert(url.clone(), label);
-        Ok(window)
+        address::window(app, &label, url, load)
+    }
+
+    /// Until now a second attempt must not find the hidden window: a cancelled first one destroys it.
+    pub fn address_loaded(&self, url: Url, window: &WebviewWindow) {
+        self.state().addresses.insert(url, window.label().to_owned());
+    }
+
+    pub fn cancel_address(&self, attempt: u64) {
+        self.state().cancelled.insert(attempt);
+    }
+
+    pub fn address_cancelled(&self, attempt: u64) -> bool {
+        self.state().cancelled.contains(&attempt)
+    }
+
+    pub fn address_finished(&self, attempt: u64) {
+        self.state().cancelled.remove(&attempt);
     }
 
     pub fn address_window(&self, app: &AppHandle, url: &Url) -> Option<WebviewWindow> {

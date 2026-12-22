@@ -5,15 +5,20 @@ use super::*;
 
 #[test]
 fn an_address_window_shows_only_its_own_site_and_stops_nothing() {
-    run("lifecycle::tests::address_cases::an_address_window_shows_only_its_own_site_and_stops_nothing", false);
+    run("lifecycle::tests::address_cases::an_address_window_shows_only_its_own_site_and_stops_nothing", 0, site_case);
 }
 
 #[test]
 fn quit_does_not_wait_for_an_address_window() {
-    run("lifecycle::tests::address_cases::quit_does_not_wait_for_an_address_window", true);
+    run("lifecycle::tests::address_cases::quit_does_not_wait_for_an_address_window", 7, quit_case);
 }
 
-fn run(test: &str, quit: bool) {
+#[test]
+fn a_cancelled_address_shows_no_window() {
+    run("lifecycle::tests::address_cases::a_cancelled_address_shows_no_window", 0, cancel_case);
+}
+
+fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWindow)) {
     let Ok(dir) = std::env::var("COLLAB_DESKTOP_TEST_DIR") else {
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path().join("home");
@@ -37,7 +42,7 @@ fn run(test: &str, quit: bool) {
             let start = app.state::<Projects>().chooser(app).unwrap();
             let (app, send) = (app.clone(), send.clone());
             thread::spawn(move || {
-                let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| if quit { quit_case(&app, &start) } else { site_case(&app, &start) }));
+                let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| case(&app, &start)));
                 if checked.is_err() {
                     app.exit(1);
                 }
@@ -49,7 +54,7 @@ fn run(test: &str, quit: bool) {
     if let Err(panic) = result.recv_timeout(Duration::from_secs(3)).unwrap() {
         std::panic::resume_unwind(panic);
     }
-    assert_eq!(code, if quit { 7 } else { 0 });
+    assert_eq!(code, exit);
     fs::write(PathBuf::from(dir).join("returned"), []).unwrap();
 }
 
@@ -132,11 +137,14 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     let host = remote.strip_prefix("http://").unwrap();
     until(|| window.title().unwrap() == format!("{host} — remote-project"));
     page_shows(&window, "remote-page", "document.getElementById('remote')");
-    for command in ["recent_list", "address_open", "quit_app", "plugin:window|set_title"] {
+    // The tray and the menu bar list the claimed projects.
+    assert!(app.state::<Projects>().claimed().is_empty());
+    assert!(transport::project_menu(app).unwrap().is_empty());
+    for command in ["recent_list", "address_open", "address_cancel", "quit_app", "plugin:window|set_title"] {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));
         window
             .eval(format!(
-                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', value: 'x' }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
+                "window.__TAURI_INTERNALS__.invoke('{command}', {{ address: '{remote}', attempt: 1, value: 'x' }}).then(() => {{ window.answered = 'ran' }}, () => {{ window.answered = '{marker}' }})"
             ))
             .unwrap();
         page_shows(&window, &marker, &format!("window.answered === '{marker}'"));
@@ -162,6 +170,68 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     let mut answer = String::new();
     group.read_to_string(&mut answer).unwrap();
     assert!(answer.contains("A group's own page"));
+}
+
+/// A site that answers only after the returned sender is dropped, and tells when it is asked.
+fn slow_site() -> (String, std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>) {
+    let (hold, held) = channel::<()>();
+    let (ask, asked) = channel();
+    let origin = site(move || {
+        let _ = ask.send(());
+        let _ = held.recv();
+        page()
+    });
+    (origin, hold, asked)
+}
+
+fn cancel_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    const WAIT: Duration = Duration::from_secs(10);
+    const PENDING: &str = "document.getElementById('address-open').disabled && document.getElementById('address-field').readOnly";
+    const READY: &str = "document.getElementById('address-dialog').open && document.getElementById('address-error').hidden
+        && !document.getElementById('address-open').disabled && document.getElementById('address-field').value === 'next'";
+    page_shows(start, "address-start", LISTED);
+    let (slow, hold, asked) = slow_site();
+    enter(start, &slow);
+    asked.recv_timeout(WAIT).unwrap();
+    page_shows(start, "address-pending", PENDING);
+    let first = addresses(app).remove(0);
+    assert!(!first.is_visible().unwrap());
+    start.eval("document.getElementById('address-cancel').click()").unwrap();
+    page_shows(start, "address-cancelled", &format!("{CLOSED} && !document.getElementById('address-open').disabled"));
+
+    // The late answer neither shows the window nor touches the dialog that is open again.
+    start.eval("document.getElementById('open-address').click(); document.getElementById('address-field').value = 'next'").unwrap();
+    page_shows(start, "address-again", READY);
+    drop(hold);
+    until(|| {
+        assert!(!addresses(app).iter().any(|window| window.is_visible().unwrap_or(false)));
+        addresses(app).is_empty()
+    });
+    page_shows(start, "address-kept", READY);
+
+    // A cancelled attempt does not take the next one's window for the same address with it.
+    let (slow, hold, asked) = slow_site();
+    enter(start, &slow);
+    asked.recv_timeout(WAIT).unwrap();
+    let first = addresses(app).remove(0);
+    start.eval("document.getElementById('address-dialog').close()").unwrap();
+    page_shows(start, "address-escaped", &format!("{CLOSED} && !document.getElementById('address-open').disabled"));
+    enter(start, &slow);
+    until(|| addresses(app).len() == 2);
+    drop(hold);
+    let second = opened(app);
+    assert_ne!(second.label(), first.label());
+    page_shows(start, "address-opened", CLOSED);
+    second.close().unwrap();
+    until(|| addresses(app).is_empty());
+
+    // Closing the start window cancels too, and then no window is left.
+    let (slow, hold, asked) = slow_site();
+    enter(start, &slow);
+    asked.recv_timeout(WAIT).unwrap();
+    start.close().unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_none());
+    drop(hold);
 }
 
 fn quit_case(app: &tauri::AppHandle, start: &WebviewWindow) {

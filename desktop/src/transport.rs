@@ -440,7 +440,7 @@ pub fn live_project(app: &tauri::AppHandle, label: &str) -> Option<(WebviewWindo
 }
 
 /// The start list's live rows as the tray menu shows them.
-#[cfg(not(target_os = "linux"))]
+#[cfg(any(test, not(target_os = "linux")))]
 pub fn project_menu(app: &tauri::AppHandle) -> std::io::Result<Vec<(String, String)>> {
     let live = live_projects(app);
     let mut known = recent_projects()?;
@@ -613,6 +613,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             files::file_cancel,
             files::open_external,
             crate::address::address_open,
+            crate::address::address_cancel,
             startup_view,
             recent_watch,
             recent_list,

@@ -18,40 +18,58 @@ const LOAD: Duration = Duration::from_secs(10);
 type Loaded = Result<(), String>;
 
 #[tauri::command]
-pub(crate) async fn address_open(window: WebviewWindow, address: String) -> Loaded {
+pub(crate) async fn address_open(window: WebviewWindow, address: String, attempt: u64) -> Loaded {
     transport::recent_page(&window)?;
-    let app = window.app_handle().clone();
-    tauri::async_runtime::spawn_blocking(move || open(&app, &address)).await.map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let opened = open(&window, &address, attempt);
+        window.state::<Projects>().address_finished(attempt);
+        opened
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// The attempt goes on until its next step, but it shows no window.
+#[tauri::command]
+pub(crate) fn address_cancel(window: WebviewWindow, attempt: u64) -> Loaded {
+    transport::recent_page(&window)?;
+    window.state::<Projects>().cancel_address(attempt);
+    Ok(())
 }
 
 /// Show the window only when its page is there, so that no failure leaves a blank one.
-fn open(app: &AppHandle, address: &str) -> Loaded {
+fn open(start: &WebviewWindow, address: &str, attempt: u64) -> Loaded {
     let origin = collab::web::address(address).map_err(|error| error.to_string())?;
     let url = Url::parse(&origin).map_err(|error| error.to_string())?;
+    let app = start.app_handle();
     let projects = app.state::<Projects>();
+    // Closing the start window cancels too.
+    let cancelled = || projects.address_cancelled(attempt) || app.get_webview_window(start.label()).is_none();
     if let Some(window) = projects.address_window(app, &url) {
         return projects.focus(&window).map_err(|error| error.to_string());
     }
-    if !reach(&url) {
+    let reached = reach(&url);
+    if cancelled() {
+        return Ok(());
+    }
+    if !reached {
         return Err(format!("Nothing answers at {origin}. Start the SSH forward or the group, then try again."));
     }
     let (load, loaded) = channel();
     let (send, built) = channel();
-    let ui = app.clone();
+    let (ui, home) = (app.clone(), url.clone());
     app.run_on_main_thread(move || {
-        let _ = send.send(ui.state::<Projects>().open_address(&ui, &url, load));
+        let _ = send.send(ui.state::<Projects>().open_address(&ui, &home, load));
     })
     .map_err(|error| error.to_string())?;
     let window = built.recv().map_err(|_| "Collab is quitting")?.map_err(|error| error.to_string())?;
     let loaded = loaded.recv_timeout(LOAD).unwrap_or_else(|_| Err(format!("The page at {origin} did not load. Try again.")));
-    match loaded {
-        Ok(()) => projects.focus(&window).map_err(|error| error.to_string()),
-        Err(error) => {
-            projects.destroyed(window.label());
-            let _ = window.destroy();
-            Err(error)
-        }
+    if loaded.is_ok() && !cancelled() {
+        projects.address_loaded(url, &window);
+        return projects.focus(&window).map_err(|error| error.to_string());
     }
+    let _ = window.destroy();
+    loaded
 }
 
 fn reach(url: &Url) -> bool {
