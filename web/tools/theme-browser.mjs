@@ -143,8 +143,8 @@ export function visibleContrast(root, selector = "*", samples) {
   }
   const slot = root.querySelector('.code-entry:focus-within [data-current]');
   const focus = slot && (() => {
-    const style = getComputedStyle(slot), panel = getComputedStyle(slot.closest('.connection-card'));
-    return style.outlineStyle === 'none' ? 0 : Math.min(...[style, panel].map(back => ratio(rgba(style.outlineColor), rgba(back.backgroundColor).slice(0, 3))));
+    const style = getComputedStyle(slot), page = getComputedStyle(slot.ownerDocument.body);
+    return style.outlineStyle === 'none' ? 0 : Math.min(...[style, page].map(back => ratio(rgba(style.outlineColor), rgba(back.backgroundColor).slice(0, 3))));
   })();
   return { checked, low, focus };
 }

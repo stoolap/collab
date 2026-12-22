@@ -21,6 +21,16 @@ function scene() {
 
 afterEach(() => { document.body.replaceChildren(); vi.useRealTimers(); });
 
+test("the pairing form has six slots and names and describes its focused input", () => {
+  const { view, panel, form, code } = scene();
+  view.status("code", "");
+  expect(form.querySelectorAll(".code-slots span")).toHaveLength(6);
+  expect(document.activeElement).toBe(code);
+  expect(code.getAttribute("aria-label")).toBe("Six-digit connection code");
+  expect(panel.querySelector(`#${code.getAttribute("aria-describedby")}`)?.getAttribute("role")).toBe("status");
+  expect(code.inputMode).toBe("numeric");
+});
+
 test("each typed digit lights one sixth of the logo from the centre; deletion turns dots off", () => {
   const { view, panel, code, form, submit, digits } = scene();
   view.status("code", "");

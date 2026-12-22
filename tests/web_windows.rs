@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use collab::platform::{paths::Paths, proc};
 use windows_sys::Win32::System::Console::{
     AllocConsole, CTRL_C_EVENT, FreeConsole, GenerateConsoleCtrlEvent, INPUT_RECORD, INPUT_RECORD_0, KEY_EVENT, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0,
-    WriteConsoleInputW,
+    SetConsoleCtrlHandler, WriteConsoleInputW,
 };
 
 struct Console;
@@ -22,6 +22,8 @@ impl Console {
         // SAFETY: Nextest runs this test in its own process. Only its new console receives Ctrl+C.
         unsafe { FreeConsole() };
         assert_ne!(unsafe { AllocConsole() }, 0, "AllocConsole: {}", io::Error::last_os_error());
+        // SAFETY: clear any inherited Ctrl+C ignore setting before spawning the server.
+        assert_ne!(unsafe { SetConsoleCtrlHandler(None, 0) }, 0, "SetConsoleCtrlHandler: {}", io::Error::last_os_error());
         Self
     }
 }
@@ -115,7 +117,9 @@ fn enter_renews_the_code_and_ctrl_c_stops_the_browser_group() {
         assert!(output.status.success(), "{output:?}");
     };
     git(&["init", "-q"]);
-    git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@invalid", "commit", "--allow-empty", "-qm", "Web fixture"]);
+    git(&["config", "--local", "user.name", "Fixture"]);
+    git(&["config", "--local", "user.email", "fixture@invalid"]);
+    git(&["commit", "--allow-empty", "-qm", "Web fixture"]);
     // SAFETY: this test is isolated by Nextest. Its children receive the same private home explicitly.
     unsafe { std::env::set_var("COLLAB_HOME", &home) };
     let paths = Paths::for_dir(&repo).unwrap();
@@ -160,9 +164,10 @@ fn enter_renews_the_code_and_ctrl_c_stops_the_browser_group() {
     let mut browser = GroupChild(proc::spawn_tied(Command::new("node").arg(script).arg(edge).args([&address, &old, &new, MEMBER])).unwrap());
     assert!(until("Edge pairs and draws the group", || browser.0.try_wait().unwrap()).success());
 
-    let _interrupt = collab::mcp::stdio::Interrupt::catch();
+    let interrupt = collab::mcp::stdio::Interrupt::try_catch().unwrap();
     // SAFETY: only this test and the server are attached to the private console.
     assert_ne!(unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) }, 0);
+    until("Ctrl+C reaches the test console", || interrupt.flag().load(std::sync::atomic::Ordering::Relaxed).then_some(()));
     let exit = until("Ctrl+C stops web serve", || server.0.try_wait().unwrap());
     assert!(exit.success(), "web serve exited after Ctrl+C with {exit}:\n{}", fs::read_to_string(&output).unwrap_or_default());
     let status = collab(&repo, &home).arg("status").output().unwrap();
