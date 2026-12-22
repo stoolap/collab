@@ -1,6 +1,6 @@
-import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { object } from "../../engine";
-import { classes, number, pick, text, type NodeView, type Renderers } from "../common";
+import { classes, number, pick, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
 import { linkKind } from "../content/markdown-tokens";
 import { revealElement } from "../effects";
 import { DiffPathHead } from "./diff";
@@ -88,56 +88,89 @@ export function spans(value: unknown, hits: Hits = noHits): ReactNode {
 
 const visible = (runs: Run[]) => runs.filter(run => !has(run, "hide"));
 export const visibleText = (value: unknown) => typeof value === "string" ? value : visible(readRuns(value)).map(run => run.t).join("");
-const size = (value: string) => Array.from(value).length;
-const fits = (runs: Run[], max: number) => runs.reduce((sum, run) => sum + size(run.t), 0) <= max;
+const join = (runs: Run[]) => runs.map(run => run.t).join("");
+let canvas: CanvasRenderingContext2D | null | undefined;
 
-function fit(runs: Run[], columns: number, mode: "middle" | "start"): Run[] {
-  if (fits(runs, columns) || columns === 0) return runs;
+function fit(runs: Run[], fits: (runs: Run[]) => boolean, mode: "middle" | "start"): Run[] {
+  if (fits(runs)) return runs;
   if (mode === "middle") {
     const shortened = runs.slice();
-    while (!fits(shortened, columns)) {
-      const i = shortened.findIndex(run => has(run, "path") && run.t.replace(/^…\//, "").split("/").length > 1);
+    for (;;) {
+      const i = shortened.findIndex(run => (has(run, "path") || shortened.length === 1 && !run.s) && /[/\\]/.test(run.t.replace(/^…[/\\]/, "")));
       if (i < 0) break;
-      shortened[i] = { ...shortened[i], t: `…/${shortened[i].t.replace(/^…\//, "").replace(/^[^/]*\//, "")}` };
+      const t = shortened[i].t.replace(/^…[/\\]/, "").replace(/^[^/\\]*([/\\])/, "…$1");
+      shortened[i] = { ...shortened[i], t };
+      if (fits(shortened)) return shortened;
     }
-    if (fits(shortened, columns)) return shortened;
     runs = shortened;
   }
-  const endOnly = mode === "start";
-  const left = endOnly ? 0 : Math.ceil((columns - 1) / 2);
-  const right = columns - 1 - left;
-  const take = (list: Run[], keep: number, fromEnd = false) => {
+  const chars = runs.map(run => Array.from(run.t));
+  const take = (keep: number, fromEnd = false) => {
     const result: Run[] = [];
-    for (const run of list) {
-      if (!keep) break;
-      const chars = Array.from(run.t);
-      result.push(chars.length <= keep ? run : { ...run, t: (fromEnd ? chars.slice(-keep) : chars.slice(0, keep)).join("") });
-      keep -= Math.min(keep, chars.length);
+    for (let n = 0; keep && n < runs.length; n++) {
+      const i = fromEnd ? runs.length - 1 - n : n;
+      const part = chars[i];
+      result.push(part.length <= keep ? runs[i] : { ...runs[i], t: (fromEnd ? part.slice(-keep) : part.slice(0, keep)).join("") });
+      keep -= Math.min(keep, part.length);
     }
-    return result;
+    return fromEnd ? result.reverse() : result;
   };
-  const prefix = take(runs, left);
-  const suffix = take(runs.slice().reverse(), right, true).reverse();
-  return [...prefix, { ...(prefix.at(-1) ?? suffix[0]), t: "…" }, ...suffix];
+  let low = 0;
+  let high = chars.reduce((sum, part) => sum + part.length, 0) - 1;
+  let best: Run[] = [];
+  while (low <= high) {
+    const keep = (low + high) >>> 1;
+    const left = mode === "start" ? 0 : Math.ceil(keep / 2);
+    const prefix = take(left);
+    const suffix = take(keep - left, true);
+    const next = [...prefix, { ...(prefix.at(-1) ?? suffix[0] ?? runs[0]), t: "…" }, ...suffix];
+    if (fits(next)) { best = next; low = keep + 1; }
+    else high = keep - 1;
+  }
+  return best;
 }
 
-function FitText({ runs, mode }: { runs: Run[]; mode: "start" | "middle" }) {
-  const ruler = useRef<HTMLSpanElement>(null);
-  const [columns, setColumns] = useState(0);
+function sameRuns(left: Run[], right: Run[]) {
+  return left === right || left.length === right.length && left.every(({ t, s, href, title, fx }, i) => {
+    const other = right[i];
+    return t === other.t && s === other.s && href === other.href && title === other.title && fx === other.fx;
+  });
+}
+
+function FitText({ value, mode, attrs }: { value: unknown; mode: "start" | "middle"; attrs: NodeAttrs }) {
+  const runs = useMemo(() => visible(readRuns(value)), [value]);
+  const full = join(runs);
+  const label = useRef<HTMLSpanElement>(null);
+  const [display, setDisplay] = useState<{ source: Run[]; mode: typeof mode; runs: Run[] }>();
   useLayoutEffect(() => {
-    const mark = ruler.current;
-    const box = mark?.parentElement;
-    if (!mark || !box || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      const ch = mark.getBoundingClientRect().width;
-      if (ch) setColumns(Math.floor(box.clientWidth / ch));
+    const box = label.current?.parentElement;
+    if (!box || typeof ResizeObserver === "undefined") return;
+    canvas ??= box.ownerDocument.createElement("canvas").getContext("2d");
+    const context = canvas;
+    if (!context) { setDisplay({ source: runs, mode, runs }); return; }
+    let lastWidth: number | undefined;
+    const measure = (width: number) => {
+      if (width === lastWidth) return;
+      lastWidth = width;
+      const style = getComputedStyle(box);
+      const spacing = Number.parseFloat(style.letterSpacing) || 0;
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const nativeSpacing = "letterSpacing" in context;
+      if (nativeSpacing) context.letterSpacing = `${spacing}px`;
+      const result = fit(runs, candidate => {
+        const value = join(candidate);
+        return context.measureText(value).width + (nativeSpacing || !spacing ? 0 : Array.from(value).length * spacing) <= width + 0.01;
+      }, mode);
+      setDisplay({ source: runs, mode, runs: result });
     };
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect.width));
     observer.observe(box);
-    observer.observe(mark);
     return () => observer.disconnect();
-  }, []);
-  return <><span className="cb-text-ruler" aria-hidden="true" ref={ruler} />{paintRuns(fit(visible(runs), columns, mode))}</>;
+  }, [runs, mode]);
+  const shown = display?.mode === mode && sameRuns(display.source, runs) ? display.runs : typeof ResizeObserver === "undefined" ? runs : undefined;
+  return <div {...attrs} title={attrs.title ?? (full || undefined)} data-fit={full}>
+    <span className="cb-text-fit" ref={label}>{shown && paintRuns(shown)}</span>
+  </div>;
 }
 
 export function TextView({ node: { props: p }, attrs }: NodeView) {
@@ -153,13 +186,12 @@ export function TextView({ node: { props: p }, attrs }: NodeView) {
   const spans = Array.isArray(p.spans) ? p.spans : undefined;
   const plain = spans ? undefined : text(p.text);
   const edge = cut === "start" || cut === "middle" ? cut : undefined;
-  const runs = spans || (single && edge) ? readRuns(spans ?? plain) : undefined;
-  const title = attrs.title ?? (single && (runs ? visible(runs).map(run => run.t).join("") : plain) || undefined);
   const style = (clamp > 1 ? { ...attrs.style, "--cb-lines": clamp } : attrs.style) as CSSProperties;
-  return <div {...attrs} style={style} className={classes(attrs.className, single && "nowrap", !single && p.wrap === "char" && "char", p.measure === "prose" && "prose", clamp > 1 && "cb-text-clamp")}
-    title={title}>
-    {runs && single && edge ? <FitText runs={runs} mode={edge} /> : runs ? paintRuns(runs) : plain}
-  </div>;
+  const className = classes(attrs.className, single && "nowrap", !single && p.wrap === "char" && "char", p.measure === "prose" && "prose", clamp > 1 && "cb-text-clamp");
+  if (single && edge) return <FitText value={spans ?? plain} mode={edge} attrs={{ ...attrs, className, style }} />;
+  const runs = spans && readRuns(spans);
+  const title = attrs.title ?? (single && (runs ? join(visible(runs)) : plain) || undefined);
+  return <div {...attrs} style={style} className={className} title={title}>{runs ? paintRuns(runs) : plain}</div>;
 }
 // `hits` are sorted, disjoint UTF-16 ranges over the whole value; `from` is where `t` starts in it.
 function marked(t: string, from: number, hits: Hits): ReactNode {

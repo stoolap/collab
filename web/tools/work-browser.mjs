@@ -68,7 +68,75 @@ export async function verifyApprovalLooks({ evaluate, send }) {
   console.log("Chromium: scope rows and warning strips match their Tern geometry in both themes");
 }
 
+export async function verifyReadPaths({ evaluate, send }) {
+  const paths = ["shots/advisor/state.md", "src/app/tsp/tests/web_screens/command_replies.rs:20-55",
+    "web/src/tsp/kinds/recordings/this-is-a-long-grouped-read-filename-with-lines-and-columns.ts:214-315"];
+  const files = paths.map((path, i) => ({ id: `file${i}`, k: "row", p: { role: "collab.view.tool.file", gap: "sm" }, c: [
+    { id: `file${i}.icon`, k: "icon", p: { name: "file", tone: "muted" } },
+    { id: `file${i}.path`, k: "text", p: { text: path, lines: 1, truncate: "middle", shrink: 1 } },
+  ] }));
+  const read = { id: "read-paths", k: "tool", p: { role: "collab.view.tool.read", name: "read", title: "Read (3)", status: "running",
+    frame: "inline", collapsible: true, collapsed: true, preview: "children" }, c: [{ id: "files", k: "col", c: files }] };
+  const view = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  await view(390);
+  const trace = await evaluate(`(async () => {
+    const frames = [{dir:'out',verb:'o',body:{id:'read-surface',mode:'inline'}},
+      {dir:'out',verb:'f',body:{sf:'read-surface',s:1,ops:[['add','main','read-surface',null,{id:'main',k:'col',c:[${JSON.stringify(read)}]}]]}}];
+    window.sampleRead = () => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return [...root.querySelectorAll('[data-id^="file"][data-id$=".path"]')].map(el => el.textContent);
+    };
+    const samples = [];
+    let running = true;
+    const sample = () => {
+      if (!running) return;
+      if (document.querySelector('.tsp-surface')) {
+        const values = window.sampleRead();
+        if ((samples.length || values.length && values.every(Boolean)) && JSON.stringify(samples.at(-1)) !== JSON.stringify(values)) samples.push(values);
+      }
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    await window.drawKind(frames, false, 0, {reader:true,height:700});
+    for (let i = 0; i < 12; i++) await new Promise(requestAnimationFrame);
+    const roots = document.querySelector('.tsp-surface').shadowRoot;
+    const redraw = new MutationObserver(() => {
+      const values = window.sampleRead();
+      if (JSON.stringify(samples.at(-1)) !== JSON.stringify(values)) samples.push(values);
+    });
+    redraw.observe(roots.querySelector('[data-id="file0.path"]'), {subtree:true,childList:true,characterData:true});
+    window.kind.accept({dir:'out',verb:'f',body:{sf:'read-surface',s:2,ops:[['set','file0.path',{title:'Same read path'}]]}});
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    redraw.disconnect();
+    if (roots.querySelector('[data-id="file0.path"]').title !== 'Same read path') throw Error('The same path was not redrawn');
+    running = false;
+    return samples;
+  })()`);
+  assert.equal(trace.length, 1, `a fitted path changes only if its room changes: ${JSON.stringify(trace)}`);
+  assert.equal(trace[0][0], paths[0], "a proportional path that fits is not cut");
+  assert.match(trace[0][1], /^…\/.*command_replies\.rs:20-55$/, "drop leading path parts before cutting the filename");
+  assert.match(trace[0][2], /^…\/.*….*\.ts:214-315$/);
+  const painted = await evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    return [...root.querySelectorAll('[data-id^="file"][data-id$=".path"]')].map(el => {
+      const shown = el.firstElementChild;
+      const range = document.createRange();
+      range.selectNodeContents(shown);
+      return { noExtraEllipsis: getComputedStyle(el).textOverflow === 'clip',
+        fits: range.getBoundingClientRect().width <= shown.getBoundingClientRect().width + 0.1 };
+    });
+  })()`);
+  assert.ok(painted.every(row => row.noExtraEllipsis && row.fits), JSON.stringify(painted));
+  await view(1440);
+  const restored = await evaluate(`(async () => {
+    for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+    return window.sampleRead();
+  })()`);
+  assert.deepEqual(restored, paths, "widening the same read row restores the full paths");
+}
+
 export async function verifyWorkRows({ evaluate, send, shots, capture }) {
+  await verifyReadPaths({ evaluate, send });
   const dimensions = (width, height = 700) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
   const member = (text, palette) => ({ text, seed: text, variant: "pixel", palette });
   const cedar = member("cedar", 4), pebble = member("pebble", 3), long = member("member-with-a-32-character-name!", 2);

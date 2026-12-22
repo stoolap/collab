@@ -5,7 +5,10 @@
 .cb-text.char { word-break: break-all; }
 .cb-text.prose { max-width: min(80ch, 100%); }
 .cb-text.cb-text-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--cb-lines); overflow: hidden; }
-.cb-text-ruler { position: absolute; visibility: hidden; pointer-events: none; width: 1ch; }
+/* Keep the original text's intrinsic size when flex lays out a fitted row. */
+.cb-text[data-fit] { text-overflow: clip; }
+.cb-text[data-fit]::before { content: attr(data-fit); visibility: hidden; }
+.cb-text-fit { position: absolute; inset: 0; overflow: hidden; }
 .cb-surface {
   --cb-ink-muted: var(--cb-c-muted, var(--theme-muted));
   --cb-ink-dim: var(--cb-c-dim, var(--theme-muted));
