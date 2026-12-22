@@ -22,6 +22,8 @@ pub(crate) struct Workspace {
     pub(crate) lifecycle: Lifecycle,
     pub(crate) transport: Arc<Transport>,
     recent: Option<Arc<RecentPage>>,
+    #[cfg(windows)]
+    backdrop: Arc<AtomicBool>,
 }
 
 impl Workspace {
@@ -239,6 +241,33 @@ fn macos_appearance(window: WebviewWindow, dark: Option<bool>) -> Result<(), Str
         .run_on_main_thread(move || {
             if allowed(&target) {
                 crate::macos_backdrop::appearance(&target, dark);
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(any(windows, test))]
+fn can_set_windows_caption(label: &str, url: Option<&Url>, mica: bool) -> bool {
+    mica && (label == "main" || label.starts_with("project-"))
+        && url.is_some_and(|url| is_app(url, app_origin(true, false)) && matches!(url.path(), "/shell.html" | "/live.html" | "/projects.html"))
+}
+
+#[cfg(windows)]
+#[tauri::command]
+fn windows_caption(window: WebviewWindow, rgb: Option<[u8; 3]>) -> Result<(), String> {
+    fn allowed(window: &WebviewWindow) -> bool {
+        can_set_windows_caption(window.label(), window.url().ok().as_ref(), workspace(window).is_some_and(|w| w.backdrop.load(Ordering::Acquire)))
+    }
+    if !allowed(&window) {
+        return Err("Command requires its local Collab window with Mica".into());
+    }
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if allowed(&target)
+                && let Err(error) = crate::mica::caption(&target, rgb)
+            {
+                eprintln!("Could not set the Mica caption color: {error}");
             }
         })
         .map_err(|error| error.to_string())
@@ -683,6 +712,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             macos_rail,
             #[cfg(target_os = "macos")]
             macos_appearance,
+            #[cfg(windows)]
+            windows_caption,
             #[cfg(any(test, not(target_os = "linux")))]
             desktop_update,
             quit_app
@@ -735,7 +766,13 @@ fn window_for(
     let builder = builder.initialization_script(include_str!("../macos-theme.js"));
     #[cfg(any(windows, target_os = "macos"))]
     let page_backdrop = backdrop.clone();
-    let workspace = Arc::new(Workspace { lifecycle, transport: Arc::default(), recent: recent.map(Arc::new) });
+    let workspace = Arc::new(Workspace {
+        lifecycle,
+        transport: Arc::default(),
+        recent: recent.map(Arc::new),
+        #[cfg(windows)]
+        backdrop: backdrop.clone(),
+    });
     let windows = app.state::<Windows>();
     // The first page can invoke commands as soon as the builder creates the webview.
     {
@@ -808,6 +845,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_local_window_with_mica_can_set_its_caption() {
+        let local = Url::parse("http://tauri.localhost/live.html").unwrap();
+        let remote = Url::parse("http://127.0.0.1:9000/live.html").unwrap();
+        assert!(can_set_windows_caption("main", Some(&local), true));
+        assert!(can_set_windows_caption("project-1", Some(&local), true));
+        assert!(!can_set_windows_caption("main", Some(&local), false));
+        assert!(!can_set_windows_caption("address-1", Some(&local), true));
+        assert!(!can_set_windows_caption("project-1", Some(&remote), true));
+    }
+
+    #[test]
     fn a_child_page_closure_cannot_end_its_replacement_or_deliver_more_frames() {
         let page = || RemotePage { channel: Channel::new(|_| Ok(())), stopped: Channel::new(|_| Ok(())), attached: true, credited: 0, sent: 0, deadline: None };
         let mut current = Current { id: 1, remote: Some(page()), ..Current::default() };
@@ -833,7 +881,13 @@ mod tests {
         }
         let open = Arc::new(());
         let recent = RecentPage { updates: Mutex::new(RecentUpdates { channel: Some(channel(&open)), pending: true }), ..RecentPage::default() };
-        let workspace = Arc::new(Workspace { lifecycle: Lifecycle::default(), transport: Arc::default(), recent: Some(Arc::new(recent)) });
+        let workspace = Arc::new(Workspace {
+            lifecycle: Lifecycle::default(),
+            transport: Arc::default(),
+            recent: Some(Arc::new(recent)),
+            #[cfg(windows)]
+            backdrop: Arc::default(),
+        });
         let page = RemotePage { channel: channel(&open), stopped: channel(&open), attached: true, credited: 0, sent: 0, deadline: None };
         workspace.transport.lock().remote = Some(page);
         assert_eq!(Arc::strong_count(&open), 4);

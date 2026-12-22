@@ -42,6 +42,26 @@ pub fn mark(webview: &Webview<Wry>) {
     let _ = webview.eval("if (location.origin === 'http://tauri.localhost') document.documentElement?.setAttribute('data-window-backdrop', 'windows')");
 }
 
+#[cfg(windows)]
+pub fn caption(window: &WebviewWindow, rgb: Option<[u8; 3]>) -> tauri::Result<()> {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute};
+
+    let hwnd = window.hwnd()?;
+    let set = |color: u32| {
+        // Tauri and Stoolap Desktop offer Mica but no native Windows caption color.
+        // The window owns this HWND. DWM reads one COLORREF before returning.
+        unsafe { DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, (&raw const color).cast(), size_of::<u32>() as u32) }
+    };
+    let color = rgb.map_or(DWMWA_COLOR_DEFAULT, |[r, g, b]| u32::from_le_bytes([r, g, b, 0]));
+    if let Err(error) = set(color) {
+        if rgb.is_some() {
+            let _ = set(DWMWA_COLOR_DEFAULT);
+        }
+        eprintln!("Could not set the Mica caption color: {error}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
