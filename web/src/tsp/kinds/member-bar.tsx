@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { object } from "../../engine";
-import { attrsFor, byData, number, plain, text, type NodeView, type Renderer } from "../common";
+import { attrsFor, byData, localButton, number, plain, text, type NodeView, type Renderer } from "../common";
 import { opener, returnFocus, type Opener } from "../input/return-focus";
 import { useStore } from "../view";
 import { clamp01, useNow } from "./motion";
@@ -219,7 +219,7 @@ function MemberSheet({ node, attrs, child, useNodeValue, emit, canAct }: NodeVie
   </div>;
 }
 
-function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
+function MemberBar({ node, child, useNodeValue, canAct, emit, openSwitcher }: NodeView & { openSwitcher?: () => void }) {
   const store = useStore();
   const memberOfDay = object(node.props.memberOfDay) ? node.props.memberOfDay : undefined;
   const winner = object(memberOfDay?.today) ? memberOfDay.today : undefined;
@@ -389,6 +389,8 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     if (!section || !viewport) return;
     const doc = section.ownerDocument, win = doc.defaultView;
     const title = section.querySelector<HTMLElement>(".cb-window-title");
+    const switcher = section.querySelector<HTMLButtonElement>(".cb-project-switcher");
+    const switcherName = switcher?.querySelector("span");
     const regions = [section, viewport.parentElement, viewport, row.current];
     const sync = () => {
       const { windowControls, windowTitle = "" } = doc.documentElement.dataset;
@@ -397,14 +399,19 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       if (title) {
         title.textContent = windowTitle;
         title.title = windowTitle;
-        title.hidden = !windowTitle;
+        title.hidden = !!openSwitcher || !windowTitle;
         title.toggleAttribute("data-tauri-drag-region", enabled && !!windowTitle);
+      }
+      if (switcher && switcherName) {
+        switcher.hidden = !windowTitle;
+        switcher.title = windowTitle;
+        switcherName.textContent = windowTitle;
       }
     };
     sync();
     win?.addEventListener("window-controls-change", sync);
     return () => win?.removeEventListener("window-controls-change", sync);
-  }, []);
+  }, [openSwitcher]);
   const edgeMark = (edge: "left" | "right", hidden: Card[]) => {
     const member = urgentMember(hidden);
     if (!member) return null;
@@ -462,6 +469,8 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     </div>
     {checklist ? child(checklist) : <EmptyTaskStrip />}
     <span className="cb-window-title" hidden />
+    {openSwitcher && <button className="cb-project-switcher cb-card-link" type="button" aria-label="Switch project" aria-haspopup="menu" hidden
+      {...localButton(() => openSwitcher())}><span /><Icon name="chevron-down" /></button>}
     {card && <div ref={detail} className="cb-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>
@@ -486,4 +495,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
 }
 
 export const memberBar: Renderer = { props: ["memberOfDay"], View: MemberBar };
+export function memberBarWithSwitcher(openSwitcher: () => void): Renderer {
+  return { ...memberBar, View: view => <MemberBar {...view} openSwitcher={openSwitcher} /> };
+}
 export const memberDetailRoles = { "collab.view.member-details": { props: ["memberCard", "detail"], View: MemberSheet } };

@@ -144,7 +144,6 @@ pub(crate) fn list(app: &AppHandle) -> List {
     List { places, again: app.state::<Remote>().lock().again.take() }
 }
 
-#[cfg(any(test, not(target_os = "linux")))]
 pub(crate) fn open_windows(app: &AppHandle) -> Vec<(String, String, &'static str)> {
     app.state::<Remote>()
         .lock()

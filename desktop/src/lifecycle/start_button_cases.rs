@@ -5,6 +5,69 @@ fn every_start_button_answers_the_pointer_and_shows_its_focus() {
     address_cases::run("lifecycle::tests::start_button_cases::every_start_button_answers_the_pointer_and_shows_its_focus", 0, buttons_case);
 }
 
+#[test]
+fn a_switcher_start_action_runs_once_after_the_start_page_is_ready() {
+    address_cases::run("lifecycle::tests::start_button_cases::a_switcher_start_action_runs_once_after_the_start_page_is_ready", 0, switcher_start_case);
+}
+
+fn switcher_start_case(app: &tauri::AppHandle, start: &WebviewWindow) {
+    const REFUSED: &str = "document.body.dataset.refused === 'Command requires its local Collab page'";
+    let reject = "window.__TAURI_INTERNALS__.invoke('project_switcher').catch(error => { document.body.dataset.refused = String(error); })";
+    page_shows(start, "start-is-ready", "document.getElementById('project-empty')");
+    start.eval(reject).unwrap();
+    page_shows(start, "start-cannot-open-switcher", REFUSED);
+
+    let (send, shell) = channel();
+    let ui = app.clone();
+    app.run_on_main_thread(move || send.send(transport::worker_window(&ui, "switcher-test-shell", Lifecycle::default(), None).unwrap()).unwrap()).unwrap();
+    let shell = shell.recv_timeout(Duration::from_secs(3)).unwrap();
+    page_shows(&shell, "shell-is-ready", "document.getElementById('connection-message')");
+    shell.eval(reject).unwrap();
+    page_shows(&shell, "shell-cannot-open-switcher", REFUSED);
+    start.destroy().unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_none());
+
+    let ui = app.clone();
+    app.run_on_main_thread(move || transport::open_start_action(&ui, transport::StartAction::ConnectSsh)).unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_some());
+    let fresh = app.state::<Projects>().chooser(app).unwrap();
+    page_shows(&fresh, "switcher-ssh-ready", "document.getElementById('ssh-dialog').open && document.activeElement.id === 'ssh-host'");
+    assert!(fresh.is_visible().unwrap());
+    fresh.eval("location.reload()").unwrap();
+    page_shows(&fresh, "switcher-no-replay", "!document.getElementById('project-empty').hidden && !document.getElementById('ssh-dialog').open");
+    fresh.destroy().unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_none());
+
+    let ui = app.clone();
+    app.run_on_main_thread(move || transport::open_start_action(&ui, transport::StartAction::OpenProject)).unwrap();
+    until(|| app.state::<Projects>().chooser(app).is_some());
+    let fresh = app.state::<Projects>().chooser(app).unwrap();
+    until(|| folder_dialog(&fresh, true));
+    assert!(fresh.is_visible().unwrap());
+    fresh.eval("location.reload()").unwrap();
+    page_shows(&fresh, "switcher-folder-no-replay", "!document.getElementById('project-empty').hidden");
+    assert!(!folder_dialog(&fresh, false));
+    app.exit(0);
+}
+
+fn folder_dialog(start: &WebviewWindow, cancel: bool) -> bool {
+    let (send, receive) = channel();
+    let parent = start.clone();
+    // The native chooser runs a nested GTK loop while the Tauri event waits.
+    gtk::glib::idle_add_once(move || {
+        let parent = parent.gtk_window().unwrap().upcast::<gtk::Window>();
+        let dialog = gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|window| window.downcast::<gtk::FileChooserDialog>().ok())
+            .find(|dialog| dialog.is_visible() && dialog.title().as_deref() == Some("Open a project") && dialog.transient_for().as_ref() == Some(&parent));
+        if let Some(dialog) = dialog.as_ref().filter(|_| cancel) {
+            dialog.response(gtk::ResponseType::Cancel);
+        }
+        send.send(dialog.is_some()).unwrap();
+    });
+    receive.recv_timeout(Duration::from_secs(3)).unwrap()
+}
+
 /// Show every button of the start page. The page's own code shows some of them only in states that need a project, an update or a second CLI.
 const SETUP: &str = r##"
 document.querySelectorAll('.projects [hidden], #terminal-cli-show').forEach(part => { part.hidden = false; });

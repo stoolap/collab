@@ -36,7 +36,9 @@ impl Workspace {
             current.page_ends = PageEnds::default();
         }
         if let Some(recent) = &self.recent {
-            let _ended = std::mem::take(&mut *recent.updates());
+            let mut updates = recent.updates();
+            let _ended = updates.channel.take();
+            updates.pending = false;
         }
     }
 }
@@ -52,6 +54,49 @@ pub(crate) struct RecentPage {
 struct RecentUpdates {
     channel: Option<Channel<()>>,
     pending: bool,
+    start: Option<StartAction>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StartAction {
+    OpenProject,
+    ConnectSsh,
+}
+
+impl StartAction {
+    fn run(self, start: &WebviewWindow) -> Result<(), String> {
+        if recent_page(start).is_err() || start.state::<projects::Projects>().quitting() {
+            return Ok(());
+        }
+        start.state::<projects::Projects>().focus(start).map_err(|error| error.to_string())?;
+        match self {
+            // The start page may still be refreshing and ignore a button click.
+            Self::OpenProject => recent_pick(start.clone()),
+            Self::ConnectSsh => start.eval("document.getElementById('open-ssh')?.click()").map_err(|error| error.to_string()),
+        }
+    }
+}
+
+pub(crate) fn open_start_action(app: &tauri::AppHandle, action: StartAction) {
+    let result = (|| {
+        let projects = app.state::<projects::Projects>();
+        projects.open(app, Ok(None)).map_err(|error| error.to_string())?;
+        if let Some(start) = projects.chooser(app)
+            && let Some(recent) = workspace(&start).and_then(|workspace| workspace.recent.clone())
+        {
+            let mut updates = recent.updates();
+            if updates.channel.is_some() {
+                drop(updates);
+                action.run(&start)?;
+            } else {
+                updates.start = Some(action);
+            }
+        }
+        Ok::<_, String>(())
+    })();
+    if let Err(error) = result {
+        eprintln!("Could not show the Collab start action: {error}");
+    }
 }
 
 pub(crate) fn workspace(window: &WebviewWindow) -> Option<Arc<Workspace>> {
@@ -540,8 +585,24 @@ struct RecentList {
 
 #[tauri::command]
 fn recent_watch(window: WebviewWindow, updates: Channel<()>) -> Result<(), &'static str> {
-    *recent_page(&window)?.updates() = RecentUpdates { channel: Some(updates), pending: false };
+    let start = {
+        let recent = recent_page(&window)?;
+        let mut current = recent.updates();
+        let start = current.start.take();
+        *current = RecentUpdates { channel: Some(updates), pending: false, start: None };
+        start
+    };
     window.state::<crate::remote::Remote>().page_started();
+    if let Some(action) = start {
+        let start = window.clone();
+        window
+            .run_on_main_thread(move || {
+                if let Err(error) = action.run(&start) {
+                    eprintln!("Could not show the Collab start action: {error}");
+                }
+            })
+            .map_err(|_| "The Collab start window closed")?;
+    }
     Ok(())
 }
 
@@ -694,6 +755,8 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
         .manage(crate::remote::Remote::default())
         .manage(Windows::default())
         .manage(crate::terminal_cli::Terminal::default())
+        .manage(crate::switcher::Switcher::default())
+        .on_menu_event(crate::switcher::selected)
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
                 #[cfg(target_os = "macos")]
@@ -725,6 +788,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             crate::remote::ssh_open,
             crate::remote::ssh_cancel,
             crate::remote::ssh_remove,
+            crate::switcher::project_switcher,
             startup_view,
             recent_watch,
             recent_list,
@@ -831,6 +895,10 @@ fn window_for(
             if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
                 crate::mica::mark(_window.as_ref());
             }
+            #[cfg(not(target_os = "macos"))]
+            if payload.event() == PageLoadEvent::Finished && payload.url().path() == "/live.html" {
+                _window.state::<projects::Projects>().publish_title(&_window);
+            }
             #[cfg(target_os = "macos")]
             if payload.event() == PageLoadEvent::Finished && page_backdrop.load(Ordering::Acquire) {
                 crate::macos_backdrop::mark(&_window);
@@ -909,7 +977,7 @@ mod tests {
             })
         }
         let open = Arc::new(());
-        let recent = RecentPage { updates: Mutex::new(RecentUpdates { channel: Some(channel(&open)), pending: true }), ..RecentPage::default() };
+        let recent = RecentPage { updates: Mutex::new(RecentUpdates { channel: Some(channel(&open)), pending: true, start: None }), ..RecentPage::default() };
         let workspace = Arc::new(Workspace {
             lifecycle: Lifecycle::default(),
             transport: Arc::default(),

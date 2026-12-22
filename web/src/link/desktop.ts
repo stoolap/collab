@@ -19,6 +19,10 @@ type Session = {
 
 type Connected = { id: number; files?: { text: number; image: number } };
 
+export function showProjectSwitcher() {
+  return invoke("project_switcher");
+}
+
 /** The desktop WebView has an app-local transport, not a browser pairing key. */
 export class DesktopLink {
   #session?: Session;

@@ -90,7 +90,6 @@ impl Active {
         if self.waiting > 0 { Status::Attention } else { self.state }
     }
 
-    #[cfg(any(test, not(target_os = "linux")))]
     pub(crate) fn status_text(&self) -> String {
         self.status().text(self.waiting)
     }

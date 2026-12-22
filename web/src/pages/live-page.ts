@@ -3,7 +3,7 @@ import { liveLink, packagedPage } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, rendererFamilies, type Position, type Renderer } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
-import { memberBar } from "../tsp/kinds/member-bar";
+import { memberBar, memberBarWithSwitcher } from "../tsp/kinds/member-bar";
 import { Attachments } from "./attachments";
 import { readImagePreview } from "../link/image-preview";
 import { projectFiles, projectFolderNode, projectFolderRole } from "../link/files";
@@ -147,6 +147,9 @@ function drawLogo() {
 
 const store = (get: () => Storage) => { try { return get(); } catch { return undefined; } };
 const desktop = packagedPage();
+const activityBar = desktop ? memberBarWithSwitcher(() => {
+  void import("../link/desktop").then(({ showProjectSwitcher }) => showProjectSwitcher()).catch(console.error);
+}) : memberBar;
 const notices = new SystemNotices({
   Notification: "Notification" in window ? Notification : undefined,
   native: desktop,
@@ -299,7 +302,7 @@ const link = liveLink(endpoint, saved, {
     const images = attachments = new Attachments(access, showNotice);
     if (!desktop) drawLogo();
     const roles: Record<string, Renderers[string]> = {
-      ...legacyNotifyRoles, "collab.spin": passiveImage, "collab.member-bar": memberBar,
+      ...legacyNotifyRoles, "collab.spin": passiveImage, "collab.member-bar": activityBar,
       "collab.view.working.mark": workMark,
     };
     const provider = projectAccess ? projectFiles(projectAccess) : undefined;

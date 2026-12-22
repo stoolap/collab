@@ -180,6 +180,7 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
         "start_help",
         "start_releases",
         "plugin:window|set_title",
+        "project_switcher",
     ];
     for command in others.into_iter().chain(ssh) {
         let marker = format!("refused-{}", command.replace([':', '|'], "-"));

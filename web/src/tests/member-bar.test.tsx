@@ -3,9 +3,9 @@ import { readFileSync } from "node:fs";
 import { waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { parse } from "postcss";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
-import { memberBar } from "../tsp/kinds/member-bar";
+import { memberBar, memberBarWithSwitcher } from "../tsp/kinds/member-bar";
 import { fixture } from "./tsp-fixture";
 
 test("member details open before history arrives and preserve the member action targets", async () => {
@@ -41,8 +41,8 @@ test("member details open before history arrives and preserve the member action 
   expect(sent).toHaveLength(count);
 });
 
-function activityFixture() {
-  const view = fixture(checklist, undefined, { roles: { "collab.member-bar": memberBar } });
+function activityFixture(barRenderer = memberBar) {
+  const view = fixture(checklist, undefined, { roles: { "collab.member-bar": barRenderer } });
   const bar = "layer.member-bar";
   view.frame(3, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
     { id: bar, k: "col", p: { role: "collab.member-bar" }, c: ["cedar", "maple"].map(ref => ({
@@ -127,6 +127,7 @@ test("the caption reads its plain title at mount and keeps it when the controls 
     expect(title.children).toHaveLength(0);
     expect(title.hidden).toBe(false);
     expect(title.hasAttribute(marker)).toBe(true);
+    expect(section.querySelector(".cb-project-switcher")).toBeNull();
 
     delete root.dataset.windowControls;
     root.dataset.windowTitle = "Another project";
@@ -141,6 +142,27 @@ test("the caption reads its plain title at mount and keeps it when the controls 
     delete root.dataset.windowTitle;
     delete root.dataset.windowControls;
     window.dispatchEvent(new Event("window-controls-change"));
+  }
+});
+
+test("the packaged page puts the project switcher after the task meter", async () => {
+  const open = vi.fn();
+  const root = document.documentElement;
+  try {
+    root.dataset.windowTitle = 'Paper "kite"';
+    const { activity } = activityFixture(memberBarWithSwitcher(open));
+    const button = activity.getByRole("button", { name: "Switch project" });
+    expect(button.querySelector("span")?.textContent).toBe('Paper "kite"');
+    expect(button.previousElementSibling?.matches(".cb-window-title[hidden]")).toBe(true);
+    expect(button.previousElementSibling?.previousElementSibling?.matches(".cb-checklist")).toBe(true);
+    expect(button.hasAttribute("data-tauri-drag-region")).toBe(false);
+    await userEvent.setup().click(button);
+    expect(open.mock.calls).toEqual([[]]);
+    delete root.dataset.windowTitle;
+    window.dispatchEvent(new Event("window-controls-change"));
+    expect(activity.queryByRole("button", { name: "Switch project" })).toBeNull();
+  } finally {
+    delete root.dataset.windowTitle;
   }
 });
 

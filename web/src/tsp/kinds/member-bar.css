@@ -78,7 +78,7 @@
     -webkit-app-region: drag;
     app-region: drag;
   }
-  .cb-member-bar > :is(.cb-member-strip-wrap, .cb-member-task, .cb-checklist, .cb-member-detail) {
+  .cb-member-bar > :is(.cb-member-strip-wrap, .cb-member-task, .cb-checklist, .cb-member-detail, .cb-project-switcher) {
     -webkit-app-region: no-drag;
     app-region: no-drag;
   }
@@ -176,12 +176,22 @@
 .cb-member-bar .cb-member-task:is(span, [data-task-entry]) { justify-content: flex-end; }
 .cb-member-bar > .cb-checklist:has(> [data-task-entry]) { display: flex; justify-content: flex-end; }
 .cb-member-bar .cb-member-task[data-task-entry] { flex: none; inline-size: fit-content; }
-.cb-window-title { display: none; }
+.cb-window-title, .cb-member-bar .cb-project-switcher[hidden] { display: none; }
+.cb-member-bar:has(> .cb-project-switcher:not([hidden])) {
+  grid-template-columns: minmax(0, 7fr) 1fr minmax(var(--theme-member-task-overlay-min), 2fr) max-content;
+}
+.cb-member-bar .cb-project-switcher {
+  grid-column: 4; min-inline-size: 0; margin-inline-start: var(--theme-space-4); color: var(--theme-muted);
+  cursor: pointer; user-select: none;
+}
+.cb-project-switcher > span { display: none; }
+.cb-project-switcher > .ico { flex: none; inline-size: var(--theme-space-12); block-size: var(--theme-space-12); }
 /* Keep 360px for the controls and activity, plus 8px of space and 64px of title. */
 @media (width >= 432px) {
-  .cb-member-bar:has(> .cb-window-title:not([hidden])) {
+  .cb-member-bar:has(> :is(.cb-window-title, .cb-project-switcher):not([hidden])) {
     grid-template-columns: minmax(0, 7fr) 1fr minmax(var(--theme-member-task-overlay-min), 2fr) fit-content(min(240px, 100vw - 360px));
   }
+  .cb-project-switcher > span { display: block; min-inline-size: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cb-window-title:not([hidden]) {
     display: block; grid-column: 4; min-inline-size: 0; margin-inline-start: var(--theme-space-8);
     color: var(--theme-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none;

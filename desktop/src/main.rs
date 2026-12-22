@@ -18,7 +18,6 @@ mod projects;
 mod recent;
 mod remote;
 mod ssh;
-#[cfg(any(test, not(target_os = "linux")))]
 mod switcher;
 mod terminal_cli;
 #[cfg(target_os = "macos")]

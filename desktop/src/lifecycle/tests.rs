@@ -251,6 +251,10 @@ fn page_shows(window: &WebviewWindow, marker: &str, condition: &str) {
 fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
     let Some(directory) = std::env::var_os("COLLAB_DESKTOP_SHOTS") else { return };
     page_shows(window, scene, condition);
+    screenshot_pixels(directory, scene);
+}
+
+fn screenshot_pixels(directory: std::ffi::OsString, scene: &str) {
     let theme = std::env::var("COLLAB_DESKTOP_SHOT_THEME").unwrap_or_else(|_| "light".into());
     let path = PathBuf::from(directory).join(format!("{scene}-{theme}.png"));
     let size = std::env::var("COLLAB_DESKTOP_SHOT_SIZE").unwrap_or_else(|_| "1000x700".into());

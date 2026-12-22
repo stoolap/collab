@@ -164,7 +164,6 @@ impl Projects {
         self.state().addresses.insert(url, window.label().to_owned());
     }
 
-    #[cfg(any(test, not(target_os = "linux")))]
     pub(crate) fn open_addresses(&self) -> Vec<String> {
         self.state().addresses.values().cloned().collect()
     }
@@ -221,9 +220,14 @@ impl Projects {
         Some(root.file_name().unwrap_or(root.as_os_str()).to_string_lossy().into_owned())
     }
 
-    #[cfg(any(test, target_os = "macos"))]
     pub(crate) fn caption_title_script(&self, label: &str) -> Option<String> {
         self.project_name(label).as_deref().map(|name| caption_title_script(name, usize::MAX))
+    }
+
+    pub(crate) fn publish_title(&self, window: &WebviewWindow) {
+        if let Some(script) = self.caption_title_script(window.label()) {
+            let _ = window.eval(script);
+        }
     }
 
     /// Return false after raising the existing project instead of claiming it.
@@ -252,8 +256,7 @@ impl Projects {
         {
             eprintln!("Could not name the Collab project window: {error}");
         }
-        #[cfg(target_os = "macos")]
-        crate::caption::project_title(window, self);
+        self.publish_title(window);
         true
     }
 
@@ -462,7 +465,6 @@ impl Projects {
     }
 }
 
-#[cfg(any(test, target_os = "macos"))]
 pub(crate) fn caption_title_script(name: &str, limit: usize) -> String {
     let name = collab::text::plain(name, limit).replace('\n', "");
     let name = serde_json::json!(name);

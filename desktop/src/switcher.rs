@@ -1,8 +1,86 @@
 //! App-owned rows for menus that switch between open windows.
 
-use tauri::{AppHandle, Manager};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::{projects::Projects, remote, transport};
+
+const ROW: &str = "switcher-row:";
+const PROJECTS: &str = "switcher-projects";
+const OPEN: &str = "switcher-open";
+const SSH: &str = "switcher-ssh";
+
+#[derive(Default)]
+pub(crate) struct Switcher(AtomicBool);
+
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn showing(window: &WebviewWindow) -> bool {
+    window.state::<Switcher>().0.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+pub(crate) fn project_switcher(window: WebviewWindow) -> Result<(), String> {
+    transport::authorize(&window)?;
+    let ui = window.clone();
+    window
+        .run_on_main_thread(move || {
+            if transport::authorize(&ui).is_ok()
+                && ui.state::<Projects>().project_name(ui.label()).is_some()
+                && let Err(error) = popup(&ui)
+            {
+                eprintln!("Could not show the Collab project menu: {error}");
+            }
+        })
+        .map_err(|error| error.to_string())
+}
+
+fn popup(window: &WebviewWindow) -> tauri::Result<()> {
+    let showing = window.state::<Switcher>();
+    if window.state::<Projects>().quitting() || showing.0.swap(true, Ordering::Relaxed) {
+        return Ok(());
+    }
+    let result = menu(window).and_then(|menu| window.popup_menu(&menu));
+    showing.0.store(false, Ordering::Relaxed);
+    result
+}
+
+fn menu(window: &WebviewWindow) -> tauri::Result<Menu<tauri::Wry>> {
+    let app = window.app_handle();
+    let menu = Menu::new(app)?;
+    let rows = rows(app);
+    for (label, text) in &rows {
+        let id = format!("{ROW}{label}");
+        if label == window.label() {
+            menu.append(&CheckMenuItem::with_id(app, id, text, true, true, None::<&str>)?)?;
+        } else {
+            menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?;
+        }
+    }
+    if !rows.is_empty() {
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    for (id, text) in [(PROJECTS, "Projects…"), (OPEN, "Open Project…"), (SSH, "Connect over SSH…")] {
+        menu.append(&MenuItem::with_id(app, id, text, true, None::<&str>)?)?;
+    }
+    Ok(menu)
+}
+
+pub(crate) fn selected(app: &AppHandle, event: MenuEvent) {
+    match event.id().as_ref() {
+        PROJECTS => crate::show_project(app, Ok(None)),
+        OPEN => transport::open_start_action(app, transport::StartAction::OpenProject),
+        SSH => transport::open_start_action(app, transport::StartAction::ConnectSsh),
+        id => {
+            if let Some(label) = id.strip_prefix(ROW)
+                && let Err(error) = raise(app, label)
+            {
+                eprintln!("Could not raise the Collab window: {error}");
+            }
+        }
+    }
+}
 
 pub(crate) fn rows(app: &AppHandle) -> Vec<(String, String)> {
     let projects = app.state::<Projects>();

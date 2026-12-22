@@ -83,13 +83,7 @@ pub fn page_started(view: &WebviewWindow) {
     if let Ok(fullscreen) = view.is_fullscreen() {
         let _ = view.eval(script(fullscreen));
     }
-    project_title(view, &view.state::<Projects>());
-}
-
-pub(crate) fn project_title(view: &WebviewWindow, projects: &Projects) {
-    if let Some(script) = projects.caption_title_script(view.label()) {
-        let _ = view.eval(script);
-    }
+    view.state::<Projects>().publish_title(view);
 }
 
 pub(crate) fn script(fullscreen: bool) -> &'static str {

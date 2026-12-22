@@ -128,6 +128,15 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         page_shows(window, "worker-running", DOCK);
     }
 
+    let button = "document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('.cb-project-switcher')";
+    page_shows(&first, "worker-project-switcher", &format!("({button})?.matches(':not([hidden])') && ({button}).title === 'project <not-html>'"));
+    if std::env::var_os("COLLAB_DESKTOP_SHOTS").is_some() {
+        second.hide().unwrap();
+        first.set_focus().unwrap();
+        switcher_shots(&first, button);
+        second.show().unwrap();
+    }
+
     let order = || crate::switcher::rows(app).into_iter().map(|(label, _)| label).collect::<Vec<_>>();
     assert_eq!(order(), [first.label(), second.label()]);
     first.hide().unwrap();
@@ -247,6 +256,61 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
     screenshot(&first, "worker-quit-force", "true");
     assert!(project_dialog(app, &title, Some(gtk::ResponseType::Reject)));
     until(|| !process_is_alive(worker));
+}
+
+fn switcher_shots(window: &WebviewWindow, button: &str) {
+    let original = window.inner_size().unwrap();
+    for (theme, dark) in [("light", false), ("dark", true)] {
+        window.eval(format!("for (let i = 0; i < 3 && collabTheme.snapshot().dark !== {dark}; i++) collabTheme.advance()")).unwrap();
+        for width in [1440, 390] {
+            window.set_size(tauri::LogicalSize::new(width, 700)).unwrap();
+            let name = if width == 390 { "none" } else { "block" };
+            let check = format!(
+                "(() => {{
+                const button = ({button});
+                return innerWidth === {width} && collabTheme.snapshot().dark === {dark}
+                    && getComputedStyle(button.querySelector('span')).display === '{name}'
+                    && getComputedStyle(button).textDecorationLine === 'none'
+                    && button.querySelector('svg').getBoundingClientRect().width > 0
+                    && button.getBoundingClientRect().right <= innerWidth;
+            }})()"
+            );
+            screenshot(window, &format!("switcher-{theme}-{width}"), &check);
+            if !dark && width == 1440 {
+                switcher_popup_shot(window, button);
+            }
+        }
+    }
+    window.set_size(original).unwrap();
+}
+
+fn switcher_popup_shot(window: &WebviewWindow, button: &str) {
+    window
+        .eval(format!(
+            "(() => {{
+        const button = ({button});
+        const box = button.getBoundingClientRect();
+        button.focus();
+        location.hash = 'switcher-at/' + Math.round(box.x + box.width / 2) + '/' + Math.round(box.y + box.height / 2);
+    }})()"
+        ))
+        .unwrap();
+    until(|| window.url().is_ok_and(|url| url.fragment().is_some_and(|hash| hash.starts_with("switcher-at/"))));
+    let url = window.url().unwrap();
+    let (x, y) = url.fragment().unwrap().strip_prefix("switcher-at/").unwrap().split_once('/').unwrap();
+    let origin = window.inner_position().unwrap();
+    let (x, y) = (origin.x + x.parse::<i32>().unwrap(), origin.y + y.parse::<i32>().unwrap());
+    let input = |args: &[&str]| assert!(Command::new("xdotool").args(args).status().unwrap().success());
+    input(&["mousemove", &x.to_string(), &y.to_string()]);
+    screenshot(window, "switcher-hover", &format!("({button}).matches(':hover') && getComputedStyle({button}).textDecorationLine === 'none'"));
+    input(&["search", "--name", "^project <not-html>", "windowfocus"]);
+    window.eval(format!("({button}).focus()")).unwrap();
+    page_shows(window, "switcher-keyboard-ready", &format!("document.hasFocus() && ({button}).matches(':focus')"));
+    input(&["key", "Return"]);
+    until(|| crate::switcher::showing(window));
+    screenshot_pixels(std::env::var_os("COLLAB_DESKTOP_SHOTS").unwrap(), "switcher-popup");
+    input(&["key", "Escape"]);
+    until(|| !crate::switcher::showing(window));
 }
 
 fn isolate_project_actions(
