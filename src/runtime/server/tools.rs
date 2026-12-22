@@ -1035,7 +1035,8 @@ impl Conn {
     /// they are too many to read whole, it is a catch-up.
     fn news(&self, out: &mut String, read: &mut Option<hub::ReadMark>) -> stoolap::Result<()> {
         let since = self.seen();
-        let last = news(&self.session, &self.name, &self.hub.members(), since, out)?;
+        let advisor = self.hub.role(&self.name) == Some(hub::Role::Advisor);
+        let last = news(&self.session, &self.name, advisor, &self.hub.members(), since, out)?;
         if last > since {
             *read = Some(self.hub.mark_own_read(self.slot, last));
         }

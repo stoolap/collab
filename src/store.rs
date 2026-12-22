@@ -84,6 +84,14 @@ pub use crate::names::SYSTEM;
 /// The name the recaps' usage is kept under in `turns`: no member's, as a
 /// member's name has no parenthesis (`hub::valid_name`).
 pub const RECAP: &str = "(recap)";
+/// The kind of a message that holds the result of the person's `$` command.
+/// They are its author, but it is not their word: it wakes no one and
+/// answers nothing, and the stream shows the command's own card.
+pub(crate) const SHELL: &str = "shell";
+/// The step of a `SHELL` message for the advisors alone.
+pub(crate) const SHELL_ADVISOR: &str = "shell.advisor";
+/// The step of a `SHELL` message for every member.
+pub(crate) const SHELL_ALL: &str = "shell.all";
 const MOVED_OPENAI_TABLES: [&str; 7] =
     ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls", "openai_session_summary", "openai_rejected_images"];
 const WEB_OFFER: &str = "INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)";
@@ -306,7 +314,7 @@ pub struct Session {
     insert_msg: Statement,
     delete_msg: Statement,
     read_msgs: Statement,
-    wake_msgs: Statement,
+    news_msgs: Statement,
     older_msgs: Statement,
     recent_msgs: Statement,
     last_msg: Statement,
@@ -568,9 +576,9 @@ impl Session {
             insert_msg: db.prepare(INSERT_MESSAGE)?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
-            wake_msgs: db.prepare("SELECT id, author, kind, body, step, whom FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
+            news_msgs: db.prepare("SELECT id, author, kind, body, step, whom FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
             older_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id < $1 ORDER BY id DESC LIMIT $2")?,
-            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
+            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' AND kind <> 'shell' ORDER BY id DESC LIMIT $1")?,
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
             open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id) AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task = t.id)")?,
@@ -904,7 +912,8 @@ impl Session {
     }
 
     /// The last `limit` messages, oldest first, but for joins and leaves
-    /// (every restart has its own): author, kind, body and when it was posted.
+    /// (every restart has its own) and the results of `$` commands: author,
+    /// kind, body and when it was posted.
     pub fn recent(&self, limit: i64, out: &mut Vec<Recent>) -> Result<()> {
         let mut rows = self.recent_msgs.query((limit,))?;
         while rows.advance() {
@@ -925,7 +934,7 @@ impl Session {
             while rows.advance() {
                 let r = rows.current_row();
                 after = int(r, 0);
-                if !each(after, text(r, 1), text(r, 2), text(r, 3)) {
+                if text(r, 2) != SHELL && !each(after, text(r, 1), text(r, 2), text(r, 3)) {
                     return Ok(());
                 }
                 count += 1;
@@ -951,6 +960,10 @@ impl Session {
             if last > through {
                 return Ok(None);
             }
+            count += 1;
+            if text(r, 2) == SHELL {
+                continue;
+            }
             if !each(InboxSearchPost {
                 id: last,
                 author: text(r, 1),
@@ -962,7 +975,6 @@ impl Session {
             }) {
                 return Ok(None);
             }
-            count += 1;
         }
         rows.error().map_or(Ok((count == PAGE && last < through).then_some(last)), Err)
     }
@@ -1320,16 +1332,18 @@ impl Session {
     }
 
     /// Gives `each` the messages after `since` (id, author, kind, body), at
-    /// most `limit`. Returns the last id read and how many were read.
-    pub fn read_since(&self, since: i64, limit: i64, each: impl FnMut(i64, &str, &str, &str)) -> Result<(i64, i64)> {
-        self.news_since(since, limit, None, each)
-    }
-
-    pub(crate) fn news_since(&self, since: i64, limit: i64, wake: Option<&str>, mut each: impl FnMut(i64, &str, &str, &str)) -> Result<(i64, i64)> {
-        let mut rows = match wake {
-            Some(_) => self.wake_msgs.query((since, limit))?,
-            None => self.read_msgs.query((since, limit))?,
-        };
+    /// most `limit`: `wake` names the member whose wake carries them, and a
+    /// `SHELL` message for the advisors goes to an `advisor` alone. Returns
+    /// the last id read and how many were read.
+    pub(crate) fn news_since(
+        &self,
+        since: i64,
+        limit: i64,
+        wake: Option<&str>,
+        advisor: bool,
+        mut each: impl FnMut(i64, &str, &str, &str),
+    ) -> Result<(i64, i64)> {
+        let mut rows = self.news_msgs.query((since, limit))?;
         let (mut last, mut n) = (since, 0);
         while rows.advance() {
             let r = rows.current_row();
@@ -1338,6 +1352,9 @@ impl Session {
             // A targeted answer goes in its own tracked wake, not in an
             // unrelated turn's automatic digest or a later automatic retry.
             if wake.is_some_and(|name| text(r, 4) == questions::ANSWER && text(r, 5) == name) {
+                continue;
+            }
+            if !advisor && text(r, 4) == SHELL_ADVISOR {
                 continue;
             }
             each(last, text(r, 1), text(r, 2), text(r, 3));
@@ -1353,8 +1370,8 @@ impl Session {
         msgs(self.read_msgs.query((since, limit))?, out)
     }
 
-    pub(crate) fn news_after(&self, since: i64, wake: Option<&str>, out: &mut Vec<Msg>) -> Result<i64> {
-        let (last, _) = self.news_since(since, i64::MAX, wake, |id, author, kind, body| {
+    pub(crate) fn news_after(&self, since: i64, wake: Option<&str>, advisor: bool, out: &mut Vec<Msg>) -> Result<i64> {
+        let (last, _) = self.news_since(since, i64::MAX, wake, advisor, |id, author, kind, body| {
             out.push(Msg { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned() });
         })?;
         Ok(last)

@@ -300,7 +300,7 @@ impl App {
                 let _ = report.send((step, Outcome::Members { stopped, all_stopped }));
                 worker.fetch_or(kind, Ordering::Release);
             }
-            for worker in shell_workers.into_values() {
+            for (worker, _) in shell_workers.into_values() {
                 all_waited &= worker.join().unwrap_or(false);
             }
             // the hub stops: each /btw kills its process and ends

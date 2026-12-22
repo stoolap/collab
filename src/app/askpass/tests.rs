@@ -124,6 +124,10 @@ fn a_wrong_answer_is_asked_again_and_the_right_one_goes_to_the_program_only() {
     let card = group.card();
     assert!(card.contains("got wrong") && card.contains("got right"), "{card}");
     assert!(!card.contains("wrong-pass") && !group.app.askpass_shown());
+    // nor does a member read it with the command's result
+    let mut result = String::new();
+    group.app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'shell'", 64 * 1024, &mut result)).unwrap();
+    assert!(result.contains("got wrong") && result.contains("got right") && !result.contains("wrong-pass"), "{result}");
     assert!(group.app.askpass.answered.is_empty() && group.app.input.is_empty());
 }
 

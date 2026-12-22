@@ -46,8 +46,60 @@ pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
 /// The first `limit` characters of another program's `text` as plain lines: no
 /// control or direction character, so it cannot draw over the lines around it.
 pub fn plain(text: &str, limit: usize) -> String {
-    let hidden = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    text.chars().filter(|&c| !hidden(c)).take(limit).collect::<String>().trim().to_owned()
+    text.chars().filter(|&c| c == '\n' || !hidden(c)).take(limit).collect::<String>().trim().to_owned()
+}
+
+/// A control character, or one that shows nothing or turns the text around it.
+fn hidden(c: char) -> bool {
+    c.is_control() || matches!(c, '\u{061c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+}
+
+/// A command's output as plain lines: no terminal sequence (a color, a
+/// title, a cursor move) and no hidden character but a tab.
+pub(crate) fn output(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{1b}' => match chars.next() {
+                Some('[') => while chars.next().is_some_and(|c| !matches!(c, '@'..='~')) {},
+                // a string: to its BEL, or to ESC and the backslash; one
+                // that does not end hides no line after its own
+                Some(']' | 'P' | 'X' | '^' | '_') => {
+                    while let Some(c) = chars.next_if(|&c| c != '\n') {
+                        if c == '\u{7}' || c == '\u{1b}' && chars.next_if_eq(&'\\').is_some() {
+                            break;
+                        }
+                    }
+                }
+                // a character set's name follows
+                Some('(' | ')' | '*' | '+' | '#' | '%' | ' ') => _ = chars.next(),
+                _ => {}
+            },
+            // a line drawn again from its start is one more line
+            '\r' if chars.peek() != Some(&'\n') => out.push('\n'),
+            '\n' | '\t' => out.push(c),
+            c if hidden(c) => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[test]
+fn output_drops_terminal_sequences_and_hidden_characters() {
+    let shown = [
+        ("\u{1b}[1;31mred\u{1b}[0m\tend", "red\tend"),
+        ("\u{1b}]0;title\u{7}a\u{1b}]8;;http://x\u{1b}\\b", "ab"),
+        ("\u{1b}(Bplain\u{1b}7", "plain"),
+        ("one\r\ntwo\r50%\r100%", "one\ntwo\n50%\n100%"),
+        ("a\u{202e}b\u{200b}c\u{8}\u{0}", "abc"),
+        ("\u{1b}]open\nnext", "\nnext"),
+        ("cut\u{1b}", "cut"),
+    ];
+    for (text, plain) in shown {
+        assert_eq!(output(text), plain);
+    }
 }
 
 /// Unix seconds `at` as local "YYYY-MM-DD HH:MM".

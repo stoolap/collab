@@ -21,17 +21,17 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-/// Appends the messages after `since` that member `name` is told, and
-/// returns the last id read. When they are too many to read whole, it is a
-/// catch-up.
-pub(super) fn news(session: &Session, name: &str, members: &[String], since: i64, out: &mut String) -> stoolap::Result<i64> {
-    news_inner(session, name, members, since, false, out)
+/// Appends the messages after `since` that member `name`, an `advisor` or
+/// not, is told, and returns the last id read. When they are too many to
+/// read whole, it is a catch-up.
+pub(super) fn news(session: &Session, name: &str, advisor: bool, members: &[String], since: i64, out: &mut String) -> stoolap::Result<i64> {
+    news_inner(session, name, advisor, members, since, false, out)
 }
 
-fn news_inner(session: &Session, name: &str, members: &[String], since: i64, automatic: bool, out: &mut String) -> stoolap::Result<i64> {
+fn news_inner(session: &Session, name: &str, advisor: bool, members: &[String], since: i64, automatic: bool, out: &mut String) -> stoolap::Result<i64> {
     let start = out.len();
     let wake = automatic.then_some(name);
-    let (mut last, n) = session.news_since(since, READ_LIMIT, wake, |id, author, kind, body| {
+    let (mut last, n) = session.news_since(since, READ_LIMIT, wake, advisor, |id, author, kind, body| {
         if let Some(body) = told(name, author, kind, body) {
             if aside(name, members, author, kind, &body) {
                 aside_line(out, id, author, kind, &body);
@@ -43,7 +43,7 @@ fn news_inner(session: &Session, name: &str, members: &[String], since: i64, aut
     if n == READ_LIMIT || out.len() - start > READ_BYTES {
         out.truncate(start);
         let mut msgs = Vec::new();
-        last = session.news_after(since, wake, &mut msgs)?;
+        last = session.news_after(since, wake, advisor, &mut msgs)?;
         msgs.retain_mut(|m| match told(name, &m.author, &m.kind, &m.body) {
             None => false,
             Some(Cow::Borrowed(_)) => true,
@@ -100,7 +100,8 @@ pub fn read_for(hub: &Arc<Hub>, name: &str, codex: bool) -> Option<(String, Read
     let since = hub.seen_at(slot);
     let mut news = String::new();
     let members = hub.members();
-    let last = hub.read(|s| news_inner(s, name, &members, since, true, &mut news)).ok()?;
+    let advisor = hub.role(name) == Some(hub::Role::Advisor);
+    let last = hub.read(|s| news_inner(s, name, advisor, &members, since, true, &mut news)).ok()?;
     let mut out = String::new();
     let changes = digest(hub, name, slot, codex, &news, &mut out).ok()?;
     Some((out, hub.mark_seen(slot, since, last).carrying(changes)))
@@ -151,10 +152,16 @@ fn catch_up(session: &Session, name: &str, members: &[String], msgs: &[Msg], out
     const CUT_ROOM: usize = 160;
     let (mut lines, mut used, mut cut) = (Vec::new(), 0, None);
     for (i, m) in older.iter().enumerate().rev() {
+        let shell = m.kind == store::SHELL;
         let mut mine = false;
-        hub::for_each_mention(&m.body, |n| mine |= n == name || n == "all");
+        // a name in a command's output addresses no one
+        if !shell {
+            hub::for_each_mention(&m.body, |n| mine |= n == name || n == "all");
+        }
         let mut l = String::new();
-        if mine || m.kind == "say" {
+        if shell {
+            let _ = writeln!(l, "#{} {} [{}] The person ran a command (`read` before={} shows it and its output)", m.id, m.author, m.kind, m.id + 1);
+        } else if mine || m.kind == "say" {
             capped(&mut l, m);
         } else if matches!(&*m.kind, "plan" | "decision") {
             line(&mut l, m, CATCH_UP_LINE);
@@ -415,10 +422,10 @@ fn closing(s: &str) -> Option<usize> {
 
 /// Whether member `name` reads post `body` cut to its start: a long one by
 /// a member, written to other `members` and not to `name` or @all; the
-/// user's and collab's, and one that names no member (an `@derive` is
-/// none), come whole.
+/// user's, also their commands' output, and collab's, and one that names no
+/// member (an `@derive` is none), come whole.
 fn aside(name: &str, members: &[String], author: &str, kind: &str, body: &str) -> bool {
-    if author == SYSTEM || kind == "say" || body.len() <= ASIDE_BYTES {
+    if author == SYSTEM || matches!(kind, "say" | store::SHELL) || body.len() <= ASIDE_BYTES {
         return false;
     }
     let (mut mine, mut others) = (false, false);

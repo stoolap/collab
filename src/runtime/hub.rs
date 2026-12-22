@@ -1104,6 +1104,17 @@ impl Hub {
         Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
     }
 
+    /// Keeps the result of `person`'s `$` command, for the advisors or for
+    /// every member: each reads it in its next read. It is no one's word, so
+    /// it wakes no one, holds back no one's post and names no one.
+    pub(crate) fn shell_result(&self, person: &str, body: &str, advisor: bool) -> stoolap::Result<()> {
+        let step = if advisor { crate::store::SHELL_ADVISOR } else { crate::store::SHELL_ALL };
+        let mut st = self.lock();
+        st.session.post(st.next_msg, person, crate::store::SHELL, body, &About { step: Some(step.into()), ..About::default() })?;
+        st.next_msg += 1;
+        Ok(())
+    }
+
     pub(crate) fn mcp_change(&self, change: crate::mcp::ToolChange) {
         let st = self.lock();
         match st.session.post_mcp_change(st.next_msg, &change) {

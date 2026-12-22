@@ -1204,7 +1204,7 @@ impl App {
             let seen = s.seen_of(name)?;
             s.messages_after(seen, 1000, &mut msgs)
         });
-        read.is_ok() && msgs.iter().any(|m| m.author != SYSTEM && m.author != name)
+        read.is_ok() && msgs.iter().any(|m| m.author != SYSTEM && m.author != name && m.kind != crate::store::SHELL)
     }
 
     /// Of the wakes held over a restart, those about a message the member

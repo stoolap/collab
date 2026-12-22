@@ -128,6 +128,12 @@ command in your terminal. On Linux and macOS, Collab asks you when `sudo`,
 `ssh` or `git` in the command needs a password; in a script, write
 `sudo -A`. Members' commands cannot ask.
 
+The advisor reads the command, how it ended and up to 4 KiB of its output
+with its next message; with no advisor running, every member does. The
+result wakes no one. It stays in the group's history, where any member can
+look it up. The password you type for a command is not part of it, but
+what the command prints is: do not print a secret with `$`.
+
 ### Follow a turn
 
 - The turn receipt shows elapsed time and, when known, tokens and cost.

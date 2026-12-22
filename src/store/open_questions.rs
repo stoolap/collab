@@ -57,7 +57,7 @@ impl Session {
         if let Some((question, asker)) = question {
             let mut first = 0i64;
             for row in tx.query(
-                "SELECT id, body FROM messages WHERE id > $1 AND (author = $2 OR (author = $3 AND kind = 'answer')) ORDER BY id",
+                "SELECT id, body FROM messages WHERE id > $1 AND ((author = $2 AND kind <> 'shell') OR (author = $3 AND kind = 'answer')) ORDER BY id",
                 (id, person, asker.as_str()),
             )? {
                 let row = row?;

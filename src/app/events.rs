@@ -226,14 +226,23 @@ impl App {
             Ev::Pairing(ask) => self.pairing_asked(ask),
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
+                let mut line = None;
                 if let Some(pid) = id.strip_prefix("$ ").and_then(|pid| pid.parse().ok()) {
                     self.askpass_ended(pid);
-                    if let Some(worker) = self.shell_workers.remove(&pid) {
+                    if let Some((worker, command)) = self.shell_workers.remove(&pid) {
                         let _ = worker.join();
+                        line = Some(command);
                     }
                 }
-                if self.commands.stopped.remove(&id) && !text.starts_with("stopped") {
-                    text = format!("stopped\n{}", text.split_once('\n').map_or("", |(_, out)| out));
+                let stopped = self.commands.stopped.remove(&id);
+                if stopped {
+                    // only a command that failed has a line before its output
+                    let output = if ok { &text } else { text.split_once('\n').map_or("", |(_, out)| out) };
+                    text = format!("stopped\n{output}");
+                }
+                let ok = ok && !stopped;
+                if let Some(line) = line {
+                    self.share_shell(&line, ok, &text);
                 }
                 if let Some(ix) = self.tools.remove(&id) {
                     self.tool_ended(ix, !ok, &text);

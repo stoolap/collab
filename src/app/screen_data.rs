@@ -591,10 +591,15 @@ impl App {
         !a.removed && a.status != Status::Exited && self.hub.role(&a.name) == Some(Role::Advisor)
     }
 
-    /// What a message to no one wakes, as on_post wakes it: the advisors
-    /// when the group has one that runs, else everyone.
+    /// Whether what the person sends to no one goes to the advisors alone:
+    /// the group has one that runs. Else it goes to everyone.
+    pub(super) fn advised(&self) -> bool {
+        self.agents.iter().any(|a| self.plans(a))
+    }
+
+    /// What a message to no one wakes, as on_post wakes it.
     pub(crate) fn wakes(&self) -> &'static str {
-        if self.agents.iter().any(|a| self.plans(a)) {
+        if self.advised() {
             "a message wakes the advisor, who answers or plans it; @name only that member"
         } else {
             "a message wakes everyone, @name only that member"

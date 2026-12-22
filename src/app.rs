@@ -72,6 +72,7 @@ pub(crate) mod refs;
 pub(crate) mod screen_data;
 pub(crate) mod session;
 pub(crate) mod setup;
+mod shell_result;
 pub(crate) mod signin;
 mod skill_commands;
 pub(crate) mod spend;
@@ -779,7 +780,8 @@ pub(crate) struct App {
     /// The person's `$` commands that run, by process group, kept apart
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
-    shell_workers: HashMap<u32, thread::JoinHandle<bool>>,
+    /// The thread that waits for each of them, and its command line.
+    shell_workers: HashMap<u32, (thread::JoinHandle<bool>, String)>,
     /// The newest personal shell entry in this session. Never restored.
     latest_shell: Option<usize>,
     /// The questions for a password their programs ask.

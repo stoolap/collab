@@ -274,7 +274,8 @@ impl App {
     }
 
     /// `$ command`: the person's own shell command, run in the project.
-    /// Keep its stream card and the index of the newest command.
+    /// Keep its stream card and the index of the newest command. Its result
+    /// wakes no member (`share_shell`).
     pub(super) fn shell(&mut self, cmd: &str) {
         let human = self.opts.human.clone();
         let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
@@ -308,7 +309,7 @@ impl App {
         });
         let worker = match worker {
             Ok(worker) => worker,
-            Err(e) => return self.tool_ended(ix, true, &format!("could not start a shell worker: {e}")),
+            Err(e) => return self.shell_not_started(ix, cmd, &format!("could not start a shell worker: {e}")),
         };
         let mut command = crate::platform::command_shell::personal(cmd);
         command.current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped());
@@ -325,7 +326,7 @@ impl App {
             Err(e) => {
                 drop(started);
                 let _ = worker.join();
-                return self.tool_ended(ix, true, &format!("could not run sh: {e}"));
+                return self.shell_not_started(ix, cmd, &format!("could not run sh: {e}"));
             }
         };
         // held as a member's call is, so the card moves when old entries go;
@@ -337,11 +338,16 @@ impl App {
             let _ = child.wait();
             crate::platform::proc::ended(pid);
             let _ = worker.join();
-            return self.tool_ended(ix, true, "the shell worker ended before taking its command");
+            return self.shell_not_started(ix, cmd, "the shell worker ended before taking its command");
         }
         self.tools.insert(format!("$ {pid}"), ix);
         self.shells.push(pid);
-        self.shell_workers.insert(pid, worker);
+        self.shell_workers.insert(pid, (worker, cmd.to_owned()));
+    }
+
+    fn shell_not_started(&mut self, ix: usize, cmd: &str, why: &str) {
+        self.tool_ended(ix, true, why);
+        self.share_shell(cmd, false, why);
     }
 
     /// `/stop $`: the person's running `$` commands end, with what they
