@@ -1,4 +1,6 @@
 // Windows draws the title bar. It follows the page's theme choice, and `null` gives it back to the system.
+// theme-preference.js reads this mark: the page's color scheme query then reports the choice, not the system.
+window.collabWindowTheme = true;
 document.addEventListener("DOMContentLoaded", () => {
   const theme = window.collabTheme;
   if (!theme) return;

@@ -6,7 +6,7 @@ import { expect, test, vi } from "vitest";
 const script = readFileSync("public/assets/theme-preference.js", "utf8");
 const key = "collab-web.1 theme";
 
-function start(dark: boolean, stored: string | null = null, blocked = false) {
+function start(dark: boolean, stored: string | null = null, blocked = false, windowTheme = false) {
   const page = document.implementation.createHTMLDocument();
   page.head.innerHTML = '<meta name="theme-color" data-light="#eeeeee" data-dark="#222222">';
   const system = Object.assign(new EventTarget(), { matches: dark });
@@ -14,7 +14,7 @@ function start(dark: boolean, stored: string | null = null, blocked = false) {
     getItem: vi.fn(() => stored),
     setItem: vi.fn(() => { if (blocked) throw new Error("Storage blocked"); }),
   };
-  const browser = Object.assign(new EventTarget(), { matchMedia: () => system });
+  const browser = Object.assign(new EventTarget(), { matchMedia: () => system, collabWindowTheme: windowTheme });
   Object.defineProperty(browser, "localStorage", { get() { if (blocked) throw new Error("Storage blocked"); return storage; } });
   runInNewContext(script, { document: page, window: browser });
   const theme = (browser as unknown as Window).collabTheme;
@@ -43,13 +43,21 @@ test.each([[true, "light", "dark"], [false, "dark", "light"]] as const)("cycles 
 });
 
 test.each([[true, ["light", "dark", "system"]], [false, ["dark", "light", "system"]]] as const)("reaches each theme when the window takes the choice, system dark=%s", (dark, order) => {
-  const { theme, color, systemChange } = start(dark);
+  const { theme, color, systemChange } = start(dark, null, false, true);
   for (const choice of [...order, ...order]) {
     theme.advance();
     expect(theme.snapshot().choice).toBe(choice);
     systemChange(choice === "system" ? dark : choice === "dark");
     expect(color()).toBe(choice === "system" ? (dark ? "dark" : "light") : choice);
   }
+});
+
+test.each([[false, "dark", "light"], [true, "light", "dark"]] as const)("offers System next when the system changes to the chosen theme, system dark=%s", (dark, choice, other) => {
+  const { theme, systemChange } = start(dark);
+  theme.advance();
+  expect(theme.snapshot()).toMatchObject({ choice, next: other });
+  systemChange(!dark);
+  expect(theme.snapshot()).toMatchObject({ choice, next: "system" });
 });
 
 test("sets the document and title color before the live page starts", () => {

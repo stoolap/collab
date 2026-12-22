@@ -19,9 +19,11 @@ test("the window takes each theme choice once and System gives it back", () => {
     runInNewContext(read(path), { window, document, console });
   }
   document.dispatchEvent(new Event("DOMContentLoaded"));
-  // the window's own theme reaches the page as a system change
+  // the window's own theme reaches the page as a system change, and the button's order stays
+  const { next } = window.collabTheme.snapshot();
   system.matches = true;
   system.dispatchEvent(new Event("change"));
+  assert.equal(window.collabTheme.snapshot().next, next);
   for (let step = 0; step < 3; step++) window.collabTheme.advance();
   assert.deepEqual(calls, ["dark", "light", null, "light"].map(value => ["plugin:window|set_theme", value]));
 });
