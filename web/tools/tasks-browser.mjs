@@ -261,6 +261,7 @@ export async function verifyTasksPanel({ evaluate, send, capture, shots }, { cli
             }) };
           })()`);
           if (!dark) console.log(`Chromium: ${width}px task crumbs ${JSON.stringify(crumbs)}`);
+          assert.equal(crumbs.buttons.length, 2);
           for (const [start, end] of crumbs.buttons) {
             assert.ok(Math.min(start, end) >= 4 && Math.abs(start - end) <= 2, `${width}px ${theme}: crumb fill ${start} and ${end} px`);
           }

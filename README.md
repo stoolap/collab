@@ -423,6 +423,21 @@ expose the port on a public or shared interface. The handshake does not
 protect against a program that takes over the forwarded port and relays
 live traffic.
 
+The desktop app opens the same address in a window. On the start screen,
+select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
+HTTPS address. Then enter the code from the terminal of the group. The
+address stays under **Saved addresses**. **Remove** deletes only that entry.
+Closing the window does not stop the group.
+
+- The app does not start the SSH forward. Keep `ssh` running.
+- Each opened window needs a new code. The app saves the address, but not
+  the code or the key.
+- An HTTPS address that redirects to a sign-in page on another site does not
+  open. Use a browser for it.
+- On macOS and Linux, an address window shows no system notifications. The
+  bell of the page says that they are blocked. Use a browser to get them.
+- The app does not keep the size and place of an address window.
+
 The paired browser has the full authority of the group, including the power
 to read and write project files and to approve tools. The server listens only on loopback and checks the origin.
 The code works once and expires in two minutes. It is not in the address,
