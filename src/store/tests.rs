@@ -36,6 +36,32 @@ fn task_wait_cleanup_and_task_state_commit_together() {
 
 use super::*;
 
+/// A member that connects again while its row is written is not refused.
+/// About 1 of 3 joins failed here while each one inserted the row.
+#[test]
+fn a_known_member_joins_while_another_session_writes_its_row() {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let (last, next) = (Session::new(db.clone()).unwrap(), Session::new(db).unwrap());
+    let (id, _) = last.join("ann").unwrap();
+    let joined = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for seen in 1.. {
+                last.set_seen("ann", seen).unwrap();
+                if joined.load(Relaxed) {
+                    break;
+                }
+            }
+        });
+        let failed: Vec<_> = (0..2000).filter_map(|_| next.join("ann").err()).collect();
+        joined.store(true, Relaxed);
+        assert!(failed.is_empty(), "{} of 2000: {}", failed.len(), failed[0]);
+    });
+    assert_eq!(next.join("ann").unwrap().0, id);
+}
+
 #[test]
 fn web_tape_reads_the_whole_day_and_only_new_notices_after_its_cursor() {
     let db = Database::open_in_memory().unwrap();

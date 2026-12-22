@@ -1152,8 +1152,15 @@ impl Session {
     }
 
     /// Registers the agent if it is new; returns its id and the last message
-    /// id it read.
+    /// id it read. A known agent's row is only read: `ON CONFLICT DO NOTHING`
+    /// fails when another session's write of the row commits meanwhile.
     pub fn join(&self, name: &str) -> Result<(i64, i64)> {
+        let mut rows = self.agent_seen.query((name,))?;
+        if rows.advance() {
+            let r = rows.current_row();
+            return Ok((int(r, 0), int(r, 1)));
+        }
+        rows.error().map_or(Ok(()), Err)?;
         self.agent_add.execute((name,))?;
         let mut rows = self.agent_seen.query((name,))?;
         if !rows.advance() {

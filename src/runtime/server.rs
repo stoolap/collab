@@ -561,11 +561,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         drop(joining);
         return serve_btw(&hub, &session, name, (questions, query), reader, stream);
     }
-    let (_, seen) = session.join(name).map_err(other)?;
-    let Some(slot) = hub.join(name) else {
-        return Err(other(format!("@{name} is already connected")));
-    };
-    let seen = hub.start_seen(slot, seen);
+    let (slot, seen) = take_slot(&hub, &session, name)?;
     let conn = Arc::new(Conn {
         hub: hub.clone(),
         session,
@@ -637,7 +633,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     };
 
     conn.cancel_forwarding();
-    conn.hub.leave(slot);
+    conn.free_slot();
     drop(jobs);
     let _ = waiter.join();
     let workers = std::mem::take(&mut *conn.workers.lock().unwrap_or_else(PoisonError::into_inner));
@@ -646,6 +642,21 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     }
     conn.leave(&mut b);
     result
+}
+
+/// Member `name`'s slot and the message it reads on from. The slot comes
+/// first: a connection that ends stores its read position before it frees it.
+fn take_slot(hub: &Hub, session: &Session, name: &str) -> io::Result<(usize, i64)> {
+    let Some(slot) = hub.join(name) else {
+        return Err(other(format!("@{name} is already connected")));
+    };
+    match session.join(name) {
+        Ok((_, seen)) => Ok((slot, hub.start_seen(slot, seen))),
+        Err(e) => {
+            hub.leave(slot);
+            Err(other(e))
+        }
+    }
 }
 
 /// A member collab runs in its own process (an OpenAI one): its
@@ -678,11 +689,7 @@ impl Local {
             return Err(other(format!("@{name} is not one of the members")));
         }
         let session = Session::new(Database::open(&paths.dsn).map_err(other)?).map_err(other)?;
-        let (_, seen) = session.join(name).map_err(other)?;
-        let Some(slot) = hub.join(name) else {
-            return Err(other(format!("@{name} is already connected")));
-        };
-        let seen = hub.start_seen(slot, seen);
+        let (slot, seen) = take_slot(&hub, &session, name)?;
         let conn = Conn {
             hub: hub.clone(),
             session,
@@ -760,7 +767,7 @@ impl Local {
 
 impl Drop for Local {
     fn drop(&mut self) {
-        self.conn.hub.leave(self.conn.slot);
+        self.conn.free_slot();
         self.conn.leave(&mut self.b);
     }
 }
@@ -1068,6 +1075,17 @@ const MERGED_END: &str = "\nIt is done, and collab merges it now: its branch fas
 const NO_COMMIT_END: &str = "\nIt is done; it made no commit, so nothing of it merges.";
 
 impl Conn {
+    /// Stores the read position, then lets the member connect again: stored
+    /// later, it could replace what its next connection has read.
+    fn free_slot(&self) {
+        if let Some(_work) = self.hub.admit()
+            && let Err(e) = self.session.set_seen(&self.name, self.seen())
+        {
+            crate::log!("collab: storing @{}'s read position: {e}", self.name);
+        }
+        self.hub.leave(self.slot);
+    }
+
     /// Tells the group this member left and, for one joined by hand,
     /// reopens what it held. When collab is shutting down it keeps what it
     /// held, to go on with it; a member collab runs keeps it too, as its
@@ -1075,9 +1093,6 @@ impl Conn {
     /// the person's /kill takes it (`give_back`).
     fn leave(&self, b: &mut Bufs) {
         let Some(_work) = self.hub.admit() else { return };
-        if let Err(e) = self.session.set_seen(&self.name, self.seen()) {
-            crate::log!("collab: storing @{}'s read position: {e}", self.name);
-        }
         // collab stopping takes everyone: its "collab started again" says so
         if self.hub.is_stopping() {
             return;
