@@ -248,13 +248,16 @@ fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
     assert!(status.success());
 }
 
+/// Sends `text` once a person could. A page that reconnects keeps its old
+/// screen, inert, until the new one is drawn; the child drops a message that
+/// comes before it.
 fn submit(window: &WebviewWindow, text: &str) {
     let body = serde_json::json!({"ev":"send","sf":"s1","id":"dock.line.ed","text":text});
     let packet = serde_json::to_string(&format!("\x1b_tsp;e;{body}\x1b\\")).unwrap();
     window
         .eval(format!(
             "{{ const send = () => {{ const dock = document.querySelector('.tsp-surface')?.shadowRoot?.querySelector('[data-id=\"dock.line.ed\"]');
-                if (dock) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '{id}' }} }});
+                if (dock && !document.getElementById('surface').inert) window.__TAURI_INTERNALS__.invoke('terminal_input', new TextEncoder().encode({packet}), {{ headers: {{ 'collab-terminal': '{id}' }} }});
                 else setTimeout(send, 50); }}; send(); }}",
             id = crate::transport::workspace(window).unwrap().transport.lock().id.max(1),
         ))

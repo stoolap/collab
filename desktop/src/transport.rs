@@ -56,7 +56,7 @@ pub(crate) struct Current {
     pub(crate) running: bool,
     remote: Option<RemotePage>,
     suspended: bool,
-    page_ends: PageEnds,
+    pub(crate) page_ends: PageEnds,
 }
 
 impl Current {
@@ -100,7 +100,7 @@ impl Current {
 }
 
 #[derive(Default)]
-struct PageEnds {
+pub(crate) struct PageEnds {
     last: Option<(u64, Instant)>,
     consecutive: u8,
 }
@@ -114,7 +114,7 @@ impl PageEnds {
         self.last = Some((id, now));
     }
 
-    fn needs_reload(&self) -> bool {
+    pub(crate) fn needs_reload(&self) -> bool {
         self.consecutive >= 3
     }
 }

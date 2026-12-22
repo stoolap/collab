@@ -141,9 +141,14 @@ fn exercise(app: &tauri::AppHandle, projects: &[Paths; 2], dir: &Path) {
         return page.includes('@alice first project') && page.includes("message after the child's page ended");
     })()"#,
     );
-    let old = end_child_page(&workspace.transport);
-    until(|| attached_after(&workspace.transport, old));
-    let old = end_child_page(&workspace.transport);
+    // On a slow machine the page above ended too long ago to count with these.
+    let old = loop {
+        let old = end_child_page(&workspace.transport);
+        until(|| workspace.transport.lock().page_ends.needs_reload() || attached_after(&workspace.transport, old));
+        if workspace.transport.lock().page_ends.needs_reload() {
+            break old;
+        }
+    };
     let retry = "document.getElementById('connection-reload')";
     let reload = format!("document.getElementById('connection').dataset.state === 'reload-page' && !{retry}.hidden");
     page_shows(&first, "worker-page-needs-reload", &reload);
