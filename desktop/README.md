@@ -82,7 +82,7 @@ $env:PATH = "$PWD\desktop\target\bundler\node_modules\.bin;$env:PATH"
 .\desktop\package-windows.ps1
 ```
 
-The script places the NSIS installer under `desktop/target/windows/<host>/release/bundle/nsis/`. It packages `collab.exe` beside `collab-desktop.exe`, uses the Collab icon, and leaves WebView2 installation to the user. It does not run the installer, sign it, or build an updater.
+The script places the NSIS installer under `desktop/target/windows/<host>/release/bundle/nsis/`. It packages the CLI as `bin\collab.exe`, uses the Collab icon, and leaves WebView2 installation to the user. The installer puts only that `bin` folder on the user's PATH, so a new terminal finds `collab`. If `%LOCALAPPDATA%\Programs\collab` from `install.ps1` is on PATH, `bin` takes its place unless that CLI is newer; its file stays. The uninstaller takes the entry back and restores the earlier one if nobody changed it since. It does not run the installer, sign it, or build an updater.
 
 The desktop build reuses generated Web files only if the inputs and generated files still match. After changing Node versions, run `cargo clean --manifest-path desktop/Cargo.toml` to make Cargo run the build script again.
 

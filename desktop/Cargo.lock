@@ -445,6 +445,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "webpki-roots",
+ "windows-registry",
  "windows-sys 0.61.2",
 ]
 

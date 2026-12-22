@@ -426,7 +426,14 @@ fn main() -> ExitCode {
         return collab::runtime::askpass::helper(&args.first().map(|prompt| prompt.to_string_lossy()).unwrap_or_default(), false);
     }
     let _package = if cfg!(feature = "packaged-cli") {
-        use collab::platform::{package::Package, paths};
+        use collab::platform::{
+            package::{self, Package},
+            paths,
+        };
+        // The installer waits for its command while it holds the package lock.
+        if let Some(result) = package::installer_command(&args) {
+            return exit(result);
+        }
         match paths::exe().and_then(|cli| Package::at(&cli)).and_then(|package| package.running()) {
             Ok(lock) => Some(lock),
             Err(error) => return exit(Err(error)),

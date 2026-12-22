@@ -103,9 +103,44 @@ impl Package {
     }
 }
 
+/// Run a command that only the package's installer calls. Call this before
+/// `running`: the installer holds the lock.
+pub fn installer_command(args: &[std::ffi::OsString]) -> Option<io::Result<()>> {
+    match args {
+        #[cfg(windows)]
+        [cmd, rest @ ..] if cmd == "package-path" => Some(super::user_path::command(rest)),
+        _ => None,
+    }
+}
+
 /// The private directory of what a package installation keeps in an account.
 pub(super) fn records(home: &Path) -> PathBuf {
     home.join(".collab").join("desktop-install")
+}
+
+#[cfg(windows)]
+pub(super) fn account_records() -> io::Result<PathBuf> {
+    Ok(records(&account_profile()?))
+}
+
+/// What the package did for the `collab` command of a terminal. A writer keeps
+/// the fields that it does not know.
+pub(super) const RECORD: &str = "terminal.json";
+
+pub(super) fn read_record<T: serde::de::DeserializeOwned + Default>(records: &Path) -> io::Result<T> {
+    let file = records.join(RECORD);
+    let unreadable = |error: &dyn std::fmt::Display| {
+        io::Error::other(format!("Could not read {}: {error}. Delete this file to set up the terminal command again.", file.display()))
+    };
+    match std::fs::read(&file) {
+        Ok(text) => serde_json::from_slice(&text).map_err(|error| unreadable(&error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(T::default()),
+        Err(error) => Err(unreadable(&error)),
+    }
+}
+
+pub(super) fn write_record(records: &Path, record: &impl serde::Serialize) -> io::Result<()> {
+    paths::write_secret(records, RECORD, record)
 }
 
 /// What the system's account record says, not this process's environment.

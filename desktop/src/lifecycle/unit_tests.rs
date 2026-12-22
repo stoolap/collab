@@ -49,8 +49,10 @@ fn packaged_cli_uses_platform_specific_candidates() {
     assert!(packaged_cli(&bin, "windows").is_err());
     assert_eq!(packaged_cli(&bin, "linux").unwrap(), private.join("collab"));
 
-    let cli = bin.join("collab.exe");
-    fs::create_dir(&cli).unwrap();
+    fs::write(bin.join("collab.exe"), []).unwrap();
+    assert!(packaged_cli(&bin, "windows").is_err(), "the CLI has its own folder");
+    let cli = bin.join("bin/collab.exe");
+    fs::create_dir_all(&cli).unwrap();
     assert!(packaged_cli(&bin, "windows").is_err());
     fs::remove_dir(&cli).unwrap();
     fs::write(&cli, []).unwrap();

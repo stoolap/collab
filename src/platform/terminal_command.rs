@@ -3,32 +3,22 @@
 //! It is at `install.sh`'s place. Only a CLI from there is replaced, and it
 //! stays beside the link as a backup.
 
-use std::fs::{self, File};
-use std::io::{self, Read};
+use std::fs;
+use std::io;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::atomic::AtomicBool;
 
 use serde::{Deserialize, Serialize};
 
 use super::shell_path::{self, Added, Shell};
 pub use super::shell_path::{Manual, ShellPath};
 use super::version::{self, Version};
-use super::{files, package, paths, proc};
+use super::{files, package, paths, standalone};
 
 /// `install.sh`'s folder, below the home directory.
 const FOLDER: &str = ".local/bin";
-const RECORD: &str = "terminal.json";
 const BACKUP: &str = "collab.before-desktop";
-/// Each published CLI holds the address that its updater reads.
-const MARKER: &[u8] = b"api.github.com/repos/stoolap/collab/releases";
-#[cfg(target_os = "macos")]
-const PROGRAM: [[u8; 4]; 2] = [[0xcf, 0xfa, 0xed, 0xfe], [0xca, 0xfe, 0xba, 0xbe]];
-#[cfg(not(target_os = "macos"))]
-const PROGRAM: [[u8; 4]; 1] = [*b"\x7fELF"];
-const VERSION_WAIT: Duration = Duration::from_secs(3);
 
 /// What the package did, so that it can find its link and undo it.
 #[derive(Default, Deserialize, Serialize)]
@@ -149,7 +139,7 @@ impl TerminalCommand {
     /// This can read a whole CLI, start it and wait for the shell: call it off
     /// the main thread. The shell's answer comes only with a new link.
     pub fn apply(&self, stopped: &AtomicBool) -> io::Result<(State, Option<ShellPath>)> {
-        self.apply_with(stopped, |cli| version(cli, VERSION_WAIT, stopped))
+        self.apply_with(stopped, |cli| standalone::version(cli, standalone::VERSION_WAIT, stopped))
     }
 
     fn apply_with(&self, stopped: &AtomicBool, version: impl FnOnce(&Path) -> Option<Version>) -> io::Result<(State, Option<ShellPath>)> {
@@ -334,19 +324,11 @@ impl TerminalCommand {
     }
 
     fn read(&self) -> io::Result<Record> {
-        let file = self.records.join(RECORD);
-        let unreadable = |error: &dyn std::fmt::Display| {
-            io::Error::other(format!("Could not read {}: {error}. Delete this file to set up the terminal command again.", file.display()))
-        };
-        match fs::read(&file) {
-            Ok(text) => serde_json::from_slice(&text).map_err(|error| unreadable(&error)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Record::default()),
-            Err(error) => Err(unreadable(&error)),
-        }
+        package::read_record(&self.records)
     }
 
     fn write(&self, record: &Record) -> io::Result<()> {
-        paths::write_secret(&self.records, RECORD, record)
+        package::write_record(&self.records, record)
     }
 }
 
@@ -354,62 +336,15 @@ fn file_id(path: &Path) -> Option<(u64, u64)> {
     files::unix_id(&path.symlink_metadata().ok()?)
 }
 
-/// The identity of a CLI that `install.sh` or an update put there: this
-/// account's own program, not a link or a script, with the updater's address.
-/// This reads the file and does not start it. It is not a signature check.
+/// The identity of a known CLI.
 fn standalone(path: &Path) -> Option<(u64, u64)> {
-    let mut options = File::options();
-    let mut file = files::nonblocking_no_follow(options.read(true)).open(path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !files::is_executable_file(&meta) || !files::owned_by_euid(&meta) {
-        return None;
-    }
-    let mut magic = [0; 4];
-    file.read_exact(&mut magic).ok()?;
-    if !PROGRAM.contains(&magic) || !holds(file, MARKER).ok()? {
-        return None;
-    }
-    files::unix_id(&meta)
-}
-
-fn holds(mut from: impl Read, text: &[u8]) -> io::Result<bool> {
-    let mut buf = vec![0; 1 << 20];
-    let mut kept = 0;
-    loop {
-        let read = match from.read(&mut buf[kept..]) {
-            Ok(0) => return Ok(false),
-            Ok(read) => read,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
-        };
-        let end = kept + read;
-        if buf[..end].windows(text.len()).any(|part| part == text) {
-            return Ok(true);
-        }
-        // the text can lie across two reads
-        kept = end.min(text.len() - 1);
-        buf.copy_within(end - kept..end, 0);
-    }
-}
-
-/// The version that a known CLI prints, as exactly `collab X.Y.Z` and a line
-/// break. None if it prints anything else, does
-/// not answer in `wait` or is stopped: its process group is killed then.
-fn version(cli: &Path, wait: Duration, stopped: &AtomicBool) -> Option<Version> {
-    let end = Instant::now() + wait;
-    let cancelled = || stopped.load(Ordering::Relaxed) || Instant::now() >= end;
-    let mut cmd = Command::new(cli);
-    cmd.arg("--version").current_dir(cli.parent()?).stderr(Stdio::null());
-    let (out, status) = proc::run_command_capped(&mut cmd, &cancelled, Duration::from_millis(5), 64).ok()??;
-    let text = std::str::from_utf8(&out.kept).ok().filter(|_| status.success())?;
-    let version = version::parse(text.strip_prefix("collab ")?.strip_suffix('\n')?)?;
-    // the parser also takes a tag's "v", a sign and leading zeros
-    let (major, minor, patch) = version;
-    (text == format!("collab {major}.{minor}.{patch}\n")).then_some(version)
+    files::unix_id(&standalone::find(path)?)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::package::RECORD;
+    use super::standalone::{MARKER, PROGRAM};
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
@@ -426,7 +361,7 @@ mod tests {
 
     /// A program file with the updater's address, and `name` to tell it apart.
     fn cli(name: &str) -> Vec<u8> {
-        [&PROGRAM[0][..], name.as_bytes(), MARKER, b"/tags"].concat()
+        [PROGRAM[0], name.as_bytes(), MARKER, b"/tags"].concat()
     }
 
     fn not_run(_: &Path) -> Option<Version> {
@@ -538,7 +473,7 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_known_cli_is_neither_run_nor_changed() {
         let script = [b"#!/bin/sh\n# ", MARKER].concat();
-        let program = [&PROGRAM[0][..], b"another program"].concat();
+        let program = [PROGRAM[0], b"another program"].concat();
         for foreign in [&script[..], &program, b"#!/bin/sh\necho mine\n", b""] {
             let account = Account::with(foreign);
             let terminal = &account.terminal;
@@ -767,40 +702,12 @@ mod tests {
         assert!(record.line.is_none() && record.since.is_none());
     }
 
-    #[test]
-    fn the_address_is_found_across_two_reads() {
-        let text = |before: usize| [vec![b'x'; before], MARKER.to_vec()].concat();
-        for before in [0, (1 << 20) - 10, (1 << 20) + 5] {
-            assert!(holds(&text(before)[..], MARKER).unwrap());
-            assert!(!holds(&text(before)[..before + MARKER.len() - 1], MARKER).unwrap());
-        }
-    }
-
-    #[test]
-    fn only_an_exact_version_in_time_counts() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("cli");
-        let answer = |body: &str, wait| {
-            put(&file, format!("#!/bin/sh\n{body}\n").as_bytes());
-            version(&file, wait, &AtomicBool::new(false))
-        };
-        assert_eq!(answer("[ \"$*\" = --version ] && echo collab 0.8.12", VERSION_WAIT), Some((0, 8, 12)));
-        for text in ["collab 0.8.12 extra", "0.8.12", "collab v0.8.12", "collab +0.8.12", "collab 0.08.12", "collab  0.8.12", "collab 0.8"] {
-            assert_eq!(answer(&format!("echo '{text}'"), VERSION_WAIT), None, "{text}");
-        }
-        for body in ["echo collab 0.8.12; echo more", "echo collab 0.8.12; exit 1", "printf 'collab 0.8.12'", "yes | head -c 100000"] {
-            assert_eq!(answer(body, VERSION_WAIT), None, "{body}");
-        }
-        let start = Instant::now();
-        assert_eq!(answer("sleep 60", Duration::from_millis(200)), None);
-        assert!(start.elapsed() < Duration::from_secs(10));
-    }
-
     /// `paths::exe` reads this name and takes " (deleted)" off, so /restart
     /// starts the package. A backup by rename would name the backup here.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_running_old_cli_names_the_command_as_its_program() {
+        use std::process::{Command, Stdio};
         let shell = [fs::read("/bin/sh").unwrap(), MARKER.to_vec()].concat();
         let account = Account::with(&shell);
         let terminal = &account.terminal;

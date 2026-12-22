@@ -600,7 +600,8 @@ fn navigate(window: &WebviewWindow, page: &str) -> io::Result<()> {
 fn packaged_cli(bin: &Path, os: &str) -> io::Result<PathBuf> {
     let (dir, name) = match os {
         "linux" => (bin.join("../lib/collab-desktop"), "collab"),
-        "windows" => (bin.to_owned(), "collab.exe"),
+        // the folder that the installer puts on PATH
+        "windows" => (bin.join("bin"), "collab.exe"),
         _ => (bin.to_owned(), "collab"),
     };
     let missing = || {

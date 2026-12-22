@@ -25,8 +25,6 @@ try {
     $icon = Join-Path $build.out_dir 'icon.ico'
     $noticeIcon = Join-Path $build.out_dir 'web\assets\icon-192.png'
     $release = Split-Path -Parent $app.executable
-    $sidecars = New-Item -ItemType Directory -Force -Path (Join-Path $env:CARGO_TARGET_DIR 'sidecars')
-    Copy-Item -LiteralPath (Join-Path $release 'collab.exe') -Destination (Join-Path $sidecars.FullName "collab-$target.exe")
 
     # Pass this only to the bundler. A plain Cargo build must not require the staged CLI.
     $config = Join-Path $env:CARGO_TARGET_DIR 'tauri-local-nsis.json'
@@ -35,9 +33,9 @@ try {
         bundle = @{
             active = $true
             useLocalToolsDir = $true
-            externalBin = @(Join-Path $sidecars.FullName 'collab')
             icon = @($icon)
-            resources = @{ $noticeIcon = 'notice-icon.png' }
+            # The CLI's own folder goes on PATH. externalBin would put it beside the app.
+            resources = @{ (Join-Path $release 'collab.exe') = 'bin/collab.exe'; $noticeIcon = 'notice-icon.png' }
             windows = @{
                 webviewInstallMode = @{ type = 'skip' }
                 nsis = @{ installerIcon = $icon }
