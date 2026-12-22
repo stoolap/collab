@@ -27,9 +27,9 @@ fn the_person_s_sudo_asks_through_the_helper_but_for_stdin() {
 
 #[test]
 fn a_prompt_is_plain_text_of_a_limited_length() {
-    assert_eq!(plain("\u{1b}[2J[sudo] pass\u{202e}word:\r\n"), "[2J[sudo] password:");
-    assert_eq!(plain("two\nlines"), "two\nlines");
-    assert_eq!(plain(&"é".repeat(5000)).chars().count(), PROMPT_CHARS);
+    assert_eq!(plain("\u{1b}[2J[sudo] pass\u{202e}word:\r\n", PROMPT_CHARS), "[2J[sudo] password:");
+    assert_eq!(plain("two\nlines", PROMPT_CHARS), "two\nlines");
+    assert_eq!(plain(&"é".repeat(5000), PROMPT_CHARS).chars().count(), PROMPT_CHARS);
 }
 
 fn sleeper(askpass: &Askpass, ask: impl Fn(Question) + Send + Sync + 'static) -> Child {

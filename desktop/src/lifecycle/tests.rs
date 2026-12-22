@@ -166,6 +166,8 @@ fn run_window_test(test: &str, case_dir: &Path, home: &Path, tools: &Path, proje
         .env("XDG_STATE_HOME", home.join("state"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("USER", "robin")
+        // A test must not show a notification on the desktop of the person who runs it.
+        .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", case_dir.join("unused-bus").display()))
         .env("PATH", std::env::join_paths([tools, Path::new("/usr/bin"), Path::new("/bin")]).unwrap())
         .env_remove("COLLAB_OPENAI_TOKEN")
         .env_remove("COLLAB_OPENAI_URL")

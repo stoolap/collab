@@ -43,6 +43,13 @@ pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
     }
 }
 
+/// The first `limit` characters of another program's `text` as plain lines: no
+/// control or direction character, so it cannot draw over the lines around it.
+pub fn plain(text: &str, limit: usize) -> String {
+    let hidden = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    text.chars().filter(|&c| !hidden(c)).take(limit).collect::<String>().trim().to_owned()
+}
+
 /// Unix seconds `at` as local "YYYY-MM-DD HH:MM".
 pub fn local_time(at: i64) -> String {
     chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()

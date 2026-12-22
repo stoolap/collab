@@ -16,6 +16,7 @@ use std::time::Duration;
 use crate::platform::command_shell;
 use crate::platform::ipc::{self, Stream};
 use crate::platform::proc::{self, Caller};
+use crate::text::plain;
 
 /// The helper's file name, which selects this mode of the binary: the
 /// programs give it nothing but the prompt.
@@ -117,7 +118,7 @@ impl Askpass {
         let mut prompt = Vec::with_capacity(length);
         reader.take(length as u64).read_to_end(&mut prompt).map_err(|_| NO_ANSWER)?;
         let (answer, answered) = mpsc::channel();
-        ask(Question { shell, caller: helper.and_then(proc::caller_of), prompt: plain(&String::from_utf8_lossy(&prompt)), answer });
+        ask(Question { shell, caller: helper.and_then(proc::caller_of), prompt: plain(&String::from_utf8_lossy(&prompt), PROMPT_CHARS), answer });
         loop {
             match answered.recv_timeout(Duration::from_millis(200)) {
                 Ok(answer) => return Ok(answer),
@@ -126,13 +127,6 @@ impl Askpass {
             }
         }
     }
-}
-
-/// `text` as plain lines: no control or direction character, so a program
-/// cannot draw over the question's own lines.
-fn plain(text: &str) -> String {
-    let hidden = |c: char| (c.is_control() && c != '\n') || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    text.chars().filter(|&c| !hidden(c)).take(PROMPT_CHARS).collect::<String>().trim().to_owned()
 }
 
 /// Lets `command`'s programs start the helper, kept in `data`.

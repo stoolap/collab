@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use super::*;
 
 fn waiting(kind: WaitKind, key: i64) -> Waiting {
@@ -67,6 +69,43 @@ fn tasks_do_not_count_toward_the_badge_and_old_generations_cannot_activate() {
     assert_eq!(restarted.close, vec![id]);
     assert_eq!(notices.target(id), None);
     assert!(notices.change("a", 0, "Alpha", false, event, &[]).show.is_empty());
+}
+
+#[test]
+fn an_address_window_has_one_notice_under_its_own_name_and_at_most_six_a_minute() {
+    let mut notices = Notices::default();
+    let start = Instant::now();
+    let mut page = |at: u64, focused, request| notices.page("address-1", "127.0.0.1:8080", focused, start + Duration::from_secs(at), request);
+    let show = |text: &str| Request::Show(text.into());
+    let first = page(0, false, show("Another site"));
+    assert_eq!((first.show[0].project.as_str(), first.show[0].text.as_str()), ("127.0.0.1:8080", "Another site"));
+    assert_eq!(first.badge, None);
+    let second = page(1, false, show("Next"));
+    assert_eq!(second.close, [first.show[0].id]);
+    let front = page(2, true, show("The person is here"));
+    assert!(front.show.is_empty());
+    assert_eq!(front.close, [second.show[0].id]);
+    let sixth = (3..7).map(|at| page(at, false, show("More")).show[0].id).last().unwrap();
+    let seventh = page(8, false, show("The seventh"));
+    assert!(seventh.show.is_empty() && seventh.close.is_empty(), "over the limit the last notice stays");
+    let later = page(61, false, show("A minute later"));
+    assert_eq!(later.close, [sixth]);
+    let id = later.show[0].id;
+    assert_eq!(notices.page_of(id), Some("address-1"));
+    assert_eq!(notices.target(id), None);
+    assert_eq!(notices.page("address-1", "", false, start, Request::Close).close, [id]);
+    assert_eq!(notices.page_of(id), None);
+}
+
+#[test]
+fn an_address_window_that_closes_and_quitting_retract_its_notice() {
+    let mut notices = Notices::default();
+    let mut show = |label: &str| notices.page(label, "host", false, Instant::now(), Request::Show("Text".into())).show[0].id;
+    let (a, b) = (show("address-1"), show("address-2"));
+    let retired = notices.retire("address-1");
+    assert_eq!((retired.close, retired.badge), (vec![a], None));
+    let cleared = notices.clear();
+    assert_eq!((cleared.close, cleared.badge), (vec![b], None));
 }
 
 #[test]

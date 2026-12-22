@@ -10,6 +10,7 @@ use collab::platform::paths::collab_home;
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
+use crate::notices::{self, Notifications};
 use crate::projects::Projects;
 use crate::{files, transport};
 
@@ -118,8 +119,14 @@ pub(crate) fn window(app: &AppHandle, label: &str, home: &Url, load: Sender<Load
     let site = home.as_str().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/').to_owned();
     config.title.clone_from(&site);
     let (denied, origin, page) = (load.clone(), home.clone(), home.clone());
+    let (ui, from_window, from_site) = (app.clone(), label.to_owned(), site.clone());
     WebviewWindowBuilder::from_config(app, &config)?
+        .initialization_script(include_str!("../address-notice.js"))
         .on_navigation(move |url| {
+            if url.scheme() == notices::SCHEME {
+                Notifications::page(&ui, &from_window, &from_site, url);
+                return false;
+            }
             let stays = same_site(url, &origin);
             if !stays {
                 // Only the first page's result is read.

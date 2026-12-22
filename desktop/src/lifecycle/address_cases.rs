@@ -33,6 +33,7 @@ pub(super) fn run(test: &str, exit: i32, case: fn(&tauri::AppHandle, &WebviewWin
     };
     let app = transport::builder(tauri::Builder::default().any_thread())
         .manage(Projects::default())
+        .manage(crate::notices::Notifications::default())
         .setup(|app| {
             app.state::<Projects>().open(app.handle(), Ok(None))?;
             Ok(())
@@ -162,6 +163,24 @@ fn site_case(app: &tauri::AppHandle, start: &WebviewWindow) {
     window.eval("window.opened = String(window.open('mailto:a@collab.example'))").unwrap();
     page_shows(&window, "still-here", "document.getElementById('remote') && window.opened === 'null'");
     assert_eq!(window.url().unwrap().origin().ascii_serialization(), remote);
+
+    // A click on the page's notification raises the window and reaches the page, which stays through many of them.
+    window.hide().unwrap();
+    window
+        .eval(
+            "(async () => {
+                for (let i = 0; i < 10; i++) {
+                    new Notification(`Notice ${i}`, { body: 'text' }).onclick = () => { window.clicked = i; };
+                    await new Promise(done => setTimeout(done, 20));
+                }
+                window.notified = true;
+            })()",
+        )
+        .unwrap();
+    page_shows(&window, "notified", "document.getElementById('remote') && window.notified");
+    until(|| crate::notices::Notifications::press(app, window.label()));
+    page_shows(&window, "notice-clicked", "window.clicked === 9");
+    assert!(window.is_visible().unwrap());
 
     enter(start, &remote);
     page_shows(start, "address-raised", CLOSED);

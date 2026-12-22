@@ -14,6 +14,7 @@ const ALLOWED: &[(&str, &str)] = &[
     ("platform::proc", "worker supervision and Windows UI job"),
     ("platform::search_path", "desktop tool search and child PATH"),
     ("platform::terminal_command", "the terminal's link to the packaged CLI"),
+    ("text::plain", "text of a remote page in a notification"),
     ("web::FileOperation", "file operation sent to the worker"),
     ("web::address", "address forms the Web server accepts"),
 ];

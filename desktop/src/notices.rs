@@ -2,21 +2,27 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use collab::app::{StatusEvent, WaitKind, Waiting};
-use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
 
-use crate::{projects::Projects, transport};
+use crate::projects::{ADDRESS, Projects};
+use crate::transport;
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod page;
 // Linux has no tray icon: GNOME shows none without an extension, and it needs one more system library.
 #[cfg(not(target_os = "linux"))]
 mod tray;
 #[cfg(target_os = "windows")]
 mod windows;
+
+pub(crate) use page::SCHEME;
+use page::{Page, Request};
 
 #[derive(Default)]
 pub(crate) struct Notifications {
@@ -60,6 +66,18 @@ impl Notifications {
         if changes.badge.is_some() {
             transport::recent_changed(app);
         }
+        state.apply(app, changes);
+    }
+
+    /// A request of the page in the address window `label`, which shows the group at `site`.
+    pub fn page(app: &AppHandle, label: &str, site: &str, url: &Url) {
+        if app.state::<Projects>().quitting() {
+            return;
+        }
+        let (Some(request), Some(window)) = (Request::read(url), app.get_webview_window(label)) else { return };
+        let state = app.state::<Self>();
+        let focused = window.is_focused().unwrap_or(true) && window.is_visible().unwrap_or(true);
+        let changes = state.notices.lock().unwrap_or_else(PoisonError::into_inner).page(label, site, focused, Instant::now(), request);
         state.apply(app, changes);
     }
 
@@ -131,7 +149,13 @@ impl Notifications {
             return None;
         }
         let state = app.state::<Self>();
-        let target = state.notices.lock().unwrap_or_else(PoisonError::into_inner).target(id).map(|(label, generation)| (label.to_owned(), generation));
+        let notices = state.notices.lock().unwrap_or_else(PoisonError::into_inner);
+        let page = notices.page_of(id).map(str::to_owned);
+        let target = notices.target(id).map(|(label, generation)| (label.to_owned(), generation));
+        drop(notices);
+        if let Some(label) = page {
+            return app.get_webview_window(&label);
+        }
         let (label, generation) = target?;
         let window = app.get_webview_window(&label)?;
         transport::workspace(&window).is_some_and(|workspace| workspace.lifecycle.accepts_notice(generation)).then_some(window)
@@ -143,11 +167,24 @@ impl Notifications {
             crate::show_project(app, Ok(None));
             return;
         }
-        if let Some(window) = Self::window(app, id)
-            && let Err(error) = app.state::<Projects>().focus(&window)
-        {
+        let Some(window) = Self::window(app, id) else { return };
+        if let Err(error) = app.state::<Projects>().focus(&window) {
             eprintln!("Could not raise the Collab project window: {error}");
         }
+        if window.label().starts_with(ADDRESS) {
+            // Never put text of the page or of the notice in this script.
+            let _ = window.eval("window.__collabNoticeClick?.()");
+        }
+    }
+
+    /// Does what a click on the open notice of the address window `label` does.
+    #[cfg(all(test, target_os = "linux"))]
+    pub fn press(app: &AppHandle, label: &str) -> bool {
+        let id = app.state::<Self>().notices.lock().unwrap_or_else(PoisonError::into_inner).pages.get(label).and_then(|page| page.open);
+        id.is_some_and(|id| {
+            Self::activate(app, id);
+            true
+        })
     }
 
     #[cfg(windows)]
@@ -177,6 +214,8 @@ impl Notifications {
 pub(super) struct Notices {
     next: u64,
     projects: HashMap<String, Project>,
+    /// By the label of the address window.
+    pages: HashMap<String, Page>,
     #[cfg(any(test, not(target_os = "linux")))]
     announced_updates: HashSet<String>,
     #[cfg(any(test, not(target_os = "linux")))]
@@ -280,6 +319,30 @@ impl Notices {
         changes
     }
 
+    /// A page's notice never counts toward the badge.
+    fn page(&mut self, label: &str, site: &str, focused: bool, now: Instant, request: Request) -> Changes {
+        let page = self.pages.entry(label.to_owned()).or_default();
+        let text = match request {
+            Request::Show(text) if !focused => Some(text),
+            _ => None,
+        };
+        if text.is_some() && !page.admit(now) {
+            // Over the limit the last notice stays: its click still raises the window.
+            return Changes::default();
+        }
+        let mut changes = Changes { close: page.open.take().into_iter().collect(), ..Changes::default() };
+        if let Some(text) = text {
+            self.next += 1;
+            page.open = Some(self.next);
+            changes.show.push(Notice { id: self.next, project: site.to_owned(), text });
+        }
+        changes
+    }
+
+    fn page_of(&self, id: u64) -> Option<&str> {
+        self.pages.iter().find_map(|(label, page)| (page.open == Some(id)).then_some(label.as_str()))
+    }
+
     pub fn target(&self, id: u64) -> Option<(&str, u64)> {
         self.projects.iter().find_map(|(label, project)| project.notifications().any(|notice| notice == id).then_some((label.as_str(), project.generation)))
     }
@@ -296,6 +359,7 @@ impl Notices {
     fn clear(&mut self) -> Changes {
         let badge = (self.total() != 0).then_some(0);
         let close = self.projects.drain().flat_map(|(_, project)| project.waiting.into_iter().filter_map(|(_, id)| id).chain(project.finished));
+        let close = close.chain(self.pages.drain().filter_map(|(_, page)| page.open));
         #[cfg(any(test, not(target_os = "linux")))]
         let close = close.chain(self.update.take());
         Changes { show: Vec::new(), close: close.collect(), badge }
@@ -305,6 +369,7 @@ impl Notices {
         if let Some(project) = self.projects.remove(label) {
             changes.close.extend(project.notifications());
         }
+        changes.close.extend(self.pages.remove(label).and_then(|page| page.open));
     }
 
     fn total(&self) -> usize {

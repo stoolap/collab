@@ -437,8 +437,10 @@ Closing the window does not stop the group.
   the code or the key.
 - An HTTPS address that redirects to a sign-in page on another site does not
   open. Use a browser for it.
-- On macOS and Linux, an address window shows no system notifications. The
-  bell of the page says that they are blocked. Use a browser to get them.
+- To get system notifications from the group, turn on the bell of its page.
+  The app shows them while the window is not in front, with the address as
+  their title. If none come, allow Collab in the notification settings of
+  your system: the page cannot tell that they are off there.
 - The app does not keep the size and place of an address window.
 
 The paired browser has the full authority of the group, including the power
