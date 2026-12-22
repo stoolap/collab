@@ -265,7 +265,7 @@ fn desktop(dir: &Path, cli: &Path, stage: &str) {
 }
 
 fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Path) {
-    assert_eq!(running.title().unwrap(), "project · collab");
+    assert_eq!(running.title().unwrap(), "project · Collab");
     let idle = dir.join("home/Storage performance and cross-platform benchmark fixtures");
     fs::create_dir(&idle).unwrap();
     let known = |root: &Path| {

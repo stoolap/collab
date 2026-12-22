@@ -124,7 +124,7 @@ impl Projects {
         state.windows.push((paths.root.clone(), current.to_owned()));
         drop(state);
         if let Some(name) = paths.root.file_name()
-            && let Err(error) = window.set_title(&format!("{} · collab", name.to_string_lossy()))
+            && let Err(error) = window.set_title(&format!("{} · Collab", name.to_string_lossy()))
         {
             eprintln!("Could not name the Collab project window: {error}");
         }
