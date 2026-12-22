@@ -318,6 +318,13 @@ mod tests {
         }
     }
 
+    /// An interactive shell in the session of collab's terminal stops there,
+    /// and the question gets no answer.
+    #[test]
+    fn the_shell_answers_a_collab_in_a_terminal_too() {
+        proc::tests::in_a_terminal("platform::shell_path::tests::a_new_terminal_finds_the_folder_and_the_line_comes_once");
+    }
+
     #[test]
     fn undo_gives_the_old_file_back_byte_for_byte() {
         for program in shells() {

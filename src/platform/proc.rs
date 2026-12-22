@@ -582,12 +582,10 @@ pub(crate) fn run_command_capped(
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::thread;
-
-    const TERMINAL_OUT: &str = "COLLAB_TEST_TERMINAL_OUT";
 
     /// Whether what `start` starts can open the terminal, as sudo does.
     fn opens_terminal(start: impl FnOnce(&mut Command) -> Child) -> String {
@@ -600,12 +598,36 @@ mod tests {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     }
 
+    /// Runs one of these tests as a collab in a terminal: in a process of its
+    /// own that leads a session with a pseudo terminal. What it printed.
+    pub(in crate::platform) fn in_a_terminal(test: &str) -> String {
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+        use std::os::unix::process::CommandExt;
+        let (mut main, mut side) = (-1, -1);
+        // SAFETY: both descriptors are writable, and the optional pointers are null.
+        assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
+        // SAFETY: openpty gave these two descriptors, which nothing else owns.
+        let (_main, side) = unsafe { (OwnedFd::from_raw_fd(main), OwnedFd::from_raw_fd(side)) };
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["--exact", test, "--include-ignored", "--nocapture"]).stdin(Stdio::null());
+        own_session(&mut cmd);
+        let terminal = side.as_raw_fd();
+        // SAFETY: only an ioctl on a descriptor that stays open until the exec.
+        unsafe {
+            cmd.pre_exec(move || if libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
+        }
+        let out = cmd.output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        // a wrong name runs no test and is a success too
+        assert!(out.status.success() && text.contains("1 passed"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+        text
+    }
+
     /// Run by the test below as a collab in a terminal.
     #[test]
     #[ignore = "started by the test below"]
     fn collab_in_a_terminal() {
         use std::os::unix::process::CommandExt;
-        let Some(out) = std::env::var_os(TERMINAL_OUT) else { return };
         let results = [
             // As commands started before: a group in collab's session.
             opens_terminal(|cmd| cmd.process_group(0).spawn().unwrap()),
@@ -616,31 +638,13 @@ mod tests {
                 cmd.spawn().unwrap()
             }),
         ];
-        std::fs::write(out, results.join(" ")).unwrap();
+        println!("opens: {}.", results.join(" "));
     }
 
     #[test]
     fn a_member_s_command_cannot_open_the_person_s_terminal() {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        use std::os::unix::process::CommandExt;
-        let dir = tempfile::tempdir().unwrap();
-        let out = dir.path().join("out");
-        let (mut main, mut side) = (-1, -1);
-        // SAFETY: both descriptors are writable, and the optional pointers are null.
-        assert_eq!(unsafe { libc::openpty(&mut main, &mut side, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()) }, 0);
-        // SAFETY: openpty gave these two descriptors, which nothing else owns.
-        let (_main, side) = unsafe { (OwnedFd::from_raw_fd(main), OwnedFd::from_raw_fd(side)) };
-        let mut cmd = Command::new(std::env::current_exe().unwrap());
-        cmd.args(["--exact", "platform::proc::tests::collab_in_a_terminal", "--ignored"]).env(TERMINAL_OUT, &out);
-        cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        own_session(&mut cmd);
-        let terminal = side.as_raw_fd();
-        // SAFETY: only an ioctl on a descriptor that stays open until the exec.
-        unsafe {
-            cmd.pre_exec(move || if libc::ioctl(terminal, libc::TIOCSCTTY as _, 0) < 0 { Err(io::Error::last_os_error()) } else { Ok(()) });
-        }
-        assert!(cmd.status().unwrap().success());
-        assert_eq!(std::fs::read_to_string(out).unwrap(), "terminal none none none");
+        let out = in_a_terminal("platform::proc::tests::collab_in_a_terminal");
+        assert!(out.contains("opens: terminal none none none."), "{out}");
     }
 
     #[test]
