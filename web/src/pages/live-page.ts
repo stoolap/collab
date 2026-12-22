@@ -237,6 +237,8 @@ let saved: string | null = null;
 try { saved = sessionStorage.getItem(storage); } catch { /* The active link can still use an in-memory key. */ }
 
 const connection = connectionPanel(panel, value => link.pair(value), () => location.reload());
+// Collab Desktop sends the code it got over SSH after the page loads, often before the form waits for one.
+addEventListener("collab-pair", event => connection.offer((event as CustomEvent<unknown>).detail));
 const link = liveLink(endpoint, saved, {
   status(state, text) {
     if (displayed && state === "retrying") { lockSurface(); return; }

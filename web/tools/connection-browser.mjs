@@ -108,10 +108,25 @@ export async function verifyConnection(base, browser, corpus, shots) {
       await capture("other-tab");
       await Promise.all([page.waitForEvent("load"), page.getByRole("button", { name: "Use it here", exact: true }).click()]);
       await state("connecting");
+
+      // Collab Desktop's event, sent before the page has loaded and before the group answers.
+      const logged = [];
+      page.on("console", message => logged.push(message.text()));
+      await page.addInitScript(() => addEventListener("DOMContentLoaded", () => {
+        for (const detail of ["24681", "246810", "135790"]) dispatchEvent(new CustomEvent("collab-pair", { detail }));
+      }));
+      await page.reload();
+      const sent = received.length;
+      reply({ t: "hello", page: "a".repeat(64) });
+      await state("checking");
+      assert.deepEqual(received.slice(sent), [{ t: "code", code: "246810" }]);
+      const kept = await page.evaluate(() => JSON.stringify([location.href, document.title, document.cookie, { ...sessionStorage }, { ...localStorage }, history.state]));
+      assert.ok(!kept.includes("246810") && !logged.join().includes("246810"), "the page keeps the code nowhere");
     } finally {
       await page.close();
     }
   }
+  console.log("Chromium: a code offered before the page loads is sent once and kept nowhere");
   console.log("Chromium: six connection states share the same brand position; code entry fits at 1280×480 and 360×480 in both themes");
   for (const scheme of ["light", "dark"]) {
     const scene = scheme === "dark" ? "paper-kite-inbox.tsp" : "paper-kite-live.tsp";

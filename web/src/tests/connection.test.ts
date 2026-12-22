@@ -73,6 +73,66 @@ test("wrong code tints once, clears and refocuses; expired code includes the ins
   expect(code.value).toBe("");
 });
 
+test("an offered code waits for the form, is sent once, and only six digits count", () => {
+  const { view, submit, code } = scene();
+  view.status("connecting", "Connecting to the local group…");
+  for (const bad of [undefined, null, 123456, "", "12345", "1234567", "123 456", "12345a", "123456\n", ["123456"]]) view.offer(bad);
+  view.offer("417902");
+  view.offer("246810");
+  expect(submit).not.toHaveBeenCalled();
+  view.status("code", "");
+  expect(submit).toHaveBeenCalledExactlyOnceWith("417902");
+  expect(code.readOnly).toBe(true);
+  view.status("expired", "That code is no longer available. No tries left for that code.");
+  view.offer("246810");
+  expect(submit).toHaveBeenCalledTimes(1);
+  expect(code.value).toBe("");
+});
+
+test("a waiting form sends an offered code at once", () => {
+  const { view, submit, digits } = scene();
+  view.status("code", "");
+  digits("41");
+  view.offer("bad");
+  expect(submit).not.toHaveBeenCalled();
+  view.offer("246810");
+  expect(submit).toHaveBeenCalledExactlyOnceWith("246810");
+});
+
+test("a code offered while a wrong code is refused is sent once the form is ready", () => {
+  vi.useFakeTimers();
+  const { view, submit, digits } = scene();
+  view.status("code", "");
+  digits("417902");
+  view.status("wrong", "Incorrect code. 3 tries left.");
+  view.offer("246810");
+  vi.advanceTimersByTime(599);
+  expect(submit).toHaveBeenCalledExactlyOnceWith("417902");
+  vi.advanceTimersByTime(1);
+  expect(submit.mock.calls).toEqual([["417902"], ["246810"]]);
+  vi.runAllTimers();
+  expect(submit).toHaveBeenCalledTimes(2);
+});
+
+test.each(["connecting", "wrong"] as const)("a page that connects drops a code that waits while it is %s", state => {
+  vi.useFakeTimers();
+  const { view, submit } = scene();
+  view.status(state, "");
+  view.offer("417902");
+  view.hide();
+  vi.runAllTimers();
+  view.status("code", "");
+  expect(submit).not.toHaveBeenCalled();
+});
+
+test("a connected page takes no offered code", () => {
+  const { view, submit } = scene();
+  view.hide();
+  view.offer("246810");
+  view.status("code", "");
+  expect(submit).not.toHaveBeenCalled();
+});
+
 test("connecting, terminal errors, and another tab show the relevant status and controls", () => {
   const { view, panel, form, reload } = scene();
   const title = panel.querySelector<HTMLElement>("#connection-title")!;

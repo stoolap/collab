@@ -21,6 +21,7 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
   const code = panel.querySelector<HTMLInputElement>("#code")!;
   const slots = [...form.querySelectorAll(".code-slots span")];
   let clearWrong: ReturnType<typeof setTimeout> | undefined;
+  let offered: string | undefined, taken = false;
 
   function markCode() {
     const current = Math.min(slots.length - 1, code.selectionStart ?? 0);
@@ -38,10 +39,22 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
     panel.removeAttribute("data-rejecting");
   }
 
-  function clear() {
+  function useOffered() {
+    if (offered === undefined || form.hidden || code.readOnly) return;
+    code.value = offered;
+    offered = undefined;
+    form.requestSubmit();
+  }
+
+  function clearCode() {
     cancelWrong();
     code.value = "";
     drawCode();
+  }
+
+  function clear() {
+    offered = undefined;
+    clearCode();
   }
 
   function drawStatus(state: LiveStatus | "checking", text: string) {
@@ -118,13 +131,22 @@ export function connectionPanel(panel: HTMLElement, submit: (code: string) => vo
       if (state === "wrong") {
         panel.setAttribute("data-rejecting", "");
         clearWrong = setTimeout(() => {
-          clear();
+          clearCode();
           code.readOnly = false;
           code.focus();
+          useOffered();
         }, 600);
       } else code.value = "";
       drawCode();
       if (!form.hidden && !code.readOnly) code.focus();
+      useOffered();
+    },
+    /** Collab Desktop's code for this page: the first valid one, kept only until the form can send it. */
+    offer(value: unknown) {
+      if (panel.hidden || taken || typeof value !== "string" || !/^[0-9]{6}$/.test(value)) return;
+      taken = true;
+      offered = value;
+      useOffered();
     },
     hide() {
       panel.hidden = form.hidden = true;
