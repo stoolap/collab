@@ -197,6 +197,9 @@ fn an_expired_plan_window_or_departing_waiter_does_not_expose_api_input() {
     app.poll_sign_in();
     app.remove_sign_in_waiter(0);
     app.remove_sign_in_waiter(1);
+    app.key(KeyEvent::from(KeyCode::Char('$')));
+    assert_eq!(app.sign_in.as_ref().unwrap().window.input, "$");
+    app.key(KeyEvent::from(KeyCode::Backspace));
     app.handle(Ev::Paste("sk-test-do-not-send".into()));
     app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
     assert_eq!(app.sign_in.as_ref().unwrap().window.input, "sk-test-do-not-send1");

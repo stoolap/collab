@@ -667,6 +667,9 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('$'));
+        assert_eq!(app.question_drafts.edit.as_ref().unwrap().2.text(), "$");
+        press(&mut app, KeyCode::Backspace);
         app.handle(Ev::Paste(" Audit :D\nKeep the raw report ".into()));
         press(&mut app, KeyCode::Enter);
         press(&mut app, KeyCode::Left);

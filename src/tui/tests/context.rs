@@ -660,9 +660,9 @@ fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
     assert!(app.commands.stopped.is_empty());
     app.submit("/stop $");
     assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
-    // "$" alone selects Shell but does not run or send anything.
+    // A shell prefix with no command does not run or send anything.
     let entries = app.entries.len();
-    app.submit("$");
+    app.submit("$ ");
     assert_eq!(app.entries.len(), entries);
     assert!(posted.try_recv().is_err());
 }

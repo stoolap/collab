@@ -27,10 +27,8 @@ pub(super) fn task_criteria(text: &str) -> String {
 }
 
 /// A leading `$` and space opens the person's shell, not the group.
-/// A bare `$` shows the same mode but has nothing to run.
 pub(super) fn shell_command(text: &str) -> Option<&str> {
-    let text = text.trim();
-    if text == "$" { Some("") } else { text.strip_prefix("$ ").map(str::trim) }
+    text.strip_prefix("$ ").map(str::trim)
 }
 
 #[derive(Default)]
@@ -64,18 +62,19 @@ impl App {
     }
 
     pub(super) fn submit_text(&mut self, text: &str, reply_in_inbox: bool) {
-        if text.is_empty() {
-            return;
-        }
         if Provider::is_return_address(text) {
             self.error(harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
         if let Some(command) = shell_command(text) {
             if !command.is_empty() {
-                self.record_submission(text);
+                self.record_submission(text.trim_end());
                 self.shell(command);
             }
+            return;
+        }
+        let text = text.trim();
+        if text.is_empty() {
             return;
         }
         self.record_submission(text);

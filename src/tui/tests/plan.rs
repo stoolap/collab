@@ -579,6 +579,9 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     press(&mut app, KeyCode::Char('b'));
     let s = draw(&mut app);
     assert!(s.contains("✎ why it goes back: ▏") && s.contains("Enter sends it back · Esc cancels"), "{s}");
+    press(&mut app, KeyCode::Char('$'));
+    assert_eq!(app.input.text(), "$");
+    press(&mut app, KeyCode::Backspace);
     press(&mut app, KeyCode::Enter);
     assert!(app.panel.is_some() && app.plan.is_some() && app.noting.is_some());
     app.key(KeyEvent::from(KeyCode::Esc));

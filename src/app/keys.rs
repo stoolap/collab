@@ -305,6 +305,18 @@ impl App {
                 };
                 self.sel = None;
             }
+            KeyCode::Char('$')
+                if !ctrl
+                    && !self.tern
+                    && !self.surface.browser
+                    && self.input.is_empty()
+                    && self.searching.is_none()
+                    && self.replying().is_none()
+                    && self.noting.is_none()
+                    && !self.task_verdict_open() =>
+            {
+                self.input.insert_str("$ ");
+            }
             KeyCode::Char(c) if !ctrl => self.input.insert(c),
             // a pick in the composer votes, the why after it if any
             KeyCode::Enter if !self.tern && self.voting().is_some() && self.cast() => {}
@@ -386,6 +398,9 @@ impl App {
         if self.task_verdict_open() {
             return self.finish_task_verdict();
         }
+        if super::commands::shell_command(&self.draft_preview(self.input.text())) == Some("") {
+            return;
+        }
         let input = self.input.text().trim();
         if input == "/review" || input.starts_with("/review ") {
             return self.submit_review_draft();
@@ -424,7 +439,7 @@ impl App {
             text = addressed;
         }
         self.pasted.clear();
-        self.submit_text(text.trim(), reply_in_inbox);
+        self.submit_text(&text, reply_in_inbox);
         self.sel = None;
         // Tern My messages keeps each message unread until it is opened there.
         if !self.tern {
@@ -499,9 +514,9 @@ impl App {
     /// `text` addressed to `name` when it names no member nor @all outside
     /// quotes and code, `!` cutting in on it. A command and a shell line go
     /// as written.
-    pub(super) fn address_to(&self, name: &str, text: &str) -> Option<String> {
-        let text = text.trim();
-        if text.is_empty() || text.starts_with('/') || text.starts_with('$') {
+    pub(super) fn address_to(&self, name: &str, draft: &str) -> Option<String> {
+        let text = draft.trim();
+        if text.is_empty() || text.starts_with('/') || super::commands::shell_command(draft).is_some() {
             return None;
         }
         let mut named = false;
@@ -573,10 +588,10 @@ impl App {
         // which reads the disk and names no one, is left to the send.
         let draft = self.draft_preview(self.input.text());
         let prepared = draft.trim();
-        if prepared.starts_with('/') || super::commands::shell_command(prepared).is_some() {
+        if prepared.starts_with('/') || super::commands::shell_command(&draft).is_some() {
             return None;
         }
-        let watched = self.addressed_draft(prepared);
+        let watched = self.addressed_draft(&draft);
         let text = watched.as_deref().unwrap_or(prepared);
         let (urgent, body) = match text.strip_prefix('!') {
             Some(b) => (true, b),

@@ -93,7 +93,7 @@ impl App {
                 draft.emoji_word();
                 let text = self.prepare_input(draft.text());
                 let text = watched.and_then(|name| self.address_to(&name, &text)).unwrap_or(text);
-                self.submit_text(text.trim(), false);
+                self.submit_text(&text, false);
             }
             return;
         }

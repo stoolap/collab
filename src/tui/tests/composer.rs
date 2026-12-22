@@ -13,7 +13,10 @@ fn shell_draft_hint_matches_what_submit_does() {
     for (draft, command) in [
         ("$ ls", Some("ls")),
         ("$ printf one\nprintf two", Some("printf one\nprintf two")),
-        ("$", Some("")),
+        ("$ ", Some("")),
+        ("$", None),
+        (" $ ls", None),
+        ("$\tls", None),
         ("costs $5", None),
         (" text $ ls", None),
         ("a message\n$ ls", None),
@@ -33,6 +36,7 @@ fn shell_draft_hint_matches_what_submit_does() {
             Some("") => {
                 assert_eq!(last_body(&app), previous);
                 assert_eq!(app.entries.len(), entries);
+                assert_eq!(app.input.text(), draft);
             }
             Some(command) => {
                 assert_eq!(last_body(&app), previous);
@@ -41,6 +45,64 @@ fn shell_draft_hint_matches_what_submit_does() {
             None => assert_eq!(last_body(&app), draft.trim()),
         }
     }
+}
+
+#[test]
+fn terminal_dollar_expands_only_when_typed_in_an_empty_composer() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let dollar = KeyEvent::from(KeyCode::Char('$'));
+    let backspace = KeyEvent::from(KeyCode::Backspace);
+    let enter = KeyEvent::from(KeyCode::Enter);
+
+    app.key(dollar);
+    assert_eq!((app.input.text(), app.input.cursor()), ("$ ", 2));
+    app.key(enter);
+    assert_eq!(app.input.text(), "$ ");
+    app.key(backspace);
+    assert_eq!(app.input.text(), "$");
+    assert_eq!(app.recipients().as_deref(), Some("→ everyone"));
+    app.key(KeyEvent::from(KeyCode::Char(' ')));
+    assert!(app.shell_draft_hint(app.input.text()).is_some());
+    app.key(backspace);
+    for c in "git log".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.key(enter);
+    assert_eq!(last_body(&app), "$git log");
+
+    app.input.set("costs ".into());
+    app.key(dollar);
+    assert_eq!(app.input.text(), "costs $");
+
+    for (text, shell) in [("$", false), ("$git log", false), ("$ git log", true)] {
+        app.input.set(String::new());
+        app.handle(Ev::Paste(text.into()));
+        assert_eq!(app.input.text(), text);
+        assert_eq!(app.shell_draft_hint(app.input.text()).is_some(), shell);
+    }
+
+    app.sent.push("$ git log".into());
+    app.input.set(String::new());
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    app.key(dollar);
+    assert_eq!(app.input.text(), "$");
+    app.key(enter);
+    assert_eq!(app.input.text(), "$ git log");
+    assert!(app.shell_draft_hint(app.input.text()).is_some());
+}
+
+#[test]
+fn tern_dollar_needs_a_manually_entered_space() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.on_msg(tsp::Msg::Edit(0, 0, "$".into(), 1, 0));
+    assert_eq!(app.input.text(), "$");
+    assert!(app.shell_draft_hint(app.input.text()).is_none());
+    app.on_msg(tsp::Msg::ComposerSend("$".into(), None));
+    assert_eq!(last_body(&app), "$");
+    app.on_msg(tsp::Msg::ComposerSend("$ ".into(), None));
+    assert_eq!(app.input.text(), "$ ");
+    assert!(app.shell_draft_hint(app.input.text()).is_some());
 }
 
 #[test]
@@ -53,17 +115,25 @@ fn a_watched_member_gets_what_names_no_one_and_the_rest_goes_as_written() {
         ("!stop now", "!@bob stop now", Some("interrupts @bob")),
         ("@alice look", "@alice look", Some("→ @alice")),
         ("@all look", "@all look", Some("→ everyone")),
+        ("$", "@bob $", Some("→ @bob")),
+        ("$git", "@bob $git", Some("→ @bob")),
+        (" $ ls", "@bob $ ls", Some("→ @bob")),
     ] {
         app.input.set(draft.into());
         assert_eq!(app.recipients().as_deref(), to, "{draft}");
         app.submit_input(true);
         assert_eq!(app.sent.last().map(String::as_str), Some(sent), "{draft}");
     }
-    assert_eq!(last_body(&app), "@all look");
+    assert_eq!(last_body(&app), "@bob $ ls");
     // a command and a shell line go as written, an empty draft nowhere
     assert_eq!(app.addressed_draft("/help"), None);
     assert_eq!(app.addressed_draft("$ ls"), None);
     assert_eq!(app.addressed_draft("  "), None);
+    app.input.set("$ ls".into());
+    assert_eq!(app.recipients(), None);
+    app.submit_input(true);
+    assert_eq!(last_body(&app), "@bob $ ls");
+    assert_eq!(app.entries.last().unwrap().text, "Bash ls");
     // the whole stream: a message goes as written
     app.filter = Filter::All;
     assert_eq!(app.addressed_draft("run the tests"), None);
