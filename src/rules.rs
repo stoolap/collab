@@ -50,8 +50,8 @@ use paths::{
     ASK_HINT, CREDENTIAL_NAMES, CREDENTIALS, HOLDS_CREDENTIALS, closed, collab_name, credential, credential_glob, credentials, lexical, mcp_settings_message,
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
+use shell::{Dollar, command_slice, dollars, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts, substitutions};
 pub(crate) use shell::{Word, direct_lock, shell_words};
-use shell::{command_slice, read_group, shell_words_with_patches, shell_words_with_stdin, simple_group_source, starts, substitutions};
 
 pub const FILE: &str = "rules";
 
@@ -231,20 +231,32 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
 /// `sudo sed -i`, `bash -c 'sed -i …'` and `find -exec sed -i` are found,
 /// and `grep "sed -i"` is no call of sed.
 fn runs(command: &str, depth: u32) -> Option<String> {
+    runs_in(command, depth, false)
+}
+
+/// `runs`, where `placed` says that `writes` judged each in-place edit by
+/// where its files are; only find's are left.
+fn runs_in(command: &str, depth: u32, placed: bool) -> Option<String> {
     let words = shell_words(command);
-    let scratch = match words.as_slice() {
-        [Word::Text(cd, false), Word::Text(dir, _), Word::Op(and), ..] if cd == "cd" && and == "&&" && literal_scratch_path(dir) && Path::new(dir).is_dir() => {
-            Some(Path::new(dir))
-        }
-        _ => None,
-    };
     // a program named by a variable set before (s=sed; $s -i) is that one
     let mut vars: Vec<(&str, &str)> = Vec::new();
-    words.split(|w| matches!(w, Word::Op(op) if starts(op))).enumerate().find_map(|(i, cmd)| {
+    words.split(|w| matches!(w, Word::Op(op) if starts(op))).find_map(|cmd| {
+        // arithmetic is a word, but runs the substitutions in it
+        let mut inside = cmd.iter().filter_map(|w| match w {
+            Word::Text(t, false) if t.contains("$((") => Some(substitutions(t)),
+            _ => None,
+        });
+        if depth < 3
+            && let Some(why) = inside.find_map(|bodies| bodies.into_iter().find_map(|body| runs_in(body, depth + 1, placed)))
+        {
+            return Some(why);
+        }
         let mut args = texts(cmd);
         if let Some(inner) = split_env(&args).filter(|_| depth < 3) {
-            return runs(&inner, depth + 1);
+            return runs_in(&inner, depth + 1, placed);
         }
+        // `do sed -i`, `then git stash pop`
+        args.drain(..args.len() - past_keywords(&args).len());
         let at = command_at(&args);
         if at == args.len() {
             vars.extend(args.iter().filter_map(|a| a.split_once('=')));
@@ -255,7 +267,7 @@ fn runs(command: &str, depth: u32) -> Option<String> {
         {
             args[at] = value;
         }
-        ran(&args, depth, if i == 1 { scratch } else { None })
+        ran(&args, depth, placed)
     })
 }
 
@@ -380,7 +392,7 @@ fn texts(cmd: &[Word]) -> Vec<&str> {
 }
 
 /// Why one command, its words `args`, is refused for what it runs.
-fn ran(args: &[&str], depth: u32, scratch: Option<&Path>) -> Option<String> {
+fn ran(args: &[&str], depth: u32, placed: bool) -> Option<String> {
     let at = match lock_command_at(args, command_at(args)) {
         Ok(at) => at,
         Err(why) => return Some(why.into()),
@@ -389,22 +401,12 @@ fn ran(args: &[&str], depth: u32, scratch: Option<&Path>) -> Option<String> {
     let name = program(first);
     let in_place = match name {
         // a scratch file in /tmp is no change to review
-        "sed" | "gsed" => {
-            sed_in_place(rest)
-                && !sed_scratch(rest).is_some_and(|files| {
-                    files.iter().all(|file| {
-                        if Path::new(file).is_absolute() {
-                            scratch_path(file)
-                        } else {
-                            scratch.and_then(|dir| dir.join(file).to_str().map(scratch_path)).unwrap_or(false)
-                        }
-                    })
-                })
+        "sed" | "gsed" | "perl" | "ruby" => {
+            !placed && edited(name, rest).is_some_and(|files| files.is_empty() || !files.iter().all(|f| Path::new(f).is_absolute() && scratch_path(f)))
         }
-        "perl" | "ruby" => switch_in_place(rest) && !scratch_files(rest, "eEMmIr", "eE"),
         "awk" | "gawk" => rest.windows(2).any(|w| w == ["-i", "inplace"]) || rest.iter().any(|a| matches!(*a, "-iinplace" | "--include=inplace")),
-        "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => return inner(name, rest).and_then(|c| runs(&c, depth + 1)),
-        "find" if depth < 3 => return found_runs(rest).into_iter().find_map(|cmd| ran(cmd, depth + 1, None)),
+        "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => return inner(name, rest).and_then(|c| runs_in(&c, depth + 1, placed)),
+        "find" if depth < 3 => return found_runs(rest).into_iter().find_map(|cmd| ran(cmd, depth + 1, false)),
         "git" if stash_popped(rest) => {
             return Some(
                 "Never pop the shared stash, nor apply or drop it without naming your entry (git stash apply <sha>): another \
@@ -536,11 +538,34 @@ fn found_runs<'a>(rest: &'a [&'a str]) -> Vec<&'a [&'a str]> {
     out
 }
 
-/// Whether every file a perl's or ruby's `args` change is in /tmp: the
-/// words past its script, the first word that is no flag unless a flag in
-/// `script` gave it (-e). A flag of `takes` at a cluster's end takes the
-/// next word.
-fn scratch_files(args: &[&str], takes: &str, script: &str) -> bool {
+/// The files program `name` with words `rest` edits in place; None when it
+/// edits none. No files when this cannot tell: none is named, or sed's
+/// script comes from a file, runs a command or writes another file, or a
+/// backup goes to another directory (`-i/dir/*`).
+fn edited<'a>(name: &str, rest: &[&'a str]) -> Option<Vec<&'a str>> {
+    let suffix = |a: &&'a str| {
+        a.strip_prefix("--in-place=").or_else(|| {
+            let flags = a.strip_prefix('-').filter(|f| !f.starts_with('-'))?;
+            let at = flags.find(['i', 'e', 'E', 'f', 'M', 'm', 'I'])?;
+            flags[at..].strip_prefix('i')
+        })
+    };
+    let elsewhere = || rest.iter().filter_map(suffix).any(|s| s.contains('/'));
+    match name {
+        "sed" | "gsed" if sed_in_place(rest) && elsewhere() => Some(Vec::new()),
+        "perl" | "ruby" if switch_in_place(rest) && elsewhere() => Some(Vec::new()),
+        "sed" | "gsed" if sed_in_place(rest) => {
+            Some(if sed_runs(rest) || !sed_written(rest).is_empty() { Vec::new() } else { sed_words(rest).map_or_else(Vec::new, |(_, files)| files) })
+        }
+        "perl" | "ruby" if switch_in_place(rest) => Some(script_files(rest, "eEMmIr", "eE")),
+        _ => None,
+    }
+}
+
+/// The files a perl's or ruby's `args` name: the words past its script,
+/// the first word that is no flag unless a flag in `script` gave it (-e).
+/// A flag of `takes` at a cluster's end takes the next word.
+fn script_files<'a>(args: &[&'a str], takes: &str, script: &str) -> Vec<&'a str> {
     let (mut given, mut skip, mut files) = (false, false, Vec::new());
     for a in args {
         if std::mem::take(&mut skip) {
@@ -558,67 +583,7 @@ fn scratch_files(args: &[&str], takes: &str, script: &str) -> bool {
             None => files.push(*a),
         }
     }
-    !files.is_empty() && files.iter().all(|f| f.starts_with("/tmp/") && !f.contains("/../"))
-}
-
-/// Simple scripts for scratch files: numeric addresses, delete, print, or
-/// substitution without the flags that run commands or write other files.
-fn sed_scratch_script(script: &str) -> bool {
-    if script.contains(['\n', '\r', '$', '`']) {
-        return false;
-    }
-    let script = script.trim_start_matches(|c: char| c.is_ascii_digit() || c == ',' || c == ' ');
-    if matches!(script, "d" | "p") {
-        return true;
-    }
-    let Some(script) = script.strip_prefix('s') else { return false };
-    let mut chars = script.chars();
-    let Some(delimiter) = chars.next().filter(|d| "/|:#,@~".contains(*d)) else { return false };
-    for _ in 0..2 {
-        loop {
-            match chars.next() {
-                Some(c) if c == delimiter => break,
-                Some('\\') if chars.next().is_none() => return false,
-                Some(_) => {}
-                None => return false,
-            }
-        }
-    }
-    chars.all(|c| matches!(c, 'g' | 'p' | 'i' | 'I' | 'm' | 'M' | '0'..='9'))
-}
-
-fn sed_scratch<'a>(mut args: &'a [&'a str]) -> Option<&'a [&'a str]> {
-    let (mut script, mut in_place) = (false, false);
-    while let Some((&arg, rest)) = args.split_first() {
-        match arg {
-            "-e" | "--expression" => {
-                let (&expression, rest) = rest.split_first()?;
-                if !sed_scratch_script(expression) {
-                    return None;
-                }
-                script = true;
-                args = rest;
-                continue;
-            }
-            "-n" | "-E" | "-r" | "--quiet" | "--silent" | "--regexp-extended" => {}
-            "-i" | "-ni" | "-Ei" | "-ri" | "--in-place" => in_place = true,
-            a if a
-                .strip_prefix("-i")
-                .or_else(|| a.strip_prefix("--in-place="))
-                .is_some_and(|suffix| suffix.starts_with('.') && suffix.bytes().all(|b| b == b'.' || b.is_ascii_alphanumeric())) =>
-            {
-                in_place = true
-            }
-            "--" if script => {
-                args = rest;
-                break;
-            }
-            a if !script && sed_scratch_script(a) => script = true,
-            _ => break,
-        }
-        args = rest;
-    }
-    (script && in_place && !args.is_empty() && args.iter().all(|p| literal_path(p))).then_some(args)
+    files
 }
 
 fn literal_path(path: &str) -> bool {
@@ -979,7 +944,7 @@ fn writes(
         let args = past_keywords(args);
         let at = lock_command_at(args, command_at(args)).ok()?;
         let (name, rest) = args.get(at..)?.split_first().map_or(("", &[][..]), |(first, rest)| (program(first), rest));
-        let (here, mut known) = exported.as_ref().map_or((here, vars.to_vec()), |e| (&e.here, e.vars.clone()));
+        let (here, mut known) = exported.as_ref().map_or_else(|| (here, vars.to_vec()), |e| (&e.here, e.vars.clone()));
         // the shell puts variables in the words first, and in the
         // assignments before them after that, one at a time
         let own = args[..at].iter().take_while(|a| a.contains('=') && !a.starts_with('-')).count();
@@ -1001,6 +966,16 @@ fn writes(
     // many vars there were, and `inside`, as each `(` found them
     let mut outer = Vec::new();
     let mut paren = None;
+    // where the command's first cd surely went, the repositories it cloned
+    // or made, and whether it made an archive of collab's main copy
+    let mut started: Option<PathBuf> = None;
+    let mut made: Vec<PathBuf> = Vec::new();
+    let mut archived = false;
+    // whether a variable was set to a value whose $ the shell keeps as text
+    // (S='$T'), or in a way this does not follow (read S)
+    let (mut kept, mut rebound) = (false, false);
+    // read only for a $ in a word that a decision needs whole
+    let dollars = std::cell::LazyCell::new(|| dollars(command));
     while !remaining.is_empty() {
         match paren.take() {
             Some("(") => outer.push((here.clone(), vars.len(), exported.clone(), inside)),
@@ -1089,6 +1064,10 @@ fn writes(
             }
         }
         let args = texts(cmd);
+        // the index in `words` of this command's first word
+        let from = words.len() - after.len() - cmd.len();
+        let keeps_dollar =
+            || args.iter().any(|a| a.contains('$')) && dollars.iter().any(|&(at, dollar)| dollar == Dollar::Text && (from..from + cmd.len()).contains(&at));
         // what env -S runs is held as a shell's -c is
         if let Some(inner) = split_env(&args).filter(|_| depth < 3) {
             if let Some((reason, focus)) = writes(data, own, cwd, home, here.clone(), &inner, depth + 1, env, exported.as_ref().map(Exported::child)) {
@@ -1103,6 +1082,7 @@ fn writes(
             if let Some(why) = misplaced_in(step + 1, &here, &args, &vars, &exported) {
                 return deny(why);
             }
+            kept |= keeps_dollar();
             for (n, v) in args.iter().filter_map(|a| a.split_once('=')) {
                 if let Some(e) = &mut exported {
                     let v = expand(v, &e.vars, home, e.here.as_deref(), env);
@@ -1134,7 +1114,15 @@ fn writes(
             }
         }
         // a patch read from a -C this cannot follow is no read
-        let read_only = reads(name, rest) && (!patch || patch_here.is_some() || here.is_none());
+        let set = |found: fn(&str) -> bool| {
+            prefix.iter().filter_map(|a| a.split_once('=')).any(|(key, _)| found(key))
+                || vars.iter().any(|(key, _)| found(key))
+                || exported.iter().any(|e| e.vars.iter().any(|(key, _)| found(key)) || e.names.iter().any(|key| found(key)))
+        };
+        // a check of a script's syntax runs none of it
+        let parses = matches!((first, rest), ("sh" | "bash", ["-n", file]) | ("node", ["--check", file]) if !file.starts_with('-'))
+            && !set(|key| loads_code(key) || key.starts_with("NODE_"));
+        let read_only = parses || reads(name, rest) && (!patch || patch_here.is_some() || here.is_none());
         let written: Vec<&str> = match name {
             "tee" => rest.iter().copied().filter(|t| !t.starts_with('-')).collect(),
             "cp" => copied_to(rest).into_iter().collect(),
@@ -1213,16 +1201,70 @@ fn writes(
         if let Some(why) = misplaced_in(step, &here, &args, &vars, &exported) {
             return deny(why);
         }
-        if let [first, rest @ ..] = past_keywords(&args)
-            && sets_variables(first)
-        {
-            let e = exported.get_or_insert_with(|| Exported { vars: vars.clone(), here: here.clone(), names: Vec::new() });
-            // the shell puts variables in all the words before it sets one
-            let set = rest.iter().filter_map(|a| a.split_once('='));
-            let set: Vec<_> = set.map(|(key, value)| (key.to_owned(), expand(value, &e.vars, home, e.here.as_deref(), env))).collect();
-            e.names.extend(rest.iter().map(|a| a.split_once('=').map_or(*a, |(key, _)| key).to_owned()));
-            e.vars.extend(set);
+        // what lets a write into /tmp through goes by the values of now
+        let (now, now_here) = exported.as_ref().map_or((&vars, &here), |e| (&e.vars, &e.here));
+        // the one path that `t`, a part of a word of this command, surely is
+        // to the shell: a $ of it is put in, its value is known, and with no
+        // quotes around it that value stays one word
+        let whole = |t: &str| {
+            if t.contains('$') {
+                let at = from + cmd.iter().position(|w| matches!(w, Word::Text(w, _) if w.as_bytes().as_ptr_range().contains(&t.as_ptr())))?;
+                let is = |kind| dollars.contains(&(at, kind));
+                if kept || rebound || is(Dollar::Text) || is(Dollar::Bare) && set(|key| key == "IFS") {
+                    return None;
+                }
+                let path = expand(t, now, home, now_here.as_deref(), env)?;
+                return (literal_path(&path) && !(is(Dollar::Bare) && path.contains(char::is_whitespace))).then_some(path);
+            }
+            expand(t, now, home, now_here.as_deref(), env).filter(|path| literal_path(path))
+        };
+        // an edit in place, of which nothing shows, is fine only in /tmp
+        let bare = past_keywords(&args);
+        let behind = (bare.len() != args.len()).then(|| lock_command_at(bare, command_at(bare)).ok().and_then(|at| bare.get(at..)?.split_first()));
+        let (editor, edits) = behind.flatten().unwrap_or((&first, rest));
+        let value = if editor.starts_with('$') { expand(editor, now, home, now_here.as_deref(), env) } else { None };
+        let editor = program(value.as_deref().unwrap_or(editor));
+        if let Some(files) = edited(editor, edits) {
+            let scratch = |file: &&str| {
+                let Some(file) = whole(file).map(PathBuf::from) else { return false };
+                let file = if file.is_absolute() {
+                    file
+                } else {
+                    match (now_here, &started) {
+                        (Some(h), Some(s)) if h == s => h.join(file),
+                        _ => return false,
+                    }
+                };
+                file.to_str().is_some_and(scratch_path) && !ours(&file) && !shut(&file)
+            };
+            if files.is_empty() || !files.iter().all(scratch) {
+                return deny(in_place_refusal(editor));
+            }
         }
+        if name == "git" {
+            match git_parts(rest) {
+                Ok(("clone" | "init", words)) => made.extend(words.iter().rfind(|w| !w.starts_with('-')).and_then(|w| whole(w)).map(PathBuf::from)),
+                Ok(("archive", _)) => {
+                    let from = git_one_dir(rest).map_or(here.clone(), |(dir, _)| at(&here, dir, &vars));
+                    archived |= from.is_some_and(|from| in_main(&from));
+                }
+                _ => {}
+            }
+        }
+        // a clone's or a bare copy's own branches, in one under /tmp that is
+        // there or that this command makes
+        let own_branches = || {
+            git_one_dir(rest).is_some_and(|(dir, sub)| {
+                sub != "push"
+                    && !set(|key| key.starts_with("GIT_"))
+                    && whole(dir).is_some_and(|dir| {
+                        let path = Path::new(&dir);
+                        !ours(path)
+                            && !shut(path)
+                            && (standalone_repo(&dir) || made.iter().any(|m| m == path) && std::fs::symlink_metadata(path).is_err() && scratch_path(&dir))
+                    })
+            })
+        };
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" if start == executable => {
@@ -1241,6 +1283,10 @@ fn writes(
                 vars.push(("OLDPWD".into(), shown(&here)));
                 vars.push(("PWD".into(), shown(&to)));
                 inside = held(&to);
+                let runs_on = matches!(after.first(), Some(Word::Op(op)) if matches!(op.as_str(), "&&" | ";" | "\n"));
+                if step == 1 && runs_on && !command.contains("pushd") && !command.contains("popd") {
+                    started = exported.as_ref().map_or(&to, |e| &e.here).clone().filter(|to| to.is_dir());
+                }
                 here = to;
             }
             "tee" => {
@@ -1281,14 +1327,8 @@ fn writes(
                     ));
                 }
             }
-            "sed" | "gsed" if sed_in_place(rest) => {
-                if let Some(files) = sed_scratch(rest)
-                    && files.iter().filter_map(|file| at(&here, file, &vars)).any(|path| ours(&path) || shut(&path))
-                {
-                    return deny(in_place_refusal(name));
-                }
-                // `runs` refuses in-place edits unless all files are scratch files.
-            }
+            // of scratch files only, as judged above
+            "sed" | "gsed" if sed_in_place(rest) => {}
             "git"
                 if git_scratch_output(rest).is_some_and(|dest| {
                     !prefix.iter().filter_map(|a| a.split_once('=')).any(|(key, _)| read_override(name, key))
@@ -1298,18 +1338,10 @@ fn writes(
                         && !shut(Path::new(dest))
                 }) => {}
             // a scratch directory made from a protected cwd: each whole
-            // path, a variable put in, is under /tmp and no tree's. The
-            // words lost their quotes, so a $ counts only in a command
-            // with no ' or \ (where the shell expands each $), and a value
-            // with a blank, which the shell may split, is refused
+            // path, a variable put in (`whole`), is under /tmp and no tree's
             "mkdir"
-                if mkdir_dirs(rest).is_some_and(|dirs| {
-                    dirs.iter().all(|d| {
-                        (!d.contains('$') || !command.contains(['\'', '\\']))
-                            && expand(d, &vars, home, here.as_deref(), env)
-                                .is_some_and(|d| !d.contains(char::is_whitespace) && scratch_path(&d) && !ours(Path::new(&d)) && !shut(Path::new(&d)))
-                    })
-                }) => {}
+                if mkdir_dirs(rest)
+                    .is_some_and(|dirs| dirs.iter().all(|d| whole(d).is_some_and(|d| scratch_path(&d) && !ours(Path::new(&d)) && !shut(Path::new(&d))))) => {}
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
                 let exported = exported.as_ref().map(Exported::child);
                 if let Some((reason, focus)) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1, env, exported)) {
@@ -1317,16 +1349,9 @@ fn writes(
                 }
             }
             // another member's branch made, moved or deleted from here; a
-            // clone of its own under /tmp (a literal git -C, no GIT_ override) holds
-            // only its own branches, but a push still reaches its remote
-            "git"
-                if !git_reads(rest)
-                    && others_branch(own, rest).is_some()
-                    && !(git_parts(rest).is_ok_and(|(sub, _)| sub != "push")
-                        && !prefix.iter().filter_map(|a| a.split_once('=')).any(|(key, _)| key.starts_with("GIT_"))
-                        && !vars.iter().any(|(key, _)| key.starts_with("GIT_"))
-                        && git_one_dir(rest).is_some_and(|d| standalone_repo(d) && !ours(Path::new(d)) && !shut(Path::new(d)))) =>
-            {
+            // clone of its own under /tmp (no GIT_ override) holds only its
+            // own branches, but a push still reaches its remote
+            "git" if !git_reads(rest) && others_branch(own, rest).is_some() && !own_branches() => {
                 return deny(format!(
                     "this git changes branch {}, which is not yours to change. Post what should change in it, or ask the person",
                     others_branch(own, rest).unwrap_or_default()
@@ -1338,26 +1363,76 @@ fn writes(
             // rm, ln, dd of=, git -C ../alice reset; so does one that names
             // what holds the data (rm -rf ~/.collab, ~)
             _ if (effect.is_some() || !read_only) && !built(first) => {
-                let hit = here.clone().filter(|h| shut(h)).or_else(|| {
-                    let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
+                let protected = |a: &PathBuf| shut(a) || under(data, &lexical(a));
+                // a program that writes only whole paths in the member's own
+                // tree or in /tmp: where a cd went before it does not count
+                let elsewhere = here.as_deref().is_some_and(shut)
+                    && effect.is_none()
+                    && name != "git"
+                    && known_write(name, rest)
+                    && prefix.is_empty()
+                    && rest.iter().any(|a| !a.starts_with('-'))
+                    && rest.iter().all(|a| {
+                        if a.starts_with('-') {
+                            !a.contains(['=', '/', '.', '$'])
+                        } else {
+                            whole(a).filter(|a| literal_path(a) && Path::new(a).is_absolute()).is_some_and(|a| {
+                                let at = Path::new(&a);
+                                !protected(&at.to_path_buf()) && (scratch_path(&a) || own.is_some_and(|own| in_tree(own, at)))
+                            })
+                        }
+                    });
+                // what an awk program names is in its strings, not in its regexes
+                let program = if matches!(name, "awk" | "gawk" | "mawk") { awk_program(rest) } else { None };
+                let mut written = if name == "sed" { sed_written(rest) } else { Vec::new() };
+                if let Some(program) = program {
+                    awk_code(rest[program], |s| written.extend(Some(s).filter(|s| s.contains(char::is_alphanumeric))));
+                }
+                let named = || {
                     prefix
                         .iter()
                         .chain(std::iter::once(&first))
-                        .chain(rest.iter())
+                        .chain(rest.iter().enumerate().filter(|(i, _)| Some(*i) != program).map(|(_, a)| a))
                         .copied()
                         .flat_map(paths)
-                        .chain(sed)
-                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || under(data, &lexical(a))))
-                });
+                        .chain(written.iter().copied())
+                };
+                let hit =
+                    if elsewhere { None } else { here.clone().filter(|h| shut(h)).or_else(|| named().find_map(|t| at(&here, t, &vars).filter(protected))) };
                 if let Some(a) = hit {
                     if let Some((option, reason)) = effect {
                         return deny(format!("Command {step} ({name}): {option} {reason}. Only reads can reach {}", lexical(&a).display()));
                     }
                     let path = lexical(&a);
+                    let looped = matches!(name, "for" | "while" | "until" | "select");
+                    // main built in a loop, or with its target exported
+                    if (looped || (name == "export" && rest.iter().any(|a| a.starts_with("CARGO_TARGET_DIR="))))
+                        && here_in_main
+                        && words.iter().any(|w| matches!(w, Word::Text(t, false) if t == "cargo"))
+                        && let Some(want) = main_target(data, own)
+                    {
+                        return deny(format!(
+                            "Command {step} ({name}) builds collab's main copy. Run each cargo command in a call of its own, with no export or loop. {}",
+                            main_build_text(&want)
+                        ));
+                    }
                     if !known_write(name, rest) {
+                        // only the directory of the call is collab's: no word
+                        // of the command names a file there
+                        let outside = || {
+                            here.as_deref().is_some_and(shut)
+                                && !named().any(|t| {
+                                    let climbs = t.split(['/', '\\']).any(|part| part == "..") || Path::new(t).is_absolute();
+                                    at(&here, t, &vars).is_some_and(|a| protected(&a) && (climbs || a.exists()))
+                                })
+                        };
                         // a loop or a substitution hides what is read; else
                         // the program is no known read: a copy is the member's
-                        let way = if matches!(name, "for" | "while" | "until" | "select") || args.iter().any(|w| w.contains(['$', '`'])) {
+                        let way = if archived {
+                            "Run git archive <commit> in your own worktree. It has the same commits".to_owned()
+                        } else if !looped && outside() {
+                            format!("The command names no file there. Run {name} in a call of its own, from outside that directory")
+                        } else if looped || args.iter().any(|w| w.contains(['$', '`'])) {
                             "Run plain reads in separate calls without substitutions or variable paths".to_owned()
                         } else {
                             format!("Copy what it reads to your scratch directory with cp. Then run {name} on the copy. For an image's size, use file")
@@ -1372,6 +1447,20 @@ fn writes(
                 }
             }
             _ => {}
+        }
+        if let [first, rest @ ..] = past_keywords(&args) {
+            // these set variables in ways this does not follow
+            rebound |= matches!(*first, "for" | "select" | "read" | "mapfile" | "readarray" | "unset" | "let" | "eval" | "source" | ".")
+                || (*first == "printf" && rest.first() == Some(&"-v"));
+            if sets_variables(first) {
+                kept |= keeps_dollar();
+                let e = exported.get_or_insert_with(|| Exported { vars: vars.clone(), here: here.clone(), names: Vec::new() });
+                // the shell puts variables in all the words before it sets one
+                let set = rest.iter().filter_map(|a| a.split_once('='));
+                let set: Vec<_> = set.map(|(key, value)| (key.to_owned(), expand(value, &e.vars, home, e.here.as_deref(), env))).collect();
+                e.names.extend(rest.iter().map(|a| a.split_once('=').map_or(*a, |(key, _)| key).to_owned()));
+                e.vars.extend(set);
+            }
         }
     }
     None
@@ -1477,10 +1566,17 @@ fn sed_written<'a>(args: &[&'a str]) -> Vec<&'a str> {
 /// sed's scripts in `args`: each -e, else its first word; None for one
 /// from a file (-f).
 fn sed_scripts<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
-    let (mut scripts, mut first) = (Vec::new(), None);
+    sed_words(args).map(|(scripts, _)| scripts)
+}
+
+/// sed's scripts in `args` (`sed_scripts`) and the files it is given.
+fn sed_words<'a>(args: &[&'a str]) -> Option<(Vec<&'a str>, Vec<&'a str>)> {
+    let (mut scripts, mut files) = (Vec::new(), Vec::new());
     let mut it = args.iter().copied();
     while let Some(a) = it.next() {
-        if a == "--expression" {
+        if a == "--" {
+            files.extend(it.by_ref());
+        } else if a == "--expression" {
             scripts.extend(it.next());
         } else if let Some(script) = a.strip_prefix("--expression=") {
             scripts.push(script);
@@ -1496,18 +1592,20 @@ fn sed_scripts<'a>(args: &[&'a str]) -> Option<Vec<&'a str>> {
                     'l' if joined.is_empty() => {
                         it.next();
                     }
+                    // the rest is a suffix (-i.old)
+                    'i' => {}
                     _ => continue,
                 }
                 break;
             }
-        } else if !a.starts_with('-') && first.is_none() {
-            first = Some(a);
+        } else if a == "-" || !a.starts_with('-') {
+            files.push(a);
         }
     }
-    if scripts.is_empty() {
-        scripts.extend(first);
+    if scripts.is_empty() && !files.is_empty() {
+        scripts.push(files.remove(0));
     }
-    Some(scripts)
+    Some((scripts, files))
 }
 
 /// A sed script's effects past reading: whether it holds an `e` command or
@@ -1685,6 +1783,12 @@ fn awk_numeric_filter(pattern: &str) -> bool {
 /// `-` keep what came before, so `i++ / 2` divides too. An unclosed string
 /// or regex hides no pipe: awk runs no program it cannot parse.
 fn awk_pipes(p: &str) -> bool {
+    awk_code(p, |_| {})
+}
+
+/// `awk_pipes`, with each string of the program given to `string`, up to
+/// the first such pipe.
+fn awk_code<'a>(p: &'a str, mut string: impl FnMut(&'a str)) -> bool {
     let b = p.as_bytes();
     let mut i = 0;
     let mut value = false;
@@ -1693,8 +1797,12 @@ fn awk_pipes(p: &str) -> bool {
             b'"' | b'/' if b[i] == b'"' || !value => {
                 let end = b[i];
                 i += 1;
+                let from = i;
                 while i < b.len() && b[i] != end {
                     i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+                if end == b'"' {
+                    string(p.get(from..i.min(b.len())).unwrap_or_default());
                 }
                 value = true;
             }
@@ -1718,6 +1826,21 @@ fn awk_pipes(p: &str) -> bool {
     false
 }
 
+/// Where in awk's words `rest` its program is; None when a file holds it
+/// (-f) or an option is not known.
+fn awk_program(rest: &[&str]) -> Option<usize> {
+    let mut at = 0;
+    loop {
+        match *rest.get(at)? {
+            "--" => return (at + 1 < rest.len()).then_some(at + 1),
+            "-F" | "-v" => at += 2,
+            a if a.starts_with("-F") || a.starts_with("-v") => at += 1,
+            a if a.starts_with('-') => return None,
+            _ => return Some(at),
+        }
+    }
+}
+
 /// Whether program `name` with words `rest` only reads: what may run in
 /// collab's data or another member's tree. A build writes only its target
 /// (collab asks to build and measure in main); sed -i is refused anyway.
@@ -1730,7 +1853,7 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         "tern" => rest == ["--version"] || matches!(rest, ["docs", words @ ..] if !words.iter().any(|a| a.starts_with("--pane"))),
         "omp" | "rustc" | "rustup" | "cargo-nextest" => rest == ["--version"],
         // the board, read from the running group or its database
-        "collab" => matches!(rest, ["status"] | ["tasks"]) || matches!(rest, ["status", dir] if !dir.starts_with('-')),
+        "collab" => matches!(rest, ["status"] | ["tasks"] | ["locks"]) || matches!(rest, ["status", dir] if !dir.starts_with('-')),
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "cut" | "jq" | "less" | "nl" | "sha256sum" | "md5sum"
         | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
@@ -1802,7 +1925,7 @@ fn sets_variables(name: &str) -> bool {
 
 /// A command's words `args` past the shell's keywords before it (`do`, `!`).
 fn past_keywords<'a, 'b>(args: &'a [&'b str]) -> &'a [&'b str] {
-    let keyword = |w: &&str| matches!(*w, "do" | "then" | "else" | "elif" | "if" | "while" | "until" | "time" | "{" | "!");
+    let keyword = |w: &&str| matches!(*w, "do" | "then" | "else" | "elif" | "if" | "while" | "until" | "{" | "!");
     &args[args.iter().take_while(|w| keyword(w)).count()..]
 }
 
@@ -1939,39 +2062,44 @@ fn git_parts<'a>(mut args: &'a [&'a str]) -> Result<(&'a str, &'a [&'a str]), &'
     Ok(("", &[]))
 }
 
-/// The one directory git's `args` name with -C; None for none, two, or an
-/// option git_parts does not know.
-fn git_one_dir<'a>(args: &[&'a str]) -> Option<&'a str> {
-    git_parts(args).ok()?;
-    let mut dirs = Vec::new();
-    let mut words = args.iter();
-    while let Some(&a) = words.next().filter(|a| a.starts_with('-')) {
-        if a == "-C" {
-            dirs.push(*words.next()?);
+/// The one repository git's `args` name with -C or --git-dir, and git's
+/// subcommand; None for none, two, or another option not known.
+fn git_one_dir<'a>(args: &[&'a str]) -> Option<(&'a str, &'a str)> {
+    let mut dir = None;
+    let mut words = args.iter().copied();
+    loop {
+        let named = match words.next()? {
+            "-C" | "--git-dir" => words.next()?,
+            "--no-pager" | "-P" | "--no-optional-locks" | "--literal-pathspecs" => continue,
+            a if a.starts_with("--git-dir=") => &a["--git-dir=".len()..],
+            a if a.starts_with('-') => return None,
+            sub => return dir.map(|dir| (dir, sub)),
+        };
+        if dir.replace(named).is_some() {
+            return None;
         }
     }
-    (dirs.len() == 1).then(|| dirs[0])
 }
 
-/// Whether `path` is a repository of its own under /tmp: its .git is a
-/// directory, not a linked worktree's file, that git takes as a repository
-/// (HEAD, objects, refs), and it borrows no objects.
+/// Whether `path` is a repository of its own under /tmp, with a .git or
+/// bare: a directory, not a linked worktree's file, that git takes as a
+/// repository (HEAD, objects, refs). One that borrows objects still has
+/// its own branches.
 fn standalone_repo(path: &str) -> bool {
     if !literal_scratch_path(path) {
         return false;
     }
     let (Some(root), Some(repo)) = (paths::real(Path::new("/tmp"), 0), paths::real(Path::new(path), 0)) else { return false };
-    let git = repo.join(".git");
     // symlink_metadata of a path itself: a joined "" would add a slash
     // and follow a .git link
     let kind = |p: &Path, dir: bool| std::fs::symlink_metadata(p).is_ok_and(|m| if dir { m.is_dir() } else { m.is_file() });
+    let git = Some(repo.join(".git")).filter(|git| std::fs::symlink_metadata(git).is_ok()).unwrap_or_else(|| repo.clone());
     repo != root
         && under(&repo, &root)
         && kind(&git, true)
         && kind(&git.join("HEAD"), false)
         && kind(&git.join("objects"), true)
         && kind(&git.join("refs"), true)
-        && !git.join("objects/info/alternates").exists()
         && !git.join("commondir").exists()
 }
 
@@ -2499,7 +2627,8 @@ fn verdict_in(
                 let (reason, focus) = shell_write(data, name, cwd, crate::platform::paths::account_home().as_deref(), c, env)?;
                 Some(Denial { focus, ..by("shell-write")(reason) })
             })
-            .or_else(|| runs(command?, 0).map(by("in-place")))
+            // with no directory, `shell_write` judged nothing
+            .or_else(|| runs_in(command?, 0, !cwd.as_os_str().is_empty()).map(by("in-place")))
             // codex's events carry a turn_id; Claude Code's Bash types into nothing
             .or_else(|| Some(Denial { rule: "waits", reason: waits(command.filter(|_| codex)?, false)?, focus: None }))
             .or_else(|| Some(Denial { rule: "looped", reason: looped(data, name?, original_tool, tool_input)?, focus: None }))

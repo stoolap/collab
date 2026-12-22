@@ -15,13 +15,30 @@ pub(crate) fn shell_words(command: &str) -> Vec<Word> {
 }
 
 pub(super) fn shell_words_with_patches(command: &str, patch: impl FnMut(&str)) -> Vec<Word> {
-    scan(command, patch, false, |_, _, _| {})
+    scan(command, patch, false, |_, _, _| {}, |_, _| {})
+}
+
+/// A `$` that does not put one value into one word, as "$NAME" does.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Dollar {
+    /// The shell keeps it as text ('$x', \$x, "a$"), or a quote ends its
+    /// name ("$a"b), so that the word alone does not tell what it is.
+    Text,
+    /// Not in quotes: its value can become many words, or match files.
+    Bare,
+}
+
+/// Each such `$` of `command`, with the index of its word in `shell_words`.
+pub(super) fn dollars(command: &str) -> Vec<(usize, Dollar)> {
+    let mut out = Vec::new();
+    scan(command, |_| {}, false, |_, _, _| {}, |word, dollar| out.push((word, dollar)));
+    out
 }
 
 /// Keep heredoc redirects and distinguish stdin from redirects on other fds.
 /// Leave heredoc bodies out, as in the other scans.
 pub(super) fn shell_words_with_stdin(command: &str) -> Vec<Word> {
-    scan(command, |_| {}, true, |_, _, _| {})
+    scan(command, |_| {}, true, |_, _, _| {}, |_, _| {})
 }
 
 /// The source of the command that ends at token `end_word` (or at EOF).
@@ -39,11 +56,23 @@ pub(super) fn command_slice(command: &str, end_word: usize) -> &str {
                 end = from;
             }
         },
+        |_, _| {},
     );
     command[start..end].trim()
 }
 
-fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: impl FnMut(usize, usize, usize)) -> Vec<Word> {
+fn scan(
+    command: &str,
+    mut patch: impl FnMut(&str),
+    stdin: bool,
+    mut separator: impl FnMut(usize, usize, usize),
+    mut dollar: impl FnMut(usize, Dollar),
+) -> Vec<Word> {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    // whether the shell puts something in for a $ before `next`
+    let expands = |next: Option<&(usize, char)>| next.is_some_and(|&(_, n)| in_name(n) || "{(@*#?-$!".contains(n));
+    // whether a quote between `word` and `next` is all that ends a $NAME
+    let cut = |word: &str, next: Option<&(usize, char)>| next.is_some_and(|&(_, n)| in_name(n)) && word.trim_end_matches(in_name).ends_with('$');
     let mut out = Vec::new();
     let mut word = String::new();
     let (mut in_word, mut quoted) = (false, false);
@@ -64,8 +93,16 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: 
                     chars.next();
                 }
             }
+            '$' if let Some(end) = arithmetic(command.as_bytes(), at) => {
+                in_word = true;
+                word.push_str(&command[at..=end]);
+                while chars.next_if(|(i, _)| *i <= end).is_some() {}
+            }
             '\'' | '"' => {
                 (in_word, quoted) = (true, true);
+                if cut(&word, chars.peek()) {
+                    dollar(out.len(), Dollar::Text);
+                }
                 while let Some((qi, q)) = chars.next() {
                     if q == c {
                         break;
@@ -83,15 +120,31 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: 
                     }
                     // in double quotes a backslash keeps " \ $ ` as they are
                     if c == '"' && q == '\\' && chars.peek().is_some_and(|(_, n)| matches!(n, '"' | '\\' | '$' | '`')) {
-                        word.extend(chars.next().map(|(_, n)| n));
+                        let next = chars.next().map(|(_, n)| n);
+                        if next == Some('$') {
+                            dollar(out.len(), Dollar::Text);
+                        }
+                        word.extend(next);
                         continue;
                     }
+                    if q == '$' && (c == '\'' || !expands(chars.peek())) {
+                        dollar(out.len(), Dollar::Text);
+                    }
                     word.push(q);
+                }
+                if cut(&word, chars.peek()) {
+                    dollar(out.len(), Dollar::Text);
                 }
             }
             '\\' => {
                 in_word = true;
+                if cut(&word, chars.peek()) {
+                    dollar(out.len(), Dollar::Text);
+                }
                 if let Some((_, n)) = chars.next() {
+                    if n == '$' {
+                        dollar(out.len(), Dollar::Text);
+                    }
                     word.push(n);
                 }
             }
@@ -184,6 +237,9 @@ fn scan(command: &str, mut patch: impl FnMut(&str), stdin: bool, mut separator: 
             }
             c => {
                 in_word = true;
+                if c == '$' {
+                    dollar(out.len(), if expands(chars.peek()) { Dollar::Bare } else { Dollar::Text });
+                }
                 word.push(c);
             }
         }
@@ -224,15 +280,20 @@ pub(super) fn simple_group_source(command: &str) -> bool {
 
 /// The bodies of the command substitutions (`$(…)`, `` `…` ``) in
 /// `command`, bare or in double quotes, outermost only. Single quotes keep
-/// theirs literal.
+/// theirs literal. Arithmetic (`$((…))`) is none, but it runs those it
+/// holds, in any quotes.
 pub(super) fn substitutions(command: &str) -> Vec<&str> {
     let b = command.as_bytes();
-    let (mut out, mut double, mut i) = (Vec::new(), false, 0);
+    let (mut out, mut double, mut i, mut arithmetic_end) = (Vec::new(), false, 0, 0);
     while i < b.len() {
         match b[i] {
             b'\\' => i += 1,
-            b'\'' if !double => i = past(b, i + 1, b'\''),
-            b'"' => double = !double,
+            b'\'' if !double && i >= arithmetic_end => i = past(b, i + 1, b'\''),
+            b'"' if i >= arithmetic_end => double = !double,
+            b'$' if let Some(end) = arithmetic(b, i) => {
+                arithmetic_end = arithmetic_end.max(end);
+                i += 2;
+            }
             b'`' => {
                 let end = closing(b, i + 1, b'`');
                 out.push(&command[i + 1..end]);
@@ -248,6 +309,17 @@ pub(super) fn substitutions(command: &str) -> Vec<&str> {
         i += 1;
     }
     out
+}
+
+/// Where the arithmetic (`$((…))`) that starts at `i` ends: at its last
+/// `)`. None for another word, or a substitution that starts with a
+/// subshell (`$((a); b)`).
+fn arithmetic(b: &[u8], i: usize) -> Option<usize> {
+    if !b[i..].starts_with(b"$((") {
+        return None;
+    }
+    let end = closing(b, i + 2, b')');
+    (end < b.len() && closing(b, i + 3, b')') + 1 == end).then_some(end)
 }
 
 /// Where byte `close` is, from `i` on (the end when there is none).

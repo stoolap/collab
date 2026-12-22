@@ -232,7 +232,7 @@ fn known_reads_pass_in_a_protected_directory() {
         "mkdir -p /tmp/collab-rules-dir/../../home/x",
         "mkdir -p /tmp",
         "mkdir --context=x /tmp/collab-rules-dir/a",
-        "S=/tmp/collab-rules-dir; touch \"$S/mshots\"",
+        "S=/tmp/collab-rules-dir; touch \"$S/mshots\" mshots",
         // a $ the shell keeps as text: a relative directory in main
         "S=/tmp/collab-rules-dir; mkdir -p '$S/mshots'",
         "S=/tmp/collab-rules-dir; mkdir -p \\$S/mshots",
@@ -355,8 +355,8 @@ fn in_place_sed_only_accepts_simple_scripts_on_real_scratch_paths() {
     }
     assert_eq!(check(format!("cd '{}' && sed -i 's/a/b/' temp.txt", dir.path().display())), None);
     assert!(check(format!("true || cd '{}' && sed -i 's/a/b/' temp.txt", dir.path().display())).is_some());
-    assert!(check(format!("cd '{}' ; sed -i 's/a/b/' temp.txt", dir.path().display())).is_some());
-    for script in ["s/a/b/e", "s/a/b/w file", "r file", "w file", "W file", "e something", "s/a/b/;w file"] {
+    assert_eq!(check(format!("cd '{}' ; sed -i 's/a/b/' temp.txt", dir.path().display())), None);
+    for script in ["s/a/b/e", "s/a/b/w file", "w file", "W file", "e something", "s/a/b/;w file"] {
         assert!(check(format!("sed -i '{script}' '{}'", temp.display())).is_some(), "{script}");
     }
     for path in [outside, link, data.join("main/../rules"), tree.join("../alice/a.txt")] {
@@ -1535,6 +1535,8 @@ fn the_reads_the_refusals_audit_found_refused_run() {
         assert_eq!(native(&c), None, "{c}");
     }
     // rows 37, 43: the reason names the refused command and the branch once
+    std::fs::create_dir_all(data.join("main/web")).unwrap();
+    std::fs::write(data.join("main/web/check.sh"), "").unwrap();
     let why = |c: &str| native(c).unwrap_or_default();
     let main = lexical(&data.join("main"));
     assert_eq!(
@@ -1555,13 +1557,14 @@ fn the_reads_the_refusals_audit_found_refused_run() {
     for (c, tool, file) in [
         ("identify ../../shots/a.png", "identify", "shots/a.png"),
         ("ffmpeg -i ../../shots/a.png -vf scale=800:-1 /tmp/a.png", "ffmpeg", "shots/a.png"),
-        ("node --check ../alice/tests/web-live.mjs", "node", "worktrees/alice/tests/web-live.mjs"),
+        ("export NODE_OPTIONS=x; node --check ../alice/tests/web-live.mjs", "node", "worktrees/alice/tests/web-live.mjs"),
     ] {
         assert_eq!(
             why(c),
             format!(
-                "Collab cannot check command 1 ({tool}) as a read. {} is collab's. Copy what it reads to your scratch directory with cp. Then run {tool} on the \
+                "Collab cannot check command {} ({tool}) as a read. {} is collab's. Copy what it reads to your scratch directory with cp. Then run {tool} on the \
                  copy. For an image's size, use file",
+                1 + c.matches(';').count(),
                 lexical(&data.join(file)).display()
             ),
             "{c}"
@@ -1581,6 +1584,195 @@ fn the_reads_the_refusals_audit_found_refused_run() {
     ] {
         assert!(hooked(c).is_some(), "{c}");
         assert!(native(c).is_some(), "{c}");
+    }
+}
+
+/// The wrong refusals of the audit of 2026-12-22 (task 3198), in the form
+/// of the recorded calls, as Claude Code's hook and a native member's
+/// permit see them. Git's are in `a_standalone_scratch_clone_moves_its_own_main`.
+#[cfg(unix)]
+#[test]
+fn the_calls_the_second_refusals_audit_found_refused_run() {
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let data = dir.path().join("data");
+    let cwd = data.join("worktrees/bob");
+    for made in ["worktrees/bob/shots", "worktrees/alice/tests", "main/web"] {
+        std::fs::create_dir_all(data.join(made)).unwrap();
+    }
+    for file in ["worktrees/alice/tests/a.sh", "worktrees/alice/tests/a.mjs", "main/a.sh"] {
+        std::fs::write(data.join(file), "").unwrap();
+    }
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    std::fs::write(scratch.path().join("a.mjs"), "a").unwrap();
+    assert!(std::process::Command::new("git").args(["init", "-q"]).arg(scratch.path().join("alone")).status().unwrap().success());
+    let base = tempfile::tempdir().unwrap();
+    std::fs::write(data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let put = |c: &str| {
+        c.replace("<S>", scratch.path().to_str().unwrap())
+            .replace("<own>", cwd.to_str().unwrap())
+            .replace("<main>", data.join("main").to_str().unwrap())
+            .replace("<alice>", data.join("worktrees/alice").to_str().unwrap())
+    };
+    let said = |c: &str| {
+        let event = json!({"tool_name": "Bash", "cwd": cwd, "permission_mode": "auto", "tool_input": {"command": c}});
+        let hooked = hook(&data, Some("bob"), &event.to_string());
+        let native = refusal(&data, Some("bob"), "Bash", &json!({"command": c}), &cwd, true, false);
+        assert_eq!(hooked.is_some(), native.is_some(), "{c}: {hooked:?} {native:?}");
+        native
+    };
+    for c in [
+        // rows 67, 81: arithmetic runs no command
+        "x=$((m - 1231)); y=$((x / 60))",
+        "machine_min=$(date -u +'%H %M' | awk '{print $1*60+$2}'); shift_min=$((machine_min - 1231)); echo $((shift_min / 60))",
+        "echo $(( $(stat -c %s Cargo.toml) / 30 + 1 ))",
+        "cat ../alice/tests/a.sh; n=$(( (3 + 4) / 2 ))",
+        // rows 74, 90: an awk that reads a pipe, its program a /regex/
+        r#"git diff a..b | awk '/^[-+][^+-]/{x=substr($0,2);gsub(/^ +/,"",x);n[x]+=1}END{for(x in n)if(length(x)>4)print n[x],x}' | head -145"#,
+        r#"cat a.md | awk -F'|' '/^\| `.*:[0-9].*` / && $6 ~ /^ (keep|simplify)/ { split($2,p,"/"); for(i=1;i<=n;i++) print p[1] > "/dev/stderr" }'"#,
+        // rows 79, 85, 134: the locks, from any folder
+        "cd <alice>/tests; cat a.sh; collab locks",
+        "cd ..; ls; collab locks",
+        // row 119: a whole path of the member's own
+        "cd <main>; ls; mkdir -p <own>/shots/start-screens",
+        "cd <main>; rm -rf <S>/old && touch <own>/shots/a.txt",
+        "S=<S>; cd <main> && mkdir $S/b && rm -r \"$S/b\"",
+        // rows 51, 66, 101, 116, 128: a check of the syntax alone
+        "sh -n ../alice/tests/a.sh",
+        "bash -n ../alice/tests/a.sh; cp ../alice/tests/a.sh <S>/a.sh",
+        "cd ../alice; node --check tests/a.mjs",
+        // rows 70, 86, 121, 124: in place in scratch
+        "S=<S>; sed -i '/r.body.mode = \"inline\"/d' $S/a.mjs; ls $S",
+        "cd <S>; sed -i 's/400px/440px/g' a.mjs; ls",
+        r#"D=<S>; cd "$D" && sed -i -E 's/DISPLAY=\\\?\$DISPLAY /DISPLAY=$DISPLAY X=/' a.mjs"#,
+        "S=<S>; perl -0pi -e 's/a\\/b/c/' $S/a.mjs && sed -i.bak -e s/a/b/ -e '/x/,$d' -- $S/a.mjs",
+        "sh -c 'cd <S>; perl -pi -e s/a/b/ a.mjs'",
+        // only the target's own quotes count, and quotes keep a blank in it
+        "S=<S>; sed -i 's/$x/\\$y/' \"$S/a.mjs\"",
+        "S='<S>/a b'; sed -i s/a/b/ \"$S.mjs\" \"${S}/a.mjs\"",
+        "sed -i s/a/b/ '<S>/a b.mjs'",
+        "IFS=/; S=<S>; sed -i s/a/b/ \"$S/a.mjs\"",
+        "D=<S>/alone; git -C \"$D\" branch -m 'main'",
+        "D=<S>/alone; git -C $D commit -qm 'a $b' && git -C $D branch -m \\main",
+        "for i in 1 2; do sed -i s/a/b/ <S>/a.mjs; done",
+        "if true; then git stash list; fi",
+    ] {
+        let c = put(c);
+        assert_eq!(said(&c), None, "{c}");
+    }
+    for c in [
+        // what arithmetic holds still runs, in any quotes
+        "echo $(( $(rm ../../rules) + 1 ))",
+        "echo $(( `rm ../../rules` + 1 ))",
+        "echo $(( '$(rm ../../rules)' ))",
+        "echo \"$(( $(rm ../../rules) ))\"",
+        "echo $(( $(( $(rm ../../rules) )) ))",
+        "echo $(( $(sed -i s/a/b/ src/a.rs) + 1 ))",
+        // a subshell in a substitution is no arithmetic
+        "echo $((rm ../../rules); echo 1)",
+        // awk still runs and writes nothing there
+        "cd ../alice && awk '/a/{print > \"x\"}' tests/a.sh",
+        "awk '/a/{print > \"../alice/x\"}' Cargo.toml",
+        "awk '/a/{print > \"<main>/x\"}' Cargo.toml",
+        "awk '/a/{system(\"x\")}' ../alice/tests/a.sh",
+        "cd ../alice && collab locks --clean",
+        // another's file, a glob, a climb, or a relative path after the cd
+        "cd <main>; mkdir -p <own>/shots ../worktrees/alice/x",
+        "cd <main>; mkdir -p <own>/../alice/x",
+        "cd <main>; mkdir -p <own>/shots x",
+        "cd <main>; rm -rf <own>/shots/*",
+        "cd <main>; mv <main>/a.sh <S>/a.sh",
+        "cd <main>; ln -s <alice>/tests <own>/shots/t",
+        // more than a check of the syntax
+        "sh ../alice/tests/a.sh",
+        "cd ../alice && sh -n",
+        "bash -nx ../alice/tests/a.sh",
+        "BASH_ENV=x bash -n ../alice/tests/a.sh",
+        "NODE_OPTIONS=--require=./x node --check ../alice/tests/a.mjs",
+        "export NODE_OPTIONS=--require=./x; node --check ../alice/tests/a.mjs",
+        "node --check --require ./x ../alice/tests/a.mjs",
+        "../alice/node --check ../alice/tests/a.mjs",
+        // in place where nothing says it is scratch
+        "S=<S>; sed -i s/a/b/ $S/a.mjs src/a.rs",
+        "sed -i s/a/b/ $UNSET_IN_ANY_TEST/a.mjs",
+        // a value that changed since: exported, read or a loop's
+        "S=<S>; export S=<own>; sed -i s/a/b/ $S/a.mjs",
+        "S=<S>; export S=<own>; cd $S; sed -i s/a/b/ a.mjs",
+        "S=<S>; read S < x; sed -i s/a/b/ $S/a.mjs",
+        "S=<S>; for S in src; do ls && sed -i s/a/b/ $S/a.mjs; done",
+        "S=<S>; export S=.; cd <main>; mkdir $S/b",
+        // a $ that stays text, in the target or in a value put in it
+        "S=<S>; sed -i s/a/b/ '$S/a.mjs'",
+        "S=<S>; sed -i s/a/b/ \\$S/a.mjs",
+        "S=<S>; sed -i s/a/b/ \"\\$S/a.mjs\"",
+        "T=<S>; S='$T'; sed -i s/a/b/ \"$S/a.mjs\"",
+        "T=<S>; export S='$T'; sed -i s/a/b/ \"$S/a.mjs\"",
+        // a name that a quote ends: $S, then x
+        "S=<own>/; Sx=<S>; sed -i s/a/b/ \"$S\"x/a.mjs",
+        "S=<own>/; Sx=<S>; sed -i s/a/b/ $S\"x/a.mjs\"",
+        "S=<own>/; Sx=<S>; sed -i s/a/b/ $S\\x/a.mjs",
+        // a value that can become more than one target
+        "S='<S>/a.mjs src/a.rs'; sed -i s/a/b/ $S",
+        "S='src/a.rs <S>'; perl -pi -e s/a/b/ $S/a.mjs",
+        "S='<S>/*'; sed -i s/a/b/ $S",
+        "S=<S>/a.mjs:src/a.rs; IFS=:; sed -i s/a/b/ $S",
+        // the same for the directory of a git command
+        "D=<S>/alone; git -C '$D' branch -m main",
+        "D=<S>/alone; git -C \\$D branch -m 'main'",
+        "E=<S>/alone; D='$E'; git -C \"$D\" branch -m main",
+        "D='<S>/alone -C <own>'; git -C $D branch -m main",
+        "D=<main>; git -C \"$D\" branch -m 'main'",
+        "sed -i s/a/b/ <S>/*.mjs",
+        "sed -i s/a/b/ <S>/../x.mjs/../../home/a",
+        "false && cd <S>; sed -i s/a/b/ a.mjs",
+        "cd <S>/missing; sed -i s/a/b/ a.mjs",
+        "cd <S> | true; sed -i s/a/b/ a.mjs",
+        "cd <S>; cd <own>; sed -i s/a/b/ a.mjs",
+        "cd <S>; false && cd <S>/x; sed -i s/a/b/ a.mjs",
+        "cd <S>; pushd <own>; sed -i s/a/b/ a.mjs",
+        "sed -i'<own>/*' s/a/b/ <S>/a.mjs",
+        "perl -i'<own>/*' -pe s/a/b/ <S>/a.mjs",
+        "sed -i 's/a/b/w x' <S>/a.mjs",
+        "find <S> -name a.mjs -exec sed -i s/a/b/ {} +",
+        "ls <S>/a.mjs | xargs sed -i s/a/b/",
+        "s=sed; $s -i s/a/b/ src/a.rs",
+        // behind a keyword of the shell
+        "for f in a b; do sed -i s/a/b/ src/$f.rs; done",
+        "if true; then perl -pi -e s/a/b/ src/a.rs; fi",
+        "if true; then git stash pop; fi",
+    ] {
+        let c = put(c);
+        assert!(said(&c).is_some(), "{c}");
+    }
+    let main = lexical(&data.join("main"));
+    let alice = lexical(&data.join("worktrees/alice"));
+    let build = main_build_text(&main_target(&data, Some(&cwd)).unwrap());
+    let archive = format!("{} is collab's. Run git archive <commit> in your own worktree. It has the same commits", main.display());
+    for (c, want) in [
+        // rows 71, 79, 85, 134: only the call's folder is collab's
+        (
+            "cd <alice>; ls; ssh mac 'pmset -g | head; ls ~/Library'",
+            format!(
+                "Collab cannot check command 3 (ssh) as a read. {} is collab's. The command names no file there. Run ssh in a call of its own, from outside \
+                 that directory",
+                alice.display()
+            ),
+        ),
+        // rows 52, 77, 78: an archive of main
+        ("git -C <main> archive --format=tar.gz -o <S>/src.tgz f9236367", format!("Collab cannot check command 1 (git) as a read. {archive}")),
+        ("cd <main> && git archive HEAD | tar -x -C <S>", format!("Collab cannot check command 3 (tar) as a read. {archive}")),
+        // row 100: main built with an export or in a loop
+        (
+            "cd <main> && export CARGO_TARGET_DIR=<S>; for i in 1 2; do cargo nextest run; done",
+            format!("Command 2 (export) builds collab's main copy. Run each cargo command in a call of its own, with no export or loop. {build}"),
+        ),
+        (
+            "cd <main> && for i in 1 2; do cargo nextest run; done",
+            format!("Command 2 (for) builds collab's main copy. Run each cargo command in a call of its own, with no export or loop. {build}"),
+        ),
+    ] {
+        // the export's own folder is under the person's build-dir here
+        let c = put(c).replace(&format!("CARGO_TARGET_DIR={}", scratch.path().display()), &format!("CARGO_TARGET_DIR={}/t", base.path().display()));
+        assert_eq!(said(&c), Some(want), "{c}");
     }
 }
 
@@ -1748,9 +1940,11 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     let tmp = tempfile::tempdir_in("/tmp").unwrap();
     let root = tmp.path();
     let init = |dir: &str| assert!(std::process::Command::new("git").args(["init", "-q"]).arg(root.join(dir)).status().unwrap().success());
-    // a repository of its own, one that shares objects, a linked
+    // a repository of its own, one that shares objects, a bare one, a linked
     // worktree's .git file, and an empty .git that is no repository
     init("alone");
+    init("bare");
+    std::fs::rename(root.join("bare/.git"), root.join("after.git")).unwrap();
     init("shared");
     std::fs::write(root.join("shared/.git/objects/info/alternates"), "/elsewhere\n").unwrap();
     std::fs::create_dir_all(root.join("linked")).unwrap();
@@ -1760,13 +1954,30 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
     std::fs::create_dir_all(root.join("link")).unwrap();
     std::os::unix::fs::symlink(root.join("alone/.git"), root.join("link/.git")).unwrap();
     let r = root.display();
-    for c in
-        [format!("git -C {r}/alone checkout -q -B main"), format!("git -C '{r}/alone' branch -f main HEAD"), format!("git -C {r}/alone switch -C collab/alice")]
-    {
+    for c in [
+        format!("git -C {r}/alone checkout -q -B main"),
+        format!("git -C '{r}/alone' branch -f main HEAD"),
+        format!("git -C {r}/alone switch -C collab/alice"),
+        // one that borrows objects has its own branches too
+        format!("git -C {r}/shared checkout -q -B main"),
+        // rows 54, 62, 112 of the refusals audit: a path by a variable, a
+        // bare copy, and a clone that this command makes
+        format!("s={r}; git -C \"$s/alone\" branch main"),
+        format!("git --git-dir={r}/after.git update-ref refs/heads/main e7d9ff67"),
+        format!("D={r}; git clone --quiet --bare --shared . \"$D/new.git\"; git --git-dir=\"$D/new.git\" update-ref refs/heads/main e7d9ff67; echo 'x'"),
+        format!("D={r}; git clone -q --shared --branch collab/bob --single-branch . $D/as-main && git -C $D/as-main branch -m main"),
+    ] {
         assert_eq!(said(&c), None, "{c}");
     }
     for c in [
-        format!("git -C {r}/shared checkout -q -B main"),
+        // a clone made elsewhere, or a linked worktree this command makes
+        format!("git clone . {r}/other; git -C {r}/new checkout -B main"),
+        format!("git worktree add {r}/new; git -C {r}/new checkout -B main"),
+        format!("git clone . {r}/linked; git -C {r}/linked checkout -B main"),
+        format!("export GIT_DIR=.git; git -C {r}/alone checkout -B main"),
+        format!("git --git-dir={r}/after.git push origin collab/alice"),
+        "git --git-dir=/homes/u/.collab/p/1/main/.git update-ref refs/heads/main HEAD".to_owned(),
+        format!("git --git-dir={r}/after.git --work-tree=. checkout -B main"),
         format!("git -C {r}/linked checkout -q -B main"),
         format!("git -C {r}/empty checkout -q -B main"),
         format!("git -C {r}/link checkout -q -B main"),
@@ -1776,8 +1987,9 @@ fn a_standalone_scratch_clone_moves_its_own_main() {
         format!("GIT_DIR=.git git -C {r}/alone checkout -B main"),
         format!("git -C {r}/alone -C .. checkout -B main"),
         "git -C $UNSET_IN_ANY_TEST checkout -B main".to_owned(),
-        // only a literal path: a variable may be plain text to the shell
-        format!("D={r}/alone; git -C \"$D\" checkout -B main"),
+        // a variable that may be plain text to the shell
+        format!("D={r}/alone; git -C '$D' checkout -B main"),
+        format!("T={r}/alone; D='$T'; git -C \"$D\" checkout -B main"),
         "git -C /homes/u/.collab/p/1/main checkout -B main".to_owned(),
     ] {
         assert!(said(&c).is_some(), "{c}");
