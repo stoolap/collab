@@ -50,6 +50,23 @@ Maintainer: Stoolap Contributors
 Depends: libwebkit2gtk-4.1-0, libgtk-3-0
 Description: Collab's native project window
 EOF
+cat >"$stage/DEBIAN/postinst" <<'EOF'
+#!/bin/sh
+set -eu
+link=${DPKG_ROOT:-}/usr/bin/collab
+if [ "$1" = configure ] && [ ! -e "$link" ] && [ ! -L "$link" ]; then
+    ln -sT ../lib/collab-desktop/collab "$link"
+fi
+EOF
+cat >"$stage/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -eu
+link=${DPKG_ROOT:-}/usr/bin/collab
+if [ "$1" = remove ] && [ "$(readlink "$link")" = ../lib/collab-desktop/collab ]; then
+    rm "$link"
+fi
+EOF
+chmod 755 "$stage/DEBIAN/postinst" "$stage/DEBIAN/prerm"
 dpkg-deb --build --root-owner-group "$stage" "$dest"
 if "$release"; then
     (cd "$(dirname "$dest")" && sha256sum -- "${dest##*/}") >"$dest.sha256"
