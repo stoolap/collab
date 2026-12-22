@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 // Draw the same SDK scenes in both themes, then inspect the role layout, not its CSS text.
 export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
+  await verifyStartFields({ corpus, send, evaluate, capture });
   const scenes = ["activity", "commands", "group", "help", "help-members", "help-rules", "member-work", "diff", "browser-task-diff", "spend"];
   for (const scene of scenes) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
@@ -111,6 +112,48 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: SDK role layouts at 1100 and 360 pixels in both themes");
+}
+
+// A start form's fields: text and caret from the left edge, a whole ring in the scrolling body, one caret.
+async function verifyStartFields({ corpus, send, evaluate, capture }) {
+  const read = scene => readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim();
+  const change = (text, from, to) => {
+    assert.ok(text.includes(from), `the recorded form has ${from}`);
+    return text.replace(from, to);
+  };
+  const empty = read("git-identity");
+  const filled = change(empty, '"text":"","cursor":0', '"text":"Ada Lovelace","cursor":12');
+  const forms = [["name", empty, 0], ["name-filled", filled, 0], ["email", change(filled, '"focus","main.identity.body.field0.input"', '"focus","main.identity.body.field1.input"'), 1],
+    ["api-key", read("setup-api-key"), 0]];
+  for (const [state, text, at] of forms) for (const width of [1280, 390]) for (const dark of [false, true]) {
+    const records = text.split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    const form = await evaluate(`(async () => {
+      await window.drawRecording(${JSON.stringify(records)}, null, ${dark});
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const body = root.querySelector('[data-role="collab.brand.body"]').getBoundingClientRect();
+      const fields = [...root.querySelectorAll('.cb-input')].map(input => {
+        const box = input.getBoundingClientRect(), style = getComputedStyle(input);
+        const ring = style.boxShadow.includes('inset') ? 0 : 1;
+        const text = document.createRange();
+        text.selectNodeContents(input.querySelector('.cb-ed-text'));
+        const caret = input.querySelector('.cb-caret'), drawn = text.getBoundingClientRect();
+        return { focused: input.classList.contains('focused'), textStart: drawn.width ? drawn.left - box.left : null,
+          caret: !!caret?.checkVisibility(), caretStart: caret ? caret.getBoundingClientRect().left - box.left : 0,
+          whole: box.left - ring >= body.left && box.right + ring <= body.right && box.top - ring >= body.top && box.bottom + ring <= body.bottom };
+      });
+      return { fields };
+    })()`);
+    await capture(`start-field-${state}-${width}-${dark ? "dark" : "light"}`);
+    const said = `${state} field, ${width}px, dark=${dark}: ${JSON.stringify(form)}`;
+    assert.equal(form.fields.length, state === "api-key" ? 1 : 2, said);
+    for (const [i, field] of form.fields.entries()) {
+      assert.deepEqual([field.focused, field.caret], [i === at, i === at], said);
+      assert.ok(field.textStart === null || field.textStart >= 0 && field.textStart < 16, said);
+    }
+    const field = form.fields[at];
+    assert.ok(field.whole && field.caretStart >= field.textStart && (state === "name-filled" || field.caretStart < 16), said);
+  }
 }
 
 async function verifyWarningPanel(records, { send, evaluate, capture }) {

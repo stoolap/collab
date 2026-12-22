@@ -858,7 +858,7 @@ pub(crate) fn setup_paste(step: &mut Step, stop: &mut super::trust::StopCommand,
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::{record_api_key, record_setup, show_offline};
 #[cfg(all(test, unix))]
 pub(super) use tests::{record_external, record_install};
-#[cfg(test)]
-pub(super) use tests::{record_setup, show_offline};

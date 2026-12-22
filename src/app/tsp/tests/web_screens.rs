@@ -1388,6 +1388,7 @@ fn sdk_web_screen_corpus() {
     let view = task.view_for_web(None, Instant::now(), &[]);
     save("browser-task-edited", record_view(&temp.path().join("browser-task-edited"), SurfaceOptions::inline(), view), "changeResult");
     save("setup", start_screen(&temp.path().join("setup"), crate::app::setup::record_setup), "collab.setup.rows");
+    save("setup-api-key", start_screen(&temp.path().join("setup-api-key"), crate::app::setup::record_api_key), "API key");
     save("first-commit", start_screen(&temp.path().join("first-commit"), crate::app::nocommit::record_first_commit), "Work in the shared directory");
     save("missing-git", start_screen(&temp.path().join("missing-git"), crate::app::nocommit::record_missing_git), "Check again");
     save("git-identity", start_screen(&temp.path().join("git-identity"), crate::app::nocommit::identity::record), "Set your Git identity");

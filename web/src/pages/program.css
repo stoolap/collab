@@ -28,6 +28,12 @@
 .cb-host [data-role="collab.setup.rows"] > .cb-button {
   align-self: stretch; justify-content: space-between; height: auto; min-height: var(--theme-button-height); text-align: start; white-space: normal;
 }
+/* A form's text starts at the edge, not in the column's centre. The scrolling body would clip a ring drawn outside the field. */
+.cb-host [data-role="collab.setup"] .cb-input {
+  text-align: start;
+  &.focused { box-shadow: inset 0 0 0 1px var(--cb-c-accent); }
+  &:not(.focused) .cb-caret { display: none; }
+}
 /* The full trust list reads from the left. Its answers stay in view while it scrolls. */
 .cb-host [data-role="collab.setup"] > [data-role="collab.brand.body"]:has(> [data-role="collab.trust.place"]) {
   width: min(38rem, calc(100% - 24px));

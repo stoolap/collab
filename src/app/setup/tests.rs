@@ -74,6 +74,13 @@ pub(in crate::app) fn record_setup(session: &mut tern_sdk::Session<Msg>) {
     assert!(matches!(show_offline(StartScreen::tern(session, TITLE).with_project(root)).unwrap(), Start::Exit));
 }
 
+/// The API key's field, before a key is typed.
+pub(in crate::app) fn record_api_key(session: &mut tern_sdk::Session<Msg>) {
+    let mut window = signin::Window::first_member(Provider::Codex, false);
+    window.act(signin::Action::ApiKey);
+    draw(&mut StartScreen::tern(session, TITLE), &[], &List::new(Instant::now()), false, &Step::SignIn(window)).unwrap();
+}
+
 #[cfg(unix)]
 pub(in crate::app) fn record_external(session: &mut tern_sdk::Session<Msg>, waiting: bool) -> String {
     let state = if waiting {
