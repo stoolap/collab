@@ -1378,6 +1378,37 @@ fn a_pasted_path_is_sent_and_a_wrong_command_is_not() {
 }
 
 #[test]
+fn a_task_under_way_compacts_at_a_turn_s_end_only_past_200k() {
+    let mut app = App::offline(&["alice"]);
+    // here no process takes the /compact: trying it is the error
+    let tried = |app: &App| app.entries.iter().filter(|e| e.text.contains("could not reach @alice")).count();
+    let end = |app: &mut App, context, window, is_error| {
+        app.agents[0].status = Status::Working;
+        app.agents[0].context = context;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error, cost: None, window, error: String::new(), retry: Never });
+    };
+    let mut t = String::new();
+    app.hub.add_task("parser", "robin", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    end(&mut app, 199_999, 1_000_000, false);
+    // a small window is not halved: its program's own limit comes first
+    end(&mut app, 170_000, 200_000, false);
+    // a session with an old prompt waits for the task's end, as before
+    app.agents[0].prompt_stale = true;
+    end(&mut app, 199_999, 1_000_000, false);
+    app.agents[0].prompt_stale = false;
+    // a turn that was stopped or failed, or a compaction that would free
+    // less than 20k: none
+    end(&mut app, 200_000, 1_000_000, true);
+    app.agents[0].floor = Some(180_001);
+    end(&mut app, 200_000, 1_000_000, false);
+    assert_eq!(tried(&app), 0);
+    app.agents[0].floor = Some(180_000);
+    end(&mut app, 200_000, 1_000_000, false);
+    assert_eq!(tried(&app), 1);
+}
+
+#[test]
 fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     let mut app = App::offline(&["alice"]);
     // here no process takes the /compact: trying it is the error
@@ -1390,7 +1421,7 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     let mut t = String::new();
     app.hub.add_task("parser", "robin", None, &[], i64::MAX, &mut t).unwrap();
     app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
-    // a task under way: its context stays whole
+    // a task under way: its context stays whole, up to TASK_COMPACT_AT
     end(&mut app, 150_000);
     assert!(!tried(&app));
     // its task in review: a boundary, but under 150k a context stays,

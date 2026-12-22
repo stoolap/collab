@@ -531,7 +531,8 @@ impl App {
         let was_context = self.agents[i].context_asked;
         // a work boundary: its turn ended with no task of its own
         // under way, so a big context is compacted, as after a merge,
-        // and each later call reads less
+        // and each later call reads less; with one under way, only a
+        // bigger one (TASK_COMPACT_AT)
         // on the API route the window is for the card alone: a turn
         // compacts as with no window known, at 100k
         let w = if self.uses_api(&self.agents[i]) {
@@ -546,12 +547,14 @@ impl App {
         // Antigravity one: its /compact does not attest the prompt
         // it took, and each turn would compact again
         let stale = self.agents[i].prompt_stale && self.agents[i].harness.features().prompt_attested;
+        let context = self.agents[i].context;
+        let above = above_floor(context, self.agents[i].floor);
         if !steer_continues
             && !is_error
             && !self.waiting
             && !self.paused
-            && ((compacts(self.agents[i].context, w, TURN_COMPACT_AT) && above_floor(self.agents[i].context, self.agents[i].floor)) || stale)
-            && !self.works_on(&name)
+            && ((compacts(context, w, TURN_COMPACT_AT) && above) || stale)
+            && ((context >= TASK_COMPACT_AT && above) || !self.works_on(&name))
             && let Err(e) = self.agents[i].compact_automatically()
         {
             self.error(format!("could not reach @{name}: {e}"));

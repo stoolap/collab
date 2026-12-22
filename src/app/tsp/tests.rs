@@ -3429,7 +3429,7 @@ fn spend_thresholds_include_antigravity_context_history() {
     assert_eq!(all["marks"][0]["value"], 100.0);
     assert_eq!(
         all["summary"],
-        "context at each turn's end; a merge compacts past 100K, a turn with no task past 150K; each only 20K above the size after a compaction"
+        "context at each turn's end; a merge compacts past 100K, a turn past 150K (200K with a task); each only 20K above the size after a compaction"
     );
     assert_eq!(nodes.iter().filter(|n| n["p"]["key"].as_str().is_some_and(|k| k.starts_with("contexts"))).count(), 1);
 

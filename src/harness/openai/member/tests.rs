@@ -411,6 +411,52 @@ fn a_stopped_job_s_end_goes_once_with_the_next_message() {
     assert!(!jobs().load());
 }
 
+/// A compaction takes no job's end, neither of one a restart stopped nor
+/// of one that ended: both go once with the message after it.
+#[test]
+fn a_compaction_leaves_the_jobs_ends_to_the_next_message() {
+    use super::super::turn::tests::{answer, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let (url, got) = server(vec![Some(answer("the work so far")), Some(answer("seen"))]);
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, events) = mpsc::channel();
+    let store = || Session::new(db.clone()).unwrap();
+    let jobs = || native::jobs::Jobs::new(0, tx.clone(), store(), "s1", Some(dir.path().to_path_buf()));
+    let start = |jobs: &native::jobs::Jobs, command| {
+        jobs.start(command, dir.path(), Default::default(), Duration::from_secs(60), &AtomicBool::new(false)).unwrap();
+    };
+    let asked = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "build it"}]}));
+    store().items_add("s1", &[asked]).unwrap();
+    let before = jobs();
+    start(&before, "sleep 30");
+    before.stop_all();
+    let after = jobs();
+    assert!(after.load());
+    start(&after, "echo built");
+    job_ended(&events);
+    let (own, items) = own_of(&url, Some("openai/gpt-test"), db.clone(), Box::new(auth::Token("sk-test".into())), "s1", dir.path(), &tx);
+    let (mut n, go) = spawn_member(own, items, after, tx.clone());
+    drop(go);
+    n.compact().unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    assert_eq!(store().jobs_untold("s1").unwrap().len(), 2, "the compaction took none");
+    n.send("go on", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    // nothing left to read: no request
+    n.wake_jobs(&NO_MODEL).unwrap();
+    turn_and_next(&events, Duration::ZERO);
+    let got = got.lock().unwrap();
+    assert_eq!(got.len(), 2);
+    assert!(!texts(&got[0]).iter().any(|t| t.contains("Background job")));
+    let read = texts(&got[1]);
+    assert!(read.iter().any(|t| t.contains("the work so far")), "{read:?}");
+    let ends = read.last().unwrap();
+    assert!(ends.starts_with("go on\n\n") && ends.contains("collab closed or restarted while it ran") && ends.ends_with("built"), "{ends}");
+    assert_eq!(read.iter().map(|t| t.matches("[collab] Background job ").count()).sum::<usize>(), 2);
+    assert!(store().jobs_untold("s1").unwrap().is_empty());
+}
+
 /// A job that ends while its member's turn runs is read in that turn's
 /// next request, after the call outputs; the wake after the turn sends
 /// nothing.

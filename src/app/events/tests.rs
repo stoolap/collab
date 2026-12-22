@@ -192,11 +192,13 @@ fn provider_answers_drop_the_unused_forwarded_sender() {
     }
 }
 
-/// A process that counts the turns collab starts for its jobs' ends.
-struct Wakes(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+/// A process that counts the turns collab starts for its jobs' ends, and
+/// keeps what it was sent.
+struct Wakes(std::sync::Arc<std::sync::atomic::AtomicUsize>, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
 impl crate::harness::Harness for Wakes {
-    fn send(&mut self, _: &str, _: &crate::harness::Turn) -> std::io::Result<()> {
+    fn send(&mut self, text: &str, _: &crate::harness::Turn) -> std::io::Result<()> {
+        self.1.lock().unwrap().push(text.to_owned());
         Ok(())
     }
     fn wake_jobs(&mut self, _: &crate::harness::Turn) -> std::io::Result<()> {
@@ -204,6 +206,7 @@ impl crate::harness::Harness for Wakes {
         Ok(())
     }
     fn compact(&mut self) -> std::io::Result<()> {
+        self.1.lock().unwrap().push("/compact".into());
         Ok(())
     }
     fn interrupt(&mut self) -> std::io::Result<()> {
@@ -227,6 +230,45 @@ impl crate::harness::Harness for Wakes {
     }
 }
 
+/// A member with a task waits for a job and a word, past 200k: collab
+/// compacts it, and what comes meanwhile goes to it once, after the
+/// compaction, with the board's word on its task.
+#[test]
+fn what_wakes_a_member_with_a_task_during_its_compaction_goes_once_after_it() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 1_000_000, error: String::new(), retry: member_types::TurnRetry::Never };
+    let mut app = App::offline(&["ann"]);
+    app.agents[0].harness = harness::Kind::OpenAi;
+    let mut t = String::new();
+    app.hub.add_task("parser", "robin", None, &["a test for tabs"], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "ann", &mut t)).unwrap();
+    let (wakes, said) = (std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
+    app.agents[0].run_on(Box::new(Wakes(wakes.clone(), said.clone())));
+    app.agents[0].works();
+    app.agents[0].context = TASK_COMPACT_AT;
+    app.agent_event(0, end());
+    assert_eq!(*said.lock().unwrap(), ["/compact"]);
+    assert!(app.agents[0].compacting);
+    // its job ends and a word comes while it compacts: both wait
+    app.agent_event(0, AgentEvent::JobEnded);
+    app.tell(0, 0, "bob says go".into());
+    assert_eq!((wakes.load(SeqCst), said.lock().unwrap().len(), app.agents[0].jobs_due), (0, 1, true));
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: TASK_COMPACT_AT, after: 0, summary: None });
+    app.agent_event(0, end());
+    {
+        let said = said.lock().unwrap();
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert_eq!(said[1].matches("bob says go").count(), 1, "{said:?}");
+        assert!(said[1].contains("\n- task 1 is yours: parser\n  - accept: a test for tabs"), "{said:?}");
+    }
+    // the turn that began takes the end; collab's wake after it is the
+    // last, and the summary is not compacted again
+    app.agent_event(0, end());
+    assert_eq!((wakes.load(SeqCst), app.agents[0].jobs_due), (1, false));
+    app.agent_event(0, end());
+    assert_eq!((wakes.load(SeqCst), said.lock().unwrap().len()), (1, 2));
+}
+
 /// A native member's job ends: idle, collab starts its turn for the end
 /// at once; working, at its turn's end (the end may come after the
 /// turn's last request); at the end of a turn the person stopped, not:
@@ -238,7 +280,7 @@ fn a_job_s_end_wakes_an_idle_member_or_waits_for_its_turn_s_end() {
     let mut app = App::offline(&["ann"]);
     app.agents[0].harness = harness::Kind::OpenAi;
     let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    app.agents[0].run_on(Box::new(Wakes(wakes.clone())));
+    app.agents[0].run_on(Box::new(Wakes(wakes.clone(), Default::default())));
     app.agents[0].status = Status::Idle;
     app.agent_event(0, AgentEvent::JobEnded);
     assert_eq!((wakes.load(SeqCst), app.agents[0].status == Status::Working, app.agents[0].jobs_due), (1, true, false));
@@ -273,7 +315,7 @@ fn a_job_s_end_held_by_a_pause_or_a_restart_wakes_its_member_as_the_wait_lifts()
     let mut app = App::offline(&["ann", "bob"]);
     app.agents[0].harness = harness::Kind::OpenAi;
     let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    app.agents[0].run_on(Box::new(Wakes(wakes.clone())));
+    app.agents[0].run_on(Box::new(Wakes(wakes.clone(), Default::default())));
     app.agents[0].status = Status::Idle;
     app.agents[1].status = Status::Idle;
     app.pause(true);

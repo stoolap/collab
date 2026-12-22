@@ -111,6 +111,13 @@ pub(crate) const COMPACT_AT: u64 = 100_000;
 /// often as at 100k for more saved.
 pub(super) const TURN_COMPACT_AT: u64 = 150_000;
 
+/// The context past which a member with a task under way is compacted at
+/// its turn's end. Not half a smaller window: there its program's own
+/// limit comes first, and its work goes on whole until then. A replay of
+/// five OpenAI writers' requests from 2026-12-19 to 2026-12-22 saved 12%
+/// of their input with 67 more compactions; 250k saved 7%.
+pub(super) const TASK_COMPACT_AT: u64 = 200_000;
+
 /// What Spend says for context histories collab does not compact automatically.
 pub(super) const NO_AUTO_COMPACT: &str = "collab does not auto-compact";
 
@@ -123,9 +130,10 @@ pub(crate) fn contexts_summary(charted: &[&Agent]) -> (String, bool) {
     let mut summary = "context at each turn's end".to_owned();
     if marked {
         summary.push_str(&format!(
-            "; a merge compacts past {}K, a turn with no task past {}K; each only {}K above the size after a compaction",
+            "; a merge compacts past {}K, a turn past {}K ({}K with a task); each only {}K above the size after a compaction",
             COMPACT_AT / 1000,
             TURN_COMPACT_AT / 1000,
+            TASK_COMPACT_AT / 1000,
             FLOOR_MARGIN / 1000
         ));
     }
