@@ -121,6 +121,7 @@ pub struct Hub {
     pub(crate) moves: Arc<super::move_lines::State>,
     pub(crate) personal_mcp: Arc<super::forward::State>,
     pub(crate) askpass: Arc<super::askpass::Askpass>,
+    pub(crate) pairing: super::pairing::Asks,
 }
 
 #[derive(Default)]
@@ -526,6 +527,7 @@ impl Hub {
             moves: Arc::default(),
             personal_mcp: Arc::default(),
             askpass: Arc::default(),
+            pairing: Default::default(),
         })
     }
 

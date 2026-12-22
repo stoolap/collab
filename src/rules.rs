@@ -65,6 +65,9 @@ pub const DEFAULT: &str = "\
 # their next call on. sed -i, perl -i and git stash pop collab refuses itself.
 ";
 
+/// Why a member gets no pairing code, from the hook, the shell or the socket.
+pub(crate) const PAIRING: &str = "Only the person can get a pairing code: it lets a browser act as them. Ask them to open the page.";
+
 /// The message of the first rule `tool`'s call with `input` breaks.
 pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<String> {
     let text = match (tool, input["command"].as_str()) {
@@ -425,6 +428,7 @@ fn ran(args: &[&str], depth: u32, placed: bool) -> Option<String> {
         "collab" if matches!(rest, ["mcp-server", "add" | "remove" | "enable" | "disable", ..]) => {
             return Some(mcp_settings_message());
         }
+        "collab" if matches!(rest, ["web", "remote", ..]) => return Some(PAIRING.into()),
         "collab" if matches!(rest, ["main-flow", _, ..]) => {
             return Some("Only the user can change the main flow. Ask them to run `collab main-flow` in their terminal.".into());
         }

@@ -208,6 +208,8 @@ pub(crate) enum Ev {
     Shell(String, bool, String),
     /// A program of the person's `$ command` asks for a password; the command.
     Askpass(crate::runtime::askpass::Question, String),
+    /// A program asks on the group's socket for its Web state or a code.
+    Pairing(crate::runtime::pairing::Ask),
     /// A member's failed turn is due to be retried: its name, and which
     /// try this is, so a turn that went on meanwhile is not retried.
     Retry(String, u32),

@@ -31,6 +31,9 @@ fn connect(paths: &Paths) -> io::Result<Stream> {
 /// to the running collab as `name`, the person, and returns its answer.
 /// `body` follows the command (a say's text, which may have line ends).
 pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<String> {
+    if member_pairs(cmd, std::env::var_os("COLLAB_MEMBER").is_some()) {
+        return Err(io::Error::other(crate::runtime::pairing::MEMBER));
+    }
     let mut sock = connect(paths)?;
     sock.write_all(crate::runtime::server::CLI)?;
     // a say's length for its arg: a named pipe cannot end the writing alone
@@ -38,6 +41,18 @@ pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::R
     sock.write_all(format!("{name} {cmd} {arg}\n").as_bytes())?;
     sock.write_all(body.as_bytes())?;
     read_answer(sock)
+}
+
+/// A member's shell asks for a pairing code. The server checks the process
+/// too: this also stops one that left collab's process tree.
+fn member_pairs(cmd: &str, member: bool) -> bool {
+    cmd == "pair" && member
+}
+
+#[test]
+fn only_a_member_s_pairing_is_refused() {
+    assert!(member_pairs("pair", true));
+    assert!(!member_pairs("pair", false) && !member_pairs("web", true) && !member_pairs("read", true));
 }
 
 fn read_answer(mut sock: Stream) -> io::Result<String> {

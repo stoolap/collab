@@ -223,6 +223,7 @@ impl App {
             Ev::AntigravityQuota(usage) => self.take_antigravity_quota(usage),
             // its card, unless it was dropped as the stream grew
             Ev::Askpass(question, command) => self.askpass_asked(question, command),
+            Ev::Pairing(ask) => self.pairing_asked(ask),
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
                 if let Some(pid) = id.strip_prefix("$ ").and_then(|pid| pid.parse().ok()) {

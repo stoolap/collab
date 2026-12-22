@@ -1,12 +1,16 @@
 //! Local controls for the shared browser screen. The transcript never owns an invite.
 
 use super::*;
+use crate::runtime::pairing::Ask;
 use crate::web::{AllowedOrigin, Assets, RestartGuard, RestartState, Server};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread::JoinHandle;
 
 pub(super) const PLAIN: &str =
     "To use a browser, close this session with /quit. Then run collab web serve in this directory. Your conversation continues there.";
+const REMOTE_PLAIN: &str = "This group runs in a terminal that cannot show it in a browser. Close it there with /quit, then run `collab web serve` in its folder. The conversation continues.";
+const REMOTE_DESKTOP: &str = "This project is open in Collab Desktop on its own machine, so no browser can connect to it.";
+const CODE_GIVEN: &str = "a program on this account got a pairing code for this group, as Collab Desktop does over SSH. The code works once, for 2 minutes.";
 const RECORDING: &str = "This session is being recorded (TERN_TSP_RECORD), so Collab does not show a pairing code.";
 pub(super) const UPDATE_FAILED: &str = "Browser page not updated";
 
@@ -18,6 +22,13 @@ pub(super) struct Link {
     /// The person's `--port`; a restart keeps the inherited listener instead.
     pub(super) port: Option<u16>,
     worker: Option<Build>,
+    /// The person asked for the page and no build has answered yet. A build
+    /// for `pairing` alone opens no browser and shows no window.
+    asked: bool,
+    /// A program on the group's socket waits for a code.
+    pairing: Option<Ask>,
+    /// It got one, and the person is not told yet.
+    code_given: bool,
     refresh_pending: bool,
     served_tree: Option<String>,
     tried_tree: Option<String>,
@@ -85,6 +96,47 @@ impl App {
             link.notice(Window::Note(error.to_string()));
         }
     }
+
+    /// A program asks on the group's socket. The page may need a build first:
+    /// then the code follows when that ends.
+    pub(super) fn pairing_asked(&mut self, ask: Ask) {
+        let why = match &mut self.commands.web {
+            _ if self.commands.local_files.is_some() => REMOTE_DESKTOP,
+            None => REMOTE_PLAIN,
+            Some(link) if link.recording => RECORDING,
+            Some(link) if ask.code => {
+                link.pairing = Some(ask);
+                if !link.give_code()
+                    && link.worker.is_none()
+                    && let Err(error) = link.build(&self.paths.data, self.tx.clone(), false)
+                {
+                    link.refuse_code(&error);
+                }
+                return self.tell_code_given();
+            }
+            Some(link) => {
+                let connected = link.server.as_ref().is_some_and(Server::connected);
+                let _ = ask.answer.send(Ok(serde_json::json!({ "web": true, "connected": connected }).to_string()));
+                return;
+            }
+        };
+        let _ = ask.answer.send(if ask.code { Err(why.into()) } else { Ok(serde_json::json!({ "web": false, "why": why }).to_string()) });
+    }
+
+    /// Tells the person, in the conversation and in the terminal of
+    /// `collab web serve`, that a program got a code. No member reads it.
+    pub(super) fn tell_code_given(&mut self) {
+        let Some(link) = self.commands.web.as_mut().filter(|link| link.code_given) else { return };
+        link.code_given = false;
+        let at = self.surface.clock(&chrono::Local::now().format("%H:%M").to_string());
+        let renew = if link.interrupt.is_some() {
+            println!("At {at}, {CODE_GIVEN}\nIf this was not you, press Enter: a new code cancels it.");
+            "press Enter in the terminal of `collab web serve`"
+        } else {
+            "type /web in Tern"
+        };
+        self.info(format!("At {at}, {CODE_GIVEN} If this was not you, {renew}: a new code cancels it."));
+    }
 }
 
 impl Link {
@@ -98,6 +150,9 @@ impl Link {
             allowed: None,
             port: None,
             worker: None,
+            asked: false,
+            pairing: None,
+            code_given: false,
             refresh_pending: false,
             served_tree: None,
             tried_tree: None,
@@ -146,6 +201,7 @@ impl Link {
         } else {
             self.build(data, wake, false)?;
         }
+        self.asked = true;
         self.notice(Window::Building);
         Ok(())
     }
@@ -177,12 +233,46 @@ impl Link {
     }
 
     pub(super) fn cancel(&mut self) {
+        self.asked = false;
+        self.stop_unwanted_build();
+        self.window = None;
+    }
+
+    /// The waiting program gets no code.
+    pub(super) fn stop_pairing(&mut self) {
+        self.pairing = None;
+        self.stop_unwanted_build();
+    }
+
+    fn stop_unwanted_build(&self) {
         if let Some(worker) = &self.worker
             && !worker.automatic
+            && !self.asked
+            && self.pairing.is_none()
         {
             worker.stop.store(true, Ordering::Relaxed);
         }
-        self.window = None;
+    }
+
+    /// Gives the waiting program its code once the page is served. It
+    /// replaces the person's own code, so the window with that one closes.
+    fn give_code(&mut self) -> bool {
+        let Some(server) = &self.server else { return false };
+        let Some(ask) = self.pairing.take() else { return false };
+        let answer = server.port().and_then(|port| Ok(serde_json::json!({ "code": server.pairing_code()?, "port": port }).to_string()));
+        let given = answer.is_ok();
+        if ask.answer.send(answer.map_err(|error| error.to_string())).is_ok() && given {
+            self.code_given = true;
+        }
+        if given && matches!(self.window, Some(Window::Invite { .. })) {
+            self.window = None;
+        }
+        true
+    }
+
+    /// Whether a program waited.
+    fn refuse_code(&mut self, error: &io::Error) -> bool {
+        self.pairing.take().map(|ask| ask.answer.send(Err(error.to_string()))).is_some()
     }
 
     pub(super) fn new_code(&mut self) -> io::Result<()> {
@@ -208,7 +298,14 @@ impl Link {
                 None => self.stdin_closed = true,
             }
         }
-        let updated = self.finish_build(Some(data), root);
+        let mut updated = Ok(false);
+        if self.worker.is_some() {
+            let asked = self.asked;
+            updated = self.finish_build(Some(data), root);
+            if self.worker.is_none() {
+                updated = self.build_ended(updated, asked, data, wake);
+            }
+        }
         if self.worker.is_none()
             && std::mem::take(&mut self.refresh_pending)
             && let Err(error) = self.build(data, wake.cloned(), true)
@@ -224,6 +321,27 @@ impl Link {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// Answers the program that waited for the build. `asked`: the person
+    /// waited too, so an error is also theirs.
+    fn build_ended(&mut self, mut updated: io::Result<bool>, asked: bool, data: &Path, wake: Option<&mpsc::Sender<Ev>>) -> io::Result<bool> {
+        if let Err(error) = &updated
+            && self.refuse_code(error)
+            && !asked
+        {
+            updated = Ok(true);
+        }
+        let given = self.give_code();
+        // A request that came while a stopped build was ending.
+        if (self.asked || self.pairing.is_some())
+            && let Err(error) = self.build(data, wake.cloned(), false)
+        {
+            self.asked = false;
+            self.refuse_code(&error);
+            return Err(error);
+        }
+        Ok(updated? || given)
     }
 
     fn finish_build(&mut self, data: Option<&Path>, root: &Path) -> io::Result<bool> {
@@ -260,6 +378,7 @@ impl Link {
                     }
                     return Ok(true);
                 }
+                let asked = std::mem::take(&mut self.asked);
                 // If the package cannot load, release the inherited listener too.
                 let restart = self.restart.take();
                 let Some(assets) = result.result? else {
@@ -282,6 +401,9 @@ impl Link {
                     return Ok(true);
                 } else {
                     self.server = Some(Server::start_with_origin(assets, Arc::new(self.inbox.clone()), data, root, self.allowed.clone(), self.port)?);
+                    if !asked {
+                        return Ok(true);
+                    }
                     if self.interrupt.is_none() && !self.recording {
                         open(self.server.as_ref().and_then(|server| server.port().ok()));
                     }
@@ -532,6 +654,161 @@ mod refresh_tests {
         assert!(!server.pairing_code_pending());
         assert!(link.warning.is_none() && link.window.is_none());
         assert_eq!(link.served_tree.as_deref(), Some("fixed"));
+    }
+
+    /// A build of the first page, ended or not.
+    fn first_build(result: Option<io::Result<Option<Assets>>>) -> (Build, mpsc::SyncSender<Built>) {
+        let (send, receive) = mpsc::sync_channel(1);
+        if let Some(result) = result {
+            send.send(Built { tree: None, result }).unwrap();
+        }
+        (Build { stop: Arc::new(AtomicBool::new(false)), result: receive, thread: std::thread::spawn(|| {}), automatic: false }, send)
+    }
+
+    fn app(server: bool) -> App {
+        let mut app = crate::app::tests::core_app();
+        app.tern = true;
+        let mut link = Link::new(false, None);
+        link.recording = false;
+        if server {
+            link.server = Some(Server::start(assets("page"), Arc::new(link.inbox.clone()), None, Path::new("/test")).unwrap());
+        }
+        app.commands.web = Some(link);
+        app
+    }
+
+    fn ask(app: &mut App, code: bool) -> Receiver<Result<String, String>> {
+        let (answer, answered) = mpsc::channel();
+        app.handle(Ev::Pairing(Ask { code, answer }));
+        answered
+    }
+
+    fn update(app: &mut App) {
+        let data = tempfile::tempdir().unwrap();
+        link(app).update(data.path(), Path::new("/test"), None).unwrap();
+        app.tell_code_given();
+    }
+
+    fn link(app: &mut App) -> &mut Link {
+        app.commands.web.as_mut().unwrap()
+    }
+
+    fn json(answered: &Receiver<Result<String, String>>) -> serde_json::Value {
+        serde_json::from_str(&answered.try_recv().unwrap().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn the_web_state_makes_no_code_and_starts_nothing() {
+        let mut app = app(false);
+        let state = ask(&mut app, false);
+        assert_eq!(json(&state), serde_json::json!({ "web": true, "connected": false }));
+        update(&mut app);
+        assert!(link(&mut app).worker.is_none() && !link(&mut app).listening());
+
+        link(&mut app).recording = true;
+        let state = json(&ask(&mut app, false));
+        assert!(state["web"] == false && state["why"].as_str().unwrap().contains("recorded"));
+        assert!(ask(&mut app, true).try_recv().unwrap().unwrap_err().contains("recorded"));
+        app.commands.web = None;
+        assert!(json(&ask(&mut app, false))["why"].as_str().unwrap().contains("collab web serve"));
+        assert!(ask(&mut app, true).try_recv().unwrap().is_err());
+        assert!(app.entries.is_empty());
+    }
+
+    #[test]
+    fn a_code_goes_to_the_program_alone_and_the_person_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("collab.log");
+        let log = crate::platform::log::Target::open(&file).unwrap();
+        let _log = log.enter();
+        crate::log!("a line");
+        let mut app = app(true);
+        link(&mut app).new_code().unwrap();
+        assert!(!json(&ask(&mut app, false))["connected"].as_bool().unwrap());
+        assert!(matches!(link(&mut app).window, Some(Window::Invite { .. })), "the state leaves the person's code");
+
+        let answered = ask(&mut app, true);
+        let answer = json(&answered);
+        let code = answer["code"].as_str().unwrap();
+        assert!(code.len() == 6 && code.bytes().all(|b| b.is_ascii_digit()));
+        let server = link(&mut app).server.as_ref().unwrap();
+        assert_eq!(answer["port"], server.port().unwrap());
+        assert!(server.pairing_code_pending());
+        assert!(link(&mut app).window.is_none(), "the person's code no longer works");
+
+        let [notice] = app.entries.as_slice() else { panic!("one notice") };
+        assert!(notice.text.starts_with("At ") && notice.text.contains(CODE_GIVEN), "{}", notice.text);
+        let mut kept = format!("{}{}{}", notice.text, notice.detail, std::fs::read_to_string(file).unwrap());
+        assert!(kept.contains("a line"));
+        // what the members read
+        let mut messages = Vec::new();
+        app.hub.read(|s| s.messages_before(i64::MAX, 100, &mut messages)).unwrap();
+        messages.iter().for_each(|m| kept.push_str(&m.body));
+        assert!(!kept.contains(code) && messages.iter().all(|m| !m.body.contains(CODE_GIVEN)));
+    }
+
+    #[test]
+    fn a_first_page_built_for_a_program_shows_the_person_no_code() {
+        let mut app = app(false);
+        link(&mut app).worker = Some(first_build(Some(Ok(Some(assets("page"))))).0);
+        let answered = ask(&mut app, true);
+        update(&mut app);
+        assert!(json(&answered)["code"].is_string());
+        assert!(link(&mut app).listening() && link(&mut app).window.is_none());
+
+        let mut app = self::app(false);
+        link(&mut app).worker = Some(first_build(Some(Err(io::Error::other("no page")))).0);
+        let answered = ask(&mut app, true);
+        update(&mut app);
+        assert_eq!(answered.try_recv().unwrap(), Err("no page".into()));
+        assert!(link(&mut app).window.is_none() && app.entries.is_empty());
+    }
+
+    #[test]
+    fn stop_ends_a_waiting_program_before_and_during_the_build() {
+        for command in ["/stop", "/stop @all"] {
+            // while a stopped build ends, before the program's own build starts
+            let mut app = app(false);
+            let (worker, _build) = first_build(Some(Ok(None)));
+            worker.stop.store(true, Ordering::Relaxed);
+            link(&mut app).worker = Some(worker);
+            let answered = ask(&mut app, true);
+            app.submit(command);
+            assert_eq!(answered.try_recv(), Err(TryRecvError::Disconnected));
+            update(&mut app);
+            assert!(link(&mut app).worker.is_none());
+
+            for person_waits in [false, true] {
+                let (worker, _build) = first_build(None);
+                let stopped = worker.stop.clone();
+                link(&mut app).worker = Some(worker);
+                link(&mut app).asked = person_waits;
+                // from the browser, which cannot cancel the person's own request
+                app.surface.browser = person_waits;
+                let answered = ask(&mut app, true);
+                update(&mut app);
+                assert_eq!(answered.try_recv(), Err(TryRecvError::Empty));
+                app.submit(command);
+                assert_eq!(answered.try_recv(), Err(TryRecvError::Disconnected));
+                assert_eq!(stopped.load(Ordering::Relaxed), !person_waits);
+            }
+        }
+    }
+
+    #[test]
+    fn a_newer_program_takes_the_place_of_a_waiting_one() {
+        let mut app = app(false);
+        let (worker, build) = first_build(None);
+        link(&mut app).worker = Some(worker);
+        let first = ask(&mut app, true);
+        let second = ask(&mut app, true);
+        assert_eq!(first.try_recv(), Err(TryRecvError::Disconnected));
+        build.send(Built { tree: None, result: Ok(Some(assets("page"))) }).unwrap();
+        update(&mut app);
+        assert!(json(&second)["code"].is_string());
+        let (answer, _) = mpsc::channel();
+        app.handle(Ev::Pairing(Ask { code: true, answer }));
+        assert_eq!(app.entries.len(), 1, "a code that nobody took needs no notice");
     }
 
     /// A restart reads `--port` again but serves the inherited listener on

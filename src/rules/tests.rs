@@ -2294,6 +2294,17 @@ fn mcp_settings_are_not_writable_from_a_member() {
 }
 
 #[test]
+fn a_member_cannot_ask_for_a_pairing_code_from_its_shell() {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("worktrees/bob");
+    let reason = |cmd: &str| refusal(temp.path(), Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for cmd in ["collab web remote", "~/.local/bin/collab web remote x", "sh -c 'cd / && collab web remote'", "nohup collab web remote &"] {
+        assert_eq!(reason(cmd).as_deref(), Some(PAIRING), "{cmd}");
+    }
+    assert!(reason("collab web --help").is_none());
+}
+
+#[test]
 fn repository_trust_records_are_hidden_from_member_tools() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();

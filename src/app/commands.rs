@@ -262,10 +262,12 @@ impl App {
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
                 if matches!(rest, "" | "@all")
-                    && !self.surface.browser
                     && let Some(link) = &mut self.commands.web
                 {
-                    link.cancel();
+                    link.stop_pairing();
+                    if !self.surface.browser {
+                        link.cancel();
+                    }
                 }
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
@@ -695,8 +697,11 @@ impl App {
     }
 
     pub(super) fn stop_named(&mut self, named: &[String]) {
-        if let Some(web) = &self.commands.web {
+        if let Some(web) = &mut self.commands.web {
             web.stop_attachment();
+            if named.iter().any(|n| n == "all") {
+                web.stop_pairing();
+            }
         }
         if let Some(local) = &self.commands.local_files {
             local.file_event(FileEvent::Cancel);

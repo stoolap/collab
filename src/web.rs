@@ -203,13 +203,19 @@ impl Server {
         Ok(self.listener.local_addr()?.port())
     }
 
-    /// Show the result only on the local person's screen, never in a TSP recording.
+    /// Show the result only on the local person's screen, or give it to their
+    /// program that asked on the group's socket. Never put it in a TSP recording.
     pub fn pairing_code(&self) -> io::Result<String> {
         let mut state = self.shared.lock();
         if state.stopped || state.ending.is_some() {
             return Err(io::ErrorKind::NotConnected.into());
         }
         state.auth.issue(Instant::now())
+    }
+
+    /// Whether a paired page is open: a new pairing takes its place.
+    pub fn connected(&self) -> bool {
+        self.shared.lock().active.is_some()
     }
 
     /// True while the most recently issued code can still be accepted.

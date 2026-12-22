@@ -735,6 +735,15 @@ remove `collab:antigravity:run_command` from the group's `allowed` file.
 In `auto` or `acceptEdits`, an Antigravity member edits files in its own
 worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
+A pairing code lets a browser act as you, so collab gives none to a member.
+On the group's local socket, collab refuses a code to every process that
+it started, and it refuses `collab web remote` in a member's shell. Two
+cases are not covered, because members run as your own user: a process
+that left collab's process tree, and a member that uses `ssh` to sign in
+to its own machine. Each code given on the socket leaves a notice with its
+time in your conversation. If you did not ask for it, get a new code: it
+cancels one that is not used yet. On Windows, collab cannot tell which
+process asks, so the socket gives no code there.
 The protected files in the data directory are `check`, `check-timeout`,
 `build-dir`, `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
 one-time approval to edit one of these files with Edit or Write. The

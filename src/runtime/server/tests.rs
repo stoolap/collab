@@ -409,6 +409,63 @@ fn cli_say_bounds_the_body_with_or_without_a_byte_count() {
     }
 }
 
+fn pairing_send(sock: &Path, cmd: &str) -> Stream {
+    let mut stream = ipc::connect(sock).unwrap();
+    ipc::read_timeout(&stream, Some(Duration::from_secs(5))).unwrap();
+    writeln!(stream, "collab-cli alice {cmd} ").unwrap();
+    stream
+}
+
+fn pairing_answer(mut stream: Stream) -> String {
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+/// Not a test: the member's program of the next one.
+#[test]
+#[ignore = "started by a_program_that_collab_started_gets_no_code"]
+fn pairing_member_program() {
+    let sock = std::env::var_os("COLLAB_PAIRING_TEST_SOCKET").unwrap();
+    println!("{}", pairing_answer(pairing_send(Path::new(&sock), "pair")));
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_program_that_collab_started_gets_no_code() {
+    use crate::runtime::pairing::MEMBER;
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let (hub, server) = start(&paths).unwrap();
+    let requests = hub.pairing.listen();
+    // a shell between them, as a member's command has
+    let member = std::process::Command::new("sh")
+        .args(["-c", "\"$0\" --exact runtime::server::tests::pairing_member_program --ignored --nocapture; :"])
+        .arg(std::env::current_exe().unwrap())
+        .env("COLLAB_PAIRING_TEST_SOCKET", &paths.sock)
+        .output()
+        .unwrap();
+    let out = String::from_utf8_lossy(&member.stdout);
+    assert!(out.contains(&format!("error: {MEMBER}")), "{out}");
+    assert!(requests.try_recv().is_err(), "the screen is not asked");
+
+    // this process is not below the group's: a program of the person
+    for (cmd, code) in [("pair", true), ("web", false)] {
+        let asked = pairing_send(&paths.sock, cmd);
+        let request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(request.code, code);
+        request.answer.send(Ok(cmd.into())).unwrap();
+        assert_eq!(pairing_answer(asked), cmd);
+    }
+
+    // the group's end does not wait for a request that has no answer
+    let _waiting = pairing_send(&paths.sock, "pair");
+    let _request = requests.recv_timeout(Duration::from_secs(5)).unwrap();
+    let (closed, done) = mpsc::channel();
+    thread::spawn(move || closed.send(server.close().is_ok()));
+    assert!(done.recv_timeout(Duration::from_secs(5)).unwrap());
+}
+
 #[test]
 fn shutdown_drains_a_write_without_waiting_for_an_idle_client() {
     let dir = tempfile::tempdir().unwrap();

@@ -152,9 +152,11 @@ fn a_paired_https_tab_can_read_files_with_its_origin_and_token() {
     let (server, inbox) = https_server(root.path());
     let port = server.port().unwrap();
     let mut tab = Client::connect_at(port, HTTPS_HOST, HTTPS_ORIGIN);
+    assert!(!server.connected(), "an open page is not paired yet");
     let (token, _) = files_access(&mut tab, &server);
     tab.send(BINARY, FIRST);
     let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert!(server.connected());
     let get = |port, host, origin: &str| {
         let body = br#"{"path":"notes.txt"}"#;
         let rest = format!("X-Collab-Files: {token}\r\nContent-Length: {}\r\n", body.len());

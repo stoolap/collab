@@ -1032,11 +1032,16 @@ impl App {
                     break;
                 }
                 match link.update(&self.paths.data, &self.paths.root, self.tx.as_ref()) {
-                    Ok(changed) => skip &= !changed,
+                    Ok(false) => {}
+                    Ok(true) => {
+                        skip = false;
+                        self.tell_code_given();
+                    }
                     Err(error) if tern.is_none() && !link.listening() => return Err(error),
                     Err(error) => {
                         link.notice(crate::app::browser_link::Window::Note(error.to_string()));
                         skip = false;
+                        self.tell_code_given();
                     }
                 }
             }

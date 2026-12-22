@@ -107,14 +107,14 @@ pub fn caller_of(pid: u32) -> Option<Caller> {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::fs::MetadataExt;
-        let (_, parent) = linux_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)?;
+        let parent = parent_of(pid)?;
         let dir = std::path::PathBuf::from(format!("/proc/{parent}"));
         let (name, _) = linux_stat(&std::fs::read(dir.join("stat")).ok()?)?;
         Some(Caller { name, root: std::fs::metadata(&dir).ok()?.uid() == 0 })
     }
     #[cfg(target_os = "macos")]
     {
-        let parent = short_info(pid)?.parent;
+        let parent = parent_of(pid)?;
         let info = short_info(parent)?;
         let name = info.name.split(|&b| b == 0).next().unwrap_or_default();
         Some(Caller { name: String::from_utf8_lossy(name).into_owned(), root: info.uid == 0 })
@@ -253,14 +253,35 @@ fn exit_now(code: i32) -> ! {
 }
 
 /// Whether collab started `pid`, or a process it started did: a member, its
-/// shell or a check. False where collab cannot list its processes.
-pub fn is_own_descendant(pid: u32) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    return exit_descendants().contains(&(pid as i32));
+/// shell or a check. None when the system does not name every parent up to
+/// collab or to the first process.
+pub fn own_descendant(pid: u32) -> Option<bool> {
+    descends(pid, std::process::id(), parent_of)
+}
+
+fn descends(mut pid: u32, from: u32, parent: impl Fn(u32) -> Option<u32>) -> Option<bool> {
+    // The bound ends a loop that a reused pid can make during the walk.
+    for _ in 0..1024 {
+        pid = parent(pid)?;
+        if pid == from {
+            return Some(true);
+        }
+        if pid <= 1 {
+            return Some(false);
+        }
+    }
+    None
+}
+
+fn parent_of(pid: u32) -> Option<u32> {
+    #[cfg(target_os = "linux")]
+    return linux_stat(&std::fs::read(format!("/proc/{pid}/stat")).ok()?)?.1.try_into().ok();
+    #[cfg(target_os = "macos")]
+    return Some(short_info(pid)?.parent);
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let _ = pid;
-        false
+        None
     }
 }
 
@@ -663,6 +684,26 @@ pub(super) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader};
     use std::thread;
+
+    #[test]
+    fn a_parent_that_the_system_does_not_name_leaves_the_caller_unknown() {
+        // 40 → 30 → 20 → 10 → 1; the parent of 50 cannot be read, and 60 and 61 are a loop
+        let parent = |pid| match pid {
+            40 => Some(30),
+            30 => Some(20),
+            20 => Some(10),
+            10 => Some(1),
+            45 => Some(50),
+            60 => Some(61),
+            61 => Some(60),
+            _ => None,
+        };
+        assert_eq!(descends(40, 20, parent), Some(true));
+        assert_eq!(descends(40, 99, parent), Some(false));
+        for unknown in [45, 50, 60] {
+            assert_eq!(descends(unknown, 20, parent), None);
+        }
+    }
 
     /// Whether what `start` starts can open the terminal, as sudo does.
     fn opens_terminal(start: impl FnOnce(&mut Command) -> Child) -> String {

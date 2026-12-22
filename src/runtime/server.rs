@@ -901,13 +901,23 @@ fn serve_btw(
 fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut it = cmd.splitn(3, ' ');
     let (name, cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+    if matches!(cmd, "web" | "pair") {
+        // The screen answers and no DB work waits here, so take no admission.
+        let code = cmd == "pair";
+        let own = || ipc::peer_pid(&stream).and_then(crate::platform::proc::own_descendant);
+        let refused = code.then(|| super::pairing::refused(own())).flatten();
+        return match refused.map_or_else(|| hub.pairing.ask(code, || hub.is_stopping()), |why| Err(why.into())) {
+            Ok(answer) => stream.write_all(answer.as_bytes()),
+            Err(why) => write!(stream, "error: {why}"),
+        };
+    }
     let person = hub.person().unwrap_or_else(|| name.to_owned());
     let mut out = String::new();
     let mut body = String::new();
     // a say speaks as the person: one from a process collab started is a
     // member's, which posts with its own tool. Where the kernel does not
     // name the process, the client's own check stays the only one
-    let from_member = cmd == "say" && ipc::peer_pid(&stream).is_some_and(crate::platform::proc::is_own_descendant);
+    let from_member = cmd == "say" && ipc::peer_pid(&stream).and_then(crate::platform::proc::own_descendant) == Some(true);
     if cmd == "say" {
         // Read outside admission. An incomplete body must not hold the DB open.
         // Read it before a refusal too: a close with unread bytes resets the
