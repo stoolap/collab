@@ -310,6 +310,7 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
         "start-actions",
         "!document.getElementById('quit-collab').hidden && document.getElementById('app-version').textContent.startsWith('v') && document.querySelector('.stop-project')",
     );
+    fits_every_width(&start);
     let pending = "document.querySelector('.project-status')?.textContent === '2 waiting' && [...document.querySelectorAll('.project-path')].some(path => path.textContent.startsWith('~/'))";
     let target = running.clone();
     app.run_on_main_thread(move || {
@@ -360,6 +361,37 @@ fn check_start_screen(app: &tauri::AppHandle, running: &WebviewWindow, dir: &Pat
     start.eval(format!("({new_row}).querySelector('.stop-project').click(); document.querySelector('#stop-dialog button[value=stop]').click()")).unwrap();
     until(|| app.get_webview_window("project-2").is_none());
     assert!(transport::workspace(running).unwrap().lifecycle.is_running());
+}
+
+/// No button is cut and nothing scrolls sideways, from the narrowest window to the default one.
+fn fits_every_width(start: &WebviewWindow) {
+    const NARROWEST: u32 = 390;
+    let size = start.inner_size().unwrap();
+    // The first width is below the minimum, so the window stops at it.
+    for (asked, width) in [(100, NARROWEST), (420, 420), (486, 486), (700, 700), (1000, 1000)] {
+        start.set_size(tauri::PhysicalSize::new(asked, size.height)).unwrap();
+        // One more action must fit too.
+        for (more, dialog) in [(false, ""), (true, ""), (true, "address-dialog"), (true, "stop-dialog")] {
+            start
+                .eval(format!(
+                    "document.getElementById('one-more')?.remove();
+                     if ({more}) document.getElementById('open-address').insertAdjacentHTML('afterend', '<button id=one-more class=open-folder>Connect to a server…</button>');
+                     document.querySelector('dialog[open]')?.close();
+                     document.getElementById('{dialog}')?.showModal()"
+                ))
+                .unwrap();
+            let fits = format!(
+                "innerWidth === {width} && !!document.getElementById('one-more') === {more} && (document.querySelector('dialog[open]')?.id ?? '') === '{dialog}'
+                 && document.documentElement.scrollWidth <= innerWidth
+                 && [...document.querySelectorAll('dialog[open]')].every(open => open.scrollWidth <= open.clientWidth)
+                 && [...document.querySelectorAll('button')].map(button => button.getBoundingClientRect()).every(box => box.left >= 0 && box.right <= innerWidth)
+                 && [...document.querySelectorAll('.projects-intro button')].every(button => button.scrollWidth <= button.clientWidth)"
+            );
+            page_shows(start, &format!("fits-{width}-{more}-{dialog}"), &fits);
+        }
+    }
+    start.eval("document.querySelector('dialog[open]')?.close(); document.getElementById('one-more').remove()").unwrap();
+    start.set_size(size).unwrap();
 }
 
 fn rejected(paths: &Paths) {

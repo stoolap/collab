@@ -78,7 +78,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                 window.eval(format!("window.shellChecks.push({CENTERED}); document.documentElement.dataset.windowControls = 'left';")).unwrap();
                 page_shows(&window, "shell-centered", &format!("window.shellChecks?.every(Boolean) && {CENTERED}"));
 
-                window.set_size(tauri::PhysicalSize::new(320, 250)).unwrap();
+                window.set_size(tauri::PhysicalSize::new(390, 250)).unwrap();
                 window.eval("document.getElementById('connection-message').textContent = 'UnbrokenError'.repeat(25)").unwrap();
                 page_shows(
                     &window,
@@ -86,7 +86,7 @@ fn the_shell_centers_status_and_wraps_long_errors() {
                     r#"(() => {
                     const message = document.getElementById('connection-message');
                     const root = document.documentElement;
-                    if (innerWidth > 320 || innerHeight > 250 || root.scrollWidth > root.clientWidth) return false;
+                    if (innerWidth > 390 || innerHeight > 250 || root.scrollWidth > root.clientWidth) return false;
                     message.scrollIntoView({block: 'end'});
                     const box = message.getBoundingClientRect();
                     return box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= root.clientWidth;
