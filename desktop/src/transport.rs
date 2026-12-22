@@ -24,6 +24,21 @@ pub(crate) struct Workspace {
     recent: Option<Arc<RecentPage>>,
 }
 
+impl Workspace {
+    /// Drop the page's channels. A dropped channel calls its webview. On macOS the
+    /// app panics if the last owner drops it while Tauri removes the window.
+    fn end_page(&self) {
+        {
+            let mut current = self.transport.lock();
+            current.retire();
+            current.page_ends = PageEnds::default();
+        }
+        if let Some(recent) = &self.recent {
+            let _ended = std::mem::take(&mut *recent.updates());
+        }
+    }
+}
+
 #[derive(Default)]
 struct RecentPage {
     rows: Mutex<recent::Snapshot>,
@@ -563,7 +578,7 @@ pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
             if matches!(event, WindowEvent::Destroyed) {
                 let workspace = window.state::<Windows>().0.write().unwrap_or_else(PoisonError::into_inner).remove(window.label());
                 if let Some(workspace) = workspace {
-                    workspace.transport.lock().retire();
+                    workspace.end_page();
                 }
             }
         })
@@ -626,14 +641,7 @@ fn window_for(app: &impl Manager<Wry>, label: &str, lifecycle: Lifecycle, recent
         .on_new_window(|_, _| NewWindowResponse::Deny)
         .on_page_load(move |_window, payload| {
             if payload.event() == PageLoadEvent::Started {
-                {
-                    let mut current = workspace.transport.lock();
-                    current.retire();
-                    current.page_ends = PageEnds::default();
-                }
-                if let Some(recent) = &workspace.recent {
-                    *recent.updates() = RecentUpdates::default();
-                }
+                workspace.end_page();
                 #[cfg(target_os = "macos")]
                 if matches!(payload.url().path(), "/shell.html" | "/live.html" | "/projects.html") {
                     crate::caption::page_started(&_window);
@@ -670,6 +678,27 @@ mod tests {
         assert!(current.page_ended(1).is_none());
         assert!(current.frame_channel(1).is_none());
         assert!(current.frame_channel(2).is_some());
+    }
+
+    #[test]
+    fn an_ended_page_drops_its_channels_while_the_window_still_owns_the_workspace() {
+        fn channel<T>(open: &Arc<()>) -> Channel<T> {
+            let open = open.clone();
+            Channel::new(move |_| {
+                let _open = &open;
+                Ok(())
+            })
+        }
+        let open = Arc::new(());
+        let recent = RecentPage { updates: Mutex::new(RecentUpdates { channel: Some(channel(&open)), pending: true }), ..RecentPage::default() };
+        let workspace = Arc::new(Workspace { lifecycle: Lifecycle::default(), transport: Arc::default(), recent: Some(Arc::new(recent)) });
+        let page = RemotePage { channel: channel(&open), stopped: channel(&open), attached: true, credited: 0, sent: 0, deadline: None };
+        workspace.transport.lock().remote = Some(page);
+        assert_eq!(Arc::strong_count(&open), 4);
+        let window = workspace.clone();
+        workspace.end_page();
+        assert_eq!(Arc::strong_count(&open), 1);
+        drop(window);
     }
 
     #[test]
