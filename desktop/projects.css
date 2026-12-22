@@ -67,10 +67,20 @@ body:has(.projects) {
   list-style: none;
   border: var(--theme-panel-divider);
   border-radius: var(--theme-radius-card);
+  background: var(--theme-panel);
   overflow: hidden;
 }
 #project-rows li + li { border-top: var(--theme-panel-divider); }
-#project-rows li { display: flex; align-items: center; background: var(--theme-panel); }
+#project-rows li { display: flex; align-items: center; }
+#project-rows li:has(> button.project-row):hover { background: var(--theme-hover-fill); }
+/* The focus ring follows the card's inner corners, which would cut a square one. */
+#project-rows {
+  --row-corner: calc(var(--theme-radius-card) - 1px);
+  li:first-child > .project-row { border-start-start-radius: var(--row-corner); }
+  li:first-child > .project-row:last-child { border-start-end-radius: var(--row-corner); }
+  li:last-child > .project-row { border-end-start-radius: var(--row-corner); }
+  li:last-child > .project-row:last-child { border-end-end-radius: var(--row-corner); }
+}
 .project-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -78,12 +88,12 @@ body:has(.projects) {
   gap: var(--theme-space-12);
   width: 100%;
   padding: var(--theme-space-10) var(--theme-space-14);
-  background: var(--theme-panel);
+  background: none;
   color: inherit;
+  cursor: default;
   text-align: start;
   border: 0;
 }
-button.project-row:hover:not(:disabled) { background: var(--theme-inline-code-fill); }
 .project-tile {
   display: grid;
   place-items: center;
@@ -123,6 +133,7 @@ button.project-row:hover:not(:disabled) { background: var(--theme-inline-code-fi
 }
 #quit-collab, #stop-dialog button, .projects :is(.remove-project, .stop-project) { color: var(--theme-text); background: var(--theme-inline-code-fill); }
 .projects :is(.remove-project, .stop-project) { padding: var(--theme-space-3) var(--theme-space-8); }
+.projects :is(.remove-project, .stop-project):hover { background-image: linear-gradient(var(--theme-hover-fill), var(--theme-hover-fill)); }
 .stop-project { margin-inline-end: var(--theme-space-14); }
 .project-arrow { color: var(--theme-muted); }
 #stop-dialog {
