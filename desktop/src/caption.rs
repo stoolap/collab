@@ -7,10 +7,14 @@ use objc2_app_kit::{NSToolbar, NSWindow, NSWindowToolbarStyle};
 use objc2_foundation::ns_string;
 use tauri::{WebviewWindow, WindowEvent};
 
+fn native_window(window: &WebviewWindow, _main: MainThreadMarker) -> tauri::Result<&NSWindow> {
+    // The WebviewWindow owns this NSWindow. Borrow it only on the main thread.
+    Ok(unsafe { &*window.ns_window()?.cast::<NSWindow>() })
+}
+
 pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let main = MainThreadMarker::new().ok_or_else(|| tauri::Error::Anyhow(std::io::Error::other("The caption requires the main thread").into()))?;
-    // The Tauri window owns this NSWindow, and setup runs on the main thread.
-    let native = unsafe { &*window.ns_window()?.cast::<NSWindow>() };
+    let native = native_window(window, main)?;
     let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(main), ns_string!("caption"));
     native.setToolbar(Some(&toolbar));
     native.setToolbarStyle(NSWindowToolbarStyle::Unified);
@@ -22,6 +26,13 @@ pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
             && let Ok(fullscreen) = view.is_fullscreen()
             && last.replace(Some(fullscreen)) != Some(fullscreen)
         {
+            // The unified toolbar covers the full-size web view in fullscreen.
+            if let Some(main) = MainThreadMarker::new()
+                && let Ok(native) = native_window(&view, main)
+                && let Some(toolbar) = native.toolbar()
+            {
+                toolbar.setVisible(!fullscreen);
+            }
             let _ = view.eval(script(fullscreen));
         }
     });
