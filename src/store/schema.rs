@@ -60,7 +60,7 @@ pub(super) const SCHEMA: &[&str] = &[
     // the same call delivered again is answered, not run again; a command's group (pgid, its leader's start) once it runs;
     // is_error: what the tool answered was an error (done is not success)
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
-     status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER, job_end TEXT)",
+     status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
     // the person's MCP tools collab's own server lists to a member's
     // conversation (a JSON array), fixed at its first list; notes: on
@@ -114,10 +114,93 @@ pub(super) const SCHEMA: &[&str] = &[
      tool TEXT NOT NULL, rule TEXT NOT NULL, reason TEXT NOT NULL, sample TEXT, file TEXT NOT NULL UNIQUE)",
 ];
 
+/// The columns added after their table's first version.
+const LATER: &[&str] = &[
+    "ALTER TABLE task_waits ADD COLUMN hold_after_reply BOOLEAN",
+    "ALTER TABLE task_waits ADD COLUMN reply INTEGER",
+    // the member that reviews a finished task, the task a subtask is
+    // part of, the commit a task was done at and, in agents, the commit
+    // of a member's branch last approved
+    "ALTER TABLE tasks ADD COLUMN reviewer TEXT",
+    "ALTER TABLE tasks ADD COLUMN parent INTEGER",
+    "ALTER TABLE tasks ADD COLUMN done_at TEXT",
+    "ALTER TABLE tasks ADD COLUMN report_seq INTEGER",
+    "ALTER TABLE tasks ADD COLUMN plan_delegate_through INTEGER",
+    "ALTER TABLE report_state ADD COLUMN message_through INTEGER",
+    "ALTER TABLE agents ADD COLUMN approved TEXT",
+    // a task's acceptance criteria, one per line
+    "ALTER TABLE tasks ADD COLUMN accept TEXT",
+    // reviewer commands that an author cannot remove; NULL predates edits
+    "ALTER TABLE tasks ADD COLUMN review_accept TEXT",
+    // a message the person keeps as a standing decision
+    "ALTER TABLE messages ADD COLUMN kept BOOLEAN",
+    // what its last owner left for the next one
+    "ALTER TABLE tasks ADD COLUMN handoff TEXT",
+    // what a notice of collab's is about, read as fields, not from its text
+    "ALTER TABLE messages ADD COLUMN actor TEXT",
+    "ALTER TABLE messages ADD COLUMN task INTEGER",
+    "ALTER TABLE messages ADD COLUMN sha TEXT",
+    "ALTER TABLE messages ADD COLUMN step TEXT",
+    "ALTER TABLE messages ADD COLUMN whom TEXT",
+    // the pull request a task was done as
+    "ALTER TABLE tasks ADD COLUMN pr INTEGER",
+    // when a scheduled task comes on the board, in unix seconds
+    "ALTER TABLE tasks ADD COLUMN due INTEGER",
+    // what a turn's requests used, as AgentEvent::Used says
+    "ALTER TABLE turns ADD COLUMN requests INTEGER",
+    "ALTER TABLE turns ADD COLUMN input INTEGER",
+    "ALTER TABLE turns ADD COLUMN cached INTEGER",
+    "ALTER TABLE turns ADD COLUMN output INTEGER",
+    // an OpenAI session's tools' JSON, kept with its instructions; none: a session from before, sent the tools of then
+    "ALTER TABLE openai_prompts ADD COLUMN tools TEXT",
+    "ALTER TABLE calls ADD COLUMN job_end TEXT",
+    // a task done with no commit: nothing of it merges
+    "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
+    "ALTER TABLE tasks ADD COLUMN delivery INTEGER",
+    "ALTER TABLE tasks ADD COLUMN check_sha TEXT",
+    "ALTER TABLE tasks ADD COLUMN check_commands TEXT",
+    "ALTER TABLE tasks ADD COLUMN check_passed BOOLEAN",
+    // The group has already been told about this opening of the task.
+    "ALTER TABLE tasks ADD COLUMN idle_wake INTEGER",
+    // NULL identifies an older request made with a ChatGPT plan.
+    "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
+    "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
+    // The service refused an MCP definition in this conversation.
+    "ALTER TABLE openai_prompts ADD COLUMN mcp_refused BOOLEAN",
+    // what a Claude member spent on the API in all, as its turn ended;
+    // NULL for another member and a turn from before
+    "ALTER TABLE turns ADD COLUMN api FLOAT",
+    // which platform ran the turn; NULL for turns recorded before this column
+    "ALTER TABLE turns ADD COLUMN provider TEXT",
+    // the active harness's verified cumulative USD; NULL without a report
+    "ALTER TABLE turns ADD COLUMN reported_usd FLOAT",
+    // cumulative tokens recorded on Antigravity turns for Spend; NULL when none
+    "ALTER TABLE agents ADD COLUMN antigravity_input INTEGER",
+    "ALTER TABLE agents ADD COLUMN antigravity_cached INTEGER",
+    "ALTER TABLE agents ADD COLUMN antigravity_output INTEGER",
+    // the directory proved by Antigravity's startup hook; NULL cannot resume
+    "ALTER TABLE sessions ADD COLUMN cwd TEXT",
+    // an older writer can change session without clearing cwd
+    "ALTER TABLE sessions ADD COLUMN cwd_session TEXT",
+];
+
+/// A statement of `SCHEMA`, a table's with its columns of `LATER` too: a
+/// new table takes them at once, in the order an older one got them. Each
+/// ALTER is a synced write, 4 ms on a Mac.
+fn with_later(sql: &str) -> String {
+    let mut sql = sql.to_owned();
+    let Some(table) = sql.strip_prefix("CREATE TABLE IF NOT EXISTS ").and_then(|s| s.split(' ').next()) else { return sql };
+    let add = format!("ALTER TABLE {table} ADD COLUMN ");
+    for column in LATER.iter().filter_map(|s| s.strip_prefix(add.as_str())) {
+        sql.insert_str(sql.len() - 1, &format!(", {column}"));
+    }
+    sql
+}
+
 /// Creates the tables and indexes if they are missing.
 pub fn init_schema(db: &Database) -> Result<()> {
     for sql in SCHEMA {
-        db.execute(sql, ())?;
+        db.execute(&with_later(sql), ())?;
     }
     // A pending warning per conversation and tool (or ACP call fingerprint),
     // found without searching the call journal; added after 0.5.1. The
@@ -138,74 +221,7 @@ pub fn init_schema(db: &Database) -> Result<()> {
         let _ = tx.execute("ROLLBACK", ());
     }
     made?;
-    // added later: the member that reviews a finished task, the task a
-    // subtask is part of, the commit a task was done at and the commit of
-    // a member's branch last approved
-    for sql in [
-        "ALTER TABLE task_waits ADD COLUMN hold_after_reply BOOLEAN",
-        "ALTER TABLE task_waits ADD COLUMN reply INTEGER",
-        "ALTER TABLE tasks ADD COLUMN reviewer TEXT",
-        "ALTER TABLE tasks ADD COLUMN parent INTEGER",
-        "ALTER TABLE tasks ADD COLUMN done_at TEXT",
-        "ALTER TABLE tasks ADD COLUMN report_seq INTEGER",
-        "ALTER TABLE tasks ADD COLUMN plan_delegate_through INTEGER",
-        "ALTER TABLE report_state ADD COLUMN message_through INTEGER",
-        "ALTER TABLE agents ADD COLUMN approved TEXT",
-        // a task's acceptance criteria, one per line
-        "ALTER TABLE tasks ADD COLUMN accept TEXT",
-        // reviewer commands that an author cannot remove; NULL predates edits
-        "ALTER TABLE tasks ADD COLUMN review_accept TEXT",
-        // a message the person keeps as a standing decision
-        "ALTER TABLE messages ADD COLUMN kept BOOLEAN",
-        // what its last owner left for the next one
-        "ALTER TABLE tasks ADD COLUMN handoff TEXT",
-        // what a notice of collab's is about, read as fields, not from its text
-        "ALTER TABLE messages ADD COLUMN actor TEXT",
-        "ALTER TABLE messages ADD COLUMN task INTEGER",
-        "ALTER TABLE messages ADD COLUMN sha TEXT",
-        "ALTER TABLE messages ADD COLUMN step TEXT",
-        "ALTER TABLE messages ADD COLUMN whom TEXT",
-        // the pull request a task was done as
-        "ALTER TABLE tasks ADD COLUMN pr INTEGER",
-        // when a scheduled task comes on the board, in unix seconds
-        "ALTER TABLE tasks ADD COLUMN due INTEGER",
-        // what a turn's requests used, as AgentEvent::Used says
-        "ALTER TABLE turns ADD COLUMN requests INTEGER",
-        "ALTER TABLE turns ADD COLUMN input INTEGER",
-        "ALTER TABLE turns ADD COLUMN cached INTEGER",
-        "ALTER TABLE turns ADD COLUMN output INTEGER",
-        // an OpenAI session's tools' JSON, kept with its instructions; none: a session from before, sent the tools of then
-        "ALTER TABLE openai_prompts ADD COLUMN tools TEXT",
-        "ALTER TABLE calls ADD COLUMN job_end TEXT",
-        // a task done with no commit: nothing of it merges
-        "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
-        "ALTER TABLE tasks ADD COLUMN delivery INTEGER",
-        "ALTER TABLE tasks ADD COLUMN check_sha TEXT",
-        "ALTER TABLE tasks ADD COLUMN check_commands TEXT",
-        "ALTER TABLE tasks ADD COLUMN check_passed BOOLEAN",
-        // The group has already been told about this opening of the task.
-        "ALTER TABLE tasks ADD COLUMN idle_wake INTEGER",
-        // NULL identifies an older request made with a ChatGPT plan.
-        "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
-        "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
-        // The service refused an MCP definition in this conversation.
-        "ALTER TABLE openai_prompts ADD COLUMN mcp_refused BOOLEAN",
-        // what a Claude member spent on the API in all, as its turn ended;
-        // NULL for another member and a turn from before
-        "ALTER TABLE turns ADD COLUMN api FLOAT",
-        // which platform ran the turn; NULL for turns recorded before this column
-        "ALTER TABLE turns ADD COLUMN provider TEXT",
-        // the active harness's verified cumulative USD; NULL without a report
-        "ALTER TABLE turns ADD COLUMN reported_usd FLOAT",
-        // cumulative tokens recorded on Antigravity turns for Spend; NULL when none
-        "ALTER TABLE agents ADD COLUMN antigravity_input INTEGER",
-        "ALTER TABLE agents ADD COLUMN antigravity_cached INTEGER",
-        "ALTER TABLE agents ADD COLUMN antigravity_output INTEGER",
-        // the directory proved by Antigravity's startup hook; NULL cannot resume
-        "ALTER TABLE sessions ADD COLUMN cwd TEXT",
-        // an older writer can change session without clearing cwd
-        "ALTER TABLE sessions ADD COLUMN cwd_session TEXT",
-    ] {
+    for sql in LATER {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
             Err(e) => return Err(e),

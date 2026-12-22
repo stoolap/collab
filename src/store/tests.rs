@@ -62,6 +62,48 @@ fn a_known_member_joins_while_another_session_writes_its_row() {
     assert_eq!(next.join("ann").unwrap().0, id);
 }
 
+/// Each table's statement, columns in order, and its indexes.
+fn schema_of(db: &Database) -> Vec<String> {
+    let rows = |sql: String| -> Vec<String> {
+        let mut rows = db.query(&sql, ()).unwrap();
+        let mut all = Vec::new();
+        while rows.advance() {
+            all.push(format!("{:?}", rows.current_row()));
+        }
+        all.sort();
+        all
+    };
+    table_rows(db).unwrap().into_iter().flat_map(|(t, _)| [rows(format!("SHOW CREATE TABLE {t}")), rows(format!("SHOW INDEXES FROM {t}"))].concat()).collect()
+}
+
+/// The schema of a database that got its later columns one by one.
+fn migrated() -> Vec<String> {
+    let old = Database::open_in_memory().unwrap();
+    for sql in SCHEMA {
+        old.execute(sql, ()).unwrap();
+    }
+    init_schema(&old).unwrap();
+    schema_of(&old)
+}
+
+/// The later columns are in a new table from the start, as a migration
+/// leaves them: the same names, types and order, and the same indexes.
+#[test]
+fn a_new_database_equals_a_migrated_one() {
+    let want = migrated();
+    assert!(want.iter().any(|row| row.contains("cwd_session")), "{want:?}");
+    let new = Database::open_in_memory().unwrap();
+    init_schema(&new).unwrap();
+    assert_eq!(schema_of(&new), want);
+    // a start that stopped between two tables is completed by the next
+    let part = Database::open_in_memory().unwrap();
+    for sql in &SCHEMA[..SCHEMA.len() / 2] {
+        part.execute(sql, ()).unwrap();
+    }
+    init_schema(&part).unwrap();
+    assert_eq!(schema_of(&part), want);
+}
+
 #[test]
 fn web_tape_reads_the_whole_day_and_only_new_notices_after_its_cursor() {
     let db = Database::open_in_memory().unwrap();
