@@ -1180,7 +1180,7 @@ impl App {
         }
     }
 
-    fn shell_dock(&self, now: Instant, web: bool) -> Option<Node<Msg>> {
+    pub(super) fn shell_dock(&self, now: Instant, web: bool) -> Option<Node<Msg>> {
         let result = self.personal_shell_result(now)?;
         let serial = result.serial;
         if self.surface.shell_dismissed == Some(serial) {
@@ -1198,7 +1198,9 @@ impl App {
             head = head.child(status);
             head = head.child(ui::button("Stop").key("stop").on_click(Msg::StopPersonalShell(serial)));
         } else {
-            head = head.child(status.child(ui::text(result.status.into_owned()).key("text").wrap(ui::Wrap::None)));
+            let end = ui::span(result.status.into_owned());
+            let end = if result.failed { end.style(ui::Token::Error) } else { end };
+            head = head.child(status.child(ui::text(end).key("text").wrap(ui::Wrap::None)));
         }
         head = head.child(ui::button("Close").key("close").on_click(Msg::ClosePersonalShell(serial)));
         let mut card = ui::col().key(format!("shell{serial}")).role(screen_role!(browser, "shell.result")).child(head);

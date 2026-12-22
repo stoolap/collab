@@ -178,6 +178,29 @@ fn personal_shell_dock_keeps_draft_and_dismisses_only_on_its_own_screen() {
 }
 
 #[test]
+fn personal_shell_dock_draws_only_a_failed_end_in_the_error_tone() {
+    for (end, status) in [
+        (None, "Running"),
+        (Some((false, "error\n")), "Exit 0"),
+        (Some((true, "Exit code 1\n")), "Exit 1"),
+        (Some((true, "stopped\n")), "Stopped"),
+        (Some((true, "could not run sh: gone")), "Failed"),
+    ] {
+        let mut app = app();
+        app.shell("true");
+        if let Some((failed, result)) = end {
+            app.tool_ended(app.latest_shell.unwrap(), failed, result);
+        }
+        for web in [false, true] {
+            let dock = app.shell_dock(Instant::now(), web).unwrap().to_json().to_string();
+            assert!(dock.contains(status), "{dock}");
+            let toned = dock.contains(&format!(r#"{{"t":"{status}","s":"error"}}"#));
+            assert_eq!((toned, dock.contains(r#""s":"error""#)), (end.is_some_and(|(failed, _)| failed), toned), "{dock}");
+        }
+    }
+}
+
+#[test]
 fn personal_shell_stop_only_ends_the_command_named_by_the_latest_dock() {
     let mut app = app();
     let (tx, rx) = mpsc::channel();
