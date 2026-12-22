@@ -173,6 +173,8 @@
   padding: var(--theme-space-4) var(--theme-space-8); white-space: nowrap; color: var(--theme-muted);
 }
 .cb-member-bar .cb-member-task:is(span, [data-task-entry]) { justify-content: flex-end; }
+.cb-member-bar > .cb-checklist:has(> [data-task-entry]) { display: flex; justify-content: flex-end; }
+.cb-member-bar .cb-member-task[data-task-entry] { flex: none; inline-size: fit-content; }
 @media (width <= 480px) {
   /* Use the gap before the task column without moving the member strip. */
   .cb-member-bar span.cb-member-task { gap: var(--theme-space-4); }

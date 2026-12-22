@@ -94,7 +94,7 @@
 .cb-tray [data-role="collab.view.tray.done.item"] [data-role="collab.view.tray.meta"] { order: 1; flex: none; margin-left: auto; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--t3); }
 .cb-tray [data-role="collab.view.tray.done.more"] { flex: none; padding: var(--theme-space-4) var(--theme-space-6) 0; font-size: var(--theme-detail-size); color: var(--t4); }
 
-.cb-tray .cb-tray-cards { position: relative; --cb-tray-main-w: 20px; flex: none; height: var(--theme-tray-full-height); overflow: hidden; }
+.cb-tray .cb-tray-cards { position: relative; --cb-tray-main-w: 22px; flex: none; height: var(--theme-tray-full-height); overflow: hidden; }
 /* Measure the full tier even while the tray is collapsed. The probe takes no space. */
 .cb-tray-fit { position: absolute; left: 0; bottom: 0; width: 0; height: var(--theme-tray-full-height); visibility: hidden; pointer-events: none; }
 .cb-tray.peek .cb-tray-cards { box-shadow: inset 0 1px 0 var(--theme-line); }
@@ -148,7 +148,7 @@
 .cb-tray .cb-tray-card.viewed::before, .cb-tray .cb-tray-card.viewed + .cb-tray-card::before { opacity: 0; }
 .cb-tray .cb-tray-eye { flex: none; display: inline-grid; place-items: center; width: 12px; height: 12px; margin-right: calc(-1 * var(--theme-space-2)); color: var(--warn); }
 .cb-tray .cb-tray-eye .ico { width: 12px; height: 12px; }
-.cb-tray .cb-tray-cue { position: absolute; top: var(--theme-space-3); right: var(--theme-space-3); display: grid; place-items: center; width: 9px; height: 9px; color: var(--t4); opacity: 0; pointer-events: none; }
+.cb-tray .cb-tray-cue { position: absolute; top: var(--theme-space-3); right: var(--theme-space-10); display: grid; place-items: center; width: 9px; height: 9px; color: var(--t4); opacity: 0; pointer-events: none; }
 .cb-tray .cb-tray-cue .ico { width: 9px; height: 9px; transform: rotate(180deg); }
 .cb-tray .cb-tray-card:not([data-look="false"]):is(:hover, [aria-selected="true"]) > .cb-tray-cue { opacity: 1; }
 

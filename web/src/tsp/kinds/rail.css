@@ -66,8 +66,9 @@
 .cb-rail-value { min-width: 0; margin-inline-start: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--theme-muted); font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); }
 .cb-rail:not([data-expanded], [data-peek]) :is(.cb-rail-label, .cb-rail-value) { display: none; }
 .cb-rail:not([data-expanded], [data-peek]) .cb-rail-count { display: none; }
+.cb-rail:not([data-expanded], [data-peek]) .cb-rail-item[data-id$=".unread"]:has(> .cb-rail-count) { padding-inline-start: var(--theme-space-7); }
 .cb-rail:not([data-expanded], [data-peek]) [data-id$=".unread"] .cb-rail-count {
-  display: block; position: absolute; inset: 0 0 auto auto; min-width: 14px; padding-inline: var(--theme-space-3);
+  display: block; position: absolute; inset: 0 var(--theme-space-4) auto auto; min-width: 14px; padding-inline: var(--theme-space-3);
   border-radius: var(--theme-radius-round); color: var(--theme-warning-on-tint); background: var(--theme-docked-panel);
   font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); text-align: center;
 }

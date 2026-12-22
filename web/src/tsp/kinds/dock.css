@@ -167,7 +167,7 @@
 [data-role="collab.view.composer.watch"] > .cb-button[data-size="sm"].only-ic {
   flex: none; inline-size: 16px; block-size: 16px; min-block-size: 0; border-radius: var(--theme-radius-round);
 }
-[data-role="collab.view.composer.watch"] > .cb-button .cb-btn-ic { inline-size: 16px; block-size: 16px; }
+[data-role="collab.view.composer.watch"] > .cb-button .cb-btn-ic > .ico { inline-size: 12px; block-size: 12px; }
 [data-role="collab.view.composer.watch"] > .cb-button:hover { background: var(--theme-hover-fill); }
 
 [data-role="collab.view.composer.to"] { gap: var(--omp-role-gap); padding-inline: var(--omp-role-gap); }

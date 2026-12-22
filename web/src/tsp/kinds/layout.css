@@ -213,7 +213,7 @@
 /* "N more lines" is a quiet row: its text starts where the lines above start, its mark says where they go on. */
 .cb-more {
   position: relative; display: flex; align-items: center; gap: var(--theme-expand-mark-gap); width: fit-content; height: var(--theme-button-small-height);
-  padding: 0 var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small); background: none; color: var(--t3, var(--theme-muted));
+  padding-block: 0; padding-inline: var(--theme-space-6) var(--theme-space-5); border: 0; border-radius: var(--theme-radius-small); background: none; color: var(--t3, var(--theme-muted));
   font: var(--theme-medium) var(--theme-detail-size) / var(--theme-detail-line) var(--cb-sans); white-space: nowrap; text-align: start; cursor: pointer;
 }
 .cb-more:hover { background: var(--theme-hover-fill); color: var(--t1, var(--theme-text)); }

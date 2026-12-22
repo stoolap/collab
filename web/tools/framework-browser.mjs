@@ -36,6 +36,7 @@ import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./s
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyDeniedOutput, verifyTaskList, verifyWorkPermission, verifyWorkRows, verifyWorkThoughts } from "./work-browser.mjs";
 import { capturePalette, verifyDisabledHover, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
+import { verifyHoverGeometry } from "./hover-browser.mjs";
 import { verifyNarrowTape } from "./tape-browser.mjs";
 import { verifyTaskProgress, verifyTasksPanel } from "./tasks-browser.mjs";
 import { verifyBackgroundDetail } from "./background-browser.mjs";
@@ -288,6 +289,7 @@ async function chromiumChecks({ base, corpus, shots, kinds, send, family }) {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
+    if (run("styles")) await verifyHoverGeometry(ctx, gestures);
     if (run("layout")) {
       await verifyTaskProgress(ctx, gestures);
       await verifyFoldedLink(ctx);
