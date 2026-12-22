@@ -413,8 +413,40 @@ keep N. In a terminal without Tern, use `collab web serve --port N`. A new app w
 ask for a pairing code. If both a tab and the app connect, the last window
 to complete authentication stays connected.
 
-For a remote host, forward the printed port to **127.0.0.1 only** on your
-own computer. For example, if the port is 48123:
+The desktop app connects to a group on a remote host by itself. The host
+needs Collab 0.9.0 or later and a running group, for example from
+`collab web serve DIR`. On the start screen, select **Connect over SSH…**
+and type the host as for `ssh`: a name from your SSH settings,
+`user@host` or `ssh://user@host:port`. Then select the group. It stays in
+the list of the start screen. **Remove** deletes only that entry.
+
+- The app starts the `ssh` of your system: `/usr/bin/ssh`, or on Windows
+  `%SystemRoot%\System32\OpenSSH\ssh.exe`. Your keys and SSH settings apply.
+- If `ssh` asks for a password, a key passphrase or a one-time code, the app
+  shows the question and gives your answer to `ssh`. It never saves the
+  answer, so `ssh` can ask again when you reconnect.
+- For an unknown host, the app shows the fingerprint of its key. Compare it
+  before you select **Trust and connect**. If the key of a known host
+  changed, the app does not connect.
+- You do not enter a pairing code. The app gives it to the page and never
+  saves it. It saves the host, the folder, the local port and the time.
+- If Collab on the host is too old, the app says so. Run `collab update`
+  there and restart the group.
+- `ssh` ends with the window and with the app. The group keeps running. If
+  the connection ends first, the window offers **Reconnect**. Unsaved text in
+  the file editor stays there, so you can copy it. The app notices a network
+  that is cut after about a minute. You can reconnect before the host
+  notices it too.
+- If your SSH settings have a `LocalForward` for this host, the app's `ssh`
+  holds that port too while the window is open.
+- The SSH server must allow the forward to a Unix socket. These settings
+  refuse it: `AllowTcpForwarding no`, `AllowStreamLocalForwarding no`,
+  `DisableForwarding yes`, a `PermitOpen` limit, and `restrict` or
+  `no-port-forwarding` on your key.
+
+Without the app, or for an older Collab on the host, forward the printed
+port to **127.0.0.1 only** on your own computer. For example, if the port is
+48123:
 
 ```sh
 ssh -L 127.0.0.1:48123:127.0.0.1:48123 YOUR_SERVER
@@ -426,13 +458,13 @@ expose the port on a public or shared interface. The handshake does not
 protect against a program that takes over the forwarded port and relays
 live traffic.
 
-The desktop app opens the same address in a window. On the start screen,
+The desktop app also opens such an address in a window. On the start screen,
 select **Open Address…** and enter `http://127.0.0.1:48123` or the group's
 HTTPS address. Then enter the code from the terminal of the group. The
 address stays under **Saved addresses**. **Remove** deletes only that entry.
 Closing the window does not stop the group.
 
-- The app does not start the SSH forward. Keep `ssh` running.
+- For an address, the app does not start the SSH forward. Keep `ssh` running.
 - Each opened window needs a new code. The app saves the address, but not
   the code or the key.
 - An HTTPS address that redirects to a sign-in page on another site does not
