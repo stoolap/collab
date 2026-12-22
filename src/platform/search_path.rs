@@ -101,6 +101,20 @@ impl Drop for Search {
     }
 }
 
+/// The first runnable Collab CLI on this PATH, with its resolved file path.
+/// Do not search the working directory or start the file.
+pub fn terminal_cli(path: &OsStr) -> Option<(PathBuf, PathBuf)> {
+    let name = if cfg!(windows) { "collab.exe" } else { "collab" };
+    std::env::split_paths(path).filter(|dir| dir.is_absolute()).find_map(|dir| {
+        let entry = dir.join(name);
+        if !super::files::runnable(&entry) {
+            return None;
+        }
+        let resolved = super::paths::canonical(&entry).ok()?;
+        Some((entry, resolved))
+    })
+}
+
 /// Each absolute folder once, in order. An empty or relative entry names the
 /// working directory, which is the project: a `git` file there must not run.
 fn join(paths: &[&OsStr], more: Vec<PathBuf>) -> OsString {

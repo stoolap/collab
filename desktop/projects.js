@@ -7,6 +7,13 @@ const open = document.querySelector(".open-folder");
 const icon = document.getElementById("folder-icon").content;
 const quit = document.getElementById("quit-collab");
 const stopDialog = document.getElementById("stop-dialog");
+const cliNotice = document.getElementById("terminal-cli");
+const cliHelp = document.getElementById("terminal-cli-help");
+const cliDetail = document.getElementById("terminal-cli-detail");
+const cliPreference = "collab.desktop.dismissed-cli";
+let cli;
+let dismissedCli;
+try { dismissedCli = localStorage.getItem(cliPreference); } catch { /* The notice still works in this window. */ }
 const states = {
   attention: ["M7 10a5 5 0 0 1 10 0v4l2 2H5l2-2zm3 9h4", "need you"],
   running: ["M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM10 8l6 4-6 4z", "Running"],
@@ -83,7 +90,15 @@ function item({ id, name, path, state, waiting, can_stop }) {
 }
 
 async function refresh() {
-  const { projects, version, show_quit } = await invoke("recent_list");
+  const { projects, version, show_quit, terminal_cli } = await invoke("recent_list");
+  cli = terminal_cli;
+  cliNotice.hidden = !cli || cli.resolved === dismissedCli;
+  if (!cliNotice.hidden) {
+    document.getElementById("terminal-cli-found").textContent = cli.found;
+    cliDetail.textContent = cli.bundled
+      ? `To use the packaged CLI without changing your terminal setup, run the executable at ${cli.bundled}.`
+      : "Move Collab to Applications and reopen it before using its CLI from the terminal.";
+  }
   rows.replaceChildren(...projects.map(item));
   document.getElementById("app-version").textContent = `v${version}`;
   quit.hidden = !show_quit;
@@ -127,4 +142,14 @@ stopDialog.addEventListener("close", () => {
   if (stopDialog.returnValue === "stop") void act("recent_stop", { id: stopDialog.dataset.id });
 });
 window.addEventListener("focus", requestRefresh);
+cliHelp.addEventListener("click", () => {
+  cliDetail.hidden = !cliDetail.hidden;
+  cliHelp.setAttribute("aria-expanded", String(!cliDetail.hidden));
+});
+document.getElementById("terminal-cli-dismiss").addEventListener("click", () => {
+  dismissedCli = cli.resolved;
+  try { localStorage.setItem(cliPreference, dismissedCli); } catch { /* Keep this window dismissed. */ }
+  cliNotice.hidden = true;
+  open.focus();
+});
 void act("recent_watch", { updates });

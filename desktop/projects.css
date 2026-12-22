@@ -139,6 +139,23 @@ button.project-row:hover:not(:disabled) { background: var(--theme-inline-code-fi
 }
 #project-empty .project-tile { margin-bottom: var(--theme-space-12); }
 .projects #projects-error { margin-bottom: var(--theme-space-12); color: var(--theme-error-on-tint); }
+#terminal-cli {
+  margin-top: var(--theme-space-20);
+  padding: var(--theme-space-14);
+  border: var(--theme-panel-divider);
+  border-radius: var(--theme-radius-card);
+  background: var(--theme-panel);
+  overflow-wrap: anywhere;
+}
+#terminal-cli :is(p, .project-actions) { margin-top: var(--theme-space-8); }
+#terminal-cli .project-actions { flex-wrap: wrap; }
+#terminal-cli button {
+  border: 0;
+  border-radius: var(--theme-inbox-row-radius);
+  padding: var(--theme-space-3) var(--theme-space-8);
+  color: var(--theme-text);
+  background: var(--theme-inline-code-fill);
+}
 @media (max-width: 485px) {
   .project-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--theme-space-6); }
   .project-row .project-tile { display: none; }

@@ -14,6 +14,8 @@ mod file_cases;
 mod process_cases;
 #[path = "round_trip_tests.rs"]
 mod round_trip_tests;
+#[path = "terminal_cli_cases.rs"]
+mod terminal_cli_cases;
 
 fn build_cli() -> PathBuf {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();

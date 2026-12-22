@@ -466,6 +466,7 @@ struct RecentList {
     projects: Vec<recent::Row>,
     version: &'static str,
     show_quit: bool,
+    terminal_cli: Option<crate::terminal_cli::Notice>,
 }
 
 #[tauri::command]
@@ -491,7 +492,8 @@ fn recent_list(window: WebviewWindow) -> Result<RecentList, String> {
         })
         .collect();
     let projects = recent.rows().refresh(known, active, collab::platform::paths::user_home().as_deref()).map_err(|error| error.to_string())?;
-    Ok(RecentList { projects, version: env!("CARGO_PKG_VERSION"), show_quit: !cfg!(target_os = "macos") })
+    let terminal_cli = app.state::<crate::terminal_cli::Seen>().0.get().cloned();
+    Ok(RecentList { projects, version: env!("CARGO_PKG_VERSION"), show_quit: !cfg!(target_os = "macos"), terminal_cli })
 }
 
 #[tauri::command]
@@ -604,6 +606,7 @@ fn pick_folder(window: &WebviewWindow, chosen: impl FnOnce(&WebviewWindow, Folde
 pub fn builder(builder: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
     builder
         .manage(Windows::default())
+        .manage(crate::terminal_cli::Seen::default())
         .on_window_event(|window, event| {
             if matches!(event, WindowEvent::Destroyed) {
                 let workspace = window.state::<Windows>().0.write().unwrap_or_else(PoisonError::into_inner).remove(window.label());

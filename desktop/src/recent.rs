@@ -10,6 +10,11 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "desktop-recent.json";
 
+pub(super) fn display_path(path: &Path, home: Option<&Path>) -> String {
+    home.and_then(|home| path.strip_prefix(home).ok())
+        .map_or_else(|| path.to_string_lossy().into_owned(), |relative| Path::new("~").join(relative).to_string_lossy().into_owned())
+}
+
 #[derive(Debug, Default, Deserialize, Serialize)]
 struct Recent {
     last_opened: Option<u64>,
@@ -95,9 +100,7 @@ impl Snapshot {
         let mut rows = Vec::with_capacity(projects.len());
         self.projects.clear();
         for (index, (project, state, active)) in projects.into_iter().enumerate() {
-            let path = home
-                .and_then(|home| project.root.strip_prefix(home).ok())
-                .map_or_else(|| project.root.to_string_lossy().into_owned(), |path| Path::new("~").join(path).to_string_lossy().into_owned());
+            let path = display_path(&project.root, home);
             let name = project.root.file_name().unwrap_or(project.root.as_os_str()).to_string_lossy().into_owned();
             let id = format!("{generation}:{index}");
             rows.push(Row {

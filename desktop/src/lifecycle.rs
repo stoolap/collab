@@ -833,6 +833,10 @@ fn bundled_cli(_window: &WebviewWindow) -> io::Result<PathBuf> {
     if let Some(cli) = _window.try_state::<TestCli>() {
         return Ok(cli.0.clone());
     }
+    installed_cli()
+}
+
+fn installed_cli() -> io::Result<PathBuf> {
     let exe = collab::platform::paths::exe()?.canonicalize()?;
     let bin = exe.parent().ok_or_else(|| io::Error::other("Could not locate the Collab desktop package"))?;
     packaged_cli(bin, std::env::consts::OS)
@@ -847,11 +851,19 @@ pub fn project_argument() -> io::Result<Option<PathBuf>> {
     project.map(std::path::absolute).transpose()
 }
 
-pub fn prepare_runtime() -> io::Result<Search> {
+pub fn prepare_runtime() -> io::Result<()> {
     collab::platform::proc::own_ui_children()?;
     collab::platform::proc::raise_file_limit();
-    // ready before the first project opens, in most starts
-    child::find_search_path()
+    Ok(())
+}
+
+pub fn find_search_path(app: &tauri::AppHandle) -> io::Result<Search> {
+    let app = app.clone();
+    child::find_search_path(move |path| {
+        if let Ok(cli) = installed_cli() {
+            crate::terminal_cli::publish(&app, path, &cli);
+        }
+    })
 }
 
 #[cfg(all(test, target_os = "linux"))]

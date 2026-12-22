@@ -19,7 +19,7 @@ fn two_supervised_projects_keep_their_own_pages_and_quit() {
 }
 
 fn pair(project: &Path, cli: &Path, dir: &Path) {
-    let _search = child::find_search_path().unwrap();
+    let _search = child::find_search_path(|_| {}).unwrap();
     let roots = [project.to_owned(), project.with_file_name("other project")];
     let projects = roots.map(|root| Paths::near(&root).unwrap());
     let pair = projects.clone();

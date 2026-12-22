@@ -8,6 +8,7 @@ mod projects;
 mod recent;
 mod startup;
 mod terminal;
+mod terminal_cli;
 #[cfg(target_os = "macos")]
 mod terminate;
 mod transport;
@@ -33,11 +34,9 @@ fn main() -> tauri::Result<()> {
         }
         Err(error) => return show_launch_error(&error),
     };
-    let search = match lifecycle::prepare_runtime() {
-        Ok(search) => Arc::new(search),
-        Err(error) => return show_launch_error(&error),
-    };
-    let setup_search = search.clone();
+    if let Err(error) = lifecycle::prepare_runtime() {
+        return show_launch_error(&error);
+    }
     let mut initial = Some(project);
     let server = Arc::new(Mutex::new(None));
     let setup_server = server.clone();
@@ -48,8 +47,8 @@ fn main() -> tauri::Result<()> {
         .manage(projects::Projects::default())
         .manage(notices::Notifications::default())
         .setup(move |app| {
-            // Tauri panics on this error: RunEvent::Exit does not come
-            let listener = set_up(app.handle(), owner).inspect_err(|_| setup_search.stop())?;
+            let listener = set_up(app.handle(), owner)?;
+            app.manage(lifecycle::find_search_path(app.handle())?);
             *setup_server.lock().unwrap_or_else(PoisonError::into_inner) = Some(listener);
             Ok(())
         })
@@ -73,7 +72,7 @@ fn main() -> tauri::Result<()> {
             app.state::<projects::Projects>().exit_requested(app, code, &api);
         }
         RunEvent::Exit => {
-            search.stop();
+            app.state::<collab::platform::search_path::Search>().stop();
             notices::Notifications::stop(app);
         }
         #[cfg(target_os = "macos")]

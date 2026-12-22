@@ -26,8 +26,8 @@ const ERROR_BYTES: usize = 4096;
 static SEARCH_PATH: OnceLock<OsString> = OnceLock::new();
 
 /// Start to find it. The app stops the search when it ends.
-pub(super) fn find_search_path() -> io::Result<Search> {
-    SearchPath::from_env().find(|path| drop(SEARCH_PATH.set(path)))
+pub(super) fn find_search_path(found: impl FnOnce(&OsStr) + Send + 'static) -> io::Result<Search> {
+    SearchPath::from_env().find(move |path| found(SEARCH_PATH.get_or_init(|| path)))
 }
 
 /// Wait for it; none once `stopped`.
