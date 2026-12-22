@@ -266,7 +266,6 @@ fn screenshot(window: &WebviewWindow, scene: &str, condition: &str) {
 }
 
 fn marked_backdrop(window: &WebviewWindow, scene: &str, card: &str, frame: &str) {
-    window.eval("document.documentElement.setAttribute('data-window-backdrop', '')").unwrap();
     let check = format!(
         "(() => {{ const card = ({card}); return !!card
             && getComputedStyle(document.body).backgroundColor === 'rgba(0, 0, 0, 0)'
@@ -274,10 +273,23 @@ fn marked_backdrop(window: &WebviewWindow, scene: &str, card: &str, frame: &str)
             && parseFloat(getComputedStyle(card).borderStartStartRadius) > 0
             && getComputedStyle(card).boxShadow !== 'none' && ({frame}); }})()"
     );
-    page_shows(window, scene, &check);
-    screenshot(window, scene, &check);
-    window.eval("document.documentElement.setAttribute('data-window-backdrop', 'macos')").unwrap();
-    page_shows(window, "macos-frame-tinted", &format!("({check}) && getComputedStyle(document.documentElement).backgroundColor !== 'rgba(0, 0, 0, 0)'"));
+    let tinted = format!(
+        "({check}) && (() => {{
+        const root = document.documentElement;
+        const probe = document.createElement('span');
+        probe.style.backgroundColor = matchMedia('(prefers-reduced-transparency: reduce)').matches
+            ? 'var(--theme-docked-panel)' : 'var(--theme-native-frame)';
+        document.body.append(probe);
+        const expected = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return expected !== 'rgba(0, 0, 0, 0)' && getComputedStyle(root).backgroundColor === expected;
+    }})()"
+    );
+    for mark in ["windows", "macos"] {
+        window.eval(format!("document.documentElement.dataset.windowBackdrop = '{mark}'")).unwrap();
+        page_shows(window, &format!("{scene}-{mark}"), &tinted);
+    }
+    screenshot(window, scene, &tinted);
     window.eval("document.documentElement.removeAttribute('data-window-backdrop')").unwrap();
     page_shows(window, "backdrop-removed", "getComputedStyle(document.body).backgroundColor !== 'rgba(0, 0, 0, 0)'");
 }

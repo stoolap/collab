@@ -39,7 +39,7 @@ fn clear(webview: &Webview<Wry>) {
 #[cfg(windows)]
 pub fn mark(webview: &Webview<Wry>) {
     clear(webview);
-    let _ = webview.eval("if (location.origin === 'http://tauri.localhost') document.documentElement?.setAttribute('data-window-backdrop', '')");
+    let _ = webview.eval("if (location.origin === 'http://tauri.localhost') document.documentElement?.setAttribute('data-window-backdrop', 'windows')");
 }
 
 #[cfg(test)]
