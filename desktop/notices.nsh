@@ -20,6 +20,7 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   WriteRegStr HKCU "${COLLAB_NOTICE_ID}" "DisplayName" "${PRODUCTNAME}"
+  WriteRegStr HKCU "${COLLAB_NOTICE_ID}" "IconUri" "$INSTDIR\notice-icon.png"
   WriteRegStr HKCU "${COLLAB_NOTICE_ID}" "CollabExecutable" "$INSTDIR\${MAINBINARYNAME}.exe"
   WriteRegStr HKCU "${COLLAB_NOTICE_URI}" "" "URL:Collab notification"
   WriteRegStr HKCU "${COLLAB_NOTICE_URI}" "URL Protocol" ""
@@ -32,9 +33,10 @@
   StrCmp $0 '"$INSTDIR\${MAINBINARYNAME}.exe" "%1"' 0 +2
     DeleteRegKey HKCU "${COLLAB_NOTICE_URI}"
   ReadRegStr $0 HKCU "${COLLAB_NOTICE_ID}" "CollabExecutable"
-  StrCmp $0 "$INSTDIR\${MAINBINARYNAME}.exe" 0 +4
+  StrCmp $0 "$INSTDIR\${MAINBINARYNAME}.exe" 0 +5
     DeleteRegValue HKCU "${COLLAB_NOTICE_ID}" "CollabExecutable"
     DeleteRegValue HKCU "${COLLAB_NOTICE_ID}" "DisplayName"
+    DeleteRegValue HKCU "${COLLAB_NOTICE_ID}" "IconUri"
     DeleteRegKey /ifempty HKCU "${COLLAB_NOTICE_ID}"
   !insertmacro CollabUnlockPackage
 !macroend

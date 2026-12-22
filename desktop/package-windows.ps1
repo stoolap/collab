@@ -23,6 +23,7 @@ try {
     $app = $messages | Where-Object { $_.reason -eq 'compiler-artifact' -and $_.target.name -eq 'collab-desktop' -and $_.executable }
     $build = $messages | Where-Object { $_.reason -eq 'build-script-executed' -and $_.package_id -eq $app.package_id }
     $icon = Join-Path $build.out_dir 'icon.ico'
+    $noticeIcon = Join-Path $build.out_dir 'web\assets\icon-192.png'
     $release = Split-Path -Parent $app.executable
     $sidecars = New-Item -ItemType Directory -Force -Path (Join-Path $env:CARGO_TARGET_DIR 'sidecars')
     Copy-Item -LiteralPath (Join-Path $release 'collab.exe') -Destination (Join-Path $sidecars.FullName "collab-$target.exe")
@@ -36,6 +37,7 @@ try {
             useLocalToolsDir = $true
             externalBin = @(Join-Path $sidecars.FullName 'collab')
             icon = @($icon)
+            resources = @{ $noticeIcon = 'notice-icon.png' }
             windows = @{
                 webviewInstallMode = @{ type = 'skip' }
                 nsis = @{ installerIcon = $icon }

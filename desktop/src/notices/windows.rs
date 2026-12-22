@@ -84,7 +84,7 @@ impl Center {
             "<toast activationType='protocol' launch='{uri}'><visual><binding template='ToastGeneric'><text/><text/></binding></visual></toast>"
         )))?;
         let text = xml.GetElementsByTagName(&HSTRING::from("text"))?;
-        text.Item(0)?.SetInnerText(&HSTRING::from(format!("Collab · {}", notice.project)))?;
+        text.Item(0)?.SetInnerText(&HSTRING::from(notice.project))?;
         text.Item(1)?.SetInnerText(&HSTRING::from(notice.text))?;
         let toast = ToastNotification::CreateToastNotification(&xml)?;
         toast.SetTag(&id)?;
