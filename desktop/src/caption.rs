@@ -3,9 +3,9 @@
 use std::cell::Cell;
 
 use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSToolbar, NSWindow, NSWindowToolbarStyle};
+use objc2_app_kit::{NSToolbar, NSWindow, NSWindowStyleMask, NSWindowTitleVisibility, NSWindowToolbarStyle};
 use objc2_foundation::ns_string;
-use tauri::{WebviewWindow, WindowEvent};
+use tauri::{TitleBarStyle, WebviewWindow, WindowEvent};
 
 fn native_window(window: &WebviewWindow, _main: MainThreadMarker) -> tauri::Result<&NSWindow> {
     // The WebviewWindow owns this NSWindow. Borrow it only on the main thread.
@@ -15,13 +15,52 @@ fn native_window(window: &WebviewWindow, _main: MainThreadMarker) -> tauri::Resu
 pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
     let main = MainThreadMarker::new().ok_or_else(|| tauri::Error::Anyhow(std::io::Error::other("The caption requires the main thread").into()))?;
     let native = native_window(window, main)?;
-    let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(main), ns_string!("caption"));
-    native.setToolbar(Some(&toolbar));
-    native.setToolbarStyle(NSWindowToolbarStyle::Unified);
+    add_toolbar(native, main);
+    watch(window, || true);
+    Ok(())
+}
 
+fn add_toolbar(native: &NSWindow, main: MainThreadMarker) {
+    let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(main), ns_string!("caption"));
+    // Tauri has no macOS toolbar setter.
+    native.setToolbar(Some(&toolbar));
+    // Tauri has no macOS toolbar style setter.
+    native.setToolbarStyle(NSWindowToolbarStyle::Unified);
+}
+
+pub(crate) fn remote(window: &WebviewWindow, overlay: bool) -> tauri::Result<()> {
+    let main = MainThreadMarker::new().ok_or_else(|| tauri::Error::Anyhow(std::io::Error::other("The caption requires the main thread").into()))?;
+    let native = native_window(window, main)?;
+    window.set_title_bar_style(if overlay { TitleBarStyle::Overlay } else { TitleBarStyle::Visible })?;
+    if overlay {
+        add_toolbar(native, main);
+        // Tauri hides the title at creation only. Keep the title for window lists.
+        native.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        if window.is_fullscreen().unwrap_or(false)
+            && let Some(toolbar) = native.toolbar()
+        {
+            // Tauri cannot hide just the toolbar in fullscreen.
+            toolbar.setVisible(false);
+        }
+    } else {
+        // Tauri has no macOS toolbar setter.
+        native.setToolbar(None);
+        // Tauri's runtime Visible style leaves FullSizeContentView set.
+        native.setStyleMask(native.styleMask() & !NSWindowStyleMask::FullSizeContentView);
+        // Tauri cannot restore a hidden title at runtime.
+        native.setTitleVisibility(NSWindowTitleVisibility::Visible);
+    }
+    Ok(())
+}
+
+pub(crate) fn watch(window: &WebviewWindow, active: impl Fn() -> bool + Send + 'static) {
     let view = window.clone();
     let last = Cell::new(None);
     window.on_window_event(move |event| {
+        if !active() {
+            last.set(None);
+            return;
+        }
         if matches!(event, WindowEvent::Resized(_))
             && let Ok(fullscreen) = view.is_fullscreen()
             && last.replace(Some(fullscreen)) != Some(fullscreen)
@@ -36,7 +75,6 @@ pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
             let _ = view.eval(script(fullscreen));
         }
     });
-    Ok(())
 }
 
 pub fn page_started(view: &WebviewWindow) {
@@ -45,7 +83,7 @@ pub fn page_started(view: &WebviewWindow) {
     }
 }
 
-fn script(fullscreen: bool) -> &'static str {
+pub(crate) fn script(fullscreen: bool) -> &'static str {
     if fullscreen {
         "document.documentElement.removeAttribute('data-window-controls');window.dispatchEvent(new Event('window-controls-change'))"
     } else {

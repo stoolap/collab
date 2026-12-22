@@ -15,6 +15,8 @@ use crate::notices::{self, Notifications};
 use crate::projects::Projects;
 use crate::{files, transport, unsaved};
 
+#[cfg(any(test, target_os = "macos"))]
+mod caption;
 pub(crate) mod saved;
 
 const REACH: Duration = Duration::from_secs(3);
@@ -160,9 +162,20 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
     config.title.clone_from(ssh_title.as_ref().unwrap_or(&host));
     let (denied, origin, page) = (load.clone(), home.clone(), home);
     let (ui, from_window) = (app.clone(), label.to_owned());
-    let builder = WebviewWindowBuilder::from_config(app, &config)?
-        .initialization_script(include_str!("../address-notice.js"))
+    #[cfg(target_os = "macos")]
+    let caption = caption::State::default();
+    #[cfg(target_os = "macos")]
+    let (navigation, document) = (caption.clone(), caption.clone());
+    let builder = WebviewWindowBuilder::from_config(app, &config)?.initialization_script(include_str!("../address-notice.js"));
+    #[cfg(target_os = "macos")]
+    let builder = builder.initialization_script(include_str!("../address-caption.js"));
+    let builder = builder
         .on_navigation(move |url| {
+            #[cfg(target_os = "macos")]
+            if url.scheme() == caption::SCHEME {
+                caption::signal(&navigation, &ui, &from_window, &origin, url);
+                return false;
+            }
             if url.scheme() == notices::SCHEME {
                 Notifications::page(&ui, &from_window, &name, url);
                 return false;
@@ -186,8 +199,15 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
             NewWindowResponse::Deny
         })
         .on_download(|_, _| false)
-        .on_page_load(move |_, payload| {
+        .on_page_load(move |_window, payload| {
+            #[cfg(target_os = "macos")]
+            if payload.event() == PageLoadEvent::Started {
+                caption::started(&document, &_window);
+            }
             if payload.event() == PageLoadEvent::Finished && same_site(payload.url(), &page) {
+                #[cfg(target_os = "macos")]
+                caption::finished(&document, &_window, payload.url(), &load);
+                #[cfg(not(target_os = "macos"))]
                 let _ = load.send(Ok(()));
             }
         });
@@ -201,6 +221,8 @@ pub(crate) fn window(app: &AppHandle, label: &str, site: Site, load: Sender<Load
         })
     };
     let window = builder.build()?;
+    #[cfg(target_os = "macos")]
+    crate::caption::watch(&window, move || caption.active());
     let closing = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {

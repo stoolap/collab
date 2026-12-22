@@ -101,6 +101,17 @@ test("only the native caption state marks bare window drag regions", async () =>
   expect(section.querySelector(`[${marker}]`)).toBeNull();
 });
 
+test("the member bar reads the caption inset already set before it mounts", () => {
+  const root = document.documentElement;
+  root.dataset.windowControls = "left";
+  try {
+    const { section } = activityFixture();
+    expect(section.hasAttribute("data-tauri-drag-region")).toBe(true);
+  } finally {
+    root.removeAttribute("data-window-controls");
+  }
+});
+
 test("the member of the day gets one avatar star and an action in the existing card", async () => {
   const { activity, bar, frame, sent, section } = activityFixture();
   frame(4, [["set", bar, { memberOfDay: { today: { name: "cedar", merged: 4, firstPass: 3 }, yesterday: null } }]]);
