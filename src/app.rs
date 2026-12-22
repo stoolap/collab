@@ -663,7 +663,7 @@ pub(crate) fn live(u: &Usage, tokens: u64) -> Usage {
 /// for any other text. Public for the real smoke test, which reads a real
 /// reply with it.
 pub fn usage(text: &str) -> Option<Usage> {
-    let rest = text.strip_prefix("## Context Usage")?;
+    let rest = text.strip_prefix(member_types::CONTEXT_HEADING)?;
     // "14.6k", "1m", "~140", "823"
     let tokens = |s: &str| -> Option<u64> {
         let s = s.trim().trim_start_matches('~');

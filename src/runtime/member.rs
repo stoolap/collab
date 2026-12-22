@@ -149,8 +149,14 @@ pub struct CallText {
     pub end: bool,
 }
 
+/// How Claude Code's reply to /context starts.
+pub(crate) const CONTEXT_HEADING: &str = "## Context Usage";
+
 pub enum AgentEvent {
     Text(String),
+    /// What a command of its program's own printed, as Claude Code's
+    /// /context: not the model's words.
+    CommandReply(String),
     Skills(Vec<(String, String)>),
     /// An MCP recovery notice written with this member's ACP prompt.
     McpNotice(String),

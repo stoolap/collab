@@ -49,7 +49,7 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     app.agents[0].status = Status::Idle;
     app.agents[0].context_asked = true;
     app.agent_event(0, AgentEvent::Delta("## Context".into()));
-    app.agent_event(0, AgentEvent::Text(reply.into()));
+    app.agent_event(0, AgentEvent::CommandReply(reply.into()));
     assert!(app.entries.is_empty());
     assert!(app.panel.is_none());
     assert_eq!(app.usages.get("alice"), Some(&u));
@@ -67,6 +67,51 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.submit("/context @alice");
     assert_eq!(shown(&app).last().map(String::as_str), Some("@alice's program does not say what fills its context, only how much: see its facts"));
+}
+
+/// Claude Code 2.1.354, resumed after a restart that cut a background
+/// command: it ends that command's notice with an empty result before the
+/// member's first turn. Collab asks its own /context after that turn.
+#[cfg(unix)]
+#[test]
+fn a_context_collab_asks_after_a_restart_stays_out_of_the_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    app.tern = true;
+    app.agents[0].status = Status::Working;
+    let mut ends = 0;
+    for e in crate::harness::claude::recorded("claude_resumed_context.jsonl") {
+        let end = matches!(e, AgentEvent::TurnEnd { .. });
+        app.agent_event(0, e);
+        if end {
+            ends += 1;
+            // no process here takes it: as a sent /context leaves the member
+            if ends == 1 {
+                let a = &mut app.agents[0];
+                (a.status, a.context_asked, a.context_own) = (Status::Working, true, true);
+            }
+        }
+    }
+    assert_eq!(ends, 2);
+    let said: Vec<_> = app.entries.iter().filter(|e| e.kind == Kind::Text).map(|e| e.text.as_str()).collect();
+    assert_eq!(said, ["Done."]);
+    assert_eq!(app.usages.get("alice").map(|u| u.used), Some(3200));
+    assert!(context_file(&app.paths, "alice").exists());
+}
+
+#[test]
+fn a_context_reply_collab_cannot_read_shows_only_to_the_person_who_asked() {
+    for (own, shown) in [(true, 0), (false, 1)] {
+        let mut app = app();
+        app.agents[0].status = Status::Working;
+        (app.agents[0].context_asked, app.agents[0].context_own) = (true, own);
+        app.agent_event(0, AgentEvent::CommandReply("Context: a form collab does not know".into()));
+        assert_eq!(app.entries.len(), shown, "own: {own}");
+        // the member's own words are never held back
+        app.agent_event(0, AgentEvent::Text("The tests passed.".into()));
+        assert_eq!(app.entries.len(), shown + 1, "own: {own}");
+    }
 }
 
 #[test]
@@ -100,7 +145,7 @@ fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
         end(&mut app, 1_000_000);
         app.agents[0].context = context;
         app.agents[0].context_asked = true;
-        app.agent_event(0, AgentEvent::Text(context_table(model, said)));
+        app.agent_event(0, AgentEvent::CommandReply(context_table(model, said)));
         end(&mut app, 1_000_000);
         let size = format!("129.5k of {said}");
         assert_eq!((app.agents[0].window, super::of_window(&app.agents[0])), (window, size.clone()), "{model}");
@@ -113,7 +158,7 @@ fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
     app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
     app.agent_event(0, init("claude-opus-5-5"));
     app.agents[0].context_asked = true;
-    app.agent_event(0, AgentEvent::Text(context_table("claude-opus-5-5", "400k")));
+    app.agent_event(0, AgentEvent::CommandReply(context_table("claude-opus-5-5", "400k")));
     // a restart has it from the kept table once the model is known
     let kept = kept_usages(&app.paths, &["alice".into()]);
     assert_eq!(kept.len(), 1);

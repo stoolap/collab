@@ -32,7 +32,7 @@ use super::{Answer, Harness, Launch, McpAsk, Started, Turn, hook_command, own_en
 use crate::runtime::forward;
 use crate::runtime::hub::Hub;
 use crate::runtime::member::{
-    AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry,
+    AgentEvent, CONTEXT_HEADING, Init, Limit, PartialCall, Preview, RequestState, TurnRetry,
     permissions::{allowed, with_rule},
 };
 use crate::runtime::move_lines;
@@ -1036,6 +1036,9 @@ impl Claude {
                     let mut events = Vec::new();
                     let mut stop_again = false;
                     if lifecycle {
+                        if kind == Some("result") && nothing_ran(&m) {
+                            return Vec::new();
+                        }
                         let mut stop = stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                         let change = stop.steer.observe(&m);
                         for line in change.writes {
@@ -1303,6 +1306,32 @@ pub(crate) fn mcp_ask(hub: &Hub, name: &str, request_id: &str, tool: &str, input
     }
 }
 
+/// What a member's process tells for the recorded output in `file`, a
+/// fixture's name.
+#[cfg(all(test, unix))]
+pub(crate) fn recorded(file: &str) -> Vec<AgentEvent> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(file);
+    let mut child = Command::new("cat").arg(path).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let (stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut claude = Claude::new(child, stdin, "recorded").unwrap();
+    claude.listen(stdout, 0, tx, events).unwrap();
+    let mut told = Vec::new();
+    loop {
+        match rx.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+            AgentEvent::Exited => return told,
+            e => told.push(e),
+        }
+    }
+}
+
+/// Whether result `m` ends no turn: a resumed Claude Code says so of a
+/// background command its last process left, before it reads the message
+/// collab started it with. That message's turn has its own result.
+fn nothing_ran(m: &Value) -> bool {
+    m["origin"]["kind"] == "task-notification" && m["num_turns"] == 0 && m["is_error"] != true
+}
+
 /// A line of Claude Code's stream-json, read.
 pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
@@ -1337,9 +1366,15 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             // Claude Code's own "API Error: …" line, which the failed turn's
             // card says again, read
             let api_error = |t: &str| m["message"]["model"] == "<synthetic>" && t.starts_with("API Error");
+            // what a command of Claude Code's own printed, not the model's
+            // words; the heading tells /context's in a version without the field
+            let command = |t: &str| m["message"]["model"] == "<synthetic>" && (m["local_command_source"].is_string() || t.starts_with(CONTEXT_HEADING));
             for b in m["message"]["content"].as_array().into_iter().flatten() {
                 match b["type"].as_str() {
-                    Some("text") if !s(&b["text"]).trim().is_empty() && !api_error(&s(&b["text"])) => out.push(AgentEvent::Text(s(&b["text"]))),
+                    Some("text") if !s(&b["text"]).trim().is_empty() && !api_error(&s(&b["text"])) => {
+                        let text = s(&b["text"]);
+                        out.push(if command(&text) { AgentEvent::CommandReply(text) } else { AgentEvent::Text(text) });
+                    }
                     Some("thinking") if !s(&b["thinking"]).trim().is_empty() => out.push(AgentEvent::Thinking(s(&b["thinking"]))),
                     Some("tool_use") => out.push(AgentEvent::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }),
                     _ => {}

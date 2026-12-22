@@ -278,6 +278,8 @@ pub struct Agent {
     /// Its turn is a /context the person asked for: its reply is read into
     /// the sheet, not the stream.
     pub context_asked: bool,
+    /// Collab asked for that /context by itself, not the person.
+    pub context_own: bool,
     /// Its turn was interrupted (/stop, a steer): its end is no failure.
     pub stopped: bool,
     /// Its plan from plan mode waits for its review and the user's
@@ -362,6 +364,7 @@ impl Agent {
             designs: Vec::new(),
             context_due: false,
             context_asked: false,
+            context_own: false,
             stopped: false,
             planning: false,
             cancelled_plan_turn: None,
@@ -662,6 +665,7 @@ impl Agent {
     /// its turn ends (not again when that turn is the /context). A member
     /// not running has no context.
     pub fn ask_context(&mut self) -> io::Result<()> {
+        self.context_own = false;
         if !self.harness.features().context && self.proc.is_some() {
             return Err(io::Error::other("this member's program does not support /context"));
         }

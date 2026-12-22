@@ -2129,7 +2129,7 @@ fn the_context_list_its_table_and_the_card_say_one_size() {
         app.paths = crate::platform::paths::Paths::new(dir.path().into(), dir.path().join("unused.sock"));
         app.agent_event(0, AgentEvent::Init(crate::runtime::member::Init { model: model.into(), ..Default::default() }));
         app.agents[0].context_asked = true;
-        app.agent_event(0, AgentEvent::Text(crate::app::tests::context_table(model, said)));
+        app.agent_event(0, AgentEvent::CommandReply(crate::app::tests::context_table(model, said)));
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 1_000_000, error: String::new(), retry: Never });
         app.submit("/context");
         let picker = app.context_picker().to_json().to_string();
