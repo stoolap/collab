@@ -8,6 +8,8 @@ mod launch;
 mod lifecycle;
 #[cfg(any(target_os = "macos", test))]
 mod macos_backdrop;
+#[cfg(target_os = "macos")]
+mod menu;
 #[cfg(any(windows, test))]
 mod mica;
 mod notices;
@@ -91,7 +93,7 @@ fn main() -> tauri::Result<()> {
             #[cfg(any(test, not(target_os = "linux")))]
             app.manage(update::Updates::new(package.take(), app.config()));
             #[cfg(target_os = "macos")]
-            update::menu::setup(app.handle())?;
+            menu::setup(app.handle())?;
             let listener = set_up(app.handle(), owner)?;
             app.manage(ssh::Hosts::new()?);
             app.manage(lifecycle::find_search_path(app.handle())?);

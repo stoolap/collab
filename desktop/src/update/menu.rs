@@ -1,4 +1,4 @@
-use tauri::menu::{MenuItem, MenuItemKind};
+use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager};
 
 use super::{Action, Updates};
@@ -8,15 +8,9 @@ const CHECK: &str = "check-for-updates";
 
 struct CheckItem(MenuItem<tauri::Wry>);
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
-    let missing = || std::io::Error::other("Missing the Collab application menu");
-    let menu = app.menu().ok_or_else(missing)?;
-    let Some(MenuItemKind::Submenu(application)) = menu.items()?.into_iter().next() else {
-        return Err(missing().into());
-    };
+pub fn item(app: &AppHandle) -> tauri::Result<MenuItem<tauri::Wry>> {
     let item = MenuItem::with_id(app, CHECK, "Check for Updates…", can_check(app), None::<&str>)?;
-    application.insert(&item, 1)?;
-    app.manage(CheckItem(item));
+    app.manage(CheckItem(item.clone()));
     app.on_menu_event(|app, event| {
         if event.id().as_ref() == CHECK && can_check(app) {
             match app.state::<Projects>().open(app, Ok(None)) {
@@ -25,7 +19,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
         }
     });
-    Ok(())
+    Ok(item)
 }
 
 pub fn refresh(app: &AppHandle) {
