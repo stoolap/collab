@@ -176,6 +176,17 @@
 .cb-member-bar .cb-member-task:is(span, [data-task-entry]) { justify-content: flex-end; }
 .cb-member-bar > .cb-checklist:has(> [data-task-entry]) { display: flex; justify-content: flex-end; }
 .cb-member-bar .cb-member-task[data-task-entry] { flex: none; inline-size: fit-content; }
+.cb-window-title { display: none; }
+/* Keep 360px for the controls and activity, plus 8px of space and 64px of title. */
+@media (width >= 432px) {
+  .cb-member-bar:has(> .cb-window-title:not([hidden])) {
+    grid-template-columns: minmax(0, 7fr) 1fr minmax(var(--theme-member-task-overlay-min), 2fr) fit-content(min(240px, 100vw - 360px));
+  }
+  .cb-window-title:not([hidden]) {
+    display: block; grid-column: 4; min-inline-size: 0; margin-inline-start: var(--theme-space-8);
+    color: var(--theme-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; user-select: none;
+  }
+}
 @media (width <= 480px) {
   /* Use the gap before the task column without moving the member strip. */
   .cb-member-bar span.cb-member-task { gap: var(--theme-space-4); }

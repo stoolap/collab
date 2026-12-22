@@ -388,10 +388,18 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
     const section = bar.current, viewport = strip.current;
     if (!section || !viewport) return;
     const doc = section.ownerDocument, win = doc.defaultView;
+    const title = section.querySelector<HTMLElement>(".cb-window-title");
     const regions = [section, viewport.parentElement, viewport, row.current];
     const sync = () => {
-      const enabled = doc.documentElement.dataset.windowControls === "left";
+      const { windowControls, windowTitle = "" } = doc.documentElement.dataset;
+      const enabled = windowControls === "left";
       for (const region of regions) region?.toggleAttribute("data-tauri-drag-region", enabled);
+      if (title) {
+        title.textContent = windowTitle;
+        title.title = windowTitle;
+        title.hidden = !windowTitle;
+        title.toggleAttribute("data-tauri-drag-region", enabled && !!windowTitle);
+      }
     };
     sync();
     win?.addEventListener("window-controls-change", sync);
@@ -453,6 +461,7 @@ function MemberBar({ node, child, useNodeValue, canAct, emit }: NodeView) {
       {moreRight && edgeMark("right", cards.slice(range.last))}
     </div>
     {checklist ? child(checklist) : <EmptyTaskStrip />}
+    <span className="cb-window-title" hidden />
     {card && <div ref={detail} className="cb-member-detail" id={detailId} role="group" aria-label={`@${card.ref} details`}
       data-status={card.status} data-waiting={card.waiting || undefined}
       onPointerEnter={() => window.clearTimeout(leave.current)} onPointerLeave={leaveHover}>

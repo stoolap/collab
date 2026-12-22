@@ -283,6 +283,61 @@ async function verifyFenceControls({ evaluate, send, shots, capture }, { harness
   console.log("Chromium: Markdown copy controls leave the code clear and work by mouse, keyboard and touch");
 }
 
+async function verifyWindowTitle({ evaluate, send, shots, capture }, { clickKind }) {
+  const records = [...readKind("checklist"), { dir: "out", verb: "f", body: { sf: "s1", s: 2, ops: [
+    ["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+      { id: "activity", k: "col", p: { role: "collab.member-bar" }, c: [
+        { id: "member", k: "col", p: { role: "collab.view.tray.card", ref: "cedar", item: "agent", status: "running" } },
+      ] },
+    ] }], ["move", "dock.hud", "activity", null], ["set", "dock.hud", { mode: "topbar" }],
+  ] } }];
+  const size = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  const long = "A long project name that must leave the members and task meter accessible";
+  try {
+    await evaluate(`Object.assign(document.documentElement.dataset, { windowControls: "left", windowTitle: ${JSON.stringify(long)} });
+      document.documentElement.style.setProperty('--cb-window-controls-inset', '96px')`);
+    for (const dark of [false, true]) {
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true, liveMemberBar: true })`);
+      for (const width of [390, 480, 1440]) {
+        await size(width);
+        const layout = await evaluate(`(() => {
+          const root = document.querySelector('.tsp-surface').shadowRoot;
+          const bar = root.querySelector('.cb-member-bar'), rect = el => el.getBoundingClientRect();
+          const title = bar.querySelector('.cb-window-title'), member = bar.querySelector('.cb-member-capsule');
+          const task = bar.querySelector('button.cb-member-task'), style = getComputedStyle(title);
+          return { shown: title.checkVisibility(), titleWidth: rect(title).width, full: title.title,
+            clipped: style.textOverflow === 'ellipsis' && title.scrollWidth > title.clientWidth,
+            follows: rect(title).left >= rect(task).right, reachable: [member, task].every(el =>
+              rect(el).width > 0 && rect(el).right <= rect(bar).right) };
+        })()`);
+        assert.ok(layout.reachable, `${width}px: member and task meter fit`);
+        assert.equal(layout.shown, width !== 390, `${width}px: title visibility`);
+        if (layout.shown) {
+          assert.ok(layout.follows && layout.clipped, `${width}px: title follows task meter and ends in an ellipsis`);
+          assert.ok(layout.titleWidth >= 64 && layout.titleWidth <= 240);
+          assert.equal(layout.full, long);
+        }
+        if (shots) await capture(`window-title-${width}-${dark ? "dark" : "light"}`);
+      }
+      await size(480);
+      await clickKind(".cb-member-task");
+      assert.ok(await evaluate(`(() => {
+        const popup = document.querySelector('.tsp-surface').shadowRoot.querySelector('.cb-member-checklist');
+        const rect = popup?.getBoundingClientRect();
+        return rect?.width > 0 && rect.left >= 0 && rect.right <= innerWidth;
+      })()`), "the task panel stays within the window");
+      if (shots) await capture(`window-title-task-panel-${dark ? "dark" : "light"}`);
+    }
+  } finally {
+    await evaluate(`delete document.documentElement.dataset.windowTitle;
+      delete document.documentElement.dataset.windowControls;
+      document.documentElement.style.removeProperty('--cb-window-controls-inset');
+      window.dispatchEvent(new Event('window-controls-change'))`);
+    await size(1000);
+  }
+  console.log("Chromium: the window title gives way before the members and task meter");
+}
+
 export async function verifyKindStyles(ctx, gestures) {
   const { evaluate, send, requests } = ctx;
   await verifyAccentFills(ctx, gestures);
@@ -290,6 +345,7 @@ export async function verifyKindStyles(ctx, gestures) {
   await verifyInteractionFills(ctx, gestures);
   await verifyTypography({ evaluate, send });
   await verifyFenceControls(ctx, gestures);
+  await verifyWindowTitle(ctx, gestures);
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {
     const records = readKind("el");

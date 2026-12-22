@@ -112,6 +112,38 @@ test("the member bar reads the caption inset already set before it mounts", () =
   }
 });
 
+test("the caption reads its plain title at mount and keeps it when the controls leave fullscreen space", () => {
+  const root = document.documentElement;
+  const marker = "data-tauri-drag-region";
+  const name = 'A "project" </script><b>title</b>';
+  try {
+    root.dataset.windowTitle = name;
+    root.dataset.windowControls = "left";
+    const { section } = activityFixture();
+    const title = section.querySelector<HTMLElement>(".cb-window-title")!;
+    expect(title.previousElementSibling?.matches(".cb-checklist")).toBe(true);
+    expect(title.textContent).toBe(name);
+    expect(title.title).toBe(name);
+    expect(title.children).toHaveLength(0);
+    expect(title.hidden).toBe(false);
+    expect(title.hasAttribute(marker)).toBe(true);
+
+    delete root.dataset.windowControls;
+    root.dataset.windowTitle = "Another project";
+    window.dispatchEvent(new Event("window-controls-change"));
+    expect(title.textContent).toBe("Another project");
+    expect(title.hasAttribute(marker)).toBe(false);
+
+    delete root.dataset.windowTitle;
+    window.dispatchEvent(new Event("window-controls-change"));
+    expect(title.hidden).toBe(true);
+  } finally {
+    delete root.dataset.windowTitle;
+    delete root.dataset.windowControls;
+    window.dispatchEvent(new Event("window-controls-change"));
+  }
+});
+
 test("the member of the day gets one avatar star and an action in the existing card", async () => {
   const { activity, bar, frame, sent, section } = activityFixture();
   frame(4, [["set", bar, { memberOfDay: { today: { name: "cedar", merged: 4, firstPass: 3 }, yesterday: null } }]]);
